@@ -717,7 +717,7 @@ func TestSpawn_ChatForkCodex(t *testing.T) {
 }
 
 // TestSpawn_ChatCapabilityRefusal: gig refusing the chat — a CLI without the
-// requested capability (kimi cannot fork, gemini cannot resume) — fails the
+// requested capability (kimi cannot fork, agy cannot fork) — fails the
 // spawn with ExitValidation carrying gig's message, before any creation
 // subprocess.
 func TestSpawn_ChatCapabilityRefusal(t *testing.T) {
@@ -728,7 +728,7 @@ func TestSpawn_ChatCapabilityRefusal(t *testing.T) {
 		want string
 	}{
 		{"kimi cannot fork", "kimi:session_" + testRef, ChatFork, "kimi cannot fork a chat"},
-		{"gemini cannot resume", "gemini:" + testRef, ChatResume, "gemini cannot resume a chat"},
+		{"agy cannot fork", "agy:" + testRef, ChatFork, "agy cannot fork a chat"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

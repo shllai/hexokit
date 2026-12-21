@@ -28,17 +28,17 @@ var (
 // it — the dry-run and consent text.
 func gigHookCommandLine(uninstall bool) string {
 	if uninstall {
-		return "gig hook rm " + riff.GigHookName
+		return "gig context rm " + riff.GigHookName
 	}
-	return "gig hook add " + riff.GigHookName + " -- " + strings.Join(riff.GigHookArgv(), " ")
+	return "gig context add " + riff.GigHookName + " -- " + strings.Join(riff.GigHookArgv(), " ")
 }
 
 // applyGigContextHook registers (or, on uninstall, removes) the hexokit context
-// hook with gig, so a `gig` lookup inside any hexokit pane answers with the
-// pane's tab, group or workspace preset. `gig hook add` replaces a hook of the
-// same name, so a re-run is idempotent. Only this command registers the hook —
-// the daemon never writes gig's config. gig not being installed is a note, and a
-// gig failure is reported without failing the other artifact families.
+// provider with gig, so a `gig` lookup inside any hexokit pane answers with the
+// pane's tab, group or workspace preset. `gig context add` replaces a provider
+// of the same name, so a re-run is idempotent. Only this command registers the
+// provider — the daemon never writes gig's config. gig not being installed is a
+// note, and a gig failure is reported without failing the other artifact families.
 func applyGigContextHook(sink outputSink, reader *bufio.Reader, uninstall bool, cons consent) error {
 	if !gigInstalledFn() {
 		sink.Notef("gig not installed — skipped context hook registration\n")
@@ -74,7 +74,7 @@ func applyGigContextHook(sink outputSink, reader *bufio.Reader, uninstall bool, 
 	if uninstall {
 		sink.Notef("%s: removed.\n", gigHookLabel)
 	} else {
-		sink.Notef("%s: registered (gig hook %q).\n", gigHookLabel, riff.GigHookName)
+		sink.Notef("%s: registered (gig context %q).\n", gigHookLabel, riff.GigHookName)
 	}
 	return nil
 }

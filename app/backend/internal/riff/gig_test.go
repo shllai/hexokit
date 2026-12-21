@@ -846,3 +846,36 @@ func TestPrepareChatSwitch(t *testing.T) {
 		}
 	})
 }
+
+func TestGigContextSubcommands(t *testing.T) {
+	calls := withGig(t, testutil.GigStub{
+		HookLs: `{"schema":1,"result":[{"name":"hexokit","argv":["xk","gig-context"],"path":"/cfg/gig/context.d/hexokit.yaml"}]}`,
+	})
+	hooks, err := GigHooks(context.Background())
+	if err != nil {
+		t.Fatalf("GigHooks: %v", err)
+	}
+	if len(hooks) != 1 || hooks[0].Name != GigHookName || !reflect.DeepEqual(hooks[0].Argv, GigHookArgv()) {
+		t.Fatalf("hooks = %+v", hooks)
+	}
+	if err := GigHookAdd(context.Background()); err != nil {
+		t.Fatalf("GigHookAdd: %v", err)
+	}
+	if err := GigHookRemove(context.Background()); err != nil {
+		t.Fatalf("GigHookRemove: %v", err)
+	}
+	cs := calls()
+	want := [][]string{
+		{"context", "ls", "--json"},
+		{"context", "add", "hexokit", "--", "xk", "gig-context"},
+		{"context", "rm", "hexokit"},
+	}
+	if len(cs) != len(want) {
+		t.Fatalf("calls = %+v, want %d", cs, len(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(cs[i].Argv, want[i]) {
+			t.Errorf("call %d = %v, want %v", i, cs[i].Argv, want[i])
+		}
+	}
+}

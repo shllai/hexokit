@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -96,6 +97,9 @@ const (
 	momentToolStart
 	momentToolEnd
 	momentSessionEnd
+	momentCompact
+	momentSubagentStart
+	momentSubagentEnd
 )
 
 // parseAgentHookMoment accepts gig's moments and the legacy tokens.
@@ -119,17 +123,24 @@ func parseAgentHookMoment(s string) (agentHookMoment, bool) {
 		return momentToolEnd, true
 	case "session_end":
 		return momentSessionEnd, true
+	case "compact":
+		return momentCompact, true
+	case "subagent_start":
+		return momentSubagentStart, true
+	case "subagent_end":
+		return momentSubagentEnd, true
 	}
 	return 0, false
 }
 
 // token is the write a moment performs. gig's moments map onto the state words
 // the writer already understood: session_start behaves as stamp; turn_start,
-// tool_start and tool_end as active; session_end as idle.
+// tool_start, tool_end, compact, subagent_start and subagent_end as active;
+// session_end as idle.
 func (m agentHookMoment) token() string {
 	//exhaustive:enforce
 	switch m {
-	case momentActive, momentTurnStart, momentToolStart, momentToolEnd:
+	case momentActive, momentTurnStart, momentToolStart, momentToolEnd, momentCompact, momentSubagentStart, momentSubagentEnd:
 		return agentStateActive
 	case momentWaiting:
 		return agentStateWaiting
@@ -249,6 +260,7 @@ const agentSessionOption = tmux.AgentSessionOption
 // exit 0 with no output no matter which installed generation invoked it.
 func newAgentHookCmd(use string) *cobra.Command {
 	var agentFlag, chatField, midTurnSources, idleField, hookFormat string
+	var gigEvent bool
 	c := &cobra.Command{
 		Use:   use,
 		Short: "Report an agent's lifecycle state to HexoKit (invoked by installed hooks)",
@@ -275,6 +287,10 @@ func newAgentHookCmd(use string) *cobra.Command {
 		// invocation. The installed wrapper only ever passes known flags anyway.
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if gigEvent {
+				runAgentHookGigEvent(cmd.Context())
+				return nil
+			}
 			if len(args) != 1 {
 				// Malformed invocation — no state to write. Silent no-op, exit 0.
 				return nil
@@ -290,6 +306,7 @@ func newAgentHookCmd(use string) *cobra.Command {
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&gigEvent, "gig-event", false, "Read a gig schema-1 NormalizedEvent JSON object from stdin")
 	c.Flags().StringVar(&agentFlag, "agent", "", "Agent CLI name (gig's definition name); a process name is canonicalized through gig's facts")
 	c.Flags().StringVar(&chatField, "chat-field", "", "Hook payload field holding the chat id (written into the installed line by gig)")
 	c.Flags().StringVar(&midTurnSources, "mid-turn-sources", "", "Comma-separated SessionStart sources that fire mid-turn")
@@ -336,6 +353,104 @@ func newAgentHookAliasCmd() *cobra.Command {
 //     @rk_agent_state idle unless the payload's source is a mid-turn source or
 //     the facts are unknown. The idle write is the boot-ready signal and clears
 //     stale state from the pane's previous agent.
+// gigNormalizedEvent is gig's schema-1 relay payload delivered on stdin to
+// `xk agent hook --gig-event`.
+type gigNormalizedEvent struct {
+	Schema     int             `json:"schema"`
+	CLI        string          `json:"cli"`
+	Moment     string          `json:"moment"`
+	SessionID  string          `json:"session_id"`
+	Chat       string          `json:"chat"`
+	Source     string          `json:"source"`
+	MidTurn    bool            `json:"mid_turn"`
+	Idle       bool            `json:"idle"`
+	Cancelled  bool            `json:"cancelled"`
+	PID        *int            `json:"pid"`
+	ObservedAt string          `json:"observed_at"`
+	Raw        json.RawMessage `json:"raw"`
+}
+
+// runAgentHookGigEvent handles `xk agent hook --gig-event`: reads a schema-1
+// NormalizedEvent from stdin and translates it to pane-option mutations under
+// the same never-fail exit-0 contract and zero-gig-calls hot-path rule.
+func runAgentHookGigEvent(parent context.Context) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	pane := os.Getenv("TMUX_PANE")
+	if pane == "" {
+		return
+	}
+	ev, ok := readHookGigEvent(hookStdin())
+	if !ok || ev.Schema != 1 {
+		return
+	}
+	moment, ok := parseAgentHookMoment(ev.Moment)
+	if !ok {
+		return
+	}
+	cli, cached := cachedHookCLI(ev.CLI)
+	agent, ok := canonicalAgentName(ev.CLI, cli, cached)
+	if !ok {
+		return
+	}
+	token := moment.token()
+	writeState := isAgentState(token)
+
+	sessionID := ev.SessionID
+	if sessionID == "" {
+		if _, id, cutOK := strings.Cut(ev.Chat, ":"); cutOK {
+			sessionID = id
+		}
+	}
+
+	in, _ := decodeHookInputRaw(ev.Raw)
+	if in.SessionID == "" {
+		in.SessionID = sessionID
+	}
+	if in.Source == "" {
+		in.Source = ev.Source
+	}
+
+	ctx, cancel := context.WithTimeout(parent, agentHookCmdTimeout)
+	defer cancel()
+
+	directPID := 0
+	if ev.PID != nil && *ev.PID > 0 {
+		directPID = *ev.PID
+	}
+
+	if agent == codexstate.CLIName {
+		checkPID := os.Getppid()
+		if directPID > 0 {
+			checkPID = directPID
+		}
+		if fromCodexServer(ctx, checkPID) {
+			return
+		}
+		var accept bool
+		token, accept = codexHookState(in, token)
+		if !accept {
+			return
+		}
+		writeState = isAgentState(token)
+	}
+
+	cancelled := ev.Cancelled
+	if moment == momentIdle && !ev.Idle && !cancelled {
+		writeState = false
+	}
+
+	bootStamp := token == agentHookStampToken && !ev.MidTurn
+	pid := directPID
+	if pid == 0 {
+		pid = resolveAgentPID(ctx, os.Getppid(), cli.Process)
+	}
+
+	midTurnOrClear := ev.Source == "clear" || ev.MidTurn
+	applyAgentHookOps(ctx, pane, agent, sessionID, moment, token, writeState, bootStamp, cancelled, midTurnOrClear, pid, in)
+}
+
 func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet) {
 	if parent == nil {
 		parent = context.Background()
@@ -369,7 +484,10 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 	// gate, the idle gate, and codexstate's projection. Every failure mode is
 	// silent — ok=false skips those reads while a state fire still proceeds.
 	in, payloadOK := readHookInput(hookStdin())
-	sessionID := in.stringField(facts.chatField)
+	sessionID := ""
+	if payloadOK {
+		sessionID = in.stringField(facts.chatField)
+	}
 	if agent == codexstate.CLIName {
 		// A managed app-server runs hooks for many TUIs in the environment
 		// of the first launcher. Its TMUX_PANE is never routing evidence.
@@ -406,7 +524,11 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 	// active state.
 	bootStamp := token == agentHookStampToken && payloadOK && !isMidTurnSource(in.Source, facts)
 	pid := resolveAgentPID(ctx, os.Getppid(), cli.Process)
+	midTurnOrClear := payloadOK && (in.Source == "clear" || isMidTurnSource(in.Source, facts))
+	applyAgentHookOps(ctx, pane, agent, sessionID, moment, token, writeState, bootStamp, cancelled, midTurnOrClear, pid, in)
+}
 
+func applyAgentHookOps(ctx context.Context, pane, agent, sessionID string, moment agentHookMoment, token string, writeState, bootStamp, cancelled, midTurnOrClear bool, pid int, in hookInput) {
 	// Read existing pane options lazily at most once per hook fire via a
 	// single `tmux display-message -p` invocation.
 	var (
@@ -424,7 +546,8 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 	if pid > 0 && nestedPaneAgent(ctx, loadSnapshot().agentState, pid) {
 		return
 	}
-	validSession := payloadOK && isValidSessionID(sessionID)
+	validSession := isValidSessionID(sessionID)
+	cancelSource := tmux.CancellationSourceFor(agent)
 
 	// Collect all pane-option mutations in semantic order and flush them in
 	// ONE `;`-chained tmux invocation.
@@ -446,10 +569,11 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 		}
 	}
 	if writeState || bootStamp {
-		// Resolve the agent pid via the bounded, comm-validated ancestor walk. 0
-		// means "could not validate an ancestor" → the pid segment is omitted (a
-		// two-segment value that degrades to the reader's legacy shell-name
-		// fallback), never a wrong pid.
+		// Resolve the agent pid via the bounded, comm-validated ancestor walk
+		// (or gig's pre-resolved pid in --gig-event mode). 0 means "could not
+		// validate an ancestor" → the pid segment is omitted (a two-segment
+		// value that degrades to the reader's legacy shell-name fallback),
+		// never a wrong pid.
 		state := token
 		if bootStamp {
 			state = agentStateIdle
@@ -476,7 +600,7 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 
 	// Step-start and compaction/session-rotation bookkeeping (zero gig calls:
 	// daemon's async ChatStatsWorker handles gigfacts.ChatStats).
-	appendHookContextUsageOps(&batch, pane, agent, sessionID, validSession, moment, writeState, payloadOK, in.Source, facts, pid, loadSnapshot)
+	appendHookContextUsageOps(&batch, pane, agent, sessionID, validSession, moment, writeState, midTurnOrClear, pid, loadSnapshot)
 
 	batch.flush(ctx)
 }
@@ -570,27 +694,35 @@ func hookStdin() io.Reader { return hookStdinFn() }
 //
 // Every failure path returns ok=false — never an error, preserving the
 // never-fail contract.
-func readHookInput(r io.Reader) (hookInput, bool) {
+func readHookJSONRaw(r io.Reader) (json.RawMessage, bool) {
 	if r == nil {
-		return hookInput{}, false
+		return nil, false
 	}
 	// TTY guard: skip a terminal stdin outright (manual invocation).
 	if f, ok := r.(*os.File); ok {
 		info, err := f.Stat()
 		if err != nil {
-			return hookInput{}, false
+			return nil, false
 		}
 		if info.Mode()&os.ModeCharDevice != 0 {
-			return hookInput{}, false
+			return nil, false
 		}
 	}
 	dec := json.NewDecoder(io.LimitReader(r, hookStdinReadLimit))
 	var raw json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
+func decodeHookInputRaw(raw json.RawMessage) (hookInput, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return hookInput{}, false
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return hookInput{}, false
 	}
 	// The typed subset is derived per field: a value one projection cannot hold
@@ -607,6 +739,30 @@ func readHookInput(r io.Reader) (hookInput, bool) {
 	in.ToolResponse = in.rawField("tool_response")
 	in.Prompt = in.stringField("prompt")
 	return in, true
+}
+
+func readHookInput(r io.Reader) (hookInput, bool) {
+	raw, ok := readHookJSONRaw(r)
+	if !ok {
+		return hookInput{}, false
+	}
+	return decodeHookInputRaw(raw)
+}
+
+func readHookGigEvent(r io.Reader) (gigNormalizedEvent, bool) {
+	raw, ok := readHookJSONRaw(r)
+	if !ok {
+		return gigNormalizedEvent{}, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return gigNormalizedEvent{}, false
+	}
+	var ev gigNormalizedEvent
+	if err := json.Unmarshal(trimmed, &ev); err != nil {
+		return gigNormalizedEvent{}, false
+	}
+	return ev, true
 }
 
 // splitCommaList splits a comma-joined flag value, dropping empty entries.
@@ -959,11 +1115,11 @@ var hookNowFn = time.Now
 // compaction, or session rotation. It never invokes gig — daemon-side async
 // ChatStatsWorker queries gig chat stats, stamps @rk_pane_context_usage, and
 // clears @rk_pane_step_start.
-func appendHookContextUsageOps(batch *hookOptionBatch, pane, agent, sessionID string, validSession bool, moment agentHookMoment, writeState, payloadOK bool, source string, facts hookFacts, pid int, loadSnapshot func() hookPaneSnapshot) {
+func appendHookContextUsageOps(batch *hookOptionBatch, pane, agent, sessionID string, validSession bool, moment agentHookMoment, writeState, midTurnOrClear bool, pid int, loadSnapshot func() hookPaneSnapshot) {
 	//exhaustive:enforce
 	switch moment {
 	case momentStamp, momentSessionStart:
-		if payloadOK && (source == "clear" || isMidTurnSource(source, facts)) {
+		if midTurnOrClear {
 			batch.unset(pane, tmux.PaneContextUsageOption)
 			batch.unset(pane, tmux.PaneStepStartOption)
 			return
@@ -978,11 +1134,14 @@ func appendHookContextUsageOps(batch *hookOptionBatch, pane, agent, sessionID st
 				}
 			}
 		}
+	case momentCompact:
+		batch.unset(pane, tmux.PaneContextUsageOption)
+		batch.unset(pane, tmux.PaneStepStartOption)
 	case momentActive, momentTurnStart, momentToolEnd:
 		if writeState && pid > 0 {
 			batch.set(pane, tmux.PaneStepStartOption, fmt.Sprintf("%d:%d", hookNowFn().UnixMilli(), pid))
 		}
-	case momentIdle, momentToolStart, momentWaiting, momentSessionEnd:
+	case momentIdle, momentToolStart, momentWaiting, momentSessionEnd, momentSubagentStart, momentSubagentEnd:
 		// No-op in the hook: keep @rk_pane_step_start intact for the daemon's
 		// async ChatStatsWorker and never spawn gig on the hook hot path.
 	}

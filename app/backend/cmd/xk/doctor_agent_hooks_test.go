@@ -17,16 +17,32 @@ import (
 func boolPtr(b bool) *bool { return &b }
 
 // hooksRow runs agentHooksCheck over an injected status answer and a fresh
-// HOME, with a healthy gig version (the package seam's default).
+// HOME, with a healthy gig version (v0.7.0).
 func hooksRow(t *testing.T, home string, rows []gigfacts.EventsStatusRow, err error) doctorCheck {
 	t.Helper()
-	return agentHooksCheck(home, "v0.5.17", nil, func(context.Context) ([]gigfacts.EventsStatusRow, error) {
-		return rows, err
+	var subs []gigfacts.SubscriberStatusRow
+	for _, r := range rows {
+		if r.Tool == gigfacts.RelayToolName && r.Present {
+			subs = []gigfacts.SubscriberStatusRow{{
+				Tool:     gigfacts.ToolName,
+				Argv:     gigfacts.RelayHookArgv("/usr/bin/xk"),
+				Runnable: true,
+			}}
+			break
+		}
+	}
+	return hooksResultRow(t, home, gigfacts.HooksStatusResult{CLIs: rows, Subscribers: subs}, err)
+}
+
+func hooksResultRow(t *testing.T, home string, res gigfacts.HooksStatusResult, err error) doctorCheck {
+	t.Helper()
+	return agentHooksCheck(home, "v0.7.0", nil, func(context.Context) (gigfacts.HooksStatusResult, error) {
+		return res, err
 	})
 }
 
 func currentRow(cli string) gigfacts.EventsStatusRow {
-	return gigfacts.EventsStatusRow{CLI: cli, Tool: "hexokit", Path: "/home/u/." + cli + "/hooks", Present: true, Current: true, Runnable: boolPtr(true)}
+	return gigfacts.EventsStatusRow{CLI: cli, Tool: gigfacts.RelayToolName, Path: "/home/u/." + cli + "/hooks", Present: true, Current: true, Runnable: boolPtr(true)}
 }
 
 func TestAgentHooksCheckSkipsWithoutGig(t *testing.T) {
@@ -35,8 +51,8 @@ func TestAgentHooksCheckSkipsWithoutGig(t *testing.T) {
 	if !row.OK || !strings.Contains(row.Note, "skipped") {
 		t.Errorf("missing gig row = %+v, want OK skipped", row)
 	}
-	row = agentHooksCheck(t.TempDir(), "v0.5.16", nil, nil)
-	if !row.OK || !strings.Contains(row.Note, "v0.5.17") {
+	row = agentHooksCheck(t.TempDir(), "v0.6.9", nil, nil)
+	if !row.OK || !strings.Contains(row.Note, "v0.7.0") {
 		t.Errorf("too-old gig row = %+v, want OK naming the floor", row)
 	}
 }
@@ -116,18 +132,68 @@ func TestAgentHooksCheckLegacyEntriesFail(t *testing.T) {
 }
 
 func TestAgentHooksCheckRecordedMissingWarns(t *testing.T) {
-	row := gigfacts.EventsStatusRow{CLI: "gemini", Tool: "hexokit", Path: "/home/u/.gemini/settings.json", Present: false}
+	row := gigfacts.EventsStatusRow{CLI: "claude", Tool: gigfacts.RelayToolName, Path: "/home/u/.claude/settings.json", Present: false}
 	got := hooksRow(t, t.TempDir(), []gigfacts.EventsStatusRow{row}, nil)
-	if !got.OK || !strings.Contains(got.Note, "WARNING: gemini installed without hooks") {
+	if !got.OK || !strings.Contains(got.Note, "WARNING: claude installed without hooks") {
 		t.Errorf("recorded-missing row = %+v, want an OK warning", got)
 	}
 }
 
 func TestAgentHooksCheckAllCurrent(t *testing.T) {
 	got := hooksRow(t, t.TempDir(), []gigfacts.EventsStatusRow{currentRow("claude"), currentRow("codex")}, nil)
-	if !got.OK || !strings.Contains(got.Note, "installed via gig: claude, codex") {
+	if !got.OK || !strings.Contains(got.Note, "installed via gig relay: claude, codex") {
 		t.Errorf("current rows = %+v", got)
 	}
+}
+
+func TestAgentHooksCheckSubscriberAndLegacyCases(t *testing.T) {
+	t.Run("missing hexokit subscriber fails", func(t *testing.T) {
+		got := hooksResultRow(t, t.TempDir(), gigfacts.HooksStatusResult{
+			CLIs:        []gigfacts.EventsStatusRow{currentRow("claude")},
+			Subscribers: nil,
+		}, nil)
+		if got.OK || !strings.Contains(got.Hint, "not subscribed") || !strings.Contains(got.Hint, "xk agent setup") {
+			t.Errorf("missing subscriber = %+v", got)
+		}
+	})
+
+	t.Run("unrunnable hexokit subscriber fails", func(t *testing.T) {
+		got := hooksResultRow(t, t.TempDir(), gigfacts.HooksStatusResult{
+			CLIs: []gigfacts.EventsStatusRow{currentRow("claude")},
+			Subscribers: []gigfacts.SubscriberStatusRow{{
+				Tool:     gigfacts.ToolName,
+				Argv:     gigfacts.RelayHookArgv("/gone/xk"),
+				Runnable: false,
+				Detail:   `command "/gone/xk" is not an executable file`,
+			}},
+		}, nil)
+		if got.OK || !strings.Contains(got.Hint, "not runnable") || !strings.Contains(got.Hint, "/gone/xk") {
+			t.Errorf("unrunnable subscriber = %+v", got)
+		}
+	})
+
+	t.Run("leftover legacy direct hexokit row fails", func(t *testing.T) {
+		legacy := gigfacts.EventsStatusRow{CLI: "claude", Tool: gigfacts.ToolName, Path: "/home/u/.claude/settings.json", Present: true, Current: true, Runnable: boolPtr(true)}
+		got := hooksResultRow(t, t.TempDir(), gigfacts.HooksStatusResult{
+			CLIs: []gigfacts.EventsStatusRow{legacy},
+		}, nil)
+		if got.OK || !strings.Contains(got.Hint, "legacy direct hexokit hooks remain") || !strings.Contains(got.Hint, "xk agent setup") {
+			t.Errorf("legacy row = %+v", got)
+		}
+	})
+
+	t.Run("subscribed without relay hooks installed fails when installed CLIs exist", func(t *testing.T) {
+		orig := installedEventCLIsFn
+		installedEventCLIsFn = func(context.Context) ([]string, error) { return []string{"claude"}, nil }
+		t.Cleanup(func() { installedEventCLIsFn = orig })
+
+		got := hooksResultRow(t, t.TempDir(), gigfacts.HooksStatusResult{
+			Subscribers: []gigfacts.SubscriberStatusRow{{Tool: gigfacts.ToolName, Runnable: true}},
+		}, nil)
+		if got.OK || !strings.Contains(got.Hint, "gig relay hooks are not installed") {
+			t.Errorf("subscribed without relay = %+v", got)
+		}
+	})
 }
 
 func TestAgentHooksCheckNoRowsIsOptional(t *testing.T) {
@@ -147,7 +213,7 @@ func TestAgentHooksCheckIgnoresForeignTools(t *testing.T) {
 
 func TestAgentHooksCheckStatusReadErrorFails(t *testing.T) {
 	got := hooksRow(t, t.TempDir(), nil, errors.New("boom"))
-	if got.OK || !strings.Contains(got.Hint, "gig events status failed") {
+	if got.OK || !strings.Contains(got.Hint, "gig hooks status failed") {
 		t.Errorf("status error = %+v, want a failure naming it", got)
 	}
 }
@@ -210,7 +276,7 @@ func TestAgentHooksCheckMixedMarkerFileFails(t *testing.T) {
 func TestDoctorProbesGigVersionOnce(t *testing.T) {
 	dir := t.TempDir()
 	log := testutil.WriteGigScript(t, dir, []testutil.GigRule{
-		{Match: "--version", Stdout: "gig version v0.5.17"},
+		{Match: "--version", Stdout: "gig version v0.7.0"},
 	})
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -385,7 +451,7 @@ func TestAgentHooksCheckUncoveredInstalledCLIs(t *testing.T) {
 		if !got.OK || !got.Warn {
 			t.Fatalf("got = %+v, want OK=true Warn=true", got)
 		}
-		for _, want := range []string{"installed via gig: claude", "1 installed CLI(s) without hooks (pi)", "xk agent setup"} {
+		for _, want := range []string{"installed via gig relay: claude", "1 installed CLI(s) without hooks (pi)", "xk agent setup"} {
 			if !strings.Contains(got.Note, want) {
 				t.Errorf("Note %q missing %q", got.Note, want)
 			}
@@ -409,8 +475,8 @@ func TestAgentHooksCheckUncoveredInstalledCLIs(t *testing.T) {
 		if !got.OK || got.Warn {
 			t.Fatalf("got = %+v, want OK=true Warn=false", got)
 		}
-		if !strings.Contains(got.Note, "installed via gig: claude, pi") {
-			t.Errorf("Note = %q, want installed via gig note", got.Note)
+		if !strings.Contains(got.Note, "installed via gig relay: claude, pi") {
+			t.Errorf("Note = %q, want installed via gig relay note", got.Note)
 		}
 	})
 
@@ -426,13 +492,13 @@ func TestAgentHooksCheckUncoveredInstalledCLIs(t *testing.T) {
 	})
 
 	t.Run("recorded Present:false CLI is not double-counted in uncovered", func(t *testing.T) {
-		withInstalledCLIs(t, []string{"gemini"}, nil)
-		row := gigfacts.EventsStatusRow{CLI: "gemini", Tool: "hexokit", Path: "/home/u/.gemini/settings.json", Present: false}
+		withInstalledCLIs(t, []string{"claude"}, nil)
+		row := gigfacts.EventsStatusRow{CLI: "claude", Tool: gigfacts.RelayToolName, Path: "/home/u/.claude/settings.json", Present: false}
 		got := hooksRow(t, t.TempDir(), []gigfacts.EventsStatusRow{row}, nil)
 		if !got.OK || got.Warn {
 			t.Fatalf("got = %+v, want OK=true Warn=false", got)
 		}
-		if !strings.Contains(got.Note, "WARNING: gemini installed without hooks") {
+		if !strings.Contains(got.Note, "WARNING: claude installed without hooks") {
 			t.Errorf("Note = %q, want existing warning", got.Note)
 		}
 	})
@@ -449,14 +515,8 @@ func TestAgentHooksCheckUncoveredInstalledCLIs(t *testing.T) {
 				names = append(names, cli.Name)
 			}
 		}
-		if len(names) == 0 {
-			t.Fatal("expected installed events-capable CLIs from fixture, got 0")
-		}
-		// Fixture marks gemini Installed:false, so gemini must not be included.
-		for _, n := range names {
-			if n == "gemini" {
-				t.Errorf("uninstalled gemini should not be in installed events-capable list: %v", names)
-			}
+		if len(names) != 7 {
+			t.Fatalf("expected 7 installed events-capable CLIs from v0.7.0 fixture, got %d (%v)", len(names), names)
 		}
 	})
 }

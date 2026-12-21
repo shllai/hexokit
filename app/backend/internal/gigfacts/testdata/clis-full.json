@@ -5,48 +5,112 @@
       "name": "agy",
       "source": "shipped",
       "description": "agy (Gemini)",
+      "meta": {
+        "display_name": "Antigravity CLI",
+        "homepage": "https://antigravity.google",
+        "icon": "agy"
+      },
+      "home": {
+        "default": "~/.gemini/config"
+      },
+      "instructions": {
+        "user": [
+          "~/.gemini/GEMINI.md"
+        ],
+        "project": [
+          "GEMINI.md",
+          "AGENTS.md",
+          "CLAUDE.md"
+        ]
+      },
+      "commands": {
+        "dirs": [
+          "~/.gemini/config/workflows",
+          "~/.gemini/config/global_workflows"
+        ],
+        "project": [
+          ".agents/workflows"
+        ]
+      },
       "start": [
         "agy",
-        "--dangerously-skip-permissions",
+        "{approval}",
         "--model",
-        "{model}"
+        "{model}",
+        "--effort",
+        "{effort}"
       ],
       "run": [
         "agy",
-        "--dangerously-skip-permissions",
+        "{approval}",
         "--print-timeout",
         "120m",
         "--model",
-        "{model}"
+        "{model}",
+        "--effort",
+        "{effort}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "ask": [],
+          "bypass": [
+            "--dangerously-skip-permissions"
+          ],
+          "plan": [
+            "--mode",
+            "plan"
+          ]
+        }
+      },
       "prompt": "flag:-p",
       "roles": {
         "fast": {
-          "model": "gemini-3.6-flash-low"
+          "model": "gemini-3.8-flash",
+          "effort": "low"
         },
         "orchestrator": {
-          "model": "gemini-3.1-pro-high"
+          "model": "gemini-4-carbon",
+          "effort": "medium"
         },
         "review": {
-          "model": "gemini-3.1-pro-high"
+          "model": "gemini-4-carbon",
+          "effort": "high"
         },
         "session": {
-          "model": "gemini-3.1-pro-high"
+          "model": "gemini-4-carbon",
+          "effort": "high"
         },
         "worker": {
-          "model": "gemini-3.1-pro-high"
+          "model": "gemini-4-carbon",
+          "effort": "high"
         }
       },
       "can": {
         "run": true,
+        "effort": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "approval": [
+          "bypass",
+          "ask",
+          "plan"
+        ],
         "resume": true,
         "fork": false,
         "export": true,
         "import": false,
+        "acp": true,
         "native": false
       },
       "env": {},
       "skill_prefix": "/",
+      "discover": {
+        "reader": "agy"
+      },
       "process": {
         "binary": "agy",
         "comm": [
@@ -68,6 +132,9 @@
         ]
       },
       "screen": {
+        "composer": [
+          "\u003e"
+        ],
         "layouts": [
           {
             "frame": "divider",
@@ -92,6 +159,9 @@
         "locate": {
           "reader": "agy"
         },
+        "export": {
+          "reader": "agy"
+        },
         "resume": [
           "--conversation",
           "{id}"
@@ -102,6 +172,7 @@
           "reader": "named-json"
         },
         "path": "~/.gemini/config/hooks.json",
+        "disable_env": "GIG_HOOKS_DISABLED",
         "moments": {
           "idle": [
             {
@@ -111,6 +182,18 @@
           "session_start": [
             {
               "event": "SessionStart"
+            }
+          ],
+          "tool_end": [
+            {
+              "event": "PostToolUse",
+              "matcher": "*"
+            }
+          ],
+          "tool_start": [
+            {
+              "event": "PreToolUse",
+              "matcher": "*"
             }
           ],
           "turn_start": [
@@ -123,21 +206,94 @@
           "chat_field": "conversationId",
           "idle_field": "fullyIdle"
         },
-        "reply": "{}",
-        "note": "agy reads hooks at session start. No permission event is hooked, so agy never reports waiting."
+        "note": "agy reads hooks at session start. It has no permission or session-end event, so agy never reports waiting or session_end."
+      },
+      "mcp": {
+        "installer": {
+          "reader": "json-map"
+        },
+        "path": "~/.gemini/config/mcp_config.json",
+        "key": "mcpServers"
+      },
+      "acp": {
+        "argv": [
+          "agy",
+          "acp"
+        ]
+      },
+      "auth": {
+        "check": {
+          "env": [
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GEMINI_API_KEY"
+          ],
+          "argv": [
+            "agy",
+            "login",
+            "--status"
+          ]
+        },
+        "login": [
+          "agy",
+          "login"
+        ]
+      },
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "--cask",
+              "antigravity-cli"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "--cask",
+              "antigravity-cli"
+            ]
+          }
+        ]
       },
       "start_prompt": "flag:--prompt-interactive",
-      "verified": "1.5.23",
+      "verified": "1.6.1",
       "installed": true
     },
     {
       "name": "claude",
       "source": "shipped",
       "description": "Claude Code",
+      "meta": {
+        "display_name": "Claude Code",
+        "homepage": "https://docs.anthropic.com/en/docs/claude-code",
+        "icon": "claude"
+      },
+      "home": {
+        "env": "CLAUDE_CONFIG_DIR",
+        "default": "~/.claude"
+      },
+      "instructions": {
+        "user": [
+          "${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md"
+        ],
+        "project": [
+          "CLAUDE.md",
+          "CLAUDE.local.md"
+        ]
+      },
+      "commands": {
+        "dirs": [
+          "${CLAUDE_CONFIG_DIR:-~/.claude}/commands"
+        ],
+        "project": [
+          ".claude/commands"
+        ]
+      },
       "start": [
         "claude",
-        "--permission-mode",
-        "bypassPermissions",
+        "{approval}",
         "-n",
         "{dir}",
         "--model",
@@ -148,13 +304,26 @@
       "run": [
         "claude",
         "-p",
-        "--permission-mode",
-        "bypassPermissions",
+        "{approval}",
         "--model",
         "{model}",
         "--effort",
         "{effort}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "ask": [],
+          "bypass": [
+            "--permission-mode",
+            "bypassPermissions"
+          ],
+          "plan": [
+            "--permission-mode",
+            "plan"
+          ]
+        }
+      },
       "prompt": "stdin",
       "roles": {
         "fast": {
@@ -187,10 +356,16 @@
           "xhigh",
           "max"
         ],
+        "approval": [
+          "bypass",
+          "ask",
+          "plan"
+        ],
         "resume": true,
         "fork": true,
         "export": true,
         "import": true,
+        "acp": true,
         "native": true
       },
       "env": {},
@@ -257,6 +432,12 @@
         "live": {
           "reader": "claude"
         },
+        "export": {
+          "reader": "claude"
+        },
+        "import": {
+          "reader": "claude"
+        },
         "resume": [
           "--resume",
           "{id}"
@@ -272,7 +453,16 @@
           "reader": "nested-json"
         },
         "path": "${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json",
+        "disable_env": "GIG_HOOKS_DISABLED",
         "moments": {
+          "compact": [
+            {
+              "event": "PreCompact"
+            },
+            {
+              "event": "PostCompact"
+            }
+          ],
           "idle": [
             {
               "event": "Notification",
@@ -293,6 +483,16 @@
           "session_start": [
             {
               "event": "SessionStart"
+            }
+          ],
+          "subagent_end": [
+            {
+              "event": "SubagentStop"
+            }
+          ],
+          "subagent_start": [
+            {
+              "event": "SubagentStart"
             }
           ],
           "tool_end": [
@@ -325,17 +525,129 @@
         },
         "note": "Claude Code reads hooks at session start: restart running sessions to pick them up."
       },
+      "mcp": {
+        "installer": {
+          "reader": "json-map"
+        },
+        "path": "${CLAUDE_CONFIG_DIR:-~}/.claude.json",
+        "project": ".mcp.json",
+        "key": "mcpServers"
+      },
+      "acp": {
+        "argv": [
+          "claude-agent-acp"
+        ],
+        "adapter": true
+      },
+      "auth": {
+        "check": {
+          "files": [
+            "${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"
+          ],
+          "env": [
+            "ANTHROPIC_API_KEY"
+          ],
+          "argv": [
+            "claude",
+            "auth",
+            "status"
+          ]
+        },
+        "login": [
+          "claude",
+          "auth",
+          "login"
+        ]
+      },
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "--cask",
+              "claude-code"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "--cask",
+              "claude-code"
+            ]
+          },
+          {
+            "manager": "npm",
+            "install": [
+              "npm",
+              "install",
+              "-g",
+              "@anthropic-ai/claude-code"
+            ],
+            "upgrade": [
+              "npm",
+              "install",
+              "-g",
+              "@anthropic-ai/claude-code@latest"
+            ]
+          }
+        ],
+        "acp_adapter": {
+          "binary": "claude-agent-acp",
+          "methods": [
+            {
+              "manager": "npm",
+              "install": [
+                "npm",
+                "install",
+                "-g",
+                "@agentclientprotocol/claude-agent-acp"
+              ],
+              "upgrade": [
+                "npm",
+                "install",
+                "-g",
+                "@agentclientprotocol/claude-agent-acp@latest"
+              ]
+            }
+          ]
+        }
+      },
       "start_prompt": "argument",
-      "verified": "2.1.332",
+      "verified": "2.1.352",
       "installed": true
     },
     {
       "name": "codex",
       "source": "shipped",
       "description": "OpenAI Codex CLI",
+      "meta": {
+        "display_name": "OpenAI Codex CLI",
+        "homepage": "https://github.com/openai/codex",
+        "icon": "codex"
+      },
+      "home": {
+        "env": "CODEX_HOME",
+        "default": "~/.codex"
+      },
+      "instructions": {
+        "user": [
+          "${CODEX_HOME:-~/.codex}/AGENTS.md",
+          "${CODEX_HOME:-~/.codex}/AGENTS.override.md"
+        ],
+        "project": [
+          "AGENTS.md",
+          "AGENTS.override.md"
+        ]
+      },
+      "commands": {
+        "dirs": [
+          "${CODEX_HOME:-~/.codex}/prompts"
+        ]
+      },
       "start": [
         "codex",
-        "--dangerously-bypass-approvals-and-sandbox",
+        "{approval}",
         "-m",
         "{model}",
         "-c",
@@ -344,12 +656,21 @@
       "run": [
         "codex",
         "exec",
-        "--dangerously-bypass-approvals-and-sandbox",
+        "{approval}",
         "-m",
         "{model}",
         "-c",
         "model_reasoning_effort={effort}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "ask": [],
+          "bypass": [
+            "--dangerously-bypass-approvals-and-sandbox"
+          ]
+        }
+      },
       "prompt": "stdin",
       "roles": {
         "fast": {
@@ -357,7 +678,7 @@
           "effort": "low"
         },
         "orchestrator": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.3-astra",
           "effort": "medium"
         },
         "review": {
@@ -365,11 +686,11 @@
           "effort": "xhigh"
         },
         "session": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.3-astra",
           "effort": "high"
         },
         "worker": {
-          "model": "gpt-6-astra",
+          "model": "gpt-6.3-astra",
           "effort": "high"
         }
       },
@@ -381,10 +702,15 @@
           "high",
           "xhigh"
         ],
+        "approval": [
+          "bypass",
+          "ask"
+        ],
         "resume": true,
         "fork": true,
         "export": true,
         "import": true,
+        "acp": true,
         "native": false
       },
       "env": {},
@@ -444,6 +770,12 @@
         "locate": {
           "reader": "codex"
         },
+        "export": {
+          "reader": "codex"
+        },
+        "import": {
+          "reader": "codex"
+        },
         "resume": [
           "resume",
           "{id}"
@@ -458,7 +790,21 @@
           "reader": "nested-json"
         },
         "path": "${CODEX_HOME:-~/.codex}/hooks.json",
+        "disable_env": "GIG_HOOKS_DISABLED",
+        "config_flag": {
+          "path": "${CODEX_HOME:-~/.codex}/config.toml",
+          "section": "features",
+          "key": "codex_hooks"
+        },
         "moments": {
+          "compact": [
+            {
+              "event": "PreCompact"
+            },
+            {
+              "event": "PostCompact"
+            }
+          ],
           "idle": [
             {
               "event": "Interrupt"
@@ -475,6 +821,16 @@
           "session_start": [
             {
               "event": "SessionStart"
+            }
+          ],
+          "subagent_end": [
+            {
+              "event": "SubagentStop"
+            }
+          ],
+          "subagent_start": [
+            {
+              "event": "SubagentStart"
             }
           ],
           "tool_end": [
@@ -504,19 +860,143 @@
             "compact"
           ]
         },
-        "note": "Codex skips new hooks until they are trusted: run codex, open /hooks and trust them."
+        "note": "gig enables features.codex_hooks in config.toml automatically. Codex still skips new hooks until they are trusted: run codex, open /hooks and trust them."
+      },
+      "mcp": {
+        "installer": {
+          "reader": "toml-table"
+        },
+        "path": "${CODEX_HOME:-~/.codex}/config.toml",
+        "project": ".codex/config.toml",
+        "key": "mcp_servers"
+      },
+      "acp": {
+        "argv": [
+          "codex-acp"
+        ],
+        "adapter": true
+      },
+      "auth": {
+        "check": {
+          "files": [
+            "${CODEX_HOME:-~/.codex}/auth.json"
+          ],
+          "env": [
+            "OPENAI_API_KEY"
+          ],
+          "argv": [
+            "codex",
+            "login",
+            "status"
+          ]
+        },
+        "login": [
+          "codex",
+          "login"
+        ]
+      },
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "--cask",
+              "codex"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "--cask",
+              "codex"
+            ]
+          },
+          {
+            "manager": "npm",
+            "install": [
+              "npm",
+              "install",
+              "-g",
+              "@openai/codex"
+            ],
+            "upgrade": [
+              "npm",
+              "install",
+              "-g",
+              "@openai/codex@latest"
+            ]
+          }
+        ],
+        "acp_adapter": {
+          "binary": "codex-acp",
+          "methods": [
+            {
+              "manager": "brew",
+              "install": [
+                "brew",
+                "install",
+                "codex-acp"
+              ],
+              "upgrade": [
+                "brew",
+                "upgrade",
+                "codex-acp"
+              ]
+            },
+            {
+              "manager": "npm",
+              "install": [
+                "npm",
+                "install",
+                "-g",
+                "@agentclientprotocol/codex-acp"
+              ],
+              "upgrade": [
+                "npm",
+                "install",
+                "-g",
+                "@agentclientprotocol/codex-acp@latest"
+              ]
+            }
+          ]
+        }
+      },
+      "quota": {
+        "reader": "codex"
       },
       "start_prompt": "argument",
-      "verified": "0.174.0",
+      "verified": "0.179.0",
       "installed": true
     },
     {
       "name": "copilot",
       "source": "shipped",
       "description": "GitHub Copilot CLI; uses its default model unless a preset names one",
+      "meta": {
+        "display_name": "GitHub Copilot CLI",
+        "homepage": "https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli",
+        "icon": "copilot"
+      },
+      "home": {
+        "env": "COPILOT_HOME",
+        "default": "~/.copilot"
+      },
+      "instructions": {
+        "user": [
+          "${COPILOT_HOME:-~/.copilot}/copilot-instructions.md"
+        ],
+        "project": [
+          ".github/copilot-instructions.md",
+          "AGENTS.md",
+          "CLAUDE.md",
+          ".claude/CLAUDE.md",
+          "GEMINI.md"
+        ]
+      },
       "start": [
         "copilot",
-        "--yolo",
+        "{approval}",
         "--model",
         "{model}",
         "--reasoning-effort",
@@ -524,13 +1004,25 @@
       ],
       "run": [
         "copilot",
-        "--yolo",
+        "{approval}",
         "-s",
         "--model",
         "{model}",
         "--reasoning-effort",
         "{effort}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "ask": [],
+          "bypass": [
+            "--yolo"
+          ],
+          "plan": [
+            "--plan"
+          ]
+        }
+      },
       "prompt": "flag:-p",
       "roles": {},
       "can": {
@@ -544,14 +1036,23 @@
           "xhigh",
           "max"
         ],
+        "approval": [
+          "bypass",
+          "ask",
+          "plan"
+        ],
         "resume": true,
         "fork": false,
         "export": true,
         "import": true,
+        "acp": true,
         "native": false
       },
       "env": {},
       "skill_prefix": "/",
+      "discover": {
+        "reader": "acp"
+      },
       "process": {
         "binary": "copilot",
         "comm": [
@@ -598,6 +1099,15 @@
       },
       "chat": {
         "id": "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "locate": {
+          "reader": "copilot"
+        },
+        "export": {
+          "reader": "copilot"
+        },
+        "import": {
+          "reader": "copilot"
+        },
         "resume": [
           "--resume={id}"
         ]
@@ -607,7 +1117,13 @@
           "reader": "hook-file"
         },
         "path": "${COPILOT_HOME:-~/.copilot}/hooks",
+        "disable_env": "GIG_HOOKS_DISABLED",
         "moments": {
+          "compact": [
+            {
+              "event": "PreCompact"
+            }
+          ],
           "idle": [
             {
               "event": "notification",
@@ -625,6 +1141,16 @@
           "session_start": [
             {
               "event": "sessionStart"
+            }
+          ],
+          "subagent_end": [
+            {
+              "event": "SubagentStop"
+            }
+          ],
+          "subagent_start": [
+            {
+              "event": "SubagentStart"
             }
           ],
           "tool_end": [
@@ -657,147 +1183,104 @@
         },
         "note": "Copilot CLI loads hooks at start: restart running sessions to pick them up."
       },
-      "start_prompt": "flag:--interactive",
-      "verified": "1.0.121",
-      "installed": true
-    },
-    {
-      "name": "gemini",
-      "source": "shipped",
-      "description": "Gemini CLI; uses its default model unless a preset names one",
-      "start": [
-        "gemini",
-        "--yolo",
-        "-m",
-        "{model}"
-      ],
-      "run": [
-        "gemini",
-        "--yolo",
-        "-m",
-        "{model}"
-      ],
-      "prompt": "flag:-p",
-      "roles": {},
-      "can": {
-        "run": true,
-        "resume": false,
-        "fork": false,
-        "export": false,
-        "import": false,
-        "native": false
-      },
-      "env": {},
-      "skill_prefix": "/",
-      "process": {
-        "binary": "gemini",
-        "comm": [
-          "gemini"
-        ],
-        "host": "node",
-        "version": [
-          "gemini",
-          "--version"
-        ]
-      },
-      "skills": {
-        "dirs": [
-          "~/.gemini/skills",
-          "~/.agents/skills"
-        ],
-        "project": [
-          ".gemini/skills",
-          ".agents/skills"
-        ]
-      },
-      "screen": {
-        "composer": [
-          "\u003e"
-        ],
-        "layouts": [
-          {
-            "frame": "divider",
-            "glyph": "\u003e",
-            "indent": 2,
-            "wrap_margin": 2
-          },
-          {
-            "frame": "side-border",
-            "glyph": "\u003e"
-          }
-        ],
-        "dialogs": [
-          "Welcome back! You are currently not signed in.",
-          "Trust this project?"
-        ],
-        "paste_chips": [
-          "\\[PastedText:\\d+(?:chars?|lines?)(?:#\\d+)?\\]"
-        ]
-      },
-      "chat": {
-        "id": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-        "locate": {
-          "reader": "gemini"
-        }
-      },
-      "events": {
+      "mcp": {
         "installer": {
-          "reader": "nested-json"
+          "reader": "json-map"
         },
-        "path": "~/.gemini/settings.json",
-        "moments": {
-          "idle": [
-            {
-              "event": "AfterAgent"
-            }
+        "path": "${COPILOT_HOME:-~/.copilot}/mcp-config.json",
+        "project": ".mcp.json",
+        "key": "mcpServers"
+      },
+      "acp": {
+        "argv": [
+          "copilot",
+          "--acp"
+        ]
+      },
+      "auth": {
+        "check": {
+          "files": [
+            "${COPILOT_HOME:-~/.copilot}/config.json"
           ],
-          "session_end": [
-            {
-              "event": "SessionEnd"
-            }
-          ],
-          "session_start": [
-            {
-              "event": "SessionStart"
-            }
-          ],
-          "tool_end": [
-            {
-              "event": "AfterTool"
-            }
-          ],
-          "tool_start": [
-            {
-              "event": "BeforeTool"
-            }
-          ],
-          "turn_start": [
-            {
-              "event": "BeforeAgent"
-            }
-          ],
-          "waiting": [
-            {
-              "event": "Notification",
-              "matcher": "ToolPermission"
-            }
+          "env": [
+            "COPILOT_GITHUB_TOKEN",
+            "GH_TOKEN",
+            "GITHUB_TOKEN"
           ]
         },
-        "payload": {
-          "chat_field": "session_id"
-        },
-        "note": "Gemini CLI reads hooks at session start: restart running sessions to pick them up."
+        "login": [
+          "copilot",
+          "login"
+        ]
       },
-      "verified": "0.65.0",
-      "installed": false
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "--cask",
+              "copilot-cli"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "--cask",
+              "copilot-cli"
+            ]
+          },
+          {
+            "manager": "npm",
+            "install": [
+              "npm",
+              "install",
+              "-g",
+              "@github/copilot"
+            ],
+            "upgrade": [
+              "npm",
+              "install",
+              "-g",
+              "@github/copilot@latest"
+            ]
+          }
+        ]
+      },
+      "start_prompt": "flag:--interactive",
+      "verified": "1.0.129",
+      "installed": true
     },
     {
       "name": "kimi",
       "source": "shipped",
       "description": "Kimi CLI; uses your default_model unless a preset names a model",
+      "meta": {
+        "display_name": "Kimi Code CLI",
+        "homepage": "https://moonshotai.github.io/kimi-code/",
+        "icon": "kimi"
+      },
+      "home": {
+        "env": "KIMI_CODE_HOME",
+        "default": "~/.kimi-code"
+      },
+      "instructions": {
+        "user": [
+          "${KIMI_CODE_HOME:-~/.kimi-code}/AGENTS.md"
+        ],
+        "project": [
+          "AGENTS.md",
+          "CLAUDE.md"
+        ]
+      },
+      "commands": {
+        "project": [
+          ".claude/commands"
+        ]
+      },
       "start": [
         "kimi",
-        "--auto",
+        "{approval}",
         "-m",
         "{model}"
       ],
@@ -806,14 +1289,32 @@
         "-m",
         "{model}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "ask": [],
+          "bypass": [
+            "--auto"
+          ],
+          "plan": [
+            "--plan"
+          ]
+        }
+      },
       "prompt": "flag:-p",
       "roles": {},
       "can": {
         "run": true,
+        "approval": [
+          "bypass",
+          "ask",
+          "plan"
+        ],
         "resume": true,
         "fork": false,
         "export": true,
         "import": false,
+        "acp": true,
         "native": false
       },
       "env": {},
@@ -856,12 +1357,15 @@
           }
         ],
         "paste_chips": [
-          "\\[paste#\\d+(?:\\+\\d+lines?|chars?)\\]"
+          "\\[paste#\\d+chars?\\]"
         ]
       },
       "chat": {
         "id": "^session_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "locate": {
+          "reader": "kimi"
+        },
+        "export": {
           "reader": "kimi"
         },
         "resume": [
@@ -874,7 +1378,16 @@
           "reader": "toml-block"
         },
         "path": "${KIMI_CODE_HOME:-~/.kimi-code}/config.toml",
+        "disable_env": "GIG_HOOKS_DISABLED",
         "moments": {
+          "compact": [
+            {
+              "event": "PreCompact"
+            },
+            {
+              "event": "PostCompact"
+            }
+          ],
           "idle": [
             {
               "event": "Interrupt"
@@ -894,6 +1407,16 @@
           "session_start": [
             {
               "event": "SessionStart"
+            }
+          ],
+          "subagent_end": [
+            {
+              "event": "SubagentStop"
+            }
+          ],
+          "subagent_start": [
+            {
+              "event": "SubagentStart"
             }
           ],
           "tool_end": [
@@ -922,36 +1445,143 @@
         },
         "note": "Kimi reads hooks at session start: start a new session to pick them up."
       },
-      "verified": "2.9.0",
+      "mcp": {
+        "installer": {
+          "reader": "json-map"
+        },
+        "path": "${KIMI_CODE_HOME:-~/.kimi-code}/mcp.json",
+        "project": ".mcp.json",
+        "key": "mcpServers"
+      },
+      "acp": {
+        "argv": [
+          "kimi",
+          "acp"
+        ]
+      },
+      "auth": {
+        "check": {
+          "files": [
+            "${KIMI_CODE_HOME:-~/.kimi-code}/credentials.json",
+            "${KIMI_CODE_HOME:-~/.kimi-code}/config.toml"
+          ],
+          "env": [
+            "KIMI_API_KEY",
+            "MOONSHOT_API_KEY"
+          ]
+        },
+        "login": [
+          "kimi",
+          "login"
+        ]
+      },
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "kimi-code"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "kimi-code"
+            ]
+          },
+          {
+            "manager": "npm",
+            "install": [
+              "npm",
+              "install",
+              "-g",
+              "@moonshot-ai/kimi-code"
+            ],
+            "upgrade": [
+              "npm",
+              "install",
+              "-g",
+              "@moonshot-ai/kimi-code@latest"
+            ]
+          }
+        ]
+      },
+      "verified": "2.10.1",
       "installed": true
     },
     {
       "name": "opencode",
       "source": "shipped",
       "description": "OpenCode; uses its default model unless a preset names one",
+      "meta": {
+        "display_name": "OpenCode",
+        "homepage": "https://opencode.ai",
+        "icon": "opencode"
+      },
+      "home": {
+        "env": "OPENCODE_CONFIG_DIR",
+        "default": "~/.config/opencode"
+      },
+      "instructions": {
+        "user": [
+          "${XDG_CONFIG_HOME:-~/.config}/opencode/AGENTS.md"
+        ],
+        "project": [
+          "AGENTS.md",
+          "CLAUDE.md"
+        ]
+      },
+      "commands": {
+        "dirs": [
+          "${XDG_CONFIG_HOME:-~/.config}/opencode/commands"
+        ],
+        "project": [
+          ".opencode/commands"
+        ]
+      },
       "start": [
         "opencode",
-        "--auto"
+        "{approval}",
+        "-m",
+        "{model}"
       ],
       "run": [
         "opencode",
         "run",
-        "--auto",
+        "{approval}",
         "-m",
         "{model}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "ask": [],
+          "bypass": [
+            "--auto"
+          ]
+        }
+      },
       "prompt": "argument",
       "roles": {},
       "can": {
         "run": true,
+        "approval": [
+          "bypass",
+          "ask"
+        ],
         "resume": true,
         "fork": false,
         "export": true,
         "import": false,
+        "acp": true,
         "native": false
       },
       "env": {},
       "skill_prefix": "/",
+      "discover": {
+        "reader": "acp"
+      },
       "process": {
         "binary": "opencode",
         "comm": [
@@ -1003,6 +1633,9 @@
             "{id}"
           ]
         },
+        "export": {
+          "reader": "opencode"
+        },
         "resume": [
           "--session",
           "{id}"
@@ -1013,7 +1646,16 @@
           "reader": "opencode-plugin"
         },
         "path": "${XDG_CONFIG_HOME:-~/.config}/opencode/plugins",
+        "disable_env": "GIG_HOOKS_DISABLED",
         "moments": {
+          "compact": [
+            {
+              "event": "session.compaction.started"
+            },
+            {
+              "event": "session.compaction.ended"
+            }
+          ],
           "idle": [
             {
               "event": "session.idle"
@@ -1041,16 +1683,114 @@
         },
         "note": "OpenCode loads plugins at startup: restart running sessions to pick it up."
       },
+      "mcp": {
+        "installer": {
+          "reader": "opencode-json"
+        },
+        "path": "${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json",
+        "project": "opencode.json",
+        "key": "mcp.servers"
+      },
+      "acp": {
+        "argv": [
+          "opencode",
+          "acp"
+        ]
+      },
+      "auth": {
+        "check": {
+          "files": [
+            "${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json",
+            "${XDG_CONFIG_HOME:-~/.config}/opencode/openrouter.key"
+          ],
+          "env": [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENROUTER_API_KEY"
+          ],
+          "argv": [
+            "opencode",
+            "auth",
+            "list"
+          ]
+        },
+        "login": [
+          "opencode",
+          "auth",
+          "login"
+        ]
+      },
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "opencode"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "opencode"
+            ]
+          },
+          {
+            "manager": "npm",
+            "install": [
+              "npm",
+              "install",
+              "-g",
+              "opencode-ai"
+            ],
+            "upgrade": [
+              "npm",
+              "install",
+              "-g",
+              "opencode-ai@latest"
+            ]
+          }
+        ]
+      },
       "start_prompt": "flag:--prompt",
-      "verified": "2.4.4",
+      "verified": "2.5.1",
       "installed": true
     },
     {
       "name": "pi",
       "source": "shipped",
       "description": "pi coding agent; uses its default model unless a preset names one",
+      "meta": {
+        "display_name": "pi",
+        "homepage": "https://github.com/earendil-works/pi",
+        "icon": "pi"
+      },
+      "home": {
+        "env": "PI_CODING_AGENT_DIR",
+        "default": "~/.pi/agent"
+      },
+      "instructions": {
+        "user": [
+          "${PI_CODING_AGENT_DIR:-~/.pi/agent}/AGENTS.md",
+          "${PI_CODING_AGENT_DIR:-~/.pi/agent}/CLAUDE.md"
+        ],
+        "project": [
+          "AGENTS.override.md",
+          "AGENTS.md",
+          "CLAUDE.md"
+        ]
+      },
+      "commands": {
+        "dirs": [
+          "${PI_CODING_AGENT_DIR:-~/.pi/agent}/prompts"
+        ],
+        "project": [
+          ".pi/prompts"
+        ]
+      },
       "start": [
         "pi",
+        "{approval}",
         "--model",
         "{model}",
         "--thinking",
@@ -1059,11 +1799,18 @@
       "run": [
         "pi",
         "-p",
+        "{approval}",
         "--model",
         "{model}",
         "--thinking",
         "{effort}"
       ],
+      "approval": {
+        "default": "bypass",
+        "modes": {
+          "bypass": []
+        }
+      },
       "prompt": "stdin",
       "roles": {},
       "can": {
@@ -1077,13 +1824,19 @@
           "xhigh",
           "max"
         ],
+        "approval": [
+          "bypass"
+        ],
         "resume": true,
         "fork": true,
         "export": true,
         "import": true,
+        "acp": true,
         "native": false
       },
-      "env": {},
+      "env": {
+        "PI_CLIPBOARD_OSC52": "1"
+      },
       "skill_prefix": "/skill:",
       "discover": {
         "reader": "pi"
@@ -1112,7 +1865,6 @@
         "layouts": [
           {
             "frame": "divider",
-            "indent": 0,
             "wrap_margin": 1,
             "status_top": true,
             "scroll_borders": true
@@ -1125,6 +1877,12 @@
       "chat": {
         "id": "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
         "locate": {
+          "reader": "pi"
+        },
+        "export": {
+          "reader": "pi"
+        },
+        "import": {
           "reader": "pi"
         },
         "resume": [
@@ -1141,7 +1899,16 @@
           "reader": "pi-extension"
         },
         "path": "${PI_CODING_AGENT_DIR:-~/.pi/agent}/extensions",
+        "disable_env": "GIG_HOOKS_DISABLED",
         "moments": {
+          "compact": [
+            {
+              "event": "session_before_compact"
+            },
+            {
+              "event": "session_compact"
+            }
+          ],
           "idle": [
             {
               "event": "agent_settled"
@@ -1183,8 +1950,93 @@
         },
         "note": "pi loads extensions at startup: run /reload or restart running sessions to pick it up."
       },
+      "mcp": {
+        "installer": {
+          "reader": "json-map"
+        },
+        "path": "${PI_CODING_AGENT_DIR:-~/.pi/agent}/mcp.json",
+        "project": ".pi/mcp.json",
+        "key": "mcpServers"
+      },
+      "acp": {
+        "argv": [
+          "pi-acp"
+        ],
+        "adapter": true
+      },
+      "auth": {
+        "check": {
+          "files": [
+            "${PI_CODING_AGENT_DIR:-~/.pi/agent}/auth.json"
+          ],
+          "env": [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "OPENROUTER_API_KEY"
+          ]
+        },
+        "login": [
+          "pi",
+          "auth",
+          "login"
+        ]
+      },
+      "install": {
+        "methods": [
+          {
+            "manager": "brew",
+            "install": [
+              "brew",
+              "install",
+              "pi-coding-agent"
+            ],
+            "upgrade": [
+              "brew",
+              "upgrade",
+              "pi-coding-agent"
+            ]
+          },
+          {
+            "manager": "npm",
+            "install": [
+              "npm",
+              "install",
+              "-g",
+              "@earendil-works/pi-coding-agent"
+            ],
+            "upgrade": [
+              "npm",
+              "install",
+              "-g",
+              "@earendil-works/pi-coding-agent@latest"
+            ]
+          }
+        ],
+        "acp_adapter": {
+          "binary": "pi-acp",
+          "methods": [
+            {
+              "manager": "npm",
+              "install": [
+                "npm",
+                "install",
+                "-g",
+                "pi-acp"
+              ],
+              "upgrade": [
+                "npm",
+                "install",
+                "-g",
+                "pi-acp@latest"
+              ]
+            }
+          ]
+        }
+      },
       "start_prompt": "argument",
-      "verified": "1.9.0",
+      "verified": "1.10.0",
       "installed": true
     }
   ],

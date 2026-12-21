@@ -13,17 +13,17 @@ import (
 	"hexokit/internal/updatecheck"
 )
 
-// gigHookDoctorTimeout bounds the `gig hook ls` probe.
+// gigHookDoctorTimeout bounds the `gig context ls` probe.
 const gigHookDoctorTimeout = 10 * time.Second
 
-// gigHooksFn is the seam for the `gig hook ls` read.
+// gigHooksFn is the seam for the `gig context ls` read.
 var gigHooksFn = riff.GigHooks
 
-// gigContextHookCheck reports whether the hexokit context hook is registered
-// with gig, which is what makes a `gig` lookup inside a hexokit pane follow the
-// pane's tab, group or workspace preset. A machine without gig passes with a
-// note (gig is optional); a missing, misregistered or unreadable hook fails
-// with the command that fixes it.
+// gigContextHookCheck reports whether the hexokit context provider is
+// registered with gig, which is what makes a `gig` lookup inside a hexokit pane
+// follow the pane's tab, group or workspace preset. A machine without gig passes
+// with a note (gig is optional); a missing, misregistered or unreadable
+// provider fails with the command that fixes it.
 func gigContextHookCheck() doctorCheck {
 	const name = "gig context hook"
 	ctx, cancel := context.WithTimeout(context.Background(), gigHookDoctorTimeout)
@@ -33,7 +33,7 @@ func gigContextHookCheck() doctorCheck {
 	case errors.Is(err, riff.ErrGigMissing):
 		return doctorCheck{Name: name, OK: true, Note: "gig not installed — skipped"}
 	case err != nil:
-		return doctorCheck{Name: name, OK: false, failLabel: name + " unreadable", Hint: "gig hook ls failed: " + err.Error()}
+		return doctorCheck{Name: name, OK: false, failLabel: name + " unreadable", Hint: "gig context ls failed: " + err.Error()}
 	}
 	for _, h := range hooks {
 		if h.Name != riff.GigHookName {
@@ -49,10 +49,10 @@ func gigContextHookCheck() doctorCheck {
 
 const (
 	gigVersionDoctorTimeout = 2 * time.Second
-	// minGigVersion is the first gig release that carries `gig switch --prepare --json`
-	// and `preset ls --json` `session` metadata, in addition to agent facts
-	// (`clis --json --full`, `skills dirs`, `events`) and the preset editor.
-	minGigVersion = "v0.5.17"
+	// minGigVersion is the first gig release that carries the hooks relay
+	// (`gig hooks install --adopt`, `subscribe`/`unsubscribe`, object-shaped
+	// `hooks status`), `gig context`, and the 7 shipped v0.7.0 CLI definitions.
+	minGigVersion = "v0.7.0"
 )
 
 var gigVersionFn = readGigVersion

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"hexokit/internal/boundedfile"
@@ -218,30 +219,31 @@ func newAgentSetupCmd(use string, deprecated bool) *cobra.Command {
 }
 
 // agentSetupLong is the setup command's Long help. It delegates hook placement
-// to gig and names the other artifacts setup manages.
+// to gig's hooks relay and names the other artifacts setup manages.
 const agentSetupLong = "Install (or --uninstall) the hooks that write the " + tmux.AgentStateOption + " tmux " +
 	"pane option so HexoKit can show any agent's active/waiting/idle state and its " +
-	"session identity. Hook placement is delegated to `gig events install --by hexokit`: " +
-	"gig knows every supported agent CLI, its config format and its lifecycle events, " +
-	"so a new CLI or vendor event needs no hexokit release. Installs preserve existing " +
-	"configuration, re-running is idempotent, and a summary is shown for confirmation " +
-	"before anything is written. Codex skips new hooks until they are trusted — after " +
-	"installing, run `codex` and review them via /hooks. Hooks an older xk installed " +
-	"itself (the run-kit mark) are reported, never changed: `xk agent teardown && rk " +
-	"agent setup` replaces them once. An xk upgrade needs no setup — the installed line " +
-	"calls the binary, and its format (--hook-format) changes only when the line does. Also " +
-	"installs the tmux guard shim (~/.local/share/rk/shims/tmux plus a marker-owned " +
-	"PATH block in the shell startup files) so `tmux kill-server` without an " +
-	"explicit -L/-S socket is blocked via `xk mux guard`. The same startup block sets " +
-	"BROWSER=rk-browser and installs rk-browser plus xdg-open on Linux to route links " +
-	"through `xk browse`. Also installs the /operator " +
+	"session identity. Hook placement is delegated to gig's hooks relay (`gig hooks " +
+	"install --adopt hexokit` + `gig hooks subscribe --by hexokit -- <xk> agent hook " +
+	"--gig-event`): gig owns a single relay hook per agent CLI and fans out normalized " +
+	"events to subscribed tools, so a new CLI or vendor event needs no hexokit release. " +
+	"Installs preserve existing configuration, re-running is idempotent, and a summary " +
+	"is shown for confirmation before anything is written. Codex skips new hooks until " +
+	"they are trusted — after installing, run `codex` and review them via /hooks. Hooks " +
+	"an older xk installed itself (the run-kit mark) are reported, never changed: `xk " +
+	"agent teardown && xk agent setup` replaces them once. On --uninstall, HexoKit " +
+	"unsubscribes (`gig hooks unsubscribe --by hexokit`) and leaves gig's shared relay " +
+	"hooks intact for other subscribed tools. Also installs the tmux guard shim " +
+	"(~/.local/share/rk/shims/tmux plus a marker-owned PATH block in the shell startup " +
+	"files) so `tmux kill-server` without an explicit -L/-S socket is blocked via `xk " +
+	"mux guard`. The same startup block sets BROWSER=rk-browser and installs rk-browser " +
+	"plus xdg-open on Linux to route links through `xk browse`. Also installs the /operator " +
 	"skill at ~/.agents/skills/operator/SKILL.md, plus a per-CLI copy wherever an " +
 	"installed CLI's skill directories (`gig skills dirs`) do not already include " +
 	"~/.agents/skills — a pointer to `xk skill operator` that `xk operator` " +
 	"types into the operator agent. When gig is installed it also registers the " +
-	"hexokit context hook (`gig hook add hexokit -- xk gig-context`), so a `gig` " +
+	"hexokit context provider (`gig context add hexokit -- xk gig-context`), so a `gig` " +
 	"lookup inside any hexokit pane follows that tab's, group's or workspace's " +
-	"agent preset; --uninstall removes it (`gig hook rm hexokit`). Use --yes to write " +
+	"agent preset; --uninstall removes it (`gig context rm hexokit`). Use --yes to write " +
 	"without prompting (non-interactive), or --dry-run to preview the changes and " +
 	"write nothing."
 
@@ -701,40 +703,62 @@ func agentHooksStep(sink outputSink, reader *bufio.Reader, home, hookBin string,
 	return hooksStepResult{gigEntriesGone: true}, agentInstallStep(sink, reader, home, hookBin, cons)
 }
 
-// agentInstallStep asks gig to install hexokit's hook line (`gig events
-// install --by hexokit`). It never edits the entries an older xk installed
-// itself: when some remain, it says so and points at `xk agent teardown && xk
-// agent setup` — both sets fire until then, writing the same state.
+// agentInstallStep installs gig's shared relay hooks (adopting any legacy
+// `gig-events:hexokit` entries) via `gig hooks install --adopt hexokit` and
+// subscribes hexokit via `gig hooks subscribe --by hexokit -- <hookBin> agent hook --gig-event`.
+// It never edits the entries an older xk installed itself: when some remain, it
+// says so and points at `xk agent teardown && xk agent setup`.
 //
-// It keeps setup's consent model: gig's dry run is the preview, one prompt
-// covers the write, and nothing — not even the seed cache — is written before
-// consent. The real call names exactly the CLIs the preview showed, so a CLI
-// that appears on the PATH while the prompt is open is not rediscovered.
+// It keeps setup's consent model: gig's dry run + status inspection form one
+// unified preview, one prompt covers the write, and nothing — not even the seed
+// cache — is written before consent. The real install names exactly the CLIs
+// the preview showed, so a CLI appearing on PATH while the prompt is open is
+// not rediscovered.
 func agentInstallStep(sink outputSink, reader *bufio.Reader, home, hookBin string, cons consent) error {
 	var failures []string
+
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), gigsettings.Timeout)
+	status, statusErr := gigfacts.HooksStatus(statusCtx)
+	statusCancel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
-	preview, err := gigfacts.EventsInstall(ctx, hookBin, true, nil)
+	preview, err := gigfacts.HooksInstallRelay(ctx, []string{gigfacts.ToolName}, true, nil)
 	cancel()
-	if err != nil {
+	if err != nil && len(preview.CLIs) == 0 {
 		return fmt.Errorf("agent hooks: ask gig to install them: %w", err)
 	}
-	// Entries can be exactly current while the events.d record behind them is
-	// missing or stale (gig compares the config, not the record).
-	registrationPending, err := eventsRegistrationPending()
-	if err != nil {
-		sink.Notef("agent hooks: could not read gig's registration (%v); re-running repairs it.\n", err)
-		registrationPending = true
+
+	relayPending := false
+	if statusErr != nil {
+		sink.Notef("agent hooks: could not read gig's status (%v); re-running repairs it.\n", statusErr)
+		relayPending = true
 	}
-	pending := registrationPending
+	for _, row := range status.CLIs {
+		if row.Tool == gigfacts.ToolName && row.Present {
+			relayPending = true
+		}
+		if row.Tool == gigfacts.RelayToolName && row.Present && (!row.Current || (row.Runnable != nil && !*row.Runnable)) {
+			relayPending = true
+		}
+	}
 	var approved []string
 	for _, row := range preview.CLIs {
 		if !row.Action.NothingToDo() {
-			pending = true
+			relayPending = true
 		}
 		if row.Action.Approved() {
 			approved = append(approved, row.CLI)
 		}
 	}
+
+	wantArgv := gigfacts.RelayHookArgv(hookBin)
+	subPending := statusErr != nil
+	if statusErr == nil {
+		sub, found := findSubscriber(status.Subscribers, gigfacts.ToolName)
+		subPending = !found || !slices.Equal(sub.Argv, wantArgv) || !sub.Runnable
+	}
+
+	pending := relayPending || subPending
 	out := cons.diffWriter(sink)
 	if !pending {
 		sink.Notef("agent hooks already installed — nothing to do.\n")
@@ -745,9 +769,14 @@ func agentInstallStep(sink outputSink, reader *bufio.Reader, home, hookBin strin
 		return hooksFailure(failures, nil)
 	}
 
-	fmt.Fprintf(out, "agent hooks: will install through gig (`%s`):\n", gigEventsCommandLine(false))
-	for _, row := range preview.CLIs {
-		fmt.Fprintf(out, "  - %s\n", summarizeEventRow(row))
+	if relayPending {
+		fmt.Fprintf(out, "agent hooks: will install through gig (`%s`):\n", gigRelayInstallCommandLine())
+		for _, row := range preview.CLIs {
+			fmt.Fprintf(out, "  - %s\n", summarizeEventRow(row))
+		}
+	}
+	if subPending {
+		fmt.Fprintf(out, "agent hooks: will subscribe hexokit (`%s`)\n", gigSubscribeCommandLine(hookBin))
 	}
 	reportLegacyEntries(out, home)
 	ok, err := cons.authorizeWrite(sink.data, reader, "agent hooks: dry run — no changes written.", "\nWrite these changes? [y/N] ")
@@ -768,19 +797,31 @@ func agentInstallStep(sink outputSink, reader *bufio.Reader, home, hookBin strin
 	}
 
 	refreshFactsCache(sink, &failures)
-	if len(approved) == 0 {
-		sink.Notef("agent hooks: no CLI for gig to install; nothing written through gig.\n")
-		return hooksFailure(failures, nil)
+	if relayPending {
+		if len(approved) == 0 {
+			sink.Notef("agent hooks: no CLI for gig to install; nothing written through gig.\n")
+		} else {
+			ctx, cancel = context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
+			res, err := gigfacts.HooksInstallRelay(ctx, []string{gigfacts.ToolName}, false, approved)
+			cancel()
+			for _, row := range res.CLIs {
+				reportEventRow(sink, row)
+			}
+			failures = append(failures, eventRowFailures(res)...)
+			if err != nil && len(res.CLIs) == 0 {
+				failures = append(failures, err.Error())
+			}
+		}
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
-	res, err := gigfacts.EventsInstall(ctx, hookBin, false, approved)
-	cancel()
-	for _, row := range res.CLIs {
-		reportEventRow(sink, row)
-	}
-	failures = append(failures, eventRowFailures(res)...)
-	if err != nil && len(res.CLIs) == 0 {
-		failures = append(failures, err.Error())
+	if subPending {
+		ctx, cancel = context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
+		subRes, subErr := gigfacts.HooksSubscribe(ctx, gigfacts.ToolName, wantArgv)
+		cancel()
+		if subErr != nil {
+			failures = append(failures, "subscribe: "+subErr.Error())
+		} else {
+			sink.Notef("hexokit: subscribed (%s).\n", subRes.Path)
+		}
 	}
 	return hooksFailure(failures, nil)
 }
@@ -803,23 +844,55 @@ func reportLegacyEntries(out io.Writer, home string) {
 	}
 }
 
-// agentTeardownStep removes hexokit's hooks: the ones gig installed (`gig
-// events rm --by hexokit`) and the ones an older xk installed itself under the
-// run-kit mark. One preview lists both, and one prompt covers the write. The
-// halves are independent: the old entries are removed on consent even when gig
-// is missing or its preview failed, and a gig failure never undoes them. The
-// result says whether gig's entries are confirmed gone; the launcher pointer
-// outlives every other outcome, because those entries may still exec it.
+// agentTeardownStep removes hexokit's hook integration: unsubscribes hexokit
+// from gig's relay (`gig hooks unsubscribe --by hexokit`), removes any leftover
+// legacy `gig events rm --by hexokit` entries on unmigrated hosts, and removes
+// entries an older xk installed itself under the run-kit mark. It NEVER removes
+// gig's own shared relay hooks (`gig-events:gig`). One preview lists everything,
+// and one prompt covers the write. The result says whether hexokit's hooks and
+// subscription are confirmed gone; the launcher pointer outlives every other
+// outcome, because unremoved entries or subscriptions may still exec it.
 func agentTeardownStep(sink outputSink, reader *bufio.Reader, home string, cons consent) (hooksStepResult, error) {
 	var failures []string
 	outcome := hooksStepResult{gigEntriesGone: cons.dryRun}
-	ctx, cancel := context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
-	preview, gigErr := gigfacts.EventsRemove(ctx, true, nil)
-	cancel()
+
+	statusCtx, statusCancel := context.WithTimeout(context.Background(), gigsettings.Timeout)
+	status, gigErr := gigfacts.HooksStatus(statusCtx)
+	statusCancel()
+
 	removals, problems := scanLegacy(home)
 
+	subscribed := false
+	legacyDirectExist := false
 	if gigErr == nil {
-		failures = append(failures, eventRowFailures(preview)...)
+		_, subscribed = findSubscriber(status.Subscribers, gigfacts.ToolName)
+		for _, row := range status.CLIs {
+			if row.Tool == gigfacts.ToolName {
+				legacyDirectExist = true
+			}
+		}
+	}
+
+	legacyRecordPath := legacyEventsRecordPath(home)
+	legacyRecordExists, recordPathErr := eventsRecordPresent(legacyRecordPath)
+	if recordPathErr != nil {
+		failures = append(failures, fmt.Sprintf("could not inspect gig's registration at %s: %v", legacyRecordPath, recordPathErr))
+		legacyRecordExists = true
+	}
+
+	var preview gigfacts.EventsResult
+	var rmPreviewErr error
+	legacyRmChecked := false
+	if gigErr == nil && (legacyDirectExist || legacyRecordExists) {
+		legacyRmChecked = true
+		ctx, cancel := context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
+		preview, rmPreviewErr = gigfacts.EventsRemove(ctx, true, nil)
+		cancel()
+		if rmPreviewErr != nil {
+			gigErr = rmPreviewErr
+		} else {
+			failures = append(failures, eventRowFailures(preview)...)
+		}
 	}
 
 	// A file the old-entry scan could not edit safely is left byte-identical by
@@ -827,27 +900,29 @@ func agentTeardownStep(sink outputSink, reader *bufio.Reader, home string, cons 
 	// the real rm, and gig's registration stays until they are fixed.
 	protected := protectGigRows(preview, problems)
 
-	gigPending, recordPending := false, false
-	if gigErr == nil {
-		// Lstat, not Stat: a dangling symlink is still a record, and an
-		// inspection error other than not-exist is surfaced, never read as
-		// absence.
+	legacyGigPending, recordPending := false, false
+	if gigErr == nil && legacyRmChecked {
+		recPath := preview.Record
+		if recPath == "" {
+			recPath = legacyRecordPath
+		}
 		var err error
-		recordPending, err = eventsRecordPresent(preview.Record)
+		recordPending, err = eventsRecordPresent(recPath)
 		if err != nil {
-			failures = append(failures, fmt.Sprintf("could not inspect gig's registration at %s: %v", preview.Record, err))
+			failures = append(failures, fmt.Sprintf("could not inspect gig's registration at %s: %v", recPath, err))
 			recordPending = true
 		}
-		gigPending = recordPending && len(protected) == 0
+		legacyGigPending = recordPending && len(protected) == 0
 		for _, row := range preview.CLIs {
 			if _, kept := protected[row.CLI]; !kept && !row.Action.NothingToDo() {
-				gigPending = true
+				legacyGigPending = true
 			}
 		}
 	}
-	if gigErr == nil && !gigPending && len(removals) == 0 {
+	subPending := gigErr == nil && subscribed
+	if gigErr == nil && !subPending && !legacyGigPending && len(removals) == 0 {
 		sink.Notef("agent hooks: nothing to remove.\n")
-		outcome.gigEntriesGone = len(protected) == 0
+		outcome.gigEntriesGone = len(protected) == 0 && recordPathErr == nil
 		if !outcome.gigEntriesGone {
 			outcome.keepWhy = "gig's hooks stay in files that could not be edited safely — they may still exec it"
 		}
@@ -857,15 +932,20 @@ func agentTeardownStep(sink outputSink, reader *bufio.Reader, home string, cons 
 	out := cons.diffWriter(sink)
 	fmt.Fprintf(out, "agent hooks: will remove hexokit's hooks:\n")
 	if gigErr != nil {
-		fmt.Fprintf(out, "  ! gig: %s — the hooks gig installed stay\n", reasonGigCannotRemove(gigErr))
-	} else if gigPending {
-		fmt.Fprintf(out, "  - through gig (`%s`):\n", gigEventsCommandLine(true))
-		for _, row := range preview.CLIs {
-			if path, kept := protected[row.CLI]; kept {
-				fmt.Fprintf(out, "      %s: kept — %s could not be edited safely (see below)\n", row.CLI, path)
-				continue
+		fmt.Fprintf(out, "  ! gig: %s — hexokit's hooks stay\n", reasonGigCannotRemove(gigErr))
+	} else {
+		if subPending {
+			fmt.Fprintf(out, "  - through gig (`%s`)\n", gigUnsubscribeCommandLine())
+		}
+		if legacyGigPending {
+			fmt.Fprintf(out, "  - through gig (`%s`):\n", gigEventsCommandLine(true))
+			for _, row := range preview.CLIs {
+				if path, kept := protected[row.CLI]; kept {
+					fmt.Fprintf(out, "      %s: kept — %s could not be edited safely (see below)\n", row.CLI, path)
+					continue
+				}
+				fmt.Fprintf(out, "      %s\n", summarizeEventRow(row))
 			}
-			fmt.Fprintf(out, "      %s\n", summarizeEventRow(row))
 		}
 	}
 	for _, r := range removals {
@@ -902,66 +982,110 @@ func agentTeardownStep(sink outputSink, reader *bufio.Reader, home string, cons 
 	if err := removeLegacyPlan(sink, removals); err != nil {
 		failures = append(failures, err.Error())
 	}
-	// A file may have become unsafe while the prompt was open: re-scan and add
-	// it to the CLIs kept out. Protection only grows — a CLI the preview kept
-	// stays kept even if its file was repaired meanwhile, since the person
-	// agreed to exactly what was shown.
-	_, rescanned := scanLegacy(home)
-	newly := protectGigRows(preview, rescanned)
-	for cli, path := range newly {
-		protected[cli] = path
-	}
-	problems = mergeProblems(problems, rescanned)
-	var allowed []string
-	work := recordPending && len(protected) == 0
-	for _, row := range preview.CLIs {
-		if _, kept := protected[row.CLI]; kept {
-			continue
-		}
-		allowed = append(allowed, row.CLI)
-		if !row.Action.NothingToDo() {
-			work = true
-		}
-	}
-	if gigErr != nil || !work {
-		outcome.gigEntriesGone = gigErr == nil && len(protected) == 0
-		if gigErr == nil && !outcome.gigEntriesGone {
-			outcome.keepWhy = "gig's hooks stay in files that could not be edited safely — they may still exec it"
-		}
+	if gigErr != nil {
 		return outcome, hooksFailure(failures, problems)
 	}
-	// Naming the CLIs keeps gig's registration; it is only named when a CLI
-	// must be kept out.
-	var only []string
-	if len(protected) > 0 {
-		only = allowed
-	}
-	ctx, cancel = context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
-	res, err := gigfacts.EventsRemove(ctx, false, only)
-	cancel()
-	for _, row := range res.CLIs {
-		reportEventRow(sink, row)
-	}
-	failures = append(failures, eventRowFailures(res)...)
-	// The entries are gone only when the rm itself says so: a failed row or a
-	// call that failed outright leaves that CLI's entries, and with them the
-	// launcher they may exec.
-	outcome.gigEntriesGone = err == nil || len(res.CLIs) > 0
-	if err != nil && len(res.CLIs) == 0 {
-		failures = append(failures, err.Error())
-	}
-	for _, row := range res.CLIs {
-		if row.Action.Failed() {
-			outcome.gigEntriesGone = false
+
+	unsubGone := true
+	if subPending {
+		ctx, cancel := context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
+		unsubRes, unsubErr := gigfacts.HooksUnsubscribe(ctx, gigfacts.ToolName)
+		cancel()
+		if unsubErr != nil {
+			unsubGone = false
+			failures = append(failures, "unsubscribe: "+unsubErr.Error())
+		} else {
+			sink.Notef("hexokit: unsubscribed (%s).\n", unsubRes.Path)
 		}
 	}
-	if len(protected) > 0 {
-		outcome.gigEntriesGone = false
+
+	legacyGone := true
+	if legacyRmChecked {
+		// A file may have become unsafe while the prompt was open: re-scan and
+		// add it to the CLIs kept out. Protection only grows.
+		_, rescanned := scanLegacy(home)
+		newly := protectGigRows(preview, rescanned)
+		for cli, path := range newly {
+			protected[cli] = path
+		}
+		problems = mergeProblems(problems, rescanned)
+		var allowed []string
+		work := recordPending && len(protected) == 0
+		for _, row := range preview.CLIs {
+			if _, kept := protected[row.CLI]; kept {
+				continue
+			}
+			allowed = append(allowed, row.CLI)
+			if !row.Action.NothingToDo() {
+				work = true
+			}
+		}
+		if !work {
+			legacyGone = len(protected) == 0
+		} else {
+			var only []string
+			if len(protected) > 0 {
+				only = allowed
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), gigfacts.EventsTimeout)
+			res, rmErr := gigfacts.EventsRemove(ctx, false, only)
+			cancel()
+			for _, row := range res.CLIs {
+				reportEventRow(sink, row)
+			}
+			failures = append(failures, eventRowFailures(res)...)
+			legacyGone = rmErr == nil || len(res.CLIs) > 0
+			if rmErr != nil && len(res.CLIs) == 0 {
+				failures = append(failures, rmErr.Error())
+			}
+			for _, row := range res.CLIs {
+				if row.Action.Failed() {
+					legacyGone = false
+				}
+			}
+			if len(protected) > 0 {
+				legacyGone = false
+			}
+		}
 	}
+
+	outcome.gigEntriesGone = unsubGone && legacyGone && len(protected) == 0 && recordPathErr == nil
 	if !outcome.gigEntriesGone {
 		outcome.keepWhy = "gig could not remove every hook entry — the entries may still exec it"
 	}
 	return outcome, hooksFailure(failures, problems)
+}
+
+func findSubscriber(subs []gigfacts.SubscriberStatusRow, tool string) (gigfacts.SubscriberStatusRow, bool) {
+	for _, s := range subs {
+		if s.Tool == tool {
+			return s, true
+		}
+	}
+	return gigfacts.SubscriberStatusRow{}, false
+}
+
+func legacyEventsRecordPath(home string) string {
+	cfg := os.Getenv("XDG_CONFIG_HOME")
+	if cfg == "" && home != "" {
+		cfg = filepath.Join(home, ".config")
+	}
+	if cfg == "" {
+		return ""
+	}
+	return filepath.Join(cfg, "gig", "events.d", gigfacts.ToolName+".yaml")
+}
+
+func gigRelayInstallCommandLine() string {
+	return "gig hooks install --adopt " + gigfacts.ToolName
+}
+
+func gigSubscribeCommandLine(hookBin string) string {
+	return "gig hooks subscribe --by " + gigfacts.ToolName + " -- " + strings.Join(gigfacts.RelayHookArgv(hookBin), " ")
+}
+
+func gigUnsubscribeCommandLine() string {
+	return "gig hooks unsubscribe --by " + gigfacts.ToolName
 }
 
 // protectGigRows names the CLIs among gig's rm rows whose gig config is a file
@@ -1079,27 +1203,6 @@ func reasonGigCannotRemove(gigErr error) string {
 		return installHint("removing the hooks gig installed")
 	}
 	return "ask gig to remove the hooks: " + gigErr.Error()
-}
-
-// eventsRegistrationPending reports whether the events.d registration needs a
-// run on install: entries can be exactly current while the record behind them
-// is missing or stale (gig compares the config, not the record).
-func eventsRegistrationPending() (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gigsettings.Timeout)
-	defer cancel()
-	rows, err := gigfacts.EventsStatus(ctx)
-	if err != nil {
-		return true, err
-	}
-	for _, row := range rows {
-		if row.Tool != gigfacts.ToolName {
-			continue
-		}
-		if row.Present && (!row.Current || (row.Runnable != nil && !*row.Runnable)) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // eventsRecordPresent reports whether gig's events.d record at path exists. It

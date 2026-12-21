@@ -2660,13 +2660,13 @@ func TestGigVersionCheck(t *testing.T) {
 		hint    string
 	}{
 		{name: "missing", err: riff.ErrGigMissing, hint: "install gig with shll install gig (https://shll.ai/install)"},
-		{name: "older", version: "v0.5.16", hint: "v0.5.17"},
-		{name: "minimum", version: "v0.5.17", ok: true},
-		{name: "build metadata", version: "v0.5.17+local-build", ok: true},
-		{name: "prerelease", version: "v0.5.17-rc.1", hint: "v0.5.17"},
-		{name: "newer", version: "v0.6.1", ok: true},
+		{name: "older", version: "v0.6.9", hint: "v0.7.0"},
+		{name: "minimum", version: "v0.7.0", ok: true},
+		{name: "build metadata", version: "v0.7.0+local-build", ok: true},
+		{name: "prerelease", version: "v0.7.0-rc.1", hint: "v0.7.0"},
+		{name: "newer", version: "v0.7.1", ok: true},
 		{name: "development", version: "dev", ok: true},
-		{name: "older short version", version: "v0.5", hint: "v0.5.17"},
+		{name: "older short version", version: "v0.6", hint: "v0.7.0"},
 		{name: "read failure", err: fmt.Errorf("broken gig"), hint: "broken gig"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

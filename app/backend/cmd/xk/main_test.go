@@ -98,11 +98,13 @@ func TestMain(m *testing.M) {
 		return autostart.Status{}, nil
 	}
 	gigHooksFn = func(context.Context) ([]riff.GigHook, error) { return nil, riff.ErrGigMissing }
-	gigVersionFn = func(context.Context) (string, error) { return "v0.5.17", nil }
+	gigVersionFn = func(context.Context) (string, error) { return "v0.7.0", nil }
 	// The doctor agent-hooks row reads gig's status; the package default answers
 	// "no rows" without running the host's gig, and the row's tests inject their
 	// own reader.
-	eventsStatusFn = func(context.Context) ([]gigfacts.EventsStatusRow, error) { return nil, nil }
+	eventsStatusFn = func(context.Context) (gigfacts.HooksStatusResult, error) {
+		return gigfacts.HooksStatusResult{}, nil
+	}
 	installedEventCLIsFn = func(context.Context) ([]string, error) { return nil, nil }
 	// Keep unrelated doctor tests off any live daemon on the host.
 	tailscaleDoctorStatusFn = func(context.Context) (*tailnet.Status, error) {

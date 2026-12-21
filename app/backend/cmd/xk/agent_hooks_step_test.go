@@ -22,11 +22,11 @@ import (
 	"hexokit/internal/testutil"
 )
 
-// eventsInstallCalls returns the fake gig's `events install` invocations, split
-// by whether they were a dry run.
+// eventsInstallCalls returns the fake gig's `hooks|events install` invocations,
+// split by whether they were a dry run.
 func eventsInstallCalls(calls []testutil.GigCall) (dry, real [][]string) {
 	for _, c := range calls {
-		if len(c.Argv) < 2 || c.Argv[0] != "events" || c.Argv[1] != "install" {
+		if len(c.Argv) < 2 || (c.Argv[0] != "hooks" && c.Argv[0] != "events") || c.Argv[1] != "install" {
 			continue
 		}
 		isDry := false
@@ -47,15 +47,59 @@ func eventsInstallCalls(calls []testutil.GigCall) (dry, real [][]string) {
 func eventsRmCalls(calls []testutil.GigCall) [][]string {
 	var out [][]string
 	for _, c := range calls {
-		if len(c.Argv) >= 2 && c.Argv[0] == "events" && c.Argv[1] == "rm" {
+		if len(c.Argv) >= 2 && (c.Argv[0] == "hooks" || c.Argv[0] == "events") && c.Argv[1] == "rm" {
 			out = append(out, c.Argv)
 		}
 	}
 	return out
 }
 
-// Setup installs through gig and never edits the entries an older xk left: it
-// names them and points at teardown.
+func hooksSubscribeCalls(calls []testutil.GigCall) [][]string {
+	var out [][]string
+	for _, c := range calls {
+		if len(c.Argv) >= 2 && c.Argv[0] == "hooks" && c.Argv[1] == "subscribe" {
+			out = append(out, c.Argv)
+		}
+	}
+	return out
+}
+
+func hooksUnsubscribeCalls(calls []testutil.GigCall) [][]string {
+	var out [][]string
+	for _, c := range calls {
+		if len(c.Argv) >= 2 && c.Argv[0] == "hooks" && c.Argv[1] == "unsubscribe" {
+			out = append(out, c.Argv)
+		}
+	}
+	return out
+}
+
+func currentRelayStatus(hookBin string) string {
+	return testutil.GigResult(map[string]any{
+		"clis": []map[string]any{{
+			"cli": "claude", "tool": "gig", "path": "/home/u/.claude/settings.json",
+			"present": true, "current": true, "runnable": true, "detail": "",
+		}},
+		"subscribers": []map[string]any{{
+			"tool": "hexokit", "argv": gigfacts.RelayHookArgv(hookBin),
+			"moments": []string{}, "clis": []string{}, "runnable": true, "detail": "",
+		}},
+	})
+}
+
+func legacyHexokitStatus() string {
+	return testutil.GigResult(map[string]any{
+		"clis": []map[string]any{{
+			"cli": "claude", "tool": "hexokit", "path": "/home/u/.claude/settings.json",
+			"present": true, "current": true, "runnable": true, "detail": "",
+		}},
+		"subscribers": []any{},
+	})
+}
+
+// Setup installs gig's relay hooks with --adopt hexokit, subscribes hexokit,
+// and never edits the entries an older xk left: it names them and points at
+// teardown.
 func TestAgentSetupInstallsThroughGigAndLeavesOldEntries(t *testing.T) {
 	home, calls := setupSandbox(t, &testutil.GigStub{})
 
@@ -74,14 +118,20 @@ func TestAgentSetupInstallsThroughGigAndLeavesOldEntries(t *testing.T) {
 	}
 
 	launcher := selfpath.LauncherFor(home)
-	// The real call is restricted to exactly the CLIs the preview approved:
-	// every installed fixture CLI, in gig's order.
-	want := append([]string{"events", "install", "--by", "hexokit",
+	// The real relay call is restricted to exactly the CLIs the preview approved:
+	// every installed fixture CLI, in gig's order, with --adopt hexokit.
+	want := []string{"hooks", "install", "--adopt", "hexokit",
 		"--cli", "agy", "--cli", "claude", "--cli", "codex", "--cli", "copilot", "--cli", "kimi", "--cli", "opencode", "--cli", "pi",
-		"--json", "--", launcher, "agent", "hook"}, gigfactsHookArgvTail()...)
-	_, real := eventsInstallCalls(calls())
+		"--json"}
+	allCalls := calls()
+	_, real := eventsInstallCalls(allCalls)
 	if len(real) != 1 || !reflect.DeepEqual(real[0], want) {
 		t.Fatalf("install argv = %#v, want %#v", real, want)
+	}
+	wantSub := []string{"hooks", "subscribe", "--by", "hexokit", "--json", "--", launcher, "agent", "hook", "--gig-event"}
+	subs := hooksSubscribeCalls(allCalls)
+	if len(subs) != 1 || !reflect.DeepEqual(subs[0], wantSub) {
+		t.Fatalf("subscribe argv = %#v, want %#v", subs, wantSub)
 	}
 	if _, err := os.Stat(launcher); err != nil {
 		t.Errorf("the launcher must exist before the hooks exec it: %v", err)
@@ -93,12 +143,6 @@ func TestAgentSetupInstallsThroughGigAndLeavesOldEntries(t *testing.T) {
 	if !strings.Contains(out.String(), "xk agent teardown && xk agent setup") || !strings.Contains(out.String(), settingsPath) {
 		t.Errorf("missing the teardown hint, got: %s", out.String())
 	}
-}
-
-// gigfactsHookArgvTail is the placeholder tail gig substitutes at install
-// time.
-func gigfactsHookArgvTail() []string {
-	return []string{"--agent", "{cli}", "--chat-field={chat_field}", "--mid-turn-sources={mid_turn_sources}", "--idle-field={idle_field}", "--hook-format=" + gigfacts.HookFormat, "{moment}"}
 }
 
 func TestAgentSetupDryRunPassesDryRunAndWritesNothing(t *testing.T) {
@@ -131,11 +175,12 @@ func TestAgentSetupDryRunPassesDryRunAndWritesNothing(t *testing.T) {
 
 func TestAgentHooksStepNothingToDoNeedsNoConsent(t *testing.T) {
 	stub := testutil.GigStub{
-		EventsInstall: testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{
+		EventsStatus: currentRelayStatus("/usr/bin/rk"),
+		EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
 			{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
 			// A CLI that is not installed has no config to write: skipped rows
 			// are no pending change either.
-			{"cli": "gemini", "action": "skipped", "reason": "not installed"},
+			{"cli": "opencode", "action": "skipped", "reason": "not installed"},
 		}}),
 	}
 	home, calls := setupSandbox(t, &stub)
@@ -148,8 +193,12 @@ func TestAgentHooksStepNothingToDoNeedsNoConsent(t *testing.T) {
 	if !strings.Contains(chatter.String(), "agent hooks already installed — nothing to do") {
 		t.Errorf("missing the nothing-to-do line, got: %s", chatter.String())
 	}
-	if _, real := eventsInstallCalls(calls()); len(real) != 0 {
+	allCalls := calls()
+	if _, real := eventsInstallCalls(allCalls); len(real) != 0 {
 		t.Errorf("a nothing-to-do run wrote through gig: %v", real)
+	}
+	if subs := hooksSubscribeCalls(allCalls); len(subs) != 0 {
+		t.Errorf("a nothing-to-do run subscribed through gig: %v", subs)
 	}
 }
 
@@ -184,8 +233,8 @@ func TestAgentSetupFailedRowRunsOtherStepsAndFails(t *testing.T) {
 	}
 }
 
-func TestAgentSetupUninstallRunsLegacyRemovalThenGigRemove(t *testing.T) {
-	home, calls := setupSandbox(t, &testutil.GigStub{})
+func TestAgentSetupUninstallRunsLegacyRemovalThenGigUnsubscribeAndLegacyRm(t *testing.T) {
+	home, calls := setupSandbox(t, &testutil.GigStub{EventsStatus: currentRelayStatus("/usr/bin/xk")})
 	settingsPath := filepath.Join(home, ".claude", "settings.json")
 	if err := writeSettings(settingsPath, map[string]any{"hooks": map[string]any{"Stop": []any{gen2RkEntry("idle")}}}); err != nil {
 		t.Fatal(err)
@@ -195,8 +244,12 @@ func TestAgentSetupUninstallRunsLegacyRemovalThenGigRemove(t *testing.T) {
 	if err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader(""), true, consent{yes: true}); err != nil {
 		t.Fatalf("runAgentSetup --uninstall: %v", err)
 	}
-	if got := eventsRmCalls(calls()); len(got) == 0 {
-		t.Error("uninstall did not ask gig to remove its entries")
+	allCalls := calls()
+	if unsubs := hooksUnsubscribeCalls(allCalls); len(unsubs) != 1 || !reflect.DeepEqual(unsubs[0], []string{"hooks", "unsubscribe", "--by", "hexokit", "--json"}) {
+		t.Errorf("unsubscribe calls = %v, want 1", unsubs)
+	}
+	if rms := eventsRmCalls(allCalls); len(rms) != 0 {
+		t.Errorf("migrated relay uninstall must NEVER call hooks/events rm, got: %v", rms)
 	}
 	settings, _ := readSettings(settingsPath)
 	if countLegacyRkEntries(settings) != 0 {
@@ -236,11 +289,16 @@ func TestAgentSetupUsesStablePathWhenLauncherIsForeign(t *testing.T) {
 	if err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader(""), false, consent{yes: true}); err != nil {
 		t.Fatalf("runAgentSetup: %v", err)
 	}
-	_, real := eventsInstallCalls(calls())
+	allCalls := calls()
+	_, real := eventsInstallCalls(allCalls)
 	if len(real) != 1 {
 		t.Fatalf("install calls = %d, want 1", len(real))
 	}
-	argv := real[0]
+	subs := hooksSubscribeCalls(allCalls)
+	if len(subs) != 1 {
+		t.Fatalf("subscribe calls = %d, want 1", len(subs))
+	}
+	argv := subs[0]
 	i := 0
 	for ; i < len(argv) && argv[i] != "--"; i++ {
 	}
@@ -272,8 +330,11 @@ func orderingGig(t *testing.T) (log, snapshot string) {
 	installReal := testutil.GigResult(map[string]any{"by": "hexokit", "dry_run": false, "clis": []map[string]any{row("written")}})
 	rmDry := testutil.GigResult(map[string]any{"by": "hexokit", "dry_run": true, "clis": []map[string]any{{"cli": "claude", "path": "/x/.claude/settings.json", "action": "would-remove", "removed": 1}}})
 	rmReal := testutil.GigResult(map[string]any{"by": "hexokit", "dry_run": false, "clis": []map[string]any{{"cli": "claude", "path": "/x/.claude/settings.json", "action": "removed", "removed": 1}}})
-	status := testutil.GigResult([]map[string]any{{"cli": "claude", "tool": "hexokit", "path": "/x/.claude/settings.json",
-		"present": true, "current": true, "runnable": true, "detail": ""}})
+	status := testutil.GigResult(map[string]any{
+		"clis": []map[string]any{{"cli": "claude", "tool": "hexokit", "path": "/x/.claude/settings.json",
+			"present": true, "current": true, "runnable": true, "detail": ""}},
+		"subscribers": []any{},
+	})
 
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
@@ -282,7 +343,7 @@ func orderingGig(t *testing.T) (log, snapshot string) {
 	b.WriteString("snapshot() { : > " + shellq.Quote(snapshot) + "; while IFS= read -r _snap_line; do printf '%s\\n' \"$_snap_line\"; done < \"$RK_ORDERING_WATCHED\" >> " + shellq.Quote(snapshot) + " 2>/dev/null; return 0; }\n")
 	b.WriteString("{ echo '--CALL--'; for a in \"$@\"; do printf 'A:%s\\n' \"$a\"; done; } >> " + shellq.Quote(log) + "\n")
 	b.WriteString("case \"$1\" in\n")
-	b.WriteString("  --version) echo 'gig version v0.5.17' ;;\n")
+	b.WriteString("  --version) echo 'gig version v0.7.0' ;;\n")
 	// clis is needed on the uninstall path (the operator-skill enumeration
 	// reads gig's CLI list afresh); the committed fixture answers it.
 	fixture, err := gigfactstest.ClisFull()
@@ -290,7 +351,7 @@ func orderingGig(t *testing.T) (log, snapshot string) {
 		t.Fatal(err)
 	}
 	b.WriteString("  clis) printf '%s\\n' " + shellq.Quote(string(fixture)) + " ;;\n")
-	b.WriteString("  events) case \"$2\" in\n")
+	b.WriteString("  hooks|events) case \"$2\" in\n")
 	b.WriteString("    install) case \"$*\" in\n")
 	b.WriteString("      *--dry-run*) printf '%s\\n' " + shellq.Quote(installDry) + " ;;\n")
 	b.WriteString("      *) snapshot; printf '%s\\n' " + shellq.Quote(installReal) + " ;;\n")
@@ -300,8 +361,10 @@ func orderingGig(t *testing.T) (log, snapshot string) {
 	b.WriteString("      *) snapshot; printf '%s\\n' " + shellq.Quote(rmReal) + " ;;\n")
 	b.WriteString("    esac ;;\n")
 	b.WriteString("    status) printf '%s\\n' " + shellq.Quote(status) + " ;;\n")
+	b.WriteString("    subscribe) printf '%s\\n' '{\"schema\":1,\"result\":{\"by\":\"hexokit\",\"path\":\"/x/sub.yaml\",\"argv\":[],\"hooks_installed\":true}}' ;;\n")
+	b.WriteString("    unsubscribe) printf '%s\\n' '{\"schema\":1,\"result\":{\"by\":\"hexokit\",\"path\":\"/x/sub.yaml\",\"removed\":true}}' ;;\n")
 	b.WriteString("  esac ;;\n")
-	b.WriteString("  hook) exit 0 ;;\n")
+	b.WriteString("  context|hook) exit 0 ;;\n")
 	b.WriteString("esac\nexit 0\n")
 	if err := os.WriteFile(filepath.Join(dir, "gig"), []byte(b.String()), 0o755); err != nil {
 		t.Fatal(err)
@@ -353,7 +416,7 @@ func TestAgentSetupUninstallLegacyRemovalPrecedesGigRemove(t *testing.T) {
 	}
 	var realRm int
 	for _, call := range testutil.ReadGigCalls(t, log) {
-		if len(call.Argv) >= 2 && call.Argv[0] == "events" && call.Argv[1] == "rm" {
+		if len(call.Argv) >= 2 && (call.Argv[0] == "hooks" || call.Argv[0] == "events") && call.Argv[1] == "rm" {
 			dry := false
 			for _, a := range call.Argv {
 				if a == "--dry-run" {
@@ -403,7 +466,7 @@ func TestAgentSetupSeedsTheFactsCacheOnConsent(t *testing.T) {
 			t.Fatalf("runAgentSetup: %v", err)
 		}
 		cached, err := gigfacts.ReadCache()
-		if err != nil || len(cached.CLIs) != 8 {
+		if err != nil || len(cached.CLIs) != 7 {
 			t.Fatalf("cache after install = %d CLIs, %v; want the seeded v2 cache", len(cached.CLIs), err)
 		}
 	})
@@ -442,17 +505,14 @@ func TestAgentSetupDryRunReportsFailedRow(t *testing.T) {
 	}
 }
 
-// Entries unchanged but the events.d record missing: not nothing-to-do — the
-// re-run repairs the registration.
+// Legacy hexokit rows present even with unchanged preview: setup runs relay
+// install --adopt hexokit and subscribes hexokit.
 func TestAgentSetupRepairsMissingRegistration(t *testing.T) {
 	unchanged := testutil.GigStub{
-		EventsInstall: testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{
+		EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
 			{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
 		}}),
-		EventsStatus: testutil.GigResult([]map[string]any{{
-			"cli": "claude", "tool": "hexokit", "path": "/home/u/.claude/settings.json",
-			"present": true, "current": false, "runnable": true, "detail": "no events.d record — re-run install or rm",
-		}}),
+		EventsStatus: legacyHexokitStatus(),
 	}
 	_, calls := setupSandbox(t, &unchanged)
 	var out bytes.Buffer
@@ -460,23 +520,58 @@ func TestAgentSetupRepairsMissingRegistration(t *testing.T) {
 		t.Fatalf("runAgentSetup: %v", err)
 	}
 	if _, real := eventsInstallCalls(calls()); len(real) != 1 {
-		t.Errorf("real install calls = %d, want 1 (the registration repair)", len(real))
+		t.Errorf("real install calls = %d, want 1 (the adoption/registration repair)", len(real))
+	}
+	if subs := hooksSubscribeCalls(calls()); len(subs) != 1 {
+		t.Errorf("subscribe calls = %d, want 1", len(subs))
 	}
 	if strings.Contains(out.String(), "nothing to do") {
-		t.Errorf("a missing registration must not read as nothing-to-do: %s", out.String())
+		t.Errorf("a missing registration/subscription must not read as nothing-to-do: %s", out.String())
 	}
 }
 
-// Every CLI absent but the registration record still on disk: the uninstall
-// removes the leftover record. The decision comes from the record path the rm
-// preview names, not from status rows — gig reports zero rows when no CLI is
-// installed.
+// Relay hooks unchanged on disk, only hexokit subscriber missing/unrunnable:
+// setup skips `hooks install` and runs `hooks subscribe` only.
+func TestAgentSetupSubscribesWithoutReinstallingCurrentRelay(t *testing.T) {
+	stub := testutil.GigStub{
+		EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
+			{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
+		}}),
+		EventsStatus: testutil.GigResult(map[string]any{
+			"clis": []map[string]any{{
+				"cli": "claude", "tool": "gig", "path": "/home/u/.claude/settings.json",
+				"present": true, "current": true, "runnable": true, "detail": "",
+			}},
+			"subscribers": []any{},
+		}),
+	}
+	_, calls := setupSandbox(t, &stub)
+	var out bytes.Buffer
+	if err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader(""), false, consent{yes: true}); err != nil {
+		t.Fatalf("runAgentSetup: %v", err)
+	}
+	if _, real := eventsInstallCalls(calls()); len(real) != 0 {
+		t.Errorf("relay install calls = %d, want 0 when relay is already current", len(real))
+	}
+	if subs := hooksSubscribeCalls(calls()); len(subs) != 1 {
+		t.Errorf("subscribe calls = %d, want 1", len(subs))
+	}
+}
+
+// Every CLI absent but the legacy registration record still on disk: the
+// uninstall removes the leftover record.
 func TestAgentSetupUninstallRemovesLeftoverRegistration(t *testing.T) {
-	record := filepath.Join(t.TempDir(), "hexokit.yaml")
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	record := filepath.Join(cfgDir, "gig", "events.d", "hexokit.yaml")
+	if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(record, []byte("argv: []\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, calls := setupSandbox(t, &testutil.GigStub{
+		EventsStatus: legacyHexokitStatus(),
 		EventsRemove: testutil.GigResult(map[string]any{
 			"by": "hexokit", "record": record,
 			"clis": []map[string]any{{"cli": "claude", "action": "absent"}},
@@ -488,7 +583,7 @@ func TestAgentSetupUninstallRemovesLeftoverRegistration(t *testing.T) {
 	}
 	var realRm int
 	for _, call := range calls() {
-		if len(call.Argv) >= 2 && call.Argv[0] == "events" && call.Argv[1] == "rm" {
+		if len(call.Argv) >= 2 && (call.Argv[0] == "hooks" || call.Argv[0] == "events") && call.Argv[1] == "rm" {
 			dry := false
 			for _, a := range call.Argv {
 				if a == "--dry-run" {
@@ -510,28 +605,29 @@ func TestAgentSetupUninstallRemovesLeftoverRegistration(t *testing.T) {
 
 // scriptedGig writes a fake gig whose install answer differs between the
 // dry-run preview and the real call, so a test can reproduce a real-write
-// failure. argv is recorded; status answers current rows.
+// failure. argv is recorded; status answers unsubscribed legacy/relay rows.
 func scriptedGig(t *testing.T, dry, real string, exit int) (log string) {
 	t.Helper()
 	dir := t.TempDir()
 	log = filepath.Join(dir, "gig-calls.log")
-	status := testutil.GigResult([]map[string]any{{"cli": "claude", "tool": "hexokit", "path": "/x/.claude/settings.json",
-		"present": true, "current": true, "runnable": true, "detail": ""}})
+	status := legacyHexokitStatus()
 
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("{ echo '--CALL--'; for a in \"$@\"; do printf 'A:%s\\n' \"$a\"; done; } >> " + shellq.Quote(log) + "\n")
 	b.WriteString("case \"$1\" in\n")
-	b.WriteString("  --version) echo 'gig version v0.5.17' ;;\n")
-	b.WriteString("  events) case \"$2\" in\n")
+	b.WriteString("  --version) echo 'gig version v0.7.0' ;;\n")
+	b.WriteString("  hooks|events) case \"$2\" in\n")
 	b.WriteString("    install) case \"$*\" in\n")
 	b.WriteString("      *--dry-run*) printf '%s\\n' " + shellq.Quote(dry) + " ;;\n")
 	b.WriteString(fmt.Sprintf("      *) printf '%%s\\n' %s; exit %d ;;\n", shellq.Quote(real), exit))
 	b.WriteString("    esac ;;\n")
 	b.WriteString("    rm) exit 0 ;;\n")
 	b.WriteString("    status) printf '%s\\n' " + shellq.Quote(status) + " ;;\n")
+	b.WriteString("    subscribe) printf '%s\\n' '{\"schema\":1,\"result\":{\"by\":\"hexokit\",\"path\":\"/x/sub.yaml\",\"argv\":[],\"hooks_installed\":true}}' ;;\n")
+	b.WriteString("    unsubscribe) printf '%s\\n' '{\"schema\":1,\"result\":{\"by\":\"hexokit\",\"path\":\"/x/sub.yaml\",\"removed\":true}}' ;;\n")
 	b.WriteString("  esac ;;\n")
-	b.WriteString("  hook) exit 0 ;;\n")
+	b.WriteString("  context|hook) exit 0 ;;\n")
 	b.WriteString("esac\nexit 0\n")
 	if err := os.WriteFile(filepath.Join(dir, "gig"), []byte(b.String()), 0o755); err != nil {
 		t.Fatal(err)
@@ -651,11 +747,15 @@ func TestAgentSetupRepairsStaleFactsCacheOnCurrentHooks(t *testing.T) {
 
 	t.Run("consented rerun repairs the cache", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		home, _ := setupSandbox(t, &testutil.GigStub{})
+		// Point status at the launcher path this home's setup will resolve.
 		setupSandbox(t, &testutil.GigStub{
-			EventsInstall: testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{
+			EventsStatus: currentRelayStatus(selfpath.LauncherFor(home)),
+			EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
 				{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
 			}}),
 		})
+		t.Setenv("HOME", home)
 		seedV1(t)
 		var out bytes.Buffer
 		if err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader(""), false, consent{yes: true}); err != nil {
@@ -665,7 +765,7 @@ func TestAgentSetupRepairsStaleFactsCacheOnCurrentHooks(t *testing.T) {
 			t.Errorf("expected the nothing-to-do line, got: %s", out.String())
 		}
 		cached, err := gigfacts.ReadCache()
-		if err != nil || len(cached.CLIs) != 8 {
+		if err != nil || len(cached.CLIs) != 7 {
 			t.Fatalf("cache after the rerun = %d CLIs, %v; want the refreshed v2 cache", len(cached.CLIs), err)
 		}
 		if _, ok := cached.LookupComm("claude"); !ok {
@@ -675,11 +775,14 @@ func TestAgentSetupRepairsStaleFactsCacheOnCurrentHooks(t *testing.T) {
 
 	t.Run("dry run leaves the v1 cache", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		home, _ := setupSandbox(t, &testutil.GigStub{})
 		setupSandbox(t, &testutil.GigStub{
-			EventsInstall: testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{
+			EventsStatus: currentRelayStatus(selfpath.LauncherFor(home)),
+			EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
 				{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
 			}}),
 		})
+		t.Setenv("HOME", home)
 		seedV1(t)
 		var out bytes.Buffer
 		if err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader(""), false, consent{dryRun: true}); err != nil {
@@ -715,15 +818,14 @@ func scriptedEventsGig(t *testing.T, s scriptedEvents) (log string) {
 	t.Helper()
 	dir := t.TempDir()
 	log = filepath.Join(dir, "gig-calls.log")
-	status := testutil.GigResult([]map[string]any{{"cli": "claude", "tool": "hexokit", "path": "/x/.claude/settings.json",
-		"present": true, "current": true, "runnable": true, "detail": ""}})
+	status := legacyHexokitStatus()
 
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("{ echo '--CALL--'; for a in \"$@\"; do printf 'A:%s\\n' \"$a\"; done; } >> " + shellq.Quote(log) + "\n")
 	b.WriteString("case \"$1\" in\n")
-	b.WriteString("  --version) echo 'gig version v0.5.17' ;;\n")
-	b.WriteString("  events) case \"$2\" in\n")
+	b.WriteString("  --version) echo 'gig version v0.7.0' ;;\n")
+	b.WriteString("  hooks|events) case \"$2\" in\n")
 	b.WriteString("    install) case \"$*\" in\n")
 	if s.installDry != "" {
 		b.WriteString("      *--dry-run*) printf '%s\\n' " + shellq.Quote(s.installDry) + " ;;\n")
@@ -744,8 +846,10 @@ func scriptedEventsGig(t *testing.T, s scriptedEvents) (log string) {
 	}
 	b.WriteString("    esac ;;\n")
 	b.WriteString("    status) printf '%s\\n' " + shellq.Quote(status) + " ;;\n")
+	b.WriteString("    subscribe) printf '%s\\n' '{\"schema\":1,\"result\":{\"by\":\"hexokit\",\"path\":\"/x/sub.yaml\",\"argv\":[],\"hooks_installed\":true}}' ;;\n")
+	b.WriteString("    unsubscribe) printf '%s\\n' '{\"schema\":1,\"result\":{\"by\":\"hexokit\",\"path\":\"/x/sub.yaml\",\"removed\":true}}' ;;\n")
 	b.WriteString("  esac ;;\n")
-	b.WriteString("  hook) exit 0 ;;\n")
+	b.WriteString("  context|hook) exit 0 ;;\n")
 	b.WriteString("esac\nexit 0\n")
 	if err := os.WriteFile(filepath.Join(dir, "gig"), []byte(b.String()), 0o755); err != nil {
 		t.Fatal(err)
@@ -843,12 +947,18 @@ func TestAgentSetupRealInstallIsRestrictedToApprovedCLIs(t *testing.T) {
 // Uninstall inspects the record path gig names with Lstat: a dangling symlink
 // is still a record, so the real rm runs.
 func TestAgentSetupUninstallSeesDanglingRecordSymlink(t *testing.T) {
-	dir := t.TempDir()
-	record := filepath.Join(dir, "hexokit.yaml")
-	if err := os.Symlink(filepath.Join(dir, "gone.yaml"), record); err != nil {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	recordDir := filepath.Join(cfgDir, "gig", "events.d")
+	if err := os.MkdirAll(recordDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(recordDir, "hexokit.yaml")
+	if err := os.Symlink(filepath.Join(recordDir, "gone.yaml"), record); err != nil {
 		t.Fatal(err)
 	}
 	_, calls := setupSandbox(t, &testutil.GigStub{
+		EventsStatus: legacyHexokitStatus(),
 		EventsRemove: testutil.GigResult(map[string]any{
 			"by": "hexokit", "record": record,
 			"clis": []map[string]any{{"cli": "claude", "action": "absent"}},
@@ -886,7 +996,12 @@ func TestAgentSetupUninstallReportsUninspectableRecord(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission checks do not apply to root")
 	}
-	dir := t.TempDir()
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	dir := filepath.Join(cfgDir, "gig", "events.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	record := filepath.Join(dir, "hexokit.yaml")
 	if err := os.WriteFile(record, []byte("argv: []\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -897,6 +1012,7 @@ func TestAgentSetupUninstallReportsUninspectableRecord(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
 	_, _ = setupSandbox(t, &testutil.GigStub{
+		EventsStatus: legacyHexokitStatus(),
 		EventsRemove: testutil.GigResult(map[string]any{
 			"by": "hexokit", "record": record,
 			"clis": []map[string]any{{"cli": "claude", "action": "absent"}},
@@ -974,7 +1090,8 @@ func TestAgentSetupRepairsCurrentHooksCacheOnlyOnAffirmativeConsent(t *testing.T
 	t.Cleanup(func() { gigFactsLoadFn, gigFactsReloadFn, gigFactsCurrentCacheFn = orig, origReload, origCurrent })
 
 	unchanged := &testutil.GigStub{
-		EventsInstall: testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{
+		EventsStatus: currentRelayStatus("/usr/bin/rk"),
+		EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
 			{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
 		}}),
 	}
@@ -1034,7 +1151,7 @@ func TestAgentSetupRepairsCurrentHooksCacheOnlyOnAffirmativeConsent(t *testing.T
 			t.Fatalf("agentHooksStep: %v", err)
 		}
 		cached, err := gigfacts.ReadCache()
-		if err != nil || len(cached.CLIs) != 8 {
+		if err != nil || len(cached.CLIs) != 7 {
 			t.Fatalf("cache after consenting = %d CLIs, %v; want the refreshed cache", len(cached.CLIs), err)
 		}
 	})
@@ -1045,7 +1162,7 @@ func TestAgentSetupRepairsCurrentHooksCacheOnlyOnAffirmativeConsent(t *testing.T
 // and, on consent, removed.
 func TestAgentSetupUninstallRemovesLegacyWhenRMPreviewFails(t *testing.T) {
 	refusal := `{"schema":1,"error":{"message":"cannot read the events record"}}`
-	home, _ := setupSandbox(t, &testutil.GigStub{EventsRemove: refusal, EventsRemoveExit: 1})
+	home, _ := setupSandbox(t, &testutil.GigStub{EventsStatus: legacyHexokitStatus(), EventsRemove: refusal, EventsRemoveExit: 1})
 	claudePath := filepath.Join(home, ".claude", "settings.json")
 	if err := writeSettings(claudePath, map[string]any{"hooks": map[string]any{"Stop": []any{gen2RkEntry("idle")}}}); err != nil {
 		t.Fatal(err)
@@ -1065,7 +1182,7 @@ func TestAgentSetupUninstallRemovesLegacyWhenRMPreviewFails(t *testing.T) {
 // writes nothing.
 func TestAgentSetupUninstallRMPreviewFailureDryRunWritesNothing(t *testing.T) {
 	refusal := `{"schema":1,"error":{"message":"cannot read the events record"}}`
-	home, _ := setupSandbox(t, &testutil.GigStub{EventsRemove: refusal, EventsRemoveExit: 1})
+	home, _ := setupSandbox(t, &testutil.GigStub{EventsStatus: legacyHexokitStatus(), EventsRemove: refusal, EventsRemoveExit: 1})
 	claudePath := filepath.Join(home, ".claude", "settings.json")
 	if err := writeSettings(claudePath, map[string]any{"hooks": map[string]any{"Stop": []any{gen2RkEntry("idle")}}}); err != nil {
 		t.Fatal(err)
@@ -1090,7 +1207,12 @@ func TestAgentSetupNonTTYRefusalKeepsRecordDiagnostics(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission checks do not apply to root")
 	}
-	dir := t.TempDir()
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	dir := filepath.Join(cfgDir, "gig", "events.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	record := filepath.Join(dir, "hexokit.yaml")
 	if err := os.WriteFile(record, []byte("argv: []\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1101,6 +1223,7 @@ func TestAgentSetupNonTTYRefusalKeepsRecordDiagnostics(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
 	_, _ = setupSandbox(t, &testutil.GigStub{
+		EventsStatus: legacyHexokitStatus(),
 		EventsRemove: testutil.GigResult(map[string]any{
 			"by": "hexokit", "record": record,
 			"clis": []map[string]any{{"cli": "claude", "action": "absent"}},
@@ -1160,15 +1283,17 @@ func TestAgentSetupUninstallKeepsLauncherWhenHooksDeclined(t *testing.T) {
 		t.Fatalf("the install must leave the launcher: %v", err)
 	}
 
-	// Decline the hooks removal, accept every later removal including the
-	// pointer's own prompt: the pointer must still stay.
+	// Switch stub status to reflect the subscribed state, then decline the
+	// hooks unsubscribe prompt and accept every later removal.
+	setupSandbox(t, &testutil.GigStub{EventsStatus: currentRelayStatus(launcher)})
+	t.Setenv("HOME", home)
 	out.Reset()
 	err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader("n\ny\ny\ny\ny\ny\ny\ny\n"), true, consent{stdinIsTTY: true})
 	if err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
 	if _, statErr := os.Lstat(launcher); statErr != nil {
-		t.Errorf("the launcher was removed while gig's entries remain: %v", statErr)
+		t.Errorf("the launcher was removed while hexokit is still subscribed: %v", statErr)
 	}
 	if !strings.Contains(out.String(), "keeping the pointer") {
 		t.Errorf("missing the keep note, got: %s", out.String())
@@ -1214,7 +1339,7 @@ func TestAgentSetupUninstallKeepsLauncherWhenGigRmFails(t *testing.T) {
 // launcher stays.
 func TestAgentSetupUninstallKeepsLauncherWhenGigCannotRemove(t *testing.T) {
 	refusal := `{"schema":1,"error":{"message":"cannot read the events record"}}`
-	home, _ := setupSandbox(t, &testutil.GigStub{EventsRemove: refusal, EventsRemoveExit: 1})
+	home, _ := setupSandbox(t, &testutil.GigStub{EventsStatus: legacyHexokitStatus(), EventsRemove: refusal, EventsRemoveExit: 1})
 	launcher := selfpath.LauncherFor(home)
 	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
 		t.Fatal(err)
@@ -1305,7 +1430,7 @@ func TestAgentSetupReportsUnwritableFactsCache(t *testing.T) {
 // reach stderr alongside gig's own reason.
 func TestAgentSetupUninstallRMPreviewFailureJoinsScanProblems(t *testing.T) {
 	refusal := `{"schema":1,"error":{"message":"cannot read the events record"}}`
-	home, _ := setupSandbox(t, &testutil.GigStub{EventsRemove: refusal, EventsRemoveExit: 1})
+	home, _ := setupSandbox(t, &testutil.GigStub{EventsStatus: legacyHexokitStatus(), EventsRemove: refusal, EventsRemoveExit: 1})
 	kimiPath := filepath.Join(home, ".kimi-code", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(kimiPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -1363,10 +1488,11 @@ func copilotFileWith(t *testing.T, command string) string {
 	return string(data) + "\n"
 }
 
-// Teardown removes both halves — gig's entries through `gig events rm` and the
-// old entries an older xk wrote — and touches nothing else setup manages.
+// Teardown unsubscribes hexokit from gig's relay (never removing gig's relay
+// hooks) and removes any old entries an older xk wrote, while touching
+// nothing else setup manages.
 func TestAgentTeardownRemovesGigAndOldEntries(t *testing.T) {
-	home, calls := setupSandbox(t, &testutil.GigStub{})
+	home, calls := setupSandbox(t, &testutil.GigStub{EventsStatus: currentRelayStatus("/usr/bin/xk")})
 	settingsPath := filepath.Join(home, ".claude", "settings.json")
 	if err := writeSettings(settingsPath, map[string]any{"model": "opus", "hooks": map[string]any{"Stop": []any{gen3RkEntry("idle")}}}); err != nil {
 		t.Fatal(err)
@@ -1387,8 +1513,12 @@ func TestAgentTeardownRemovesGigAndOldEntries(t *testing.T) {
 	if countLegacyRkEntries(settings) != 0 || settings["model"] != "opus" {
 		t.Errorf("after teardown %v; want the old entry gone and the rest kept", settings)
 	}
-	if got := realRmCalls(calls()); got != 1 {
-		t.Errorf("gig events rm calls = %d, want 1", got)
+	allCalls := calls()
+	if got := hooksUnsubscribeCalls(allCalls); len(got) != 1 {
+		t.Errorf("gig hooks unsubscribe calls = %d, want 1", len(got))
+	}
+	if got := eventsRmCalls(allCalls); len(got) != 0 {
+		t.Errorf("relay teardown must never remove gig's relay hooks, got rm calls: %v", got)
 	}
 	if _, err := os.Lstat(launcher); err != nil {
 		t.Errorf("teardown removed the launcher, which only --uninstall removes: %v", err)
@@ -1506,11 +1636,14 @@ func TestAgentSetupRefreshesASeedWithChangedFacts(t *testing.T) {
 	t.Cleanup(func() { gigFactsLoadFn, gigFactsReloadFn, gigFactsCurrentCacheFn = origLoad, origReload, origCurrent })
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	home, _ := setupSandbox(t, &testutil.GigStub{})
 	setupSandbox(t, &testutil.GigStub{
-		EventsInstall: testutil.GigResult(map[string]any{"by": "hexokit", "clis": []map[string]any{
+		EventsStatus: currentRelayStatus(selfpath.LauncherFor(home)),
+		EventsInstall: testutil.GigResult(map[string]any{"by": "gig", "clis": []map[string]any{
 			{"cli": "claude", "path": "/home/u/.claude/settings.json", "action": "unchanged"},
 		}}),
 	})
+	t.Setenv("HOME", home)
 	id, err := gigfacts.CurrentIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -1524,7 +1657,7 @@ func TestAgentSetupRefreshesASeedWithChangedFacts(t *testing.T) {
 		t.Fatalf("runAgentSetup: %v", err)
 	}
 	cached, err := gigfacts.ReadCache()
-	if err != nil || len(cached.CLIs) != 8 {
+	if err != nil || len(cached.CLIs) != 7 {
 		t.Fatalf("seed after the rerun = %d CLIs, %v; want gig's current facts", len(cached.CLIs), err)
 	}
 }

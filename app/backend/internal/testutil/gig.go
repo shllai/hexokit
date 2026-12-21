@@ -623,6 +623,8 @@ func (a GigWhoChat) JSON(ref string) string {
 
 // GigStub configures the fake `gig` binary WriteGig installs.
 type GigStub struct {
+	// Version overrides `gig --version`; empty defaults to "v0.7.0".
+	Version string
 	// Who is the stdout of `gig who`; a zero GigWho prints a plain Claude session.
 	Who GigWho
 	// WhoExit makes `gig who` exit with this code (stdout empty) when non-zero.
@@ -661,12 +663,20 @@ type GigStub struct {
 	EventsInstallExit int
 	EventsRemove      string
 	EventsRemoveExit  int
-	// EventsStatus is the stdout of `gig events status --json`; empty derives
-	// one current hexokit row per fixture CLI. EventsStatusExit prints the rows
-	// and exits with that code (gig exits 1 when a row is stale or dangling).
+	// EventsStatus is the stdout of `gig hooks|events status --json`; empty
+	// derives the v0.7.0 object shape `{"clis": [...], "subscribers": []}` with
+	// one current gig relay row per installed fixture CLI. EventsStatusExit
+	// prints the payload and exits with that code (gig exits 1 when a row is
+	// stale or dangling).
 	EventsStatus     string
 	EventsStatusExit int
-	// HookAddExit and HookRmExit make `gig hook add` / `gig hook rm` fail with a
+	// HooksSubscribe and HooksUnsubscribe override `gig hooks subscribe|unsubscribe --json`;
+	// empty derives a valid schema-1 result.
+	HooksSubscribe       string
+	HooksSubscribeExit   int
+	HooksUnsubscribe     string
+	HooksUnsubscribeExit int
+	// HookAddExit and HookRmExit make `gig context|hook add` / `rm` fail with a
 	// message on stderr.
 	HookAddExit int
 	HookRmExit  int
@@ -741,6 +751,11 @@ func writeGig(dir string, g GigStub) (string, error) {
 	}
 	b.WriteString("} >> " + shQuote(log) + "\n")
 	b.WriteString("case \"$1\" in\n")
+	ver := g.Version
+	if ver == "" {
+		ver = "v0.7.0"
+	}
+	b.WriteString("  --version) echo " + shQuote("gig version "+ver) + "; exit 0 ;;\n")
 	b.WriteString("  chat)\n    case \"$2\" in\n      path)\n")
 	b.WriteString("        case \"$3\" in\n")
 	for _, ref := range sortedKeys(g.ChatPaths) {
@@ -851,21 +866,27 @@ func writeGig(dir string, g GigStub) (string, error) {
 		b.WriteString("          *) printf '%s\\n' " + shQuote(GigRefusal("operational", `unknown CLI`)) + "; echo 'gig: unknown CLI' >&2; exit 1 ;;\n")
 	}
 	b.WriteString("        esac ;;\n    esac ;;\n")
-	b.WriteString("  events)\n    case \"$2\" in\n")
+	b.WriteString("  hooks|events)\n    case \"$2\" in\n")
 	b.WriteString("      install)\n")
 	b.WriteString("        case \"$*\" in\n")
-	b.WriteString("          *--dry-run*) printf '%s\\n' " + shQuote(fixtureEvents(g, true, true)) + " ;;\n")
-	b.WriteString("          *) printf '%s\\n' " + shQuote(fixtureEvents(g, true, false)) + " ;;\n")
+	b.WriteString("          *--adopt*--dry-run*|*--dry-run*--adopt*) printf '%s\\n' " + shQuote(fixtureEvents(g, true, true, true)) + " ;;\n")
+	b.WriteString("          *--adopt*) printf '%s\\n' " + shQuote(fixtureEvents(g, true, false, true)) + " ;;\n")
+	b.WriteString("          *--dry-run*) printf '%s\\n' " + shQuote(fixtureEvents(g, true, true, false)) + " ;;\n")
+	b.WriteString("          *) printf '%s\\n' " + shQuote(fixtureEvents(g, true, false, false)) + " ;;\n")
 	b.WriteString("        esac\n")
 	b.WriteString("        exit " + itoa(g.EventsInstallExit) + " ;;\n")
 	b.WriteString("      rm)\n")
 	b.WriteString("        case \"$*\" in\n")
-	b.WriteString("          *--dry-run*) printf '%s\\n' " + shQuote(fixtureEvents(g, false, true)) + " ;;\n")
-	b.WriteString("          *) printf '%s\\n' " + shQuote(fixtureEvents(g, false, false)) + " ;;\n")
+	b.WriteString("          *--dry-run*) printf '%s\\n' " + shQuote(fixtureEvents(g, false, true, false)) + " ;;\n")
+	b.WriteString("          *) printf '%s\\n' " + shQuote(fixtureEvents(g, false, false, false)) + " ;;\n")
 	b.WriteString("        esac\n")
 	b.WriteString("        exit " + itoa(g.EventsRemoveExit) + " ;;\n")
 	b.WriteString("      status)\n")
 	b.WriteString("        printf '%s\\n' " + shQuote(fixtureEventsStatus(g)) + "; exit " + itoa(g.EventsStatusExit) + " ;;\n")
+	b.WriteString("      subscribe)\n")
+	b.WriteString("        printf '%s\\n' " + shQuote(fixtureHooksSubscribe(g)) + "; exit " + itoa(g.HooksSubscribeExit) + " ;;\n")
+	b.WriteString("      unsubscribe)\n")
+	b.WriteString("        printf '%s\\n' " + shQuote(fixtureHooksUnsubscribe(g)) + "; exit " + itoa(g.HooksUnsubscribeExit) + " ;;\n")
 	b.WriteString("    esac ;;\n")
 	b.WriteString("  role)\n")
 	if g.RoleLsExit != 0 {
@@ -879,14 +900,14 @@ func writeGig(dir string, g GigStub) (string, error) {
 	} else {
 		b.WriteString("    printf '%s\\n' " + shQuote(g.PresetLs) + "; exit 0 ;;\n")
 	}
-	b.WriteString("  hook)\n    case \"$2\" in\n")
+	b.WriteString("  context|hook)\n    case \"$2\" in\n")
 	if g.HookLsExit != 0 {
-		b.WriteString("      ls) echo 'gig: hook ls failed' >&2; exit " + itoa(g.HookLsExit) + " ;;\n")
+		b.WriteString("      ls) echo 'gig: context ls failed' >&2; exit " + itoa(g.HookLsExit) + " ;;\n")
 	} else {
 		b.WriteString("      ls) printf '%s\\n' " + shQuote(g.HookLs) + "; exit 0 ;;\n")
 	}
-	b.WriteString("      add) echo 'gig: hook add refused' >&2; exit " + itoa(g.HookAddExit) + " ;;\n")
-	b.WriteString("      rm) echo 'gig: hook rm refused' >&2; exit " + itoa(g.HookRmExit) + " ;;\n")
+	b.WriteString("      add) echo 'gig: context add refused' >&2; exit " + itoa(g.HookAddExit) + " ;;\n")
+	b.WriteString("      rm) echo 'gig: context rm refused' >&2; exit " + itoa(g.HookRmExit) + " ;;\n")
 	b.WriteString("    esac ;;\n")
 	b.WriteString("esac\nexit 0\n")
 	return log, os.WriteFile(filepath.Join(dir, "gig"), []byte(b.String()), 0o755)
@@ -1003,7 +1024,7 @@ func fixtureSkillsDirs(g GigStub, cli string) string {
 // removed/would-remove row on rm, and a skipped/absent row for a CLI that is
 // not installed. A configured EventsInstall/EventsRemove replaces the whole
 // document.
-func fixtureEvents(g GigStub, install, dryRun bool) string {
+func fixtureEvents(g GigStub, install, dryRun, relay bool) string {
 	if install && g.EventsInstall != "" {
 		return g.EventsInstall
 	}
@@ -1030,11 +1051,17 @@ func fixtureEvents(g GigStub, install, dryRun bool) string {
 		}
 		actions = append(actions, row)
 	}
-	return GigResult(map[string]any{"by": "hexokit", "dry_run": dryRun, "clis": actions})
+	res := map[string]any{"by": "hexokit", "dry_run": dryRun, "clis": actions}
+	if install && relay {
+		res["by"] = "gig"
+		res["adopted"] = []string{"hexokit"}
+	}
+	return GigResult(res)
 }
 
-// fixtureEventsStatus derives a current hexokit row per installed fixture CLI.
-// A configured EventsStatus replaces the whole document.
+// fixtureEventsStatus derives the v0.7.0 object shape with one current gig
+// relay row per installed fixture CLI and an empty subscribers list. A
+// configured EventsStatus replaces the whole document.
 func fixtureEventsStatus(g GigStub) string {
 	if g.EventsStatus != "" {
 		return g.EventsStatus
@@ -1045,11 +1072,39 @@ func fixtureEventsStatus(g GigStub) string {
 			continue
 		}
 		rows = append(rows, map[string]any{
-			"cli": c.Name, "tool": "hexokit", "path": "~/" + c.Name + "/hooks.json",
+			"cli": c.Name, "tool": "gig", "path": "~/" + c.Name + "/hooks.json",
 			"present": true, "current": true, "runnable": true, "detail": "",
 		})
 	}
-	return GigResult(rows)
+	return GigResult(map[string]any{
+		"clis":        rows,
+		"subscribers": []any{},
+	})
+}
+
+func fixtureHooksSubscribe(g GigStub) string {
+	if g.HooksSubscribe != "" {
+		return g.HooksSubscribe
+	}
+	return GigResult(map[string]any{
+		"by":              "hexokit",
+		"path":            "~/.config/gig/subscribers.d/hexokit.yaml",
+		"argv":            []string{"/usr/bin/xk", "agent", "hook", "--gig-event"},
+		"moments":         []string{},
+		"clis":            []string{},
+		"hooks_installed": true,
+	})
+}
+
+func fixtureHooksUnsubscribe(g GigStub) string {
+	if g.HooksUnsubscribe != "" {
+		return g.HooksUnsubscribe
+	}
+	return GigResult(map[string]any{
+		"by":      "hexokit",
+		"path":    "~/.config/gig/subscribers.d/hexokit.yaml",
+		"removed": true,
+	})
 }
 
 func pick(cond bool, yes, no string) string {

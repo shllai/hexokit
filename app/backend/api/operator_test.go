@@ -1366,10 +1366,13 @@ func TestOperatorRequestTranscriptGates(t *testing.T) {
 		return rec
 	}
 
-	t.Run("copilot chats cannot be located", func(t *testing.T) {
+	t.Run("unlocatable CLI chats cannot be located", func(t *testing.T) {
 		sf := &mockSessionFetcher{result: copilotSessions()}
 		ops := &mockTmuxOps{}
-		router, _ := newChatTestRouter(t, sf, ops)
+		router, s := newChatTestRouter(t, sf, ops)
+		facts := gigfacts.Facts{CLIs: []gigfacts.CLI{{Name: "copilot", Installed: true}}}
+		s.SetGigFactsSnapshot(func() gigfacts.Snapshot { return gigfacts.Snapshot{Facts: facts} })
+		s.SetChatLocator(gigfacts.NewChatLocatorResolved(func() gigfacts.Facts { return facts }, nil))
 		rec := post(t, router, ops)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())

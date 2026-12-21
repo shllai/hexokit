@@ -1002,17 +1002,26 @@ func TestRunAgentHookKimiStampsProviderTokenNotComm(t *testing.T) {
 
 func TestRunAgentHookGeminiWalksToNodeAncestor(t *testing.T) {
 	t.Setenv("TMUX_PANE", "%15")
-	// gemini is a bundled node script: gig's host rule matches the `node`
-	// ancestor only when its first argument is the gemini binary.
+	// Scripted node CLI: gig's host rule matches the `node` ancestor only when
+	// its first argument is the CLI's binary.
+	origCache := gigFactsCacheFn
+	gigFactsCacheFn = func() (gigfacts.Facts, error) {
+		return gigfacts.Facts{CLIs: []gigfacts.CLI{{
+			Name:    "scriptcli",
+			Process: gigfacts.Process{Binary: "scriptcli", Comm: []string{"scriptcli"}, Host: "node"},
+		}}}, nil
+	}
+	t.Cleanup(func() { gigFactsCacheFn = origCache })
+
 	rec := captureWrite(t)
 	origComm, origArgs := processCommFn, processArgsFn
 	processCommFn = func(_ context.Context, _ int) string { return "node" }
-	processArgsFn = func(_ context.Context, _ int) []string { return []string{"node", "/usr/local/bin/gemini"} }
+	processArgsFn = func(_ context.Context, _ int) []string { return []string{"node", "/usr/local/bin/scriptcli"} }
 	t.Cleanup(func() { processCommFn, processArgsFn = origComm, origArgs })
 
-	runAgentHook(context.Background(), "gemini", "active", hookFlagSet{})
+	runAgentHook(context.Background(), "scriptcli", "active", hookFlagSet{})
 	if !rec.called || rec.pid <= 0 {
-		t.Errorf("gemini fire = %+v, want active with the resolved node pid", rec)
+		t.Errorf("scriptcli fire = %+v, want active with the resolved node pid", rec)
 	}
 }
 

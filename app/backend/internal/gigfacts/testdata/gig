@@ -1,24 +1,64 @@
 #!/bin/sh
 # Fixture gig for hosts without one (the e2e/demo rigs): answers --version,
-# the facts read (clis --json --full from the committed v0.5.3 fixture),
+# the facts read (clis --json --full from the committed v0.7.0 fixture),
 # skills dirs, a plain who, who --resume|--fork, and chat path with shapes
-# matching the v0.5.3 definitions. `chat path` mirrors gig's real resolution:
+# matching the v0.7.0 definitions. `chat path` mirrors gig's real resolution:
 # a chat is found only when its synthetic store file exists under
 # "$HOME/.gig-stub/chats/<cli>/<id>.jsonl", so an empty fixture home answers
 # "not found" (exit 1) exactly as gig does for an absent conversation. Set
 # GIG_STUB_SYNTHETIC_CHATS=1 to keep the old always-found behavior where a rig
 # only needs a plausible path. Nothing prints chat content.
 #
-# `events install|rm|status` play gig's lifecycle-events contract for the two
-# nested-json CLIs a rig fakes (claude, codex): install writes a FRESH config
-# (never a merge) holding gig's v0.5.3 moment mapping and its installed-command
-# shape for the caller's argv, records events.d/<tool>.yaml, and reports the
-# other CLIs skipped. Only CLIs whose binary is on PATH (or named with --cli)
-# are installed.
+# `hooks|events install|rm|status|subscribe|unsubscribe` play gig's v0.7.0
+# lifecycle-hooks relay contract for the two nested-json CLIs a rig fakes
+# (claude, codex): install writes a FRESH config (never a merge) holding gig's
+# v0.7.0 moment mapping and its installed-command shape for gig's relay (or the
+# caller's --by argv in legacy direct mode), records events.d/<tool>.yaml,
+# handles --adopt <tool>, manages subscribers.d/<tool>.yaml on subscribe/unsub,
+# and reports the other CLIs skipped. Only CLIs whose binary is on PATH (or
+# named with --cli) are installed.
 case "$1" in
-  --version) echo 'gig version v0.5.17' ;;
+  --version) echo 'gig version v0.7.0' ;;
   clis) cat "${0%/*}/clis-full.json" ;;
-  skills|preset|role|hook) printf '{"schema":1,"result":[]}\n' ;;
+  skills|preset|role) printf '{"schema":1,"result":[]}\n' ;;
+  context|hook)
+    cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+    ctxdir="$cfg/gig/context.d"
+    sub="$2"; shift 2
+    case "$sub" in
+      ls)
+        rows=''
+        if [ -d "$ctxdir" ]; then
+          for f in "$ctxdir"/*.yaml; do
+            [ -f "$f" ] || continue
+            name="${f##*/}"; name="${name%.yaml}"
+            argv=$(sed -n 's/^argv_json: //p' "$f" | head -1)
+            [ -n "$argv" ] || argv='["xk","gig-context"]'
+            rows="$rows${rows:+,}"'{"name":"'"$name"'","argv":'"$argv"',"path":"'"$f"'"}'
+          done
+        fi
+        printf '{"schema":1,"result":[%s],"warnings":[]}\n' "$rows" ;;
+      add)
+        name="$1"; shift
+        while [ $# -gt 0 ]; do
+          if [ "$1" = '--' ]; then shift; break; fi
+          shift
+        done
+        argv=''; for a in "$@"; do
+          esc=$(printf '%s' "$a" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+          argv="$argv${argv:+,}\"$esc\""
+        done
+        mkdir -p "$ctxdir"
+        printf 'argv_json: [%s]\n' "$argv" > "$ctxdir/$name.yaml"
+        printf '{"schema":1,"result":{"name":"%s","path":"%s/%s.yaml"},"warnings":[]}\n' "$name" "$ctxdir" "$name" ;;
+      rm)
+        name="$1"
+        removed=false
+        if [ -f "$ctxdir/$name.yaml" ]; then rm -f "$ctxdir/$name.yaml"; removed=true; fi
+        printf '{"schema":1,"result":{"name":"%s","removed":%s},"warnings":[]}\n' "$name" "$removed" ;;
+      *) exit 2 ;;
+    esac
+    ;;
   who)
     mode=''; ref=''
     prev=''
@@ -38,7 +78,6 @@ case "$1" in
       exit 1
     }
     case "$cli" in
-      gemini) [ "$mode" = '--resume' ] && refuse "$cli" resume ;;
       kimi|agy|copilot|opencode) [ "$mode" = '--fork' ] && refuse "$cli" fork ;;
     esac
     case "$cli" in
@@ -58,6 +97,10 @@ case "$1" in
         printf '%s\n' '{"schema":1,"result":{"cli":"copilot","command":{"start":["copilot","--yolo","--resume='"$id"'"]},"can":{"resume":true},"skill_prefix":"/","start_prompt":"flag:--interactive","chat":"'"$ref"'"},"warnings":[]}' ;;
       opencode)
         printf '%s\n' '{"schema":1,"result":{"cli":"opencode","command":{"start":["opencode","--auto","--session","'"$id"'"]},"can":{"resume":true},"skill_prefix":"/","start_prompt":"flag:--prompt","chat":"'"$ref"'"},"warnings":[]}' ;;
+      pi)
+        argv='"--session","'"$id"'"'
+        [ "$mode" = '--fork' ] && argv='"--fork","'"$id"'"'
+        printf '%s\n' '{"schema":1,"result":{"cli":"pi","command":{"start":["pi",'"$argv"']},"can":{"resume":true,"fork":true},"skill_prefix":"/","start_prompt":"argument","chat":"'"$ref"'"},"warnings":[]}' ;;
       *)
         printf '%s\n' '{"schema":1,"error":{"code":"operational","message":"unknown CLI '"$cli"'"}}'
         echo "gig: unknown CLI $cli" >&2
@@ -92,7 +135,7 @@ case "$1" in
           exit 1
         }
         case "$cli" in
-          claude|codex|agy|gemini|kimi)
+          claude|codex|agy|kimi|pi)
             f="$HOME/.gig-stub/chats/$cli/$id.jsonl"
             if [ -f "$f" ] || [ "$GIG_STUB_SYNTHETIC_CHATS" = '1' ]; then
               printf '%s\n' '{"schema":1,"result":{"chat":"'"$3"'","cli":"'"$cli"'","id":"'"$id"'","kind":"file","path":"'"$f"'"},"warnings":[]}'
@@ -146,21 +189,22 @@ case "$1" in
         exit 2 ;;
     esac
     ;;
-  events)
+  hooks|events)
     sub="$2"; shift 2
-    by=''; dry=''; named=''
+    by=''; dry=''; named=''; adopt=''; moments=''; json_flag=''
     while [ $# -gt 0 ]; do
       case "$1" in
         --by) by="$2"; shift 2 ;;
+        --adopt) adopt="$adopt $2"; shift 2 ;;
         --cli) named="$named $2"; shift 2 ;;
+        --moments) moments="$moments $2"; shift 2 ;;
         --dry-run) dry=1; shift ;;
-        --json) shift ;;
+        --json) json_flag=1; shift ;;
         --) shift; break ;;
         *) shift ;;
       esac
     done
     cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
-    record="$cfg/gig/events.d/$by.yaml"
     conf() {
       case "$1" in
         claude) printf '%s' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" ;;
@@ -176,6 +220,11 @@ case "$1" in
     }
     case "$sub" in
       install)
+        owner="${by:-gig}"
+        record="$cfg/gig/events.d/$owner.yaml"
+        if [ -z "$by" ] && [ $# -eq 0 ]; then
+          set -- "$0" hooks emit --cli "{cli}" --moment "{moment}"
+        fi
         # The installed command, exactly as gig builds it: each argv element
         # POSIX-quoted, the whole body single-quoted again for sh -c.
         command_for() {
@@ -185,7 +234,7 @@ case "$1" in
               -e "s/{chat_field}/session_id/g" -e "s/{mid_turn_sources}/compact/g" -e "s/{idle_field}//g")
             body="$body '\\''$a'\\''"
           done
-          printf "/bin/sh -c '%s ) >/dev/null 2>&1; exit 0' gig-events:%s" "$body" "$by" |
+          printf "/bin/sh -c '%s ) >/dev/null 2>&1; exit 0' gig-events:%s" "$body" "$owner" |
             sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
         }
         group() { # moment event [matcher] -- argv
@@ -199,22 +248,26 @@ case "$1" in
         }
         doc_for() {
           if [ "$cli" = claude ]; then
-            printf '{"hooks":{"SessionStart":[%s],"UserPromptSubmit":[%s],"PreToolUse":[%s],"PostToolUse":[%s],"Notification":[%s,%s],"Stop":[%s],"StopFailure":[%s],"SessionEnd":[%s]}}\n' \
+            printf '{"hooks":{"SessionStart":[%s],"UserPromptSubmit":[%s],"PreToolUse":[%s],"PostToolUse":[%s],"Notification":[%s,%s],"Stop":[%s],"StopFailure":[%s],"SessionEnd":[%s],"PreCompact":[%s],"PostCompact":[%s],"SubagentStart":[%s],"SubagentStop":[%s]}}\n' \
               "$(group session_start SessionStart '' -- "$@")" "$(group turn_start UserPromptSubmit '' -- "$@")" \
               "$(group tool_start PreToolUse '' -- "$@")" "$(group tool_end PostToolUse '' -- "$@")" \
               "$(group waiting Notification 'permission_prompt|elicitation_dialog|agent_needs_input' -- "$@")" \
               "$(group idle Notification idle_prompt -- "$@")" "$(group idle Stop '' -- "$@")" \
-              "$(group idle StopFailure '' -- "$@")" "$(group session_end SessionEnd '' -- "$@")"
+              "$(group idle StopFailure '' -- "$@")" "$(group session_end SessionEnd '' -- "$@")" \
+              "$(group compact PreCompact '' -- "$@")" "$(group compact PostCompact '' -- "$@")" \
+              "$(group subagent_start SubagentStart '' -- "$@")" "$(group subagent_end SubagentStop '' -- "$@")"
           else
-            printf '{"hooks":{"SessionStart":[%s],"UserPromptSubmit":[%s],"PreToolUse":[%s],"PostToolUse":[%s],"PermissionRequest":[%s],"Interrupt":[%s],"Stop":[%s],"SessionEnd":[%s]}}\n' \
+            printf '{"hooks":{"SessionStart":[%s],"UserPromptSubmit":[%s],"PreToolUse":[%s],"PostToolUse":[%s],"PermissionRequest":[%s],"Interrupt":[%s],"Stop":[%s],"SessionEnd":[%s],"PreCompact":[%s],"SubagentStart":[%s],"SubagentStop":[%s]}}\n' \
               "$(group session_start SessionStart '' -- "$@")" "$(group turn_start UserPromptSubmit '' -- "$@")" \
               "$(group tool_start PreToolUse '' -- "$@")" "$(group tool_end PostToolUse '' -- "$@")" \
               "$(group waiting PermissionRequest '' -- "$@")" "$(group idle Interrupt '' -- "$@")" \
-              "$(group idle Stop '' -- "$@")" "$(group session_end SessionEnd '' -- "$@")"
+              "$(group idle Stop '' -- "$@")" "$(group session_end SessionEnd '' -- "$@")" \
+              "$(group compact PreCompact '' -- "$@")" "$(group subagent_start SubagentStart '' -- "$@")" \
+              "$(group subagent_end SubagentStop '' -- "$@")"
           fi
         }
         rows=''; wrote=''
-        for cli in agy claude codex copilot gemini kimi opencode pi; do
+        for cli in agy claude codex copilot kimi opencode pi; do
           case "$cli" in
             claude|codex)
               if wanted "$cli"; then
@@ -234,14 +287,27 @@ case "$1" in
         done
         if [ -n "$wrote" ] && [ -z "$dry" ]; then
           mkdir -p "${record%/*}" && printf 'argv: []\n' > "$record"
+          for tool in $adopt; do
+            rm -f "$cfg/gig/events.d/$tool.yaml"
+          done
         fi
-        printf '{"schema":1,"result":{"by":"%s","argv":[],"dry_run":%s,"record":"%s","clis":[%s]},"warnings":[]}\n' \
-          "$by" "$([ -n "$dry" ] && echo true || echo false)" "$record" "$rows" ;;
+        adopted_json=''
+        for tool in $adopt; do
+          adopted_json="$adopted_json${adopted_json:+,}\"$tool\""
+        done
+        adopted_field=''
+        if [ -n "$adopted_json" ]; then
+          adopted_field=',"adopted":['"$adopted_json"']'
+        fi
+        printf '{"schema":1,"result":{"by":"%s","argv":[],"dry_run":%s,"record":"%s"%s,"clis":[%s]},"warnings":[]}\n' \
+          "$owner" "$([ -n "$dry" ] && echo true || echo false)" "$record" "$adopted_field" "$rows" ;;
       rm)
+        owner="${by:-gig}"
+        record="$cfg/gig/events.d/$owner.yaml"
         rows=''
         for cli in claude codex; do
           path=$(conf "$cli")
-          if [ -f "$path" ] && grep -q "gig-events:$by" "$path"; then
+          if [ -f "$path" ] && grep -q "gig-events:$owner" "$path"; then
             if [ -n "$dry" ]; then action=would-remove; else rm -f "$path"; action=removed; fi
           else action=absent
           fi
@@ -250,7 +316,41 @@ case "$1" in
         removed=false
         if [ -z "$dry" ] && [ -f "$record" ]; then rm -f "$record"; removed=true; fi
         printf '{"schema":1,"result":{"by":"%s","dry_run":%s,"record":"%s","record_removed":%s,"clis":[%s]},"warnings":[]}\n' \
-          "$by" "$([ -n "$dry" ] && echo true || echo false)" "$record" "$removed" "$rows" ;;
+          "$owner" "$([ -n "$dry" ] && echo true || echo false)" "$record" "$removed" "$rows" ;;
+      subscribe)
+        if [ -z "$by" ]; then
+          printf '{"schema":1,"error":{"code":"usage","message":"--by is required"}}\n'
+          exit 2
+        fi
+        subdir="$cfg/gig/subscribers.d"
+        subpath="$subdir/$by.yaml"
+        argv_json=''
+        for a in "$@"; do
+          esc=$(printf '%s' "$a" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+          argv_json="$argv_json${argv_json:+,}\"$esc\""
+        done
+        mkdir -p "$subdir"
+        printf 'argv_json: [%s]\n' "$argv_json" > "$subpath"
+        hooks_installed=false
+        for cli in claude codex; do
+          path=$(conf "$cli")
+          if [ -f "$path" ] && grep -q 'gig-events:gig' "$path"; then hooks_installed=true; fi
+        done
+        printf '{"schema":1,"result":{"by":"%s","path":"%s","argv":[%s],"moments":[],"clis":[],"hooks_installed":%s},"warnings":[]}\n' \
+          "$by" "$subpath" "$argv_json" "$hooks_installed" ;;
+      unsubscribe)
+        if [ -z "$by" ]; then
+          printf '{"schema":1,"error":{"code":"usage","message":"--by is required"}}\n'
+          exit 2
+        fi
+        subpath="$cfg/gig/subscribers.d/$by.yaml"
+        if [ ! -f "$subpath" ]; then
+          printf '{"schema":1,"error":{"code":"operational","message":"subscriber \\"%s\\" is not subscribed"}}\n' "$by"
+          echo "gig: subscriber \"$by\" is not subscribed" >&2
+          exit 1
+        fi
+        rm -f "$subpath"
+        printf '{"schema":1,"result":{"by":"%s","path":"%s","removed":true},"warnings":[]}\n' "$by" "$subpath" ;;
       status)
         rows=''
         for cli in claude codex; do
@@ -260,7 +360,23 @@ case "$1" in
             rows="$rows${rows:+,}"'{"cli":"'"$cli"'","tool":"'"$tool"'","path":"'"$path"'","present":true,"current":true,"runnable":true,"detail":""}'
           fi
         done
-        printf '{"schema":1,"result":[%s],"warnings":[]}\n' "$rows" ;;
+        subs=''
+        subdir="$cfg/gig/subscribers.d"
+        if [ -d "$subdir" ]; then
+          for f in "$subdir"/*.yaml; do
+            [ -f "$f" ] || continue
+            tool="${f##*/}"; tool="${tool%.yaml}"
+            argv_json=$(sed -n 's/^argv_json: //p' "$f" | head -1)
+            [ -n "$argv_json" ] || argv_json='[]'
+            cmd0=$(printf '%s' "$argv_json" | sed -n 's/^\["\([^"]*\)".*/\1/p')
+            runnable=false
+            if [ -n "$cmd0" ] && { [ -x "$cmd0" ] || command -v "$cmd0" >/dev/null 2>&1; }; then
+              runnable=true
+            fi
+            subs="$subs${subs:+,}"'{"tool":"'"$tool"'","argv":'"$argv_json"',"moments":[],"clis":[],"runnable":'"$runnable"',"detail":""}'
+          done
+        fi
+        printf '{"schema":1,"result":{"clis":[%s],"subscribers":[%s]},"warnings":[]}\n' "$rows" "$subs" ;;
       *) exit 2 ;;
     esac
     ;;

@@ -1,0 +1,19 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-21T04:06:15Z"}
+{"args":"Execute step H1 (gig v0.7.0 compatibility, hooks relay migration, xk agent hook --gig-event + 3 new moments, doctor \u0026 testdata sync) of fab/plans/sahil/26-12-21-hexokit-gig-v07-adoption.md","cmd":"fab-new","event":"command","ts":"2026-12-21T04:06:15Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-21T04:07:46Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-21T04:08:08Z"}
+{"action":"exit","duration_s":113,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-21T04:08:08Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-21T04:12:29Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T04:12:41Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"438c597f","rung":"pane","stage":"apply","ts":"2026-12-21T04:14:35Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-21T04:25:26Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T04:26:17Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T04:27:17Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-21T04:28:44Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-21T04:31:44Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-21T04:35:30Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-21T04:36:39Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-21T04:53:22Z"}
+{"action":"end","cli":"pi","duration_s":2331,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"438c597f","rung":"pane","stage":"apply","state":"done","ts":"2026-12-21T04:53:26Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2474,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T04:53:55Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T04:53:55Z"}

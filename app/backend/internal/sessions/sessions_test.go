@@ -998,11 +998,13 @@ func TestDeriveConversationAvailable(t *testing.T) {
 		t.Error("an unwired locator must be false")
 	}
 
-	// A locator over the fixture facts, resolving through the fake gig.
+	// A locator over the fixture facts plus an identity-only CLI, resolving
+	// through the fake gig.
 	facts, err := gigfacts.Parse(gigfactstest.ClisFullT(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	facts.CLIs = append(facts.CLIs, gigfacts.CLI{Name: "nolocator", Installed: true})
 	_, log := testutil.GigOnPath(t, testutil.GigStub{
 		ChatPaths: map[string]testutil.GigChatPath{
 			"claude:5d80479e-8f25-46cd-a0d4-e51435508a37": {Path: "/chats/claude.jsonl"},
@@ -1012,9 +1014,9 @@ func TestDeriveConversationAvailable(t *testing.T) {
 	SetConversationLocator(locator)
 	t.Cleanup(func() { SetConversationLocator(nil) })
 
-	// Identity-only provider: facts carry no locator for copilot.
-	if deriveConversationAvailable("copilot", "0dd0cf59-31dd-4565-9973-3b34f665b354") {
-		t.Error("copilot (no chat locator) must be false")
+	// Identity-only provider: facts carry no locator for nolocator.
+	if deriveConversationAvailable("nolocator", "0dd0cf59-31dd-4565-9973-3b34f665b354") {
+		t.Error("nolocator (no chat locator) must be false")
 	}
 
 	// A reader CLI whose file the locator has resolved (warmed through the

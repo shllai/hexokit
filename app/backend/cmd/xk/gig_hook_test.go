@@ -40,7 +40,7 @@ func setupSandbox(t *testing.T, g *testutil.GigStub) (home string, calls func() 
 func hookCalls(calls []testutil.GigCall) [][]string {
 	var out [][]string
 	for _, c := range calls {
-		if len(c.Argv) > 0 && c.Argv[0] == "hook" {
+		if len(c.Argv) > 0 && c.Argv[0] == "context" {
 			out = append(out, c.Argv)
 		}
 	}
@@ -53,9 +53,9 @@ func TestAgentSetupRegistersTheGigContextHook(t *testing.T) {
 	if err := runAgentSetup(newSinkWriters(&data, &chatter), strings.NewReader(""), false, consent{yes: true}); err != nil {
 		t.Fatalf("runAgentSetup: %v", err)
 	}
-	want := [][]string{{"hook", "add", "hexokit", "--", "xk", "gig-context"}}
+	want := [][]string{{"context", "add", "hexokit", "--", "xk", "gig-context"}}
 	if got := hookCalls(calls()); !reflect.DeepEqual(got, want) {
-		t.Errorf("gig hook calls = %v, want %v", got, want)
+		t.Errorf("gig context calls = %v, want %v", got, want)
 	}
 }
 
@@ -65,9 +65,9 @@ func TestAgentSetupUninstallRemovesTheGigContextHook(t *testing.T) {
 	if err := runAgentSetup(newSinkWriters(&out, &out), strings.NewReader(""), true, consent{yes: true}); err != nil {
 		t.Fatalf("runAgentSetup --uninstall: %v", err)
 	}
-	want := [][]string{{"hook", "rm", "hexokit"}}
+	want := [][]string{{"context", "rm", "hexokit"}}
 	if got := hookCalls(calls()); !reflect.DeepEqual(got, want) {
-		t.Errorf("gig hook calls = %v, want %v", got, want)
+		t.Errorf("gig context calls = %v, want %v", got, want)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestAgentSetupDryRunDoesNotCallGig(t *testing.T) {
 	if got := hookCalls(calls()); len(got) != 0 {
 		t.Errorf("--dry-run ran gig: %v", got)
 	}
-	if !strings.Contains(out.String(), "gig hook add hexokit -- xk gig-context") {
+	if !strings.Contains(out.String(), "gig context add hexokit -- xk gig-context") {
 		t.Errorf("--dry-run must report the command it would run, got: %s", out.String())
 	}
 }
@@ -129,7 +129,7 @@ func TestAgentSetupGigFailureIsReportedAndNonFatal(t *testing.T) {
 	if err := runAgentSetup(newSinkWriters(&data, &chatter), strings.NewReader(""), false, consent{yes: true}); err != nil {
 		t.Fatalf("runAgentSetup with a failing gig = %v, want success", err)
 	}
-	if !strings.Contains(chatter.String(), "hook add refused") {
+	if !strings.Contains(chatter.String(), "context add refused") {
 		t.Errorf("gig's message must be reported on the status channel, got chatter %q", chatter.String())
 	}
 	if _, err := os.Stat(operatorSkillNeutralPath(home)); err != nil {
@@ -162,8 +162,8 @@ func TestDoctorGigContextHookRow(t *testing.T) {
 		{"absent", &testutil.GigStub{HookLs: `{"schema":1,"result":[{"name":"other","argv":["x"],"path":"/p"}]}`}, false, "", "run xk agent setup"},
 		{"empty list", &testutil.GigStub{HookLs: `{"schema":1,"result":[]}`}, false, "", "run xk agent setup"},
 		{"different argv", &testutil.GigStub{HookLs: `{"schema":1,"result":[{"name":"hexokit","argv":["rk","gig-context"],"path":"/p"}]}`}, false, "", "run xk agent setup to re-register"},
-		{"ls errors", &testutil.GigStub{HookLsExit: 1}, false, "", "hook ls failed"},
-		{"malformed JSON", &testutil.GigStub{HookLs: "not json"}, false, "", "gig hook ls"},
+		{"ls errors", &testutil.GigStub{HookLsExit: 1}, false, "", "context ls failed"},
+		{"malformed JSON", &testutil.GigStub{HookLs: "not json"}, false, "", "gig context ls"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

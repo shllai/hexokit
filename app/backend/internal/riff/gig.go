@@ -662,7 +662,7 @@ func ListRoles(parent context.Context, repoRoot string) []string {
 	return roles
 }
 
-// GigHook is one registered context hook as `gig hook ls --json` reports it.
+// GigHook is one registered context provider as `gig context ls --json` reports it.
 type GigHook struct {
 	Name string   `json:"name"`
 	Argv []string `json:"argv"`
@@ -675,10 +675,10 @@ func GigInstalled() bool {
 	return err == nil
 }
 
-// GigHooks lists gig's registered context hooks. ErrGigMissing when gig is not
-// installed; any other error carries gig's message.
+// GigHooks lists gig's registered context providers. ErrGigMissing when gig is
+// not installed; any other error carries gig's message.
 func GigHooks(parent context.Context) ([]GigHook, error) {
-	out, err := runGig(parent, "", "hook", "ls", "--json")
+	out, err := runGig(parent, "", "context", "ls", "--json")
 	if err != nil {
 		return nil, err
 	}
@@ -687,23 +687,23 @@ func GigHooks(parent context.Context) ([]GigHook, error) {
 		Result []GigHook `json:"result"`
 	}
 	if jerr := json.Unmarshal(out, &doc); jerr != nil {
-		return nil, fmt.Errorf("gig hook ls: unreadable output: %w", jerr)
+		return nil, fmt.Errorf("gig context ls: unreadable output: %w", jerr)
 	}
 	if doc.Schema != gigSchema {
-		return nil, fmt.Errorf("gig hook ls: unsupported schema %d", doc.Schema)
+		return nil, fmt.Errorf("gig context ls: unsupported schema %d", doc.Schema)
 	}
 	return doc.Result, nil
 }
 
-// GigHookAdd registers (or replaces) the hexokit context hook.
+// GigHookAdd registers (or replaces) the hexokit context provider.
 func GigHookAdd(parent context.Context) error {
-	_, err := runGig(parent, "", append([]string{"hook", "add", GigHookName, "--"}, GigHookArgv()...)...)
+	_, err := runGig(parent, "", append([]string{"context", "add", GigHookName, "--"}, GigHookArgv()...)...)
 	return err
 }
 
-// GigHookRemove removes the hexokit context hook.
+// GigHookRemove removes the hexokit context provider.
 func GigHookRemove(parent context.Context) error {
-	_, err := runGig(parent, "", "hook", "rm", GigHookName)
+	_, err := runGig(parent, "", "context", "rm", GigHookName)
 	return err
 }
 

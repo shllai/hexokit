@@ -30,9 +30,14 @@ func TestAgentCommNamesComeFromGigFacts(t *testing.T) {
 			}
 		}
 	}
-	// gemini is a node-hosted CLI: caught by the bounded cmdline fallback.
-	if got := proctree.Classify("node", "node /usr/local/bin/gemini --yolo"); got != proctree.ClassAgent {
-		t.Errorf("node-hosted gemini classifies %q, want agent", got)
+	// A node-hosted CLI is caught by the bounded cmdline fallback.
+	facts.CLIs = append(facts.CLIs, gigfacts.CLI{
+		Name:    "scriptcli",
+		Process: gigfacts.Process{Binary: "scriptcli", Comm: []string{"scriptcli"}, Host: "node"},
+	})
+	applyGigFacts(facts)
+	if got := proctree.Classify("node", "node /usr/local/bin/scriptcli --yolo"); got != proctree.ClassAgent {
+		t.Errorf("node-hosted scriptcli classifies %q, want agent", got)
 	}
 	if got := proctree.Classify("node", ""); got != proctree.ClassNode {
 		t.Errorf("bare node classifies %q, want node", got)

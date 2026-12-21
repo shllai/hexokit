@@ -22,7 +22,6 @@ type CancellationSource uint8
 const (
 	CancellationNone CancellationSource = iota
 	CancellationHook
-	cancellationGeminiLog
 	cancellationCopilotLog
 )
 
@@ -32,11 +31,6 @@ func transcriptRoot(source CancellationSource) string {
 		return ""
 	}
 	switch source {
-	case cancellationGeminiLog:
-		if dir := os.Getenv("GEMINI_CLI_HOME"); dir != "" {
-			home = dir
-		}
-		return filepath.Join(home, ".gemini", "tmp")
 	case cancellationCopilotLog:
 		root := os.Getenv("COPILOT_HOME")
 		if root == "" {
@@ -52,24 +46,10 @@ func transcriptRoot(source CancellationSource) string {
 // abort cannot settle a second prompt submitted in the same second.
 func TurnEvidence(provider, id, path string, now time.Time) string {
 	source := CancellationSourceFor(provider)
-	if source == cancellationGeminiLog {
-		var err error
-		path, err = filepath.Rel(transcriptRoot(source), path)
-		if err != nil || !validGeminiPath(path) {
-			return ""
-		}
-	} else if source == cancellationCopilotLog {
-		path = ""
-	} else {
+	if source != cancellationCopilotLog {
 		return ""
 	}
-	return provider + ":" + id + "|" + strconv.FormatInt(now.UnixMilli(), 10) + "|" + path
-}
-
-func validGeminiPath(name string) bool {
-	return filepath.IsLocal(name) && filepath.Base(filepath.Dir(name)) == "chats" &&
-		strings.HasPrefix(filepath.Base(name), "session-") && strings.HasSuffix(name, ".jsonl") &&
-		!strings.ContainsAny(name, "\r\n\t|")
+	return provider + ":" + id + "|" + strconv.FormatInt(now.UnixMilli(), 10) + "|"
 }
 
 func reconcileCancellation(p *PaneInfo) {
@@ -92,17 +72,13 @@ func reconcileCancellation(p *PaneInfo) {
 	if err != nil || start <= 0 {
 		return
 	}
-	path := fields[2]
+	var path string
 	switch source {
 	case cancellationCopilotLog:
 		if !filepath.IsLocal(p.AgentSessionRef) || filepath.Base(p.AgentSessionRef) != p.AgentSessionRef {
 			return
 		}
 		path = filepath.Join(p.AgentSessionRef, "events.jsonl")
-	case cancellationGeminiLog:
-		if !validGeminiPath(path) {
-			return
-		}
 	default:
 		return
 	}
@@ -130,20 +106,15 @@ func cancelledAt(source CancellationSource, id, path string, start int64) time.T
 		return time.Time{}
 	}
 	var header struct {
-		SessionID string `json:"sessionId"`
-		Type      string `json:"type"`
-		Data      struct {
+		Type string `json:"type"`
+		Data struct {
 			SessionID string `json:"sessionId"`
 		} `json:"data"`
 	}
 	if json.NewDecoder(io.LimitReader(f, 32<<10)).Decode(&header) != nil {
 		return time.Time{}
 	}
-	if source == cancellationCopilotLog {
-		if header.Type != "session.start" || header.Data.SessionID != id {
-			return time.Time{}
-		}
-	} else if header.SessionID != id {
+	if source != cancellationCopilotLog || header.Type != "session.start" || header.Data.SessionID != id {
 		return time.Time{}
 	}
 	const limit = 64 << 10
@@ -155,35 +126,26 @@ func cancelledAt(source CancellationSource, id, path string, start int64) time.T
 	if n < stat.Size() {
 		_, tail, _ = bytes.Cut(tail, []byte{'\n'})
 	}
-	return lastCancellation(source, tail, start)
+	return lastCancellation(tail, start)
 }
 
-func lastCancellation(source CancellationSource, tail []byte, start int64) time.Time {
+func lastCancellation(tail []byte, start int64) time.Time {
 	for len(tail) > 0 {
 		tail = bytes.TrimSpace(tail)
 		i := bytes.LastIndexByte(tail, '\n')
 		line := tail[i+1:]
 		tail = tail[:max(i, 0)]
 		var event struct {
-			Type    string          `json:"type"`
-			Time    time.Time       `json:"timestamp"`
-			Content json.RawMessage `json:"content"`
+			Type string    `json:"type"`
+			Time time.Time `json:"timestamp"`
 		}
 		if json.Unmarshal(line, &event) != nil {
 			break
 		}
-		// Skip Gemini metadata and rewind records.
 		if event.Type == "" {
 			continue
 		}
 		if event.Time.UnixMilli() < start {
-			break
-		}
-		if source == cancellationGeminiLog {
-			var text string
-			if event.Type == "info" && json.Unmarshal(event.Content, &text) == nil && text == "Request cancelled." {
-				return event.Time
-			}
 			break
 		}
 		switch event.Type {

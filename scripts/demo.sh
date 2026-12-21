@@ -350,24 +350,26 @@ STUB
   cat > "$rig/bin/gig" <<STUB || return 1
 #!/bin/sh
 case "\$1" in
-  --version) echo 'gig version v0.5.3' ;;
+  --version) echo 'gig version v0.7.0' ;;
   clis) cat '$REPO_ROOT/app/backend/internal/gigfacts/testdata/clis-full.json' ;;
-  skills) printf '{"schema":1,"result":[]}\n' ;;
+  skills|context|hook) printf '{"schema":1,"result":[]}\n' ;;
   who)
     case "\$*" in
       *--resume*|*--fork*) printf 'fake gig: %s\n' "\$*" ;;
       *) printf '%s\n' '{"schema":1,"result":{"cli":"claude","command":{"start":["claude","--permission-mode","bypassPermissions"],"run":["claude","-p"]},"can":{"run":true,"resume":true,"fork":true},"skill_prefix":"/","start_prompt":"argument","registered":true},"warnings":[]}' ;;
     esac ;;
   chat) printf 'fake gig: %s\n' "\$*" ;;
-  events)
+  hooks|events)
     case "\$2" in
       install)
         case "\$*" in
-          *--dry-run*) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","dry_run":true,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"would-write","entries":[{"moment":"session_start","event":"SessionStart"},{"moment":"turn_start","event":"UserPromptSubmit"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
-          *) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","dry_run":false,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"written","entries":[{"moment":"session_start","event":"SessionStart"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
+          *--dry-run*) printf '%s\n' '{"schema":1,"result":{"by":"gig","adopted":["hexokit"],"dry_run":true,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"would-write","entries":[{"moment":"session_start","event":"SessionStart"},{"moment":"turn_start","event":"UserPromptSubmit"},{"moment":"compact","event":"PreCompact"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
+          *) printf '%s\n' '{"schema":1,"result":{"by":"gig","adopted":["hexokit"],"dry_run":false,"clis":[{"cli":"claude","path":"~/.claude/settings.json","action":"written","entries":[{"moment":"session_start","event":"SessionStart"}],"note":"Claude Code reads hooks at session start: restart running sessions to pick them up."}]}}' ;;
         esac ;;
       rm) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","dry_run":true,"clis":[{"cli":"claude","action":"absent"}]}}' ;;
-      status) printf '%s\n' '{"schema":1,"result":[{"cli":"claude","tool":"hexokit","path":"~/.claude/settings.json","present":true,"current":true,"runnable":true,"detail":""}]}' ;;
+      subscribe) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","path":"~/.config/gig/subscribers.d/hexokit.yaml","argv":["xk","agent","hook","--gig-event"],"moments":[],"clis":[],"hooks_installed":true}}' ;;
+      unsubscribe) printf '%s\n' '{"schema":1,"result":{"by":"hexokit","path":"~/.config/gig/subscribers.d/hexokit.yaml","removed":true}}' ;;
+      status) printf '%s\n' '{"schema":1,"result":{"clis":[{"cli":"claude","tool":"gig","path":"~/.claude/settings.json","present":true,"current":true,"runnable":true,"detail":""}],"subscribers":[{"tool":"hexokit","argv":["xk","agent","hook","--gig-event"],"moments":[],"clis":[],"runnable":true,"detail":""}]}}' ;;
     esac ;;
   # Everything else keeps the harness's generic stub contract (the isolation
   # probe expects the generic "fake gig:" line).

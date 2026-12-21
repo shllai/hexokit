@@ -144,8 +144,6 @@ func CancellationSourceFor(provider string) CancellationSource {
 	switch provider {
 	case "agy":
 		return CancellationHook
-	case "gemini":
-		return cancellationGeminiLog
 	case "copilot":
 		return cancellationCopilotLog
 	default:

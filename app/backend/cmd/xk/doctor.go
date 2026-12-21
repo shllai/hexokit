@@ -1505,9 +1505,9 @@ func renderDoctorReport(cmd *cobra.Command, report doctorReport, asJSON bool) er
 
 // --- agent hooks check -----------------------------------------------------
 
-// eventsStatusFn reads `gig events status --json`; a seam so the check's tests
+// eventsStatusFn reads `gig hooks status --json`; a seam so the check's tests
 // never depend on the host's gig.
-var eventsStatusFn = gigfacts.EventsStatus
+var eventsStatusFn = gigfacts.HooksStatus
 
 // installedEventCLIsFn returns sorted names of installed events-capable CLIs
 // reported by `gig clis --json --full`; a seam so tests never depend on the
@@ -1527,19 +1527,11 @@ var installedEventCLIsFn = func(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// agentHooksCheck reports whether the hexokit lifecycle hooks are installed via
-// gig, current, and runnable. It is pure over an injected status reader in the
-// tmuxGuardShimCheck style; the legacy scan reads files under home only.
-//
-// gig owns the hooks now, so the row is gig's own status. The checks map the
-// situations that need a person:
-//   - a stale, dangling or error hexokit row FAILS with the CLI, path and a
-//     re-run hint;
-//   - an entry still bearing an older xk's mark FAILS with the count and path
-//     (re-running setup hands it to gig);
-//   - an installed CLI recorded without entries warns on an OK row;
-//   - no hexokit rows at all is OK — hooks are optional.
-func agentHooksCheck(home string, version string, versionErr error, status func(context.Context) ([]gigfacts.EventsStatusRow, error)) doctorCheck {
+// agentHooksCheck reports whether gig's lifecycle relay hooks and hexokit's
+// event subscription are installed, current, and runnable. It is pure over an
+// injected status reader in the tmuxGuardShimCheck style; the legacy scan reads
+// files under home only.
+func agentHooksCheck(home string, version string, versionErr error, status func(context.Context) (gigfacts.HooksStatusResult, error)) doctorCheck {
 	const name = "agent hooks"
 	check := doctorCheck{Name: name, failLabel: name, OK: true}
 
@@ -1553,19 +1545,15 @@ func agentHooksCheck(home string, version string, versionErr error, status func(
 
 	ctx, cancel := context.WithTimeout(context.Background(), gigHookDoctorTimeout)
 	defer cancel()
-	rows, err := status(ctx)
+	st, err := status(ctx)
 	if err != nil {
 		check.OK = false
-		check.Hint = "gig events status failed: " + err.Error() + " — fix gig, then re-run `xk doctor`"
+		check.Hint = "gig hooks status failed: " + err.Error() + " — fix gig, then re-run `xk doctor`"
 		return check
 	}
 
 	// gig's rows come first: a file-level row carries the CLI name, and the
-	// legacy reader's parse error for the same file must not pre-empt it. The
-	// repair advice follows the REPORTED ownership: a malformed run-kit block
-	// the legacy scan can see is repaired as such, while a file-level error
-	// with no run-kit problem is gig's own marker (an unterminated hexokit
-	// block is not a run-kit block). Both name the retry.
+	// legacy reader's parse error for the same file must not pre-empt it.
 	findings := legacyFindings(home)
 	fileAdvice := func(path, detail string) string {
 		for _, f := range findings {
@@ -1576,22 +1564,19 @@ func agentHooksCheck(home string, version string, versionErr error, status func(
 		if strings.Contains(detail, "distinct events.path") {
 			return "give the user definition a distinct `events.path`, then re-run `xk agent setup`"
 		}
-		// Marker-specific repair is only for a diagnostic that identifies a
-		// marker. Any other file-level error is structural (`"hooks" is not an
-		// object`, malformed JSON): fix the file itself, then retry.
 		if strings.Contains(detail, "marker") {
 			return "fix or remove the malformed gig events block by hand, then re-run `xk agent setup`"
 		}
 		return "fix the config file the error names by hand, then re-run `xk agent setup`"
 	}
+
 	var installed []string
 	var warnings []string
+	var legacyDirect []string
 	installedSet := make(map[string]bool)
 	warnedMissing := make(map[string]bool)
-	for _, row := range rows {
-		if row.Tool != gigfacts.ToolName && row.Tool != "" && row.Tool != "*" {
-			continue
-		}
+
+	for _, row := range st.CLIs {
 		// An empty or "*" tool is a file-level problem: ownership is unknowable,
 		// so no healthy sibling may be blamed. The path names the file.
 		if row.Tool == "" || row.Tool == "*" {
@@ -1599,28 +1584,57 @@ func agentHooksCheck(home string, version string, versionErr error, status func(
 			check.Hint = fmt.Sprintf("%s: %s: %s — %s", row.CLI, row.Path, orDetail(row.Detail), fileAdvice(row.Path, row.Detail))
 			return check
 		}
-		if !row.Present {
-			warnedMissing[row.CLI] = true
-			warnings = append(warnings, fmt.Sprintf("WARNING: %s installed without hooks — run `xk agent setup`", row.CLI))
-			continue
+		switch row.Tool {
+		case gigfacts.RelayToolName:
+			if !row.Present {
+				warnedMissing[row.CLI] = true
+				warnings = append(warnings, fmt.Sprintf("WARNING: %s installed without hooks — run `xk agent setup`", row.CLI))
+				continue
+			}
+			if row.Runnable != nil && !*row.Runnable {
+				check.OK = false
+				check.Hint = fmt.Sprintf("%s: gig relay hook at %s no longer resolves — re-run `xk agent setup`", row.CLI, row.Path)
+				return check
+			}
+			if !row.Current {
+				check.OK = false
+				check.Hint = fmt.Sprintf("%s: gig relay hooks at %s are stale (%s) — re-run `xk agent setup`", row.CLI, row.Path, orDetail(row.Detail))
+				return check
+			}
+			installed = append(installed, row.CLI)
+			installedSet[row.CLI] = true
+		case gigfacts.ToolName:
+			if !row.Present {
+				warnedMissing[row.CLI] = true
+				warnings = append(warnings, fmt.Sprintf("WARNING: %s installed without hooks — run `xk agent setup`", row.CLI))
+				continue
+			}
+			legacyDirect = append(legacyDirect, fmt.Sprintf("%s (%s)", row.CLI, row.Path))
+		default:
+			// Ignore foreign tools' direct entries.
 		}
-		if row.Runnable != nil && !*row.Runnable {
-			check.OK = false
-			check.Hint = fmt.Sprintf("%s: the hexokit hook at %s no longer resolves — re-run `xk agent setup`", row.CLI, row.Path)
-			return check
-		}
-		if !row.Current {
-			check.OK = false
-			check.Hint = fmt.Sprintf("%s: hexokit hooks at %s are stale (%s) — re-run `xk agent setup`", row.CLI, row.Path, orDetail(row.Detail))
-			return check
-		}
-		installed = append(installed, row.CLI)
-		installedSet[row.CLI] = true
+	}
+
+	if len(legacyDirect) > 0 {
+		check.OK = false
+		check.Hint = fmt.Sprintf("legacy direct hexokit hooks remain in %s — run `xk agent setup` to adopt them into gig's relay", strings.Join(legacyDirect, ", "))
+		return check
+	}
+
+	sub, subFound := findSubscriber(st.Subscribers, gigfacts.ToolName)
+	if subFound && !sub.Runnable {
+		check.OK = false
+		check.Hint = fmt.Sprintf("hexokit subscriber is not runnable (%s) — re-run `xk agent setup`", orDetail(sub.Detail))
+		return check
+	}
+	if !subFound && len(installed) > 0 {
+		check.OK = false
+		check.Hint = "hexokit is not subscribed to gig's hooks relay — run `xk agent setup`"
+		return check
 	}
 
 	// The legacy reader adds what gig cannot see: entries an older xk installed
-	// (teardown removes them), and files it could not read safely (gig reports
-	// those only when its own markers are the problem).
+	// (teardown removes them), and files it could not read safely.
 	var legacyTotal int
 	var legacyPaths []string
 	var problemHints []string
@@ -1663,6 +1677,12 @@ func agentHooksCheck(home string, version string, versionErr error, status func(
 		}
 	}
 
+	if subFound && sub.Runnable && len(installed) == 0 && len(uncovered) > 0 {
+		check.OK = false
+		check.Hint = fmt.Sprintf("hexokit is subscribed but gig relay hooks are not installed (%s) — run `xk agent setup`", strings.Join(uncovered, ", "))
+		return check
+	}
+
 	var note string
 	switch {
 	case len(uncovered) > 0 && len(installed) == 0:
@@ -1671,10 +1691,10 @@ func agentHooksCheck(home string, version string, versionErr error, status func(
 			len(uncovered), strings.Join(uncovered, ", "))
 	case len(uncovered) > 0 && len(installed) > 0:
 		check.Warn = true
-		note = fmt.Sprintf("installed via gig: %s; %d installed CLI(s) without hooks (%s) — run `xk agent setup`",
+		note = fmt.Sprintf("installed via gig relay: %s; %d installed CLI(s) without hooks (%s) — run `xk agent setup`",
 			strings.Join(installed, ", "), len(uncovered), strings.Join(uncovered, ", "))
 	case len(installed) > 0:
-		note = fmt.Sprintf("installed via gig: %s; writes %s + legacy name", strings.Join(installed, ", "), tmux.AgentStateOption)
+		note = fmt.Sprintf("installed via gig relay: %s; writes %s + legacy name", strings.Join(installed, ", "), tmux.AgentStateOption)
 	default:
 		note = "not installed (optional — install with `xk agent setup`)"
 	}

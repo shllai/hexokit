@@ -989,7 +989,7 @@ func parseAgentState(raw string) (AgentState, int64, int) {
 // missing colon, empty/invalid provider, empty/whitespace ref — yields ("", "")
 // (wholly unknown, mirroring parseAgentState's never-partially-trust tolerance).
 // An unknown-but-well-formed provider is NOT rejected: presence-gating is
-// provider-agnostic and codex/gemini adapters are additive.
+// provider-agnostic and codex/copilot/agy adapters are additive.
 func parseAgentSessionRef(raw string) (provider, ref string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

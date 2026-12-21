@@ -1,6 +1,7 @@
 package gigfacts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,9 +15,14 @@ import (
 // HexoKit installs `hexokit`'s hook line through these calls and reads the
 // status; the argv is built here so no other package builds a gig argv.
 
-// ToolName is the name hexokit installs events under. gig marks every entry
-// `gig-events:<ToolName>` and records the argv in events.d/<ToolName>.yaml.
+// ToolName is the name hexokit registers its event subscription under. In
+// legacy direct mode gig marks entries `gig-events:<ToolName>` and records the
+// argv in events.d/<ToolName>.yaml; in relay mode gig owns `gig-events:gig`
+// and records hexokit in subscribers.d/<ToolName>.yaml.
 const ToolName = "hexokit"
+
+// RelayToolName is the tool name gig uses for its own shared relay hook entries.
+const RelayToolName = "gig"
 
 // EventsTimeout bounds install and rm, which rewrite up to seven config files.
 // It is deliberately longer than the ordinary settings timeout.
@@ -77,12 +83,13 @@ type EventCLIAction struct {
 	Error   string       `json:"error,omitempty"`
 }
 
-// EventsResult is the `gig events install|rm --json` result.
+// EventsResult is the `gig hooks|events install|rm --json` result.
 type EventsResult struct {
-	By     string   `json:"by"`
-	Argv   []string `json:"argv"`
-	DryRun bool     `json:"dry_run"`
-	Record string   `json:"record"`
+	By      string   `json:"by"`
+	Argv    []string `json:"argv"`
+	DryRun  bool     `json:"dry_run"`
+	Record  string   `json:"record"`
+	Adopted []string `json:"adopted,omitempty"`
 	// RecordErr is gig's top-level failure to write or remove the events.d
 	// registration: every CLI row can succeed while the run still fails (gig
 	// exits 1). RecordRemoved reports an rm that deleted the record.
@@ -100,8 +107,8 @@ func (r EventsResult) RegistrationErr() error {
 	return fmt.Errorf("gig could not update its registration in %s: %s", r.Record, r.RecordErr)
 }
 
-// EventsStatusRow is one `(cli, tool)` row of `gig events status --json`. A
-// nil Runnable means there is no events.d record to check.
+// EventsStatusRow is one `(cli, tool)` row of `gig hooks|events status --json`.
+// A nil Runnable means there is no events.d record to check.
 type EventsStatusRow struct {
 	CLI      string `json:"cli"`
 	Tool     string `json:"tool"`
@@ -110,6 +117,46 @@ type EventsStatusRow struct {
 	Current  bool   `json:"current"`
 	Runnable *bool  `json:"runnable"`
 	Detail   string `json:"detail"`
+}
+
+// SubscriberStatusRow is one registered relay subscriber row of
+// `gig hooks status --json`.
+type SubscriberStatusRow struct {
+	Tool     string   `json:"tool"`
+	Argv     []string `json:"argv"`
+	Moments  []string `json:"moments"`
+	CLIs     []string `json:"clis"`
+	Runnable bool     `json:"runnable"`
+	Detail   string   `json:"detail"`
+}
+
+// HooksStatusResult is the schema-1 result of `gig hooks status --json`.
+type HooksStatusResult struct {
+	CLIs        []EventsStatusRow     `json:"clis"`
+	Subscribers []SubscriberStatusRow `json:"subscribers"`
+}
+
+// HooksSubscribeResult is the schema-1 result of `gig hooks subscribe --json`.
+type HooksSubscribeResult struct {
+	By             string   `json:"by"`
+	Path           string   `json:"path"`
+	Argv           []string `json:"argv"`
+	Moments        []string `json:"moments"`
+	CLIs           []string `json:"clis"`
+	HooksInstalled bool     `json:"hooks_installed"`
+}
+
+// HooksUnsubscribeResult is the schema-1 result of `gig hooks unsubscribe --json`.
+type HooksUnsubscribeResult struct {
+	By      string `json:"by"`
+	Path    string `json:"path"`
+	Removed bool   `json:"removed"`
+}
+
+// RelayHookArgv is the subscriber command registered with `gig hooks subscribe`
+// so gig fans out normalized schema-1 events on stdin.
+func RelayHookArgv(rk string) []string {
+	return []string{rk, "agent", "hook", "--gig-event"}
 }
 
 // HookArgv is the command gig installs, with gig's placeholders left verbatim.
@@ -166,23 +213,105 @@ func EventsRemove(ctx context.Context, dryRun bool, clis []string) (EventsResult
 	return readEventsResult(ctx, args)
 }
 
-// EventsStatus reads which hexokit entries are installed, current and
-// runnable. gig exits 1 when a row is stale or dangling while still printing
-// the rows, so a non-zero exit is data here.
-func EventsStatus(ctx context.Context) ([]EventsStatusRow, error) {
-	args := []string{"events", "status", "--json"}
+// HooksInstallRelay installs gig's shared relay hooks into every installed
+// event-capable CLI (or only the named ones), optionally adopting and removing
+// legacy `gig-events:<tool>` entries atomically.
+func HooksInstallRelay(ctx context.Context, adoptTools []string, dryRun bool, clis []string) (EventsResult, error) {
+	args := []string{"hooks", "install"}
+	for _, tool := range adoptTools {
+		if tool != "" {
+			args = append(args, "--adopt", tool)
+		}
+	}
+	for _, cli := range clis {
+		args = append(args, "--cli", cli)
+	}
+	args = append(args, "--json")
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	return readEventsResult(ctx, args)
+}
+
+// HooksSubscribe registers a subscriber under gig's subscribers.d/<tool>.yaml to
+// receive normalized schema-1 events on stdin without modifying agent configs.
+func HooksSubscribe(ctx context.Context, tool string, argv []string) (HooksSubscribeResult, error) {
+	args := []string{"hooks", "subscribe", "--by", tool, "--json", "--"}
+	args = append(args, argv...)
+	env, err := readEventsEnvelope(ctx, EventsTimeout, args)
+	if err != nil {
+		return HooksSubscribeResult{}, err
+	}
+	var res *HooksSubscribeResult
+	if err := gigsettings.DecodeResult(env, args, &res); err != nil {
+		return HooksSubscribeResult{}, err
+	}
+	if res == nil {
+		return HooksSubscribeResult{}, &gigsettings.UnavailableError{Msg: "gig hooks subscribe --json: null result"}
+	}
+	return *res, nil
+}
+
+// HooksUnsubscribe removes a subscriber registration from gig's
+// subscribers.d/<tool>.yaml without modifying agent configs.
+func HooksUnsubscribe(ctx context.Context, tool string) (HooksUnsubscribeResult, error) {
+	args := []string{"hooks", "unsubscribe", "--by", tool, "--json"}
+	env, err := readEventsEnvelope(ctx, EventsTimeout, args)
+	if err != nil {
+		return HooksUnsubscribeResult{}, err
+	}
+	var res *HooksUnsubscribeResult
+	if err := gigsettings.DecodeResult(env, args, &res); err != nil {
+		return HooksUnsubscribeResult{}, err
+	}
+	if res == nil {
+		return HooksUnsubscribeResult{}, &gigsettings.UnavailableError{Msg: "gig hooks unsubscribe --json: null result"}
+	}
+	return *res, nil
+}
+
+// HooksStatus reads gig's relay hook status and registered subscribers via
+// `gig hooks status --json`. It decodes v0.7's `{"clis": [...], "subscribers": [...]}`
+// object shape first and falls back to v0.6's bare `[]EventsStatusRow` array so
+// mixed-version environments degrade gracefully. gig exits 1 when a row is
+// stale or dangling while still printing the rows, so a non-zero exit is data.
+func HooksStatus(ctx context.Context) (HooksStatusResult, error) {
+	args := []string{"hooks", "status", "--json"}
 	env, err := readEventsEnvelope(ctx, gigsettings.Timeout, args)
+	if err != nil {
+		return HooksStatusResult{}, err
+	}
+	trimmed := bytes.TrimSpace(env.Result)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return HooksStatusResult{}, &gigsettings.UnavailableError{Msg: "gig hooks status --json: null result"}
+	}
+	if trimmed[0] == '[' {
+		var rows *[]EventsStatusRow
+		if err := gigsettings.DecodeResult(env, args, &rows); err != nil {
+			return HooksStatusResult{}, err
+		}
+		if rows == nil {
+			return HooksStatusResult{}, &gigsettings.UnavailableError{Msg: "gig hooks status --json: null result"}
+		}
+		return HooksStatusResult{CLIs: *rows}, nil
+	}
+	var res *HooksStatusResult
+	if err := gigsettings.DecodeResult(env, args, &res); err != nil {
+		return HooksStatusResult{}, err
+	}
+	if res == nil {
+		return HooksStatusResult{}, &gigsettings.UnavailableError{Msg: "gig hooks status --json: null result"}
+	}
+	return *res, nil
+}
+
+// EventsStatus reads the CLI status rows from HooksStatus.
+func EventsStatus(ctx context.Context) ([]EventsStatusRow, error) {
+	res, err := HooksStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var rows *[]EventsStatusRow
-	if err := gigsettings.DecodeResult(env, args, &rows); err != nil {
-		return nil, err
-	}
-	if rows == nil {
-		return nil, &gigsettings.UnavailableError{Msg: "gig events status --json: null result"}
-	}
-	return *rows, nil
+	return res.CLIs, nil
 }
 
 func readEventsResult(ctx context.Context, args []string) (EventsResult, error) {
@@ -230,5 +359,12 @@ func readEventsEnvelope(ctx context.Context, timeout time.Duration, args []strin
 		}
 		return env, nil
 	}
-	return gigsettings.DecodeEnvelope(out.Stdout, args)
+	env, decodeErr := gigsettings.DecodeEnvelope(out.Stdout, args)
+	if decodeErr != nil {
+		return gigsettings.Envelope{}, decodeErr
+	}
+	if env.Error != nil {
+		return gigsettings.Envelope{}, &gigsettings.RefusedError{Message: env.Error.Message, Field: env.Error.Field}
+	}
+	return env, nil
 }

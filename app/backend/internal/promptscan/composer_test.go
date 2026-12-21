@@ -151,6 +151,10 @@ func TestReworkDialogTranscriptKeepsLiveComposer(t *testing.T) {
 }
 
 func TestReworkOldLoginWallDoesNotMaskNumberedDraft(t *testing.T) {
+	// Include the login dialog title in active screen layouts for this test.
+	SetScreenLayouts(nil, []string{"Welcome back! You are currently not signed in."})
+	t.Cleanup(applyFixtureGlyphs)
+
 	title := "Welcome back! You are currently not signed in.\n"
 	if got := ScanComposerAtCursor(title+"› 1. my draft", 0, 1); !got.Found || got.Text != "1. my draft" {
 		t.Fatalf("transcript hid the live draft: %+v", got)

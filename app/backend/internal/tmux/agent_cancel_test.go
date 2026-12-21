@@ -11,7 +11,6 @@ import (
 
 func TestCancellationIsScopedToSessionAndTurn(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("GEMINI_CLI_HOME", "")
 	t.Setenv("COPILOT_HOME", "")
 	const id = "session-1"
 	const timestamp = "2026-01-01T00:00:00.500Z"
@@ -20,9 +19,6 @@ func TestCancellationIsScopedToSessionAndTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, rel, head, event, metadata, next string }{
-		{"gemini", "project/chats/session-demo.jsonl", `{"sessionId":"session-1"}`,
-			`{"type":"info","content":"Request cancelled.","timestamp":"` + timestamp + `"}`,
-			`{"$rewindTo":"prompt"}`, `{"type":"user","content":"Request cancelled."}`},
 		{"copilot", "session-1/events.jsonl", `{"type":"session.start","data":{"sessionId":"session-1"}}`,
 			`{"type":"abort","timestamp":"` + timestamp + `"}`,
 			`{"type":"assistant.turn_end","timestamp":"` + timestamp + `"}`, `{"type":"user.message"}`},
@@ -54,13 +50,6 @@ func TestCancellationIsScopedToSessionAndTurn(t *testing.T) {
 			check(log, strings.Replace(evidence, id, "different", 1), false)
 			check(log, "", false)
 		})
-	}
-}
-
-func TestGeminiEvidenceRejectsOutsideTranscript(t *testing.T) {
-	t.Setenv("GEMINI_CLI_HOME", t.TempDir())
-	if v := TurnEvidence("gemini", "id", "/tmp/other/chats/session-not-ours.jsonl", time.Now()); v != "" {
-		t.Fatalf("unsafe path %q", v)
 	}
 }
 

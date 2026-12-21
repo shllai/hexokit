@@ -1007,19 +1007,13 @@ func TestCountOccurrences(t *testing.T) {
 		{"agy chip with char count", "> [Pasted text #1 1426 chars]", true, false, 1},
 		{"agy numbered repeat chips", "> [Pasted text #1 1426 chars][Pasted text #2 1426 chars]", true, false, 2},
 		{"agy chip ignored when not collapsible", "> [Pasted text #1 1426 chars]", false, false, 0},
-		{"kimi chip counted when collapsible", "│ > [paste #1 1426 chars] │", true, false, 1},
+		{"kimi chip counted when collapsible", "│ > [paste #1 1426 chars] │", true, false, 2},
 		{"kimi chip ignored when not collapsible", "│ > [paste #1 1426 chars] │", false, false, 0},
-		{"kimi numbered repeat chip", "│ > [paste #2 1426 chars] │", true, false, 1},
+		{"kimi numbered repeat chip", "│ > [paste #2 1426 chars] │", true, false, 2},
+		{"pi lines chip counted when collapsible", "> [paste #1 +13 lines]", true, false, 1},
 		{"opencode chip counted when collapsible", "┃ [Pasted ~1 lines]", true, false, 1},
 		{"opencode chip ignored when not collapsible", "┃ [Pasted ~1 lines]", false, false, 0},
 		{"opencode multiline chip", "┃ [Pasted ~12 lines]", true, false, 1},
-		{"gemini character-count chip", "> [Pasted Text: 1433 chars]", true, false, 1},
-		{"gemini multiline chip", "> [Pasted Text: 20 lines]", true, false, 1},
-		{"gemini repeated character-count chips", "[Pasted Text: 1433 chars][Pasted Text: 1433 chars #2]", true, false, 2},
-		{"gemini repeated multiline chips", "[Pasted Text: 20 lines][Pasted Text: 20 lines #2]", true, false, 2},
-		{"gemini chip ignored when not collapsible", "> [Pasted Text: 1433 chars]", false, false, 0},
-		{"gemini chip not counted by imageish alone", "> [Pasted Text: 1433 chars]", false, true, 0},
-		{"gemini styled wrapped chip", "\x1b[2m[Pasted Text: 1433\n chars #2]\x1b[0m", true, false, 1},
 		{"claude chip not inflated by codex suffix", "❯ [Pasted text #7] #2", true, false, 1},
 		{"image chip counted when imageish", "❯ [Image #1]", false, true, 1},
 		{"image chip ignored when not imageish", "❯ [Image #1]", false, false, 0},
@@ -1316,8 +1310,6 @@ func TestSendObservedAgentChipEchoes(t *testing.T) {
 		{"pi lines", "[paste #1 +13 lines]", strings.Repeat("row\n", 12) + "row"},
 		{"agy", "[Pasted text #1 1433 chars]", payload},
 		{"opencode", "[Pasted ~1 lines]", payload},
-		{"gemini characters", "[Pasted Text: 1433 chars]", payload},
-		{"gemini lines", "[Pasted Text: 20 lines]", strings.Repeat("row\n", 19) + "row"},
 	} {
 		t.Run(tt.name+" fresh chip passes", func(t *testing.T) {
 			ft := &fakeTmux{captureResults: []string{framedGreaterInput(""), framedGreaterInput(tt.chip), "working\n" + framedGreaterInput("")}}
@@ -1351,18 +1343,18 @@ func TestSendObservedAgentChipEchoes(t *testing.T) {
 	}
 }
 
-// A repeated Gemini chip puts its counter inside the brackets. The old chip
+// A repeated Codex chip puts its counter outside the brackets. The old chip
 // remains the baseline; only the additional occurrence authorizes submission.
-func TestSendGeminiRepeatedChipEcho(t *testing.T) {
+func TestSendCodexRepeatedChipEcho(t *testing.T) {
 	fastProbe(t)
 	fastSubmit(t)
-	chip := "[Pasted Text: 1433 chars]"
+	chip := "[Pasted Content 1433 chars]"
 	ft := &fakeTmux{captureResults: []string{
 		"sent " + chip + "\n" + framedGreaterInput(""),
-		"sent " + chip + "\n" + framedGreaterInput("[Pasted Text: 1433 chars #2]"),
+		"sent " + chip + "\n" + framedGreaterInput("[Pasted Content 1433 chars] #2"),
 		"working\n" + framedGreaterInput(""),
 	}}
-	if err := NewEngine("rk-gemini-repeat").Send(context.Background(), ft, "default", "%5", strings.Repeat("p", 1433), SendOpts{Submit: true}); err != nil {
+	if err := NewEngine("rk-codex-repeat").Send(context.Background(), ft, "default", "%5", strings.Repeat("p", 1433), SendOpts{Submit: true}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	if got := countCalls(ft.callStream(), "send-keys"); got != 1 {
