@@ -121,40 +121,49 @@ Every code intervention MUST be verified with unit/component tests, qualificatio
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Phase 1 post-T2 (`0cf8def99`) scaling profile across 1, 4, 9, and 16 surfaces (`D` vs `A`) is saved under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T3/` with marginal per-surface cost and isolated subprocess verification (`unset TMUX TMUX_PANE`, fresh `TMUX_TMPDIR`, T1 tmux binary `73cad4eae...`)
-- [ ] A-002 R2: `SurfaceLayout` deduplicates unchanged `containerBox` rects and passes stable callbacks to memoized `TerminalFitTile`; `TerminalClient` skips redundant `fitAddon.fit()`, `scrollToBottom()`, and `ws.resize()` when container dims / proposed grid `(cols, rows)` are unchanged and skips redundant mount-time `fitAndSync()` calls
-- [ ] A-003 R3: Shared single-rAF `TerminalFrameScheduler` budgets coalesced `xterm.write` work to `<= 1–2 ms/frame` across mounted streams, prioritizes focused input first, services all visible dirty neighbors fairly via rotating round-robin, and preserves T1 fast path, T2 `inFlightWriteBytes`/`stream.ack`, FIFO order, single-stream `64 KiB` slice throughput, and `onClosed` drain
-- [ ] A-004 R4: `cursorBlink` is active only on the focused terminal (disabled on unfocused tiles and under `prefers-reduced-motion`), `WebglAddon` attachment is frame-budgeted without hiding/pausing/downgrading visible tiles, actual `__rkRenderer` and `webgl_context_losses` are recorded per tile, and `attach_procs = 0` / `pty_fds = 0` hold under `stream-mux`
-- [ ] A-005 R5: Split, resize, reorder, close, reopen, and focus changes during active output preserve stable `TerminalClient` identity on unaffected tiles, keep borrowed `@N/tty` windows bound to their own state, direct input exclusively to the focused window, and dispose removed tile resources cleanly
-- [ ] A-006 R6: Clean (`git_dirty: false`) paired Local & `--wan` benchmarks (`surfaces-{1,4,9,16}`, `surface-echo`, `switch`, `flood` control), qualification suite (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted Playwright E2E), and `fab/plans/sahil/perf/26-12-21-g2-tty-t3-results.md` are complete with all stop rules intact
+- [x] A-001 R1: Phase 1 post-T2 (`0cf8def99`) scaling profile across 1, 4, 9, and 16 surfaces (`D` vs `A`) is saved under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T3/` with marginal per-surface cost and isolated subprocess verification (`unset TMUX TMUX_PANE`, fresh `TMUX_TMPDIR`, T1 tmux binary `73cad4eae...`)
+- [x] A-002 R2: `SurfaceLayout` deduplicates unchanged `containerBox` rects and passes stable callbacks to memoized `TerminalFitTile`; `TerminalClient` skips redundant `fitAddon.fit()`, `scrollToBottom()`, and `ws.resize()` when container dims / proposed grid `(cols, rows)` are unchanged and skips redundant mount-time `fitAndSync()` calls
+- [x] A-003 R3: Shared single-rAF `TerminalFrameScheduler` budgets coalesced `xterm.write` work to `<= 1–2 ms/frame` across mounted streams, prioritizes focused input first, services all visible dirty neighbors fairly via rotating round-robin, and preserves T1 fast path, T2 `inFlightWriteBytes`/`stream.ack`, FIFO order, single-stream `64 KiB` slice throughput, and `onClosed` drain
+- [x] A-004 R4: `cursorBlink` is active only on the focused terminal (disabled on unfocused tiles and under `prefers-reduced-motion`), `WebglAddon` attachment is frame-budgeted without hiding/pausing/downgrading visible tiles, actual `__rkRenderer` and `webgl_context_losses` are recorded per tile, and `attach_procs = 0` / `pty_fds = 0` hold under `stream-mux`
+- [x] A-005 R5: Split, resize, reorder, close, reopen, and focus changes during active output preserve stable `TerminalClient` identity on unaffected tiles, keep borrowed `@N/tty` windows bound to their own state, direct input exclusively to the focused window, and dispose removed tile resources cleanly
+- [x] A-006 R6: Clean (`git_dirty: false`) paired Local & `--wan` benchmarks (`surfaces-{1,4,9,16}`, `surface-echo`, `switch`, `flood` control), qualification suite (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted Playwright E2E), and `fab/plans/sahil/perf/26-12-21-g2-tty-t3-results.md` are complete with all stop rules intact
 
 ### Behavioral Correctness
 
-- [ ] A-007 R2: Genuine container resizes, font-size changes, `hideTmuxStatus` toggles, and fresh `stream.onOpened` events still trigger `fitAddon.fit()` and emit `ws.resize(cols, rows)` immediately without stale geometry
-- [ ] A-008 R3: Under multi-surface mixed, flooding-neighbor, and all-redraw workloads, zero bytes are dropped or reordered, `stream.ack` matches written bytes exactly, and focused keystrokes are not starved by busy neighbors
-- [ ] A-009 R4: Moving focus between live TTY tiles dynamically enables `cursorBlink` on the newly focused tile and disables it on the previously focused tile while all unfocused tiles continue rendering incoming bytes live on WebGL
+- [x] A-007 R2: Genuine container resizes, font-size changes, `hideTmuxStatus` toggles, and fresh `stream.onOpened` events still trigger `fitAddon.fit()` and emit `ws.resize(cols, rows)` immediately without stale geometry
+- [x] A-008 R3: Under multi-surface mixed, flooding-neighbor, and all-redraw workloads, zero bytes are dropped or reordered, `stream.ack` matches written bytes exactly, and focused keystrokes are not starved by busy neighbors
+- [x] A-009 R4: Moving focus between live TTY tiles dynamically enables `cursorBlink` on the newly focused tile and disables it on the previously focused tile while all unfocused tiles continue rendering incoming bytes live on WebGL
 
 ### Scenario Coverage
 
-- [ ] A-010 R5: Unit and component tests in `terminal-frame-scheduler.test.ts`, `terminal-client.test.tsx`, and `surface-layout.test.tsx` pass and cover unchanged-geometry skip, cross-stream round-robin & budget deferral, focus-scoped `cursorBlink`, WebGL attach/context-loss cleanup, and split/resize/reorder/close/reopen/focus tile identity
-- [ ] A-011 R6: Paired Local & WAN `surfaces-{1,4,9,16}` shards pass validity checks (`valid: true`, `missing_markers: 0`, `webgl_context_losses: 0`, `attach_procs: 0`, `pty_fds: 0`) alongside `surface-echo`, `switch`, and `flood` controls, with per-scale `D` vs `A` comparison and largest passing count documented in `fab/plans/sahil/perf/26-12-21-g2-tty-t3-results.md`
+- [x] A-010 R5: Unit and component tests in `terminal-frame-scheduler.test.ts`, `terminal-client.test.tsx`, and `surface-layout.test.tsx` pass and cover unchanged-geometry skip, cross-stream round-robin & budget deferral, focus-scoped `cursorBlink`, WebGL attach/context-loss cleanup, and split/resize/reorder/close/reopen/focus tile identity
+- [x] A-011 R6: Paired Local & WAN `surfaces-{1,4,9,16}` shards pass validity checks (`valid: true`, `missing_markers: 0`, `webgl_context_losses: 0`, `attach_procs: 0`, `pty_fds: 0`) alongside `surface-echo`, `switch`, and `flood` controls, with per-scale `D` vs `A` comparison and largest passing count documented in `fab/plans/sahil/perf/26-12-21-g2-tty-t3-results.md`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R3: A single chunk larger than the multi-stream slice cap or a slow frame exceeding `FRAME_WRITE_BUDGET_MS` still executes at least one chunk per frame (zero live-lock/starvation), and closing/switching a stream cancels its scheduler registration and flushes/reconciles cleanly
-- [ ] A-013 R4: WebGL context loss on any tile disposes the failed `WebglAddon`, reports fallback via `__rkRenderer` without freezing the terminal or leaking contexts, and unmounting before deferred WebGL attach cancels the queued task cleanly
-- [ ] A-014 R6: Loopback `qdisc` is verified `noqueue` before and after WAN runs, zero `shllai/tmux` files or `configs/tmux/pinned-version.env` or default `RK_TERMINAL_MUX`/`RK_TERMINAL_ENC`/tracing flags are altered
+- [x] A-012 R3: A single chunk larger than the multi-stream slice cap or a slow frame exceeding `FRAME_WRITE_BUDGET_MS` still executes at least one chunk per frame (zero live-lock/starvation), and closing/switching a stream cancels its scheduler registration and flushes/reconciles cleanly
+- [x] A-013 R4: WebGL context loss on any tile disposes the failed `WebglAddon`, reports fallback via `__rkRenderer` without freezing the terminal or leaking contexts, and unmounting before deferred WebGL attach cancels the queued task cleanly
+- [x] A-014 R6: Loopback `qdisc` is verified `noqueue` before and after WAN runs, zero `shllai/tmux` files or `configs/tmux/pinned-version.env` or default `RK_TERMINAL_MUX`/`RK_TERMINAL_ENC`/tracing flags are altered
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code in `terminal-frame-scheduler.ts`, `terminal-client.tsx`, `pinned-window-fit.tsx`, and `surface-layout.tsx` follows TypeScript narrowing (no unnecessary `as` casts), focused function sizing, named constants (no magic numbers), and comment discipline (invariants/"why" only, no change-ID narration)
-- [ ] A-016 No unnecessary duplication: Existing utilities (`takeBinarySlice`, `mergeBinaryBuffers`, `React.memo`, `useCallback`) are reused rather than duplicated
+- [x] A-015 Pattern consistency: New code in `terminal-frame-scheduler.ts`, `terminal-client.tsx`, `pinned-window-fit.tsx`, and `surface-layout.tsx` follows TypeScript narrowing (no unnecessary `as` casts), focused function sizing, named constants (no magic numbers), and comment discipline (invariants/"why" only, no change-ID narration)
+- [x] A-016 No unnecessary duplication: Existing utilities (`takeBinarySlice`, `mergeBinaryBuffers`, `React.memo`, `useCallback`) are reused rather than duplicated
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/terminal-client.tsx:248` (`MAX_WRITE_BYTES_PER_FRAME`) — pass-through alias to `SINGLE_STREAM_SLICE_BYTES` now referenced only as the default parameter of `flushToTerminal`, whose callers pass `maxBytes` explicitly via `terminalFrameScheduler` or `drainAll = true`.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/pinned-window-fit.tsx:104-117` — `areTerminalFitTilePropsEqual` checks `prevKeys.length === nextKeys.length` and `Object.is(prev[key], next[key])` without `Object.prototype.hasOwnProperty.call(next, key)`; if a future caller passes conditional spread props of equal key count where a key in `prev` is `undefined` and a different key in `next` is defined, the comparator would skip a needed re-render.
+- should-fix — `app/frontend/src/lib/terminal-frame-scheduler.test.ts:183-226` — test `"handles yield, backpressure, clearDirty, and unregister with clean rAF cancellation"` names `clearDirty` in its title but never calls or asserts `clearDirty()` directly (used by `terminal-client.tsx` on `onOpened` and `onClosed`).
 
 ## Assumptions
 
