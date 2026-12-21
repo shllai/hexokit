@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,14 +32,15 @@ stage_metrics:
     intake: {started_at: "2026-12-21T15:11:52Z", driver: fab-new, iterations: 1, completed_at: "2026-12-21T15:21:07Z", first_started_at: "2026-12-21T15:11:52Z", active_s: 196}
     apply: {started_at: "2026-12-21T15:21:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T16:57:56Z", first_started_at: "2026-12-21T15:21:07Z", active_s: 5809}
     review: {started_at: "2026-12-21T16:57:56Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T17:06:45Z", first_started_at: "2026-12-21T16:57:56Z", active_s: 529}
-    hydrate: {started_at: "2026-12-21T17:06:45Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T17:06:45Z"}
+    hydrate: {started_at: "2026-12-21T17:06:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T17:08:06Z", first_started_at: "2026-12-21T17:06:45Z", active_s: 81}
+    ship: {started_at: "2026-12-21T17:08:06Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T17:08:06Z"}
 prs: []
 change_type_source: explicit
 base_branch: hexokit-perf
 true_impact:
-    added: 1639
+    added: 1763
     deleted: 82
-    net: 1557
+    net: 1681
     excluding:
         added: 1289
         deleted: 82
@@ -48,8 +49,9 @@ true_impact:
         added: 684
         deleted: 1
         net: 683
-    computed_at: "2026-12-21T16:57:56Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-21T17:08:06Z"
+    computed_at_stage: hydrate
+summary: Add opt-in /ws/terminals client-ack flow control (384 KiB BDP credit window, OP_SWITCH credit reconciliation, legacy PTY bulk windowing) and TerminalClient 64 KiB/frame slicing, 128 KiB WriteBuffer watermark, and 1-frame focused-echo yield
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T17:06:45Z
+last_updated: 2026-12-21T17:08:06Z
