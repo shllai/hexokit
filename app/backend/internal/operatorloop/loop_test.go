@@ -33,16 +33,16 @@ func newRig(t *testing.T) *rig {
 		check     func(context.Context, string, operator.CheckOptions) (operator.CheckResult, error)
 		launch    func(context.Context, string, string, string, string, string) (tmux.WindowBirth, error)
 		root      func(context.Context, string) (string, error)
-		resolve   func(context.Context, string, string, string) (string, error)
+		resolve   func(context.Context, string, string, string) (headlessLaunch, error)
 		preset    func(context.Context, string, string, string, string) string
 		self      func() (string, error)
 		home      func() (string, error)
 		runID     func() (string, error)
 		lastLoop  func(string, string) (string, bool)
-	}{statePathFn, nowTime, listRunWindowsFn, checkFn, launchWindowFn, operatorRootFn, resolveLauncherFn, resolvePresetFn, selfPathFn, homeDirFn, newRunIDFn, lastLoopOutcomeFn}
+	}{statePathFn, nowTime, listRunWindowsFn, checkFn, launchWindowFn, operatorRootFn, resolveHeadlessLaunchFn, resolvePresetFn, selfPathFn, homeDirFn, newRunIDFn, lastLoopOutcomeFn}
 	t.Cleanup(func() {
 		statePathFn, nowTime, listRunWindowsFn, checkFn = saved.statePath, saved.now, saved.windows, saved.check
-		launchWindowFn, operatorRootFn, resolveLauncherFn, resolvePresetFn = saved.launch, saved.root, saved.resolve, saved.preset
+		launchWindowFn, operatorRootFn, resolveHeadlessLaunchFn, resolvePresetFn = saved.launch, saved.root, saved.resolve, saved.preset
 		selfPathFn, homeDirFn, newRunIDFn = saved.self, saved.home, saved.runID
 		lastLoopOutcomeFn = saved.lastLoop
 	})
@@ -53,12 +53,18 @@ func newRig(t *testing.T) *rig {
 	selfPathFn = func() (string, error) { return "/opt/rk/bin/rk", nil }
 	homeDirFn = func() (string, error) { return "/home/tester", nil }
 	operatorRootFn = func(context.Context, string) (string, error) { return "", nil }
-	resolveLauncherFn = func(context.Context, string, string, string) (string, error) { return riffDefaultForTest, nil }
+	resolveHeadlessLaunchFn = func(_ context.Context, _, role, preset string) (headlessLaunch, error) {
+		return headlessLaunch{Stream: true, Role: role, Preset: preset}, nil
+	}
 	resolvePresetFn = func(context.Context, string, string, string, string) string { return "" }
 	return r
 }
 
-const riffDefaultForTest = "claude -p --dangerously-skip-permissions"
+func shellStubLaunch(cmd string) func(context.Context, string, string, string) (headlessLaunch, error) {
+	return func(context.Context, string, string, string) (headlessLaunch, error) {
+		return headlessLaunch{Argv: []string{"sh", "-c", cmd}}, nil
+	}
+}
 
 // addNoteItem seeds the ledger with a note-kind item.
 func (r *rig) addNoteItem(id string) {

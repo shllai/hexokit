@@ -19,6 +19,7 @@ import (
 	"hexokit/internal/cron"
 	"hexokit/internal/operator"
 	"hexokit/internal/operatorloop"
+	"hexokit/internal/riff"
 	"hexokit/internal/tmux"
 )
 
@@ -146,11 +147,12 @@ type activityBody struct {
 			Pass *struct {
 				Actions int `json:"actions"`
 			} `json:"pass"`
-			Suppressed []operatorloop.Suppression `json:"suppressed"`
-			Outcome    string                     `json:"outcome"`
-			DurationS  int64                      `json:"duration_s"`
-			HasBrief   bool                       `json:"has_brief"`
-			HasLog     bool                       `json:"has_log"`
+			Suppressed []operatorloop.Suppression  `json:"suppressed"`
+			Outcome    string                      `json:"outcome"`
+			DurationS  int64                       `json:"duration_s"`
+			Stream     *operatorloop.RunStreamMeta `json:"stream"`
+			HasBrief   bool                        `json:"has_brief"`
+			HasLog     bool                        `json:"has_log"`
 		} `json:"run"`
 	} `json:"rows"`
 }
@@ -514,5 +516,60 @@ func TestOperatorActivity_PassesSuppressedThrough(t *testing.T) {
 	}
 	if strings.Contains(r.get(activityURL()).Body.String(), `"judgment"`) {
 		t.Error("the activity API must not carry the judgment set")
+	}
+}
+
+func TestOperatorActivity_PassesStreamMetaAdditively(t *testing.T) {
+	r := newActivityRig(t)
+	inTok, outTok := 1200, 88
+	exitZero := 0
+	r.appendLine(t, cron.LogLine{TS: 200, Entry: "lp01", Reason: "schedule", Outcome: cron.OutcomeRan("legacy acted", time.Second), Run: actFireA})
+	r.writeRun(t, operatorloop.Record{
+		ID: actFireA, Server: actServer, Entry: "lp01",
+		StartedAt: "2026-11-12T10:15:00Z", EndedAt: "2026-11-12T10:15:01Z",
+		ExitCode: &exitZero, Outcome: "legacy acted", Logged: true,
+	})
+	r.appendLine(t, cron.LogLine{TS: 300, Entry: "lp01", Reason: "schedule", Outcome: cron.OutcomeRan("stream acted", time.Second), Run: actRunC})
+	r.writeRun(t, operatorloop.Record{
+		ID: actRunC, Server: actServer, Entry: "lp01",
+		StartedAt: "2026-11-12T10:21:00Z", EndedAt: "2026-11-12T10:21:01Z",
+		ExitCode: &exitZero, Outcome: "stream acted", Logged: true,
+		Stream: &operatorloop.RunStreamMeta{
+			CLI:        "claude",
+			Model:      "claude-sonnet-4-6",
+			Transport:  "acp",
+			StopReason: "end_turn",
+			ToolCalls:  2,
+			Usage:      &riff.StreamUsage{InputTokens: &inTok, OutputTokens: &outTok},
+		},
+	})
+
+	rec := r.get(activityURL())
+	body := decodeActivity(t, rec)
+	if len(body.Rows) != 2 {
+		t.Fatalf("rows = %+v, want 2", body.Rows)
+	}
+	// Rows are newest first: actRunC then actFireA.
+	streamRun := body.Rows[0].Run
+	if streamRun == nil || streamRun.Stream == nil || streamRun.Stream.CLI != "claude" ||
+		streamRun.Stream.Transport != "acp" || streamRun.Stream.ToolCalls != 2 ||
+		streamRun.Stream.Usage == nil || *streamRun.Stream.Usage.InputTokens != 1200 || *streamRun.Stream.Usage.OutputTokens != 88 {
+		t.Fatalf("streamed row run = %+v", streamRun)
+	}
+	legacyRun := body.Rows[1].Run
+	if legacyRun == nil || legacyRun.Stream != nil {
+		t.Fatalf("legacy row run = %+v, want nil Stream", legacyRun)
+	}
+	// Verify JSON omits "stream" key on legacy row.
+	var raw struct {
+		Rows []struct {
+			Run map[string]any `json:"run"`
+		} `json:"rows"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw.Rows[1].Run["stream"]; ok {
+		t.Errorf("legacy row JSON unexpectedly carries 'stream' key: %+v", raw.Rows[1].Run)
 	}
 }

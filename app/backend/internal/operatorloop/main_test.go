@@ -9,6 +9,7 @@ import (
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/operator"
+	"hexokit/internal/riff"
 	"hexokit/internal/tmux"
 )
 
@@ -33,10 +34,12 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// helperRunExec parses `--server S --run ID -- argv…` like the cobra verb and
-// runs Exec with the process's own streams.
+// helperRunExec parses `--server S --run ID (--stream [--role R] [--preset P] | -- argv…)`
+// like the cobra verb and runs Exec with the process's own streams.
 func helperRunExec(args []string) int {
 	var opts ExecOptions
+	var streamMode bool
+	var role, preset string
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--server" && i+1 < len(args):
@@ -45,10 +48,21 @@ func helperRunExec(args []string) int {
 		case args[i] == "--run" && i+1 < len(args):
 			opts.RunID = args[i+1]
 			i++
+		case args[i] == "--stream":
+			streamMode = true
+		case args[i] == "--role" && i+1 < len(args):
+			role = args[i+1]
+			i++
+		case args[i] == "--preset" && i+1 < len(args):
+			preset = args[i+1]
+			i++
 		case args[i] == "--":
 			opts.Argv = args[i+1:]
 			i = len(args)
 		}
+	}
+	if streamMode {
+		opts.Stream = &riff.StreamOptions{Role: role, Preset: preset}
 	}
 	opts.Stdout, opts.Stderr = os.Stdout, os.Stderr
 	ctx := context.Background()

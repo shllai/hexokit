@@ -681,18 +681,29 @@ func ResolveAgentOr(parent context.Context, repoRoot, role, fallback, preset str
 	return interactiveAgent(res, role, usedPreset, "", ""), nil
 }
 
-// ResolveHeadlessAgent resolves the non-interactive launcher for a gig role,
-// meant to run as `sh -c '<launcher>'` with the prompt on stdin. When `gig who`
-// answers with a headless form it is `gig run <role> [--preset P]`, carrying
-// the preset that lookup accepted. A CLI with no headless form (can.run false
-// or no command.run) is an error naming the role — no default launcher floor.
-func ResolveHeadlessAgent(parent context.Context, repoRoot, role, preset string) (string, error) {
+// ResolveHeadlessPreset validates that a gig role resolves to a CLI with a
+// headless form (can.run true and non-empty command.run), retrying once
+// without a refused preset, and returns the accepted preset name.
+func ResolveHeadlessPreset(parent context.Context, repoRoot, role, preset string) (string, error) {
 	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, "", "")
 	if err != nil {
 		return "", err
 	}
 	if !res.Can.Run || len(res.Command.Run) == 0 {
 		return "", fmt.Errorf("the %s role's CLI has no headless form", normalizeRole(role))
+	}
+	return usedPreset, nil
+}
+
+// ResolveHeadlessAgent resolves the non-interactive launcher for a gig role,
+// meant to run as `sh -c '<launcher>'` with the prompt on stdin. When `gig who`
+// answers with a headless form it is `gig run <role> [--preset P]`, carrying
+// the preset that lookup accepted. A CLI with no headless form (can.run false
+// or no command.run) is an error naming the role — no default launcher floor.
+func ResolveHeadlessAgent(parent context.Context, repoRoot, role, preset string) (string, error) {
+	usedPreset, err := ResolveHeadlessPreset(parent, repoRoot, role, preset)
+	if err != nil {
+		return "", err
 	}
 	return shellq.QuoteArgvBare(gigRunArgv(role, usedPreset)), nil
 }

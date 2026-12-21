@@ -1,0 +1,13 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-21T11:03:45Z"}
+{"args":"Execute step H5 (Structured headless streaming wrapper (internal/riff/stream.go over gig run --stream NDJSON) wired into headless operator/autopilot helper runs with clean progress/usage/error reporting) of the plan at /home/ubuntu/code/shllai/hexokit/fab/plans/sahil/26-12-21-hexokit-gig-v07-adoption.md","cmd":"fab-new","event":"command","ts":"2026-12-21T11:03:45Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-21T11:06:24Z"}
+{"action":"exit","duration_s":159,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-21T11:06:24Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-21T11:11:07Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T11:11:12Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-21T11:15:17Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T11:17:29Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T11:22:19Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-21T11:25:59Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-21T11:32:34Z"}
+{"action":"exit","driver":"fab-fff","duration_s":1282,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T11:32:34Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T11:32:34Z"}

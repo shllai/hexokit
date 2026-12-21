@@ -58,14 +58,15 @@ type activityRun struct {
 	// Suppressed lists the reasons the fire's judgment set dropped because
 	// their kind had gone quiet on the item.
 	Suppressed []operatorloop.Suppression `json:"suppressed,omitempty"`
-	Outcome    string                     `json:"outcome,omitempty"`
-	Lost       string                     `json:"lost,omitempty"`
-	ExitCode   *int                       `json:"exit_code,omitempty"`
-	StartedAt  string                     `json:"started_at,omitempty"`
-	EndedAt    string                     `json:"ended_at,omitempty"`
-	DurationS  int64                      `json:"duration_s"`
-	HasBrief   bool                       `json:"has_brief"`
-	HasLog     bool                       `json:"has_log"`
+	Outcome    string                      `json:"outcome,omitempty"`
+	Lost       string                      `json:"lost,omitempty"`
+	ExitCode   *int                        `json:"exit_code,omitempty"`
+	StartedAt  string                      `json:"started_at,omitempty"`
+	EndedAt    string                      `json:"ended_at,omitempty"`
+	DurationS  int64                       `json:"duration_s"`
+	Stream     *operatorloop.RunStreamMeta `json:"stream,omitempty"`
+	HasBrief   bool                        `json:"has_brief"`
+	HasLog     bool                        `json:"has_log"`
 }
 
 // activityRow is one fire. Fire is the id joining the check and run records:
@@ -248,6 +249,7 @@ func readActivityRun(runsDir, id string) (*activityRun, operatorloop.Record) {
 	return &activityRun{
 		ID: rec.ID, Pass: rec.Pass, Suppressed: rec.Suppressed, Outcome: rec.Outcome, Lost: rec.Lost, ExitCode: rec.ExitCode,
 		StartedAt: rec.StartedAt, EndedAt: rec.EndedAt, DurationS: int64(rec.Duration() / time.Second),
+		Stream:   rec.Stream,
 		HasBrief: runFileExists(operatorloop.BriefPath, runsDir, id),
 		HasLog:   runFileExists(operatorloop.LogPath, runsDir, id),
 	}, rec

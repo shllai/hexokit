@@ -29,13 +29,31 @@ const launcherRole = riff.RoleFast
 // window.
 var wrapperVerb = []string{"operator", "run-exec"}
 
+// headlessLaunch describes how openRunWindow invokes `operator run-exec`.
+// Production launches directly in `--stream` mode (no `sh -c` wrapper);
+// legacy raw-argv launches supply Argv after `--`.
+type headlessLaunch struct {
+	Stream bool
+	Role   string
+	Preset string
+	Argv   []string
+}
+
+func resolveStreamLaunch(ctx context.Context, cwd, role, preset string) (headlessLaunch, error) {
+	usedPreset, err := riff.ResolveHeadlessPreset(ctx, cwd, role, preset)
+	if err != nil {
+		return headlessLaunch{}, err
+	}
+	return headlessLaunch{Stream: true, Role: role, Preset: usedPreset}, nil
+}
+
 // Test seams (package-level, like internal/operator).
 var (
-	checkFn           = operator.Check
-	loadStateFn       = operator.Load
-	launchWindowFn    = tmux.LaunchOperatorRunWindow
-	operatorRootFn    = tmux.GetOperatorRoot
-	resolveLauncherFn = riff.ResolveHeadlessAgent
+	checkFn                 = operator.Check
+	loadStateFn             = operator.Load
+	launchWindowFn          = tmux.LaunchOperatorRunWindow
+	operatorRootFn          = tmux.GetOperatorRoot
+	resolveHeadlessLaunchFn = resolveStreamLaunch
 	// resolvePresetFn runs the agent-preset ladder for the run window.
 	resolvePresetFn = riff.ResolveAgentPreset
 	selfPathFn      = selfpath.Stable
@@ -213,12 +231,25 @@ func openRunWindow(ctx context.Context, server, dir string, rec Record) error {
 	// resolver as gig's --preset. The run window carries no environment: gig's
 	// context hook answers for any lookup inside it.
 	preset := resolvePresetFn(ctx, "", server, tmux.OperatorSessionName, "")
-	launcher, err := resolveLauncherFn(ctx, cwd, launcherRole, preset)
+	launch, err := resolveHeadlessLaunchFn(ctx, cwd, launcherRole, preset)
 	if err != nil {
 		return fmt.Errorf("resolve the run window's headless launcher: %w", err)
 	}
 	argv := append(append([]string{self}, wrapperVerb...),
-		"--server", server, "--run", rec.ID, "--", "sh", "-c", launcher)
+		"--server", server, "--run", rec.ID)
+	if launch.Stream {
+		role := launch.Role
+		if role == "" {
+			role = launcherRole
+		}
+		argv = append(argv, "--stream", "--role", role)
+		if launch.Preset != "" {
+			argv = append(argv, "--preset", launch.Preset)
+		}
+	} else {
+		argv = append(argv, "--")
+		argv = append(argv, launch.Argv...)
+	}
 	if _, err := launchWindowFn(ctx, server, rec.Window, cwd, shellq.QuoteArgv(argv), rec.ID); err != nil {
 		return err
 	}

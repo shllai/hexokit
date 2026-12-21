@@ -139,7 +139,7 @@ func TestRunChangedPersistsThenLaunches(t *testing.T) {
 	if c.server != testServer || c.name != "run-aaaa" || c.runID != runA || c.cwd != "/home/tester" {
 		t.Errorf("launch = %+v", c)
 	}
-	wantCmd := `'/opt/rk/bin/rk' 'operator' 'run-exec' '--server' 'dev' '--run' '` + runA + `' '--' 'sh' '-c' 'claude -p --dangerously-skip-permissions'`
+	wantCmd := `'/opt/rk/bin/rk' 'operator' 'run-exec' '--server' 'dev' '--run' '` + runA + `' '--stream' '--role' 'fast'`
 	if c.shellCmd != wantCmd {
 		t.Errorf("shell command =\n %s\nwant\n %s", c.shellCmd, wantCmd)
 	}
@@ -224,9 +224,9 @@ func TestRunLauncherAndRootResolution(t *testing.T) {
 	rootDir := t.TempDir()
 	operatorRootFn = func(context.Context, string) (string, error) { return rootDir, nil }
 	var gotRoot, gotRole string
-	resolveLauncherFn = func(_ context.Context, root, role, _ string) (string, error) {
+	resolveHeadlessLaunchFn = func(_ context.Context, root, role, preset string) (headlessLaunch, error) {
 		gotRoot, gotRole = root, role
-		return "fab-resolved -p", nil
+		return headlessLaunch{Stream: true, Role: role, Preset: preset}, nil
 	}
 	calls := stubLaunch(t, r, nil)
 	Run(context.Background(), fire())
@@ -234,7 +234,7 @@ func TestRunLauncherAndRootResolution(t *testing.T) {
 	if c.cwd != rootDir || gotRoot != rootDir || gotRole != "fast" {
 		t.Errorf("cwd=%q root=%q role=%q", c.cwd, gotRoot, gotRole)
 	}
-	if !strings.HasSuffix(c.shellCmd, `'sh' '-c' 'fab-resolved -p'`) {
+	if !strings.HasSuffix(c.shellCmd, `'--stream' '--role' 'fast'`) {
 		t.Errorf("shell command = %s", c.shellCmd)
 	}
 
@@ -385,9 +385,9 @@ func TestRunCarriesTheWorkspaceAgentPreset(t *testing.T) {
 				ladderServer, ladderSession = server, session
 				return tc.preset
 			}
-			resolveLauncherFn = func(_ context.Context, _, role, preset string) (string, error) {
+			resolveHeadlessLaunchFn = func(_ context.Context, _, role, preset string) (headlessLaunch, error) {
 				gotRole, gotPreset = role, preset
-				return "gig-resolved -p", nil
+				return headlessLaunch{Stream: true, Role: role, Preset: preset}, nil
 			}
 			calls := stubLaunch(t, r, nil)
 			Run(context.Background(), fire())
@@ -400,8 +400,15 @@ func TestRunCarriesTheWorkspaceAgentPreset(t *testing.T) {
 			if gotRole != "fast" {
 				t.Errorf("headless resolver role = %q, want fast", gotRole)
 			}
-			if joined := (*calls)[0].shellCmd; strings.Contains(joined, "FAB_AGENT_PRESET") {
+			joined := (*calls)[0].shellCmd
+			if strings.Contains(joined, "FAB_AGENT_PRESET") {
 				t.Errorf("run window command %q carries FAB_AGENT_PRESET", joined)
+			}
+			if tc.preset != "" && !strings.Contains(joined, "'--preset' '"+tc.preset+"'") {
+				t.Errorf("run window command %q missing --preset %q", joined, tc.preset)
+			}
+			if tc.preset == "" && strings.Contains(joined, "--preset") {
+				t.Errorf("run window command %q unexpectedly carries --preset", joined)
 			}
 		})
 	}

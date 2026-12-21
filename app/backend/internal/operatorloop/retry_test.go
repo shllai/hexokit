@@ -39,11 +39,13 @@ func TestFailedRunIsRetriedOnTheNextFire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prevSelf, prevResolve := selfPathFn, resolveLauncherFn
-	t.Cleanup(func() { selfPathFn, resolveLauncherFn = prevSelf, prevResolve })
+	prevSelf, prevResolve := selfPathFn, resolveHeadlessLaunchFn
+	t.Cleanup(func() { selfPathFn, resolveHeadlessLaunchFn = prevSelf, prevResolve })
 	selfPathFn = func() (string, error) { return self, nil }
 	launcher := "cat >/dev/null; echo 'Not logged in' >&2; exit 1"
-	resolveLauncherFn = func(context.Context, string, string, string) (string, error) { return launcher, nil }
+	resolveHeadlessLaunchFn = func(context.Context, string, string, string) (headlessLaunch, error) {
+		return headlessLaunch{Argv: []string{"sh", "-c", launcher}}, nil
+	}
 
 	fire := cron.Fire{Server: server, Entry: cron.Entry{ID: "lp01", Run: cron.RunOperatorLoop}, Reason: cron.FireSchedule}
 	dir, err := Dir(ctx, server)

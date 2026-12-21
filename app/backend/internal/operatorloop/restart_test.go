@@ -108,13 +108,11 @@ func TestRestartSurvival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prevSelf, prevResolve := selfPathFn, resolveLauncherFn
-	t.Cleanup(func() { selfPathFn, resolveLauncherFn = prevSelf, prevResolve })
+	prevSelf, prevResolve := selfPathFn, resolveHeadlessLaunchFn
+	t.Cleanup(func() { selfPathFn, resolveHeadlessLaunchFn = prevSelf, prevResolve })
 	selfPathFn = func() (string, error) { return self, nil }
-	resolveLauncherFn = func(context.Context, string, string, string) (string, error) {
-		return "cat >/dev/null; sleep 2; " + shellq.QuoteArgv([]string{self, "note", statePath, "pr-1", "stub acted"}) +
-			"; echo 'outcome: stub acted'", nil
-	}
+	resolveHeadlessLaunchFn = shellStubLaunch("cat >/dev/null; sleep 2; " + shellq.QuoteArgv([]string{self, "note", statePath, "pr-1", "stub acted"}) +
+		"; echo 'outcome: stub acted'")
 
 	freshDaemon := func() cron.Deps {
 		return cron.Deps{
@@ -251,13 +249,11 @@ func TestIsolatedSocketMechanicalOnlyRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prevSelf, prevResolve := selfPathFn, resolveLauncherFn
-	t.Cleanup(func() { selfPathFn, resolveLauncherFn = prevSelf, prevResolve })
+	prevSelf, prevResolve := selfPathFn, resolveHeadlessLaunchFn
+	t.Cleanup(func() { selfPathFn, resolveHeadlessLaunchFn = prevSelf, prevResolve })
 	selfPathFn = func() (string, error) { return self, nil }
 	launcherMarker := filepath.Join(t.TempDir(), "launcher-called")
-	resolveLauncherFn = func(context.Context, string, string, string) (string, error) {
-		return "touch " + shellq.QuoteArgv([]string{launcherMarker}) + "; echo 'outcome: model called'", nil
-	}
+	resolveHeadlessLaunchFn = shellStubLaunch("touch " + shellq.QuoteArgv([]string{launcherMarker}) + "; echo 'outcome: model called'")
 	tick := func() {
 		t.Helper()
 		if _, err := cron.Tick(ctx, cron.Deps{

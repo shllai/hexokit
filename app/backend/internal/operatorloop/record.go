@@ -16,6 +16,7 @@ import (
 	"hexokit/internal/cron"
 	"hexokit/internal/fsatomic"
 	"hexokit/internal/operator"
+	"hexokit/internal/riff"
 	"hexokit/internal/validate"
 )
 
@@ -94,6 +95,20 @@ type Suppression struct {
 	Quiet  int    `json:"quiet"`
 }
 
+// RunStreamMeta captures structured telemetry from a `gig run --stream` run.
+type RunStreamMeta struct {
+	CLI        string            `json:"cli,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	Effort     string            `json:"effort,omitempty"`
+	Transport  string            `json:"transport,omitempty"`
+	SessionID  string            `json:"session_id,omitempty"`
+	StopReason string            `json:"stop_reason,omitempty"`
+	ToolCalls  int               `json:"tool_calls,omitempty"`
+	ToolErrors int               `json:"tool_errors,omitempty"`
+	Usage      *riff.StreamUsage `json:"usage,omitempty"`
+	Error      string            `json:"error,omitempty"`
+}
+
 // Record is one run's durable record. Reason is the fire's reason (schedule,
 // wake, trigger:<why>); a record written without one reads as a schedule fire.
 // Judgment is the item set (with reasons) the run's brief was rendered for and
@@ -119,6 +134,7 @@ type Record struct {
 	Outcome    string         `json:"outcome,omitempty"`
 	Lost       string         `json:"lost,omitempty"`
 	Transcript string         `json:"transcript,omitempty"`
+	Stream     *RunStreamMeta `json:"stream,omitempty"`
 	Logged     bool           `json:"logged,omitempty"`
 }
 

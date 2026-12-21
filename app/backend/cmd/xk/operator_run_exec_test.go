@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/mcp"
 	"hexokit/internal/operatorloop"
+	"hexokit/internal/riff"
 
 	"github.com/spf13/cobra"
 )
@@ -81,16 +83,50 @@ func TestOperatorRunExecUsageErrors(t *testing.T) {
 		return operatorloop.ExecResult{}, nil
 	}
 	cases := map[string][]string{
-		"no server":   {"--run", execTestRun, "--", "true"},
-		"bad server":  {"--server", "a/b", "--run", execTestRun, "--", "true"},
-		"bad run id":  {"--server", "dev", "--run", "../x", "--", "true"},
-		"no launcher": {"--server", "dev", "--run", execTestRun},
+		"no server":          {"--run", execTestRun, "--", "true"},
+		"bad server":         {"--server", "a/b", "--run", execTestRun, "--", "true"},
+		"bad run id":         {"--server", "dev", "--run", "../x", "--", "true"},
+		"no launcher":        {"--server", "dev", "--run", execTestRun},
+		"stream with argv":   {"--server", "dev", "--run", execTestRun, "--stream", "--", "true"},
+		"stream bad role":    {"--server", "dev", "--run", execTestRun, "--stream", "--role", "-bad"},
+		"stream bad preset":  {"--server", "dev", "--run", execTestRun, "--stream", "--preset", "a/b"},
+		"stream bad approval": {"--server", "dev", "--run", execTestRun, "--stream", "--approval", "yolo"},
 	}
 	for name, args := range cases {
 		_, _, err := runExecCmd(t, stub, args...)
 		if exitCode(err) != 2 {
 			t.Errorf("%s: exit code = %d (err %v), want 2", name, exitCode(err), err)
 		}
+	}
+}
+
+func TestOperatorRunExecStreamModePassesOptions(t *testing.T) {
+	var got operatorloop.ExecOptions
+	stub := func(_ context.Context, o operatorloop.ExecOptions) (operatorloop.ExecResult, error) {
+		got = o
+		return operatorloop.ExecResult{ExitCode: 0, Outcome: "ok"}, nil
+	}
+	_, _, err := runExecCmd(t, stub,
+		"--server", "dev", "--run", execTestRun,
+		"--stream", "--role", "fast", "--preset", "claude-default",
+		"--cli", "claude", "--model", "claude-sonnet-4-6", "--effort", "low", "--approval", "plan",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Stream == nil || len(got.Argv) != 0 {
+		t.Fatalf("expected Stream options and empty Argv, got %+v", got)
+	}
+	want := riff.StreamOptions{
+		Role:     "fast",
+		Preset:   "claude-default",
+		CLI:      "claude",
+		Model:    "claude-sonnet-4-6",
+		Effort:   "low",
+		Approval: riff.ApprovalPlan,
+	}
+	if !reflect.DeepEqual(*got.Stream, want) {
+		t.Fatalf("Stream = %+v, want %+v", *got.Stream, want)
 	}
 }
 
