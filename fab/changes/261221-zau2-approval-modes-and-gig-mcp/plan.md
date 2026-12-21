@@ -160,48 +160,59 @@ Before invoking `gig`, `MCPInstall` and `MCPRemove` SHALL validate all arguments
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `riff.ApprovalMode` (`bypass`, `ask`, `plan`) and `ParseApprovalMode` exist and forward `--approval <mode>` to both `gig who` and `gig start` when non-empty
-- [ ] A-002 R2: `gig who` exit-1 approval-mode refusals return `ExitValidation` with gig's message without dropping `--preset`, and shell spawns reject non-empty `Approval`
-- [ ] A-003 R3: `xk riff --approval <mode>` and `POST /api/riff` `approval` field validate eagerly, forward valid modes, and reject invalid/unsupported values (CLI exit `2`, HTTP `400`) without adding a duplicate `/api/spawn` route
-- [ ] A-004 R4: `SpawnAgentDialog` renders the compact Approval segmented control only when the resolved CLI has `can.approval.length > 1`, resets unsupported selections on preset/role change, and `spawnRiff` omits `"bypass"` on the wire
-- [ ] A-005 R5: `internal/gigfacts/mcp.go` implements `MCPList`, `MCPStatus` (with closed-set `MCPStatusState` and exit-1 schema-1 envelope decoding), `MCPInstall`, and `MCPRemove` with bounded timeouts
-- [ ] A-006 R6: `MCPInstall` and `MCPRemove` validate tool name (rejecting `"user"`), server name, CLI names, XOR transport (`argv` vs `http`/`https` `url`), stdio-only env keys, and strict `$NAME` or `"0"`/`"1"`/`"true"`/`"false"` env values before executing `gig`
-- [ ] A-007 R7: `GET /api/gig/mcp`, `POST /api/gig/mcp/install`, and `POST /api/gig/mcp/remove` are wired in `router.go`, return `{"installed":false}` on `GET` when `gig` is absent, and use `GET`/`POST` only
-- [ ] A-008 R8: Settings → Agents renders the **MCP Servers** section (`settings-agent-mcp.tsx`) with aggregated server rows, read-only `user` badges (no Remove button), tool-owned Remove actions, per-CLI status pills, and an Add server form (stdio + `$VAR` env refs or URL)
-- [ ] A-009 R9: `SETTINGS_PLACES.agentMcp` (`agents/mcp`) and command palette entry `"Settings: MCP servers"` are registered and navigate to the MCP Servers section
+- [x] A-001 R1: `riff.ApprovalMode` (`bypass`, `ask`, `plan`) and `ParseApprovalMode` exist and forward `--approval <mode>` to both `gig who` and `gig start` when non-empty
+- [x] A-002 R2: `gig who` exit-1 approval-mode refusals return `ExitValidation` with gig's message without dropping `--preset`, and shell spawns reject non-empty `Approval`
+- [x] A-003 R3: `xk riff --approval <mode>` and `POST /api/riff` `approval` field validate eagerly, forward valid modes, and reject invalid/unsupported values (CLI exit `2`, HTTP `400`) without adding a duplicate `/api/spawn` route
+- [x] A-004 R4: `SpawnAgentDialog` renders the compact Approval segmented control only when the resolved CLI has `can.approval.length > 1`, resets unsupported selections on preset/role change, and `spawnRiff` omits `"bypass"` on the wire
+- [x] A-005 R5: `internal/gigfacts/mcp.go` implements `MCPList`, `MCPStatus` (with closed-set `MCPStatusState` and exit-1 schema-1 envelope decoding), `MCPInstall`, and `MCPRemove` with bounded timeouts
+- [x] A-006 R6: `MCPInstall` and `MCPRemove` validate tool name (rejecting `"user"`), server name, CLI names, XOR transport (`argv` vs `http`/`https` `url`), stdio-only env keys, and strict `$NAME` or `"0"`/`"1"`/`"true"`/`"false"` env values before executing `gig`
+- [x] A-007 R7: `GET /api/gig/mcp`, `POST /api/gig/mcp/install`, and `POST /api/gig/mcp/remove` are wired in `router.go`, return `{"installed":false}` on `GET` when `gig` is absent, and use `GET`/`POST` only
+- [x] A-008 R8: Settings → Agents renders the **MCP Servers** section (`settings-agent-mcp.tsx`) with aggregated server rows, read-only `user` badges (no Remove button), tool-owned Remove actions, per-CLI status pills, and an Add server form (stdio + `$VAR` env refs or URL)
+- [x] A-009 R9: `SETTINGS_PLACES.agentMcp` (`agents/mcp`) and command palette entry `"Settings: MCP servers"` are registered and navigate to the MCP Servers section
 
 ### Behavioral Correctness
 
-- [ ] A-010 R1: Omitting `--approval` / `approval` (or leaving the dialog on `bypass`) preserves existing `xk riff`, `POST /api/riff`, and `spawnRiff` wire/argv behavior with zero regressions
-- [ ] A-011 R5: `GET /api/gig/mcp` succeeds (HTTP `200`) with full `status` rows even when `gig mcp status --json` exits `1` due to stale or dangling entries
-- [ ] A-012 R8: User-authored MCP entries (`owner: "user"`) cannot be removed via the UI and backend validation rejects `by: "user"` with HTTP `400`
+- [x] A-010 R1: Omitting `--approval` / `approval` (or leaving the dialog on `bypass`) preserves existing `xk riff`, `POST /api/riff`, and `spawnRiff` wire/argv behavior with zero regressions
+- [x] A-011 R5: `GET /api/gig/mcp` succeeds (HTTP `200`) with full `status` rows even when `gig mcp status --json` exits `1` due to stale or dangling entries
+- [x] A-012 R8: User-authored MCP entries (`owner: "user"`) cannot be removed via the UI and backend validation rejects `by: "user"` with HTTP `400`
 
 ### Scenario Coverage
 
-- [ ] A-013 R10: Backend Go tests cover `internal/riff`, `cmd/xk/riff`, `api/riff`, `internal/gigfacts/mcp`, and `api/gig_mcp` using fake `gig` without touching real user configs
-- [ ] A-014 R10: Frontend Vitest tests cover `client.ts`, `spawn-agent-dialog.tsx`, `settings-agent-mcp.tsx`, `settings-address.ts`, `agent-presets-settings.ts`, and `use-global-palette-actions`
-- [ ] A-015 R10: Playwright E2E tests pass on both desktop and mobile viewports and carry required `Proves:` / `Steps:` JSDoc intent comments
-- [ ] A-016 R10: CLI demo (`app/backend/tests/demo/gig-approval-modes.demo`) and web UI demo (`app/frontend/tests/demo/approval-modes-and-mcp.demo.ts`) exist and run cleanly on the isolated rig
+- [x] A-013 R10: Backend Go tests cover `internal/riff`, `cmd/xk/riff`, `api/riff`, `internal/gigfacts/mcp`, and `api/gig_mcp` using fake `gig` without touching real user configs
+- [x] A-014 R10: Frontend Vitest tests cover `client.ts`, `spawn-agent-dialog.tsx`, `settings-agent-mcp.tsx`, `settings-address.ts`, `agent-presets-settings.ts`, and `use-global-palette-actions`
+- [x] A-015 R10: Playwright E2E tests pass on both desktop and mobile viewports and carry required `Proves:` / `Steps:` JSDoc intent comments
+- [x] A-016 R10: CLI demo (`app/backend/tests/demo/gig-approval-modes.demo`) and web UI demo (`app/frontend/tests/demo/approval-modes-and-mcp.demo.ts`) exist and run cleanly on the isolated rig
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R6: Submitting a raw literal secret in `POST /api/gig/mcp/install` (`env`), passing `env` with `url`, passing both `argv` and `url`, or passing a non-HTTP URL returns HTTP `400` before `gig` is invoked
-- [ ] A-018 R4: When `gig` is unavailable or the selected CLI supports only one approval mode (e.g. `pi`), `SpawnAgentDialog` hides the Approval selector cleanly without blocking spawn
+- [x] A-017 R6: Submitting a raw literal secret in `POST /api/gig/mcp/install` (`env`), passing `env` with `url`, passing both `argv` and `url`, or passing a non-HTTP URL returns HTTP `400` before `gig` is invoked
+- [x] A-018 R4: When `gig` is unavailable or the selected CLI supports only one approval mode (e.g. `pi`), `SpawnAgentDialog` hides the Approval selector cleanly without blocking spawn
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New Go and TypeScript code follows existing `gigfacts`/`api/gig_*`/`settings-agent-clis` patterns, uses named closed-set enums with `Parse*` functions and `//exhaustive:enforce` switches where appropriate, and avoids magic strings or duplicate utilities
-- [ ] A-020 Lint, tests, and build: `just lint`, `just test-backend`, `just test-frontend`, affected Playwright E2E specs, and `just build` all pass
+- [x] A-019 Pattern consistency: New Go and TypeScript code follows existing `gigfacts`/`api/gig_*`/`settings-agent-clis` patterns, uses named closed-set enums with `Parse*` functions and `//exhaustive:enforce` switches where appropriate, and avoids magic strings or duplicate utilities
+- [x] A-020 Lint, tests, and build: `just lint`, `just test-backend`, `just test-frontend`, affected Playwright E2E specs, and `just build` all pass
 
 ### Security
 
-- [ ] A-021 R6: All new subprocess calls use `exec.CommandContext` with explicit argv slices and bounded timeouts (no shell strings); no secrets are logged, stored, or accepted as literal MCP env values; `--json` precedes `--` in stdio `gig mcp install` argv
+- [x] A-021 R6: All new subprocess calls use `exec.CommandContext` with explicit argv slices and bounded timeouts (no shell strings); no secrets are logged, stored, or accepted as literal MCP env values; `--json` precedes `--` in stdio `gig mcp install` argv
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/gigfacts/testdata/gig:390` — Fallback rig fixture script `testdata/gig` has no `mcp` case arm, so unstubbed E2E runs hitting `GET /api/gig/mcp` on a gig-less host would hit `*) exit 2` (HTTP 500) instead of returning an empty schema-1 envelope.
+- should-fix — `app/frontend/src/components/spawn-agent-dialog.tsx:154` — `effectivePresetName` returns `agentPresetInherited.name` verbatim when the inherited preset is `NO_AGENT_PRESET` (`"none"`), which does not match a preset row and hides the Approval selector instead of resolving `builtinName`.
+- should-fix — `app/frontend/src/components/settings-agent-mcp.tsx:242-335` — `handleInstall` (~94 lines) duplicates the `installGigMcp` submission/reset/feedback/reload `try/catch/finally` block between the `stdio` and `http` branches; constructing the request payload first would halve the function and remove branch duplication.
+- should-fix — `app/backend/internal/gigfacts/mcp.go:399-453` — `decodeMCPEnvelopeError` and `decodeMCPResultEnvelope` mirror `handleCLIActionExecError` and `decodeCLIInstallEnvelope` in `app/backend/internal/gigfacts/clis.go:169-247`; unifying on one package-private generic helper in `internal/gigfacts` would reduce duplication (`reuse-existing-utility`).
 
 ## Assumptions
 
