@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,13 +32,14 @@ stage_metrics:
     intake: {started_at: "2026-12-21T13:38:20Z", driver: fab-new, iterations: 1, completed_at: "2026-12-21T13:44:23Z", first_started_at: "2026-12-21T13:38:20Z", active_s: 103}
     apply: {started_at: "2026-12-21T13:44:23Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T14:48:29Z", first_started_at: "2026-12-21T13:44:23Z", active_s: 3846}
     review: {started_at: "2026-12-21T14:48:29Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T14:55:37Z", first_started_at: "2026-12-21T14:48:29Z", active_s: 428}
-    hydrate: {started_at: "2026-12-21T14:55:37Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T14:55:37Z"}
+    hydrate: {started_at: "2026-12-21T14:55:37Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T14:56:28Z", first_started_at: "2026-12-21T14:55:37Z", active_s: 51}
+    ship: {started_at: "2026-12-21T14:56:28Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T14:56:28Z"}
 prs: []
 base_branch: hexokit-perf
 true_impact:
-    added: 367
+    added: 507
     deleted: 20
-    net: 347
+    net: 487
     excluding:
         added: 76
         deleted: 20
@@ -47,8 +48,9 @@ true_impact:
         added: 0
         deleted: 0
         net: 0
-    computed_at: "2026-12-21T14:48:29Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-21T14:56:28Z"
+    computed_at_stage: hydrate
+summary: 'G2 TTY T1: budget TerminalClient immediate writes (256 B / 4 writes per rAF) and pair with shllai/tmux#7 to restore local idle echo (p50 12.40 ms, p99 37.41 ms)'
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T14:55:37Z
+last_updated: 2026-12-21T14:56:28Z
