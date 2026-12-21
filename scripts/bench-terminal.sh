@@ -23,7 +23,8 @@ usage: just bench-terminal [flags]
   --wan                      Apply WAN link shaping via scripts/gui-perf-link.sh
                              (100ms RTT, 20 Mbit/s). Degrades gracefully to
                              localhost-only if passwordless sudo/tc is unavailable
-  --only <list>              Comma-separated subset of: switch,echo,flood,board,go
+  --only <list>              Comma-separated subset of:
+                             switch,echo,flood,board,surfaces,surface-echo,go
                              (default: switch,echo,flood,board,go)
   --relay <auto|mux|legacy>  Pass RK_TERMINAL_MUX=<val> to backend (default: auto)
   --enc <zstd|none>          Pass RK_TERMINAL_ENC=<val> to backend (default: zstd)
@@ -173,7 +174,7 @@ for tok in "${_only_tokens[@]}"; do
   tok="${tok//[[:space:]]/}"
   [[ -n "$tok" ]] || { echo "ERROR: empty token in --only '$only_raw'" >&2; exit 2; }
   case "$tok" in
-    switch|echo|flood|board)
+    switch|echo|flood|board|surfaces|surface-echo)
       has_browser=1
       if [[ " ${seen_tokens[*]+"${seen_tokens[*]}"} " != *" $tok "* ]]; then
         browser_workloads+=("$tok")
@@ -187,7 +188,7 @@ for tok in "${_only_tokens[@]}"; do
       fi
       ;;
     *)
-      echo "ERROR: unknown --only workload '$tok' (valid: switch,echo,flood,board,go)" >&2
+      echo "ERROR: unknown --only workload '$tok' (valid: switch,echo,flood,board,surfaces,surface-echo,go)" >&2
       exit 2
       ;;
   esac
@@ -433,6 +434,8 @@ run_pass() {
       "RK_BENCH_WAN_MBIT=$wan_mbit"
     )
     [[ -n "$app_root" ]] && env_args+=("RK_E2E_APP_ROOT=$app_root")
+    [[ -n "${BENCH_SURFACES_FOCUS_INDEX:-}" ]] && env_args+=("BENCH_SURFACES_FOCUS_INDEX=${BENCH_SURFACES_FOCUS_INDEX}")
+    [[ -n "${BENCH_SELF_CHECK_DETECTOR:-}" ]] && env_args+=("BENCH_SELF_CHECK_DETECTOR=${BENCH_SELF_CHECK_DETECTOR}")
     env "${env_args[@]}" "$SCRIPT_DIR/test-e2e.sh" >&2
   fi
 

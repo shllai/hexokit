@@ -9,7 +9,7 @@ const port = harnessPort();
 export default defineConfig({
   testDir: "./tests/bench",
   testMatch: "*.spec.ts",
-  timeout: 300_000,
+  timeout: 1_500_000,
   retries: 0,
   fullyParallel: false,
   workers: 1,
@@ -17,8 +17,8 @@ export default defineConfig({
   outputDir: "test-results-bench",
   use: {
     baseURL: `http://localhost:${port}`,
-    viewport: { width: 1440, height: 900 },
-    contextOptions: { reducedMotion: "no-preference" },
+    viewport: { width: 1280, height: 800 },
+    contextOptions: { reducedMotion: "reduce" },
     launchOptions: { channel: "chromium" },
   },
   projects: [
@@ -26,7 +26,8 @@ export default defineConfig({
       name: "chromium",
       use: {
         ...devices["Desktop Chrome"],
-        viewport: { width: 1440, height: 900 },
+        viewport: { width: 1280, height: 800 },
+        contextOptions: { reducedMotion: "reduce" },
         launchOptions: { channel: "chromium" },
       },
     },

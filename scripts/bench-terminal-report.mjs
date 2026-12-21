@@ -290,9 +290,15 @@ export function buildSchemaV1({ browser = null, goText = "", meta = {}, wanState
     "echo_baseline_ms",
     "echo_tax_ms",
     "echo_under_flood_ms",
+    "surface_echo_idle_ms",
+    "surface_echo_baseline_ms",
+    "surface_echo_tax_ms",
+    "surface_echo_under_flood_ms",
     "flood_cat_20mb",
     "flood_tui_5s",
     "board_scale",
+    "surfaces_scale",
+    "surfaces_stress",
   ];
   for (const key of knownKeys) {
     if (browserMetrics[key] !== undefined && browserMetrics[key] !== null) {
@@ -513,6 +519,24 @@ function collectMetricRows(afterMetrics = {}, beforeMetrics = null) {
     addNumRow("Echo under flood p99 (ms)", (m) => m?.echo_under_flood_ms?.p99);
   }
 
+  if (
+    has("surface_echo_idle_ms") ||
+    has("surface_echo_baseline_ms") ||
+    has("surface_echo_tax_ms")
+  ) {
+    addNumRow("Surface echo idle p50 (ms)", (m) => m?.surface_echo_idle_ms?.p50);
+    addNumRow("Surface echo idle p95 (ms)", (m) => m?.surface_echo_idle_ms?.p95);
+    addNumRow("Surface echo idle p99 (ms)", (m) => m?.surface_echo_idle_ms?.p99);
+    addNumRow("Surface echo baseline tmux p50 (ms)", (m) => m?.surface_echo_baseline_ms);
+    addNumRow("Surface echo run-kit tax (ms)", (m) => m?.surface_echo_tax_ms);
+  }
+
+  if (has("surface_echo_under_flood_ms")) {
+    addNumRow("Surface echo under flood p50 (ms)", (m) => m?.surface_echo_under_flood_ms?.p50);
+    addNumRow("Surface echo under flood p95 (ms)", (m) => m?.surface_echo_under_flood_ms?.p95);
+    addNumRow("Surface echo under flood p99 (ms)", (m) => m?.surface_echo_under_flood_ms?.p99);
+  }
+
   if (has("flood_cat_20mb")) {
     addNumRow("Flood 20 MB cat wall (ms)", (m) => m?.flood_cat_20mb?.wall_ms, 0);
     addNumRow("Flood 20 MB cat WS (KB)", (m) => m?.flood_cat_20mb?.ws_kb, 1);
@@ -582,6 +606,123 @@ function collectMetricRows(afterMetrics = {}, beforeMetrics = null) {
     }
   }
 
+  if (has("surfaces_scale")) {
+    const afterSurf = new Map((afterMetrics.surfaces_scale ?? []).map((s) => [s.surfaces, s]));
+    const beforeSurf = new Map((beforeMetrics?.surfaces_scale ?? []).map((s) => [s.surfaces, s]));
+    const counts = [...new Set([...afterSurf.keys(), ...beforeSurf.keys()])].sort((a, b) => a - b);
+    for (const count of counts) {
+      const a = afterSurf.get(count);
+      const b = beforeSurf.get(count);
+      const pushSurf = (suffix, fn, decimals = 1) => {
+        const av = a ? fn(a) : undefined;
+        const bv = beforeMetrics && b ? fn(b) : undefined;
+        if (av === undefined && bv === undefined) return;
+        rows.push({
+          label: `Surfaces ${count}p ${suffix}`,
+          before: formatNum(bv, decimals),
+          after: formatNum(av, decimals),
+          delta: formatDelta(bv, av, decimals),
+        });
+      };
+      pushSurf("cold open (ms)", (x) => x.cold_open_ms, 1);
+      pushSurf("daemon RSS (MB)", (x) => x.daemon_rss_mb, 1);
+      pushSurf("attach procs", (x) => x.attach_procs, 0);
+      pushSurf("PTY FDs", (x) => x.pty_fds, 0);
+      pushSurf("WebGL context losses", (x) => x.webgl_context_losses, 0);
+      pushSurf("idle renderer CPU (%)", (x) => x.idle?.renderer_cpu_pct, 1);
+      pushSurf("idle WS (KB/s)", (x) => x.idle?.ws_kb_per_sec, 1);
+      pushSurf("mixed renderer CPU (%)", (x) => x.mixed?.renderer_cpu_pct, 1);
+      pushSurf("mixed WS (KB/s)", (x) => x.mixed?.ws_kb_per_sec, 1);
+      pushSurf("focused echo p50 (ms)", (x) => x.mixed?.focused_echo_ms?.p50, 1);
+      pushSurf("focused echo p95 (ms)", (x) => x.mixed?.focused_echo_ms?.p95, 1);
+      pushSurf("focused echo p99 (ms)", (x) => x.mixed?.focused_echo_ms?.p99, 1);
+      if (
+        typeof a?.mixed?.worst_neighbor_update_p99_ms === "number" ||
+        typeof b?.mixed?.worst_neighbor_update_p99_ms === "number"
+      ) {
+        pushSurf("worst neighbor p99 (ms)", (x) => x.mixed?.worst_neighbor_update_p99_ms, 1);
+      }
+      pushSurf("missing markers", (x) => x.mixed?.total_missing_markers, 0);
+      const fmtSurfRenderers = (x) =>
+        x && typeof x.webgl_count === "number"
+          ? `${x.webgl_count} / ${x.canvas_count ?? x.dom_fallback_count ?? 0}`
+          : "—";
+      rows.push({
+        label: `Surfaces ${count}p WebGL / Canvas`,
+        before: fmtSurfRenderers(b),
+        after: fmtSurfRenderers(a),
+        delta: "—",
+      });
+      const fmtValid = (x) =>
+        x && typeof x.valid === "boolean"
+          ? x.valid
+            ? "true"
+            : `false (${x.failures?.length ?? 0})`
+          : "—";
+      rows.push({
+        label: `Surfaces ${count}p valid`,
+        before: fmtValid(b),
+        after: fmtValid(a),
+        delta: "—",
+      });
+    }
+  }
+
+  if (has("surfaces_stress")) {
+    const aStress = afterMetrics.surfaces_stress ?? {};
+    const bStress = beforeMetrics?.surfaces_stress ?? {};
+    const aFlood = new Map((aStress.flooding_neighbor ?? []).map((x) => [x.surfaces, x]));
+    const bFlood = new Map((bStress.flooding_neighbor ?? []).map((x) => [x.surfaces, x]));
+    const fCounts = [...new Set([...aFlood.keys(), ...bFlood.keys()])].sort((a, b) => a - b);
+    for (const count of fCounts) {
+      const a = aFlood.get(count);
+      const b = bFlood.get(count);
+      const pushF = (suffix, fn, decimals = 1) => {
+        const av = a ? fn(a) : undefined;
+        const bv = beforeMetrics && b ? fn(b) : undefined;
+        if (av === undefined && bv === undefined) return;
+        rows.push({
+          label: `Surfaces stress ${count}p flood-neighbor ${suffix}`,
+          before: formatNum(bv, decimals),
+          after: formatNum(av, decimals),
+          delta: formatDelta(bv, av, decimals),
+        });
+      };
+      pushF("focused echo p99 (ms)", (x) => x.focused_echo_ms?.p99, 1);
+      if (
+        typeof a?.worst_neighbor_update_p99_ms === "number" ||
+        typeof b?.worst_neighbor_update_p99_ms === "number"
+      ) {
+        pushF("worst neighbor p99 (ms)", (x) => x.worst_neighbor_update_p99_ms, 1);
+      }
+      pushF("renderer CPU (%)", (x) => x.renderer_cpu_pct, 1);
+      pushF("WS (KB/s)", (x) => x.ws_kb_per_sec, 1);
+    }
+
+    const aRedraw = new Map((aStress.all_redraw ?? []).map((x) => [x.surfaces, x]));
+    const bRedraw = new Map((bStress.all_redraw ?? []).map((x) => [x.surfaces, x]));
+    const rCounts = [...new Set([...aRedraw.keys(), ...bRedraw.keys()])].sort((a, b) => a - b);
+    for (const count of rCounts) {
+      const a = aRedraw.get(count);
+      const b = bRedraw.get(count);
+      const pushR = (suffix, fn, decimals = 1) => {
+        const av = a ? fn(a) : undefined;
+        const bv = beforeMetrics && b ? fn(b) : undefined;
+        if (av === undefined && bv === undefined) return;
+        rows.push({
+          label: `Surfaces stress ${count}p all-redraw ${suffix}`,
+          before: formatNum(bv, decimals),
+          after: formatNum(av, decimals),
+          delta: formatDelta(bv, av, decimals),
+        });
+      };
+      pushR("wall (ms)", (x) => x.wall_ms, 1);
+      pushR("renderer CPU (%)", (x) => x.renderer_cpu_pct, 1);
+      pushR("rAF p99 (ms)", (x) => x.raf_p99_ms, 1);
+      pushR("WS (KB/s)", (x) => x.ws_kb_per_sec, 1);
+    }
+  }
+
   if (has("go_bench")) {
     const afterGo = new Map(
       (afterMetrics.go_bench ?? []).map((g) => [`${g.pkg}\0${g.name}`, g]),
@@ -619,6 +760,8 @@ const DIST_METRIC_KEYS = [
   "switch_isolated_ms",
   "echo_idle_ms",
   "echo_under_flood_ms",
+  "surface_echo_idle_ms",
+  "surface_echo_under_flood_ms",
 ];
 
 function sortedFeatureList(doc) {
@@ -692,6 +835,41 @@ export function validateComparison(beforeDoc, afterDoc) {
           severity: "invalid",
           message: `${side} metric ${key} recorded 0 samples (n=0)`,
         });
+      }
+    }
+    for (const entry of doc.metrics?.surfaces_scale ?? []) {
+      if (entry?.mixed?.focused_echo_ms?.n === 0) {
+        findings.push({
+          code: "missing_samples",
+          severity: "invalid",
+          message: `${side} surfaces_${entry.surfaces}p mixed focused_echo_ms recorded 0 samples`,
+        });
+      }
+      if (
+        entry?.valid === false ||
+        (Array.isArray(entry?.failures) && entry.failures.length > 0)
+      ) {
+        const kinds = (entry.failures ?? []).map((f) => f.kind).join(",") || "unknown";
+        findings.push({
+          code: "surfaces_failure",
+          severity: "invalid",
+          message: `${side} surfaces ${entry.surfaces}p failed surface health checks (${kinds})`,
+        });
+      }
+    }
+    for (const group of ["flooding_neighbor", "all_redraw"]) {
+      for (const entry of doc.metrics?.surfaces_stress?.[group] ?? []) {
+        if (
+          entry?.valid === false ||
+          (Array.isArray(entry?.failures) && entry.failures.length > 0)
+        ) {
+          const kinds = (entry.failures ?? []).map((f) => f.kind).join(",") || "unknown";
+          findings.push({
+            code: "surfaces_failure",
+            severity: "invalid",
+            message: `${side} surfaces_stress.${group} ${entry.surfaces}p failed surface health checks (${kinds})`,
+          });
+        }
       }
     }
   }

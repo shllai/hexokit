@@ -2,9 +2,9 @@
  * Unified terminal-stack benchmark suite (`just bench-terminal`).
  *
  * Excluded from `just test-e2e` and CI (`playwright.bench.config.ts` targets
- * `./tests/bench`). Measures four browser workload groups gated by
- * `BENCH_ONLY`: `switch`, `echo`, `flood`, and `board`. Writes raw metrics JSON
- * to `BENCH_BROWSER_OUT_JSON`.
+ * `./tests/bench`). Measures browser workload groups gated by
+ * `BENCH_ONLY`: `switch`, `echo`, `surface-echo`, `flood`, `board`, and `surfaces`.
+ * Writes raw metrics JSON to `BENCH_BROWSER_OUT_JSON`.
  *
  * All subprocess calls use `execFileSync` with argument arrays and explicit
  * timeouts — never shell strings. Never touches live `xk serve` or user tmux
@@ -43,8 +43,16 @@ import {
   sendKeysToPane,
   setWindowOption,
 } from "../e2e/_tmux";
+import {
+  buildCanonicalSurfaceLayout,
+  evaluateSurfaceHealth,
+  type SurfaceFailure,
+  type SurfaceTileObservation,
+} from "../../../../scripts/bench-surface-detector.mjs";
 
 const EXEC_TIMEOUT_MS = 10_000;
+const BENCH_VIEWPORT = { width: 1280, height: 800 } as const;
+const BENCH_REDUCED_MOTION = "reduce" as const;
 const SWITCH_TRIALS = 20;
 const SWITCH_OUTLIER_THRESHOLD_MS = 500;
 const SWITCH_OUTLIER_FRAME_LIMIT = 30;
@@ -54,10 +62,19 @@ const ECHO_DEADLINE_MS = 5_000;
 const BOARD_SCALE_COUNTS = [1, 4, 9, 16] as const;
 const BOARD_SETTLE_MS = 2_000;
 const BOARD_CPU_SAMPLE_MS = 4_000;
+const SURFACES_SCALE_COUNTS = [1, 4, 9, 16] as const;
+const SURFACES_IDLE_MS = 30_000;
+const SURFACES_MIXED_MS = 60_000;
+const SURFACES_NEIGHBOR_INTERVAL_MS = 250;
+const SURFACES_MIXED_TRIALS = 80;
+const SURFACES_MIXED_CADENCE_MS = 750;
+const SURFACES_STRESS_FLOOD_TRIALS = 20;
+const SURFACES_STRESS_REDRAW_FRAMES = 300;
 const CAT_20MB_LINE_COUNT = 283_400; // ~20.97 MB of ANSI-styled 74B lines
 const TUI_FRAME_COUNT = 300; // 5s at 60 Hz
 const TERMINALS_WS_RE = /\/ws\/terminals(\?|$)/;
 const TRACE_SWITCH = process.env.BENCH_TRACE_SWITCH === "1";
+const SELF_CHECK_DETECTOR = process.env.BENCH_SELF_CHECK_DETECTOR === "1";
 
 const ONLY_SET = new Set(
   (process.env.BENCH_ONLY ?? "switch,echo,flood,board")
@@ -167,6 +184,101 @@ interface BoardScaleEntry {
   dom_fallback_count: number;
 }
 
+interface SurfaceRendererEntry {
+  tile_index: number;
+  leaf_id: string;
+  window_id: string;
+  renderer: "webgl" | "canvas" | "unknown";
+}
+
+interface SurfaceNeighborSummary {
+  tile_index: number;
+  leaf_id: string;
+  window_id: string;
+  expected_updates: number;
+  observed_updates: number;
+  missing_markers: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  max: number;
+}
+
+interface SurfacesScaleEntry {
+  surfaces: number;
+  focus_tile_index: number;
+  cold_open_ms: number;
+  daemon_rss_mb: number;
+  attach_procs: number;
+  pty_fds: number;
+  webgl_count: number;
+  canvas_count: number;
+  dom_fallback_count: number;
+  webgl_context_losses: number;
+  renderer_by_tile: SurfaceRendererEntry[];
+  idle: {
+    duration_ms: number;
+    renderer_cpu_pct: number;
+    main_thread_pct: number;
+    ws_msg_per_sec: number;
+    ws_kb_per_sec: number;
+  };
+  mixed: {
+    duration_ms: number;
+    renderer_cpu_pct: number;
+    main_thread_pct: number;
+    ws_msg_per_sec: number;
+    ws_kb_per_sec: number;
+    focused_echo_ms: DistributionSummary;
+    worst_neighbor_update_p99_ms: number | null;
+    total_missing_markers: number;
+    clock_alignment: ClockAlignmentSample;
+    neighbors: SurfaceNeighborSummary[];
+  };
+  valid: boolean;
+  failures: SurfaceFailure[];
+}
+
+interface SurfacesStressFloodEntry {
+  surfaces: number;
+  focus_tile_index: number;
+  flood_tile_index: number;
+  duration_ms: number;
+  focused_echo_ms: DistributionSummary;
+  worst_neighbor_update_p99_ms: number | null;
+  missing_markers: number;
+  renderer_cpu_pct: number;
+  main_thread_pct: number;
+  ws_msg_per_sec: number;
+  ws_kb_per_sec: number;
+  long_tasks: number;
+  raf_p99_ms: number;
+  webgl_context_losses: number;
+  valid: boolean;
+  failures: SurfaceFailure[];
+}
+
+interface SurfacesStressRedrawEntry {
+  surfaces: number;
+  frames_per_tile: number;
+  wall_ms: number;
+  renderer_cpu_pct: number;
+  main_thread_pct: number;
+  long_tasks: number;
+  raf_p99_ms: number;
+  ws_msg_per_sec: number;
+  ws_kb_per_sec: number;
+  completed_tiles: number;
+  webgl_context_losses: number;
+  valid: boolean;
+  failures: SurfaceFailure[];
+}
+
+interface SurfacesStressPayload {
+  flooding_neighbor: SurfacesStressFloodEntry[];
+  all_redraw: SurfacesStressRedrawEntry[];
+}
+
 interface BrowserMetrics {
   switch_same_session_ms?: SwitchMetrics;
   switch_cross_session_ms?: SwitchMetrics;
@@ -178,6 +290,10 @@ interface BrowserMetrics {
   echo_baseline_ms?: number;
   echo_tax_ms?: number;
   echo_under_flood_ms?: DistributionSummary;
+  surface_echo_idle_ms?: DistributionSummary;
+  surface_echo_baseline_ms?: number;
+  surface_echo_tax_ms?: number;
+  surface_echo_under_flood_ms?: DistributionSummary;
   flood_cat_20mb?: {
     wall_ms: number;
     ws_kb: number;
@@ -195,6 +311,8 @@ interface BrowserMetrics {
     raf_p99_ms: number;
   };
   board_scale?: BoardScaleEntry[];
+  surfaces_scale?: SurfacesScaleEntry[];
+  surfaces_stress?: SurfacesStressPayload;
 }
 
 const collectedMetrics: BrowserMetrics = {};
@@ -1586,8 +1704,8 @@ test.describe("Terminal Benchmark Suite", () => {
       );
 
       const ctx = await browser.newContext({
-        viewport: { width: 1440, height: 900 },
-        reducedMotion: "no-preference",
+        viewport: BENCH_VIEWPORT,
+        reducedMotion: BENCH_REDUCED_MOTION,
       });
       await ctx.addInitScript(INSTALL_BENCH_PAGE_OBSERVERS);
       const page = await ctx.newPage();
@@ -1814,5 +1932,1222 @@ test.describe("Terminal Benchmark Suite", () => {
 
       collectedMetrics.board_scale = results;
     });
+  }
+
+  if (ONLY_SET.has("surface-echo")) {
+    test("workload: surface-echo (idle, baseline, tax, 2-TTY SurfaceLayout sibling flood)", async ({
+      browser,
+    }) => {
+      test.setTimeout(300_000);
+      const ts = Date.now();
+      const idleSess = `bench-secho-idle-${ts}`;
+      const catSess = `bench-secho-cat-${ts}`;
+      const floodSess = `bench-secho-fl-${ts}`;
+      for (const s of [idleSess, catSess, floodSess]) trackSession(s);
+
+      // 1) Idle echo + pure tmux baseline (run `cat` inside a shell so C-c returns to prompt)
+      createSession(idleSess, { windows: [{ name: "cat" }] });
+
+      const idleCtx = await browser.newContext({
+        viewport: BENCH_VIEWPORT,
+        reducedMotion: BENCH_REDUCED_MOTION,
+      });
+      await idleCtx.addInitScript(INSTALL_SEND_STAMP);
+      await idleCtx.addInitScript(INSTALL_RECV_STAMP);
+      const idlePage = await idleCtx.newPage();
+      const detachIdleObs = await attachTransportObserver(idlePage);
+      await seedComposeStrip(idlePage, false);
+
+      const idleWinId = (await resolveWindow(idlePage, TMUX_SERVER, idleSess, "cat")).windowId;
+      const idlePaneId = paneIdForWindow(idleWinId);
+      sendKeysToPane(idlePaneId, ["cat", "Enter"]);
+      await idlePage.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(idleWinId)}`);
+      await expect(idlePage.locator(".xterm-screen")).toBeVisible({ timeout: READY_TIMEOUT });
+      await expect
+        .poll(() => idlePage.evaluate((wid) => Boolean(window.__rkTerminals?.[wid]), idleWinId), {
+          timeout: READY_TIMEOUT,
+        })
+        .toBe(true);
+
+      await idlePage.locator("[role='application']").click();
+      await idlePage.locator(".xterm-helper-textarea").focus();
+      await idlePage.keyboard.press("Enter");
+      await expect
+        .poll(
+          async () => {
+            await idlePage.keyboard.press("w");
+            return terminalBufferContains(idlePage, idleWinId, "w");
+          },
+          { timeout: 15_000, intervals: [250] },
+        )
+        .toBe(true);
+
+      const idleSamples: number[] = [];
+      const CHARS = ["x", "o"];
+      for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
+        await idlePage.keyboard.press("Enter");
+        await idlePage.waitForTimeout(25);
+        const timing = await measureEcho(idlePage, idleWinId, CHARS[i % 2], ECHO_DEADLINE_MS);
+        idleSamples.push(timing.full);
+      }
+      await detachIdleObs();
+      await idleCtx.close();
+
+      // Baseline pure-tmux echo
+      sendKeysToPane(idlePaneId, ["C-c"]);
+      await new Promise((r) => setTimeout(r, 150));
+      sendKeysToPane(idlePaneId, ["cat", "Enter"]);
+      await new Promise((r) => setTimeout(r, 400));
+
+      const baseSamples: number[] = [];
+      for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
+        const ch = CHARS[i % 2];
+        sendKeysToPane(idlePaneId, ["Enter"]);
+        await new Promise((r) => setTimeout(r, 20));
+        const t0 = performance.now();
+        sendKeysToPane(idlePaneId, [ch]);
+        let landed = false;
+        const deadline = t0 + ECHO_DEADLINE_MS;
+        while (performance.now() < deadline) {
+          const lines = capturePane(idlePaneId).replace(/\n+$/, "").split("\n");
+          const last = (lines[lines.length - 1] ?? "").replace(/\s+$/, "");
+          if (last.endsWith(ch)) {
+            landed = true;
+            break;
+          }
+        }
+        expect(landed, `tmux baseline echo timeout for ${ch}`).toBe(true);
+        baseSamples.push(performance.now() - t0);
+      }
+
+      const idlePct = summarizeDistribution(idleSamples);
+      const baseP50 = roundTo(percentile(baseSamples, 50), 2);
+      collectedMetrics.surface_echo_idle_ms = idlePct;
+      collectedMetrics.surface_echo_baseline_ms = baseP50;
+      collectedMetrics.surface_echo_tax_ms = roundTo(idlePct.p50 - baseP50, 2);
+
+      // 2) Echo under sibling TTY flood on two real split TTY tiles in SurfaceLayout
+      const siblingScript = path.join(benchTmpDir, "surface-sibling-flood.mjs");
+      fs.writeFileSync(
+        siblingScript,
+        [
+          'const chunk = "\\x1b[36mBENCH_SIBLING_FLOOD 0123456789abcdef0123456789abcdef\\x1b[0m\\n".repeat(32);',
+          "process.stdout.write(chunk);",
+          "const timer = setInterval(() => process.stdout.write(chunk), 16);",
+          "setTimeout(() => { clearInterval(timer); process.exit(0); }, 90000);",
+        ].join("\n"),
+      );
+
+      createSession(catSess, {
+        windows: [{ name: "secho-cat", command: "sh -c 'printf \"\\nBENCH_SECHO_HOME\\n\"; exec cat'" }],
+      });
+      createSession(floodSess, {
+        windows: [{ name: "secho-flood", command: ["node", siblingScript] }],
+      });
+
+      const floodCtx = await browser.newContext({
+        viewport: BENCH_VIEWPORT,
+        reducedMotion: BENCH_REDUCED_MOTION,
+      });
+      await floodCtx.addInitScript(INSTALL_SEND_STAMP);
+      const floodPage = await floodCtx.newPage();
+      const detachFloodObs = await attachTransportObserver(floodPage);
+      await seedComposeStrip(floodPage, false);
+
+      const catWinId = (await resolveWindow(floodPage, TMUX_SERVER, catSess, "secho-cat")).windowId;
+      const floodWinId = (await resolveWindow(floodPage, TMUX_SERVER, floodSess, "secho-flood")).windowId;
+
+      setWindowOption(catWinId, "@rk_win_layout", buildCanonicalSurfaceLayout([floodWinId]));
+
+      await floodPage.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(catWinId)}`, {
+        waitUntil: "domcontentloaded",
+      });
+      await waitForMarkerInTerminal(floodPage, catWinId, "BENCH_SECHO_HOME", READY_TIMEOUT);
+      await waitForMarkerInTerminal(floodPage, floodWinId, "BENCH_SIBLING_FLOOD", READY_TIMEOUT);
+
+      // Verify both split TTY tiles render visibly with non-overlapping bounds inside 1280x800
+      const twoTileCheck = await floodPage.evaluate(
+        ({ catWinId, floodWinId }) => {
+          const leaves = [
+            { tile_index: 0, leaf_id: "tty", window_id: catWinId, expected_marker: "BENCH_SECHO_HOME" },
+            { tile_index: 1, leaf_id: `${floodWinId}/tty`, window_id: floodWinId, expected_marker: "BENCH_SIBLING_FLOOD" },
+          ];
+          return leaves.map((l) => {
+            const el = document.querySelector(`[data-leaf-id="${CSS.escape(l.leaf_id)}"]`);
+            const rect = el ? el.getBoundingClientRect() : null;
+            const visible = Boolean(el && getComputedStyle(el).display !== "none");
+            const term = window.__rkTerminals?.[l.window_id];
+            let bufText = "";
+            if (term) {
+              const buf = term.buffer.active;
+              const parts: string[] = [];
+              for (let y = 0; y < buf.length; y++) {
+                parts.push(buf.getLine(y)?.translateToString(true) ?? "");
+              }
+              bufText = parts.join("\n");
+            }
+            return {
+              ...l,
+              visible,
+              rect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+              buffer_text: bufText,
+            };
+          });
+        },
+        { catWinId, floodWinId },
+      );
+      const twoTileHealth = evaluateSurfaceHealth({
+        viewport: BENCH_VIEWPORT,
+        tiles: twoTileCheck,
+      });
+      expect(twoTileHealth.valid, JSON.stringify(twoTileHealth.failures)).toBe(true);
+
+      const homeTile = floodPage.locator('[data-leaf-id="tty"]');
+      await homeTile.locator("[role='application']").click();
+      await homeTile.locator(".xterm-helper-textarea").focus();
+      await floodPage.keyboard.press("Enter");
+      await expect
+        .poll(
+          async () => {
+            await floodPage.keyboard.press("w");
+            return terminalBufferContains(floodPage, catWinId, "w");
+          },
+          { timeout: 15_000, intervals: [250] },
+        )
+        .toBe(true);
+
+      const underFloodSamples: number[] = [];
+      for (let i = 0; i < ECHO_FLOOD_TRIALS; i++) {
+        await floodPage.keyboard.press("Enter");
+        await floodPage.waitForTimeout(25);
+        const timing = await measureEcho(floodPage, catWinId, CHARS[i % 2], ECHO_DEADLINE_MS);
+        underFloodSamples.push(timing.full);
+      }
+      collectedMetrics.surface_echo_under_flood_ms = summarizeDistribution(underFloodSamples);
+
+      await detachFloodObs();
+      await floodCtx.close();
+      killSession(floodSess);
+      killSession(catSess);
+      killSession(idleSess);
+    });
+  }
+
+  if (ONLY_SET.has("surfaces") || SELF_CHECK_DETECTOR) {
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+
+    const resolveFocusIndex = (scale: number): number => {
+      if (scale <= 1) return 0;
+      const envIdx = process.env.BENCH_SURFACES_FOCUS_INDEX;
+      if (envIdx !== undefined && envIdx !== "" && /^\d+$/.test(envIdx)) {
+        return Number(envIdx) % scale;
+      }
+      const lbl = process.env.BENCH_LABEL ?? "";
+      const roundMatch = /r(\d+)/i.exec(lbl);
+      if (roundMatch) {
+        const round = Number(roundMatch[1]);
+        const positions = [0, 1 % scale, Math.min(scale - 1, Math.floor(scale / 2)), scale - 1];
+        return positions[(round - 1) % positions.length];
+      }
+      let hash = 0;
+      for (let i = 0; i < lbl.length; i++) hash = (hash * 31 + lbl.charCodeAt(i)) >>> 0;
+      return hash % scale;
+    };
+
+    const writeSurfaceWorkerScript = (dir: string): string => {
+      const workerPath = path.join(dir, "surface-worker.mjs");
+      fs.writeFileSync(
+        workerPath,
+        [
+          'import net from "node:net";',
+          "const [sockPath, idxRaw] = process.argv.slice(2);",
+          "const idx = Number(idxRaw);",
+          'const pad2 = (n) => String(n).padStart(2, "0");',
+          "let floodTimer = null;",
+          "let redrawTimer = null;",
+          "let echoActive = false;",
+          "const onStdinData = () => {};",
+          "const sock = net.createConnection(sockPath, () => {",
+          "  process.stdout.write(`\\nBENCH_SURF_${pad2(idx)}_READY\\n`);",
+          '  sock.write(JSON.stringify({ type: "ready", idx }) + "\\n");',
+          "});",
+          'let buf = "";',
+          'sock.on("data", (chunk) => {',
+          "  buf += chunk.toString('utf8');",
+          "  let nl;",
+          '  while ((nl = buf.indexOf("\\n")) !== -1) {',
+          "    const line = buf.slice(0, nl).trim();",
+          "    buf = buf.slice(nl + 1);",
+          "    if (!line) continue;",
+          "    const msg = JSON.parse(line);",
+          '    if (msg.cmd === "cat") {',
+          "      if (!echoActive) {",
+          "        echoActive = true;",
+          "        process.stdin.resume();",
+          '        process.stdin.on("data", onStdinData);',
+          "      }",
+          '    } else if (msg.cmd === "stop_cat") {',
+          "      if (echoActive) {",
+          "        echoActive = false;",
+          '        process.stdin.off("data", onStdinData);',
+          "        process.stdin.pause();",
+          "      }",
+          '      sock.write(JSON.stringify({ type: "cat_stopped", idx }) + "\\n");',
+          '    } else if (msg.cmd === "update") {',
+          "      process.stdout.write(`BENCH_UPD_${pad2(idx)}_${msg.seq}\\n`);",
+          '    } else if (msg.cmd === "flood_start") {',
+          "      if (floodTimer) clearInterval(floodTimer);",
+          '      const fchunk = "\\x1b[36mBENCH_SURF_FLOOD 0123456789abcdef0123456789abcdef\\x1b[0m\\n".repeat(32);',
+          "      process.stdout.write(fchunk);",
+          "      floodTimer = setInterval(() => process.stdout.write(fchunk), 16);",
+          '    } else if (msg.cmd === "flood_stop") {',
+          "      if (floodTimer) { clearInterval(floodTimer); floodTimer = null; }",
+          '      sock.write(JSON.stringify({ type: "flood_stopped", idx }) + "\\n");',
+          '    } else if (msg.cmd === "redraw") {',
+          "      if (redrawTimer) clearInterval(redrawTimer);",
+          "      const total = Number(msg.frames ?? 300);",
+          "      const intervalMs = Number(msg.intervalMs ?? 16);",
+          "      let frame = 0;",
+          '      const bar = "#".repeat(48);',
+          "      redrawTimer = setInterval(() => {",
+          "        frame += 1;",
+          '        let out = "\\x1b[H";',
+          "        for (let r = 0; r < 24; r++) {",
+          "          const color = 31 + ((frame + r) % 6);",
+          "          out += `\\x1b[${color}mBENCH_SURF_REDRAW_${pad2(idx)} F${String(frame).padStart(3,'0')} row=${pad2(r)} ${bar}\\x1b[0m\\x1b[K\\n`;",
+          "        }",
+          "        process.stdout.write(out);",
+          "        if (frame >= total) {",
+          "          clearInterval(redrawTimer);",
+          "          redrawTimer = null;",
+          "          process.stdout.write(`\\nBENCH_SURF_REDRAW_DONE_${pad2(idx)}\\n`);",
+          '          sock.write(JSON.stringify({ type: "redraw_done", idx }) + "\\n");',
+          "        }",
+          "      }, intervalMs);",
+          '    } else if (msg.cmd === "marker") {',
+          '      process.stdout.write(`\\n${msg.text}\\n`);',
+          '    } else if (msg.cmd === "quit") {',
+          "      if (floodTimer) clearInterval(floodTimer);",
+          "      if (redrawTimer) clearInterval(redrawTimer);",
+          "      process.exit(0);",
+          "    }",
+          "  }",
+          "});",
+          'sock.on("error", () => process.exit(0));',
+          "setTimeout(() => process.exit(0), 600000);",
+        ].join("\n"),
+      );
+      return workerPath;
+    };
+
+    const startSurfaceController = async (sockPath: string, expectedCount: number) => {
+      try {
+        fs.unlinkSync(sockPath);
+      } catch {
+        // ignore missing socket
+      }
+      const sockets = new Map<number, net.Socket>();
+      const readyWaiters = new Set<() => void>();
+      const eventWaiters: Array<(ev: { type: string; idx: number }) => void> = [];
+
+      const server = net.createServer((socket) => {
+        let buf = "";
+        socket.on("data", (chunk) => {
+          buf += chunk.toString("utf8");
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) !== -1) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line) continue;
+            const msg = JSON.parse(line) as { type: string; idx: number };
+            if (msg.type === "ready") {
+              sockets.set(msg.idx, socket);
+              if (sockets.size >= expectedCount) {
+                for (const resolve of readyWaiters) resolve();
+                readyWaiters.clear();
+              }
+            } else {
+              for (const fn of [...eventWaiters]) fn(msg);
+            }
+          }
+        });
+      });
+
+      await new Promise<void>((resolve) => server.listen(sockPath, resolve));
+
+      const waitAllReady = (timeoutMs = 30_000) =>
+        sockets.size >= expectedCount
+          ? Promise.resolve()
+          : new Promise<void>((resolve, reject) => {
+              const t = setTimeout(() => {
+                readyWaiters.delete(onDone);
+                reject(new Error(`surface workers ready timeout (${sockets.size}/${expectedCount})`));
+              }, timeoutMs);
+              const onDone = () => {
+                clearTimeout(t);
+                resolve();
+              };
+              readyWaiters.add(onDone);
+            });
+
+      const send = (idx: number, cmd: Record<string, unknown>) => {
+        const s = sockets.get(idx);
+        if (!s) throw new Error(`missing worker socket for tile ${idx}`);
+        s.write(`${JSON.stringify(cmd)}\n`);
+      };
+
+      const waitEvent = (type: string, count: number, timeoutMs = 30_000) =>
+        new Promise<void>((resolve, reject) => {
+          const seen = new Set<number>();
+          const t = setTimeout(() => {
+            const idx = eventWaiters.indexOf(handler);
+            if (idx !== -1) eventWaiters.splice(idx, 1);
+            reject(new Error(`timeout waiting for ${count} ${type} events (got ${seen.size})`));
+          }, timeoutMs);
+          const handler = (ev: { type: string; idx: number }) => {
+            if (ev.type !== type) return;
+            seen.add(ev.idx);
+            if (seen.size >= count) {
+              clearTimeout(t);
+              const idx = eventWaiters.indexOf(handler);
+              if (idx !== -1) eventWaiters.splice(idx, 1);
+              resolve();
+            }
+          };
+          eventWaiters.push(handler);
+        });
+
+      const close = async () => {
+        for (const s of sockets.values()) {
+          try {
+            s.write(`${JSON.stringify({ cmd: "quit" })}\n`);
+            s.destroy();
+          } catch {
+            // ignore
+          }
+        }
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        try {
+          fs.unlinkSync(sockPath);
+        } catch {
+          // ignore
+        }
+      };
+
+      return { waitAllReady, send, waitEvent, close };
+    };
+
+    const collectSurfaceObservations = async (
+      page: Page,
+      tiles: Array<{
+        tile_index: number;
+        leaf_id: string;
+        window_id: string;
+        expected_marker: string;
+        is_focused?: boolean;
+        is_flooding?: boolean;
+        expected_updates?: number;
+        observed_updates?: number;
+        missing_markers?: number;
+        expected_keys?: number;
+        observed_keys?: number;
+        completed_redraw?: boolean;
+      }>,
+    ): Promise<SurfaceTileObservation[]> => {
+      const domTiles = await page.evaluate((specs) => {
+        return specs.map((t) => {
+          const el = document.querySelector(`[data-leaf-id="${CSS.escape(t.leaf_id)}"]`);
+          const rect = el ? el.getBoundingClientRect() : null;
+          const visible = Boolean(el && getComputedStyle(el).display !== "none");
+          const term = window.__rkTerminals?.[t.window_id];
+          let bufText = "";
+          if (term) {
+            const buf = term.buffer.active;
+            const parts: string[] = [];
+            for (let y = 0; y < buf.length; y++) {
+              parts.push(buf.getLine(y)?.translateToString(true) ?? "");
+            }
+            bufText = parts.join("\n");
+          }
+          return {
+            ...t,
+            visible,
+            rect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+            buffer_text: bufText,
+          };
+        });
+      }, tiles);
+      return domTiles;
+    };
+
+    const startInPageNeighborScan = async (
+      page: Page,
+      neighbors: Array<{ tile_index: number; window_id: string; prefix: string }>,
+    ) => {
+      await page.evaluate((specs) => {
+        const w = window as unknown as {
+          __rkSurfScanStop?: () => Record<number, Record<number, number>>;
+        };
+        const seen: Record<number, Record<number, number>> = {};
+        for (const s of specs) seen[s.tile_index] = {};
+        let running = true;
+        const tick = () => {
+          if (!running) return;
+          const now = performance.now();
+          for (const s of specs) {
+            const term = window.__rkTerminals?.[s.window_id];
+            if (!term) continue;
+            const buf = term.buffer.active;
+            const startY = Math.max(0, buf.length - 40);
+            const map = seen[s.tile_index];
+            for (let y = startY; y < buf.length; y++) {
+              const line = buf.getLine(y)?.translateToString(true) ?? "";
+              const pos = line.indexOf(s.prefix);
+              if (pos === -1) continue;
+              const tail = line.slice(pos + s.prefix.length);
+              const m = /^(\d+)/.exec(tail);
+              if (!m) continue;
+              const seq = Number(m[1]);
+              if (map[seq] === undefined) {
+                map[seq] = now;
+              }
+            }
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        w.__rkSurfScanStop = () => {
+          running = false;
+          return seen;
+        };
+      }, neighbors);
+    };
+
+    const stopInPageNeighborScan = async (
+      page: Page,
+    ): Promise<Record<number, Record<number, number>>> =>
+      page.evaluate(() => {
+        const w = window as unknown as {
+          __rkSurfScanStop?: () => Record<number, Record<number, number>>;
+        };
+        return w.__rkSurfScanStop ? w.__rkSurfScanStop() : {};
+      });
+
+    if (ONLY_SET.has("surfaces") && !SELF_CHECK_DETECTOR) {
+      test("workload: surfaces (1, 4, 9, 16 real split TTYs + stress)", async ({ browser }) => {
+        test.setTimeout(1_200_000);
+        const ts = Date.now();
+        const workerScript = writeSurfaceWorkerScript(benchTmpDir);
+        const backendPid = resolveBackendPid();
+        const scaleResults: SurfacesScaleEntry[] = [];
+        const floodStressResults: SurfacesStressFloodEntry[] = [];
+        const redrawStressResults: SurfacesStressRedrawEntry[] = [];
+        const CHARS = ["x", "o"];
+
+        for (const scale of SURFACES_SCALE_COUNTS) {
+          const sess = `bench-surf-${scale}-${ts}`;
+          trackSession(sess);
+          const sockPath = path.join(benchTmpDir, `surf-${scale}-${ts}.sock`);
+          const ctrl = await startSurfaceController(sockPath, scale);
+
+          const winSpecs = Array.from({ length: scale }, (_, idx) => ({
+            name: `sf-${pad2(idx)}`,
+            command: ["node", workerScript, sockPath, String(idx)],
+          }));
+          createSession(sess, { windows: winSpecs });
+
+          const wins = listWindows(sess);
+          const tiles = winSpecs.map((ws, idx) => {
+            const found = wins.find((w) => w.name === ws.name);
+            expect(found?.windowId, `window ${ws.name}`).toBeTruthy();
+            return {
+              tile_index: idx,
+              windowId: found!.windowId,
+              leafId: idx === 0 ? "tty" : `${found!.windowId}/tty`,
+              marker: `BENCH_SURF_${pad2(idx)}_READY`,
+            };
+          });
+
+          await ctrl.waitAllReady();
+          const homeWinId = tiles[0].windowId;
+          setWindowOption(
+            homeWinId,
+            "@rk_win_layout",
+            buildCanonicalSurfaceLayout(tiles.slice(1).map((t) => t.windowId)),
+          );
+
+          const ctx = await browser.newContext({
+            viewport: BENCH_VIEWPORT,
+            reducedMotion: BENCH_REDUCED_MOTION,
+          });
+          await ctx.addInitScript(INSTALL_SEND_STAMP);
+          await ctx.addInitScript(INSTALL_BENCH_PAGE_OBSERVERS);
+          const page = await ctx.newPage();
+          await seedComposeStrip(page, false);
+
+          let webglLosses = 0;
+          page.on("console", (msg) => {
+            if (msg.text().includes("rk: xterm WebGL context lost")) {
+              webglLosses += 1;
+            }
+          });
+          const cdp = await attachBenchCdp(browser, page);
+
+          try {
+            // 1) Cold open through first correct visible marker on every surface
+            const tOpen0 = performance.now();
+            await page.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(homeWinId)}`, {
+              waitUntil: "domcontentloaded",
+            });
+            await Promise.all(
+              tiles.map((t) => waitForMarkerInTerminal(page, t.windowId, t.marker, 60_000)),
+            );
+            const coldOpenMs = performance.now() - tOpen0;
+
+            // Allow per-frame staggered WebGL attachment (4/frame) to finish (~150ms for 16 tiles)
+            await page.waitForTimeout(500);
+
+            const rendererByTile: SurfaceRendererEntry[] = await page.evaluate((tileSpecs) => {
+              const reg = window.__rkRenderer ?? {};
+              return tileSpecs.map((t) => ({
+                tile_index: t.tile_index,
+                leaf_id: t.leafId,
+                window_id: t.windowId,
+                renderer: reg[t.windowId] ?? "unknown",
+              }));
+            }, tiles);
+            const webglCount = rendererByTile.filter((r) => r.renderer === "webgl").length;
+            const canvasCount = rendererByTile.filter((r) => r.renderer === "canvas").length;
+
+            // Verify cold-open geometry, bounds, non-overlap, and unique initial markers
+            const coldOpenObs = await collectSurfaceObservations(
+              page,
+              tiles.map((t) => ({
+                tile_index: t.tile_index,
+                leaf_id: t.leafId,
+                window_id: t.windowId,
+                expected_marker: t.marker,
+              })),
+            );
+            const coldOpenHealth = evaluateSurfaceHealth({
+              viewport: BENCH_VIEWPORT,
+              tiles: coldOpenObs,
+            });
+
+            // 2) 30s idle phase
+            const idleStart = await cdp.snapshot();
+            await page.waitForTimeout(SURFACES_IDLE_MS);
+            const idleEnd = await cdp.snapshot();
+            const idleWallSec = Math.max((idleEnd.wallMs - idleStart.wallMs) / 1000, 0.001);
+
+            const daemonRssMb = readDaemonRssMb(backendPid);
+            const attachProcs = countChildTmuxAttachProcs(backendPid);
+            const ptyFds = countOpenPtyFds(backendPid);
+
+            // 3) 60s mixed phase (rotated focus + 250ms neighbor updates)
+            const focusIdx = resolveFocusIndex(scale);
+            const focusTile = tiles[focusIdx];
+            const neighborTiles = tiles.filter((t) => t.tile_index !== focusIdx);
+
+            ctrl.send(focusIdx, { cmd: "cat" });
+            const focusLoc = page.locator(`[data-leaf-id="${focusTile.leafId}"]`);
+            await focusLoc.locator("[role='application']").click();
+            await focusLoc.locator(".xterm-helper-textarea").focus();
+            await page.keyboard.press("Enter");
+            await expect
+              .poll(
+                async () => {
+                  await page.keyboard.press("w");
+                  return terminalBufferContains(page, focusTile.windowId, "w");
+                },
+                { timeout: 15_000, intervals: [250] },
+              )
+              .toBe(true);
+
+            const align = await measureNodeToBrowserAlignment(page);
+            const emittedAt = new Map<number, Map<number, number>>();
+            for (const n of neighborTiles) emittedAt.set(n.tile_index, new Map());
+
+            await startInPageNeighborScan(
+              page,
+              neighborTiles.map((n) => ({
+                tile_index: n.tile_index,
+                window_id: n.windowId,
+                prefix: `BENCH_UPD_${pad2(n.tile_index)}_`,
+              })),
+            );
+
+            let neighborSeq = 0;
+            let neighborTicker: ReturnType<typeof setInterval> | null = null;
+            if (neighborTiles.length > 0) {
+              neighborTicker = setInterval(() => {
+                neighborSeq += 1;
+                const emitMs = performance.now();
+                for (const n of neighborTiles) {
+                  emittedAt.get(n.tile_index)!.set(neighborSeq, emitMs);
+                  ctrl.send(n.tile_index, { cmd: "update", seq: neighborSeq });
+                }
+              }, SURFACES_NEIGHBOR_INTERVAL_MS);
+            }
+
+            const mixedStart = await cdp.snapshot();
+            const mixedEchoSamples: number[] = [];
+            const mixedT0 = performance.now();
+            for (let i = 0; i < SURFACES_MIXED_TRIALS; i++) {
+              const targetAt = mixedT0 + i * SURFACES_MIXED_CADENCE_MS;
+              const waitBefore = targetAt - performance.now();
+              if (waitBefore > 0) await page.waitForTimeout(waitBefore);
+              await page.keyboard.press("Enter");
+              await page.waitForTimeout(25);
+              const timing = await measureEcho(
+                page,
+                focusTile.windowId,
+                CHARS[i % 2],
+                ECHO_DEADLINE_MS,
+              );
+              mixedEchoSamples.push(timing.full);
+            }
+            const remainingMixedMs = SURFACES_MIXED_MS - (performance.now() - mixedT0);
+            if (remainingMixedMs > 0) {
+              await page.waitForTimeout(remainingMixedMs);
+            }
+
+            if (neighborTicker) clearInterval(neighborTicker);
+            const mixedEnd = await cdp.snapshot();
+            const focusMixedMarker = `BENCH_SURF_${pad2(focusIdx)}_MIXED_OK`;
+            ctrl.send(focusIdx, { cmd: "marker", text: focusMixedMarker });
+            await waitForMarkerInTerminal(page, focusTile.windowId, focusMixedMarker, 10_000).catch(
+              () => {},
+            );
+            // Allow final WAN updates to reach browser buffer before stopping scanner
+            await page.waitForTimeout(1_000);
+            const observedMap = await stopInPageNeighborScan(page);
+            const mixedWallSec = Math.max((mixedEnd.wallMs - mixedStart.wallMs) / 1000, 0.001);
+
+            const neighborSummaries: SurfaceNeighborSummary[] = neighborTiles.map((n) => {
+              const sent = emittedAt.get(n.tile_index)!;
+              const obs = observedMap[n.tile_index] ?? {};
+              const delays: number[] = [];
+              let missing = 0;
+              for (const [seq, emitNodeMs] of sent.entries()) {
+                const frameBrowserMs = obs[seq];
+                if (typeof frameBrowserMs === "number") {
+                  delays.push(Math.max(0, roundTo(frameBrowserMs - (emitNodeMs + align.offsetMs), 2)));
+                } else {
+                  missing += 1;
+                }
+              }
+              const pct = delays.length > 0 ? percentiles(delays) : { p50: 0, p95: 0, p99: 0 };
+              return {
+                tile_index: n.tile_index,
+                leaf_id: n.leafId,
+                window_id: n.windowId,
+                expected_updates: sent.size,
+                observed_updates: delays.length,
+                missing_markers: missing,
+                p50: pct.p50,
+                p95: pct.p95,
+                p99: pct.p99,
+                max: delays.length > 0 ? roundTo(Math.max(...delays), 2) : 0,
+              };
+            });
+
+            const worstNeighborP99 =
+              neighborSummaries.length > 0
+                ? roundTo(Math.max(...neighborSummaries.map((n) => n.p99)), 2)
+                : null;
+            const totalMissing = neighborSummaries.reduce((acc, n) => acc + n.missing_markers, 0);
+
+            const mixedObsSpecs = tiles.map((t) => {
+              const ns = neighborSummaries.find((n) => n.tile_index === t.tile_index);
+              return {
+                tile_index: t.tile_index,
+                leaf_id: t.leafId,
+                window_id: t.windowId,
+                expected_marker:
+                  t.tile_index === focusIdx
+                    ? focusMixedMarker
+                    : neighborSeq > 0
+                      ? `BENCH_UPD_${pad2(t.tile_index)}_${neighborSeq}`
+                      : t.marker,
+                is_focused: t.tile_index === focusIdx,
+                ...(t.tile_index === focusIdx
+                  ? {
+                      expected_keys: SURFACES_MIXED_TRIALS,
+                      observed_keys: mixedEchoSamples.length,
+                    }
+                  : {
+                      expected_updates: ns?.expected_updates ?? 0,
+                      observed_updates: ns?.observed_updates ?? 0,
+                      missing_markers: ns?.missing_markers ?? 0,
+                    }),
+              };
+            });
+            const mixedObservations = await collectSurfaceObservations(page, mixedObsSpecs);
+            const mixedHealth = evaluateSurfaceHealth({
+              viewport: BENCH_VIEWPORT,
+              tiles: mixedObservations,
+            });
+            const combinedFailures = [...coldOpenHealth.failures, ...mixedHealth.failures];
+
+            scaleResults.push({
+              surfaces: scale,
+              focus_tile_index: focusIdx,
+              cold_open_ms: roundTo(coldOpenMs, 1),
+              daemon_rss_mb: daemonRssMb,
+              attach_procs: attachProcs,
+              pty_fds: ptyFds,
+              webgl_count: webglCount,
+              canvas_count: canvasCount,
+              dom_fallback_count: canvasCount,
+              webgl_context_losses: webglLosses,
+              renderer_by_tile: rendererByTile,
+              idle: {
+                duration_ms: roundTo(idleEnd.wallMs - idleStart.wallMs, 0),
+                renderer_cpu_pct: roundTo(
+                  ((idleEnd.rendererCpuSec - idleStart.rendererCpuSec) / idleWallSec) * 100,
+                  1,
+                ),
+                main_thread_pct: roundTo(
+                  ((idleEnd.taskDurationSec - idleStart.taskDurationSec) / idleWallSec) * 100,
+                  1,
+                ),
+                ws_msg_per_sec: roundTo((idleEnd.wsFrames - idleStart.wsFrames) / idleWallSec, 1),
+                ws_kb_per_sec: roundTo(
+                  (idleEnd.wsBytes - idleStart.wsBytes) / 1024 / idleWallSec,
+                  1,
+                ),
+              },
+              mixed: {
+                duration_ms: roundTo(mixedEnd.wallMs - mixedStart.wallMs, 0),
+                renderer_cpu_pct: roundTo(
+                  ((mixedEnd.rendererCpuSec - mixedStart.rendererCpuSec) / mixedWallSec) * 100,
+                  1,
+                ),
+                main_thread_pct: roundTo(
+                  ((mixedEnd.taskDurationSec - mixedStart.taskDurationSec) / mixedWallSec) * 100,
+                  1,
+                ),
+                ws_msg_per_sec: roundTo((mixedEnd.wsFrames - mixedStart.wsFrames) / mixedWallSec, 1),
+                ws_kb_per_sec: roundTo(
+                  (mixedEnd.wsBytes - mixedStart.wsBytes) / 1024 / mixedWallSec,
+                  1,
+                ),
+                focused_echo_ms: summarizeDistribution(mixedEchoSamples),
+                worst_neighbor_update_p99_ms: worstNeighborP99,
+                total_missing_markers: totalMissing,
+                clock_alignment: align,
+                neighbors: neighborSummaries,
+              },
+              valid: combinedFailures.length === 0,
+              failures: combinedFailures,
+            });
+
+            // 4a) Stress case: One flooding neighbor (scale >= 4)
+            if (scale >= 4) {
+              const floodIdx = (focusIdx + 1) % scale;
+              const liveNeighbors = tiles.filter(
+                (t) => t.tile_index !== focusIdx && t.tile_index !== floodIdx,
+              );
+              const floodEmittedAt = new Map<number, Map<number, number>>();
+              for (const n of liveNeighbors) floodEmittedAt.set(n.tile_index, new Map());
+
+              const lossesBeforeFlood = webglLosses;
+              await startInPageNeighborScan(
+                page,
+                liveNeighbors.map((n) => ({
+                  tile_index: n.tile_index,
+                  window_id: n.windowId,
+                  prefix: `BENCH_FUPD_${pad2(n.tile_index)}_`,
+                })),
+              );
+
+              await page.evaluate(() =>
+                (window as unknown as { __rkBenchReset: () => void }).__rkBenchReset(),
+              );
+              const fStart = await cdp.snapshot();
+              ctrl.send(floodIdx, { cmd: "flood_start" });
+
+              let fSeq = 0;
+              const fTicker = setInterval(() => {
+                fSeq += 1;
+                const emitMs = performance.now();
+                for (const n of liveNeighbors) {
+                  floodEmittedAt.get(n.tile_index)!.set(fSeq, emitMs);
+                  ctrl.send(n.tile_index, {
+                    cmd: "marker",
+                    text: `BENCH_FUPD_${pad2(n.tile_index)}_${fSeq}`,
+                  });
+                }
+              }, SURFACES_NEIGHBOR_INTERVAL_MS);
+
+              const floodEchoSamples: number[] = [];
+              const fT0 = performance.now();
+              for (let i = 0; i < SURFACES_STRESS_FLOOD_TRIALS; i++) {
+                const targetAt = fT0 + i * SURFACES_MIXED_CADENCE_MS;
+                const w = targetAt - performance.now();
+                if (w > 0) await page.waitForTimeout(w);
+                await page.keyboard.press("Enter");
+                await page.waitForTimeout(25);
+                const timing = await measureEcho(
+                  page,
+                  focusTile.windowId,
+                  CHARS[i % 2],
+                  ECHO_DEADLINE_MS,
+                );
+                floodEchoSamples.push(timing.full);
+              }
+              clearInterval(fTicker);
+              const stopEv = ctrl.waitEvent("flood_stopped", 1);
+              ctrl.send(floodIdx, { cmd: "flood_stop" });
+              await stopEv;
+
+              const fEnd = await cdp.snapshot();
+              const fObs = await page.evaluate(() =>
+                (
+                  window as unknown as {
+                    __rkBenchRead: () => { longTasks: number; rafDeltas: number[] };
+                  }
+                ).__rkBenchRead(),
+              );
+              const focusFloodMarker = `BENCH_SURF_${pad2(focusIdx)}_FLOOD_OK`;
+              ctrl.send(focusIdx, { cmd: "marker", text: focusFloodMarker });
+              await waitForMarkerInTerminal(page, focusTile.windowId, focusFloodMarker, 10_000).catch(
+                () => {},
+              );
+              await page.waitForTimeout(1_000);
+              const fObservedMap = await stopInPageNeighborScan(page);
+              const fWallSec = Math.max((fEnd.wallMs - fStart.wallMs) / 1000, 0.001);
+
+              const fNeighborP99s: number[] = [];
+              let fMissing = 0;
+              const fNeighborStats = new Map<
+                number,
+                { expected: number; observed: number; missing: number }
+              >();
+              for (const n of liveNeighbors) {
+                const sent = floodEmittedAt.get(n.tile_index)!;
+                const obs = fObservedMap[n.tile_index] ?? {};
+                const delays: number[] = [];
+                let missing = 0;
+                for (const [seq, emitNodeMs] of sent.entries()) {
+                  const frameBrowserMs = obs[seq];
+                  if (typeof frameBrowserMs === "number") {
+                    delays.push(
+                      Math.max(0, roundTo(frameBrowserMs - (emitNodeMs + align.offsetMs), 2)),
+                    );
+                  } else {
+                    missing += 1;
+                  }
+                }
+                fMissing += missing;
+                fNeighborStats.set(n.tile_index, {
+                  expected: sent.size,
+                  observed: delays.length,
+                  missing,
+                });
+                if (delays.length > 0) {
+                  fNeighborP99s.push(roundTo(percentile(delays, 99), 2));
+                }
+              }
+
+              const floodObservations = await collectSurfaceObservations(
+                page,
+                tiles.map((t) => {
+                  const st = fNeighborStats.get(t.tile_index);
+                  return {
+                    tile_index: t.tile_index,
+                    leaf_id: t.leafId,
+                    window_id: t.windowId,
+                    expected_marker:
+                      t.tile_index === floodIdx
+                        ? "BENCH_SURF_FLOOD"
+                        : t.tile_index === focusIdx
+                          ? focusFloodMarker
+                          : fSeq > 0
+                            ? `BENCH_FUPD_${pad2(t.tile_index)}_${fSeq}`
+                            : t.marker,
+                    is_focused: t.tile_index === focusIdx,
+                    is_flooding: t.tile_index === floodIdx,
+                    ...(t.tile_index === focusIdx
+                      ? {
+                          expected_keys: SURFACES_STRESS_FLOOD_TRIALS,
+                          observed_keys: floodEchoSamples.length,
+                        }
+                      : t.tile_index !== floodIdx
+                        ? {
+                            expected_updates: st?.expected ?? 0,
+                            observed_updates: st?.observed ?? 0,
+                            missing_markers: st?.missing ?? 0,
+                          }
+                        : {}),
+                  };
+                }),
+              );
+              const floodHealth = evaluateSurfaceHealth({
+                viewport: BENCH_VIEWPORT,
+                tiles: floodObservations,
+              });
+
+              floodStressResults.push({
+                surfaces: scale,
+                focus_tile_index: focusIdx,
+                flood_tile_index: floodIdx,
+                duration_ms: roundTo(fEnd.wallMs - fStart.wallMs, 0),
+                focused_echo_ms: summarizeDistribution(floodEchoSamples),
+                worst_neighbor_update_p99_ms:
+                  fNeighborP99s.length > 0 ? Math.max(...fNeighborP99s) : null,
+                missing_markers: fMissing,
+                renderer_cpu_pct: roundTo(
+                  ((fEnd.rendererCpuSec - fStart.rendererCpuSec) / fWallSec) * 100,
+                  1,
+                ),
+                main_thread_pct: roundTo(
+                  ((fEnd.taskDurationSec - fStart.taskDurationSec) / fWallSec) * 100,
+                  1,
+                ),
+                ws_msg_per_sec: roundTo((fEnd.wsFrames - fStart.wsFrames) / fWallSec, 1),
+                ws_kb_per_sec: roundTo((fEnd.wsBytes - fStart.wsBytes) / 1024 / fWallSec, 1),
+                long_tasks: fObs.longTasks,
+                raf_p99_ms: roundTo(
+                  fObs.rafDeltas.length > 0 ? percentile(fObs.rafDeltas, 99) : 0,
+                  2,
+                ),
+                webgl_context_losses: webglLosses - lossesBeforeFlood,
+                valid: floodHealth.valid,
+                failures: floodHealth.failures,
+              });
+            }
+
+            // 4b) Stress case: All terminals redrawing together
+            const stopCatEv = ctrl.waitEvent("cat_stopped", 1);
+            ctrl.send(focusIdx, { cmd: "stop_cat" });
+            await stopCatEv;
+
+            const lossesBeforeRedraw = webglLosses;
+            await page.evaluate(() =>
+              (window as unknown as { __rkBenchReset: () => void }).__rkBenchReset(),
+            );
+            const rStart = await cdp.snapshot();
+            const rT0 = performance.now();
+            const redrawDoneEv = ctrl.waitEvent("redraw_done", scale, 60_000);
+            for (const t of tiles) {
+              ctrl.send(t.tile_index, {
+                cmd: "redraw",
+                frames: SURFACES_STRESS_REDRAW_FRAMES,
+                intervalMs: 16,
+              });
+            }
+            await redrawDoneEv;
+            await Promise.all(
+              tiles.map((t) =>
+                waitForMarkerInTerminal(
+                  page,
+                  t.windowId,
+                  `BENCH_SURF_REDRAW_DONE_${pad2(t.tile_index)}`,
+                  30_000,
+                ),
+              ),
+            );
+            const rWallMs = performance.now() - rT0;
+            const rEnd = await cdp.snapshot();
+            const rObs = await page.evaluate(() =>
+              (
+                window as unknown as {
+                  __rkBenchRead: () => { longTasks: number; rafDeltas: number[] };
+                }
+              ).__rkBenchRead(),
+            );
+            const rWallSec = Math.max((rEnd.wallMs - rStart.wallMs) / 1000, 0.001);
+
+            const redrawObs = await collectSurfaceObservations(
+              page,
+              tiles.map((t) => ({
+                tile_index: t.tile_index,
+                leaf_id: t.leafId,
+                window_id: t.windowId,
+                expected_marker: `BENCH_SURF_REDRAW_DONE_${pad2(t.tile_index)}`,
+              })),
+            );
+            const redrawHealth = evaluateSurfaceHealth({
+              viewport: BENCH_VIEWPORT,
+              tiles: redrawObs,
+            });
+            const completedTiles = redrawObs.filter((o) =>
+              o.buffer_text.includes(`BENCH_SURF_REDRAW_DONE_${pad2(o.tile_index)}`),
+            ).length;
+
+            redrawStressResults.push({
+              surfaces: scale,
+              frames_per_tile: SURFACES_STRESS_REDRAW_FRAMES,
+              wall_ms: roundTo(rWallMs, 1),
+              renderer_cpu_pct: roundTo(
+                ((rEnd.rendererCpuSec - rStart.rendererCpuSec) / rWallSec) * 100,
+                1,
+              ),
+              main_thread_pct: roundTo(
+                ((rEnd.taskDurationSec - rStart.taskDurationSec) / rWallSec) * 100,
+                1,
+              ),
+              long_tasks: rObs.longTasks,
+              raf_p99_ms: roundTo(
+                rObs.rafDeltas.length > 0 ? percentile(rObs.rafDeltas, 99) : 0,
+                2,
+              ),
+              ws_msg_per_sec: roundTo((rEnd.wsFrames - rStart.wsFrames) / rWallSec, 1),
+              ws_kb_per_sec: roundTo((rEnd.wsBytes - rStart.wsBytes) / 1024 / rWallSec, 1),
+              completed_tiles: completedTiles,
+              webgl_context_losses: webglLosses - lossesBeforeRedraw,
+              valid: redrawHealth.valid,
+              failures: redrawHealth.failures,
+            });
+          } finally {
+            await ctx.close();
+            await ctrl.close();
+            killSession(sess);
+          }
+        }
+
+        collectedMetrics.surfaces_scale = scaleResults;
+        collectedMetrics.surfaces_stress = {
+          flooding_neighbor: floodStressResults,
+          all_redraw: redrawStressResults,
+        };
+      });
+    }
+
+    if (SELF_CHECK_DETECTOR) {
+      test("self-check: surface failure detector catches deliberately stalled and misrouted surfaces", async ({
+        browser,
+      }) => {
+        test.setTimeout(120_000);
+        const ts = Date.now();
+        const scale = 4;
+        const sess = `bench-surf-selftest-${ts}`;
+        trackSession(sess);
+        const sockPath = path.join(benchTmpDir, `surf-selftest-${ts}.sock`);
+        const workerScript = writeSurfaceWorkerScript(benchTmpDir);
+        const ctrl = await startSurfaceController(sockPath, scale);
+
+        const winSpecs = Array.from({ length: scale }, (_, idx) => ({
+          name: `st-${pad2(idx)}`,
+          command: ["node", workerScript, sockPath, String(idx)],
+        }));
+        createSession(sess, { windows: winSpecs });
+        const wins = listWindows(sess);
+        const tiles = winSpecs.map((ws, idx) => {
+          const found = wins.find((w) => w.name === ws.name);
+          expect(found?.windowId, `window ${ws.name}`).toBeTruthy();
+          return {
+            tile_index: idx,
+            windowId: found!.windowId,
+            leafId: idx === 0 ? "tty" : `${found!.windowId}/tty`,
+            marker: `BENCH_SURF_${pad2(idx)}_READY`,
+          };
+        });
+
+        await ctrl.waitAllReady();
+        setWindowOption(
+          tiles[0].windowId,
+          "@rk_win_layout",
+          buildCanonicalSurfaceLayout(tiles.slice(1).map((t) => t.windowId)),
+        );
+
+        const ctx = await browser.newContext({
+          viewport: BENCH_VIEWPORT,
+          reducedMotion: BENCH_REDUCED_MOTION,
+        });
+        const page = await ctx.newPage();
+        await seedComposeStrip(page, false);
+
+        try {
+          await page.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(tiles[0].windowId)}`, {
+            waitUntil: "domcontentloaded",
+          });
+          await Promise.all(
+            tiles.map((t) => waitForMarkerInTerminal(page, t.windowId, t.marker, 30_000)),
+          );
+
+          // Case A: Deliberately stalled neighbor (tile 3 receives 0 updates while tiles 1 & 2 update)
+          const stalledIdx = 3;
+          await startInPageNeighborScan(
+            page,
+            [1, 2, 3].map((idx) => ({
+              tile_index: idx,
+              window_id: tiles[idx].windowId,
+              prefix: `BENCH_UPD_${pad2(idx)}_`,
+            })),
+          );
+          for (let seq = 1; seq <= 8; seq++) {
+            ctrl.send(1, { cmd: "update", seq });
+            ctrl.send(2, { cmd: "update", seq });
+            // tile 3 deliberately stalled
+            await page.waitForTimeout(250);
+          }
+          await page.waitForTimeout(400);
+          const obsMap = await stopInPageNeighborScan(page);
+          const stalledObs = await collectSurfaceObservations(
+            page,
+            tiles.map((t) => ({
+              tile_index: t.tile_index,
+              leaf_id: t.leafId,
+              window_id: t.windowId,
+              expected_marker: t.marker,
+              is_focused: t.tile_index === 0,
+              ...(t.tile_index !== 0
+                ? {
+                    expected_updates: 8,
+                    observed_updates: Object.keys(obsMap[t.tile_index] ?? {}).length,
+                    missing_markers: 8 - Object.keys(obsMap[t.tile_index] ?? {}).length,
+                  }
+                : {}),
+            })),
+          );
+          const stalledHealth = evaluateSurfaceHealth({
+            viewport: BENCH_VIEWPORT,
+            tiles: stalledObs,
+          });
+          expect(stalledHealth.valid).toBe(false);
+          expect(
+            stalledHealth.failures.some(
+              (f) => f.kind === "stalled" && f.tile_index === stalledIdx,
+            ),
+          ).toBe(true);
+          console.log(
+            `[detector self-check] stalled: valid=${stalledHealth.valid} failures=${JSON.stringify(stalledHealth.failures)}`,
+          );
+
+          // Case B: Deliberately misrouted marker (tile 1 prints tile 2's unique marker)
+          ctrl.send(1, { cmd: "marker", text: tiles[2].marker });
+          await waitForMarkerInTerminal(page, tiles[1].windowId, tiles[2].marker, 10_000);
+          const misroutedObs = await collectSurfaceObservations(
+            page,
+            tiles.map((t) => ({
+              tile_index: t.tile_index,
+              leaf_id: t.leafId,
+              window_id: t.windowId,
+              expected_marker: t.marker,
+            })),
+          );
+          const misroutedHealth = evaluateSurfaceHealth({
+            viewport: BENCH_VIEWPORT,
+            tiles: misroutedObs,
+          });
+          expect(misroutedHealth.valid).toBe(false);
+          expect(
+            misroutedHealth.failures.some(
+              (f) => f.kind === "misrouted" && f.tile_index === 1,
+            ),
+          ).toBe(true);
+          console.log(
+            `[detector self-check] misrouted: valid=${misroutedHealth.valid} failures=${JSON.stringify(misroutedHealth.failures)}`,
+          );
+        } finally {
+          await ctx.close();
+          await ctrl.close();
+          killSession(sess);
+        }
+      });
+    }
   }
 });
