@@ -1,9 +1,11 @@
 import { useCallback, useContext, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { SessionContext, useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
 import { useToast } from "@/components/toast";
 import { checkForUpdates } from "@/api/client";
 import { composeCheckToast, filterCheckRelevantTools, findMajorHexokitUpdate } from "@/lib/palette/update";
+import { consumeUpdateWatchTarget } from "@/hooks/use-update-click";
 
 /** Sentinel running version for local (non-ldflags) builds — the toast's
  *  "Update Now" action slot is suppressed for it (mirrors the palette entry's
@@ -67,6 +69,7 @@ export function useUpdateCheck(): {
   const ctx = useContext(SessionContext);
   const applyManualCheckResult = ctx?.applyManualCheckResult;
   const { addToast } = useToast();
+  const navigate = useNavigate();
   const [checking, setChecking] = useState(false);
   const checkingRef = useRef(false);
 
@@ -100,15 +103,19 @@ export function useUpdateCheck(): {
                       if (!confirmMajor) return;
                       void confirmMajor.request(majorUpdate).then((confirmed) => {
                         if (!confirmed) return;
-                        void forceUpdateNow({ allowMajor: true }).catch((err: unknown) =>
-                          addToast(err instanceof Error ? err.message : "Update failed", "error"),
-                        );
+                        void forceUpdateNow({ allowMajor: true })
+                          .then((res) => consumeUpdateWatchTarget(res, navigate, addToast))
+                          .catch((err: unknown) =>
+                            addToast(err instanceof Error ? err.message : "Update failed", "error"),
+                          );
                       });
                       return;
                     }
-                    void forceUpdateNow().catch((err: unknown) =>
-                      addToast(err instanceof Error ? err.message : "Update failed", "error"),
-                    );
+                    void forceUpdateNow()
+                      .then((res) => consumeUpdateWatchTarget(res, navigate, addToast))
+                      .catch((err: unknown) =>
+                        addToast(err instanceof Error ? err.message : "Update failed", "error"),
+                      );
                   },
                 }
               : undefined;
@@ -122,7 +129,7 @@ export function useUpdateCheck(): {
           setChecking(false);
         });
     },
-    [brew, daemonVersion, forceUpdateNow, majorHexokitUpdate, confirmMajor, addToast, applyManualCheckResult],
+    [brew, daemonVersion, forceUpdateNow, majorHexokitUpdate, confirmMajor, addToast, navigate, applyManualCheckResult],
   );
 
   return { runUpdateCheck, checking };

@@ -47,11 +47,18 @@ vi.mock("@/components/toast", () => ({
   useToast: () => ({ addToast }),
 }));
 
+// Router seam: capture watch-target navigations without mounting a router.
+const mockNavigate = vi.fn();
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => mockNavigate,
+}));
+
 import { useUpdateCheck } from "./use-update-check";
 
 beforeEach(() => {
   checkForUpdates.mockReset().mockResolvedValue({ tools: [], key: "", source: "released" });
   addToast.mockReset();
+  mockNavigate.mockReset();
   forceUpdateNow.mockReset().mockResolvedValue({ status: "updating" });
   applyManualCheckResult.mockReset();
   confirmRequest.mockReset().mockResolvedValue(true);
@@ -279,5 +286,52 @@ describe("useUpdateCheck — major-update confirm intercept on toast Update Now"
     act(() => action.onSelect());
     expect(confirmRequest).not.toHaveBeenCalled();
     expect(forceUpdateNow).toHaveBeenCalledWith();
+  });
+
+  it("wires consumeUpdateWatchTarget on toast Update Now (shows Watch toast on 202 and navigates on already-running)", async () => {
+    const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+    checkForUpdates.mockResolvedValue({
+      tools: [
+        { tool: "hexokit", current: "3.44.0", latest: "3.45.0", updateAvailable: true, notable: true },
+      ],
+      key: "hexokit@3.45.0",
+      source: "released",
+    });
+    forceUpdateNow
+      .mockResolvedValueOnce({ status: "updating", watch: WATCH })
+      .mockResolvedValueOnce({ status: "already-running", watch: WATCH });
+
+    const { result } = renderHook(() => useUpdateCheck());
+    act(() => result.current.runUpdateCheck(false));
+    await waitFor(() => expect(addToast).toHaveBeenCalledTimes(1));
+
+    const [, , action] = addToast.mock.calls[0] as [
+      string,
+      string,
+      { label: string; onSelect: () => void },
+    ];
+    act(() => action.onSelect());
+    await waitFor(() => expect(addToast).toHaveBeenCalledTimes(2));
+    const [watchMsg, watchKind, watchAction] = addToast.mock.calls[1] as [
+      string,
+      string,
+      { label: string; onSelect: () => void },
+    ];
+    expect(watchKind).toBe("info");
+    expect(watchMsg).toContain("rk-jobs:update");
+    expect(watchAction.label).toBe("Watch");
+    watchAction.onSelect();
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
+
+    mockNavigate.mockReset();
+    act(() => action.onSelect());
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
   });
 });

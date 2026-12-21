@@ -3,7 +3,23 @@ import { useNavigate } from "@tanstack/react-router";
 import { useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
 import { useToast } from "@/components/toast";
-import type { UpdateTriggerResult } from "@/api/client";
+import type { UpdateTriggerResult, UpdateWatchTarget } from "@/api/client";
+
+/** Accessible label for the in-progress `updating…` control on both UpdateChip
+ *  and the overflow menu's version row. Names the watch target once known so
+ *  screen readers and tooltips convey clickability. */
+export function updateWatchAriaLabel(watchTarget: UpdateWatchTarget | null): string {
+  return watchTarget
+    ? `Updating\u2026 \u2014 click to watch ${watchTarget.session}:${watchTarget.window}`
+    : "Updating HexoKit";
+}
+
+/** Tooltip label for the in-progress `updating…` chip. */
+export function updateWatchTipLabel(watchTarget: UpdateWatchTarget | null): string {
+  return watchTarget
+    ? `Updating\u2026 \u2014 click to watch ${watchTarget.session}:${watchTarget.window}`
+    : "Updating\u2026";
+}
 
 /** The narrow navigate signature the watch affordance needs — structural, so
  *  TanStack's `useNavigate()` result (and any test stub) satisfies it. */
@@ -80,13 +96,29 @@ export function consumeUpdateWatchTarget(
  * populates, so a scoped click on a manual-fed chip would find nothing to do.
  * The ambient feed's scoped path is unchanged when the ambient feed is lit.
  */
-export function useUpdateClick(): { updating: boolean; triggerUpdate: () => void } {
-  const { updateNow, forceUpdateNow, manualOnly, key, majorHexokitUpdate } =
-    useUpdateNotification();
+export function useUpdateClick(): {
+  updating: boolean;
+  watchTarget: UpdateWatchTarget | null;
+  triggerUpdate: () => void;
+} {
+  const {
+    updateNow,
+    forceUpdateNow,
+    manualOnly,
+    key,
+    majorHexokitUpdate,
+    updating: ctxUpdating,
+    updateWatchTarget: ctxWatchTarget,
+  } = useUpdateNotification();
   const confirmMajor = useMajorUpdateConfirm();
   const { addToast } = useToast();
   const navigate = useNavigate();
-  const [updating, setUpdating] = useState(false);
+  // Local fallback mirrors SessionProvider's shared state so isolated unit
+  // tests (mocked useUpdateNotification or StandaloneSessionContextProvider
+  // with a raw vi.fn() updateNow) observe the same updating + watchTarget
+  // lifecycle without mounting a full SessionProvider.
+  const [localUpdating, setLocalUpdating] = useState(false);
+  const [localWatchTarget, setLocalWatchTarget] = useState<UpdateWatchTarget | null>(null);
   // The composite key at the moment the update was triggered. A later
   // `update-available` whose key differs (including the cleared empty key,
   // surfaced here as `null`) is the completion signal for the siblings-only
@@ -94,9 +126,38 @@ export function useUpdateClick(): { updating: boolean; triggerUpdate: () => void
   const clickKeyRef = useRef<string | null | undefined>(undefined);
   const awaitingConfirmRef = useRef(false);
 
+  const updating = ctxUpdating || localUpdating;
+  const watchTarget = ctxWatchTarget ?? localWatchTarget;
+
   const triggerUpdate = useCallback(() => {
-    if (updating || awaitingConfirmRef.current) return;
+    if (updating) {
+      if (watchTarget) {
+        navigate({
+          to: "/$server/$window",
+          params: { server: watchTarget.server, window: watchTarget.window_id },
+        });
+      }
+      return;
+    }
+    if (awaitingConfirmRef.current) return;
     const run = manualOnly ? forceUpdateNow : updateNow;
+
+    const executeRun = (opts?: { allowMajor?: boolean }) => {
+      clickKeyRef.current = key;
+      setLocalUpdating(true);
+      setLocalWatchTarget(null);
+      return (opts ? run(opts) : run())
+        .then((result) => {
+          if (result.watch) setLocalWatchTarget(result.watch);
+          consumeUpdateWatchTarget(result, navigate, addToast);
+        })
+        .catch((err: unknown) => {
+          setLocalUpdating(false);
+          setLocalWatchTarget(null);
+          clickKeyRef.current = undefined;
+          addToast(err instanceof Error ? err.message : "Update failed", "error");
+        });
+    };
 
     if (majorHexokitUpdate) {
       // Fail closed when no MajorUpdateConfirmProvider is mounted so an
@@ -108,15 +169,7 @@ export function useUpdateClick(): { updating: boolean; triggerUpdate: () => void
         .then((confirmed) => {
           awaitingConfirmRef.current = false;
           if (!confirmed) return;
-          clickKeyRef.current = key;
-          setUpdating(true);
-          return run({ allowMajor: true })
-            .then((result) => consumeUpdateWatchTarget(result, navigate, addToast))
-            .catch((err: unknown) => {
-              setUpdating(false);
-              clickKeyRef.current = undefined;
-              addToast(err instanceof Error ? err.message : "Update failed", "error");
-            });
+          return executeRun({ allowMajor: true });
         })
         .catch(() => {
           awaitingConfirmRef.current = false;
@@ -124,17 +177,10 @@ export function useUpdateClick(): { updating: boolean; triggerUpdate: () => void
       return;
     }
 
-    clickKeyRef.current = key;
-    setUpdating(true);
-    void run()
-      .then((result) => consumeUpdateWatchTarget(result, navigate, addToast))
-      .catch((err: unknown) => {
-        setUpdating(false);
-        clickKeyRef.current = undefined;
-        addToast(err instanceof Error ? err.message : "Update failed", "error");
-      });
+    void executeRun();
   }, [
     updating,
+    watchTarget,
     updateNow,
     forceUpdateNow,
     manualOnly,
@@ -145,16 +191,16 @@ export function useUpdateClick(): { updating: boolean; triggerUpdate: () => void
     navigate,
   ]);
 
-  // Clear `updating` once the verdict's composite key changes away from the
-  // click-time key — the siblings-only completion signal (R13). Keyed on `key`
-  // so it re-evaluates on every `update-available` the context applies.
+  // Clear local fallback state once the verdict's composite key changes away
+  // from the click-time key — the siblings-only completion signal (R13).
   useEffect(() => {
-    if (!updating) return;
+    if (!localUpdating) return;
     if (key !== clickKeyRef.current) {
-      setUpdating(false);
+      setLocalUpdating(false);
+      setLocalWatchTarget(null);
       clickKeyRef.current = undefined;
     }
-  }, [updating, key]);
+  }, [localUpdating, key]);
 
-  return { updating, triggerUpdate };
+  return { updating, watchTarget, triggerUpdate };
 }
