@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,24 +32,26 @@ stage_metrics:
     intake: {started_at: "2026-12-21T04:06:15Z", driver: fab-new, iterations: 1, completed_at: "2026-12-21T04:12:41Z", first_started_at: "2026-12-21T04:06:15Z", active_s: 113}
     apply: {started_at: "2026-12-21T04:12:41Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T04:53:55Z", first_started_at: "2026-12-21T04:12:41Z", active_s: 2474}
     review: {started_at: "2026-12-21T04:53:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T05:16:41Z", first_started_at: "2026-12-21T04:53:55Z", active_s: 1366}
-    hydrate: {started_at: "2026-12-21T05:16:41Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T05:16:41Z"}
+    hydrate: {started_at: "2026-12-21T05:16:41Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T05:20:06Z", first_started_at: "2026-12-21T05:16:41Z", active_s: 205}
+    ship: {started_at: "2026-12-21T05:20:06Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T05:20:06Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 3453
+    deleted: 780
+    net: 2673
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 2916
+        deleted: 780
+        net: 2136
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-21T04:53:55Z"
-    computed_at_stage: apply
+        added: 850
+        deleted: 211
+        net: 639
+    computed_at: "2026-12-21T05:20:06Z"
+    computed_at_stage: hydrate
+summary: Migrate agent hooks to gig v0.7.0 relay (--adopt + subscribe), add xk agent hook --gig-event and 3 new moments (compact, subagent_start, subagent_end), update gig context/minGigVersion = v0.7.0, and sync doctor & testdata
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T05:16:41Z
+last_updated: 2026-12-21T05:20:06Z

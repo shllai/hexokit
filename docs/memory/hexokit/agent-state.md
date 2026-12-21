@@ -1,5 +1,5 @@
 ---
-description: "Agent lifecycle, session identity, and context usage: the three-state tmux convention, @rk_pane_context_usage and @rk_pane_step_start, liveness reconciliation, window rollup and duration, the `xk agent hook` writer, hook placement delegated to gig (`gig events install --by hexokit`), and `xk agent teardown`. Covers Codex effective-reviewer and question projection, root ownership, bounded read-only runtime reconciliation, fallback limits, and unknown transition epochs."
+description: "Agent lifecycle, session identity, and context usage: the three-state tmux convention, @rk_pane_context_usage and @rk_pane_step_start, liveness reconciliation, window rollup and duration, `xk agent hook` (`--gig-event` NormalizedEvent + legacy positional), hooks relay setup (`gig hooks install --adopt hexokit` + `gig hooks subscribe`), and `xk agent teardown`. Covers Codex projection, root ownership, bounded runtime reconciliation, and doctor verification."
 type: memory
 ---
 # Agent-State Tier (`@rk_pane_agent_state`)
@@ -20,8 +20,8 @@ Agent status splits into two tiers with distinct owners:
   fab's.
 - **Tier 2 — generic agent-lifecycle state** (`active` / `waiting` / `idle`):
   owned by HexoKit, carried in the `@rk_pane_agent_state` tmux pane user option,
-  written by agent-harness hooks for **any** agent (Claude, codex, copilot,
-  gemini, opencode, …) in **any** directory under **any** workflow.
+  written by agent-harness hooks for **any** agent (agy, claude, codex,
+  copilot, kimi, opencode, pi, …) in **any** directory under **any** workflow.
 
 Per constitution **Principle X — Hooks Carry Only the Underivable**, hooks push
 only ephemeral in-flight lifecycle state; everything derivable (PR links,
@@ -192,25 +192,27 @@ or client polling loop. (a24w)
 
 ## `xk agent hook` — Hook Logic in the Binary (`cmd/xk/agent_hook.go`)
 
-The hook body gig installs into each CLI's config is a stable
-*interface*: `gigfacts.HookArgv` builds `<rk> agent hook --agent {cli}
---chat-field={chat_field} --mid-turn-sources={mid_turn_sources}
---idle-field={idle_field} --hook-format=1 {moment}` and gig substitutes its
-placeholders per CLI and moment at install time. Runtime logic lives in this Go
-subcommand and its shared projection packages; binary-only fixes apply to
-existing installed lines, and an ordinary xk upgrade needs no setup because the
-line's format constant (`gigfacts.HookFormat`) changes only when the line does.
-(260707-qfps) (a24w) The canonical invocation is `xk agent hook … <moment>` —
-the `hook` member of the `agent` family (`agent.go`); the old root form
-`xk agent-hook <state>` is a **permanent hidden alias** (never deprecated, never
-warns — installed hook lines carry that literal frozen at install time, so it
-must resolve silently forever; cli-layering delegation rule 3). Both instances
-are factory-built (`newAgentHookCmd`) off the one `runAgentHook` core with the
-flags bound per-instance, and both carry the complete never-fail machinery
-below. (260815-r2wp-agent-family) `--agent` is gig's CLI name (any token
-matching gig's grammar `^[a-z][a-z0-9-]*$`; a process name such as `kimi-code`
-canonicalizes to the CLI through the seed cache). The positional is one of
-gig's moments or a legacy token — see § Moment and Fact Resolution.
+HexoKit subscribes to gig's normalized lifecycle relay via
+`gig hooks subscribe --by hexokit -- <rk> agent hook --gig-event`
+(`gigfacts.RelayHookArgv`). `xk agent hook --gig-event` reads gig's schema-1
+`NormalizedEvent` JSON object from stdin (`schema`, `cli`, `moment`,
+`session_id`, `chat`, `source`, `mid_turn`, `idle`, `cancelled`, `pid`,
+`observed_at`, `raw`), while legacy positional invocation
+(`<rk> agent hook --agent <cli> [--chat-field=…] [--mid-turn-sources=…]
+[--idle-field=…] [--hook-format=1] <moment>`) remains active for running
+sessions that snapshotted direct hook configs. Runtime logic lives in this Go
+subcommand and its shared projection packages so binary upgrades reach live
+behavior with zero config churn. (260707-qfps) (a24w) (261221-mpid-gig-v07-hooks-relay)
+The canonical invocation is `xk agent hook …` — the `hook` member of the
+`agent` family (`agent.go`); the root form `xk agent-hook` is a **permanent
+hidden alias** (never deprecated, never warns — installed hook lines carry that
+literal frozen at install time, so it must resolve silently forever;
+cli-layering delegation rule 3). Both instances are factory-built
+(`newAgentHookCmd`) off the shared core with per-instance flags, and both carry
+the complete never-fail machinery below. (260815-r2wp-agent-family) `--agent`
+(in positional mode) and `event.CLI` (in `--gig-event` mode) accept gig's CLI
+name grammar `^[a-z][a-z0-9-]*$`, canonicalizing process names such as
+`kimi-code` through the seed cache.
 
 **Never-fail contract — always exit 0.** Claude Code treats hook exit code 2 as
 blocking and other non-zero exits as warnings, copilot's preToolUse command hooks
@@ -236,23 +238,44 @@ There is no runtime registry and no table of agent CLIs in the hook path.
 `agentHookMoment` is a named type with constants, `parseAgentHookMoment` and an
 `//exhaustive:enforce` `token()` switch:
 
-| Positional | Writes |
-|------------|--------|
-| `active`, `turn_start`, `tool_start`, `tool_end` | `active` |
+| Moment / Positional | Writes |
+|---------------------|--------|
+| `active`, `turn_start`, `tool_start`, `tool_end`, `compact`, `subagent_start`, `subagent_end` | `active` |
 | `waiting` | `waiting` |
 | `idle`, `session_end` | `idle` |
-| `stamp`, `session_start` | the session stamp plus the boot `idle` write (withheld on a mid-turn source) |
+| `stamp`, `session_start` | the session stamp plus the boot `idle` write (withheld when `mid_turn: true` or on a mid-turn source) |
 | anything else | silent no-op |
 
-Each fire resolves three payload facts — the chat-id field, the mid-turn
-sources, and the optional idle-gate field — by one rule (`resolveHookFacts`):
-a **present** flag (`cmd.Flags().Changed`) is authoritative even when empty; an
-**absent** flag is read from the seed cache's `events.payload` (a line an older
-xk wrote carries no flags); with neither, the facts stay empty and
-`midTurnKnown` is false. gig is never run on a hook fire. A fire with unknown
-facts still writes the state and stamps nothing it cannot resolve: no chat id →
-no session stamp; unknown mid-turn sources → the boot `idle` write is withheld
-(fail-safe against clobbering a live `active`).
+In **`--gig-event` mode** (`runAgentHookGigEvent`):
+- Non-object, empty, malformed, or non-schema-1 stdin, invalid `cli`, or unknown
+  `moment` are silent no-ops (exit 0, zero tmux calls).
+- Session ID resolves from `event.SessionID`, falling back to the substring
+  after the first `:` in `event.Chat`.
+- `event.Raw` (when a JSON object) decodes into `hookInput` (populating
+  `SessionID` and `Source` from the normalized event when absent) so Codex
+  projection (`codexHookState`), `Stop` + `last_assistant_message` result
+  stamping, and `transcript_path` evidence work identically to positional mode.
+- On `session_start`, `!event.MidTurn` performs the boot-ready `idle` write;
+  `event.MidTurn == true` stamps session identity without clobbering `active`
+  and triggers compaction context-usage clearing.
+- On `idle`, `event.Idle` and `event.Cancelled` govern the state write:
+  `event.Cancelled == true` writes `cancelled|<agent>:<sessionID>` to
+  `@rk_pane_agent_turn` before writing `idle`; `!event.Idle && !event.Cancelled`
+  withholds the `idle` state write while still stamping `@rk_pane_agent_session`.
+- When `event.PID != nil && *event.PID > 0`, `*event.PID` is used directly
+  without running the `$PPID` ancestor walk (`resolveAgentPID`); only
+  `nil`/non-positive `pid` falls back to `resolveAgentPID`. `fromCodexServer`
+  and `nestedPaneAgent` guards remain enforced.
+
+In **positional mode** (`runAgentHook`), each fire resolves three payload facts
+— the chat-id field, the mid-turn sources, and the optional idle-gate field — by
+one rule (`resolveHookFacts`): a **present** flag (`cmd.Flags().Changed`) is
+authoritative even when empty; an **absent** flag is read from the seed cache's
+`events.payload` (a line lacking flags); with neither, the facts stay empty
+and `midTurnKnown` is false. gig is never run on a hook fire. A fire with
+unknown facts still writes the state and stamps nothing it cannot resolve: no
+chat id → no session stamp; unknown mid-turn sources → the boot `idle` write is
+withheld (fail-safe against clobbering a live `active`).
 
 `cachedHookCLI` reads the seed cache once (`gigfacts.ReadCache`) and resolves
 the CLI by name, then by process name (`LookupComm`) — so a hand-written
@@ -262,21 +285,23 @@ any token matching gig's grammar and uses the resolved CLI name as the
 no-op (exit 0, writes nothing). Process facts for the ancestor walk come from
 the same cached CLI's `process` block.
 
-**Flow** (`runAgentHook`, the testable core): (1) `$TMUX_PANE` guard — unset →
-exit 0 with no subprocess; (2) parse the moment (unknown → no write) and resolve
-the CLI from the cache; (3) canonicalize `--agent`; (4) read the stdin payload
-once (`readHookInput`) and apply the gates (Codex lifecycle/ownership
-projection, the idle-gate field, the mid-turn-source boot gate — see § Codex
-Lifecycle Projection and § Agent Session Identity → Writer); (5) resolve the pid
-via the ancestor walk; (6) write the pane option(s). Every failure path is
+**Flow** (`runAgentHookGigEvent` / `runAgentHook` → `applyAgentHookOps`): (1)
+`$TMUX_PANE` guard — unset → exit 0 with no subprocess; (2) decode/parse the
+moment (unknown → no write) and resolve the CLI from the seed cache; (3)
+canonicalize the CLI name; (4) decode the stdin payload (`readHookGigEvent` or
+`readHookInput`) and apply the gates (Codex lifecycle/ownership projection,
+`idle`/`cancelled`, mid-turn boot gate — see § Codex Lifecycle Projection and
+§ Agent Session Identity → Writer); (5) resolve the pid (directly from
+`event.PID` when `> 0`, else via `resolveAgentPID`); (6) flush pane-option
+mutations via `applyAgentHookOps` (`hookOptionBatch`). Every failure path is
 silent and returns without error.
 
 **Comm-validated ancestor walk** (`resolveAgentPID(ctx, startPPID, proc gigfacts.Process)`, bound
 **5**): walks up from `os.Getppid()` comparing each ancestor against the CLI's
 gig process facts, returning the first match's pid or **0** (→ pid segment
 omitted, never a wrong pid). An ancestor matches when its comm is one of the
-CLI's `process.comm` names, or — gig's host rule, how a script CLI such as
-gemini (a node script) is recognized — when its comm equals `process.host` and
+CLI's `process.comm` names, or — gig's host rule for an interpreter-hosted
+script CLI — when its comm equals `process.host` and
 the basename of its first argument (the SCRIPT path, argv[1]) equals
 `process.binary`; the host rule takes precedence for an ancestor whose comm IS
 the host, so a bare interpreter running another script never matches. With no
@@ -441,9 +466,11 @@ The command owns six artifact families.
 
 - The **launcher pointer** at `~/.local/share/rk/bin/run-kit` targets the
   resolved Cellar binary. Setup writes it ahead of the hooks that use it.
-- **Agent hooks** are placed by gig (`gig events install --by hexokit`; see
-  below). Setup writes no agent CLI config itself; it only reports the entries an
-  older xk wrote.
+- **Agent hooks** are managed through gig's hooks relay
+  (`gig hooks install --adopt hexokit` +
+  `gig hooks subscribe --by hexokit -- <hookBin> agent hook --gig-event`; see
+  below). Setup writes no agent CLI config itself; it only reports pre-gig
+  run-kit entries.
 - **User-global shims** include `tmux`, `rk-browser`, and Linux `xdg-open`.
   Each install or update has a named consent summary. The opener lines use the
   `browser opener` prefix and name the shim. `--dry-run` shows the script diffs.
@@ -453,7 +480,7 @@ The command owns six artifact families.
 - The **GUI display block** evaluates `xk gui env` through the launcher pointer
   inside tmux panes, so enabled GUI displays reach new shells via `DISPLAY` and
   `RK_GUI_SOCKET`. See [GUI agent verbs](/hexokit/gui.md#agent-verbs).
-- The **gig context hook** (`gig hook add hexokit -- xk gig-context`) is
+- The **gig context provider** (`gig context add hexokit -- xk gig-context`) is
   registered when gig is installed.
 - The **`/operator` pointer skill** is installed by `agent_setup_operator_skill.go`.
 
@@ -487,53 +514,71 @@ only `SKILL.md`, and prunes the directory only when empty. `xk operator` types
 
 ### Hook Placement Through gig
 
-The events client lives in `internal/gigfacts`; the steps are `agentInstallStep`
-and `agentTeardownStep` in `agent_setup.go`. Setup runs
-`gig events install --by hexokit --json -- <hookBin> agent hook …` (a dry run
-first), and the real call names exactly the CLIs the preview approved
-(`would-write`/`written`/`unchanged`) with `--cli`, so a CLI that appears on PATH
-while the prompt is open is not rediscovered. `EventsInstall`, `EventsRemove` and
-`EventsStatus` live in `gigfacts` and run through `gigsettings.Exec`; a non-zero
-exit carrying a valid schema-1 envelope is data (gig exits 1 for a stale status
-or a failed row while printing a usable result), and a missing gig is the
-`gigsettings.ErrNotInstalled` sentinel with the install hint. `EventsTimeout`
-(30 s) bounds install/rm, which rewrite up to seven config files.
+The hooks client lives in `internal/gigfacts/events.go`; the steps are
+`agentInstallStep` and `agentTeardownStep` in `agent_setup.go`. Setup inspects
+`gigfacts.HooksStatus(ctx)` (`gig hooks status --json`, decoding v0.7's
+`{"clis": [...], "subscribers": [...]}` object with fallback to legacy
+`[]EventsStatusRow` arrays) and previews
+`gigfacts.HooksInstallRelay(ctx, []string{gigfacts.ToolName}, true, nil)`
+(`gig hooks install --adopt hexokit --json --dry-run`). Setup treats work as
+pending when any relay preview row is not `NothingToDo()`, any legacy
+`tool == "hexokit"` CLI row remains, any `tool == "gig"` row is stale or
+dangling, or the `hexokit` subscriber is absent, carries a different argv from
+`gigfacts.RelayHookArgv(hookBin)`, or has `!sub.Runnable`. On consent,
+`agentInstallStep` refreshes the facts cache (`gigfacts.Reload`), runs
+`HooksInstallRelay(ctx, []string{gigfacts.ToolName}, false, approved)` for the
+preview-approved CLIs (when relay work is pending and `len(approved) > 0`), and
+registers the subscriber via
+`gigfacts.HooksSubscribe(ctx, gigfacts.ToolName, gigfacts.RelayHookArgv(hookBin))`
+(`gig hooks subscribe --by hexokit --json -- <hookBin> agent hook --gig-event`).
+`HooksStatus`, `EventsStatus`, `HooksInstallRelay`, `HooksSubscribe`,
+`HooksUnsubscribe`, `EventsInstall`, and `EventsRemove` run through
+`gigsettings.Exec`; a non-zero exit carrying a valid schema-1 envelope is data
+(gig exits 1 for stale/dangling status or failed rows while printing a usable
+result), and a missing gig is `gigsettings.ErrNotInstalled` with the install
+hint. `EventsTimeout` (30 s) bounds install/subscribe/unsubscribe/rm.
 
-The installed line is one argv — `<rk> agent hook --agent {cli}
---chat-field={chat_field} --mid-turn-sources={mid_turn_sources}
---idle-field={idle_field} --hook-format=1 {moment}` — with gig's placeholders
-left verbatim; gig substitutes them per CLI and moment and builds the native
-entry: a `/bin/sh -c` wrapper that discards output and always exits 0, with
-agy's `{}` no-decision reply, and OpenCode's plugin spawning the argv directly.
-There is no second path and no shell `||` chain: `<rk>` is a single absolute
-path, the rk-owned launcher (`selfpath.LauncherFor(home)`) when the
-launcher-pointer step reports it in place, else the `resolveRkPath()` stable
-path. Both are `validateHookPath`-validated before gig is called. The line
-carries no `$TMUX_PANE` shell short-circuit; `runAgentHook` returns on an empty
-`$TMUX_PANE` (one extra process spawn per fire outside tmux, accepted).
+In relay mode, gig places a single `gig-events:gig` relay hook per CLI (`gig
+hooks emit --cli <cli> --moment <moment>`) and fans out schema-1
+`NormalizedEvent` JSON on stdin to subscribed tools (`subscribers.d/hexokit.yaml`).
+`hookBin` is a single absolute path — the rk-owned launcher
+(`selfpath.LauncherFor(home)`) when the launcher-pointer step reports it in
+place, else the `resolveRkPath()` stable path — both `validateHookPath`-validated
+before gig is called.
 
-`agentInstallStep` keeps setup's consent model: gig's dry run is the preview
-(one line per CLI: path, action, moments), one prompt covers the write, and
-nothing — the seed cache included — is written before consent. On consent the
-seed is refreshed through `gigfacts.Reload` (always a fresh gig read, never the
-cache) so a hand-edited CLI definition reaches the hook writer. A CLI gig
-reports `failed` is printed with gig's reason, the remaining setup steps still
-run, and `xk agent setup` exits non-zero with every reason joined. When every
-row is `unchanged`/`skipped`/`absent` and gig's registration is present the step
-says "agent hooks already installed — nothing to do" without prompting, though a
-consented rerun still repairs a seed whose facts differ from gig's.
+`agentInstallStep` keeps setup's consent model: gig's status inspection and dry
+run form one unified preview (naming `gig hooks install --adopt hexokit` with
+per-CLI preview rows when relay work is pending, and `gig hooks subscribe --by
+hexokit -- <hookBin> agent hook --gig-event` when subscriber work is pending),
+one prompt covers the write, and nothing — the seed cache included — is written
+before consent. On consent the seed is refreshed through `gigfacts.Reload`
+(always a fresh gig read, never the cache) so a hand-edited CLI definition
+reaches the hook writer. A CLI gig reports `failed` or a subscription error is
+printed with gig's reason, the remaining setup steps still run, and `xk agent
+setup` exits non-zero with every reason joined. When neither relay work nor
+subscriber work is pending, the step reports `"agent hooks already installed —
+nothing to do."` without prompting, though a consented rerun still repairs a
+seed whose facts differ from gig's.
 
-**Setup never edits the entries an older xk wrote.** When the legacy scan finds
-any, setup's preview names their files and points at `xk agent teardown && xk
-agent setup`; both sets fire until then and write the same state.
+**Setup never edits pre-gig run-kit entries.** When the legacy scan finds any,
+setup's preview names their files and points at `xk agent teardown && xk agent
+setup`; both sets fire until then and write the same state.
 
 ### Teardown
 
-`xk agent teardown` (`agent_teardown.go`, also what `setup --uninstall`
-runs for the hooks family) removes every hook hexokit installed, in two
-independent halves under one preview and one prompt: gig's (`gig events rm --by
-hexokit`) and the entries an older xk wrote. The old entries are recognized by
-exactly what the old installers wrote:
+`xk agent teardown` (`agent_teardown.go`, also what `setup --uninstall` runs
+for the hooks family) removes HexoKit's hook integration under one preview and
+one prompt while **never** removing `gig`'s own shared relay hooks
+(`gig-events:gig`), so other subscribed toolkit tools remain intact:
+
+1. Inspects `gigfacts.HooksStatus(ctx)` and unsubscribes HexoKit via
+   `gigfacts.HooksUnsubscribe(ctx, gigfacts.ToolName)` (`gig hooks unsubscribe
+   --by hexokit --json`) when subscribed.
+2. When leftover legacy direct `tool == "hexokit"` CLI rows or an unmigrated
+   `events.d/hexokit.yaml` registration exist, previews and removes only those
+   via `gigfacts.EventsRemove` (`gig events rm --by hexokit`), preserving
+   unsafe-file protection (`protectGigRows`).
+3. Removes pre-gig run-kit entries found by their exact released shapes:
 
 - a handler command calling `agent hook --agent` or `agent-hook --agent`, or
   the exact released inline `@rk_agent_state` writes — anything carrying gig's
@@ -580,30 +625,39 @@ regular single-link file only; the parent is never pruned). Reads go through
 device at a legacy path cannot hang the scan.
 
 The halves are independent: the old entries are removed on consent even when gig
-is missing or its preview failed, and a gig failure never undoes them. A CLI
-whose gig config is a file the old-entry scan protected is kept out of the real
-`gig events rm` (with `--cli`), and protection only grows — a file that becomes
-unsafe while the prompt is open is re-scanned and added before the write. The
-step reports whether gig's entries are confirmed gone; the launcher pointer is
-removed on uninstall only when they are, because the installed line may exec it.
+is missing or its preview failed, and a gig failure never undoes them. When
+unmigrated `gig-events:hexokit` cleanup runs, any CLI whose gig config is a file
+the old-entry scan protected is kept out of the real `gig events rm` (with
+`--cli`), and protection only grows — a file that becomes unsafe while the
+prompt is open is re-scanned and added before the write. The step sets
+`gigEntriesGone = true` only when `hexokit` is unsubscribed and no
+`gig-events:hexokit` entries remain; the launcher pointer is removed on
+uninstall only when `gigEntriesGone` is true, because unremoved entries or
+subscriptions may still exec it.
 
 ### Doctor
 
 `xk doctor`'s `agent hooks` row (`agentHooksCheck`) is computed
-from `gig events status --json` over an injected status reader (`eventsStatusFn`),
-an injectable installed events-capable CLI reader (`installedEventCLIsFn`,
-defaulting to `gigfacts.Read(ctx)` checking `cli.Installed && (len(cli.Events.Moments) > 0 || cli.Events.Path != "")`),
-plus the legacy scan's findings (file reads only), so tests never depend on the host's gig:
+from `gig hooks status --json` over an injected status reader (`eventsStatusFn =
+gigfacts.HooksStatus`), an injectable installed events-capable CLI reader
+(`installedEventCLIsFn`, defaulting to `gigfacts.Read(ctx)` checking
+`cli.Installed && (len(cli.Events.Moments) > 0 || cli.Events.Path != "")`),
+plus the legacy scan's findings (file reads only), so tests never depend on the
+host's gig:
 
 | Situation | Row |
 |-----------|-----|
-| gig missing or below the floor | skipped-OK, naming the gig version row (one cause, one failure) |
-| a stale, dangling or file-level (`""`/`"*"` tool) hexokit row | **FAIL**, naming the CLI and path with `re-run xk agent setup`; repair advice is chosen from the reported ownership |
-| legacy entries still present | **FAIL** naming the count and paths, with `<name> agent teardown && <name> agent setup` under the invoked name |
+| gig missing or below `minGigVersion` (`v0.7.0`) | skipped-OK, naming the gig version row (one cause, one failure) |
+| a stale, dangling or file-level (`""`/`"*"` tool) `tool == "gig"` relay row | **FAIL**, naming the CLI and path with `re-run xk agent setup`; repair advice is chosen from the reported ownership |
+| `hexokit` subscriber present with `runnable: false` | **FAIL**, naming detail and `re-run xk agent setup` |
+| `hexokit` subscriber absent while `tool == "gig"` relay rows exist | **FAIL**, `hexokit is not subscribed to gig's hooks relay — run xk agent setup` |
+| `hexokit` subscriber present & runnable while no `tool == "gig"` relay rows exist and installed event-capable CLIs exist | **FAIL**, naming `xk agent setup` |
+| leftover direct `tool == "hexokit"` rows present | **FAIL**, naming `xk agent setup` to adopt into gig's relay |
+| pre-gig run-kit entries still present | **FAIL** naming the count and paths, with `<name> agent teardown && <name> agent setup` under the invoked name |
 | a recorded installed CLI with `present:false` | OK with a `WARNING: <cli> installed without hooks` |
-| installed events-capable CLIs from `installedEventCLIsFn` uncovered by hexokit rows (and not already warned via `present:false`) | **WARN** (`OK: true, Warn: true`, exit `0`) naming `<N> installed CLI(s) without hooks (<sorted CLIs>) — run \`xk agent setup\`` (`installedEventCLIsFn` errors degrade cleanly to OK) |
-| all hexokit rows current and all installed CLIs covered | OK naming the CLIs, `installed via gig: …` |
-| no rows, no record, and zero uncovered installed CLIs | OK, `not installed (optional)` |
+| installed events-capable CLIs from `installedEventCLIsFn` uncovered by `gig` relay rows (and not already warned via `present:false`) | **WARN** (`OK: true, Warn: true`, exit `0`) naming `<N> installed CLI(s) without hooks (<sorted CLIs>) — run \`xk agent setup\`` (`installedEventCLIsFn` errors degrade cleanly to OK) |
+| all `gig` relay rows current, `hexokit` subscriber runnable, and all installed CLIs covered | OK naming the CLIs, `installed via gig relay: …` |
+| no relay rows, no `hexokit` subscriber/rows, and zero uncovered installed CLIs | OK, `not installed (optional)` |
 
 **Install-time path resolution** (`resolveRkPath()`): the stable path is
 resolved once per `runAgentSetup` invocation. It prefers
@@ -685,10 +739,10 @@ paths), then runs:
    that reference it) and only when the hooks step confirms gig's entries gone,
    running with `rkPath=""` (removal
    needs no path). See [gui](/hexokit/gui.md) § Agent verbs. (bbv1) (r7v8)
-5. **`applyGigContextHook`** (`agent_setup_gig_hook.go`) — `gig hook add hexokit
-   -- xk gig-context` when gig is installed (`gig hook rm hexokit` on uninstall),
-   its own consent, 10 s bound; a gig failure is a note and never aborts the
-   other steps.
+5. **`applyGigContextHook`** (`agent_setup_gig_hook.go`) — `gig context add
+   hexokit -- xk gig-context` when gig is installed (`gig context rm hexokit` on
+   uninstall), its own consent, 10 s bound; a gig failure is a note and never
+   aborts the other steps.
 6. **`applyOperatorSkill`** — the `/operator` pointer skill (above).
 
 Each step runs **independently** — its own consent decision and no-op report —
@@ -977,8 +1031,8 @@ stdin seam:
 ### Hook Entry: the `session_start` moment (`cmd/xk/agent_setup.go`)
 
 gig installs a `session_start` entry for every CLI whose definition carries a
-session-start event (claude/codex/gemini/kimi `SessionStart`, copilot
-`sessionStart`, opencode `session.created` via the plugin; **agy has no
+session-start event (claude/codex/kimi `SessionStart`, copilot
+`sessionStart`, opencode `session.created`, pi `session_start`; **agy has no
 session-start event** — its identity lands on the first PreInvocation `active`
 fire). The entry writes:
 
@@ -995,9 +1049,10 @@ fire). The entry writes:
   running fleets on `brew upgrade rk` with no settings churn (the § Migration
   binary-vs-settings split); which sources are mid-turn comes from the flags gig
   wrote into the line, or from the seed cache for a line an older xk wrote.
-- **Session-end handling is provider-specific**: Claude has no SessionEnd entry;
-  Codex and Gemini map it to idle. Session identity remains subject to the
-  reader's process-liveness reconciliation; an idle write does not delete it.
+- **Session-end handling is provider-specific**: `session_end` maps to `idle`
+  (regardless of `event.Idle` in `--gig-event` mode, since `gig hooks emit` sets
+  `idle: false` outside the `idle` moment). Session identity remains subject to
+  the reader's process-liveness reconciliation; an idle write does not delete it.
 
 ### Surfacing: window rollup (`internal/sessions`)
 
@@ -1185,16 +1240,19 @@ refusing any file holding `"""`/`'''` (blocks ordinary Kimi configs).
 *Introduced by*: `261211-epda-kimi-legacy-hooks-content-match`
 
 ### Doctor reads gig's status; the legacy scan adds what gig cannot see
-**Decision**: the `agent hooks` doctor row is computed from `gig events status
---json` over an injected reader, and the legacy scan contributes only its own
-findings (old entries still present, files it could not read safely).
-**Why**: gig owns the entries, so its status is the truth for installed, current
-and runnable; re-deriving per-CLI config parsing in doctor would be the second
-implementation the change exists to delete. The legacy scan is the one thing gig
-cannot report — entries under a mark gig never wrote.
+**Decision**: the `agent hooks` doctor row is computed from `gig hooks status
+--json` (`HooksStatusResult{CLIs, Subscribers}`) over an injected reader, and
+the legacy scan contributes only its own findings (old entries still present,
+files it could not read safely).
+**Why**: gig owns both the shared relay entries (`tool == "gig"`) and the
+subscriber registry (`subscribers.d/hexokit.yaml`), so its status is the truth
+for installed, current, and runnable; re-deriving per-CLI config parsing in
+doctor would duplicate gig's ownership. The legacy scan covers entries under a
+mark gig never wrote.
 **Rejected**: parsing each CLI's config in doctor (a copy of the installers);
-trusting only the legacy scan (blind to gig's own staleness and dangling paths).
-*Introduced by*: `261207-nwno-hooks-through-gig-events`
+trusting only the legacy scan (blind to gig's own staleness, dangling paths, and
+subscriber state).
+*Introduced by*: `261207-nwno-hooks-through-gig-events`; `261221-mpid-gig-v07-hooks-relay`
 
 ### Non-interactive consent: `--yes`/`--dry-run` + non-TTY refusal (not a silent decline)
 **Decision**: gate every `xk agent setup` write through a `consent` struct
@@ -1302,11 +1360,13 @@ in the harness configs gig writes).
 *Introduced by*: `260707-qfps-rk-agent-hook-indirection`
 
 ### Installed moments map to fixed state tokens; lifecycle projection stays in the binary
-**Decision**: gig's moments map to hexokit's tokens — `session_start`→`stamp`,
-`turn_start`/`tool_start`/`tool_end`→`active`, `waiting`→`waiting`,
-`idle`/`session_end`→`idle` — and the binary applies the payload gates (the
-mid-turn source, the idle field, and Codex's effective reviewer, question and
-ownership facts) before writing state or identity.
+**Decision**: gig's 10 moments map to hexokit's tokens — `session_start`→`stamp`,
+`turn_start`/`tool_start`/`tool_end`/`compact`/`subagent_start`/`subagent_end`→`active`,
+`waiting`→`waiting`, `idle`/`session_end`→`idle` — and the binary applies the
+payload gates (mid-turn source / `event.MidTurn`, idle gate / `event.Idle` +
+`event.Cancelled`, and Codex's effective reviewer, question, and ownership
+facts) before writing state or identity. `compact` additionally clears
+`@rk_pane_context_usage` and `@rk_pane_step_start` without calling gig.
 **Why**: the moment vocabulary describes the CLIs (gig's), while what each
 moment writes is hexokit's policy. A raw Codex permission event precedes reviewer
 selection and does not prove a human dialog. The stable command shape supports
@@ -1315,7 +1375,7 @@ activation.
 **Rejected**: treating every permission check as human waiting; using global
 configuration in place of effective per-turn context; embedding lifecycle
 projection in generated shell commands.
-*Introduced by*: 260707-qfps-rk-agent-hook-indirection; 261026-a24w-fix-codex-waiting-indicator; 261207-nwno-hooks-through-gig-events
+*Introduced by*: `260707-qfps-rk-agent-hook-indirection`; `261026-a24w-fix-codex-waiting-indicator`; `261207-nwno-hooks-through-gig-events`; `261221-mpid-gig-v07-hooks-relay`
 
 ### Reject (don't escape) shell-unsafe rk paths; the stable path never Cellar-pins
 **Decision**: resolve the stable path via `LookPath("run-kit")` →
@@ -1571,36 +1631,50 @@ parallel to the option name `@rk_pane_agent_session`.
 disambiguating (exactly one provider/ref pair per pane).
 *Introduced by*: `260904-bf1l-agent-session-identity-rename`
 
-### gig owns hook placement; hexokit keeps only the writer
-**Decision**: `xk agent setup` installs hooks only through `gig events install --by
-hexokit` and reads status through `gig events status`; the hook writer resolves
-its per-CLI facts from the installed line's flags or gig's seed cache. No table of
-agent CLIs, config formats or native events remains in hexokit.
-**Why**: hook placement needs intimate knowledge of every agent CLI, which gig
-now owns (Constitution III) — a new CLI or vendor event needs a gig update, not a
-hexokit release. Keeping the writer in the binary keeps hook *logic* fixes free of
-settings churn.
-**Rejected**: keeping a private installer for one release as a fallback (Rule 4);
-running gig on a hook fire (a fire must never spawn gig — the flags and the seed
-cache carry the facts).
-*Introduced by*: 261207-nwno-hooks-through-gig-events
+### gig owns hook placement; hexokit subscribes via `--gig-event`
+**Decision**: `xk agent setup` installs gig's shared relay hooks via
+`gig hooks install --adopt hexokit` and subscribes HexoKit via
+`gig hooks subscribe --by hexokit -- <hookBin> agent hook --gig-event`, reading
+status through `gig hooks status --json`. `xk agent hook --gig-event` reads
+schema-1 `NormalizedEvent` on stdin while retaining legacy positional syntax for
+running sessions, and uses `event.PID` directly when `> 0`. No table of agent
+CLIs, config formats, or native events lives in hexokit.
+**Why**: hook placement and normalization belong to gig (Constitution III),
+avoiding duplicate per-tool hook entries in agent configs and covering new CLIs
+and moments without a hexokit release. Dual-mode status and hook decode keep
+in-flight sessions and mixed-version hosts working cleanly without dropping
+state, and consuming gig's pre-resolved PID skips redundant `$PPID` ancestor
+walks on the hook hot path.
+**Rejected**: keeping per-tool direct `gig events install --by hexokit` as the
+primary install path; hard-cutting `--gig-event` and dropping legacy positional
+hook syntax immediately (would break running sessions before restart).
+*Introduced by*: `261207-nwno-hooks-through-gig-events`; `261221-mpid-gig-v07-hooks-relay`
+
+### Never uninstall `gig`'s relay hooks on HexoKit teardown
+**Decision**: `xk agent setup --uninstall` and `xk agent teardown` call
+`gig hooks unsubscribe --by hexokit` (and `gig context rm hexokit` on uninstall),
+cleaning legacy `gig events rm --by hexokit` entries only when unmigrated
+`tool == "hexokit"` rows or `events.d/hexokit.yaml` remain, and never call
+`gig hooks rm` on `gig`'s own relay hooks (`gig-events:gig`).
+**Why**: under gig's relay model, `gig` owns a single shared hook per agent CLI
+for all subscribed toolkit tools; removing `gig-events:gig` during HexoKit
+uninstall would silently break every other subscribed tool.
+**Rejected**: calling `gig hooks rm` during HexoKit teardown.
+*Introduced by*: `261221-mpid-gig-v07-hooks-relay`
 
 ### Old hooks are removed by an explicit teardown, not by setup
-**Decision**: `xk agent setup` only installs through gig; it never edits an entry
-an older xk wrote, and names those files with `xk agent teardown && xk agent
-setup`. `xk agent teardown` removes every hook hexokit installed — gig's through
-`gig events rm`, and the old entries found by their released shapes — after a
-preview and consent.
-**Why**: an automatic hand-over inside setup had to prove ownership of entries in
-other tools' configs with no person in the loop, and each review round found
-another edge case (aliases, races, customized or copied entries, value types). An
-explicit, previewed command can use a simple greppable rule: the person sees
-exactly what goes and confirms it.
-**Rejected**: the automatic hand-over in setup — first removal-before-install with
-snapshot/restore, then install-first with per-file approval, then shape checks,
-then exact regeneration — each correct only as far as its edge cases were
-anticipated.
-*Introduced by*: 261207-nwno-hooks-through-gig-events
+**Decision**: `xk agent setup` installs/adopts through `gig hooks install --adopt
+hexokit` (which atomically adopts `gig-events:hexokit` entries) and never edits
+pre-gig run-kit entries itself, naming their files with `xk agent teardown && xk
+agent setup`. `xk agent teardown` unsubscribes `hexokit`, removes any unmigrated
+`gig-events:hexokit` entries, and removes pre-gig run-kit entries found by their
+released shapes after a preview and consent.
+**Why**: automatic hand-over inside setup for arbitrary pre-gig entries had to
+prove ownership in other tools' configs with no person in the loop; an explicit,
+previewed teardown uses a strict greppable rule where the person sees exactly
+what goes and confirms it.
+**Rejected**: automatic pre-gig removal inside `xk agent setup`.
+*Introduced by*: `261207-nwno-hooks-through-gig-events`; `261221-mpid-gig-v07-hooks-relay`
 
 ### The hook line carries a format version, not the release version
 **Decision**: the installed argv carries `--hook-format=<N>` (`gigfacts.HookFormat`),
@@ -1632,7 +1706,7 @@ treating every Stop as idle.
 
 Context usage and step-level throughput split cleanly between the hook hot path (ephemeral timestamps and clears only, 0 `gig` calls) and the daemon's async `daemon.ChatStatsWorker` (`app/backend/internal/daemon/chatstats.go`) (393a):
 
-- **Hook-side bracketing & clears (`cmd/xk/agent_hook.go`)**: On `turn_start`, `tool_end`, and `active`, `xk agent hook` stamps `<epoch_ms>:<pid>` into `@rk_pane_step_start` (`tmux.PaneStepStartOption`) inside its single batched write. On `session_start` / `stamp` with `source == "clear"`, a mid-turn source (`compact`), or a `<cli>:<id>` differing from the pane's existing `@rk_pane_context_usage` session reference, `xk agent hook` unsets `@rk_pane_context_usage` and `@rk_pane_step_start` inside the same batched write. On `idle`, `tool_start`, `waiting`, and `session_end`, the hook invokes zero `gig` commands and leaves `@rk_pane_step_start` intact for the daemon worker to consume.
+- **Hook-side bracketing & clears (`cmd/xk/agent_hook.go`)**: On `turn_start`, `tool_end`, and `active`, `xk agent hook` stamps `<epoch_ms>:<pid>` into `@rk_pane_step_start` (`tmux.PaneStepStartOption`) inside its single batched write. On `compact` (in `--gig-event` or legacy positional mode), `session_start` / `stamp` with `source == "clear"`, `event.MidTurn == true` / a mid-turn source (`compact`), or a `<cli>:<id>` differing from the pane's existing `@rk_pane_context_usage` session reference, `xk agent hook` unsets `@rk_pane_context_usage` and `@rk_pane_step_start` inside the same batched write. On `idle`, `tool_start`, `waiting`, `session_end`, `subagent_start`, and `subagent_end`, the hook invokes zero `gig` commands and leaves `@rk_pane_step_start` intact for the daemon worker to consume.
 - **Daemon async derivation (`daemon.ChatStatsWorker`)**: Wired into `sseHub.pollServerUnit` (`ObserveWindows`, non-blocking) and post-fold/reap `Retain`, with `NotifyPane(server, paneID)` exposed for direct single-pane refresh. A semaphore caps concurrent `gigfacts.ChatStats` queries (default `4`), per-`(server, paneID)` in-flight tracking coalesces overlapping bursts through a unified `runPaneLoop`, and steady-state observations with unchanged `(sessionRef, agentPID, state, stateEpoch, stepStartMS)` (including pre-populated daemon-start panes with no pending step start) trigger zero `gig` calls. Queries trigger on `idle`/`waiting` observations, mid-turn `tool_start` (`active` epoch advances while `@rk_pane_step_start` stays unchanged), transitions to `unknown` while a live `(agentPID, ref)` remains, or `NotifyPane`.
 - **TPS calculation, stamping, and error handling**: `ChatStatsWorker` calls `gigfacts.ChatStats(ctx, ref)` over `internal/stdioexec`'s warm `gig serve --stdio` pool and writes pane options via `tmux.SetPaneOption` / `tmux.UnsetPaneOption` over `internal/tmux`'s persistent `tmux -C` command pipe, firing `OnStamped(server)` (wired to `apiServer.WakeSSE`) so connected clients receive updated context usage without waiting for the safety poll. Native `*stats.TPS > 0` wins; otherwise step-level TPS computes `round1(output_tokens / (elapsed_ms / 1000.0))` when `stepPID == pid` and elapsed duration lies in `[200ms, 600_000ms]` (preferring `observedTime - stepStart` when in range and `<= now`, falling back to `now - stepStart`); repeat observations of the same `(observed_unix, pid, session_ref)` after `@rk_pane_step_start` is cleared preserve existing TPS across 7-, 8-, and 9-segment values. On `ErrChatStatsUnavailable`, `@rk_pane_context_usage` is unset and `OnStamped` fires; on `ErrInvalidChat` (older `gig`) or transient errors, existing `@rk_pane_context_usage` remains untouched.
 - **Read and reconciliation (`internal/tmux`, `internal/sessions`, `cmd/xk`)**: `#{@rk_pane_context_usage}` is field 12 (`<used>|<capacity>|<tps>|<observed_unix>|<pid>|<session_ref>|<model>[|<output>[|<effort>]]`) and `#{@rk_pane_step_start}` is field 17 of `paneFormat`, parsed into `PaneInfo.ContextUsage *PaneContextUsage` (`UsedTokens`, `CapacityTokens`, `Percent`, `OutputTokens`, `TPS`, `Model`, `Effort`, `ObservedAt`, `AgentSession`) plus unserialized `ContextUsageRaw` and `StepStartRaw` (`json:"-"`) for the daemon worker. `parsePanes` zeroes `ContextUsage`, `ContextUsageRaw`, and `StepStartRaw` whenever the agent PID is stale/dead (and zeroes `ContextUsage` when PID or `AgentSession` mismatches). `sessions.FetchSessions` rolls `ContextUsage` up to `WindowInfo.ContextUsage` (active pane first, else first set), and `xk mux panes --json` and `xk status --json` project the `snake_case` `CLIContextUsage` (`ToCLI()`) under `context_usage`. (261212-q983) (261212-12r9) (393a)
