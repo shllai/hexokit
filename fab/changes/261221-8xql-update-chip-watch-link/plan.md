@@ -81,31 +81,31 @@ In `app/frontend/src/components/top-bar-overflow-menu.tsx`, `TopBarOverflowMenu`
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `SessionContext` and `useUpdateNotification()` expose `updating` and `updateWatchTarget`, populated by `updateNow` and `forceUpdateNow`, cleared on rejection and on effective update-key change, without altering `showChip` semantics.
-- [ ] A-002 R2: `useUpdateClick()` returns `{ updating, watchTarget, triggerUpdate }`, navigates to `/$server/$window` on click when `updating && watchTarget` without firing a second POST, remains a no-op when `updating && !watchTarget`, and preserves the `202` `"Watch"` toast; `useUpdateCheck` check-toast `"Update Now"` also calls `consumeUpdateWatchTarget`.
-- [ ] A-003 R3: `UpdateChip` renders whenever `updating` is true (`hidden: !showChip && !updating`), is disabled while `!watchTarget`, and once `watchTarget` is set renders an enabled clickable button with tooltip/`aria-label` naming `${watchTarget.session}:${watchTarget.window}` that navigates to `/$server/$window`.
-- [ ] A-004 R4: `TopBarOverflowMenu` mirrors `UpdateChip`'s enabled-when-`watchTarget` click-to-navigate behavior and `aria-label`, surfaces the `updating…` row whenever `updating && (updateOverflowed || !showChip)`, and closes the menu on click.
+- [x] A-001 R1: `SessionContext` and `useUpdateNotification()` expose `updating` and `updateWatchTarget`, populated by `updateNow` and `forceUpdateNow`, cleared on rejection and on effective update-key change, without altering `showChip` semantics.
+- [x] A-002 R2: `useUpdateClick()` returns `{ updating, watchTarget, triggerUpdate }`, navigates to `/$server/$window` on click when `updating && watchTarget` without firing a second POST, remains a no-op when `updating && !watchTarget`, and preserves the `202` `"Watch"` toast; `useUpdateCheck` check-toast `"Update Now"` also calls `consumeUpdateWatchTarget`.
+- [x] A-003 R3: `UpdateChip` renders whenever `updating` is true (`hidden: !showChip && !updating`), is disabled while `!watchTarget`, and once `watchTarget` is set renders an enabled clickable button with tooltip/`aria-label` naming `${watchTarget.session}:${watchTarget.window}` that navigates to `/$server/$window`.
+- [x] A-004 R4: `TopBarOverflowMenu` mirrors `UpdateChip`'s enabled-when-`watchTarget` click-to-navigate behavior and `aria-label`, surfaces the `updating…` row whenever `updating && (updateOverflowed || !showChip)`, and closes the menu on click.
 
 ### Behavioral Correctness
 
-- [ ] A-005 R3: Clicking the `updating…` chip after `POST /api/update` resolves with `watch` navigates to `/$server/$window` instead of being disabled/unclickable.
-- [ ] A-006 R1: Triggering an update from `⌘K` (`HexoKit: Update Now`) or overflowing `UpdateChip` into `TopBarOverflowMenu` preserves the shared `updating` + `watchTarget` state across surfaces.
+- [x] A-005 R3: Clicking the `updating…` chip after `POST /api/update` resolves with `watch` navigates to `/$server/$window` instead of being disabled/unclickable.
+- [x] A-006 R1: Triggering an update from `⌘K` (`HexoKit: Update Now`) or overflowing `UpdateChip` into `TopBarOverflowMenu` preserves the shared `updating` + `watchTarget` state across surfaces.
 
 ### Scenario Coverage
 
-- [ ] A-007 R1: Unit tests in `session-context.test.tsx` cover `SessionProvider` `updating`/`updateWatchTarget` lifecycle (pending, resolved with `watch`, rejected, effective-key clear).
-- [ ] A-008 R2: Unit tests in `use-update-click.test.tsx` and `use-update-check.test.tsx` cover click-to-navigate with `watchTarget`, single-flight no-op while pending or without `watch`, key-change clearing, and check-toast `consumeUpdateWatchTarget`.
-- [ ] A-009 R3: Unit tests in `top-bar.update-chip.test.tsx` and `top-bar-overflow-menu.test.tsx` cover enabled-with-`watchTarget` click navigation, disabled-without-`watchTarget`, palette-initiated `updating` without `tools`, and overflow menu row parity.
-- [ ] A-010 R4: Playwright e2e spec (`app/frontend/tests/e2e/update-chip-watch.spec.ts`) passes and carries file-header + `Proves:`/`Steps:` JSDoc comments per Constitution § Test Intent Comments; demo spec (`app/frontend/tests/demo/update-chip-watch.demo.ts`) exercises desktop and mobile flows.
+- [x] A-007 R1: Unit tests in `session-context.test.tsx` cover `SessionProvider` `updating`/`updateWatchTarget` lifecycle (pending, resolved with `watch`, rejected, effective-key clear).
+- [x] A-008 R2: Unit tests in `use-update-click.test.tsx` and `use-update-check.test.tsx` cover click-to-navigate with `watchTarget`, single-flight no-op while pending or without `watch`, key-change clearing, and check-toast `consumeUpdateWatchTarget`.
+- [x] A-009 R3: Unit tests in `top-bar.update-chip.test.tsx` and `top-bar-overflow-menu.test.tsx` cover enabled-with-`watchTarget` click navigation, disabled-without-`watchTarget`, palette-initiated `updating` without `tools`, and overflow menu row parity.
+- [x] A-010 R4: Playwright e2e spec (`app/frontend/tests/e2e/update-chip-watch.spec.ts`) passes and carries file-header + `Proves:`/`Steps:` JSDoc comments per Constitution § Test Intent Comments; demo spec (`app/frontend/tests/demo/update-chip-watch.demo.ts`) exercises desktop and mobile flows.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R2: An old daemon response omitting `watch` keeps the `updating…` chip and overflow-menu row disabled (`aria-label="Updating HexoKit"`) with no runtime error.
-- [ ] A-012 R1: A failed `POST /api/update` clears both `updating` and `updateWatchTarget`, returning the chip/row to its resting update label and surfacing the error toast.
+- [x] A-011 R2: An old daemon response omitting `watch` keeps the `updating…` chip and overflow-menu row disabled (`aria-label="Updating HexoKit"`) with no runtime error.
+- [x] A-012 R1: A failed `POST /api/update` clears both `updating` and `updateWatchTarget`, returning the chip/row to its resting update label and surfacing the error toast.
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: TypeScript strict typecheck (`tsc --noEmit`), frontend unit tests (`just test-frontend`), e2e test, and production build (`just build`) pass with no `as` cast regressions or comment narration anti-patterns.
+- [x] A-013 Pattern consistency: TypeScript strict typecheck (`tsc --noEmit`), frontend unit tests (`just test-frontend`), e2e test, and production build (`just build`) pass with no `as` cast regressions or comment narration anti-patterns.
 
 ## Assumptions
 
@@ -117,3 +117,13 @@ In `app/frontend/src/components/top-bar-overflow-menu.tsx`, `TopBarOverflowMenu`
 | 4 | Confident | Format clickable tooltip and `aria-label` as `Updating… — click to watch ${watchTarget.session}:${watchTarget.window}` | Concise, accessible, names the exact tmux target (`rk-jobs:update`), and cleanly distinguishes clickable vs in-flight `"Updating HexoKit"` states | S:75 R:95 A:90 D:85 |
 
 4 assumptions (3 certain, 1 confident, 0 tentative).
+
+## Deletion Candidates
+
+- `app/frontend/src/contexts/session-context.tsx:702-712` (`dismissUpdate`'s inline `deriveUpdateFeed(...)` call) — redundant with the newly memoized `effectiveUpdateKey` at lines 727–738; hoisting `effectiveUpdateKey` above `dismissUpdate` lets `dismissUpdate` read `effectiveUpdateKey` directly.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/contexts/session-context.tsx:702-738` — Hoist `effectiveUpdateKey` above `dismissUpdate` so `dismissUpdate` reuses `effectiveUpdateKey` instead of repeating the same 9-line `deriveUpdateFeed` invocation.
+- should-fix — `app/frontend/src/contexts/session-context.tsx:746-753` — Increment `updateRunSeqRef.current` inside the R13 key-change clearing `useEffect` so a late-resolving `POST /api/update` cannot populate a stale `updateWatchTarget` after `updating` has already been cleared.
+- should-fix — `app/frontend/tests/e2e/update-chip-watch.spec.ts:4-19` — `reuse-existing-utility`: `openCommandPalette` duplicates palette-opening logic alongside `app/frontend/tests/e2e/_ready.ts`'s `openPalette`; consider teaching `_ready.ts`'s `openPalette` to handle macOS `Meta+k` and importing it here.
