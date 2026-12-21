@@ -150,48 +150,56 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `gigfacts.ChatStats` decodes `ChatSessionStats` (all 8 fields) with closed-set `ChatCostSource` (`ParseChatCostSource`), normalizes unknown `cost_source` to `nil`, and handles absent `session` cleanly
-- [ ] A-002 R2: `gigfacts.Quota(ctx)` wraps `gig quota --json` with bounded `QuotaTimeout`, guarantees non-nil `Windows` slices, rejects null `result` with `*gigsettings.UnavailableError`, and preserves `gigsettings.ErrNotInstalled`
-- [ ] A-003 R3: `tmux.PaneContextUsage`, `tmux.CLIContextUsage` (`ToCLI()`), `FormatPaneContextUsageWithSession`, and `parsePaneContextUsage` round-trip all six additive session fields via 15-segment `@rk_pane_context_usage` while keeping legacy 7-, 8-, and 9-segment values 100% backward-compatible
-- [ ] A-004 R4: `daemon.ChatStatsWorker` stamps cumulative session fields into `@rk_pane_context_usage` and preserves ref-matching and same-observation TPS across 7–15 segment values
-- [ ] A-005 R5: `GET /api/gig/quota` is registered on the chi router, returns `{"installed":true,"quotas":[...],"warnings":[...]}` when installed and `{"installed":false}` (HTTP 200) when `gig` is absent, and delegates errors through `writeGigError`
-- [ ] A-006 R6: `types.ts`, `client.ts` (`getGigQuota`), and `src/lib/quota-format.ts` accurately format exact (`$`) vs estimated (`~$`) cost, singular/plural turns, session duration, quota window durations, reset labels with timestamp titles, and warn/high color tiers
-- [ ] A-007 R7: `getContextParts`, `WindowFlyoutContent` (`row-flyout-ctx-session`), PANE `status-panel` (`register-context-session`), and `AgentDetailsContent` display cumulative session stats and lazy on-open CLI quota (30 s TTL cache) without altering the compact sidebar window row
-- [ ] A-008 R8: `Settings → Agents → Agent CLIs` (`settings-agent-clis.tsx`) fetches `getGigQuota()` concurrently, renders `agent-cli-quota-<cli>` for CLIs with `available: true` and non-empty windows, omits it for `available: false`, and still renders CLIs cleanly if quota fails
+- [x] A-001 R1: `gigfacts.ChatStats` decodes `ChatSessionStats` (all 8 fields) with closed-set `ChatCostSource` (`ParseChatCostSource`), normalizes unknown `cost_source` to `nil`, and handles absent `session` cleanly
+- [x] A-002 R2: `gigfacts.Quota(ctx)` wraps `gig quota --json` with bounded `QuotaTimeout`, guarantees non-nil `Windows` slices, rejects null `result` with `*gigsettings.UnavailableError`, and preserves `gigsettings.ErrNotInstalled`
+- [x] A-003 R3: `tmux.PaneContextUsage`, `tmux.CLIContextUsage` (`ToCLI()`), `FormatPaneContextUsageWithSession`, and `parsePaneContextUsage` round-trip all six additive session fields via 15-segment `@rk_pane_context_usage` while keeping legacy 7-, 8-, and 9-segment values 100% backward-compatible
+- [x] A-004 R4: `daemon.ChatStatsWorker` stamps cumulative session fields into `@rk_pane_context_usage` and preserves ref-matching and same-observation TPS across 7–15 segment values
+- [x] A-005 R5: `GET /api/gig/quota` is registered on the chi router, returns `{"installed":true,"quotas":[...],"warnings":[...]}` when installed and `{"installed":false}` (HTTP 200) when `gig` is absent, and delegates errors through `writeGigError`
+- [x] A-006 R6: `types.ts`, `client.ts` (`getGigQuota`), and `src/lib/quota-format.ts` accurately format exact (`$`) vs estimated (`~$`) cost, singular/plural turns, session duration, quota window durations, reset labels with timestamp titles, and warn/high color tiers
+- [x] A-007 R7: `getContextParts`, `WindowFlyoutContent` (`row-flyout-ctx-session`), PANE `status-panel` (`register-context-session`), and `AgentDetailsContent` display cumulative session stats and lazy on-open CLI quota (30 s TTL cache) without altering the compact sidebar window row
+- [x] A-008 R8: `Settings → Agents → Agent CLIs` (`settings-agent-clis.tsx`) fetches `getGigQuota()` concurrently, renders `agent-cli-quota-<cli>` for CLIs with `available: true` and non-empty windows, omits it for `available: false`, and still renders CLIs cleanly if quota fails
 
 ### Behavioral Correctness
 
-- [ ] A-009 R3: Existing `FormatPaneContextUsage` callers and legacy 7–9-segment `@rk_pane_context_usage` strings behave identically with zero regressions in existing tests
-- [ ] A-010 R7: `AgentDetailsContent` triggers zero `getGigQuota()` calls while closed or during SSE renders, and fetches only when the popover opens
+- [x] A-009 R3: Existing `FormatPaneContextUsage` callers and legacy 7–9-segment `@rk_pane_context_usage` strings behave identically with zero regressions in existing tests
+- [x] A-010 R7: `AgentDetailsContent` triggers zero `getGigQuota()` calls while closed or during SSE renders, and fetches only when the popover opens
 
 ### Scenario Coverage
 
-- [ ] A-011 R9: Backend Go unit tests (`chat_test.go`, `quota_test.go`, `tmux_test.go`, `chatstats_test.go`, `gig_quota_test.go`) pass under `just test-backend`
-- [ ] A-012 R9: Frontend Vitest unit tests (`client.test.ts`, `quota-format.test.ts`, `registers.test.ts`, `row-flyout-card.test.tsx`, `status-panel.test.tsx`, `minimal-terminal.test.tsx`, `settings-agent-clis.test.tsx`, and existing settings suites) pass under `just test-frontend`
-- [ ] A-013 R9: Playwright E2E spec `app/frontend/tests/e2e/session-stats-quota.spec.ts` passes on both desktop (1280×800) and mobile (375×812) with compliant JSDoc `Proves:`/`Steps:` intent comments, and `app/frontend/tests/demo/session-stats-quota.demo.ts` exists and runs cleanly on the throwaway rig
+- [x] A-011 R9: Backend Go unit tests (`chat_test.go`, `quota_test.go`, `tmux_test.go`, `chatstats_test.go`, `gig_quota_test.go`) pass under `just test-backend`
+- [x] A-012 R9: Frontend Vitest unit tests (`client.test.ts`, `quota-format.test.ts`, `registers.test.ts`, `row-flyout-card.test.tsx`, `status-panel.test.tsx`, `minimal-terminal.test.tsx`, `settings-agent-clis.test.tsx`, and existing settings suites) pass under `just test-frontend`
+- [x] A-013 R9: Playwright E2E spec `app/frontend/tests/e2e/session-stats-quota.spec.ts` passes on both desktop (1280×800) and mobile (375×812) with compliant JSDoc `Proves:`/`Steps:` intent comments, and `app/frontend/tests/demo/session-stats-quota.demo.ts` exists and runs cleanly on the throwaway rig
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R3: `parsePaneContextUsage` distinguishes `EstimatedCostUSD == nil` (`""`) from `0.0` (`"0"`) and rejects negative numbers, NaN/Inf, dirty `cost_source`, and `> 15` segments
-- [ ] A-015 R8: Quota fetch errors or `{"installed":false}` degrade silently in both `AgentClisSection` and `AgentDetailsContent` without breaking the surrounding UI
+- [x] A-014 R3: `parsePaneContextUsage` distinguishes `EstimatedCostUSD == nil` (`""`) from `0.0` (`"0"`) and rejects negative numbers, NaN/Inf, dirty `cost_source`, and `> 15` segments
+- [x] A-015 R8: Quota fetch errors or `{"installed":false}` degrade silently in both `AgentClisSection` and `AgentDetailsContent` without breaking the surrounding UI
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New Go and TypeScript code follows surrounding naming, error handling, and component patterns (`gig_clis.go`, `clis.go`, `settings-agent-clis.tsx`, `minimal-terminal.tsx`)
-- [ ] A-017 No unnecessary duplication: Shared formatting logic lives once in `src/lib/quota-format.ts`, and backend subprocess execution goes exclusively through `gigsettings.ReadJSON`
-- [ ] A-018 Go closed-set enum & lint hygiene: `ChatCostSource` has constants + `ParseChatCostSource`, and `just lint` passes with zero warnings
-- [ ] A-019 No hot-path `gig` calls or client polling: Zero `gig` invocations in hooks or SSE derive ticks; zero `setInterval` fetch loops in frontend
-- [ ] A-020 Build verification: `just build` succeeds cleanly
+- [x] A-016 Pattern consistency: New Go and TypeScript code follows surrounding naming, error handling, and component patterns (`gig_clis.go`, `clis.go`, `settings-agent-clis.tsx`, `minimal-terminal.tsx`)
+- [x] A-017 No unnecessary duplication: Shared formatting logic lives once in `src/lib/quota-format.ts`, and backend subprocess execution goes exclusively through `gigsettings.ReadJSON`
+- [x] A-018 Go closed-set enum & lint hygiene: `ChatCostSource` has constants + `ParseChatCostSource`, and `just lint` passes with zero warnings
+- [x] A-019 No hot-path `gig` calls or client polling: Zero `gig` invocations in hooks or SSE derive ticks; zero `setInterval` fetch loops in frontend
+- [x] A-020 Build verification: `just build` succeeds cleanly
 
 ### Security
 
-- [ ] A-021 R2: `gigfacts.Quota` and `GET /api/gig/quota` use explicit argv slices with bounded `context.WithTimeout` via `gigsettings.ReadJSON` and never read, store, or echo credentials or secrets
+- [x] A-021 R2: `gigfacts.Quota` and `GET /api/gig/quota` use explicit argv slices with bounded `context.WithTimeout` via `gigsettings.ReadJSON` and never read, store, or echo credentials or secrets
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/sidebar/registers.ts:206-210` — inline `percentColor` threshold ladder (`CONTEXT_HIGH_PERCENT`/`CONTEXT_WARN_PERCENT`) can be replaced with `quotaPercentColor(pct)` from `src/lib/quota-format.ts`
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/minimal-terminal.tsx:112-125` — In `AgentDetailsContent`, if the popover mounts while `cliName` is empty (leaving `quotaDoc` null) and `cliName` later populates while `cachedQuota` is already fresh, `useEffect` returns early on `readFreshCachedQuota()` without calling `setQuotaDoc(fresh)`. Syncing `setQuotaDoc(fresh)` before returning closes this edge case.
 
 ## Assumptions
 
