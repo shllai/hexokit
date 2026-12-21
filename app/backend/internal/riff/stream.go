@@ -414,10 +414,10 @@ func boundStreamContext(parent context.Context, timeout time.Duration) (context.
 
 func finalizeStreamResult(runCtx context.Context, res *StreamResult, doneExit *int, readErr, waitErr error) (*StreamResult, error) {
 	if ctxErr := runCtx.Err(); ctxErr != nil {
-		if code, ok := waitExitCode(waitErr); ok {
-			res.ExitCode = code
-		} else if errors.Is(ctxErr, context.DeadlineExceeded) {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
 			res.ExitCode = streamExitTimedOut
+		} else if code, ok := waitExitCode(waitErr); ok {
+			res.ExitCode = code
 		}
 		return res, fmt.Errorf("gig run --stream: %w", ctxErr)
 	}

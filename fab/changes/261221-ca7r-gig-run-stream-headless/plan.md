@@ -111,47 +111,52 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/riff/stream.go` exports closed-set types (`StreamEventType`, `StreamTransport`, `StreamToolStatus`, `StreamStopReason`) with `//exhaustive:enforce` `Parse*` helpers and schema-1 `StreamEvent` / `StreamResult` structs matching `gig v0.7.0`
-- [ ] A-002 R2: `RunStream` validates all options before spawning, builds explicit argv slices for `gig run <role> --stream` with all override flags, and feeds prompts via stdin
-- [ ] A-003 R3: `RunStream` streams schema-1 NDJSON lines (including >64 KiB lines), invokes `onEvent` in arrival order, assembles `StreamResult`, and `RunHeadless` / `RunHeadlessText` expose convenience wrappers
-- [ ] A-004 R4: `RunStream` enforces bounded timeout and process-group isolation (`Setpgid: true`, `-pid` kill on cancel, `WaitDelay`), leaving zero surviving grandchild processes on cancellation
-- [ ] A-005 R5: `ResolveHeadlessPreset` validates `can.run` and retries stale presets, and `ResolveHeadlessAgent` delegates to it with unchanged behavior
-- [ ] A-006 R6: `xk operator run-exec --stream` and `operatorloop.openRunWindow` launch streamed runs directly without `sh -c`, while legacy `-- <launcher argv...>` mode remains functional
-- [ ] A-007 R7: Streamed `operatorloop.Exec` renders progress/usage/error lines, captures `outcome:` from assistant `text` only (ignoring `thought`), persists `Record.Stream` and valid `Record.Transcript`, and surfaces structured stream errors in failure notes
-- [ ] A-008 R8: `GET /api/operator/activity` exposes `run.stream` additively when present and omits it on legacy records
-- [ ] A-009 R9: `app/backend/tests/demo/gig-run-stream.demo` runs cleanly under `just demo gig-run-stream --before` producing clear Before/After transcripts
+- [x] A-001 R1: `internal/riff/stream.go` exports closed-set types (`StreamEventType`, `StreamTransport`, `StreamToolStatus`, `StreamStopReason`) with `//exhaustive:enforce` `Parse*` helpers and schema-1 `StreamEvent` / `StreamResult` structs matching `gig v0.7.0`
+- [x] A-002 R2: `RunStream` validates all options before spawning, builds explicit argv slices for `gig run <role> --stream` with all override flags, and feeds prompts via stdin
+- [x] A-003 R3: `RunStream` streams schema-1 NDJSON lines (including >64 KiB lines), invokes `onEvent` in arrival order, assembles `StreamResult`, and `RunHeadless` / `RunHeadlessText` expose convenience wrappers
+- [x] A-004 R4: `RunStream` enforces bounded timeout and process-group isolation (`Setpgid: true`, `-pid` kill on cancel, `WaitDelay`), leaving zero surviving grandchild processes on cancellation
+- [x] A-005 R5: `ResolveHeadlessPreset` validates `can.run` and retries stale presets, and `ResolveHeadlessAgent` delegates to it with unchanged behavior
+- [x] A-006 R6: `xk operator run-exec --stream` and `operatorloop.openRunWindow` launch streamed runs directly without `sh -c`, while legacy `-- <launcher argv...>` mode remains functional
+- [x] A-007 R7: Streamed `operatorloop.Exec` renders progress/usage/error lines, captures `outcome:` from assistant `text` only (ignoring `thought`), persists `Record.Stream` and valid `Record.Transcript`, and surfaces structured stream errors in failure notes
+- [x] A-008 R8: `GET /api/operator/activity` exposes `run.stream` additively when present and omits it on legacy records
+- [x] A-009 R9: `app/backend/tests/demo/gig-run-stream.demo` runs cleanly under `just demo gig-run-stream --before` producing clear Before/After transcripts
 
 ### Behavioral Correctness
 
-- [ ] A-010 R4: Non-zero exits, `error` events, missing `gig` binary (`ErrGigMissing`), and context cancellation return accurate `ExitCode`, partial `StreamResult`, and descriptive error messages
-- [ ] A-011 R7: Chunk-split `outcome:` markers across consecutive `text` events are captured accurately while `outcome:` appearing inside `thought` events is ignored
+- [x] A-010 R4: Non-zero exits, `error` events, missing `gig` binary (`ErrGigMissing`), and context cancellation return accurate `ExitCode`, partial `StreamResult`, and descriptive error messages
+- [x] A-011 R7: Chunk-split `outcome:` markers across consecutive `text` events are captured accurately while `outcome:` appearing inside `thought` events is ignored
 
 ### Scenario Coverage
 
-- [ ] A-012 R3: Fake-`gig` subprocess tests in `internal/riff/stream_test.go` exercise all 8 schema-1 event types, both `acp` and `cli` transports, explicit `0` token counts, and large >64 KiB lines
-- [ ] A-013 R4: Mid-stream cancellation test spawns a sleeping grandchild process, cancels on first `text` event, and verifies both fake `gig` and grandchild exit with zero zombies
-- [ ] A-014 R7: `internal/operatorloop/exec_stream_test.go` covers clean streamed run, failed streamed run with `error` event, cancellation, and preserved legacy `Argv` mode
+- [x] A-012 R3: Fake-`gig` subprocess tests in `internal/riff/stream_test.go` exercise all 8 schema-1 event types, both `acp` and `cli` transports, explicit `0` token counts, and large >64 KiB lines
+- [x] A-013 R4: Mid-stream cancellation test spawns a sleeping grandchild process, cancels on first `text` event, and verifies both fake `gig` and grandchild exit with zero zombies
+- [x] A-014 R7: `internal/operatorloop/exec_stream_test.go` covers clean streamed run, failed streamed run with `error` event, cancellation, and preserved legacy `Argv` mode
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R2: Invalid role, preset, CLI, model (newline or >128 bytes), effort, or approval mode return `ValidationErr` before any subprocess runs
-- [ ] A-016 R6: `xk operator run-exec` exits `2` when `--stream` is combined with positional launcher args, when neither is given, or when `--approval`/`--role`/`--preset` is invalid
+- [x] A-015 R2: Invalid role, preset, CLI, model (newline or >128 bytes), effort, or approval mode return `ValidationErr` before any subprocess runs
+- [x] A-016 R6: `xk operator run-exec` exits `2` when `--stream` is combined with positional launcher args, when neither is given, or when `--approval`/`--role`/`--preset` is invalid
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New Go code passes `just lint` (including `exhaustive` and `exhaustiveguard`), follows `internal/riff` and `internal/operatorloop` conventions, and has no god functions or comment narration
-- [ ] A-018 No unnecessary duplication: `ResolveHeadlessAgent` delegates to `ResolveHeadlessPreset`; `operatorloop.Exec` reuses `launcherEnv`, `outcomeCapture`, `reportFailure`, and `noteCleanRun`
-- [ ] A-019 Test suite green: `just test-backend` passes with zero regressions
+- [x] A-017 Pattern consistency: New Go code passes `just lint` (including `exhaustive` and `exhaustiveguard`), follows `internal/riff` and `internal/operatorloop` conventions, and has no god functions or comment narration
+- [x] A-018 No unnecessary duplication: `ResolveHeadlessAgent` delegates to `ResolveHeadlessPreset`; `operatorloop.Exec` reuses `launcherEnv`, `outcomeCapture`, `reportFailure`, and `noteCleanRun`
+- [x] A-019 Test suite green: `just test-backend` passes with zero regressions
 
 ### Security
 
-- [ ] A-020 R2: Zero shell strings or `sh -c` wrappers on the streamed execution path; all subprocesses use `exec.CommandContext` with explicit argv slices, input validation, and bounded timeouts (Constitution Principle I)
+- [x] A-020 R2: Zero shell strings or `sh -c` wrappers on the streamed execution path; all subprocesses use `exec.CommandContext` with explicit argv slices, input validation, and bounded timeouts (Constitution Principle I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/riff/gig.go:ResolveHeadlessAgent` (`gig.go:703`) and `gigRunArgv` (`gig.go:240`) — now have zero non-test callers after `operatorloop.openRunWindow` migrated to `ResolveHeadlessPreset` + `--stream` (retained in this change per R5 for backward compatibility).
+- `app/backend/internal/operatorloop/exec.go:runLauncher` (`exec.go:270`) and legacy `-- <launcher argv...>` support in `cmd/xk/operator_run_exec.go` / `runner.go` (`headlessLaunch.Argv`) — retained for in-flight run windows across daemon upgrades and shell-stub integration tests; candidate for retirement after rollout.
 
 ## Assumptions
 

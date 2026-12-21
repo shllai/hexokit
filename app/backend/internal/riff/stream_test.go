@@ -425,8 +425,8 @@ sleep 30
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
-	if res == nil || res.ExitCode == 0 {
-		t.Fatalf("expected non-zero ExitCode on timeout, got %+v", res)
+	if res == nil || res.ExitCode != streamExitTimedOut {
+		t.Fatalf("ExitCode = %+v, want streamExitTimedOut (%d)", res, streamExitTimedOut)
 	}
 }
 

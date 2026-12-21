@@ -62,9 +62,6 @@ var originalTMUXFn = func() string { return tmux.OriginalTMUX }
 // none or cannot be read. A seam so tests feed the log.
 var lastLoopOutcomeFn = lastLoopOutcome
 
-// runStreamFn invokes gig run --stream; a seam so tests can inject streams.
-var runStreamFn = riff.RunStream
-
 // Only the stream bullet can introduce an outcome after prose on the same line.
 var outcomeLine = regexp.MustCompile("(?:^|•)[\\s\\p{Z}•*>-]*?(\\*\\*|__|`)?[\\s\\p{Z}]*(?:(outcome:)(.*)|out$)")
 
@@ -357,7 +354,7 @@ func runStreamLauncher(parent context.Context, opts ExecOptions, briefPath, logP
 	needNL := false
 	ensureNL := func() {
 		if needNL {
-			_, _ = io.WriteString(outW, "\n")
+			_, _ = io.WriteString(textW, "\n")
 			needNL = false
 		}
 	}
@@ -368,7 +365,7 @@ func runStreamLauncher(parent context.Context, opts ExecOptions, briefPath, logP
 	streamOpts.Stderr = errW
 	streamOpts.Timeout = ceiling
 
-	res, err := runStreamFn(ctx, streamOpts, func(ev riff.StreamEvent) {
+	res, err := riff.RunStream(ctx, streamOpts, func(ev riff.StreamEvent) {
 		renderStreamEvent(ev, outW, errW, textW, &needNL, ensureNL)
 	})
 	ensureNL()
@@ -492,24 +489,15 @@ func streamMetaFromResult(res *riff.StreamResult) *RunStreamMeta {
 }
 
 func streamExecHeader(opts ExecOptions, originalTMUX, cwd string) string {
-	socket := tmuxSocket(originalTMUX)
-	shown := socket
-	if shown == "" {
-		shown = tmuxSocketUnset
-	}
 	role := opts.Stream.Role
 	if role == "" {
 		role = riff.DefaultRole
 	}
-	line := fmt.Sprintf("%s server=%s run=%s tmux=%s cwd=%s stream=true role=%s",
-		headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, shown, cwd, role)
+	tail := "stream=true role=" + role
 	if opts.Stream.Preset != "" {
-		line += " preset=" + opts.Stream.Preset
+		tail += " preset=" + opts.Stream.Preset
 	}
-	if socket != "" && filepath.Base(socket) != operator.ServerLabel(opts.Server) {
-		line += headerSocketWarn
-	}
-	return line + "\n"
+	return formatExecHeader(opts, originalTMUX, cwd, tail)
 }
 
 // launcherEnv is the launcher's environment: the wrapper's, with $TMUX
@@ -526,13 +514,17 @@ func launcherEnv(originalTMUX, logPath, runID, server string) []string {
 // execHeader is the one diagnostic line written before the launcher starts,
 // recording what the launcher was handed.
 func execHeader(opts ExecOptions, originalTMUX, cwd string) string {
+	return formatExecHeader(opts, originalTMUX, cwd, "launcher="+shellq.QuoteArgv(opts.Argv))
+}
+
+func formatExecHeader(opts ExecOptions, originalTMUX, cwd, tail string) string {
 	socket := tmuxSocket(originalTMUX)
 	shown := socket
 	if shown == "" {
 		shown = tmuxSocketUnset
 	}
-	line := fmt.Sprintf("%s server=%s run=%s tmux=%s cwd=%s launcher=%s",
-		headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, shown, cwd, shellq.QuoteArgv(opts.Argv))
+	line := fmt.Sprintf("%s server=%s run=%s tmux=%s cwd=%s %s",
+		headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, shown, cwd, tail)
 	if socket != "" && filepath.Base(socket) != operator.ServerLabel(opts.Server) {
 		line += headerSocketWarn
 	}

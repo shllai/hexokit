@@ -204,3 +204,68 @@ func TestExecRejectsMissingOrBothStreamAndArgv(t *testing.T) {
 		t.Error("expected error when both Stream and Argv are set")
 	}
 }
+
+func TestExecStreamPreToolNonNewlineTextDoesNotBreakOutcome(t *testing.T) {
+	r := newRig(t)
+	execRig(t, r, "pr-41")
+
+	installFakeStreamGig(t, `
+cat >/dev/null
+printf '{"schema":1,"type":"start","cli":"claude","role":"fast","transport":"acp"}\n'
+printf '{"schema":1,"type":"text","text":"Checking PR #41."}\n'
+printf '{"schema":1,"type":"tool_start","id":"t1","name":"bash","title":"check pr"}\n'
+printf '{"schema":1,"type":"tool_end","id":"t1","name":"bash","status":"ok"}\n'
+printf '{"schema":1,"type":"text","text":"outcome: merged PR #41\\n"}\n'
+printf '{"schema":1,"type":"done","exit_code":0,"stop_reason":"end_turn"}\n'
+`)
+
+	var stdout, stderr bytes.Buffer
+	res, err := Exec(context.Background(), ExecOptions{
+		Server: testServer,
+		RunID:  runA,
+		Stream: &riff.StreamOptions{Role: riff.RoleFast},
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("Exec error: %v", err)
+	}
+	if res.Failed || res.ExitCode != 0 || res.Outcome != "merged PR #41" {
+		t.Fatalf("res = %+v, want clean outcome 'merged PR #41'", res)
+	}
+}
+
+func TestExecStreamContextCanceledRecordsFailure(t *testing.T) {
+	r := newRig(t)
+	recPath, _ := execRig(t, r, "pr-41")
+
+	installFakeStreamGig(t, `
+printf '{"schema":1,"type":"start","cli":"claude","role":"fast","transport":"acp"}\n'
+sleep 30
+`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	var stdout, stderr bytes.Buffer
+	res, err := Exec(ctx, ExecOptions{
+		Server: testServer,
+		RunID:  runA,
+		Stream: &riff.StreamOptions{Role: riff.RoleFast},
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("Exec error: %v", err)
+	}
+	if !res.Failed || res.ExitCode == 0 {
+		t.Fatalf("res = %+v, want failed non-zero exit on cancel", res)
+	}
+	rec, err := ReadRecord(recPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ExitCode == nil || *rec.ExitCode == 0 || !rec.Ended() {
+		t.Fatalf("record = %+v, want ended non-zero record", rec)
+	}
+}
