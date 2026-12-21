@@ -246,6 +246,48 @@ describe("switch-trace", () => {
     expect(JSON.stringify(snap)).not.toContain("TERMINAL_SECRET_TEXT");
   });
 
+  it("records opt-in route commit, focus, and paint stages when enabled and stays no-op when disabled", () => {
+    // Disabled fast path: none of the new T4 diagnostic stages record anything.
+    expect(isSwitchTraceEnabled()).toBe(false);
+    for (const stage of [
+      "route_nav_start",
+      "route_nav_returned",
+      "route_layout_commit",
+      "focus_applied",
+      "second_raf_paint",
+    ] as const) {
+      recordSwitchTraceStage({ stage, windowId: "@4", role: "host", monoMs: 50 });
+    }
+    expect(getSwitchTraceSnapshot().events).toHaveLength(0);
+
+    enableSwitchTrace();
+    beginSwitchTraceNav({
+      navId: 11,
+      server: "srv",
+      fromWindowId: "@3",
+      targetWindowId: "@4",
+      monoMs: 100,
+    });
+    recordSwitchTraceStage({ stage: "route_nav_start", windowId: "@4", role: "host", monoMs: 106 });
+    recordSwitchTraceStage({ stage: "route_nav_returned", windowId: "@4", role: "host", monoMs: 106.5 });
+    recordSwitchTraceStage({ stage: "route_layout_commit", windowId: "@4", role: "host", monoMs: 113 });
+    recordSwitchTraceStage({ stage: "route_update", windowId: "@4", role: "host", monoMs: 114 });
+    recordSwitchTraceStage({ stage: "focus_applied", windowId: "@4", role: "host", monoMs: 114.2 });
+    recordSwitchTraceStage({ stage: "second_raf_paint", windowId: "@4", role: "host", monoMs: 138 });
+
+    const snap = getSwitchTraceSnapshot();
+    const stages = snap.events.map((e) => [e.stage, e.relMs]);
+    expect(stages).toEqual([
+      ["click", 0],
+      ["route_nav_start", 6],
+      ["route_nav_returned", 6.5],
+      ["route_layout_commit", 13],
+      ["route_update", 14],
+      ["focus_applied", 14.2],
+      ["second_raf_paint", 38],
+    ]);
+  });
+
   it("ignores unknown and Object.prototype stage keys in recordBackendSwitchTrace", () => {
     enableSwitchTrace();
     for (const badStage of ["toString", "constructor", "__proto__", "valueOf", "unknown"]) {

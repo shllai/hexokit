@@ -99,6 +99,21 @@ describe("Tip — content and ARIA", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("preserves the child DOM element identity when activating Floating UI on focus", () => {
+    render(
+      <Tip label="Keep node">
+        <button aria-label="Keep node">K</button>
+      </Tip>,
+    );
+    const before = screen.getByRole("button", { name: "Keep node" });
+    act(() => {
+      fireEvent.focus(before);
+    });
+    const after = screen.getByRole("button", { name: "Keep node" });
+    expect(after).toBe(before);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Keep node");
+  });
+
   it("works inside a TipGroup provider", () => {
     render(
       <TipGroup>

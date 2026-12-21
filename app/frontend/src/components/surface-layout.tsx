@@ -2915,7 +2915,12 @@ export function SurfaceLayout({
     prevWindowKeyRef.current = key;
 
     // Hide-never-unmount set: exactly the new window's layout leaf ids.
-    setEverOpened(leafIds(layout));
+    const nextLeafIds = leafIds(layout);
+    setEverOpened((prev) =>
+      prev.length === nextLeafIds.length && prev.every((id, i) => id === nextLeafIds[i])
+        ? prev
+        : nextLeafIds,
+    );
 
     // Zoom: re-derived from the new window's stored key — the same derivation
     // as the useState initializer, WITHOUT writing the key back (it already
@@ -2931,11 +2936,11 @@ export function SurfaceLayout({
     // when the kind is unchanged (the parent's mirror was reset on the
     // switch).
     lastReportedFocusRef.current = null;
-    focusLeaf(leafIds(layout)[0]);
+    focusLeaf(nextLeafIds[0]);
 
     // Web page titles (reported up from the iframes on each load): the old
     // window's titles must not headline the new window's web tiles.
-    setWebPageTitles(new Map());
+    setWebPageTitles((prev) => (prev.size === 0 ? prev : new Map()));
 
     // Tty progress: every slot idle, and cancel a pending rAF commit so a
     // stale value can't land after the reset.
@@ -2944,7 +2949,7 @@ export function SurfaceLayout({
       ttyProgressRafRef.current = null;
     }
     ttyProgressRef.current.clear();
-    setTtyProgressByWindow(new Map());
+    setTtyProgressByWindow((prev) => (prev.size === 0 ? prev : new Map()));
 
     // Find state: closed and cleared. The SearchAddon instance persists with
     // the terminal across the ride, so the old window's decorations must be

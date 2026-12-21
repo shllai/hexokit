@@ -53,7 +53,7 @@ export type KeybindingHoldHandlers = Record<string, KeybindingHoldHandler | unde
  * — SSE ticks re-rendering the shell never churn the window listener.
  */
 export function useKeybindingDispatch(
-  handlers: KeybindingHandlers,
+  handlers: KeybindingHandlers | (() => KeybindingHandlers),
   holdHandlers?: KeybindingHoldHandlers,
 ): void {
   const { bindings, host } = useKeybindings();
@@ -79,6 +79,7 @@ export function useKeybindingDispatch(
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented) return;
+      let resolvedHandlers: KeybindingHandlers | null = null;
       for (const binding of findMatches(e, bindingsRef.current, platformRef.current)) {
         const actionId = binding.aliasOf ?? binding.actionId;
         const holdHandler = holdHandlersRef.current?.[actionId];
@@ -96,7 +97,13 @@ export function useKeybindingDispatch(
           holdHandler.onHoldStart(e);
           return;
         }
-        const handler = handlersRef.current[actionId];
+        if (resolvedHandlers === null) {
+          resolvedHandlers =
+            typeof handlersRef.current === "function"
+              ? handlersRef.current()
+              : handlersRef.current;
+        }
+        const handler = resolvedHandlers[actionId];
         if (!handler) continue;
         if (!binding.ignoreInputs && shouldSuppressChord(e.target)) continue;
         e.preventDefault();

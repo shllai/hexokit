@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { PaletteAction } from "@/components/command-palette";
 
 /**
@@ -50,11 +50,15 @@ type PaletteActionsStateValue = {
   allActions: PaletteAction[];
 };
 
+export type RouteActionsSource = PaletteAction[] | (() => PaletteAction[]);
+
 type PaletteActionsApiValue = {
   /** Internal dispatcher used by `useRegisterPaletteActions`. Referentially
    *  stable so registering routes can pass it straight into a `useEffect`
-   *  dep list without retriggering every render. */
-  setRouteActions: (actions: PaletteAction[]) => void;
+   *  dep list without retriggering every render. Accepts either a materialized
+   *  array or a lazy factory evaluated only when the palette is subscribed or
+   *  `getAllActions()` is invoked. */
+  setRouteActions: (actions: RouteActionsSource) => void;
   /** Imperative read of the CURRENT merged list (route actions first, then
    *  globals). Referentially stable; resolves at call time, so it never
    *  subscribes the caller. For id-resolution seams that run on chords or
@@ -62,7 +66,12 @@ type PaletteActionsApiValue = {
   getAllActions: () => PaletteAction[];
 };
 
-const PaletteActionsStateContext = createContext<PaletteActionsStateValue | null>(null);
+type PaletteActionsStore = {
+  subscribe: (listener: () => void) => () => void;
+  getAllActions: () => PaletteAction[];
+};
+
+const PaletteActionsStateContext = createContext<PaletteActionsStore | null>(null);
 const PaletteActionsApiContext = createContext<PaletteActionsApiValue | null>(null);
 // Globals-only channel: its value is the `globalActions` prop identity, which
 // never changes in response to a route registration — so routes may subscribe
@@ -83,43 +92,69 @@ export function PaletteActionsProvider({
   globalActions: PaletteAction[];
   children: React.ReactNode;
 }) {
-  const [routeActions, setRouteActionsState] = useState<PaletteAction[]>([]);
+  const routeSourceRef = useRef<RouteActionsSource>([]);
+  const globalActionsRef = useRef<PaletteAction[]>(globalActions);
+  const cachedAllRef = useRef<PaletteAction[] | null>(globalActions);
+  const listenersRef = useRef<Set<() => void>>(new Set());
 
-  // Keep the dispatcher referentially stable (mirrors
-  // `TopBarSlotProvider`/`FocusedTerminalProvider`).
-  const setRouteActionsRef = useRef<((actions: PaletteAction[]) => void) | null>(null);
-  if (!setRouteActionsRef.current) {
-    setRouteActionsRef.current = (next: PaletteAction[]) => setRouteActionsState(next);
+  const resolveAllActions = () => {
+    if (cachedAllRef.current !== null) return cachedAllRef.current;
+    const src = routeSourceRef.current;
+    const routeList = typeof src === "function" ? src() : src;
+    const merged = [...routeList, ...globalActionsRef.current];
+    cachedAllRef.current = merged;
+    return merged;
+  };
+
+  const notifyListeners = () => {
+    for (const listener of listenersRef.current) listener();
+  };
+
+  if (globalActionsRef.current !== globalActions) {
+    globalActionsRef.current = globalActions;
+    cachedAllRef.current = null;
   }
 
-  const allActions = useMemo(
-    () => [...routeActions, ...globalActions],
-    [routeActions, globalActions],
-  );
+  useEffect(() => {
+    notifyListeners();
+  }, [globalActions]);
 
-  // Render-synced ref backing the imperative API channel.
-  const allActionsRef = useRef<PaletteAction[]>(allActions);
-  allActionsRef.current = allActions;
-
-  // The API value is created once and never changes identity — routes that
-  // register/resolve through it are NOT subscribed to the state channel.
-  const apiValue = useMemo<PaletteActionsApiValue>(
+  // Keep the dispatcher and store referentially stable. Updating route actions
+  // notifies only mounted `usePaletteActions()` subscribers (the open palette
+  // or shortcuts tab) without re-rendering the provider or its outlet subtree;
+  // a lazy factory is never even invoked while zero subscribers are mounted.
+  const store = useMemo<PaletteActionsStore>(
     () => ({
-      setRouteActions: setRouteActionsRef.current!,
-      getAllActions: () => allActionsRef.current,
+      subscribe: (listener: () => void) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+      getAllActions: resolveAllActions,
     }),
     [],
   );
 
-  const stateValue = useMemo<PaletteActionsStateValue>(
-    () => ({ allActions }),
-    [allActions],
+  const apiValue = useMemo<PaletteActionsApiValue>(
+    () => ({
+      setRouteActions: (next: RouteActionsSource) => {
+        if (routeSourceRef.current === next) return;
+        routeSourceRef.current = next;
+        cachedAllRef.current = null;
+        if (listenersRef.current.size > 0) {
+          notifyListeners();
+        }
+      },
+      getAllActions: resolveAllActions,
+    }),
+    [],
   );
 
   return (
     <PaletteActionsApiContext.Provider value={apiValue}>
       <PaletteActionsGlobalsContext.Provider value={globalActions}>
-        <PaletteActionsStateContext.Provider value={stateValue}>
+        <PaletteActionsStateContext.Provider value={store}>
           {children}
         </PaletteActionsStateContext.Provider>
       </PaletteActionsGlobalsContext.Provider>
@@ -137,11 +172,11 @@ export function PaletteActionsProvider({
  * file header). Throws outside a provider.
  */
 export function usePaletteActions(): PaletteAction[] {
-  const ctx = useContext(PaletteActionsStateContext);
-  if (!ctx) {
+  const store = useContext(PaletteActionsStateContext);
+  if (!store) {
     throw new Error("usePaletteActions must be used within PaletteActionsProvider");
   }
-  return ctx.allActions;
+  return useSyncExternalStore(store.subscribe, store.getAllActions, store.getAllActions);
 }
 
 /**
@@ -181,7 +216,7 @@ export function usePaletteActionsApi(): PaletteActionsApiValue {
  * prior route's stale actions. Reads the stable API channel only, so
  * registering never subscribes the route to the state it publishes.
  */
-export function useRegisterPaletteActions(actions: PaletteAction[]): void {
+export function useRegisterPaletteActions(actions: RouteActionsSource): void {
   const { setRouteActions } = usePaletteActionsApi();
   useEffect(() => {
     setRouteActions(actions);
