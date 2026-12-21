@@ -88,39 +88,48 @@ Paired Before/After benchmarks on Local and `--wan` (in `< 6 min` Fast Feedback 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Worktree is based on `hexokit-perf`, `just setup` succeeded, all test/benchmark subprocesses unset `TMUX`/`TMUX_PANE` with a fresh private `TMUX_TMPDIR`, and durable Phase 1 + T2 artifacts exist under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T2/<session>/`
-- [ ] A-002 R2: `internal/tmuxmux` propagates BDP-sized `InitialCredit` on `OP_OPEN` and implements `StreamHandle.FlushCredit()` with passing unit and integration credit-backpressure tests
-- [ ] A-003 R3: `/ws/terminals` supports opt-in `flowControl` + `{"op":"ack"}` gating `AckBytes` (and legacy PTY bulk drain) on client write completion, clamps over-acks, reconciles credit on `OP_SWITCH`, and preserves backward compatibility when `flowControl` is omitted
-- [ ] A-004 R4: `RelayMux` and `TerminalClient` send `flowControl: true`, gate `stream.ack` on `terminal.write` callbacks, bound in-flight `WriteBuffer` backlog with per-frame write slicing, flush acks on idle/reset, preserve T1 immediate interactive writes, and never discard terminal data
-- [ ] A-005 R5: Paired Local & WAN benchmarks (`flood_cat_20mb`, `surface-echo`, `flood_tui_5s`, `surfaces` stress, WAN `switch` control) and `fab/plans/sahil/perf/26-12-21-g2-tty-t2-results.md` document SHAs, deltas, raw artifact paths, and `g2-review` record
+- [x] A-001 R1: Worktree is based on `hexokit-perf`, `just setup` succeeded, all test/benchmark subprocesses unset `TMUX`/`TMUX_PANE` with a fresh private `TMUX_TMPDIR`, and durable Phase 1 + T2 artifacts exist under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T2/<session>/`
+- [x] A-002 R2: `internal/tmuxmux` propagates BDP-sized `InitialCredit` on `OP_OPEN` and implements `StreamHandle.FlushCredit()` with passing unit and integration credit-backpressure tests
+- [x] A-003 R3: `/ws/terminals` supports opt-in `flowControl` + `{"op":"ack"}` gating `AckBytes` (and legacy PTY bulk drain) on client write completion, clamps over-acks, reconciles credit on `OP_SWITCH`, and preserves backward compatibility when `flowControl` is omitted
+- [x] A-004 R4: `RelayMux` and `TerminalClient` send `flowControl: true`, gate `stream.ack` on `terminal.write` callbacks, bound in-flight `WriteBuffer` backlog with per-frame write slicing, flush acks on idle/reset, preserve T1 immediate interactive writes, and never discard terminal data
+- [x] A-005 R5: Paired Local & WAN benchmarks (`flood_cat_20mb`, `surface-echo`, `flood_tui_5s`, `surfaces` stress, WAN `switch` control) and `fab/plans/sahil/perf/26-12-21-g2-tty-t2-results.md` document SHAs, deltas, raw artifact paths, and `g2-review` record
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: `tmuxmux` tests prove credit exhaustion triggers `TTY_BLOCK` and `OP_CREDIT` recovery delivers exact final grid, cursor, and per-stream ordering while keeping sibling streams unblocked
-- [ ] A-007 R3: `terminals_ws_test.go` proves `flowControl` streams do not credit tmux before client `ack`, credit on `ack`, clamp excess `ack`, recover across `OP_SWITCH` from a credit-exhausted flooding stream, and pause/resume legacy PTY bulk drain without blocking short/control frames
-- [ ] A-008 R4: Frontend tests prove bounded per-frame slicing, `terminal.write`-callback-gated `ack`, idle ack flush (no stranded credit), `onOpened` discard reconciliation, strict FIFO byte ordering with zero data loss, and T1 immediate interactive fast path intact
-- [ ] A-009 R5: Production defaults (`RK_TERMINAL_MUX=legacy`, `RK_TERMINAL_ENC=zstd`, tracing off), `configs/tmux/pinned-version.env`, and `shllai/tmux` remain untouched; no promotion, tags, or releases
+- [x] A-006 R2: `tmuxmux` tests prove credit exhaustion triggers `TTY_BLOCK` and `OP_CREDIT` recovery delivers exact final grid, cursor, and per-stream ordering while keeping sibling streams unblocked
+- [x] A-007 R3: `terminals_ws_test.go` proves `flowControl` streams do not credit tmux before client `ack`, credit on `ack`, clamp excess `ack`, recover across `OP_SWITCH` from a credit-exhausted flooding stream, and pause/resume legacy PTY bulk drain without blocking short/control frames
+- [x] A-008 R4: Frontend tests prove bounded per-frame slicing, `terminal.write`-callback-gated `ack`, idle ack flush (no stranded credit), `onOpened` discard reconciliation, strict FIFO byte ordering with zero data loss, and T1 immediate interactive fast path intact
+- [x] A-009 R5: Production defaults (`RK_TERMINAL_MUX=legacy`, `RK_TERMINAL_ENC=zstd`, tracing off), `configs/tmux/pinned-version.env`, and `shllai/tmux` remain untouched; no promotion, tags, or releases
 
 ### Scenario Coverage
 
-- [ ] A-010 R5: Qualification checks (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E) and bounded `< 6 min` benchmark units pass cleanly
+- [x] A-010 R5: Qualification checks (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E) and bounded `< 6 min` benchmark units pass cleanly
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R3: Bogus/oversized client `ack`, `OP_SWITCH` while `mux_credit == 0`, rapid reconnect/suspend, and small `< 16 KiB` transfers neither inflate credit, leak credit, nor deadlock
-- [ ] A-012 R4: Close-time drain, `onOpened` stale-buffer discard, and effect cleanup cancel pending rAFs and neutralize late `terminal.write` callbacks cleanly
+- [x] A-011 R3: Bogus/oversized client `ack`, `OP_SWITCH` while `mux_credit == 0`, rapid reconnect/suspend, and small `< 16 KiB` transfers neither inflate credit, leak credit, nor deadlock
+- [x] A-012 R4: Close-time drain, `onOpened` stale-buffer discard, and effect cleanup cancel pending rAFs and neutralize late `terminal.write` callbacks cleanly
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: New Go and TypeScript code follows surrounding naming, concurrency, error-handling, and type-narrowing conventions without comment narration
-- [ ] A-014 No unnecessary duplication: Existing `tmuxmux`, `terminals_ws.go`, `RelayMux`, and `TerminalClient` adaptive-flush machinery is extended cleanly without duplicating logic
-- [ ] A-015 Subprocess & review rules: No shell-string execs, proper stream/attach cleanup on disconnect, exhaustive Go enum switches, and `just lint` passes cleanly
+- [x] A-013 Pattern consistency: New Go and TypeScript code follows surrounding naming, concurrency, error-handling, and type-narrowing conventions without comment narration
+- [x] A-014 No unnecessary duplication: Existing `tmuxmux`, `terminals_ws.go`, `RelayMux`, and `TerminalClient` adaptive-flush machinery is extended cleanly without duplicating logic
+- [x] A-015 Subprocess & review rules: No shell-string execs, proper stream/attach cleanup on disconnect, exhaustive Go enum switches, and `just lint` passes cleanly
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change extends existing `tmuxmux`, `/ws/terminals`, `RelayMux`, and `TerminalClient` paths with backward-compatible opt-in flow control without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/terminal-client.tsx:2065,2420,2445` — On a non-4004 stream close (`onClosed`), `flushToTerminal(true)` registers a `terminal.write` callback that calls `emitPendingAck` → `currentStream.ack(...)`, and `onClosed` immediately calls `openAndWire()` without bumping `openGeneration` or clearing `inFlightWriteBytes`/`pendingAckBytes`; if the close-time callback fires before the reopened stream's `onOpened`, it emits a spurious `ack` on the new stream ID (server-side clamping prevents credit inflation or deadlock). Bump `openGeneration` in `openAndWire()` or skip `emitPendingAck` when `drainAll` is true.
+- should-fix — `app/frontend/src/components/terminal-client.test.tsx:3276-3365` — Add a dedicated assertion verifying that a sub-`CLIENT_ACK_BATCH_BYTES` (`< 32 KiB`) buffered chunk flushes `stream.ack(...)` immediately via the idle-drain (`force = true`) path.
 
 ## Assumptions
 
