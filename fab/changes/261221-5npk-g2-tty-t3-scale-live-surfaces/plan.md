@@ -108,7 +108,7 @@ Every code intervention MUST be verified with unit/component tests, qualificatio
 
 ### Phase 4: Verification & Report
 
-- [ ] T006 Run clean (`git_dirty: false`) paired Local & `--wan` independent benchmark shards (`surfaces-{1,4,9,16}`, `surface-echo`, `switch`, and `flood` control; `D` vs same-build `A` and vs frozen post-T2 baseline), verify `lo` `qdisc` clean pre/post, run qualification (`just lint`, `just test-backend-race`, `just test-frontend` sharded, `just build`, targeted Playwright E2E), and write `fab/plans/sahil/perf/26-12-21-g2-tty-t3-results.md` enforcing all stop rules <!-- R6 -->
+- [x] T006 Run clean (`git_dirty: false`) paired Local & `--wan` independent benchmark shards (`surfaces-{1,4,9,16}`, `surface-echo`, `switch`, and `flood` control; `D` vs same-build `A` and vs frozen post-T2 baseline), verify `lo` `qdisc` clean pre/post, run qualification (`just lint`, `just test-backend-race`, `just test-frontend` sharded, `just build`, targeted Playwright E2E), and write `fab/plans/sahil/perf/26-12-21-g2-tty-t3-results.md` enforcing all stop rules <!-- R6 -->
 
 ## Execution Order
 
