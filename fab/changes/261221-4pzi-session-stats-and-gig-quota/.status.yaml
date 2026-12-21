@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-21T07:47:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:18:48Z", first_started_at: "2026-12-21T07:47:55Z", active_s: 1853}
     review: {started_at: "2026-12-21T08:18:48Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:34:52Z", first_started_at: "2026-12-21T08:18:48Z", active_s: 964}
     hydrate: {started_at: "2026-12-21T08:34:52Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:37:26Z", first_started_at: "2026-12-21T08:34:52Z", active_s: 154}
-    ship: {started_at: "2026-12-21T08:37:26Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T08:37:26Z"}
-prs: []
+    ship: {started_at: "2026-12-21T08:37:26Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:49:04Z", first_started_at: "2026-12-21T08:37:26Z", active_s: 698}
+prs:
+    - https://github.com/shllai/hexokit/pull/1502
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 2752
-    deleted: 81
-    net: 2671
+    added: 2782
+    deleted: 89
+    net: 2693
     excluding:
         added: 2130
         deleted: 81
@@ -49,9 +50,9 @@ true_impact:
         added: 951
         deleted: 1
         net: 950
-    computed_at: "2026-12-21T08:37:26Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-21T08:49:05Z"
+    computed_at_stage: ship
 summary: Add cumulative session stats on pane context usage and local non-secret gig quota display
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T08:37:26Z
+last_updated: 2026-12-21T08:49:05Z
