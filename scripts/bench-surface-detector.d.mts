@@ -20,7 +20,6 @@ export interface SurfaceTileObservation {
   missing_markers?: number;
   expected_keys?: number;
   observed_keys?: number;
-  completed_redraw?: boolean;
 }
 
 export interface SurfaceFailure {

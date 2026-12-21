@@ -1193,6 +1193,189 @@ async function runSidebarSwitchTrial(
   return { ms, masked, frames, traceSnap };
 }
 
+async function runIdleAndBaselineEcho(
+  browser: Browser,
+  opts: {
+    sessionName: string;
+    viewport: { width: number; height: number };
+    reducedMotion: "reduce" | "no-preference";
+  },
+): Promise<{
+  idle: DistributionSummary;
+  baselineMs: number;
+  taxMs: number;
+}> {
+  createSession(opts.sessionName, { windows: [{ name: "cat" }] });
+
+  const idleCtx = await browser.newContext({
+    viewport: opts.viewport,
+    reducedMotion: opts.reducedMotion,
+  });
+  await idleCtx.addInitScript(INSTALL_SEND_STAMP);
+  await idleCtx.addInitScript(INSTALL_RECV_STAMP);
+  const idlePage = await idleCtx.newPage();
+  const detachIdleObs = await attachTransportObserver(idlePage);
+  await seedComposeStrip(idlePage, false);
+
+  const idleWinId = (await resolveWindow(idlePage, TMUX_SERVER, opts.sessionName, "cat"))
+    .windowId;
+  const idlePaneId = paneIdForWindow(idleWinId);
+  sendKeysToPane(idlePaneId, ["cat", "Enter"]);
+  await idlePage.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(idleWinId)}`);
+  await expect(idlePage.locator(".xterm-screen")).toBeVisible({ timeout: READY_TIMEOUT });
+  await expect
+    .poll(() => idlePage.evaluate((wid) => Boolean(window.__rkTerminals?.[wid]), idleWinId), {
+      timeout: READY_TIMEOUT,
+    })
+    .toBe(true);
+
+  await idlePage.locator("[role='application']").click();
+  await idlePage.locator(".xterm-helper-textarea").focus();
+  await idlePage.keyboard.press("Enter");
+  await expect
+    .poll(
+      async () => {
+        await idlePage.keyboard.press("w");
+        return terminalBufferContains(idlePage, idleWinId, "w");
+      },
+      { timeout: 15_000, intervals: [250] },
+    )
+    .toBe(true);
+
+  const idleSamples: number[] = [];
+  const CHARS = ["x", "o"];
+  for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
+    await idlePage.keyboard.press("Enter");
+    await idlePage.waitForTimeout(25);
+    const timing = await measureEcho(idlePage, idleWinId, CHARS[i % 2], ECHO_DEADLINE_MS);
+    idleSamples.push(timing.full);
+  }
+  await detachIdleObs();
+  await idleCtx.close();
+
+  // Baseline pure-tmux echo
+  sendKeysToPane(idlePaneId, ["C-c"]);
+  await new Promise((r) => setTimeout(r, 150));
+  sendKeysToPane(idlePaneId, ["cat", "Enter"]);
+  await new Promise((r) => setTimeout(r, 400));
+
+  const baseSamples: number[] = [];
+  for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
+    const ch = CHARS[i % 2];
+    sendKeysToPane(idlePaneId, ["Enter"]);
+    await new Promise((r) => setTimeout(r, 20));
+    const t0 = performance.now();
+    sendKeysToPane(idlePaneId, [ch]);
+    let landed = false;
+    const deadline = t0 + ECHO_DEADLINE_MS;
+    while (performance.now() < deadline) {
+      const lines = capturePane(idlePaneId).replace(/\n+$/, "").split("\n");
+      const last = (lines[lines.length - 1] ?? "").replace(/\s+$/, "");
+      if (last.endsWith(ch)) {
+        landed = true;
+        break;
+      }
+    }
+    expect(landed, `tmux baseline echo timeout for ${ch}`).toBe(true);
+    baseSamples.push(performance.now() - t0);
+  }
+
+  const idlePct = summarizeDistribution(idleSamples);
+  const baseP50 = roundTo(percentile(baseSamples, 50), 2);
+  return {
+    idle: idlePct,
+    baselineMs: baseP50,
+    taxMs: roundTo(idlePct.p50 - baseP50, 2),
+  };
+}
+
+async function collectSurfaceObservations(
+  page: Page,
+  tiles: Array<{
+    tile_index: number;
+    leaf_id: string;
+    window_id: string;
+    expected_marker: string;
+    is_focused?: boolean;
+    is_flooding?: boolean;
+    expected_updates?: number;
+    observed_updates?: number;
+    missing_markers?: number;
+    expected_keys?: number;
+    observed_keys?: number;
+  }>,
+): Promise<SurfaceTileObservation[]> {
+  return page.evaluate((specs) => {
+    return specs.map((t) => {
+      const el = document.querySelector(`[data-leaf-id="${CSS.escape(t.leaf_id)}"]`);
+      const rect = el ? el.getBoundingClientRect() : null;
+      const visible = Boolean(el && getComputedStyle(el).display !== "none");
+      const term = window.__rkTerminals?.[t.window_id];
+      let bufText = "";
+      if (term) {
+        const buf = term.buffer.active;
+        const parts: string[] = [];
+        for (let y = 0; y < buf.length; y++) {
+          parts.push(buf.getLine(y)?.translateToString(true) ?? "");
+        }
+        bufText = parts.join("\n");
+      }
+      return {
+        ...t,
+        visible,
+        rect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+        buffer_text: bufText,
+      };
+    });
+  }, tiles);
+}
+
+function summarizeNeighborDelays(
+  neighbors: Array<{ tile_index: number; leafId: string; windowId: string }>,
+  emittedAt: Map<number, Map<number, number>>,
+  observedMap: Record<number, Record<number, number>>,
+  alignOffsetMs: number,
+): {
+  summaries: SurfaceNeighborSummary[];
+  worstP99: number | null;
+  totalMissing: number;
+  byTileIndex: Map<number, SurfaceNeighborSummary>;
+} {
+  const summaries: SurfaceNeighborSummary[] = neighbors.map((n) => {
+    const sent = emittedAt.get(n.tile_index)!;
+    const obs = observedMap[n.tile_index] ?? {};
+    const delays: number[] = [];
+    let missing = 0;
+    for (const [seq, emitNodeMs] of sent.entries()) {
+      const frameBrowserMs = obs[seq];
+      if (typeof frameBrowserMs === "number") {
+        delays.push(Math.max(0, roundTo(frameBrowserMs - (emitNodeMs + alignOffsetMs), 2)));
+      } else {
+        missing += 1;
+      }
+    }
+    const pct = delays.length > 0 ? percentiles(delays) : { p50: 0, p95: 0, p99: 0 };
+    return {
+      tile_index: n.tile_index,
+      leaf_id: n.leafId,
+      window_id: n.windowId,
+      expected_updates: sent.size,
+      observed_updates: delays.length,
+      missing_markers: missing,
+      p50: pct.p50,
+      p95: pct.p95,
+      p99: pct.p99,
+      max: delays.length > 0 ? roundTo(Math.max(...delays), 2) : 0,
+    };
+  });
+  const byTileIndex = new Map(summaries.map((s) => [s.tile_index, s]));
+  const withSamples = summaries.filter((s) => s.observed_updates > 0);
+  const worstP99 =
+    withSamples.length > 0 ? roundTo(Math.max(...withSamples.map((s) => s.p99)), 2) : null;
+  const totalMissing = summaries.reduce((acc, s) => acc + s.missing_markers, 0);
+  return { summaries, worstP99, totalMissing, byTileIndex };
+}
+
 test.describe("Terminal Benchmark Suite", () => {
   test.beforeAll(() => {
     benchTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-bench-scripts-"));
@@ -1486,7 +1669,10 @@ test.describe("Terminal Benchmark Suite", () => {
   }
 
   if (ONLY_SET.has("echo")) {
-    test("workload: echo (idle, baseline, tax, under sibling flood)", async ({ browser }) => {
+    test("workload: echo (idle, baseline, tax, under sibling flood)", async ({
+      browser,
+      request,
+    }) => {
       const ts = Date.now();
       const idleSess = `bench-echo-idle-${ts}`;
       const catSess = `bench-echo-cat-${ts}`;
@@ -1494,86 +1680,16 @@ test.describe("Terminal Benchmark Suite", () => {
       const floodBoard = `bef${String(ts).slice(-8)}`;
       for (const s of [idleSess, catSess, floodSess]) trackSession(s);
 
-      // 1) Idle echo + pure tmux baseline (run `cat` inside a shell so C-c returns to prompt)
-      createSession(idleSess, { windows: [{ name: "cat" }] });
-
-      const idleCtx = await browser.newContext({
+      // 1) Idle echo + pure tmux baseline
+      const CHARS = ["x", "o"];
+      const idleRes = await runIdleAndBaselineEcho(browser, {
+        sessionName: idleSess,
         viewport: { width: 1440, height: 900 },
         reducedMotion: "no-preference",
       });
-      await idleCtx.addInitScript(INSTALL_SEND_STAMP);
-      await idleCtx.addInitScript(INSTALL_RECV_STAMP);
-      const idlePage = await idleCtx.newPage();
-      const detachIdleObs = await attachTransportObserver(idlePage);
-      await seedComposeStrip(idlePage, false);
-
-      const idleWinId = (await resolveWindow(idlePage, TMUX_SERVER, idleSess, "cat")).windowId;
-      const idlePaneId = paneIdForWindow(idleWinId);
-      sendKeysToPane(idlePaneId, ["cat", "Enter"]);
-      await idlePage.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(idleWinId)}`);
-      await expect(idlePage.locator(".xterm-screen")).toBeVisible({ timeout: READY_TIMEOUT });
-      await expect
-        .poll(() => idlePage.evaluate((wid) => Boolean(window.__rkTerminals?.[wid]), idleWinId), {
-          timeout: READY_TIMEOUT,
-        })
-        .toBe(true);
-
-      await idlePage.locator("[role='application']").click();
-      await idlePage.locator(".xterm-helper-textarea").focus();
-      await idlePage.keyboard.press("Enter");
-      await expect
-        .poll(
-          async () => {
-            await idlePage.keyboard.press("w");
-            return terminalBufferContains(idlePage, idleWinId, "w");
-          },
-          { timeout: 15_000, intervals: [250] },
-        )
-        .toBe(true);
-
-      const idleSamples: number[] = [];
-      const CHARS = ["x", "o"];
-      for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
-        await idlePage.keyboard.press("Enter");
-        await idlePage.waitForTimeout(25);
-        const timing = await measureEcho(idlePage, idleWinId, CHARS[i % 2], ECHO_DEADLINE_MS);
-        idleSamples.push(timing.full);
-      }
-      await idleCtx.close();
-
-      // Baseline pure-tmux echo
-      sendKeysToPane(idlePaneId, ["C-c"]);
-      await new Promise((r) => setTimeout(r, 150));
-      sendKeysToPane(idlePaneId, ["cat", "Enter"]);
-      await new Promise((r) => setTimeout(r, 400));
-
-      const baseSamples: number[] = [];
-      for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
-        const ch = CHARS[i % 2];
-        sendKeysToPane(idlePaneId, ["Enter"]);
-        await new Promise((r) => setTimeout(r, 20));
-        const t0 = performance.now();
-        sendKeysToPane(idlePaneId, [ch]);
-        let landed = false;
-        const deadline = t0 + ECHO_DEADLINE_MS;
-        while (performance.now() < deadline) {
-          const lines = capturePane(idlePaneId).replace(/\n+$/, "").split("\n");
-          const last = (lines[lines.length - 1] ?? "").replace(/\s+$/, "");
-          if (last.endsWith(ch)) {
-            landed = true;
-            break;
-          }
-        }
-        expect(landed, `tmux baseline echo timeout for ${ch}`).toBe(true);
-        baseSamples.push(performance.now() - t0);
-      }
-
-      const idlePct = summarizeDistribution(idleSamples);
-      const baseP50 = roundTo(percentile(baseSamples, 50), 2);
-      collectedMetrics.echo_idle_ms = idlePct;
-      collectedMetrics.echo_baseline_ms = baseP50;
-      collectedMetrics.echo_tax_ms = roundTo(idlePct.p50 - baseP50, 2);
-      await detachIdleObs();
+      collectedMetrics.echo_idle_ms = idleRes.idle;
+      collectedMetrics.echo_baseline_ms = idleRes.baselineMs;
+      collectedMetrics.echo_tax_ms = idleRes.taxMs;
 
       // 2) Echo under sibling pane flood on one board (sharing /ws/terminals)
       const siblingScript = path.join(benchTmpDir, "sibling-flood.mjs");
@@ -1642,8 +1758,8 @@ test.describe("Terminal Benchmark Suite", () => {
 
       await detachFloodObs();
       await floodCtx.close();
-      await unpinWindow(idlePage.request, floodBoard, TMUX_SERVER, catWinId).catch(() => {});
-      await unpinWindow(idlePage.request, floodBoard, TMUX_SERVER, floodWinId).catch(() => {});
+      await unpinWindow(request, floodBoard, TMUX_SERVER, catWinId).catch(() => {});
+      await unpinWindow(request, floodBoard, TMUX_SERVER, floodWinId).catch(() => {});
       killSession(floodSess);
       killSession(catSess);
       killSession(idleSess);
@@ -1946,86 +2062,16 @@ test.describe("Terminal Benchmark Suite", () => {
       const floodSess = `bench-secho-fl-${ts}`;
       for (const s of [idleSess, catSess, floodSess]) trackSession(s);
 
-      // 1) Idle echo + pure tmux baseline (run `cat` inside a shell so C-c returns to prompt)
-      createSession(idleSess, { windows: [{ name: "cat" }] });
-
-      const idleCtx = await browser.newContext({
+      // 1) Idle echo + pure tmux baseline
+      const CHARS = ["x", "o"];
+      const idleRes = await runIdleAndBaselineEcho(browser, {
+        sessionName: idleSess,
         viewport: BENCH_VIEWPORT,
         reducedMotion: BENCH_REDUCED_MOTION,
       });
-      await idleCtx.addInitScript(INSTALL_SEND_STAMP);
-      await idleCtx.addInitScript(INSTALL_RECV_STAMP);
-      const idlePage = await idleCtx.newPage();
-      const detachIdleObs = await attachTransportObserver(idlePage);
-      await seedComposeStrip(idlePage, false);
-
-      const idleWinId = (await resolveWindow(idlePage, TMUX_SERVER, idleSess, "cat")).windowId;
-      const idlePaneId = paneIdForWindow(idleWinId);
-      sendKeysToPane(idlePaneId, ["cat", "Enter"]);
-      await idlePage.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(idleWinId)}`);
-      await expect(idlePage.locator(".xterm-screen")).toBeVisible({ timeout: READY_TIMEOUT });
-      await expect
-        .poll(() => idlePage.evaluate((wid) => Boolean(window.__rkTerminals?.[wid]), idleWinId), {
-          timeout: READY_TIMEOUT,
-        })
-        .toBe(true);
-
-      await idlePage.locator("[role='application']").click();
-      await idlePage.locator(".xterm-helper-textarea").focus();
-      await idlePage.keyboard.press("Enter");
-      await expect
-        .poll(
-          async () => {
-            await idlePage.keyboard.press("w");
-            return terminalBufferContains(idlePage, idleWinId, "w");
-          },
-          { timeout: 15_000, intervals: [250] },
-        )
-        .toBe(true);
-
-      const idleSamples: number[] = [];
-      const CHARS = ["x", "o"];
-      for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
-        await idlePage.keyboard.press("Enter");
-        await idlePage.waitForTimeout(25);
-        const timing = await measureEcho(idlePage, idleWinId, CHARS[i % 2], ECHO_DEADLINE_MS);
-        idleSamples.push(timing.full);
-      }
-      await detachIdleObs();
-      await idleCtx.close();
-
-      // Baseline pure-tmux echo
-      sendKeysToPane(idlePaneId, ["C-c"]);
-      await new Promise((r) => setTimeout(r, 150));
-      sendKeysToPane(idlePaneId, ["cat", "Enter"]);
-      await new Promise((r) => setTimeout(r, 400));
-
-      const baseSamples: number[] = [];
-      for (let i = 0; i < ECHO_IDLE_TRIALS; i++) {
-        const ch = CHARS[i % 2];
-        sendKeysToPane(idlePaneId, ["Enter"]);
-        await new Promise((r) => setTimeout(r, 20));
-        const t0 = performance.now();
-        sendKeysToPane(idlePaneId, [ch]);
-        let landed = false;
-        const deadline = t0 + ECHO_DEADLINE_MS;
-        while (performance.now() < deadline) {
-          const lines = capturePane(idlePaneId).replace(/\n+$/, "").split("\n");
-          const last = (lines[lines.length - 1] ?? "").replace(/\s+$/, "");
-          if (last.endsWith(ch)) {
-            landed = true;
-            break;
-          }
-        }
-        expect(landed, `tmux baseline echo timeout for ${ch}`).toBe(true);
-        baseSamples.push(performance.now() - t0);
-      }
-
-      const idlePct = summarizeDistribution(idleSamples);
-      const baseP50 = roundTo(percentile(baseSamples, 50), 2);
-      collectedMetrics.surface_echo_idle_ms = idlePct;
-      collectedMetrics.surface_echo_baseline_ms = baseP50;
-      collectedMetrics.surface_echo_tax_ms = roundTo(idlePct.p50 - baseP50, 2);
+      collectedMetrics.surface_echo_idle_ms = idleRes.idle;
+      collectedMetrics.surface_echo_baseline_ms = idleRes.baselineMs;
+      collectedMetrics.surface_echo_tax_ms = idleRes.taxMs;
 
       // 2) Echo under sibling TTY flood on two real split TTY tiles in SurfaceLayout
       const siblingScript = path.join(benchTmpDir, "surface-sibling-flood.mjs");
@@ -2067,36 +2113,15 @@ test.describe("Terminal Benchmark Suite", () => {
       await waitForMarkerInTerminal(floodPage, floodWinId, "BENCH_SIBLING_FLOOD", READY_TIMEOUT);
 
       // Verify both split TTY tiles render visibly with non-overlapping bounds inside 1280x800
-      const twoTileCheck = await floodPage.evaluate(
-        ({ catWinId, floodWinId }) => {
-          const leaves = [
-            { tile_index: 0, leaf_id: "tty", window_id: catWinId, expected_marker: "BENCH_SECHO_HOME" },
-            { tile_index: 1, leaf_id: `${floodWinId}/tty`, window_id: floodWinId, expected_marker: "BENCH_SIBLING_FLOOD" },
-          ];
-          return leaves.map((l) => {
-            const el = document.querySelector(`[data-leaf-id="${CSS.escape(l.leaf_id)}"]`);
-            const rect = el ? el.getBoundingClientRect() : null;
-            const visible = Boolean(el && getComputedStyle(el).display !== "none");
-            const term = window.__rkTerminals?.[l.window_id];
-            let bufText = "";
-            if (term) {
-              const buf = term.buffer.active;
-              const parts: string[] = [];
-              for (let y = 0; y < buf.length; y++) {
-                parts.push(buf.getLine(y)?.translateToString(true) ?? "");
-              }
-              bufText = parts.join("\n");
-            }
-            return {
-              ...l,
-              visible,
-              rect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
-              buffer_text: bufText,
-            };
-          });
+      const twoTileCheck = await collectSurfaceObservations(floodPage, [
+        { tile_index: 0, leaf_id: "tty", window_id: catWinId, expected_marker: "BENCH_SECHO_HOME" },
+        {
+          tile_index: 1,
+          leaf_id: `${floodWinId}/tty`,
+          window_id: floodWinId,
+          expected_marker: "BENCH_SIBLING_FLOOD",
         },
-        { catWinId, floodWinId },
-      );
+      ]);
       const twoTileHealth = evaluateSurfaceHealth({
         viewport: BENCH_VIEWPORT,
         tiles: twoTileCheck,
@@ -2342,49 +2367,6 @@ test.describe("Terminal Benchmark Suite", () => {
       return { waitAllReady, send, waitEvent, close };
     };
 
-    const collectSurfaceObservations = async (
-      page: Page,
-      tiles: Array<{
-        tile_index: number;
-        leaf_id: string;
-        window_id: string;
-        expected_marker: string;
-        is_focused?: boolean;
-        is_flooding?: boolean;
-        expected_updates?: number;
-        observed_updates?: number;
-        missing_markers?: number;
-        expected_keys?: number;
-        observed_keys?: number;
-        completed_redraw?: boolean;
-      }>,
-    ): Promise<SurfaceTileObservation[]> => {
-      const domTiles = await page.evaluate((specs) => {
-        return specs.map((t) => {
-          const el = document.querySelector(`[data-leaf-id="${CSS.escape(t.leaf_id)}"]`);
-          const rect = el ? el.getBoundingClientRect() : null;
-          const visible = Boolean(el && getComputedStyle(el).display !== "none");
-          const term = window.__rkTerminals?.[t.window_id];
-          let bufText = "";
-          if (term) {
-            const buf = term.buffer.active;
-            const parts: string[] = [];
-            for (let y = 0; y < buf.length; y++) {
-              parts.push(buf.getLine(y)?.translateToString(true) ?? "");
-            }
-            bufText = parts.join("\n");
-          }
-          return {
-            ...t,
-            visible,
-            rect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
-            buffer_text: bufText,
-          };
-        });
-      }, tiles);
-      return domTiles;
-    };
-
     const startInPageNeighborScan = async (
       page: Page,
       neighbors: Array<{ tile_index: number; window_id: string; prefix: string }>,
@@ -2626,42 +2608,15 @@ test.describe("Terminal Benchmark Suite", () => {
             const observedMap = await stopInPageNeighborScan(page);
             const mixedWallSec = Math.max((mixedEnd.wallMs - mixedStart.wallMs) / 1000, 0.001);
 
-            const neighborSummaries: SurfaceNeighborSummary[] = neighborTiles.map((n) => {
-              const sent = emittedAt.get(n.tile_index)!;
-              const obs = observedMap[n.tile_index] ?? {};
-              const delays: number[] = [];
-              let missing = 0;
-              for (const [seq, emitNodeMs] of sent.entries()) {
-                const frameBrowserMs = obs[seq];
-                if (typeof frameBrowserMs === "number") {
-                  delays.push(Math.max(0, roundTo(frameBrowserMs - (emitNodeMs + align.offsetMs), 2)));
-                } else {
-                  missing += 1;
-                }
-              }
-              const pct = delays.length > 0 ? percentiles(delays) : { p50: 0, p95: 0, p99: 0 };
-              return {
-                tile_index: n.tile_index,
-                leaf_id: n.leafId,
-                window_id: n.windowId,
-                expected_updates: sent.size,
-                observed_updates: delays.length,
-                missing_markers: missing,
-                p50: pct.p50,
-                p95: pct.p95,
-                p99: pct.p99,
-                max: delays.length > 0 ? roundTo(Math.max(...delays), 2) : 0,
-              };
-            });
-
-            const worstNeighborP99 =
-              neighborSummaries.length > 0
-                ? roundTo(Math.max(...neighborSummaries.map((n) => n.p99)), 2)
-                : null;
-            const totalMissing = neighborSummaries.reduce((acc, n) => acc + n.missing_markers, 0);
+            const {
+              summaries: neighborSummaries,
+              worstP99: worstNeighborP99,
+              totalMissing,
+              byTileIndex: neighborByTile,
+            } = summarizeNeighborDelays(neighborTiles, emittedAt, observedMap, align.offsetMs);
 
             const mixedObsSpecs = tiles.map((t) => {
-              const ns = neighborSummaries.find((n) => n.tile_index === t.tile_index);
+              const ns = neighborByTile.get(t.tile_index);
               return {
                 tile_index: t.tile_index,
                 leaf_id: t.leafId,
@@ -2826,42 +2781,21 @@ test.describe("Terminal Benchmark Suite", () => {
               const fObservedMap = await stopInPageNeighborScan(page);
               const fWallSec = Math.max((fEnd.wallMs - fStart.wallMs) / 1000, 0.001);
 
-              const fNeighborP99s: number[] = [];
-              let fMissing = 0;
-              const fNeighborStats = new Map<
-                number,
-                { expected: number; observed: number; missing: number }
-              >();
-              for (const n of liveNeighbors) {
-                const sent = floodEmittedAt.get(n.tile_index)!;
-                const obs = fObservedMap[n.tile_index] ?? {};
-                const delays: number[] = [];
-                let missing = 0;
-                for (const [seq, emitNodeMs] of sent.entries()) {
-                  const frameBrowserMs = obs[seq];
-                  if (typeof frameBrowserMs === "number") {
-                    delays.push(
-                      Math.max(0, roundTo(frameBrowserMs - (emitNodeMs + align.offsetMs), 2)),
-                    );
-                  } else {
-                    missing += 1;
-                  }
-                }
-                fMissing += missing;
-                fNeighborStats.set(n.tile_index, {
-                  expected: sent.size,
-                  observed: delays.length,
-                  missing,
-                });
-                if (delays.length > 0) {
-                  fNeighborP99s.push(roundTo(percentile(delays, 99), 2));
-                }
-              }
+              const {
+                worstP99: fWorstP99,
+                totalMissing: fMissing,
+                byTileIndex: fNeighborByTile,
+              } = summarizeNeighborDelays(
+                liveNeighbors,
+                floodEmittedAt,
+                fObservedMap,
+                align.offsetMs,
+              );
 
               const floodObservations = await collectSurfaceObservations(
                 page,
                 tiles.map((t) => {
-                  const st = fNeighborStats.get(t.tile_index);
+                  const st = fNeighborByTile.get(t.tile_index);
                   return {
                     tile_index: t.tile_index,
                     leaf_id: t.leafId,
@@ -2883,9 +2817,9 @@ test.describe("Terminal Benchmark Suite", () => {
                         }
                       : t.tile_index !== floodIdx
                         ? {
-                            expected_updates: st?.expected ?? 0,
-                            observed_updates: st?.observed ?? 0,
-                            missing_markers: st?.missing ?? 0,
+                            expected_updates: st?.expected_updates ?? 0,
+                            observed_updates: st?.observed_updates ?? 0,
+                            missing_markers: st?.missing_markers ?? 0,
                           }
                         : {}),
                   };
@@ -2902,8 +2836,7 @@ test.describe("Terminal Benchmark Suite", () => {
                 flood_tile_index: floodIdx,
                 duration_ms: roundTo(fEnd.wallMs - fStart.wallMs, 0),
                 focused_echo_ms: summarizeDistribution(floodEchoSamples),
-                worst_neighbor_update_p99_ms:
-                  fNeighborP99s.length > 0 ? Math.max(...fNeighborP99s) : null,
+                worst_neighbor_update_p99_ms: fWorstP99,
                 missing_markers: fMissing,
                 renderer_cpu_pct: roundTo(
                   ((fEnd.rendererCpuSec - fStart.rendererCpuSec) / fWallSec) * 100,

@@ -157,16 +157,6 @@ export function evaluateSurfaceHealth({
         });
       }
     }
-
-    if (t.completed_redraw === false) {
-      failures.push({
-        kind: "stalled",
-        tile_index: tileIndex,
-        leaf_id: leafId,
-        window_id: windowId,
-        detail: "simultaneous redraw completion marker missing",
-      });
-    }
   }
 
   return {

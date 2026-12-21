@@ -147,36 +147,36 @@ All 32 serial T0 benchmark invocations MUST run on an idle host using the single
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Worktree ran `just setup`, code equivalence between `4e0573c36` and `2d1ef94e3` is verified with zero code diffs, and the pinned `shllai/tmux` binary built cleanly from archive `b2eb1b7504f97863175de261dd8ead21b8380305` has recorded SHA256 and observed `stream-mux-paced` feature without touching live daemons or `~/.local/share/hexokit/perf/g2-261219/results/p2s-review/`
-- [ ] A-002 R2: `fab/plans/sahil/perf/26-12-20-phase2-stabilization-and-tuning.md` matches `/home/ubuntu/.local/share/hexokit/perf/g2-261220/plan.md` byte-for-byte
-- [ ] A-003 R3: `scripts/bench-terminal.sh` accepts opt-in `--only` tokens `surfaces` and `surface-echo` without breaking legacy defaults, and `app/frontend/playwright.bench.config.ts` uses `1280×800`, WebGL Chromium, `reducedMotion: "reduce"`, and adequate timeout
-- [ ] A-004 R4: `surface-echo` executes 30 idle trials, 30 pure-tmux baseline trials, and 25 sibling-flood trials over two real split TTY tiles on `SurfaceLayout` (never Board) and emits distinct `surface_echo_*` fields
-- [ ] A-005 R5: `surfaces` executes 1, 4, 9, and 16 real split TTYs on `SurfaceLayout` capturing cold open, 30 s idle CPU, 60 s mixed CPU + ≥75 rotated-focus echo trials + 250 ms aligned-clock neighbor updates (worst neighbor p99 + missing markers), per-tile bounds/renderer/context-loss/attach/FD telemetry, and separate flooding-neighbor and all-redrawing stress tables
-- [ ] A-006 R6: Surface failure detector flags stalled, blank, hidden, overlapping, and misrouted tiles (`valid: false` + `failures[]`), and self-verification evidence proves detection on both a deliberately stalled surface and a misrouted marker before scoring
-- [ ] A-007 R7: `scripts/bench-terminal-report.mjs` and `scripts/bench-terminal-report.test.mjs` pass `node --test` and handle both legacy and new Schema v1 JSON without mixing fixture samples
-- [ ] A-008 R8: Zero production files (`app/backend/`, `app/frontend/src/`, `app/desktop/src/`, `configs/`) are modified vs `4e0573c36`, all required verification gates pass, and the benchmark-only fixture was committed cleanly before measurement so every scored run records `git_dirty: false`
-- [ ] A-009 R9: All 32 serial local/WAN T0 runs completed in exact Latin-square round order using the single clean fixture SHA and pinned `tmux` binary under verified subshell-only tmux/qdisc isolation, with durable raw artifacts under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T0/` and separate diagnostic attribution traces for suspect misses
-- [ ] A-010 R10: `fab/plans/sahil/perf/26-12-21-g2-tty-t0-results.md` is complete with provenance, counts, validity audit, artifact paths, pooled/per-run scorecards, 2×2 factor diffs, first delayed stage per miss with reproducible evidence, ranked actionable T1–T4 tasks (owning repo, scope, retests, blockers), and explicit G2 hold status
+- [x] A-001 R1: Worktree ran `just setup`, code equivalence between `4e0573c36` and `2d1ef94e3` is verified with zero code diffs, and the pinned `shllai/tmux` binary built cleanly from archive `b2eb1b7504f97863175de261dd8ead21b8380305` has recorded SHA256 and observed `stream-mux-paced` feature without touching live daemons or `~/.local/share/hexokit/perf/g2-261219/results/p2s-review/`
+- [x] A-002 R2: `fab/plans/sahil/perf/26-12-20-phase2-stabilization-and-tuning.md` matches `/home/ubuntu/.local/share/hexokit/perf/g2-261220/plan.md` byte-for-byte
+- [x] A-003 R3: `scripts/bench-terminal.sh` accepts opt-in `--only` tokens `surfaces` and `surface-echo` without breaking legacy defaults, and `app/frontend/playwright.bench.config.ts` uses `1280×800`, WebGL Chromium, `reducedMotion: "reduce"`, and adequate timeout
+- [x] A-004 R4: `surface-echo` executes 30 idle trials, 30 pure-tmux baseline trials, and 25 sibling-flood trials over two real split TTY tiles on `SurfaceLayout` (never Board) and emits distinct `surface_echo_*` fields
+- [x] A-005 R5: `surfaces` executes 1, 4, 9, and 16 real split TTYs on `SurfaceLayout` capturing cold open, 30 s idle CPU, 60 s mixed CPU + ≥75 rotated-focus echo trials + 250 ms aligned-clock neighbor updates (worst neighbor p99 + missing markers), per-tile bounds/renderer/context-loss/attach/FD telemetry, and separate flooding-neighbor and all-redrawing stress tables
+- [x] A-006 R6: Surface failure detector flags stalled, blank, hidden, overlapping, and misrouted tiles (`valid: false` + `failures[]`), and self-verification evidence proves detection on both a deliberately stalled surface and a misrouted marker before scoring
+- [x] A-007 R7: `scripts/bench-terminal-report.mjs` and `scripts/bench-terminal-report.test.mjs` pass `node --test` and handle both legacy and new Schema v1 JSON without mixing fixture samples
+- [x] A-008 R8: Zero production files (`app/backend/`, `app/frontend/src/`, `app/desktop/src/`, `configs/`) are modified vs `4e0573c36`, all required verification gates pass, and the benchmark-only fixture was committed cleanly before measurement so every scored run records `git_dirty: false`
+- [x] A-009 R9: All 32 serial local/WAN T0 runs completed in exact Latin-square round order using the single clean fixture SHA and pinned `tmux` binary under verified subshell-only tmux/qdisc isolation, with durable raw artifacts under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T0/` and separate diagnostic attribution traces for suspect misses
+- [x] A-010 R10: `fab/plans/sahil/perf/26-12-21-g2-tty-t0-results.md` is complete with provenance, counts, validity audit, artifact paths, pooled/per-run scorecards, 2×2 factor diffs, first delayed stage per miss with reproducible evidence, ranked actionable T1–T4 tasks (owning repo, scope, retests, blockers), and explicit G2 hold status
 
 ### Behavioral Correctness
 
-- [ ] A-011 R3, R4, R7: Legacy `just bench-terminal` workloads (`switch`, `echo`, `flood`, `board`, `go`) and historical Schema v1 JSON snapshots remain fully readable and unaffected
-- [ ] A-012 R8, R9: Zero speculative fixes, threshold changes, queue changes, tags, releases, promotion, pin, or default changes exist in the PR diff
+- [x] A-011 R3, R4, R7: Legacy `just bench-terminal` workloads (`switch`, `echo`, `flood`, `board`, `go`) and historical Schema v1 JSON snapshots remain fully readable and unaffected
+- [x] A-012 R8, R9: Zero speculative fixes, threshold changes, queue changes, tags, releases, promotion, pin, or default changes exist in the PR diff
 
 ### Scenario Coverage
 
-- [ ] A-013 R6, R7: Unit tests and pre-scoring self-check explicitly exercise deliberately stalled and misrouted surfaces plus both legacy and new reporter schemas
-- [ ] A-014 R8: Verification gates (`node --test scripts/bench-terminal-report.test.mjs`, `just lint`, `just test-backend-race`, `just test-frontend`, `just test-e2e`, `just build`) ran cleanly in isolated subshells
+- [x] A-013 R6, R7: Unit tests and pre-scoring self-check explicitly exercise deliberately stalled and misrouted surfaces plus both legacy and new reporter schemas
+- [x] A-014 R8: Verification gates (`node --test scripts/bench-terminal-report.test.mjs`, `just lint`, `just test-backend-race`, `just test-frontend`, `just test-e2e`, `just build`) ran cleanly in isolated subshells
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R9: Every scored run's transport (`observed_relay`, `observed_encoding`, fallback flags), clean tree (`git_dirty: false`), loopback qdisc/WAN verification (`wan.observed.verified`), and surface validity (`valid: true`) are audited; any invalid run is retained and documented rather than silently dropped
-- [ ] A-016 R1, R9: Subprocess/benchmark execution never touches live `xk serve` daemons, live user tmux servers, shared checkouts, or foreign loopback qdiscs
+- [x] A-015 R9: Every scored run's transport (`observed_relay`, `observed_encoding`, fallback flags), clean tree (`git_dirty: false`), loopback qdisc/WAN verification (`wan.observed.verified`), and surface validity (`valid: true`) are audited; any invalid run is retained and documented rather than silently dropped
+- [x] A-016 R1, R9: Subprocess/benchmark execution never touches live `xk serve` daemons, live user tmux servers, shared checkouts, or foreign loopback qdiscs
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: Benchmark specs, helpers, and reporter changes match existing TypeScript/ESM/Bash style, use `execFileSync` with explicit argument arrays and timeouts (never shell strings), and avoid code duplication
-- [ ] A-018 Comment discipline: Comments state constraints/invariants only — no narration or change-ID/PR citations
+- [x] A-017 Pattern consistency: Benchmark specs, helpers, and reporter changes match existing TypeScript/ESM/Bash style, use `execFileSync` with explicit argument arrays and timeouts (never shell strings), and avoid code duplication
+- [x] A-018 Comment discipline: Comments state constraints/invariants only — no narration or change-ID/PR citations
 
 ## Notes
 
@@ -184,6 +184,10 @@ All 32 serial T0 benchmark invocations MUST run on an idle host using the single
 - Do NOT modify any production code under `app/backend/`, `app/frontend/src/`, `app/desktop/src/`, or `configs/`.
 - In every test/demo/benchmark subshell ONLY: `unset TMUX TMUX_PANE` and `export TMUX_TMPDIR="$(mktemp -d /tmp/hk-rig.XXXXXXXX)"`. Never unset `TMUX` in the interactive agent shell itself.
 - Stop after T0; human G2 remains on hold.
+
+## Deletion Candidates
+
+- None — this change adds opt-in live-TTY benchmark fixtures and reporting while intentionally preserving legacy workloads and Schema v1 compatibility.
 
 ## Assumptions
 

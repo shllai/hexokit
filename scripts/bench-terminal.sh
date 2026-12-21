@@ -26,7 +26,11 @@ usage: just bench-terminal [flags]
   --only <list>              Comma-separated subset of:
                              switch,echo,flood,board,surfaces,surfaces-1,
                              surfaces-4,surfaces-9,surfaces-16,surface-echo,go
-                             (default: switch,echo,flood,board,go)
+                             (default: switch,echo,flood,board,go).
+                             Note: `surfaces` runs all 4 scales together (~460s,
+                             exceeding the 6-minute Fast Feedback budget); run
+                             surfaces-1/4/9/16 independently and merge via
+                             `scripts/bench-terminal-report.mjs --merge`.
   --relay <auto|mux|legacy>  Pass RK_TERMINAL_MUX=<val> to backend (default: auto)
   --enc <zstd|none>          Pass RK_TERMINAL_ENC=<val> to backend (default: zstd)
   --tmux-bin <path>          Use custom tmux binary (prepends dirname to PATH and
