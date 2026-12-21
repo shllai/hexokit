@@ -1,0 +1,9 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-21T13:38:20Z"}
+{"args":"Execute T1 from /home/ubuntu/.local/share/hexokit/perf/g2-261220/plan.md targeting hexokit-perf only: trace and restore interactive echo latency (p50 \u003c= 21 ms, p99 \u003c= 40 ms)","cmd":"fab-new","event":"command","ts":"2026-12-21T13:38:20Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-21T13:39:56Z"}
+{"action":"exit","duration_s":103,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-21T13:40:03Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-21T13:44:07Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T13:44:23Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-21T13:45:55Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T13:59:56Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T14:12:43Z"}
