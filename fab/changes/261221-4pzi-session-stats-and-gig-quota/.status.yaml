@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,24 +32,26 @@ stage_metrics:
     intake: {started_at: "2026-12-21T07:40:27Z", driver: fab-new, iterations: 1, completed_at: "2026-12-21T07:47:55Z", first_started_at: "2026-12-21T07:40:27Z", active_s: 142}
     apply: {started_at: "2026-12-21T07:47:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:18:48Z", first_started_at: "2026-12-21T07:47:55Z", active_s: 1853}
     review: {started_at: "2026-12-21T08:18:48Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:34:52Z", first_started_at: "2026-12-21T08:18:48Z", active_s: 964}
-    hydrate: {started_at: "2026-12-21T08:34:52Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T08:34:52Z"}
+    hydrate: {started_at: "2026-12-21T08:34:52Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T08:37:26Z", first_started_at: "2026-12-21T08:34:52Z", active_s: 154}
+    ship: {started_at: "2026-12-21T08:37:26Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T08:37:26Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 2752
+    deleted: 81
+    net: 2671
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 2130
+        deleted: 81
+        net: 2049
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-21T08:18:48Z"
-    computed_at_stage: apply
+        added: 951
+        deleted: 1
+        net: 950
+    computed_at: "2026-12-21T08:37:26Z"
+    computed_at_stage: hydrate
+summary: Add cumulative session stats on pane context usage and local non-secret gig quota display
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T08:34:52Z
+last_updated: 2026-12-21T08:37:26Z
