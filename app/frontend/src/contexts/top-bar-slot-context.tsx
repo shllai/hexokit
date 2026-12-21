@@ -361,7 +361,9 @@ export function useRegisterTopBarSlot(slot: NonNullable<TopBarSlot>): void {
   useLayoutEffect(() => {
     setSlot(slot);
   }, [setSlot, slot]);
-  useEffect(() => () => setSlot(null), [setSlot]);
+  // Layout-phase unmount cleanup guarantees an outgoing route's clear runs
+  // before the incoming route's `useLayoutEffect` registration in the same commit.
+  useLayoutEffect(() => () => setSlot(null), [setSlot]);
 }
 
 /** Read the popout window's title (null outside the popout posture) — the

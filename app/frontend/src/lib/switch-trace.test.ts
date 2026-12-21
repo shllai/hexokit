@@ -247,7 +247,7 @@ describe("switch-trace", () => {
   });
 
   it("records opt-in route commit, focus, and paint stages when enabled and stays no-op when disabled", () => {
-    // Disabled fast path: none of the new T4 diagnostic stages record anything.
+    // Disabled fast path: none of the opt-in diagnostic stages record anything.
     expect(isSwitchTraceEnabled()).toBe(false);
     for (const stage of [
       "route_nav_start",

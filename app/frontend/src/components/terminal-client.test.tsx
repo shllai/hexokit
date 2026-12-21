@@ -1661,6 +1661,56 @@ describe("TerminalClient connection identity — (server, owning session), not w
     expect(observedFocused[observedFocused.length - 1]).toBeNull();
   });
 
+  it("preserves incoming focused terminal across a same-commit keyed TerminalClient swap (cross-server remount)", async () => {
+    let latestFocused: string | null = null;
+    function FocusObserver() {
+      const { focused } = useFocusedTerminal();
+      latestFocused = focused ? `${focused.server}:${focused.windowId}` : null;
+      return null;
+    }
+
+    const wsRef = createWsRef();
+    const view = render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+          <TerminalClient
+            key="srv-a"
+            server="srv-a"
+            sessionName="sess-a"
+            windowId="@0"
+            wsRef={wsRef}
+            registerFocus
+            scrollLocked={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await flushInit();
+    expect(latestFocused).toBe("srv-a:@0");
+
+    // Key change unmounts srv-a and mounts srv-b in one commit; layout-phase
+    // cleanup on srv-a must run before srv-b registers so focus never clobbers to null.
+    view.rerender(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+          <TerminalClient
+            key="srv-b"
+            server="srv-b"
+            sessionName="sess-b"
+            windowId="@1"
+            wsRef={wsRef}
+            registerFocus
+            scrollLocked={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    expect(latestFocused).toBe("srv-b:@1");
+  });
+
   it("still rides same-session switches via setWindowId (never switchWindow) when mux is true", async () => {
     const { view, renderAt } = createHarness({
       sessionName: "sess-a",

@@ -288,4 +288,47 @@ describe("TopBarSlotContext", () => {
     expect(screen.getByTestId("slot").textContent).toBe("rk:main:true");
     expect(latestGetSlot.current?.()?.windowName).toBe("tab-b");
   });
+
+  it("preserves the incoming slot on a same-commit keyed route swap (outgoing cleanup runs before incoming setup)", () => {
+    function RouteSlot({ server, sessionName }: { server: string; sessionName: string }) {
+      const slot = useMemo(
+        () => ({
+          sessions: [],
+          currentSession: null,
+          currentWindow: null,
+          server,
+          sessionName,
+          windowName: "tab",
+          sidebarOpen: true,
+          connected: true,
+          onNavigate: () => {},
+          onToggleSidebar: () => {},
+        }),
+        [server, sessionName],
+      );
+      useRegisterTopBarSlot(slot);
+      return null;
+    }
+
+    const { rerender } = render(
+      <TopBarSlotProvider>
+        <RouteSlot key="a" server="srv-a" sessionName="sess-a" />
+        <SlotView />
+      </TopBarSlotProvider>,
+    );
+    expect(screen.getByTestId("slot").textContent).toBe("srv-a:sess-a:true");
+
+    // Swapping keys unmounts "a" and mounts "b" in the same React commit.
+    // Because both registration and cleanup run in useLayoutEffect, "a"'s
+    // clear never runs after "b"'s registration to clobber the slot to null.
+    act(() => {
+      rerender(
+        <TopBarSlotProvider>
+          <RouteSlot key="b" server="srv-b" sessionName="sess-b" />
+          <SlotView />
+        </TopBarSlotProvider>,
+      );
+    });
+    expect(screen.getByTestId("slot").textContent).toBe("srv-b:sess-b:true");
+  });
 });

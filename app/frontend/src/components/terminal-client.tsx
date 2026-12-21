@@ -920,7 +920,10 @@ export const TerminalClient = memo(function TerminalClient({
     setFocused({ wsRef, containerRef, server, session: sessionName, windowId, focus: () => xtermRef.current?.focus() });
   }, [registerFocus, setFocused, wsRef, server, sessionName, windowId]);
 
-  useEffect(() => {
+  // Layout-phase unmount cleanup ensures an outgoing TerminalClient clears
+  // before a newly mounted sibling registers in the same commit (e.g. cross-
+  // server navigation where SurfaceLayout remounts under a new `key={server}`).
+  useLayoutEffect(() => {
     if (!registerFocus) return;
     return () => {
       setFocused(null);

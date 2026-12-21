@@ -106,39 +106,43 @@ Before merge to `hexokit-perf`, the candidate MUST pass:
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `just setup` completed, isolated subprocess protocol (`unset TMUX TMUX_PANE`, fresh private `TMUX_TMPDIR`, `lo` `noqueue`, T1 tmux binary `73cad4eae...`) verified, and Phase 1 post-T3 (`b64f44489`) stage-by-stage switch baseline (Local & WAN, `A` vs `D`) saved under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T4/`
-- [ ] A-002 R2: Demonstrated scheduling delay between `xterm_write_complete` and `route_update` / first animation frame is reduced in `app/frontend/src/app.tsx` / `app/frontend/src/components/terminal-client.tsx`, with `switch_cross_session_ms` strictly faster than `A` at `p50/p95/p99` and either `< 15 ms` p50 achieved or 60 Hz frame-interval distribution documented honestly with the target left open
-- [ ] A-003 R3: Unit and real-tmux Playwright E2E replay tests (`switch-selection-reversal.spec.ts` + frontend unit specs) cover delayed selection replies, rapid `A → B → A`, external tmux changes, Back/Forward, borrowed `@N/tty` windows, close/reconnect, fresh first-visible content, and keystroke destination with zero stale reversals or misdirected keystrokes
-- [ ] A-004 R4: Clean (`git_dirty: false`) paired Local & WAN benchmarks (`switch`, `switch --trace-switch`, `surface-echo`, `flood`, `surfaces` spot-check), full qualification (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E), and `fab/plans/sahil/perf/26-12-21-g2-tty-t4-results.md` are complete
+- [x] A-001 R1: `just setup` completed, isolated subprocess protocol (`unset TMUX TMUX_PANE`, fresh private `TMUX_TMPDIR`, `lo` `noqueue`, T1 tmux binary `73cad4eae...`) verified, and Phase 1 post-T3 (`b64f44489`) stage-by-stage switch baseline (Local & WAN, `A` vs `D`) saved under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T4/`
+- [x] A-002 R2: Demonstrated scheduling delay between `xterm_write_complete` and `route_update` / first animation frame is reduced in `app/frontend/src/app.tsx` / `app/frontend/src/components/terminal-client.tsx`, with `switch_cross_session_ms` strictly faster than `A` at `p50/p95/p99` and either `< 15 ms` p50 achieved or 60 Hz frame-interval distribution documented honestly with the target left open
+- [x] A-003 R3: Unit and real-tmux Playwright E2E replay tests (`switch-selection-reversal.spec.ts` + frontend unit specs) cover delayed selection replies, rapid `A → B → A`, external tmux changes, Back/Forward, borrowed `@N/tty` windows, close/reconnect, fresh first-visible content, and keystroke destination with zero stale reversals or misdirected keystrokes
+- [x] A-004 R4: Clean (`git_dirty: false`) paired Local & WAN benchmarks (`switch`, `switch --trace-switch`, `surface-echo`, `flood`, `surfaces` spot-check), full qualification (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E), and `fab/plans/sahil/perf/26-12-21-g2-tty-t4-results.md` are complete
 
 ### Behavioral Correctness
 
-- [ ] A-005 R2: `app/frontend/tests/bench/terminal-bench.spec.ts` `switch_cross_session_ms` animation-frame assertion is untouched, and stale outgoing terminal content is never registered or presented as fresh target content
-- [ ] A-006 R2: Opt-in switch tracing remains disabled by default (`isSwitchTraceEnabled() === false`) with zero overhead on the disabled fast path
-- [ ] A-007 R4: `switch_isolated_ms` WAN `p95/p99 ≤ A` with `0` trials `> 1 s`, every WAN switch `> 500 ms` (if any) is investigated in the report, and Local `surface_echo_idle_ms` (`p50 ≤ 21 ms`, `p99 ≤ 40 ms`) plus `flood` and `surfaces` controls show no regression
+- [x] A-005 R2: `app/frontend/tests/bench/terminal-bench.spec.ts` `switch_cross_session_ms` animation-frame assertion is untouched, and stale outgoing terminal content is never registered or presented as fresh target content
+- [x] A-006 R2: Opt-in switch tracing remains disabled by default (`isSwitchTraceEnabled() === false`) with zero overhead on the disabled fast path
+- [x] A-007 R4: `switch_isolated_ms` WAN `p95/p99 ≤ A` with `0` trials `> 1 s`, every WAN switch `> 500 ms` (if any) is investigated in the report, and Local `surface_echo_idle_ms` (`p50 ≤ 21 ms`, `p99 ≤ 40 ms`) plus `flood` and `surfaces` controls show no regression
 
 ### Scenario Coverage
 
-- [ ] A-008 R3: `switch-selection-reversal.spec.ts` passes on the isolated rig verifying delayed selection replies, rapid `A → B → A` (same-session & cross-session), external tmux changes, Back/Forward, borrowed `@N/tty` tiles, close/reconnect, fresh visible content, and exact target-pane keystroke delivery
-- [ ] A-009 R3: Existing switch and terminal E2E specs (`window-switch-transition.spec.ts`, `window-switch-waiting.spec.ts`, `external-switch-follow.spec.ts`, `connection-budget.spec.ts`, `echo-latency.spec.ts`) pass with zero regressions
+- [x] A-008 R3: `switch-selection-reversal.spec.ts` passes on the isolated rig verifying delayed selection replies, rapid `A → B → A` (same-session & cross-session), external tmux changes, Back/Forward, borrowed `@N/tty` tiles, close/reconnect, fresh visible content, and exact target-pane keystroke delivery
+- [x] A-009 R3: Existing switch and terminal E2E specs (`window-switch-transition.spec.ts`, `window-switch-waiting.spec.ts`, `external-switch-follow.spec.ts`, `connection-budget.spec.ts`, `echo-latency.spec.ts`) pass with zero regressions
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R2: Rejected, mismatched, superseded, unmounted, or route-left eager switches invoke `revert()` cleanly, restoring origin stream, identity refs, focus, and registry state with zero leaked timers or callbacks
-- [ ] A-011 R4: Stop rules are strictly observed — `git diff origin/hexokit-perf` contains zero edits to `shllai/tmux`, `configs/tmux/pinned-version.env`, default `RK_TERMINAL_MUX=legacy` / `RK_TERMINAL_ENC=zstd` / tracing-off flags, and zero tags, releases, or promotions
+- [x] A-010 R2: Rejected, mismatched, superseded, unmounted, or route-left eager switches invoke `revert()` cleanly, restoring origin stream, identity refs, focus, and registry state with zero leaked timers or callbacks
+- [x] A-011 R4: Stop rules are strictly observed — `git diff origin/hexokit-perf` contains zero edits to `shllai/tmux`, `configs/tmux/pinned-version.env`, default `RK_TERMINAL_MUX=legacy` / `RK_TERMINAL_ENC=zstd` / tracing-off flags, and zero tags, releases, or promotions
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency: New and modified TypeScript follows surrounding naming, type-narrowing (no unnecessary `as` casts), and hook/ref patterns in `app.tsx` and `terminal-client.tsx`
-- [ ] A-013 No unnecessary duplication: Existing helpers (`switch-overlay.ts`, `switch-trace.ts`, `terminal-client.tsx` registry/stream seams) are reused without duplicating logic
-- [ ] A-014 Test Intent Comments: Any added or modified Playwright `test()` in `app/frontend/tests/e2e/switch-selection-reversal.spec.ts` carries a JSDoc block with **Proves:** and numbered **Steps:** matching Constitution § Test Intent Comments
-- [ ] A-015 Comment discipline: Comments state invariants/contracts/non-obvious "why" only — no narration or change-ID provenance comments
+- [x] A-012 Pattern consistency: New and modified TypeScript follows surrounding naming, type-narrowing (no unnecessary `as` casts), and hook/ref patterns in `app.tsx` and `terminal-client.tsx`
+- [x] A-013 No unnecessary duplication: Existing helpers (`switch-overlay.ts`, `switch-trace.ts`, `terminal-client.tsx` registry/stream seams) are reused without duplicating logic
+- [x] A-014 Test Intent Comments: Any added or modified Playwright `test()` in `app/frontend/tests/e2e/switch-selection-reversal.spec.ts` carries a JSDoc block with **Proves:** and numbered **Steps:** matching Constitution § Test Intent Comments
+- [x] A-015 Comment discipline: Comments state invariants/contracts/non-obvious "why" only — no narration or change-ID provenance comments
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 

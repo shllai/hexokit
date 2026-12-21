@@ -7,15 +7,15 @@ issues: []
 progress:
     intake: done
     apply: done
-    review: active
-    hydrate: pending
+    review: done
+    hydrate: active
     ship: pending
     review-pr: pending
 plan:
     generated: true
     task_count: 5
     acceptance_count: 15
-    acceptance_completed: 0
+    acceptance_completed: 15
 confidence:
     certain: 6
     confident: 0
@@ -30,15 +30,16 @@ confidence:
         disambiguation: 97.5
 stage_metrics:
     intake: {started_at: "2026-12-21T20:34:48Z", driver: fab-new, iterations: 1, completed_at: "2026-12-21T20:41:02Z", first_started_at: "2026-12-21T20:34:48Z", active_s: 120}
-    apply: {started_at: "2026-12-21T20:41:02Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T22:27:27Z", first_started_at: "2026-12-21T20:41:02Z", active_s: 6385}
-    review: {started_at: "2026-12-21T22:27:27Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T22:27:27Z"}
+    apply: {started_at: "2026-12-21T22:36:40Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-21T22:40:59Z", first_started_at: "2026-12-21T20:41:02Z", active_s: 6644}
+    review: {started_at: "2026-12-21T22:40:59Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-21T22:42:57Z", first_started_at: "2026-12-21T22:27:27Z", active_s: 671}
+    hydrate: {started_at: "2026-12-21T22:42:57Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T22:42:57Z"}
 prs: []
 change_type_source: explicit
 base_branch: hexokit-perf
 true_impact:
-    added: 1545
+    added: 1680
     deleted: 275
-    net: 1270
+    net: 1405
     excluding:
         added: 1190
         deleted: 275
@@ -47,8 +48,8 @@ true_impact:
         added: 315
         deleted: 6
         net: 309
-    computed_at: "2026-12-21T22:27:27Z"
+    computed_at: "2026-12-21T22:40:59Z"
     computed_at_stage: apply
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T22:27:27Z
+last_updated: 2026-12-21T22:42:57Z

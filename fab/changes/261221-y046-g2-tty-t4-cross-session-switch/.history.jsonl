@@ -12,3 +12,17 @@
 {"action":"done","event":"task","task":"T005","ts":"2026-12-21T22:27:27Z"}
 {"action":"exit","driver":"fab-fff","duration_s":6385,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T22:27:27Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T22:27:27Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"c2cf34bb","rung":"pane","stage":"review","ts":"2026-12-21T22:28:50Z"}
+{"action":"end","cli":"pi","duration_s":439,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"c2cf34bb","rung":"pane","stage":"review","state":"done","ts":"2026-12-21T22:36:09Z"}
+{"action":"exit","duration_s":553,"event":"stage-transition","stage":"review","state":"failed","ts":"2026-12-21T22:36:40Z"}
+{"event":"review","result":"failed","ts":"2026-12-21T22:36:40Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T22:36:40Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T22:40:59Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T22:40:59Z"}
+{"action":"exit","driver":"fab-fff","duration_s":259,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T22:40:59Z"}
+{"action":"re-entry","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T22:40:59Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-neon","run":"22ac1d2a","rung":"pane","stage":"review","ts":"2026-12-21T22:40:59Z"}
+{"action":"end","cli":"pi","duration_s":98,"effort":"high","event":"dispatch","kind":"continuation","model":"google-vertex/gemini-4-neon","run":"22ac1d2a","rung":"pane","stage":"review","state":"done","ts":"2026-12-21T22:42:37Z"}
+{"action":"exit","driver":"fab-fff","duration_s":118,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-21T22:42:57Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-21T22:42:57Z"}
+{"event":"review","result":"passed","ts":"2026-12-21T22:42:57Z"}

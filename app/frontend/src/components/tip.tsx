@@ -71,7 +71,7 @@ export const TIP_WARM_WINDOW_MS = 500;
 const TIP_OFFSET_PX = 6;
 /** Viewport padding for the shift() middleware (matches the row flyout card). */
 const TIP_SHIFT_PADDING_PX = 8;
-/** Shared static middleware list so ActiveTip does not allocate per render. */
+/** Shared static middleware list so TipFloating does not allocate per render. */
 const TIP_MIDDLEWARE = [offset(TIP_OFFSET_PX), flip(), shift({ padding: TIP_SHIFT_PADDING_PX })];
 
 function isFocusVisibleTarget(el: HTMLElement, fromPointer: boolean): boolean {
@@ -216,9 +216,16 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
   const tooltipId = useId();
   const delayGroup = useDelayGroupContext();
   const [open, setOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const anchorElRef = useRef<HTMLElement | null>(null);
   const pointerDownRef = useRef(false);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const openTip = useCallback(() => {
+    delayGroup.setCurrentId(tooltipId);
+    setHasOpened(true);
+    setOpen(true);
+  }, [delayGroup, tooltipId]);
 
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -228,6 +235,13 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
   }, []);
 
   useEffect(() => clearHoverTimer, [clearHoverTimer]);
+
+  useEffect(() => {
+    if (!enabled) {
+      clearHoverTimer();
+      setOpen(false);
+    }
+  }, [enabled, clearHoverTimer]);
 
   const child = Children.only(children);
   const childProps = child.props as {
@@ -253,19 +267,19 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
   const startHover = useCallback(() => {
     clearHoverTimer();
     if (delayGroup.isInstantPhase) {
-      setOpen(true);
+      openTip();
       return;
     }
     const delayMs = resolveOpenDelayMs(delayGroup.delay);
     if (delayMs <= 0) {
-      setOpen(true);
+      openTip();
     } else {
       hoverTimerRef.current = setTimeout(() => {
         hoverTimerRef.current = null;
-        setOpen(true);
+        openTip();
       }, delayMs);
     }
-  }, [clearHoverTimer, delayGroup.delay, delayGroup.isInstantPhase]);
+  }, [clearHoverTimer, delayGroup.delay, delayGroup.isInstantPhase, openTip]);
 
   const stopHover = useCallback(() => {
     clearHoverTimer();
@@ -288,7 +302,7 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
 
   // Coarse pointer or no label: the control renders untouched — no reference
   // props, no portal, no ARIA wiring (the aria-label carries the name).
-  if (!enabled) return children;
+  if (!enabled || !label) return children;
 
   const existingDescribedBy = childProps["aria-describedby"];
   const describedBy = open
@@ -297,9 +311,11 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
       : tooltipId
     : existingDescribedBy;
 
-  // Keep the child element in a stable Fragment slot so mounting TipFloating
-  // only while open never remounts the anchored control, while skipping all
-  // Floating UI hooks on the dozens of closed Tips during route switches.
+  // Keep the child element in a stable Fragment slot so lazily mounting
+  // TipFloating on first open never remounts the anchored control, skips all
+  // Floating UI hooks on never-opened Tips during route switches, and keeps
+  // TipFloating mounted across close so FloatingDelayGroup's 500 ms cooldown
+  // timer resets the group back to 300 ms.
   return (
     <>
       {cloneElement(child, {
@@ -325,7 +341,7 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
           childProps.onFocus?.(e);
           if (isFocusVisibleTarget(e.currentTarget, fromPointer)) {
             clearHoverTimer();
-            setOpen(true);
+            openTip();
           }
         },
         onBlur: (e: FocusEvent<HTMLElement>) => {
@@ -335,10 +351,10 @@ export function Tip({ label, note, kbd, placement = "bottom", children }: TipPro
           childProps.onBlur?.(e);
         },
       })}
-      {open && (
+      {(open || hasOpened) && (
         <TipFloating
           tooltipId={tooltipId}
-          label={label!}
+          label={label}
           note={note}
           kbd={kbd}
           placement={placement}

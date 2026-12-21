@@ -43,13 +43,6 @@ import type { PaletteAction } from "@/components/command-palette";
  * chunk still loading), the route list is empty and the merged list holds the
  * global groups only — never the previous route's stale actions.
  */
-type PaletteActionsStateValue = {
-  /** Merged decorated list: the registered route actions followed by the
-   *  layout-level global groups, in that order. Reactive — identity changes
-   *  on every registration. */
-  allActions: PaletteAction[];
-};
-
 export type RouteActionsSource = PaletteAction[] | (() => PaletteAction[]);
 
 type PaletteActionsApiValue = {
