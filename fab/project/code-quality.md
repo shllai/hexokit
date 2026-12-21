@@ -27,13 +27,18 @@
 
 ## Verification
 
-Before considering a change complete, run these gates in order:
+Follow Constitution § Fast Feedback. Run tests through the repository's `just` recipes on the isolated rig. State the question and expected signal before choosing a check.
 
-0. **Go lint** — `just lint` (golangci-lint pinned in `scripts/lint.sh`, config `app/backend/.golangci.yml`)
-1. **Go tests** — `cd app/backend && go test ./...` (CI runs the whole backend suite under `-race` via `just test-backend-race`)
-2. **Frontend type check** — `cd app/frontend && npx tsc --noEmit`
-3. **Smoke check** — `just test` (runs backend + frontend + e2e tests)
-4. **Production build** — `just build`
+| Scope | Target | Deadline |
+|---|---|---|
+| One hypothesis | 30 seconds | 60 seconds |
+| Targeted regression | 1 minute | 2 minutes |
+| Suite shard or benchmark workload | 5 minutes | 6 minutes |
+
+- **Iteration** — Start with one failing case, package, spec or benchmark workload. Use file and line filters on `just test-e2e` or `--only` on `just bench-terminal`. Run a small fixture check before a matrix. A full E2E run is never a prerequisite for trying a hypothesis.
+- **Qualification** — Before merge, verify lint, backend including race checks, frontend types and tests, release checks, pinned tmux, CLI demos, E2E, production build and applicable desktop checks. Use the full CI results on the current head and bounded local checks for any gaps. `just test` is full local qualification. Keep measurement runs serial on an idle machine.
+- **Partitioning** — Split by historical runtime, with setup and cleanup headroom. Preserve assertions, sample counts, ordering constraints and representative inputs. Save results per unit with revision and configuration. Resume only unchanged, valid units within a run. A missing shard, timeout or incomplete measurement is never a pass.
+- **Diagnosis** — Record the failing stage, elapsed time, last progress and artifact path. Distinguish a busy rig from a slow test. Isolate the cause and change one variable before retrying. Keep full logs in artifacts and send concise results to the agent.
 
 **Control-gallery screenshot baselines**: the `/__controls` gallery drift guard is enforced by committed PNG baselines — `app/frontend/tests/e2e/control-gallery.spec.ts` compares fine- and coarse-pointer screenshots against `app/frontend/tests/e2e/control-gallery.spec.ts-snapshots/`. Any change to `control-gallery.tsx` or to classes the Control primitive emits is changed surface for that spec: run `just test-e2e "control-gallery"`, regenerate both baselines, and visually review the PNG diff (only the intended cells should change).
 
