@@ -1927,6 +1927,20 @@ export function SurfaceLayout({
       setTtyProgressByWindow(new Map(ttyProgressRef.current));
     });
   }, []);
+  const ttyProgressHandlersRef = useRef(
+    new Map<string, (state: number, value: number) => void>(),
+  );
+  const ttyProgressHandlerFor = useCallback(
+    (tileWinId: string) => {
+      let handler = ttyProgressHandlersRef.current.get(tileWinId);
+      if (!handler) {
+        handler = (state: number, value: number) => handleTtyProgress(tileWinId, state, value);
+        ttyProgressHandlersRef.current.set(tileWinId, handler);
+      }
+      return handler;
+    },
+    [handleTtyProgress],
+  );
   useEffect(
     () => () => {
       if (ttyProgressRafRef.current !== null) {
@@ -2091,17 +2105,37 @@ export function SurfaceLayout({
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
+    let rafId: number | null = null;
     const measure = () => {
       const r = el.getBoundingClientRect();
-      setContainerBox(
-        r.width > 0 && r.height > 0 ? { x: 0, y: 0, w: r.width, h: r.height } : null,
-      );
+      setContainerBox((prev) => {
+        if (!(r.width > 0 && r.height > 0)) {
+          return prev === null ? prev : null;
+        }
+        if (prev !== null && prev.w === r.width && prev.h === r.height) {
+          return prev;
+        }
+        return { x: 0, y: 0, w: r.width, h: r.height };
+      });
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      if (rafId !== null) return;
+      if (typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          measure();
+        });
+      } else {
+        measure();
+      }
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, []);
   const measured = containerBox !== null;
   const box = containerBox ?? NOMINAL_BOX;
@@ -2992,7 +3026,7 @@ export function SurfaceLayout({
             // Every tty mount feeds its TILE WINDOW's progress slot:
             // duplicates of one window fold idempotently into it, and a
             // foreign tty's progress renders on its own tile.
-            onProgressChange={(state, value) => handleTtyProgress(tileWinId, state, value)}
+            onProgressChange={ttyProgressHandlerFor(tileWinId)}
           />
         );
       }

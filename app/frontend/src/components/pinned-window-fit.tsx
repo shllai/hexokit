@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { memo, useCallback, useState, type ComponentProps } from "react";
 import { fitWindow } from "@/api/client";
 import type { PaletteAction } from "@/components/command-palette";
 import { Control } from "@/components/control";
@@ -91,19 +91,42 @@ export function PinnedWindowFit({
   );
 }
 
-export function TerminalFitTile({
+type TerminalFitTileProps = Omit<ComponentProps<typeof TerminalClient>, "onGridChange"> & {
+  pinnedWindow: WindowGeometry | null;
+};
+
+function windowGeometryEqual(a: WindowGeometry | null, b: WindowGeometry | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.sizePinned === b.sizePinned && a.width === b.width && a.height === b.height;
+}
+
+function areTerminalFitTilePropsEqual(
+  prev: TerminalFitTileProps,
+  next: TerminalFitTileProps,
+): boolean {
+  if (!windowGeometryEqual(prev.pinnedWindow, next.pinnedWindow)) return false;
+  const prevKeys = Object.keys(prev) as Array<keyof TerminalFitTileProps>;
+  const nextKeys = Object.keys(next) as Array<keyof TerminalFitTileProps>;
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const key of prevKeys) {
+    if (key === "pinnedWindow") continue;
+    if (!Object.is(prev[key], next[key])) return false;
+  }
+  return true;
+}
+
+export const TerminalFitTile = memo(function TerminalFitTile({
   pinnedWindow,
   ...terminalProps
-}: Omit<ComponentProps<typeof TerminalClient>, "onGridChange"> & {
-  pinnedWindow: WindowGeometry | null;
-}) {
+}: TerminalFitTileProps) {
   const [grid, setGrid] = useState<Grid | null>(null);
 
-  const onGridChange = (cols: number, rows: number) => {
+  const onGridChange = useCallback((cols: number, rows: number) => {
     setGrid((previous) =>
       previous?.cols === cols && previous.rows === rows ? previous : { cols, rows },
     );
-  };
+  }, []);
 
   return (
     <div className="flex-1 min-h-0 py-0.5 px-1 flex flex-col">
@@ -117,4 +140,4 @@ export function TerminalFitTile({
       <TerminalClient {...terminalProps} onGridChange={onGridChange} />
     </div>
   );
-}
+}, areTerminalFitTilePropsEqual);

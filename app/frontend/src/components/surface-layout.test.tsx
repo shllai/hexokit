@@ -141,6 +141,9 @@ type LayoutOverrides = {
   onBorrowSetDrop?: (leafAddrs: string[], tree: Layout) => void;
   onSplitPane?: (horizontal: boolean) => void;
   onClosePane?: () => void;
+  wsRef?: React.MutableRefObject<WebSocket | null>;
+  focusRef?: React.MutableRefObject<(() => void) | null>;
+  onSessionNotFound?: () => void;
   onRatioChange?: (index: number, pct: number) => void;
   onRatioCommit?: () => void;
   layoutRectsRef?: { current: (() => Map<string, Rect>) | null };
@@ -219,10 +222,10 @@ function layoutElement(overrides: LayoutOverrides = {}) {
       window={overrides.window === undefined ? FULL_WINDOW : overrides.window}
       isMobile={overrides.isMobile ?? false}
       mobileActiveSlot={overrides.mobileActiveSlot}
-      wsRef={{ current: null }}
-      focusRef={{ current: null }}
+      wsRef={overrides.wsRef ?? { current: null }}
+      focusRef={overrides.focusRef ?? { current: null }}
       scrollLocked={false}
-      onSessionNotFound={vi.fn()}
+      onSessionNotFound={overrides.onSessionNotFound ?? vi.fn()}
       codeReachable={overrides.codeReachable ?? true}
       onClose={overrides.onClose ?? vi.fn()}
       onApplyLayout={overrides.onApplyLayout ?? vi.fn()}
@@ -4327,5 +4330,244 @@ describe("SurfaceLayout popout (header Pop out / popout posture / popped-set pos
     expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/srv/1#tty`);
     fireEvent.click(splitBtns[1]);
     expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/srv/1#web/2`);
+  });
+});
+
+describe("SurfaceLayout T3 render deduplication and live-tile identity stability", () => {
+  const HOME_3 = makeWindow({
+    windowId: "@3",
+    name: "worker",
+    worktreePath: "/home/user/worker",
+    gitRoot: "/home/user/worker",
+  });
+
+  const mapsFor = (win3 = HOME_3) => ({
+    windowsById: new Map<string, WindowInfo>([
+      ["@1", STATUS_WINDOW],
+      ["@3", win3],
+    ]),
+    sessionNameByWindowId: new Map<string, string>([
+      ["@1", "sess"],
+      ["@3", "home-sess"],
+    ]),
+  });
+
+  it("skips tile re-renders on unchanged ResizeObserver rects and unrelated SSE snapshots while keeping onProgressChange stable", () => {
+    let roCallback: ResizeObserverCallback | null = null;
+    class CapturingResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", CapturingResizeObserver);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+
+    let width = 1200;
+    let height = 800;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: height,
+      width,
+      height,
+      toJSON: () => ({}),
+    }));
+
+    const stableWsRef = { current: null };
+    const stableFocusRef = { current: null };
+    const stableOnSessionNotFound = vi.fn();
+    const stableOnClose = vi.fn();
+    const stableOnApplyLayout = vi.fn();
+    const stableOnSplitPane = vi.fn();
+    const stableOnClosePane = vi.fn();
+
+    const stableOverrides = (win3 = HOME_3): LayoutOverrides => ({
+      ...mapsFor(win3),
+      wsRef: stableWsRef,
+      focusRef: stableFocusRef,
+      onSessionNotFound: stableOnSessionNotFound,
+      onClose: stableOnClose,
+      onApplyLayout: stableOnApplyLayout,
+      onSplitPane: stableOnSplitPane,
+      onClosePane: stableOnClosePane,
+    });
+
+    try {
+      const { rerender } = renderLayout({
+        layout: layoutOf("h(tty,@3/tty)"),
+        ...stableOverrides(),
+      });
+      const initialCalls = terminalSpy.mock.calls.map(([p]) => p as Record<string, unknown>);
+      const progressCb1 = initialCalls.find((p) => p.windowId === "@1")?.onProgressChange;
+      const progressCb3 = initialCalls.find((p) => p.windowId === "@3")?.onProgressChange;
+      expect(typeof progressCb1).toBe("function");
+      expect(typeof progressCb3).toBe("function");
+      terminalSpy.mockClear();
+
+      // Same 1200x800 rect -> containerBox equality guard returns prev -> 0 child re-renders.
+      act(() => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(terminalSpy).not.toHaveBeenCalled();
+
+      // Unrelated SSE snapshot (new Map + new WindowInfo object with identical geometry) -> 0 re-renders.
+      const updatedWin3 = makeWindow({
+        ...HOME_3,
+        name: "worker-renamed",
+      });
+      rerender(
+        layoutElement({
+          layout: layoutOf("h(tty,@3/tty)"),
+          ...stableOverrides(updatedWin3),
+        }),
+      );
+      expect(terminalSpy).not.toHaveBeenCalled();
+
+      // Genuine container resize updates containerBox without forcing unnecessary
+      // TerminalFitTile re-renders when tile props are unchanged.
+      width = 1400;
+      height = 900;
+      act(() => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(terminalSpy).not.toHaveBeenCalled();
+
+      // Focusing @3/tty re-renders both tiles for registerFocus while preserving
+      // the exact same onProgressChange callback references.
+      fireEvent.pointerDown(screen.getByTestId("surface-tile-tty-@3"));
+      const afterCalls = terminalSpy.mock.calls.map(([p]) => p as Record<string, unknown>);
+      expect(afterCalls.find((p) => p.windowId === "@1")?.onProgressChange).toBe(progressCb1);
+      expect(afterCalls.find((p) => p.windowId === "@3")?.onProgressChange).toBe(progressCb3);
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("preserves TerminalClient identity across split, resize, reorder, focus change, close, and reopen", () => {
+    measureGrid(1200, 800);
+    const stableWsRef = { current: null };
+    const stableFocusRef = { current: null };
+    const stableOnSessionNotFound = vi.fn();
+    const stableOverrides = (liveWindowIds = new Set(["@1", "@3"])): LayoutOverrides => ({
+      ...mapsFor(),
+      liveWindowIds,
+      wsRef: stableWsRef,
+      focusRef: stableFocusRef,
+      onSessionNotFound: stableOnSessionNotFound,
+    });
+    const propsFor = (winId: string) =>
+      terminalSpy.mock.calls
+        .map(([p]) => p as Record<string, unknown>)
+        .filter((p) => p.windowId === winId)
+        .at(-1);
+
+    const { rerender } = renderLayout({
+      layout: layoutOf("tty"),
+      ...stableOverrides(),
+    });
+    const bareMountNode = within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal");
+    const bareWsRef = propsFor("@1")?.wsRef;
+
+    // 1. Split: add @3/tty -> bare tty keeps its exact mounted DOM node and wsRef.
+    rerender(
+      layoutElement({
+        layout: layoutOf("h(tty,@3/tty)"),
+        ...stableOverrides(),
+      }),
+    );
+    expect(within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal")).toBe(
+      bareMountNode,
+    );
+    expect(propsFor("@1")?.wsRef).toBe(bareWsRef);
+    const foreignMountNode = within(screen.getByTestId("surface-tile-tty-@3")).getByTestId(
+      "mock-terminal",
+    );
+    expect(propsFor("@3")?.isolate).toBe(true);
+    expect(propsFor("@3")?.sessionName).toBe("home-sess");
+    expect(propsFor("@3")?.wsRef).not.toBe(bareWsRef);
+
+    // 2. Reorder: h(@3/tty,tty) -> BOTH tiles keep their exact mounted DOM nodes.
+    rerender(
+      layoutElement({
+        layout: layoutOf("h(@3/tty,tty)"),
+        ...stableOverrides(),
+      }),
+    );
+    expect(within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal")).toBe(
+      bareMountNode,
+    );
+    expect(within(screen.getByTestId("surface-tile-tty-@3")).getByTestId("mock-terminal")).toBe(
+      foreignMountNode,
+    );
+
+    // 3. Focus shift: focusing @3/tty flips registerFocus to @3 and off @1 without remounting.
+    fireEvent.pointerDown(screen.getByTestId("surface-tile-tty-@3"));
+    expect(propsFor("@3")?.registerFocus).toBe(true);
+    expect(propsFor("@1")?.registerFocus).toBe(false);
+    expect(within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal")).toBe(
+      bareMountNode,
+    );
+
+    // 4. Close @3/tty -> hide-never-unmount hides @3/tty without losing bare tty; reopen restores same node.
+    rerender(
+      layoutElement({
+        layout: layoutOf("tty"),
+        ...stableOverrides(),
+      }),
+    );
+    expect(screen.getByTestId("surface-tile-tty-@3").classList.contains("hidden")).toBe(true);
+    expect(propsFor("@3")?.hidden).toBe(true);
+    expect(within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal")).toBe(
+      bareMountNode,
+    );
+    expect(propsFor("@1")?.registerFocus).toBe(true);
+
+    rerender(
+      layoutElement({
+        layout: layoutOf("h(tty,@3/tty)"),
+        ...stableOverrides(),
+      }),
+    );
+    expect(screen.getByTestId("surface-tile-tty-@3").classList.contains("hidden")).toBe(false);
+    expect(within(screen.getByTestId("surface-tile-tty-@3")).getByTestId("mock-terminal")).toBe(
+      foreignMountNode,
+    );
+
+    // 5. Switch to window @2 (which has only bare tty) -> closed @3/tty unmounts while bare tty stays intact.
+    rerender(
+      layoutElement({
+        windowId: "@2",
+        layout: layoutOf("tty"),
+        ...stableOverrides(new Set(["@1", "@2", "@3"])),
+      }),
+    );
+    expect(screen.queryByTestId("surface-tile-tty-@3")).toBeNull();
+    expect(within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal")).toBe(
+      bareMountNode,
+    );
+
+    rerender(
+      layoutElement({
+        windowId: "@2",
+        layout: layoutOf("h(tty,@3/tty)"),
+        ...stableOverrides(new Set(["@1", "@2", "@3"])),
+      }),
+    );
+    expect(within(screen.getByTestId("surface-tile-tty")).getByTestId("mock-terminal")).toBe(
+      bareMountNode,
+    );
+    expect(within(screen.getByTestId("surface-tile-tty-@3")).getByTestId("mock-terminal")).not.toBe(
+      foreignMountNode,
+    );
   });
 });
