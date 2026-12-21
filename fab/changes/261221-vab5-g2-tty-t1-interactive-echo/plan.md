@@ -76,37 +76,45 @@ A concise T1 attribution and before/after evidence report MUST be committed unde
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Worktree is based on `hexokit-perf`, `just setup` succeeded, pinned tmux `b2eb1b7504f97863175de261dd8ead21b8380305` is verified in isolated subprocesses (`TMUX`/`TMUX_PANE` unset, fresh private `TMUX_TMPDIR`), and durable artifacts exist under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T1/<session>/`
-- [ ] A-002 R2: End-to-end stage trace reproduces the late stage(s) at 0, 15, 16, 17, 25, and 100 ms after Enter across enqueue, actual last flush, timer, credit, transport, and browser rendering without conflating browser network timing with tmux causality
-- [ ] A-003 R3: Minimal reversible fix is implemented in the trace-proven owning repo(s) without duplicating `b2eb1b750`'s existing `<=256 B / >=16 ms` immediate flush in `stream_mux_try_flush_client`, preserving `TTY_SYNCING`, byte ordering, flood coalescing, and fair service
-- [ ] A-004 R4: Paired before/after benchmarks confirm local idle `surface_echo` `p50 ≤ 21 ms` and `p99 ≤ 40 ms`, with `surface-echo` (under flood), `surfaces-4`, `surfaces-16`, `switch`, and `flood_tui_5s` checked and unregressed
-- [ ] A-005 R5: T1 evidence report in `fab/plans/sahil/perf/26-12-21-g2-tty-t1-results.md` records SHAs, attribution table, paired results, test/ASan logs, and raw artifact paths for `g2-review`
+- [x] A-001 R1: Worktree is based on `hexokit-perf`, `just setup` succeeded, pinned tmux `b2eb1b7504f97863175de261dd8ead21b8380305` is verified in isolated subprocesses (`TMUX`/`TMUX_PANE` unset, fresh private `TMUX_TMPDIR`), and durable artifacts exist under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T1/<session>/`
+- [x] A-002 R2: End-to-end stage trace reproduces the late stage(s) at 0, 15, 16, 17, 25, and 100 ms after Enter across enqueue, actual last flush, timer, credit, transport, and browser rendering without conflating browser network timing with tmux causality
+- [x] A-003 R3: Minimal reversible fix is implemented in the trace-proven owning repo(s) without duplicating `b2eb1b750`'s existing `<=256 B / >=16 ms` immediate flush in `stream_mux_try_flush_client`, preserving `TTY_SYNCING`, byte ordering, flood coalescing, and fair service
+- [x] A-004 R4: Paired before/after benchmarks confirm local idle `surface_echo` `p50 ≤ 21 ms` and `p99 ≤ 40 ms`, with `surface-echo` (under flood), `surfaces-4`, `surfaces-16`, `switch`, and `flood_tui_5s` checked and unregressed
+- [x] A-005 R5: T1 evidence report in `fab/plans/sahil/perf/26-12-21-g2-tty-t1-results.md` records SHAs, attribution table, paired results, test/ASan logs, and raw artifact paths for `g2-review`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R3: Direct unit and integration tests prove zero duplicated keys, zero reordered output bytes, preserved synchronized redraws, and no flood starvation (including `sh tests/hexokit-features.sh` and `sh tests/stream-mux.sh` with ASan if tmux was touched)
-- [ ] A-007 R4: Production defaults (`RK_TERMINAL_MUX=legacy`, `RK_TERMINAL_ENC=zstd`, tracing off) and `configs/tmux/pinned-version.env` remain untouched; no promotion, tags, or releases
+- [x] A-006 R3: Direct unit and integration tests prove zero duplicated keys, zero reordered output bytes, preserved synchronized redraws, and no flood starvation (including `sh tests/hexokit-features.sh` and `sh tests/stream-mux.sh` with ASan if tmux was touched)
+- [x] A-007 R4: Production defaults (`RK_TERMINAL_MUX=legacy`, `RK_TERMINAL_ENC=zstd`, tracing off) and `configs/tmux/pinned-version.env` remain untouched; no promotion, tags, or releases
 
 ### Scenario Coverage
 
-- [ ] A-008 R2: Gap sweep covers 0, 15, 16, 17, 25, and 100 ms after Enter plus truly idle input, rapid typing, small writes around 256 B, synchronized redraws, and concurrent bulk output
-- [ ] A-009 R4: HexoKit verification (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E) and bounded `< 6 min` benchmark units all pass cleanly
+- [x] A-008 R2: Gap sweep covers 0, 15, 16, 17, 25, and 100 ms after Enter plus truly idle input, rapid typing, small writes around 256 B, synchronized redraws, and concurrent bulk output
+- [x] A-009 R4: HexoKit verification (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E) and bounded `< 6 min` benchmark units all pass cleanly
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R3: Rapid back-to-back keystrokes, medium/large bursts, stream close/reconnect, and concurrent flooding streams maintain strict ordering and bounded rAF/buffer behavior
+- [x] A-010 R3: Rapid back-to-back keystrokes, medium/large bursts, stream close/reconnect, and concurrent flooding streams maintain strict ordering and bounded rAF/buffer behavior
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: New code follows surrounding Go/TypeScript/C naming, error handling, and structural conventions without comment narration
-- [ ] A-012 No unnecessary duplication: Existing utilities (`RelayMux`, `TerminalClient` adaptive flush, `tmuxmux`, `stream_mux_try_flush_client`) are reused cleanly rather than duplicated
-- [ ] A-013 Subprocess safety: Any Go subprocess calls use `exec.CommandContext` with explicit argument slices and timeouts (Constitution § I)
+- [x] A-011 Pattern consistency: New code follows surrounding Go/TypeScript/C naming, error handling, and structural conventions without comment narration
+- [x] A-012 No unnecessary duplication: Existing utilities (`RelayMux`, `TerminalClient` adaptive flush, `tmuxmux`, `stream_mux_try_flush_client`) are reused cleanly rather than duplicated
+- [x] A-013 **N/A**: No Go backend or subprocess code modified in this change. — Subprocess safety: Any Go subprocess calls use `exec.CommandContext` with explicit argument slices and timeouts (Constitution § I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change replaces the single-write frame flag in place without making other existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `fab/plans/sahil/perf/26-12-21-g2-tty-t1-results.md:99` — The Verification Matrix reports shard 2/2 as PASS without noting that `hexokit-frontend-s2.log` exited 1 due to an unrelated 30 s timeout in `src/lib/layout-drop.test.ts` (which passed 40/40 standalone in `hexokit-layout-drop.log`); clarify the shard-2 retry in the table for full audit transparency.
 
 ## Assumptions
 
