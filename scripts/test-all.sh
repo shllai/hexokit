@@ -15,10 +15,14 @@ echo "Log: $LOG"
 # Phases invoke the existing just recipes — never their bodies — so each
 # phase's own dependencies (e.g. _ensure-tmux-conf before test-backend) are
 # preserved and future recipe edits are inherited automatically.
-names=(backend pinned-tmux release demo frontend e2e)
-recipes=(test-backend test-pinned-tmux test-release test-demo test-frontend test-e2e)
-statuses=("not-run" "not-run" "not-run" "not-run" "not-run" "not-run")
-durations=("-" "-" "-" "-" "-" "-")
+names=(feedback backend pinned-tmux release demo frontend e2e)
+recipes=(test-feedback test-backend test-pinned-tmux test-release test-demo test-frontend test-e2e)
+statuses=()
+durations=()
+for _ in "${names[@]}"; do
+  statuses+=(not-run)
+  durations+=(-)
+done
 total=${#names[@]}
 overall=0
 

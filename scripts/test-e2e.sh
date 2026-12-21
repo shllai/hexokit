@@ -110,9 +110,9 @@ if command -v flock >/dev/null 2>&1; then
   # 2>/dev/null` redirects the SHELL's stderr permanently.
   if { exec {_wt_lock_fd}>>"$_wt_lock_file"; } 2>/dev/null; then
     if ! flock -n "$_wt_lock_fd"; then
-      echo "e2e lock: another run holds this worktree's rig — waiting (up to 30m)" >&2
-      if ! flock -w 1800 "$_wt_lock_fd"; then
-        echo "ERROR: e2e lock: timed out after 30m waiting for $_wt_lock_file — another just test-e2e in this worktree is still running (or a process it started is holding the lock); this run did not touch the rig." >&2
+      echo "e2e lock: another run holds this worktree's rig — waiting (up to 30s)" >&2
+      if ! flock -w 30 "$_wt_lock_fd"; then
+        echo "ERROR: e2e lock: timed out after 30s waiting for $_wt_lock_file — another just test-e2e in this worktree is still running (or a process it started is holding the lock); this run did not touch the rig." >&2
         exit 1
       fi
     fi
@@ -572,8 +572,11 @@ if command -v flock >/dev/null 2>&1; then
   done
   if [ -z "$_e2e_lock_fd" ]; then
     if { exec {fd}>>"/tmp/rk-e2e-slot-$(id -u)-0"; } 2>/dev/null; then
-      echo "e2e throttle: all $E2E_SLOTS slot(s) busy — blocking on slot 0 (tune via RK_E2E_SLOTS)"
-      flock "$fd"
+      echo "e2e throttle: all $E2E_SLOTS slot(s) busy — waiting up to 30s on slot 0 (tune via RK_E2E_SLOTS)"
+      if ! flock -w 30 "$fd"; then
+        echo "ERROR: e2e throttle: slot 0 busy after 30s. Reschedule this shard." >&2
+        exit 1
+      fi
       _e2e_lock_fd=$fd
     else
       echo "e2e throttle: cannot open slot files — running unthrottled" >&2
