@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1010,7 +1011,24 @@ func TestDeriveConversationAvailable(t *testing.T) {
 			"claude:5d80479e-8f25-46cd-a0d4-e51435508a37": {Path: "/chats/claude.jsonl"},
 		},
 	})
-	locator := gigfacts.NewChatLocator(func() gigfacts.Facts { return facts })
+	probeGate := make(chan struct{})
+	probeDone := make(chan struct{}, 1)
+	var gateOnce sync.Once
+	closeGate := func() { gateOnce.Do(func() { close(probeGate) }) }
+	t.Cleanup(closeGate)
+
+	locator := gigfacts.NewChatLocatorResolved(func() gigfacts.Facts { return facts }, func(ctx context.Context, ref string) (gigfacts.ChatLocation, error) {
+		if strings.HasPrefix(ref, "kimi:") {
+			<-probeGate
+			defer func() {
+				select {
+				case probeDone <- struct{}{}:
+				default:
+				}
+			}()
+		}
+		return gigfacts.ChatPath(ctx, ref)
+	})
 	SetConversationLocator(locator)
 	t.Cleanup(func() { SetConversationLocator(nil) })
 
@@ -1029,13 +1047,15 @@ func TestDeriveConversationAvailable(t *testing.T) {
 	}
 	// A kimi ref the fake gig cannot find: false for now (its background
 	// probe answers on a later tick), and the derive call itself never
-	// blocked on gig.
+	// blocked on gig (proven by probeGate remaining closed while Available returns).
 	if deriveConversationAvailable("kimi", "session_5d80479e-8f25-46cd-a0d4-e51435508a37") {
 		t.Error("an unresolved kimi chat must be false on its first tick")
 	}
 	if calls := testutil.ReadGigCalls(t, log); len(calls) != 1 {
-		t.Errorf("gig calls = %d, want 1 (the warm-up; the tick probes in the background)", len(calls))
+		t.Errorf("gig calls = %d, want 1 before background probe runs", len(calls))
 	}
+	closeGate()
+	<-probeDone
 
 	// An export CLI answers from facts alone: installed and a matching id.
 	if !deriveConversationAvailable("opencode", "ses_0123456789abABCDEFGHIJKLMN") {

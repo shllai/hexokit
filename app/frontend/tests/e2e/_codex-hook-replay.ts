@@ -4,11 +4,12 @@
  * Codex invocation. A harmless executable named codex/claude owns each pane,
  * giving the production hook a real, live, comm-validated parent process.
  * No state option is set by the fixture: only rk's installed hook mappings
- * write lifecycle state. `rk agent setup` installs them through gig's
- * `events install` (played by the fixture gig on PATH), and each fire runs
- * the installed argv exactly as written — the executable included, verified
- * to resolve inside the throwaway rig, so a dangling launcher fails the spec.
- * All agent configuration lives under a fresh temp dir.
+ * write lifecycle state. `xk agent setup` installs them through gig's hooks
+ * relay (`hooks install` + `hooks subscribe`, played by the fixture gig on
+ * PATH), and each fire runs the installed subscriber argv exactly as written —
+ * the executable included, verified to resolve inside the throwaway rig, so a
+ * dangling launcher fails the spec. All agent configuration lives under a fresh
+ * temp dir.
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -98,29 +99,87 @@ type HookRow = { matcher?: string; hooks: Array<{ command?: string }> };
 type HookConfig = { hooks: Record<string, HookRow[]> };
 type State = "active" | "waiting" | "idle";
 
-const INSTALLED = /^\/bin\/sh -c '\( (.*) \) >\/dev\/null 2>&1; exit 0' gig-events:hexokit$/;
+const INSTALLED_HEXOKIT = /^\/bin\/sh -c '\( (.*) \) >\/dev\/null 2>&1; exit 0' gig-events:hexokit$/;
+const INSTALLED_RELAY = /^\/bin\/sh -c '\( (.*) \) >\/dev\/null 2>&1; exit 0' gig-events:gig$/;
 const QUOTE = "'\\''";
 
 // The wrapper an older xk installed itself (the Before side of a demo built
 // from a base ref): its first rung names the executable, agent and state.
 const LEGACY_WRAPPER = /^\/bin\/sh -c '\[ -n "\$TMUX_PANE" \] \|\| exit 0; "(\/[^"]+)" agent hook --agent ([a-z][a-z0-9-]*) (active|waiting|idle|stamp) /;
 
+type InstalledMatch = {
+  args: string[];
+  moment: string;
+  relay: boolean;
+};
+
+function parseSubscriberArgv(path: string): string[] {
+  if (!existsSync(path)) return [];
+  const text = readFileSync(path, "utf8");
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("argv_json:")) {
+      const parsed: unknown = JSON.parse(line.slice("argv_json:".length).trim());
+      return Array.isArray(parsed) && parsed.every((item) => typeof item === "string") ? parsed : [];
+    }
+  }
+  const argv: string[] = [];
+  let inArgv = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^argv:\s*$/.test(line)) {
+      inArgv = true;
+      continue;
+    }
+    if (inArgv) {
+      const m = line.match(/^\s+-\s+(.*)$/);
+      if (!m) break;
+      argv.push(m[1].replace(/^['"]|['"]$/g, ""));
+    }
+  }
+  return argv;
+}
+
 // installedArgs recovers the argv an installed command runs — the executable
 // (argv[0], the launcher or stable path setup chose) included — or [] when the
 // command is not hexokit's `agent hook` line for this agent. It reads gig's
-// quoted line and, for a recording built from an older ref, the old wrapper.
+// v0.7.0 relay line + subscriber registration, gig's legacy `gig-events:hexokit`
+// line, and (for recordings built from an older ref) the old wrapper.
 // The pane's runner execs argv[0] itself, so a dangling install fails the fire.
-function installedArgs(command: string, agent: string): string[] {
+function installedArgs(command: string, agent: string, subscriberArgv: string[]): InstalledMatch {
   const legacy = command.match(LEGACY_WRAPPER);
   if (legacy) {
     const [, executable, name, state] = legacy;
-    return name === agent ? [executable, "agent", "hook", "--agent", name, state] : [];
+    return name === agent
+      ? { args: [executable, "agent", "hook", "--agent", name, state], moment: state, relay: false }
+      : { args: [], moment: "", relay: false };
   }
-  const body = command.match(INSTALLED)?.[1];
-  if (!body?.startsWith(QUOTE) || !body.endsWith(QUOTE)) return [];
-  const argv = body.slice(QUOTE.length, -QUOTE.length).split(`${QUOTE} ${QUOTE}`);
-  const [, verb, sub, flag, name] = argv;
-  return verb === "agent" && sub === "hook" && flag === "--agent" && name === agent ? argv : [];
+  const hexokitBody = command.match(INSTALLED_HEXOKIT)?.[1];
+  if (hexokitBody?.startsWith(QUOTE) && hexokitBody.endsWith(QUOTE)) {
+    const argv = hexokitBody.slice(QUOTE.length, -QUOTE.length).split(`${QUOTE} ${QUOTE}`);
+    const [, verb, sub, flag, name] = argv;
+    if (verb === "agent" && sub === "hook" && flag === "--agent" && name === agent) {
+      return { args: argv, moment: argv[argv.length - 1] ?? "", relay: false };
+    }
+    return { args: [], moment: "", relay: false };
+  }
+  const relayBody = command.match(INSTALLED_RELAY)?.[1];
+  if (relayBody?.startsWith(QUOTE) && relayBody.endsWith(QUOTE)) {
+    const argv = relayBody.slice(QUOTE.length, -QUOTE.length).split(`${QUOTE} ${QUOTE}`);
+    const [, hooksCmd, emitCmd, cliFlag, cliName, momentFlag, moment] = argv;
+    if (
+      hooksCmd === "hooks" &&
+      emitCmd === "emit" &&
+      cliFlag === "--cli" &&
+      cliName === agent &&
+      momentFlag === "--moment" &&
+      moment &&
+      subscriberArgv[1] === "agent" &&
+      subscriberArgv[2] === "hook" &&
+      subscriberArgv.includes("--gig-event")
+    ) {
+      return { args: subscriberArgv, moment, relay: true };
+    }
+  }
+  return { args: [], moment: "", relay: false };
 }
 
 function tmux(args: string[]): string {
@@ -134,6 +193,7 @@ export class HookReplay {
   readonly windowId: string;
   private sequence = 0;
   private readonly mappings: HookConfig;
+  private readonly subscriberArgv: string[];
   private readonly runtimeSocket?: string;
 
   constructor(readonly agent: "codex" | "claude" = "codex", runtimeReplay = false) {
@@ -164,6 +224,7 @@ export class HookReplay {
     execFileSync(binary, ["agent", "setup", "--yes"], { env, timeout: 30_000, stdio: "pipe" });
     const config = agent === "codex" ? join(home, ".codex/hooks.json") : join(home, ".claude/settings.json");
     this.mappings = JSON.parse(readFileSync(config, "utf8"));
+    this.subscriberArgv = parseSubscriberArgv(join(home, ".config/gig/subscribers.d/hexokit.yaml"));
     killSession(this.session);
     // Multiple command arguments use tmux's direct-exec form, not sh -c.
     const runtimeHome = process.env.RK_CODEX_REPLAY_HOME;
@@ -207,7 +268,8 @@ export class HookReplay {
     const row = this.mappings.hooks[event]?.find((entry) => !entry.matcher ||
       entry.matcher.split("|").includes(String(extra.notification_type ?? extra.tool_name ?? "")));
     const command = row?.hooks[0]?.command;
-    const args = command ? installedArgs(command, this.agent) : [];
+    const match = command ? installedArgs(command, this.agent, this.subscriberArgv) : { args: [], moment: "", relay: false };
+    const args = match.args;
     if (command && args.length === 0) throw new Error(`unrecognized installed hook: ${event}`);
     if (args.length > 0) {
       // The installed executable must exist (realpathSync throws on a dangling
@@ -219,10 +281,26 @@ export class HookReplay {
       }
     }
     const sequence = ++this.sequence;
-    const payload = {
+    const rawPayload = {
       session_id: SESSION_ID, turn_id: TURN_ID, transcript_path: this.transcript,
       cwd: this.directory, hook_event_name: event, permission_mode: "default", ...extra,
     };
+    const payload = match.relay
+      ? {
+          schema: 1,
+          cli: this.agent,
+          moment: match.moment,
+          session_id: String(rawPayload.session_id ?? ""),
+          chat: "",
+          source: "source" in rawPayload && typeof rawPayload.source === "string" ? rawPayload.source : "",
+          mid_turn: match.moment === "session_start" && "source" in rawPayload && rawPayload.source === "compact",
+          idle: match.moment === "idle" ? ("fullyIdle" in rawPayload && typeof rawPayload.fullyIdle === "boolean" ? rawPayload.fullyIdle : true) : false,
+          cancelled: match.moment === "idle" && "terminationReason" in rawPayload && rawPayload.terminationReason === "USER_CANCELED",
+          pid: null,
+          observed_at: new Date().toISOString(),
+          raw: rawPayload,
+        }
+      : rawPayload;
     const pending = join(this.directory, "pending.json");
     writeFileSync(pending, JSON.stringify({ Sequence: sequence, Args: args, Payload: payload, Label: label }));
     renameSync(pending, join(this.directory, "request.json"));
