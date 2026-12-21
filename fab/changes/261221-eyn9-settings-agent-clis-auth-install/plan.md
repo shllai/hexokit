@@ -159,49 +159,60 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `gigfacts.CLI` decodes `verified`, `meta`, `home`, `auth`, `install` (including `acp_adapter`), and `can.approval`/`can.acp`; `cacheVersion` is `6` and rejects v5 cache files; `gigsettings.CLICan` includes `approval` and `acp`.
-- [ ] A-002 R2: `gigfacts.AuthStatus` runs `gig auth status --json` with bounded timeout (`15s`), uses named `AuthStatusValue` type with `ParseAuthStatus`, rejects null result, and exposes no secrets.
-- [ ] A-003 R3: `gigfacts.CLIInstall` and `gigfacts.CLIUpgrade` validate `cli` and optional `method` via `validate.ValidateIdentifier`, use named `CLIAction`/`CLITarget` types with `Parse*`, run via `gigsettings.Exec` with `180s` live / `15s` dry-run timeout, and never hold preset `writeMu` or daemon locks.
-- [ ] A-004 R4: `GET /api/gig/clis/status` returns `{"installed":false}` when `gig` is absent, and otherwise returns merged CLI metadata, auth status/login hints, install methods, `acp_adapter.installed` probe, and capabilities.
-- [ ] A-005 R5: `POST /api/gig/clis/install` and `POST /api/gig/clis/upgrade` accept `{cli, method?, acp?, dry_run?}`, return structured `CLIInstallResult`, and trigger `s.gigFactsRefresh` on live success only.
-- [ ] A-006 R6: `app/frontend/src/api/client.ts` exports typed `getGigClisStatus`, `installGigCli`, and `upgradeGigCli` matching backend contracts.
-- [ ] A-007 R7: `AgentClisSection` renders inside Settings → Agents with CLI icon, display name, safe homepage link, installed badge, auth pill, copyable login command when unauthenticated, method selector, Install/Upgrade + ACP buttons, per-row in-flight state, inline feedback, and post-success refresh on desktop and mobile viewports.
-- [ ] A-008 R8: `SETTINGS_PLACES.agentClis` (`agents/clis`) and command palette entry `Settings: Agent CLIs` (`settings-agent-clis`) navigate directly to the Agent CLIs section.
+- [x] A-001 R1: `gigfacts.CLI` decodes `verified`, `meta`, `home`, `auth`, `install` (including `acp_adapter`), and `can.approval`/`can.acp`; `cacheVersion` is `6` and rejects v5 cache files; `gigsettings.CLICan` includes `approval` and `acp`.
+- [x] A-002 R2: `gigfacts.AuthStatus` runs `gig auth status --json` with bounded timeout (`15s`), uses named `AuthStatusValue` type with `ParseAuthStatus`, rejects null result, and exposes no secrets.
+- [x] A-003 R3: `gigfacts.CLIInstall` and `gigfacts.CLIUpgrade` validate `cli` and optional `method` via `validate.ValidateIdentifier`, use named `CLIAction`/`CLITarget` types with `Parse*`, run via `gigsettings.Exec` with `180s` live / `15s` dry-run timeout, and never hold preset `writeMu` or daemon locks.
+- [x] A-004 R4: `GET /api/gig/clis/status` returns `{"installed":false}` when `gig` is absent, and otherwise returns merged CLI metadata, auth status/login hints, install methods, `acp_adapter.installed` probe, and capabilities.
+- [x] A-005 R5: `POST /api/gig/clis/install` and `POST /api/gig/clis/upgrade` accept `{cli, method?, acp?, dry_run?}`, return structured `CLIInstallResult`, and trigger `s.gigFactsRefresh` on live success only.
+- [x] A-006 R6: `app/frontend/src/api/client.ts` exports typed `getGigClisStatus`, `installGigCli`, and `upgradeGigCli` matching backend contracts.
+- [x] A-007 R7: `AgentClisSection` renders inside Settings → Agents with CLI icon, display name, safe homepage link, installed badge, auth pill, copyable login command when unauthenticated, method selector, Install/Upgrade + ACP buttons, per-row in-flight state, inline feedback, and post-success refresh on desktop and mobile viewports.
+- [x] A-008 R8: `SETTINGS_PLACES.agentClis` (`agents/clis`) and command palette entry `Settings: Agent CLIs` (`settings-agent-clis`) navigate directly to the Agent CLIs section.
 
 ### Behavioral Correctness
 
-- [ ] A-009 R4: When `gig auth status` omits a CLI present in `gigfacts.Read`, `GET /api/gig/clis/status` synthesizes `not_installed` for uninstalled CLIs and `unknown` with `cli.Auth.Login` for installed CLIs.
-- [ ] A-010 R5: Live `POST /api/gig/clis/{install,upgrade}` refreshes daemon `gigfacts` without restart; `dry_run: true` and non-zero package-manager exit do not trigger refresh.
-- [ ] A-011 R7: When `gig` is not installed on the host, Settings → Agents does not render `AgentClisSection` or issue failing actions, preserving the existing `gig-not-installed` guidance.
+- [x] A-009 R4: When `gig auth status` omits a CLI present in `gigfacts.Read`, `GET /api/gig/clis/status` synthesizes `not_installed` for uninstalled CLIs and `unknown` with `cli.Auth.Login` for installed CLIs.
+- [x] A-010 R5: Live `POST /api/gig/clis/{install,upgrade}` refreshes daemon `gigfacts` without restart; `dry_run: true` and non-zero package-manager exit do not trigger refresh.
+- [x] A-011 R7: When `gig` is not installed on the host, Settings → Agents does not render `AgentClisSection` or issue failing actions, preserving the existing `gig-not-installed` guidance.
 
 ### Scenario Coverage
 
-- [ ] A-012 R9: Go unit tests in `gigfacts/clis_test.go` and `api/gig_clis_test.go` pass under `just test-backend`.
-- [ ] A-013 R9: Frontend unit tests in `client.test.ts`, `settings-agent-clis.test.tsx`, `settings-agents-panel.test.tsx`, `agent-presets-settings.test.ts`, and `settings-address.test.ts` pass under `just test-frontend`.
-- [ ] A-014 R9: Playwright E2E specs `settings-agent-clis.spec.ts` and `settings-agents.spec.ts` pass on both desktop and mobile viewports, with file-header and per-`test()` JSDoc `Proves:`/`Steps:` intent comments.
-- [ ] A-015 R9: Demo spec `app/frontend/tests/demo/settings-agent-clis.demo.ts` exists and exercises the new section cleanly on desktop and mobile.
+- [x] A-012 R9: Go unit tests in `gigfacts/clis_test.go` and `api/gig_clis_test.go` pass under `just test-backend`.
+- [x] A-013 R9: Frontend unit tests in `client.test.ts`, `settings-agent-clis.test.tsx`, `settings-agents-panel.test.tsx`, `agent-presets-settings.test.ts`, and `settings-address.test.ts` pass under `just test-frontend`.
+- [x] A-014 R9: Playwright E2E specs `settings-agent-clis.spec.ts` and `settings-agents.spec.ts` pass on both desktop and mobile viewports, with file-header and per-`test()` JSDoc `Proves:`/`Steps:` intent comments.
+- [x] A-015 R9: Demo spec `app/frontend/tests/demo/settings-agent-clis.demo.ts` exists and exercises the new section cleanly on desktop and mobile.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-016 R3: Invalid `cli` or `method` identifiers return HTTP 400 before any subprocess runs; gig operational refusals (unknown CLI, unsupported method, no ACP adapter) return HTTP 400 with gig's message; missing `gig` returns HTTP 503.
-- [ ] A-017 R3: A live package-manager non-zero exit carrying a schema-1 `result` envelope surfaces `exit_code` and `error` inline in the UI row without crashing or leaving buttons stuck disabled.
-- [ ] A-018 R7: External homepage links with non-`http:`/`https:` schemes (e.g. `javascript:`) are not rendered as clickable links.
+- [x] A-016 R3: Invalid `cli` or `method` identifiers return HTTP 400 before any subprocess runs; gig operational refusals (unknown CLI, unsupported method, no ACP adapter) return HTTP 400 with gig's message; missing `gig` returns HTTP 503.
+- [x] A-017 R3: A live package-manager non-zero exit carrying a schema-1 `result` envelope surfaces `exit_code` and `error` inline in the UI row without crashing or leaving buttons stuck disabled.
+- [x] A-018 R7: External homepage links with non-`http:`/`https:` schemes (e.g. `javascript:`) are not rendered as clickable links.
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: Go backend uses named closed-set types with `Parse*` functions, exhaustive switches (no raw casts), and `just lint` passes cleanly; frontend uses type narrowing without unnecessary `as` casts and `tsc --noEmit` passes.
-- [ ] A-020 No unnecessary duplication: Reuses `gigsettings.Exec`/`ReadJSON`, `s.writeGigError`, `decodeGigBody`, `validate.ValidateIdentifier`, `SettingsSection`, `CliGlyph`/`resolveCliIcon`, `copyToClipboard`, and `_gig-stub.ts`.
-- [ ] A-021 Constitution compliance: Zero new routes or second settings surface (IV), `GET`/`POST` only (IX), command palette parity (V), zero hardcoded per-CLI tables (III), and no comment narration.
+- [x] A-019 Pattern consistency: Go backend uses named closed-set types with `Parse*` functions, exhaustive switches (no raw casts), and `just lint` passes cleanly; frontend uses type narrowing without unnecessary `as` casts and `tsc --noEmit` passes.
+- [x] A-020 No unnecessary duplication: Reuses `gigsettings.Exec`/`ReadJSON`, `s.writeGigError`, `decodeGigBody`, `validate.ValidateIdentifier`, `SettingsSection`, `CliGlyph`/`resolveCliIcon`, `copyToClipboard`, and `_gig-stub.ts`.
+- [x] A-021 Constitution compliance: Zero new routes or second settings surface (IV), `GET`/`POST` only (IX), command palette parity (V), zero hardcoded per-CLI tables (III), and no comment narration.
 
 ### Security
 
-- [ ] A-022 R2, R3: All subprocesses execute via `exec.CommandContext` with explicit argv slices and bounded timeouts; all user inputs (`cli`, `method`) are validated before exec; zero auth tokens or secrets appear in responses, logs, or UI.
+- [x] A-022 R2, R3: All subprocesses execute via `exec.CommandContext` with explicit argv slices and bounded timeouts; all user inputs (`cli`, `method`) are validated before exec; zero auth tokens or secrets appear in responses, logs, or UI.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/gigfacts/clis.go:254-276` — `reuse-existing-utility`: `dedupeWarnings` duplicates the `warning:` stderr parsing and deduplication already in `app/backend/internal/gigsettings/client.go:179-190,292-302`; export a shared warning-merge helper from `gigsettings`.
+- should-fix — `app/frontend/src/components/settings-agent-clis.tsx:90-399` — `AgentClisSection` is ~310 lines with an inline ~175-line `.map` render body; extract a focused `CliStatusRow` subcomponent per `fab/project/code-quality.md` (>50-line function guidance).
+- should-fix — `app/backend/internal/testutil/gig.go:1183-1186` — `writeCLIActionArm` and `fixtureAuthStatus` were inserted between `fixtureEventsStatus`'s doc comment and its declaration, detaching the comment from `fixtureEventsStatus`.
+- should-fix — `app/frontend/tests/e2e/_gig-stub.ts:153-160` — `DEFAULT_CLI_STATUSES` was inserted between `stubGig`'s JSDoc comment and `export async function stubGig`, detaching the JSDoc from `stubGig`.
 
 ## Assumptions
 
