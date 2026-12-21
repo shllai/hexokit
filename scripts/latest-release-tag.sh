@@ -8,7 +8,14 @@ set -euo pipefail
 # v3.29.1, and prerelease tags such as v3.30.0-rc1 are skipped. A repository
 # without one fails closed rather than publishing an unbounded feed.
 
-latest="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1)" || true
+tags="$(git tag -l 'v*' --sort=-v:refname)"
+latest=""
+while IFS= read -r tag; do
+  if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    latest="$tag"
+    break
+  fi
+done <<< "$tags"
 if [ -z "$latest" ]; then
   echo "no release tag found" >&2
   exit 1

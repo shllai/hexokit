@@ -79,7 +79,8 @@ fi
 
 # ── Compute current and next version ─────────────────────────────────
 
-current=$(git -C "$repo_root" tag -l 'v*' --sort=-v:refname | head -n1)
+tags=$(git -C "$repo_root" tag -l 'v*' --sort=-v:refname)
+current="${tags%%$'\n'*}"
 current=${current:-v0.0.0}
 
 current_stripped="${current#v}"

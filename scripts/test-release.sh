@@ -24,6 +24,10 @@ case "$1" in
   tag)
     if [[ "$2" == "-l" ]]; then
       echo v3.25.4
+      # Emit enough tags to exceed the pipe buffer and catch SIGPIPE (exit 141).
+      for ((i = 1000; i >= 1; i--)); do
+        echo "v0.0.$i"
+      done
     else
       echo "$*" >> "$RELEASE_TEST_ROOT/git-calls"
     fi
