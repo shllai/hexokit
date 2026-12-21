@@ -915,13 +915,20 @@ export const TerminalClient = memo(function TerminalClient({
   // by a subsequent route's BottomBar before its own TerminalClient mounts.
   // BoardPane passes `registerFocus={false}` and handles registration itself
   // based on its focused-pane state.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!registerFocus) return;
     setFocused({ wsRef, containerRef, server, session: sessionName, windowId, focus: () => xtermRef.current?.focus() });
+  }, [registerFocus, setFocused, wsRef, server, sessionName, windowId]);
+
+  // Layout-phase unmount cleanup ensures an outgoing TerminalClient clears
+  // before a newly mounted sibling registers in the same commit (e.g. cross-
+  // server navigation where SurfaceLayout remounts under a new `key={server}`).
+  useLayoutEffect(() => {
+    if (!registerFocus) return;
     return () => {
       setFocused(null);
     };
-  }, [registerFocus, setFocused, wsRef, server, sessionName, windowId]);
+  }, [registerFocus, setFocused]);
 
   // Refit the terminal to its container and tell tmux the new grid size. The
   // resize message is the ONLY way the backend learns the new cols/rows, so
@@ -2450,6 +2457,15 @@ export const TerminalClient = memo(function TerminalClient({
                   isolate: traceIso,
                   role: traceRole,
                 });
+                requestAnimationFrame(() => {
+                  if (cancelled) return;
+                  recordSwitchTraceStage({
+                    stage: "second_raf_paint",
+                    windowId: traceWin,
+                    isolate: traceIso,
+                    role: traceRole,
+                  });
+                });
               });
             }
             if (shouldNotifyEager) flushPendingEagerPaintCb(traceWin);
@@ -2565,7 +2581,12 @@ export const TerminalClient = memo(function TerminalClient({
         try { flushToTerminal(true); } catch { /* terminal may be disposed */ }
         inPlaceSwitchPendingRef.current = false;
         eagerRevertTargetRef.current = null;
-        flushPendingEagerPaintCb();
+        if (code === 4004) {
+          pendingEagerPaintCbRef.current = null;
+          eagerSwitchWindowIdRef.current = null;
+        } else {
+          flushPendingEagerPaintCb();
+        }
 
         if (cancelled) return;
         // 4004 = session or window not found — redirect, no reconnect.

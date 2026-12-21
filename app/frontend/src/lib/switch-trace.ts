@@ -14,7 +14,11 @@ export type SwitchTraceRole = "host" | "borrowed";
 
 export type SwitchTraceStage =
   | "click"
+  | "route_nav_start"
+  | "route_nav_returned"
+  | "route_layout_commit"
   | "route_update"
+  | "focus_applied"
   | "select_post_start"
   | "select_post_settled"
   | "selected_window_update"
@@ -27,6 +31,7 @@ export type SwitchTraceStage =
   | "xterm_write_start"
   | "xterm_write_complete"
   | "first_raf_observed"
+  | "second_raf_paint"
   | "backend_stream_open_start"
   | "backend_stream_open_done"
   | "backend_stream_switch_start"

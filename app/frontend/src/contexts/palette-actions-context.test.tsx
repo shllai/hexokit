@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, act } from "@testing-library/react";
 import { useMemo } from "react";
 import {
@@ -130,6 +130,44 @@ describe("PaletteActionsContext", () => {
     );
     expect(resolveIds()).toBe("kill-window,settings-open");
     expect(new Set(apiIdentities).size).toBe(1);
+  });
+
+  it("evaluates lazy route action factories only when subscribed or queried imperatively", () => {
+    const factory = vi.fn(() => [{ id: "lazy-act", label: "lazy-act", onSelect: () => {} }]);
+    function LazyRegistrant() {
+      useRegisterPaletteActions(factory);
+      return null;
+    }
+    let readAll = () => "";
+    function ApiReader() {
+      const api = usePaletteActionsApi();
+      readAll = () => api.getAllActions().map((a) => a.id).join(",");
+      return null;
+    }
+
+    const view = render(
+      <PaletteActionsProvider globalActions={GLOBAL_ACTIONS}>
+        <LazyRegistrant />
+        <ApiReader />
+      </PaletteActionsProvider>,
+    );
+    // Zero subscribers mounted -> lazy factory was never invoked on registration.
+    expect(factory).not.toHaveBeenCalled();
+
+    // Imperative read evaluates once and caches.
+    expect(readAll()).toBe("lazy-act,settings-open");
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(readAll()).toBe("lazy-act,settings-open");
+    expect(factory).toHaveBeenCalledTimes(1);
+
+    // Mounting a reactive subscriber reads the same merged list.
+    view.rerender(
+      <PaletteActionsProvider globalActions={GLOBAL_ACTIONS}>
+        <LazyRegistrant />
+        <ActionsView />
+      </PaletteActionsProvider>,
+    );
+    expect(screen.getByTestId("actions").textContent).toBe("lazy-act,settings-open");
   });
 
   it("usePaletteGlobals exposes the global groups only, unaffected by registration", () => {

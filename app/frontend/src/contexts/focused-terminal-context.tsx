@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useMemo, useRef, useSyncExternalStore } from "react";
 
 /**
  * The currently-focused terminal across the app. There is exactly one
@@ -57,7 +57,13 @@ type FocusedTerminalDispatch = {
   getFocused: () => FocusedTerminal;
 };
 
-const FocusedTerminalContext = createContext<FocusedTerminalContextValue | null>(null);
+type FocusedTerminalStore = {
+  subscribe: (listener: () => void) => () => void;
+  getFocused: () => FocusedTerminal;
+  setFocused: (t: FocusedTerminal) => void;
+};
+
+const FocusedTerminalContext = createContext<FocusedTerminalStore | null>(null);
 const FocusedTerminalDispatchContext = createContext<FocusedTerminalDispatch | null>(null);
 
 /**
@@ -66,35 +72,43 @@ const FocusedTerminalDispatchContext = createContext<FocusedTerminalDispatch | n
  * navigation between `/$server/...` and `/board/$name`.
  */
 export function FocusedTerminalProvider({ children }: { children: React.ReactNode }) {
-  const [focused, setFocusedState] = useState<FocusedTerminal>(null);
-  const focusedRef = useRef<FocusedTerminal>(focused);
-  focusedRef.current = focused;
+  const focusedRef = useRef<FocusedTerminal>(null);
+  const listenersRef = useRef<Set<() => void>>(new Set());
+
+  // External-store subscription keeps FocusedTerminalProvider itself from
+  // re-rendering on tab switches while notifying leaf consumers directly.
+  const store = useMemo<FocusedTerminalStore>(
+    () => ({
+      subscribe: (listener: () => void) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+      getFocused: () => focusedRef.current,
+      setFocused: (t: FocusedTerminal) => {
+        if (focusedRef.current === t) return;
+        focusedRef.current = t;
+        for (const listener of listenersRef.current) listener();
+      },
+    }),
+    [],
+  );
 
   // Keep the dispatcher referentially stable and on its own context so
   // registrants (`TerminalClient`, `BoardPane`) and imperative readers
   // (`useSplitPane`) never re-render when the focused terminal changes.
   const dispatchValue = useMemo<FocusedTerminalDispatch>(
     () => ({
-      setFocused: (t: FocusedTerminal) => {
-        focusedRef.current = t;
-        setFocusedState(t);
-      },
-      getFocused: () => focusedRef.current,
+      setFocused: store.setFocused,
+      getFocused: store.getFocused,
     }),
-    [],
-  );
-
-  const value = useMemo<FocusedTerminalContextValue>(
-    () => ({
-      focused,
-      setFocused: dispatchValue.setFocused,
-    }),
-    [focused, dispatchValue],
+    [store],
   );
 
   return (
     <FocusedTerminalDispatchContext.Provider value={dispatchValue}>
-      <FocusedTerminalContext.Provider value={value}>
+      <FocusedTerminalContext.Provider value={store}>
         {children}
       </FocusedTerminalContext.Provider>
     </FocusedTerminalDispatchContext.Provider>
@@ -103,11 +117,15 @@ export function FocusedTerminalProvider({ children }: { children: React.ReactNod
 
 /** Read + dispatch focused-terminal state. Throws when used outside a provider. */
 export function useFocusedTerminal(): FocusedTerminalContextValue {
-  const ctx = useContext(FocusedTerminalContext);
-  if (!ctx) {
+  const store = useContext(FocusedTerminalContext);
+  if (!store) {
     throw new Error("useFocusedTerminal must be used within FocusedTerminalProvider");
   }
-  return ctx;
+  const focused = useSyncExternalStore(store.subscribe, store.getFocused, store.getFocused);
+  return useMemo(
+    () => ({ focused, setFocused: store.setFocused }),
+    [focused, store.setFocused],
+  );
 }
 
 /** Stable focused-terminal dispatcher without subscribing to state changes.

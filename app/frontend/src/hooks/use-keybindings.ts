@@ -146,5 +146,8 @@ export function useKeybindings(): UseKeybindings {
     persist({});
   }, []);
 
-  return { bindings, byAction, overrides, host, setBinding, resetBinding, resetAll };
+  return useMemo(
+    () => ({ bindings, byAction, overrides, host, setBinding, resetBinding, resetAll }),
+    [bindings, byAction, overrides, host, setBinding, resetBinding, resetAll],
+  );
 }

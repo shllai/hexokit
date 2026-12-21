@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
-import { Tip, TipGroup, TIP_OPEN_DELAY_MS } from "@/components/tip";
+import { Tip, TipGroup, TIP_OPEN_DELAY_MS, TIP_WARM_WINDOW_MS } from "@/components/tip";
 import { stubMatchMedia } from "@/test-utils/match-media";
 
 /**
@@ -99,18 +99,103 @@ describe("Tip — content and ARIA", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
-  it("works inside a TipGroup provider", () => {
+  it("preserves the child DOM element identity when activating Floating UI on focus", () => {
+    render(
+      <Tip label="Keep node">
+        <button aria-label="Keep node">K</button>
+      </Tip>,
+    );
+    const before = screen.getByRole("button", { name: "Keep node" });
+    act(() => {
+      fireEvent.focus(before);
+    });
+    const after = screen.getByRole("button", { name: "Keep node" });
+    expect(after).toBe(before);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Keep node");
+  });
+
+  it("works inside a TipGroup provider and cools back to the 300ms delay after the warm window expires", () => {
+    vi.useFakeTimers();
     render(
       <TipGroup>
-        <Tip label="Theme">
-          <button aria-label="Theme">T</button>
+        <Tip label="First">
+          <button aria-label="First">1</button>
+        </Tip>
+        <Tip label="Second">
+          <button aria-label="Second">2</button>
         </Tip>
       </TipGroup>,
     );
+    const first = screen.getByRole("button", { name: "First" });
+    const second = screen.getByRole("button", { name: "Second" });
+
+    // Open First via hover, then close and wait past the 500 ms warm window.
     act(() => {
-      fireEvent.focus(screen.getByRole("button", { name: "Theme" }));
+      fireEvent.mouseEnter(first);
+      vi.advanceTimersByTime(TIP_OPEN_DELAY_MS);
     });
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Theme");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("First");
+
+    act(() => {
+      fireEvent.mouseLeave(first);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    // Within the 500 ms warm window, sweeping to Second opens quickly.
+    act(() => {
+      fireEvent.mouseEnter(second);
+      vi.advanceTimersByTime(5);
+    });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Second");
+
+    // Close Second and wait past the 500 ms warm window so the group cools down.
+    act(() => {
+      fireEvent.mouseLeave(second);
+    });
+    act(() => {
+      vi.advanceTimersByTime(TIP_WARM_WINDOW_MS + 100);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    // After cooldown, First must require the full 300 ms open delay again.
+    act(() => {
+      fireEvent.mouseEnter(first);
+      vi.advanceTimersByTime(TIP_OPEN_DELAY_MS - 50);
+    });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("First");
+  });
+
+  it("clears open state and pending hover timer when label becomes undefined and later returns", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <Tip label="Temporary">
+        <button aria-label="Temp">T</button>
+      </Tip>,
+    );
+    const btn = screen.getByRole("button", { name: "Temp" });
+    act(() => {
+      fireEvent.focus(btn);
+    });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Temporary");
+
+    // Disable by dropping label, then re-enable: tooltip must stay closed.
+    rerender(
+      <Tip label={undefined}>
+        <button aria-label="Temp">T</button>
+      </Tip>,
+    );
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    rerender(
+      <Tip label="Temporary">
+        <button aria-label="Temp">T</button>
+      </Tip>,
+    );
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });
 

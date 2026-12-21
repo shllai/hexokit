@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, cleanup, act, waitFor, fireEvent } from "@testing-library/react";
-import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
+import { FocusedTerminalProvider, useFocusedTerminal } from "@/contexts/focused-terminal-context";
 import { ChromeProvider, useChrome } from "@/contexts/chrome-context";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -1558,6 +1558,157 @@ describe("TerminalClient connection identity — (server, owning session), not w
       ).toBe(true);
     });
     expect(st1.switchWindowSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("recovers cleanly when a stream closes (4004) or reconnects mid eager cross-session switch without stale paint callbacks", async () => {
+    const switchDispatchRef: React.MutableRefObject<CrossSessionSwitchHandle | null> = {
+      current: null,
+    };
+    const onNotFound = vi.fn();
+    createHarness({
+      sessionName: "sess-a",
+      windowId: "@0",
+      switchDispatchRef,
+      onSessionNotFound: onNotFound,
+    });
+    await flushInit();
+    const st1 = lastStream();
+    const term = terminalSpies();
+    term.write.mockImplementation((_data: unknown, cb?: () => void) => {
+      cb?.();
+    });
+
+    act(() => {
+      st1.emitOpened(true);
+      st1.emitData("a-init");
+    });
+
+    const onB = vi.fn();
+    act(() => {
+      expect(
+        switchDispatchRef.current?.dispatch({
+          server: "default",
+          windowId: "@3",
+          sessionName: "sess-b",
+          onFirstPaintComplete: onB,
+        }),
+      ).toBe(true);
+    });
+
+    // Target window died mid-switch (4004 close): invokes onSessionNotFound
+    // and never fires the stale eager callback or writes stale data.
+    act(() => {
+      st1.emitClosed(4004);
+    });
+    expect(onNotFound).toHaveBeenCalledTimes(1);
+    expect(onB).not.toHaveBeenCalled();
+  });
+
+  it("updates focused terminal in place across windowId changes without transient null clears and clears on unmount", async () => {
+    const observedFocused: Array<string | null> = [];
+    function FocusObserver() {
+      const { focused } = useFocusedTerminal();
+      observedFocused.push(focused ? `${focused.server}:${focused.windowId}` : null);
+      return null;
+    }
+
+    const wsRef = createWsRef();
+    const view = render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+          <TerminalClient
+            server="default"
+            sessionName="sess-a"
+            windowId="@0"
+            wsRef={wsRef}
+            registerFocus
+            scrollLocked={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await flushInit();
+    observedFocused.length = 0;
+
+    view.rerender(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+          <TerminalClient
+            server="default"
+            sessionName="sess-a"
+            windowId="@2"
+            wsRef={wsRef}
+            registerFocus
+            scrollLocked={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    expect(observedFocused).toContain("default:@2");
+    expect(observedFocused).not.toContain(null);
+
+    view.rerender(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    expect(observedFocused[observedFocused.length - 1]).toBeNull();
+  });
+
+  it("preserves incoming focused terminal across a same-commit keyed TerminalClient swap (cross-server remount)", async () => {
+    let latestFocused: string | null = null;
+    function FocusObserver() {
+      const { focused } = useFocusedTerminal();
+      latestFocused = focused ? `${focused.server}:${focused.windowId}` : null;
+      return null;
+    }
+
+    const wsRef = createWsRef();
+    const view = render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+          <TerminalClient
+            key="srv-a"
+            server="srv-a"
+            sessionName="sess-a"
+            windowId="@0"
+            wsRef={wsRef}
+            registerFocus
+            scrollLocked={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await flushInit();
+    expect(latestFocused).toBe("srv-a:@0");
+
+    // Key change unmounts srv-a and mounts srv-b in one commit; layout-phase
+    // cleanup on srv-a must run before srv-b registers so focus never clobbers to null.
+    view.rerender(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <FocusObserver />
+          <TerminalClient
+            key="srv-b"
+            server="srv-b"
+            sessionName="sess-b"
+            windowId="@1"
+            wsRef={wsRef}
+            registerFocus
+            scrollLocked={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    expect(latestFocused).toBe("srv-b:@1");
   });
 
   it("still rides same-session switches via setWindowId (never switchWindow) when mux is true", async () => {

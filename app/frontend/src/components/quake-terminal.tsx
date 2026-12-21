@@ -18,6 +18,7 @@ import { Tip, TipGroup } from "@/components/tip";
 import { Control, controlClass } from "@/components/control";
 import { formatDuration } from "@/lib/format";
 import { useMatches, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { extractWindowFromMatches } from "@/lib/route-params";
 import { prefersReducedMotion } from "@/lib/motion";
 import { resolveFocusedWindow } from "@/lib/focused-pane-window";
 import { useOptionalToast } from "@/components/toast";
@@ -301,18 +302,15 @@ export function QuakeTerminal() {
   // terminal route yields the quake terminal's chat subject (or, on the
   // operator
   // window's own route, the `?from=` origin does), every other route none.
-  const matches = useMatches();
-  let routeWindow: string | null = null;
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as { window?: string };
-    if (typeof p.window === "string" && p.window.length > 0) {
-      routeWindow = p.window;
-      break;
-    }
-  }
+  const routeWindow = useMatches({
+    select: (matches) => extractWindowFromMatches(matches) ?? null,
+  });
   // The mobile navigation arm's origin-context carrier (the `?layout=` idiom:
   // raw string, validated against the sessions payload at stamp time).
-  const search = useSearch({ strict: false });
+  const searchFrom = useSearch({
+    strict: false,
+    select: (s) => (typeof (s as { from?: unknown }).from === "string" ? (s as { from: string }).from : undefined),
+  });
 
   // Most-recently-viewed server, remembered ephemerally for the picker
   // default on param-less routes (no persistence — Constitution IV).
@@ -710,8 +708,8 @@ export function QuakeTerminal() {
     onTerminalRoute && target !== undefined && routeWindow === target.window.windowId;
   const fromWindow = useMemo(() => {
     if (!onOperatorRoute || !server) return null;
-    return resolveFromOrigin(search.from, routeWindow, sessionsByServer.get(server) ?? []);
-  }, [onOperatorRoute, server, search.from, routeWindow, sessionsByServer]);
+    return resolveFromOrigin(searchFrom, routeWindow, sessionsByServer.get(server) ?? []);
+  }, [onOperatorRoute, server, searchFrom, routeWindow, sessionsByServer]);
   const subjectWindowId = !onTerminalRoute
     ? null
     : onOperatorRoute
@@ -1542,16 +1540,13 @@ export function QuakeTerminalTongue() {
   const routeServer = useCurrentServerFromRoute();
   const navigate = useNavigate();
   const router = useRouter();
-  const search = useSearch({ strict: false });
-  const matches = useMatches();
-  let routeWindow: string | null = null;
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as { window?: string };
-    if (typeof p.window === "string" && p.window.length > 0) {
-      routeWindow = p.window;
-      break;
-    }
-  }
+  const searchFrom = useSearch({
+    strict: false,
+    select: (s) => (typeof (s as { from?: unknown }).from === "string" ? (s as { from: string }).from : undefined),
+  });
+  const routeWindow = useMatches({
+    select: (matches) => (isMobile ? (extractWindowFromMatches(matches) ?? null) : null),
+  });
   if (!isMobile || !target) return null;
   // Window ids are server-scoped, so the operator-route check needs the
   // server to match too.
@@ -1559,7 +1554,7 @@ export function QuakeTerminalTongue() {
   if (onOperatorRoute) {
     const onReturn = () => {
       if (server) {
-        const origin = resolveFromOrigin(search.from, routeWindow, sessionsByServer?.get(server) ?? []);
+        const origin = resolveFromOrigin(searchFrom, routeWindow, sessionsByServer?.get(server) ?? []);
         if (origin) {
           void navigate({
             to: "/$server/$window",

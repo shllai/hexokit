@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ProjectSession, WindowInfo } from "@/types";
 import type { Layout, SurfaceKind } from "@/lib/surface-layout";
 import type { GuiPaletteAction } from "@/lib/palette/gui";
@@ -146,9 +146,21 @@ export type TopBarSlotChromeMeta = {
   focusedPaneServer: string | undefined;
 };
 
+type TopBarSlotStore = {
+  subscribeSlot: (listener: () => void) => () => void;
+  getSlot: () => TopBarSlot;
+  subscribeChromeMeta: (listener: () => void) => () => void;
+  getChromeMeta: () => TopBarSlotChromeMeta;
+};
+
+const INITIAL_CHROME_META: TopBarSlotChromeMeta = {
+  connected: undefined,
+  sidebarOpen: false,
+  focusedPaneServer: undefined,
+};
+
 const TopBarSlotDispatchContext = createContext<TopBarSlotDispatchValue | null>(null);
-const TopBarSlotStateContext = createContext<TopBarSlot | undefined>(undefined);
-const TopBarSlotChromeMetaContext = createContext<TopBarSlotChromeMeta | null>(null);
+const TopBarSlotStoreContext = createContext<TopBarSlotStore | null>(null);
 const TopBarNotFoundContext = createContext<boolean | null>(null);
 const TopBarPopoutContext = createContext<boolean | null>(null);
 const TopBarPopoutTitleContext = createContext<string | null | undefined>(undefined);
@@ -159,21 +171,58 @@ const TopBarPopoutTitleContext = createContext<string | null | undefined>(undefi
  * `RootTopBar`.
  */
 export function TopBarSlotProvider({ children }: { children: React.ReactNode }) {
-  const [slot, setSlotState] = useState<TopBarSlot>(null);
   const [notFound, setNotFoundState] = useState(false);
   const [popout, setPopoutState] = useState(false);
   const [popoutTitle, setPopoutTitleState] = useState<string | null>(null);
 
-  const slotRef = useRef<TopBarSlot>(slot);
-  slotRef.current = slot;
+  const slotRef = useRef<TopBarSlot>(null);
+  const chromeMetaRef = useRef<TopBarSlotChromeMeta>(INITIAL_CHROME_META);
+  const slotListenersRef = useRef<Set<() => void>>(new Set());
+  const chromeMetaListenersRef = useRef<Set<() => void>>(new Set());
 
-  // Keep dispatchers referentially stable and isolated from state contexts so
-  // registering pages never re-render when they publish a new slot value.
+  const store = useMemo<TopBarSlotStore>(
+    () => ({
+      subscribeSlot: (listener: () => void) => {
+        slotListenersRef.current.add(listener);
+        return () => {
+          slotListenersRef.current.delete(listener);
+        };
+      },
+      getSlot: () => slotRef.current,
+      subscribeChromeMeta: (listener: () => void) => {
+        chromeMetaListenersRef.current.add(listener);
+        return () => {
+          chromeMetaListenersRef.current.delete(listener);
+        };
+      },
+      getChromeMeta: () => chromeMetaRef.current,
+    }),
+    [],
+  );
+
+  // Keep dispatchers referentially stable and isolated from React state so
+  // publishing a new per-tab slot notifies only leaf `useTopBarSlot()`
+  // consumers without re-rendering TopBarSlotProvider at the root.
   const dispatchValue = useMemo<TopBarSlotDispatchValue>(
     () => ({
       setSlot: (next: TopBarSlot) => {
+        if (slotRef.current === next) return;
         slotRef.current = next;
-        setSlotState(next);
+        const connected = next?.connected ?? next?.terminalToolbar?.connected;
+        const sidebarOpen = next?.sidebarOpen ?? false;
+        const focusedPaneServer = next?.focusedPane?.server;
+        const prevMeta = chromeMetaRef.current;
+        const metaChanged =
+          prevMeta.connected !== connected ||
+          prevMeta.sidebarOpen !== sidebarOpen ||
+          prevMeta.focusedPaneServer !== focusedPaneServer;
+        if (metaChanged) {
+          chromeMetaRef.current = { connected, sidebarOpen, focusedPaneServer };
+        }
+        for (const listener of slotListenersRef.current) listener();
+        if (metaChanged) {
+          for (const listener of chromeMetaListenersRef.current) listener();
+        }
       },
       getSlot: () => slotRef.current,
       setNotFound: (next: boolean) => setNotFoundState(next),
@@ -183,51 +232,42 @@ export function TopBarSlotProvider({ children }: { children: React.ReactNode }) 
     [],
   );
 
-  // Coarse chrome metadata derived from `slot`: identity changes only when one
-  // of these three scalars actually flips, keeping AppLayoutContent idle across
-  // tab switches that leave connection state and sidebar visibility unchanged.
-  const connected = slot?.connected ?? slot?.terminalToolbar?.connected;
-  const sidebarOpen = slot?.sidebarOpen ?? false;
-  const focusedPaneServer = slot?.focusedPane?.server;
-  const chromeMeta = useMemo<TopBarSlotChromeMeta>(
-    () => ({ connected, sidebarOpen, focusedPaneServer }),
-    [connected, sidebarOpen, focusedPaneServer],
-  );
-
   return (
     <TopBarSlotDispatchContext.Provider value={dispatchValue}>
-      <TopBarSlotChromeMetaContext.Provider value={chromeMeta}>
-        <TopBarNotFoundContext.Provider value={notFound}>
-          <TopBarPopoutContext.Provider value={popout}>
-            <TopBarPopoutTitleContext.Provider value={popoutTitle}>
-              <TopBarSlotStateContext.Provider value={slot}>
-                {children}
-              </TopBarSlotStateContext.Provider>
-            </TopBarPopoutTitleContext.Provider>
-          </TopBarPopoutContext.Provider>
-        </TopBarNotFoundContext.Provider>
-      </TopBarSlotChromeMetaContext.Provider>
+      <TopBarNotFoundContext.Provider value={notFound}>
+        <TopBarPopoutContext.Provider value={popout}>
+          <TopBarPopoutTitleContext.Provider value={popoutTitle}>
+            <TopBarSlotStoreContext.Provider value={store}>
+              {children}
+            </TopBarSlotStoreContext.Provider>
+          </TopBarPopoutTitleContext.Provider>
+        </TopBarPopoutContext.Provider>
+      </TopBarNotFoundContext.Provider>
     </TopBarSlotDispatchContext.Provider>
   );
 }
 
 /** Read the currently-registered TopBar slot. Throws outside a provider. */
 export function useTopBarSlot(): TopBarSlot {
-  const slot = useContext(TopBarSlotStateContext);
-  if (slot === undefined) {
+  const store = useContext(TopBarSlotStoreContext);
+  if (!store) {
     throw new Error("useTopBarSlot must be used within TopBarSlotProvider");
   }
-  return slot;
+  return useSyncExternalStore(store.subscribeSlot, store.getSlot, store.getSlot);
 }
 
 /** Read coarse chrome scalars from the TopBar slot without subscribing to full
  *  per-tab slot updates. Throws outside a provider. */
 export function useTopBarSlotChromeMeta(): TopBarSlotChromeMeta {
-  const meta = useContext(TopBarSlotChromeMetaContext);
-  if (!meta) {
+  const store = useContext(TopBarSlotStoreContext);
+  if (!store) {
     throw new Error("useTopBarSlotChromeMeta must be used within TopBarSlotProvider");
   }
-  return meta;
+  return useSyncExternalStore(
+    store.subscribeChromeMeta,
+    store.getChromeMeta,
+    store.getChromeMeta,
+  );
 }
 
 /** Imperative getter for the current TopBar slot (stable identity; never
@@ -318,10 +358,12 @@ export function useRegisterTopBarSlot(slot: NonNullable<TopBarSlot>): void {
     throw new Error("useRegisterTopBarSlot must be used within TopBarSlotProvider");
   }
   const { setSlot } = ctx;
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSlot(slot);
   }, [setSlot, slot]);
-  useEffect(() => () => setSlot(null), [setSlot]);
+  // Layout-phase unmount cleanup guarantees an outgoing route's clear runs
+  // before the incoming route's `useLayoutEffect` registration in the same commit.
+  useLayoutEffect(() => () => setSlot(null), [setSlot]);
 }
 
 /** Read the popout window's title (null outside the popout posture) — the

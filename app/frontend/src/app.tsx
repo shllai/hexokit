@@ -1,11 +1,12 @@
 import { BUILTIN_BOARDS, boardLabel } from "@/lib/builtin-boards";
+import { decodeTerminalRouteKey, extractTerminalRouteKey } from "@/lib/route-params";
 import { useActiveBoardName } from "@/hooks/use-active-board";
 import { computeRoleBoardToggleTarget, recordNonRoleBoardRoute } from "@/lib/role-board-toggle";
 import { AnnouncementsProvider, useAnnouncements } from "@/contexts/announcements-context";
 import { AnnouncementPreview, useAnnouncementPreviewPlacement } from "@/components/announcement-preview";
 import { NoticeStrip } from "@/components/notice-strip";
-import { lazy, Suspense, useEffect, useRef, useMemo, useState, useCallback, useSyncExternalStore } from "react";
-import { useNavigate, useRouterState, useSearch, useLocation, useRouter, Outlet } from "@tanstack/react-router";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useMemo, useState, useCallback, useSyncExternalStore } from "react";
+import { useMatches, useNavigate, useRouterState, useLocation, useRouter, Outlet } from "@tanstack/react-router";
 import {
   availableViews,
   hasWebUrl,
@@ -442,7 +443,7 @@ export function RootWrapper() {
  * The `<Suspense fallback={null}>` boundary wraps only the content region, so a
  * lazy-chunk load (e.g. the board) blanks the body while the bar stays painted.
  */
-export function AppLayout() {
+export const AppLayout = memo(function AppLayout() {
   const { dismissSidebar } = useChromeDispatch();
   const isMobile = useIsMobile();
   const dismissMobileNavigation = useCallback(() => {
@@ -480,12 +481,12 @@ export function AppLayout() {
       </ServerDialogsProvider>
     </SettingsDialogProvider>
   );
-}
+});
 
 /** AppLayout's body — split out so the layout-level global palette actions
  *  (which consume the settings-dialog context) can be built above the
  *  `PaletteActionsProvider` they feed. */
-function AppLayoutContent() {
+const AppLayoutContent = memo(function AppLayoutContent() {
   const { increaseTerminalFont, decreaseTerminalFont, resetTerminalFont } = useChromeDispatch();
   const {
     preview, readPreview, dismissPreview, notice, noticeExpanded, toggleNoticeDetails, dismissNotice,
@@ -1133,7 +1134,7 @@ function AppLayoutContent() {
     </GuiRestartRequestProvider>
     </GuiOffRequestProvider>
   );
-}
+});
 
 const EMPTY_PALETTE_ACTIONS: PaletteAction[] = [];
 
@@ -1386,9 +1387,9 @@ function RootTopBar({
 /** Server layout — renders `<AppShell>` for `/$server/...`. The provider stack
  *  lives in `RootWrapper` (above ALL routes); `ServerShell` is now a thin
  *  pass-through that exists for tanstack-router's component slot. */
-export function ServerShell() {
+export const ServerShell = memo(function ServerShell() {
   return <AppShell />;
-}
+});
 
 /** Server not found UI — shown when server param doesn't match any known server. */
 function ServerNotFound({
@@ -1577,6 +1578,7 @@ const FOCUS_RESTORE_RETRY_MS = 5000;
  *  `useRegisterTopBarSlot`'s `setSlot` effect → provider state → re-render),
  *  closing a render loop on missing-server routes. */
 const NO_SESSIONS: ProjectSession[] = [];
+const NO_STRINGS: string[] = [];
 
 const SWITCH_PROBE_INTERVAL_MS = 5000;
 const SWITCH_ELAPSED_TICK_MS = 1000;
@@ -1617,23 +1619,21 @@ function SwitchWaitTime({ startedAt }: { startedAt: number }) {
   return <span aria-hidden="true"> · {seconds}s</span>;
 }
 
-function AppShell() {
+const AppShell = memo(function AppShell() {
   const ctx = useSessionContext();
   const { isOpen: settingsOpen, openSettings, closeSettings } = useSettingsDialog();
-  const routeServerParam = useRouterState({
-    select: (s) => {
-      const last = s.matches[s.matches.length - 1];
-      const srv = (last?.params as { server?: string } | undefined)?.server;
-      return typeof srv === "string" ? srv : undefined;
-    },
+  const terminalRouteKey = useMatches({
+    select: (matches) => extractTerminalRouteKey(matches),
   });
-  const routeWindowParam = useRouterState({
-    select: (s) => {
-      const last = s.matches[s.matches.length - 1];
-      const win = (last?.params as { window?: string } | undefined)?.window;
-      return typeof win === "string" ? win : undefined;
-    },
-  });
+  const {
+    serverParam: routeServerParam,
+    windowParam: routeWindowParam,
+    searchPop,
+    searchTab,
+    searchLayout,
+    searchView,
+    searchPanel,
+  } = decodeTerminalRouteKey(terminalRouteKey);
   // AppShell only mounts under `/$server/...`, so `currentServer` is non-null
   // here in practice. Fall back to URL params during the brief window between
   // navigation and the provider's next render with `currentServer` set.
@@ -1722,11 +1722,7 @@ function AppShell() {
   // Select each search param as a primitive so normal tab switches (where all
   // search params stay `undefined`) never invalidate AppShell on a fresh `{}`
   // search object identity.
-  const searchPop = useSearch({ strict: false, select: (s) => s.pop });
-  const searchTab = useSearch({ strict: false, select: (s) => s.tab });
-  const searchLayout = useSearch({ strict: false, select: (s) => s.layout });
-  const searchView = useSearch({ strict: false, select: (s) => s.view });
-  const searchPanel = useSearch({ strict: false, select: (s) => s.panel });
+  // Search params decoded from the single `useMatches` selector above.
   // Popout posture (spec surface-layout.md § Verbs → Pop out): `?pop=` names
   // the leaf a popout window renders chrome-less. This first half is
   // grammar-only (parsePopLeaf); window existence resolves against the
@@ -1930,16 +1926,16 @@ function AppShell() {
   });
   const revealed = useMemo(
     () =>
-      revealedState.key === revealedKey
+      revealedState.key === revealedKey && revealedState.ids.length > 0
         ? revealedState.ids.filter((id) => popped.includes(id))
-        : [],
+        : NO_STRINGS,
     [revealedState, revealedKey, popped],
   );
   useEffect(() => {
     setRevealedState((prev) => {
       // A window switch resets the set outright (per (server, @N) state).
       if (prev.key !== revealedKey) {
-        return { key: revealedKey, ids: [] };
+        return prev.ids.length === 0 ? prev : { key: revealedKey, ids: [] };
       }
       return prev.ids.some((id) => !popped.includes(id))
         ? { key: prev.key, ids: prev.ids.filter((id) => popped.includes(id)) }
@@ -2880,10 +2876,12 @@ function AppShell() {
     key: string;
     leafId: string;
   } | null>(null);
+  const defaultFocusedKind = slotOrder(layout)[0];
+  const defaultFocusedLeafId = leafIds(layout)[0];
   const focusedTileKind: SurfaceKind = isMobile
     ? mobileActiveTile
     : ((reportedFocusedKind?.key === focusWindowKey ? reportedFocusedKind.kind : null) ??
-      slotOrder(layout)[0]);
+      defaultFocusedKind);
   // The palette's directional swaps act on the FOCUSED leaf (desktop
   // multi-tile only — mobile renders one tile, nothing to swap with).
   const focusedLeafId =
@@ -2892,8 +2890,30 @@ function AppShell() {
         reportedFocusedLeafId.key === focusWindowKey &&
         leafIds(layout).includes(reportedFocusedLeafId.leafId)
         ? reportedFocusedLeafId.leafId
-        : leafIds(layout)[0]
+        : defaultFocusedLeafId
       : undefined;
+  const handleFocusedKindChange = useCallback(
+    (kind: SurfaceKind) => {
+      setReportedFocusedKind((prev) => {
+        if (prev?.key === focusWindowKey) {
+          return prev.kind === kind ? prev : { key: focusWindowKey, kind };
+        }
+        return kind === defaultFocusedKind ? prev : { key: focusWindowKey, kind };
+      });
+    },
+    [focusWindowKey, defaultFocusedKind],
+  );
+  const handleFocusedLeafChange = useCallback(
+    (leafId: string) => {
+      setReportedFocusedLeafId((prev) => {
+        if (prev?.key === focusWindowKey) {
+          return prev.leafId === leafId ? prev : { key: focusWindowKey, leafId };
+        }
+        return leafId === defaultFocusedLeafId ? prev : { key: focusWindowKey, leafId };
+      });
+    },
+    [focusWindowKey, defaultFocusedLeafId],
+  );
   const layoutFocusTileRef = useRef<((kind: SurfaceKind) => void) | null>(null);
   const pendingSplitFocusRef = useRef<{ server: string; windowId: string; leafId: string } | null>(null);
 
@@ -3014,6 +3034,13 @@ function AppShell() {
       const focus = focusTerminalRef.current;
       if (focus) {
         focus();
+        if (isSwitchTraceEnabled() && windowParamRef.current) {
+          recordSwitchTraceStage({
+            stage: "focus_applied",
+            windowId: windowParamRef.current,
+            role: "host",
+          });
+        }
         return;
       }
       if (Date.now() < deadline) rafId = requestAnimationFrame(focusTty);
@@ -3052,7 +3079,16 @@ function AppShell() {
       // A RECORDED compose (a return to a window the user composed in) finds
       // the body already mounted: one attempt, decline ⇒ tty.
       if (recalled === "compose") {
-        if (focusComposeStrip()) return cancel;
+        if (focusComposeStrip()) {
+          if (isSwitchTraceEnabled() && windowParamRef.current) {
+            recordSwitchTraceStage({
+              stage: "focus_applied",
+              windowId: windowParamRef.current,
+              role: "host",
+            });
+          }
+          return cancel;
+        }
         rafId = requestAnimationFrame(focusTty);
         return cancel;
       }
@@ -3068,10 +3104,23 @@ function AppShell() {
       const tryCompose = () => {
         if (cancelled) return;
         if (focusIsEngaged(document.activeElement)) return;
-        if (focusComposeStrip()) return;
+        if (focusComposeStrip()) {
+          if (isSwitchTraceEnabled() && windowParamRef.current) {
+            recordSwitchTraceStage({
+              stage: "focus_applied",
+              windowId: windowParamRef.current,
+              role: "host",
+            });
+          }
+          return;
+        }
         rafId = requestAnimationFrame(Date.now() < deadline ? tryCompose : focusTty);
       };
       rafId = requestAnimationFrame(tryCompose);
+      return cancel;
+    }
+    if (focusTerminalRef.current) {
+      focusTty();
       return cancel;
     }
     rafId = requestAnimationFrame(focusTty);
@@ -3536,7 +3585,16 @@ function AppShell() {
         clearTimeout(deadlineTimerRef.current);
         deadlineTimerRef.current = null;
       }
-      setOverlayEndEpoch((n) => n + 1);
+      // Only bump `overlayEndEpoch` when URL writeback may need to reconcile
+      // a non-confirmed switch or an active-window mismatch; on a normal
+      // confirmed switch where URL === activeWindow, writeback is a no-op and
+      // bumping would force a redundant full AppShell re-render after commit.
+      if (
+        next.ended !== "confirm" ||
+        activeWindowRef.current?.windowId !== windowParamRef.current
+      ) {
+        setOverlayEndEpoch((n) => n + 1);
+      }
       const confirmed =
         next.ended === "confirm" ||
         (next.ended === "deadline" && activeWindowRef.current?.windowId === prev.windowId);
@@ -3700,6 +3758,15 @@ function AppShell() {
     );
   }, [rawSessions, sessionsSelectMeta, activeWindow, switchOverlay, windowParam, server, applyOverlayTransition]);
 
+  useLayoutEffect(() => {
+    if (!isSwitchTraceEnabled() || !windowParam) return;
+    recordSwitchTraceStage({
+      stage: "route_layout_commit",
+      windowId: windowParam,
+      role: "host",
+    });
+  }, [server, windowParam]);
+
   useEffect(() => {
     if (!isSwitchTraceEnabled() || !windowParam) return;
     recordSwitchTraceStage({
@@ -3762,24 +3829,37 @@ function AppShell() {
     }
   }, [server, windowParam, teardownSwitch]);
 
-  const { history } = useRouter();
-  const navigationKey = useLocation({ select: (location) => location.state.__TSR_key });
+  const router = useRouter();
+  const { history } = router;
   const routeHash = useLocation({ select: (location) => location.hash });
-  const routePathname = useLocation({ select: (location) => location.pathname });
-  const committedPathname = useRouterState({
-    select: (s) => s.matches[s.matches.length - 1]?.pathname,
+  // Only subscribe to location pathname/key changes while a URL hash is active;
+  // ordinary tab switches carry no hash and would otherwise re-render AppShell
+  // prematurely when `router.stores.location` updates ahead of `matches`.
+  const hashNavigationState = useRouterState({
+    select: (s) => {
+      if (!s.location.hash) return "";
+      const committed = s.matches[s.matches.length - 1]?.pathname ?? "";
+      return `${s.location.pathname}\0${committed}\0${s.location.state.__TSR_key ?? ""}`;
+    },
   });
   const consumedArrivalHashRef = useRef<string | null>(null);
   useEffect(() => {
     if (!windowParam || !effectiveWindow || popoutPosture) return;
-    // Wait until the route match has committed to the same pathname as the
-    // router's latest location; during a transition, useLocation reflects the
-    // incoming route's hash before useMatches updates windowParam.
-    if (committedPathname && routePathname && routePathname !== committedPathname) return;
     const rawHash =
       routeHash || (typeof window !== "undefined" ? window.location.hash.replace(/^#/, "") : "");
     const parsed = parseTabTargetFragment(rawHash);
     if (!parsed) return;
+    const [routePathname, committedPathname, navigationKey] = hashNavigationState
+      ? hashNavigationState.split("\0")
+      : [
+          router.state.location.pathname,
+          router.state.matches[router.state.matches.length - 1]?.pathname ?? "",
+          router.state.location.state.__TSR_key ?? "",
+        ];
+    // Wait until the route match has committed to the same pathname as the
+    // router's latest location; during a transition, useLocation reflects the
+    // incoming route's hash before useMatches updates windowParam.
+    if (committedPathname && routePathname && routePathname !== committedPathname) return;
 
     const arrivalKey = `${server}:${windowParam}:${rawHash}:${navigationKey ?? ""}`;
     if (consumedArrivalHashRef.current === arrivalKey) return;
@@ -3866,9 +3946,8 @@ function AppShell() {
     effectiveWindow,
     popoutPosture,
     routeHash,
-    routePathname,
-    committedPathname,
-    navigationKey,
+    hashNavigationState,
+    router,
     panelSurfaces,
     gui,
     isMobile,
@@ -3892,11 +3971,12 @@ function AppShell() {
     historyOrigin: { windowId: string; hasTty: boolean } | undefined;
   } | null>(null);
   const priorRoute = terminalRouteRef.current;
+  const currentNavigationKey = router.state.location.state.__TSR_key;
   let historyOrigin: NonNullable<typeof priorRoute>["historyOrigin"];
   if (priorRoute?.server === server) {
     if (priorRoute.windowId === windowParam) {
       historyOrigin = priorRoute.historyOrigin;
-    } else if (priorRoute.windowId && navigationKey && historyTraversalKeyRef.current === navigationKey) {
+    } else if (priorRoute.windowId && currentNavigationKey && historyTraversalKeyRef.current === currentNavigationKey) {
       historyOrigin = { windowId: priorRoute.windowId, hasTty: priorRoute.hasTty };
     }
   }
@@ -4021,6 +4101,13 @@ function AppShell() {
             deferredNavigateTimerRef.current = null;
           }
           if (seq !== overlaySeqRef.current) return;
+          if (isSwitchTraceEnabled()) {
+            recordSwitchTraceStage({
+              stage: "route_nav_start",
+              windowId,
+              role: "host",
+            });
+          }
           navigate({
             to: "/$server/$window",
             params: { server, window: windowId },
@@ -4037,6 +4124,13 @@ function AppShell() {
             // (tmux corrections aren't user intent) and `switchView` (per-viewer
             // lens toggles) — do not add `replace` back here.
           });
+          if (isSwitchTraceEnabled()) {
+            recordSwitchTraceStage({
+              stage: "route_nav_returned",
+              windowId,
+              role: "host",
+            });
+          }
         };
 
         let eagerDispatched = false;
@@ -7295,8 +7389,8 @@ function AppShell() {
   // (`use-global-palette-actions.ts`) and arrive merged AFTER these via the
   // palette-actions slot — ordering stays route groups first, then the global
   // groups in their prior relative order (R11).
-  const paletteActions: PaletteAction[] = useMemo(
-    () =>
+  const getPaletteActions = useCallback(
+    (): PaletteAction[] =>
       // The popout posture is chrome-less (no palette mount, no shared-layout
       // verbs): registering nothing also disarms every chord whose handler
       // resolves through these palette bodies (the `layout-cycle` hazard —
@@ -7314,26 +7408,25 @@ function AppShell() {
           ),
     [popoutPosture, sessionActions, agentPresetActions, windowActions, reopenActions, windowCycleActions, sessionJumpActions, boardActions, selectionActions, viewActions, guiActions, openActions, themeActions, configActions, statusRefreshActions, serverActions, shellServerActions, webEngineActions, webInspectActions, pushActions, windowSwitchActions, switchWaitActions, agentActions, agentSpawnActions, operatorComposeActions, cronActions, mountedDataTables, macroPaletteActions, bindingByAction, bindingHost],
   );
-  // Publish this route's (already shortcut-decorated) list into the
-  // palette-actions slot — the single layout-mounted CommandPalette renders
-  // `[...routeActions, ...globalActions]`; cleared on unmount so the next
-  // route never sees stale entries (260811-239r).
-  useRegisterPaletteActions(paletteActions);
+  // Publish this route's lazy action factory into the palette-actions slot so
+  // ordinary tab switches pay zero `withShortcutHints` allocation cost while
+  // the CommandPalette and Shortcuts tab are closed.
+  useRegisterPaletteActions(getPaletteActions);
 
   // ── keybinding dispatch (260730-g40a) ────────────────────────────────────
   // The shifted-tier chords reuse the PALETTE ACTION BODIES (actionId doubles
   // as the palette id), so chord and palette behavior can never drift — and
   // palette gating (e.g. `kill-window` exists only when a session is active)
   // gates the chord for free: a missing handler falls through untouched.
-  const keybindingHandlers = useMemo(() => {
+  const getKeybindingHandlers = useCallback(() => {
     // Resolve over the MERGED list (260811-239r): chords such as `go-back`,
     // `settings-open`, and `shortcuts-overlay` name ids that live in the
     // layout-level global groups now — resolving against the route list alone
     // would silently drop those handlers (R10). The merge is local
-    // (`paletteActions` from THIS render + the globals-only channel), so the
-    // handlers below never lag the registration slot by a commit.
+    // (`getPaletteActions()` from THIS render + the globals-only channel), so
+    // the handlers below never lag the registration slot by a commit.
     const actionById = new Map<string, PaletteAction["onSelect"]>();
-    for (const a of paletteActions) {
+    for (const a of getPaletteActions()) {
       if (!actionById.has(a.id)) actionById.set(a.id, a.onSelect);
     }
     for (const a of paletteGlobals) {
@@ -7583,7 +7676,7 @@ function AppShell() {
       // template ring) gates the chord for free.
       "layout-cycle": fromPalette("layout-cycle"),
     };
-  }, [paletteActions, paletteGlobals, settingsOpen, closeSettings, server, windowParam, macros, sessionName, executeMacro, toggleComposeStrip, composeStripEnabled, addToast, isMobile, panelSurfaces, togglePanel, restoreFocus, bindingByAction, focusedTileKind, layout, renderLayout, toggleZen, guiZoom, handleGuiZoomChange, guiCapture, handleGuiCaptureChange, navigate, externalModalOpen, launcherActive]);
+  }, [getPaletteActions, paletteGlobals, settingsOpen, closeSettings, server, windowParam, macros, sessionName, executeMacro, toggleComposeStrip, composeStripEnabled, addToast, isMobile, panelSurfaces, togglePanel, restoreFocus, bindingByAction, focusedTileKind, layout, renderLayout, toggleZen, guiZoom, handleGuiZoomChange, guiCapture, handleGuiCaptureChange, navigate, externalModalOpen, launcherActive]);
   const holdKeybindingHandlers = useMemo<KeybindingHoldHandlers>(
     () => ({
       "create-window":
@@ -7603,7 +7696,7 @@ function AppShell() {
     }),
     [isDaemonServer, windowParam, isMobile, popoutPosture, externalModalOpen],
   );
-  useKeybindingDispatch(keybindingHandlers, holdKeybindingHandlers);
+  useKeybindingDispatch(getKeybindingHandlers, holdKeybindingHandlers);
 
   useEffect(() => {
     if (windowParam !== undefined) {
@@ -8492,12 +8585,8 @@ function AppShell() {
               // gate) plus the leaf id (the palette's directional swaps); the
               // palette's `Tile: Focus <Surface>` entries drive focus through
               // the ref seam.
-              onFocusedKindChange={(kind) =>
-                setReportedFocusedKind({ key: focusWindowKey, kind })
-              }
-              onFocusedLeafChange={(leafId) =>
-                setReportedFocusedLeafId({ key: focusWindowKey, leafId })
-              }
+              onFocusedKindChange={handleFocusedKindChange}
+              onFocusedLeafChange={handleFocusedLeafChange}
               focusTileRef={layoutFocusTileRef}
               // Steal guard (spec right-panel.md § The code lens): the code
               // tile's iframe-element focus events route here — armed guard +
@@ -8868,4 +8957,4 @@ function AppShell() {
       </Suspense>
     </Shell>
   );
-}
+});

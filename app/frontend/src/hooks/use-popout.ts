@@ -239,9 +239,12 @@ export function usePoppedSet(
     marks: enabled ? readPopped(server, windowId) : NO_POPPED,
   }));
   // A route can render before its channel effect runs.
-  const popped = key === null
-    ? NO_POPPED
-    : (poppedState.key === key ? poppedState.marks : readPopped(server, windowId));
+  const popped = useMemo(() => {
+    if (key === null) return NO_POPPED;
+    if (poppedState.key === key) return poppedState.marks;
+    const raw = readPopped(server, windowId);
+    return raw.length === 0 ? NO_POPPED : raw;
+  }, [key, poppedState, server, windowId]);
   // Last `opened`/`alive` per leaf. Persisted marks seed at mount time so the
   // sweep gives them one full stale window to answer the mount `ping`.
   const lastSeenRef = useRef<Map<string, number>>(new Map());
@@ -278,8 +281,17 @@ export function usePoppedSet(
       setPoppedState((prev) => prev.key === null ? prev : { key: null, marks: NO_POPPED });
       return;
     }
-    const marks = readPopped(server, windowId);
-    setPoppedState({ key, marks });
+    const rawMarks = readPopped(server, windowId);
+    const marks = rawMarks.length === 0 ? NO_POPPED : rawMarks;
+    setPoppedState((prev) =>
+      prev.marks.length === 0 && marks.length === 0
+        ? prev
+        : prev.key === key &&
+            prev.marks.length === marks.length &&
+            prev.marks.every((id, i) => id === marks[i])
+          ? prev
+          : { key, marks },
+    );
     const now = Date.now();
     lastSeenRef.current = new Map(marks.map((id) => [id, now]));
 
