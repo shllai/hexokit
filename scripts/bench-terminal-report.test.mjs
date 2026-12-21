@@ -9,10 +9,15 @@ import { fileURLToPath } from "node:url";
 import {
   buildSchemaV1,
   formatDelta,
+  mergeSchemaV1Docs,
   parseGoBench,
   renderMarkdownReport,
   validateComparison,
 } from "./bench-terminal-report.mjs";
+import {
+  buildCanonicalSurfaceLayout,
+  evaluateSurfaceHealth,
+} from "./bench-surface-detector.mjs";
 
 const REPORT_SCRIPT = fileURLToPath(
   new URL("./bench-terminal-report.mjs", import.meta.url),
@@ -707,4 +712,359 @@ test("renderMarkdownReport renders side-by-side click-to-buffer vs animation-fra
   const diff = renderMarkdownReport(after, before);
   assert.match(diff, /\| Cross-session \(G2\) \(Before\) \| 54\.2 \/ 63\.7 \/ 69\.2 \| 66\.5 \/ 77\.4 \/ 78\.3 \| 12\.6 \/ 16\.6 \|/);
   assert.match(diff, /\| Cross-session \(G2\) \(After\) \| 6\.2 \/ 8\.2 \/ 8\.4 \| 27\.3 \/ 35\.2 \/ 36\.1 \| 21\.1 \/ 27\.0 \|/);
+});
+
+test("buildSchemaV1, renderMarkdownReport, and validateComparison handle surface-echo and surfaces schemas without mixing legacy echo", () => {
+  const mkMeta = (label, relay, enc) => ({
+    git_sha: "4e0573c36db33d0d5d9ca8ba89b289ff9700a5a0",
+    git_dirty: false,
+    tmux_sha256: "5f4b3f91e9c7343f0ae13ef4fe061381e3ad032d7fccbcd8142bcee6c542e489",
+    tmux_version: "tmux 3.8a-hk7",
+    tmux_features: ["option-notify", "stream-mux", "stream-mux-paced"],
+    relay_mode: relay,
+    enc_mode: enc,
+    observed_relay: relay,
+    observed_encoding: enc,
+    label,
+    host: { os: "linux", arch: "x64", cpus: 8 },
+    wan: { enabled: false, rtt_ms: 0, mbit: 0 },
+  });
+
+  const before = buildSchemaV1({
+    browser: {
+      surface_echo_idle_ms: { p50: 21.0, p95: 32.0, p99: 38.0, n: 30 },
+      surface_echo_baseline_ms: 4.5,
+      surface_echo_tax_ms: 16.5,
+      surface_echo_under_flood_ms: { p50: 35.0, p95: 60.0, p99: 75.0, n: 25 },
+      surfaces_scale: [
+        {
+          surfaces: 4,
+          focus_tile_index: 0,
+          cold_open_ms: 210.4,
+          daemon_rss_mb: 44.0,
+          attach_procs: 0,
+          pty_fds: 0,
+          webgl_count: 4,
+          canvas_count: 0,
+          dom_fallback_count: 0,
+          webgl_context_losses: 0,
+          idle: { renderer_cpu_pct: 0.6, ws_kb_per_sec: 0.1 },
+          mixed: {
+            renderer_cpu_pct: 6.4,
+            ws_kb_per_sec: 14.0,
+            focused_echo_ms: { p50: 22.0, p95: 34.0, p99: 41.0, n: 80 },
+            worst_neighbor_update_p99_ms: 26.5,
+            total_missing_markers: 0,
+          },
+          valid: true,
+          failures: [],
+        },
+      ],
+      surfaces_stress: {
+        flooding_neighbor: [
+          {
+            surfaces: 4,
+            focused_echo_ms: { p99: 82.0, n: 20 },
+            worst_neighbor_update_p99_ms: 33.0,
+            renderer_cpu_pct: 18.0,
+            ws_kb_per_sec: 420.0,
+            valid: true,
+            failures: [],
+          },
+        ],
+        all_redraw: [
+          {
+            surfaces: 4,
+            wall_ms: 5100.0,
+            renderer_cpu_pct: 42.0,
+            raf_p99_ms: 21.0,
+            ws_kb_per_sec: 190.0,
+            valid: true,
+            failures: [],
+          },
+        ],
+      },
+    },
+    meta: mkMeta("r1-A", "legacy", "none"),
+  });
+
+  const after = buildSchemaV1({
+    browser: {
+      surface_echo_idle_ms: { p50: 19.0, p95: 28.0, p99: 34.0, n: 30 },
+      surface_echo_baseline_ms: 4.5,
+      surface_echo_tax_ms: 14.5,
+      surface_echo_under_flood_ms: { p50: 29.0, p95: 48.0, p99: 58.0, n: 25 },
+      surfaces_scale: [
+        {
+          surfaces: 4,
+          focus_tile_index: 0,
+          cold_open_ms: 180.0,
+          daemon_rss_mb: 39.5,
+          attach_procs: 0,
+          pty_fds: 0,
+          webgl_count: 4,
+          canvas_count: 0,
+          dom_fallback_count: 0,
+          webgl_context_losses: 0,
+          idle: { renderer_cpu_pct: 0.4, ws_kb_per_sec: 0.1 },
+          mixed: {
+            renderer_cpu_pct: 5.0,
+            ws_kb_per_sec: 6.0,
+            focused_echo_ms: { p50: 18.0, p95: 27.0, p99: 33.0, n: 80 },
+            worst_neighbor_update_p99_ms: 19.5,
+            total_missing_markers: 0,
+          },
+          valid: true,
+          failures: [],
+        },
+      ],
+      surfaces_stress: {
+        flooding_neighbor: [
+          {
+            surfaces: 4,
+            focused_echo_ms: { p99: 54.0, n: 20 },
+            worst_neighbor_update_p99_ms: 22.0,
+            renderer_cpu_pct: 14.0,
+            ws_kb_per_sec: 110.0,
+            valid: true,
+            failures: [],
+          },
+        ],
+        all_redraw: [
+          {
+            surfaces: 4,
+            wall_ms: 5020.0,
+            renderer_cpu_pct: 36.0,
+            raf_p99_ms: 17.5,
+            ws_kb_per_sec: 70.0,
+            valid: true,
+            failures: [],
+          },
+        ],
+      },
+    },
+    meta: mkMeta("r1-D", "mux", "zstd"),
+  });
+
+  const md = renderMarkdownReport(after, before);
+  assert.match(md, /\| Surface echo idle p50 \(ms\) \| 21\.0 \| 19\.0 \| -2\.0 \(-9\.5%\) \|/);
+  assert.match(md, /\| Surface echo under flood p99 \(ms\) \| 75\.0 \| 58\.0 \| -17\.0 \(-22\.7%\) \|/);
+  assert.match(md, /\| Surfaces 4p cold open \(ms\) \| 210\.4 \| 180\.0 \|/);
+  assert.match(md, /\| Surfaces 4p worst neighbor p99 \(ms\) \| 26\.5 \| 19\.5 \|/);
+  assert.match(md, /\| Surfaces 4p valid \| true \| true \| — \|/);
+  assert.match(md, /\| Surfaces stress 4p flood-neighbor focused echo p99 \(ms\) \| 82\.0 \| 54\.0 \|/);
+  assert.match(md, /\| Surfaces stress 4p all-redraw wall \(ms\) \| 5100\.0 \| 5020\.0 \|/);
+  assert.doesNotMatch(md, /Comparison Validity/);
+
+  // Cross-schema comparison between legacy `echo_*` and new `surface_echo_*` must not pool/compare silently.
+  const legacyOnly = buildSchemaV1({
+    browser: {
+      echo_idle_ms: { p50: 20.0, p95: 30.0, p99: 35.0, n: 30 },
+      echo_under_flood_ms: { p50: 40.0, p95: 55.0, p99: 70.0, n: 25 },
+    },
+    meta: mkMeta("legacy-echo", "legacy", "none"),
+  });
+  const crossFindings = validateComparison(legacyOnly, after);
+  assert.ok(crossFindings.some((f) => f.code === "missing_samples"));
+
+  // Failed surface health trips surfaces_failure validation.
+  const invalidSurf = buildSchemaV1({
+    browser: {
+      surfaces_scale: [
+        {
+          surfaces: 4,
+          valid: false,
+          failures: [{ kind: "stalled", tile_index: 2, leaf_id: "@9/tty", window_id: "@9", detail: "stalled" }],
+          mixed: { focused_echo_ms: { p50: 18, p95: 25, p99: 30, n: 80 } },
+        },
+      ],
+    },
+    meta: mkMeta("bad-surf", "mux", "zstd"),
+  });
+  const invalidFindings = validateComparison(null, invalidSurf);
+  assert.ok(invalidFindings.some((f) => f.code === "surfaces_failure"));
+});
+
+test("evaluateSurfaceHealth catches stalled, misrouted, blank, hidden, and overlapping tiles while passing clean 16-tile split", () => {
+  assert.equal(buildCanonicalSurfaceLayout([]), "tty");
+  assert.equal(buildCanonicalSurfaceLayout(["@2"]), "h(tty,@2/tty)");
+  assert.equal(
+    buildCanonicalSurfaceLayout(["@2", "@3", "@4"]),
+    "v(h(tty,@2/tty),h(@3/tty,@4/tty))",
+  );
+
+  // Clean 4-tile layout passes with prefix-safe markers (including 1 vs 10 check).
+  const cleanTiles = [
+    {
+      tile_index: 0,
+      leaf_id: "tty",
+      window_id: "@1",
+      expected_marker: "BENCH_SURF_00_READY",
+      visible: true,
+      rect: { x: 240, y: 40, width: 510, height: 370 },
+      buffer_text: "BENCH_SURF_00_READY\nx\no",
+      is_focused: true,
+      expected_keys: 80,
+      observed_keys: 80,
+    },
+    {
+      tile_index: 1,
+      leaf_id: "@2/tty",
+      window_id: "@2",
+      expected_marker: "BENCH_SURF_01_READY",
+      visible: true,
+      rect: { x: 756, y: 40, width: 510, height: 370 },
+      buffer_text: "BENCH_SURF_01_READY\nBENCH_UPD_01_10",
+      expected_updates: 10,
+      observed_updates: 10,
+      missing_markers: 0,
+    },
+    {
+      tile_index: 10,
+      leaf_id: "@11/tty",
+      window_id: "@11",
+      expected_marker: "BENCH_SURF_10_READY",
+      visible: true,
+      rect: { x: 240, y: 416, width: 510, height: 370 },
+      buffer_text: "BENCH_SURF_10_READY\nBENCH_UPD_10_10",
+      expected_updates: 10,
+      observed_updates: 10,
+      missing_markers: 0,
+    },
+  ];
+  const clean = evaluateSurfaceHealth({ viewport: { width: 1280, height: 800 }, tiles: cleanTiles });
+  assert.equal(clean.valid, true);
+  assert.deepEqual(clean.failures, []);
+
+  // 1) Deliberately stalled neighbor
+  const stalled = evaluateSurfaceHealth({
+    viewport: { width: 1280, height: 800 },
+    tiles: [
+      cleanTiles[0],
+      { ...cleanTiles[1], observed_updates: 0, missing_markers: 10 },
+      cleanTiles[2],
+    ],
+  });
+  assert.equal(stalled.valid, false);
+  assert.ok(stalled.failures.some((f) => f.kind === "stalled" && f.tile_index === 1));
+
+  // 2) Deliberately misrouted marker (tile 1 renders tile 10's marker)
+  const misrouted = evaluateSurfaceHealth({
+    viewport: { width: 1280, height: 800 },
+    tiles: [
+      cleanTiles[0],
+      { ...cleanTiles[1], buffer_text: "BENCH_SURF_10_READY\n" },
+      cleanTiles[2],
+    ],
+  });
+  assert.equal(misrouted.valid, false);
+  assert.ok(misrouted.failures.some((f) => f.kind === "misrouted" && f.tile_index === 1));
+
+  // 3) Blank, hidden, and overlapping tiles
+  const brokenLayout = evaluateSurfaceHealth({
+    viewport: { width: 1280, height: 800 },
+    tiles: [
+      { ...cleanTiles[0], buffer_text: "   \n  " },
+      { ...cleanTiles[1], visible: false, rect: { x: 0, y: 0, width: 0, height: 0 } },
+      { ...cleanTiles[2], rect: { x: 240, y: 40, width: 510, height: 370 } },
+      {
+        tile_index: 3,
+        leaf_id: "@4/tty",
+        window_id: "@4",
+        expected_marker: "BENCH_SURF_03_READY",
+        visible: true,
+        rect: { x: 300, y: 80, width: 510, height: 370 },
+        buffer_text: "BENCH_SURF_03_READY",
+      },
+    ],
+  });
+  assert.equal(brokenLayout.valid, false);
+  const kinds = new Set(brokenLayout.failures.map((f) => f.kind));
+  assert.ok(kinds.has("blank"));
+  assert.ok(kinds.has("hidden"));
+  assert.ok(kinds.has("overlap"));
+});
+
+test("mergeSchemaV1Docs and CLI --merge combine per-unit snapshots cleanly with provenance", () => {
+  const mkMeta = (label) => ({
+    timestamp: "2026-12-21T08:00:00Z",
+    label,
+    git_sha: "0bef1798b0000000000000000000000000000000",
+    git_dirty: false,
+    tmux_sha256: "5f4b3f91e9c7343f0ae13ef4fe061381e3ad032d7fccbcd8142bcee6c542e489",
+    tmux_version: "tmux 3.8a-hk7",
+    tmux_features: ["option-notify", "stream-mux", "stream-mux-paced"],
+    relay_mode: "mux",
+    enc_mode: "zstd",
+    observed_relay: "mux",
+    observed_encoding: "zstd",
+    host: { os: "linux", arch: "x64", cpus: 8 },
+    wan: { enabled: false, rtt_ms: 0, mbit: 0 },
+  });
+
+  const uCore = buildSchemaV1({
+    browser: {
+      switch_cross_session_ms: { p50: 14, p95: 19, p99: 22, mask_rate: 0, n: 20 },
+      surface_echo_idle_ms: { p50: 20, p95: 30, p99: 35, n: 30 },
+    },
+    meta: mkMeta("local-r2-D-core"),
+  });
+  const u16 = buildSchemaV1({
+    browser: {
+      surfaces_scale: [
+        { surfaces: 16, cold_open_ms: 1900, valid: true, failures: [], mixed: { focused_echo_ms: { n: 80, p50: 22, p95: 40, p99: 60 } } },
+      ],
+      surfaces_stress: {
+        flooding_neighbor: [{ surfaces: 16, focused_echo_ms: { p99: 55, n: 20 }, valid: true, failures: [] }],
+        all_redraw: [{ surfaces: 16, wall_ms: 5100, valid: true, failures: [] }],
+      },
+    },
+    meta: mkMeta("local-r2-D-surfaces-16"),
+  });
+  const u1 = buildSchemaV1({
+    browser: {
+      surfaces_scale: [
+        { surfaces: 1, cold_open_ms: 150, valid: true, failures: [], mixed: { focused_echo_ms: { n: 80, p50: 19, p95: 25, p99: 30 } } },
+      ],
+      surfaces_stress: {
+        flooding_neighbor: [],
+        all_redraw: [{ surfaces: 1, wall_ms: 5010, valid: true, failures: [] }],
+      },
+    },
+    meta: mkMeta("local-r2-D-surfaces-1"),
+  });
+
+  const merged = mergeSchemaV1Docs([uCore, u16, u1], { label: "local-r2-D-mux-zstd" });
+  assert.equal(merged.label, "local-r2-D-mux-zstd");
+  assert.equal(merged.units.length, 3);
+  assert.deepEqual(
+    merged.metrics.surfaces_scale.map((s) => s.surfaces),
+    [1, 16],
+  );
+  assert.deepEqual(
+    merged.metrics.surfaces_stress.all_redraw.map((s) => s.surfaces),
+    [1, 16],
+  );
+  assert.equal(merged.metrics.switch_cross_session_ms.n, 20);
+  assert.equal(merged.metrics.surface_echo_idle_ms.n, 30);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-bench-merge-"));
+  try {
+    const f1 = path.join(tmpDir, "u1.json");
+    const f2 = path.join(tmpDir, "u2.json");
+    const out = path.join(tmpDir, "merged.json");
+    fs.writeFileSync(f1, JSON.stringify(uCore));
+    fs.writeFileSync(f2, JSON.stringify(u1));
+    const md = execFileSync(
+      process.execPath,
+      [REPORT_SCRIPT, "--merge", f1, "--merge", f2, "--label", "cli-merged", "--save", out],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    assert.match(md, /\| Surfaces 1p cold open \(ms\) \| 150\.0 \|/);
+    const saved = JSON.parse(fs.readFileSync(out, "utf8"));
+    assert.equal(saved.label, "cli-merged");
+    assert.equal(saved.units.length, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
