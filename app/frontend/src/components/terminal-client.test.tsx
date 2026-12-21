@@ -3496,3 +3496,317 @@ describe("TerminalClient switch stage tracing", () => {
     expect(written).toEqual(["x", bulkPayload]);
   });
 });
+
+describe("TerminalClient T3 scaling optimizations (geometry gating, shared scheduler, focus-scoped cursorBlink, prioritized WebGL)", () => {
+  beforeEach(stubConnectionEnv);
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    delete window.__rkRenderer;
+  });
+
+  it("gates unchanged ResizeObserver geometry and unchanged proposeDimensions while still syncing genuine grid changes", async () => {
+    let resizeCb: ResizeObserverCallback | null = null;
+    class ControlledResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+
+    let proposedDims: { cols: number; rows: number } | undefined = { cols: 80, rows: 24 };
+    const fitMock = vi.fn(() => {
+      const activeTerm = vi.mocked(Terminal).mock.results.at(-1)?.value as
+        | { cols: number; rows: number }
+        | undefined;
+      if (proposedDims && activeTerm) {
+        activeTerm.cols = proposedDims.cols;
+        activeTerm.rows = proposedDims.rows;
+      }
+    });
+    vi.mocked(FitAddon).mockImplementationOnce(function () {
+      return {
+        fit: fitMock,
+        proposeDimensions: () => proposedDims,
+        dispose: vi.fn(),
+      };
+    });
+
+    const { container } = render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="test-session"
+            windowId="@0"
+            server="default"
+            wsRef={createWsRef()}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    const termDiv = container.querySelector("[role='application']") as HTMLElement;
+    vi.spyOn(termDiv, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 400,
+      top: 0,
+      left: 0,
+      right: 600,
+      bottom: 400,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {});
+    await act(async () => {});
+    const term = vi.mocked(Terminal).mock.results[0]!.value as TerminalSpies & {
+      cols: number;
+      rows: number;
+      scrollToBottom: ReturnType<typeof vi.fn>;
+    };
+    const stream = MockStream.instances.at(-1)!;
+    act(() => {
+      stream.emitOpened(false);
+    });
+    fitMock.mockClear();
+    term.scrollToBottom.mockClear();
+    stream.resize.mockClear();
+
+    // 1. ResizeObserver fires with identical 600x400 rect -> completely skipped.
+    act(() => {
+      resizeCb?.(
+        [{ contentRect: { width: 600, height: 400 } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+      runRafCallbacks();
+    });
+    expect(fitMock).not.toHaveBeenCalled();
+    expect(term.scrollToBottom).not.toHaveBeenCalled();
+    expect(stream.resize).not.toHaveBeenCalled();
+
+    // 2. ResizeObserver fires with +2px change that still proposes 80x24 -> skips fit/scroll/resize.
+    act(() => {
+      resizeCb?.(
+        [{ contentRect: { width: 602, height: 400 } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+      runRafCallbacks();
+    });
+    expect(fitMock).not.toHaveBeenCalled();
+    expect(term.scrollToBottom).not.toHaveBeenCalled();
+    expect(stream.resize).not.toHaveBeenCalled();
+
+    // 3. Genuine resize producing 100x30 -> fits and syncs new grid immediately.
+    proposedDims = { cols: 100, rows: 30 };
+    act(() => {
+      resizeCb?.(
+        [{ contentRect: { width: 800, height: 500 } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+      runRafCallbacks();
+    });
+    expect(fitMock).toHaveBeenCalledTimes(1);
+    expect(term.scrollToBottom).toHaveBeenCalledTimes(1);
+    expect(stream.resize).toHaveBeenCalledWith(100, 30);
+  });
+
+  it("coordinates buffered writes across mounted terminals via one shared rAF prioritizing the focused tile", async () => {
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="s1"
+            windowId="@1"
+            server="default"
+            wsRef={createWsRef()}
+            registerFocus={false}
+          />
+          <TerminalClient
+            sessionName="s2"
+            windowId="@2"
+            server="default"
+            wsRef={createWsRef()}
+            registerFocus={true}
+            isolate={true}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    await act(async () => {});
+    const streamNeighbor = MockStream.instances.at(-2)!;
+    const streamFocused = MockStream.instances.at(-1)!;
+    const termNeighbor = vi.mocked(Terminal).mock.results[0]!.value as TerminalSpies;
+    const termFocused = vi.mocked(Terminal).mock.results[1]!.value as TerminalSpies;
+
+    const writeOrder: string[] = [];
+    termNeighbor.write.mockImplementation((data: unknown, cb?: () => void) => {
+      if (ArrayBuffer.isView(data)) {
+        writeOrder.push(`neighbor:${new TextDecoder().decode(data)}`);
+      }
+      cb?.();
+    });
+    termFocused.write.mockImplementation((data: unknown, cb?: () => void) => {
+      if (ArrayBuffer.isView(data)) {
+        writeOrder.push(`focused:${new TextDecoder().decode(data)}`);
+      }
+      cb?.();
+    });
+
+    act(() => {
+      streamNeighbor.emitOpened(true);
+      streamFocused.emitOpened(true);
+      streamNeighbor.emitData("ready");
+      streamFocused.emitData("ready");
+      runRafCallbacks();
+    });
+    writeOrder.length = 0;
+
+    // Buffer >256B on neighbor first, then on focused tile; one shared rAF flushes focused first.
+    const neighborChunk = "N".repeat(512);
+    const focusedChunk = "F".repeat(512);
+    act(() => {
+      streamNeighbor.emitData(neighborChunk);
+      streamFocused.emitData(focusedChunk);
+    });
+    expect(rafCallbacks.size).toBe(1);
+
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(writeOrder).toEqual([`focused:${focusedChunk}`, `neighbor:${neighborChunk}`]);
+  });
+
+  it("scopes cursorBlink to focused terminal, tracks focus/blur, and honors prefers-reduced-motion", async () => {
+    let reducedMotion = false;
+    vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)" ? reducedMotion : false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })));
+
+    const wsA = createWsRef();
+    const { container, rerender } = render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="s1"
+            windowId="@1"
+            server="default"
+            wsRef={wsA}
+            registerFocus={false}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    const term = vi.mocked(Terminal).mock.results[0]!.value as {
+      options: { cursorBlink?: boolean };
+    };
+    expect(term.options.cursorBlink).toBe(false);
+
+    // Real DOM focus enables cursorBlink even when registerFocus is false; blur disables it.
+    const appEl = container.querySelector("[role='application']") as HTMLElement;
+    act(() => {
+      fireEvent.focusIn(appEl);
+    });
+    expect(term.options.cursorBlink).toBe(true);
+    act(() => {
+      fireEvent.focusOut(appEl);
+    });
+    expect(term.options.cursorBlink).toBe(false);
+
+    // Toggling registerFocus updates cursorBlink dynamically.
+    rerender(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="s1"
+            windowId="@1"
+            server="default"
+            wsRef={wsA}
+            registerFocus={true}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    expect(term.options.cursorBlink).toBe(true);
+
+    // Reduced motion disables cursorBlink even when focused.
+    cleanup();
+    vi.mocked(Terminal).mockClear();
+    reducedMotion = true;
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="s1"
+            windowId="@2"
+            server="default"
+            wsRef={createWsRef()}
+            registerFocus={true}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    const reducedTerm = vi.mocked(Terminal).mock.results[0]!.value as {
+      options: { cursorBlink?: boolean };
+    };
+    expect(reducedTerm.options.cursorBlink).toBe(false);
+  });
+
+  it("prioritizes the focused tile in the staggered WebGL attach queue across >4 mounted tiles", async () => {
+    vi.mocked(WebglAddon).mockClear();
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          {["@1", "@2", "@3", "@4"].map((id) => (
+            <TerminalClient
+              key={id}
+              sessionName="s1"
+              windowId={id}
+              server="default"
+              wsRef={createWsRef()}
+              registerFocus={false}
+              isolate={true}
+            />
+          ))}
+          <TerminalClient
+            sessionName="s1"
+            windowId="@5"
+            server="default"
+            wsRef={createWsRef()}
+            registerFocus={true}
+            isolate={true}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+
+    // Frame 1 attaches 4 tiles: focused @5 MUST be attached in frame 1 before @4.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(window.__rkRenderer?.["@5"]).toBe("webgl");
+    expect(window.__rkRenderer?.["@4"]).toBe("canvas");
+
+    // Frame 2 completes @4.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(window.__rkRenderer?.["@4"]).toBe("webgl");
+  });
+});

@@ -21,6 +21,11 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { notifyFirstWrite } from "@/lib/window-transition";
 import { relayMux, type RelayStream } from "@/lib/relay-mux";
 import { isSwitchTraceEnabled, recordSwitchTraceStage, roleForIsolate } from "@/lib/switch-trace";
+import {
+  SINGLE_STREAM_SLICE_BYTES,
+  terminalFrameScheduler,
+  type FrameSliceOutcome,
+} from "@/lib/terminal-frame-scheduler";
 import { isHostCycleChord, shouldRefuseTerminalChord } from "@/lib/keybindings";
 import { createGestureArm, createWheelAccumulator } from "@/lib/zoom-gesture";
 import {
@@ -48,9 +53,11 @@ import { createFilePathLinkProvider } from "@/lib/terminal-file-links";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
-import { evaluateMediaQuery } from "@/hooks/use-media-query";
+import { evaluateMediaQuery, useMediaQuery } from "@/hooks/use-media-query";
 import { COARSE_POINTER_QUERY } from "@/hooks/use-coarse-pointer";
 import { evaluateIsMobile } from "@/hooks/use-is-mobile";
+
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /**
  * Device-split scrollback defaults for the xterm Terminal when the `scrollback`
@@ -225,17 +232,20 @@ function reportWebglFallback(
   toast?.addToast(WEBGL_FALLBACK_TOAST, "info");
 }
 
-// Stagger WebglAddon attachment across animation frames so mounting N board
-// panes sends `open` ops and paints initial buffers before WebGL context and
-// texture-atlas creation occupies the main thread, while still completing all
-// 16 contexts within ~4 frames (well before steady-state settle).
+// Stagger WebglAddon attachment across animation frames (4 per frame,
+// focused tile prioritized first) so cold open paints initial buffers before
+// WebGL context + texture-atlas creation occupies the main thread, while
+// guaranteeing all 16 contexts attach within 4 frames (~67 ms) with zero
+// canvas fallbacks.
 const WEBGL_ATTACH_PER_FRAME = 4;
 const MAX_MERGED_WRITE_BYTES = 16384;
 // Per-frame slice cap and in-flight xterm.js WriteBuffer watermark. Keeping
-// each rAF slice at <=64 KiB (~3.84 MB/s at 60 fps, above 20 Mbit/s WAN) and
-// total in-flight writes <=128 KiB prevents zstd floods from dumping megabytes
-// into WriteBuffer and starving focused keystrokes or sibling tiles.
-const MAX_WRITE_BYTES_PER_FRAME = 65536;
+// each single-stream rAF slice at <=64 KiB (~3.84 MB/s at 60 fps, above
+// 20 Mbit/s WAN) and total in-flight writes <=128 KiB prevents zstd floods from
+// dumping megabytes into WriteBuffer and starving focused keystrokes or sibling
+// tiles. Multi-surface frame slicing and <=1-2 ms/frame budgeting live in
+// lib/terminal-frame-scheduler.ts.
+const MAX_WRITE_BYTES_PER_FRAME = SINGLE_STREAM_SLICE_BYTES;
 const MAX_INFLIGHT_WRITE_BYTES = 131072;
 // Client ack batch threshold: balances low control-frame rate against timely
 // tmux credit replenishment inside the 384 KiB FlowControlInitialCredit window.
@@ -251,16 +261,23 @@ let nextStreamToken = 1;
 let activeInputStreamToken = 0;
 let activeInputUntilMs = 0;
 let interactiveEchoStreamToken = 0;
-const pendingWebglAttaches: Array<() => void> = [];
+interface WebglAttachEntry {
+  task: () => void;
+  isFocused: () => boolean;
+}
+
+const pendingWebglAttaches: WebglAttachEntry[] = [];
 let webglAttachRafId: number | null = null;
 
 function flushWebglAttachQueue(): void {
   webglAttachRafId = null;
   let budget = WEBGL_ATTACH_PER_FRAME;
   while (budget > 0 && pendingWebglAttaches.length > 0) {
-    const task = pendingWebglAttaches.shift();
-    if (task) {
-      task();
+    const focusedIdx = pendingWebglAttaches.findIndex((entry) => entry.isFocused());
+    const pickIdx = focusedIdx !== -1 ? focusedIdx : 0;
+    const [entry] = pendingWebglAttaches.splice(pickIdx, 1);
+    if (entry) {
+      entry.task();
       budget--;
     }
   }
@@ -269,17 +286,21 @@ function flushWebglAttachQueue(): void {
   }
 }
 
-function scheduleWebglAttach(task: () => void): () => void {
+function scheduleWebglAttach(
+  task: () => void,
+  isFocused: () => boolean = () => false,
+): () => void {
   if (typeof requestAnimationFrame !== "function") {
     task();
     return () => {};
   }
-  pendingWebglAttaches.push(task);
+  const entry: WebglAttachEntry = { task, isFocused };
+  pendingWebglAttaches.push(entry);
   if (webglAttachRafId === null) {
     webglAttachRafId = requestAnimationFrame(flushWebglAttachQueue);
   }
   return () => {
-    const idx = pendingWebglAttaches.indexOf(task);
+    const idx = pendingWebglAttaches.indexOf(entry);
     if (idx !== -1) pendingWebglAttaches.splice(idx, 1);
     if (pendingWebglAttaches.length === 0 && webglAttachRafId !== null) {
       cancelAnimationFrame(webglAttachRafId);
@@ -535,8 +556,12 @@ export const TerminalClient = memo(function TerminalClient({
   const fitAddonRef = useRef<import("@xterm/addon-fit").FitAddon | null>(null);
   const onGridChangeRef = useRef(onGridChange);
   onGridChangeRef.current = onGridChange;
+  const lastObservedSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const lastSyncedGridRef = useRef<{ cols: number; rows: number } | null>(null);
   const [terminalReady, setTerminalReady] = useState(false);
+  const [hasDomFocus, setHasDomFocus] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY);
   const { theme: activeTheme } = useTheme();
   const { terminalFontSize, composeStripEnabled } = useChromeState();
   const { toggleComposeStrip, increaseTerminalFont, decreaseTerminalFont } = useChromeDispatch();
@@ -566,6 +591,8 @@ export const TerminalClient = memo(function TerminalClient({
   // after mount flow through the dedicated effect below.
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
+  const registerFocusRef = useRef(registerFocus);
+  registerFocusRef.current = registerFocus;
   const visibilityShimRef = useRef<TerminalVisibilityShim | null>(null);
   // Provider-optional: isolated mounts (tests) degrade to no toast. Mirrored
   // into a ref so the init effect's dependency list stays unchanged.
@@ -898,15 +925,20 @@ export const TerminalClient = memo(function TerminalClient({
 
   // Refit the terminal to its container and tell tmux the new grid size. The
   // resize message is the ONLY way the backend learns the new cols/rows, so
-  // every fit() must be paired with it — otherwise tmux keeps rendering at the
-  // old grid (stale columns, dead space) until a remount. Used by both the
-  // container ResizeObserver and the font-size effect.
-  const fitAndSync = useCallback(() => {
-    fitAddonRef.current?.fit();
-    xtermRef.current?.scrollToBottom();
-    const term = xtermRef.current;
-    const ws = wsRef.current as ResizableSocket | null;
-    if (ws?.readyState === WebSocket.OPEN && term) {
+  // every fit() that changes the grid must be paired with it — otherwise tmux
+  // keeps rendering at the old grid (stale columns, dead space) until a
+  // remount. Used by both the container ResizeObserver and the font-size/status
+  // effects. When `force` is false, unchanged proposed dimensions skip `fit()`
+  // and `scrollToBottom()`, and unchanged wire dimensions skip `ws.resize()`.
+  const syncGridToBackend = useCallback(
+    (term: import("@xterm/xterm").Terminal, force = false) => {
+      const ws = wsRef.current as ResizableSocket | null;
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      const prev = lastSyncedGridRef.current;
+      if (!force && prev && prev.cols === term.cols && prev.rows === term.rows) {
+        return;
+      }
+      lastSyncedGridRef.current = { cols: term.cols, rows: term.rows };
       // Prefer the adapter's dedicated resize op — resizes must NOT share the
       // `send()` input channel (a paste containing resize JSON would be
       // swallowed). Fall back to the JSON control frame only for a plain
@@ -919,8 +951,27 @@ export const TerminalClient = memo(function TerminalClient({
         );
       }
       onGridChangeRef.current?.(term.cols, term.rows);
-    }
-  }, [wsRef]);
+    },
+    [wsRef],
+  );
+
+  const fitAndSync = useCallback(
+    (force = false) => {
+      const term = xtermRef.current;
+      const fitAddon = fitAddonRef.current;
+      if (!force && term && fitAddon) {
+        const proposed = fitAddon.proposeDimensions?.();
+        if (proposed && proposed.cols === term.cols && proposed.rows === term.rows) {
+          syncGridToBackend(term, false);
+          return;
+        }
+      }
+      fitAddon?.fit();
+      term?.scrollToBottom();
+      if (term) syncGridToBackend(term, force);
+    },
+    [syncGridToBackend],
+  );
 
   // Forward dropped/pasted files to the docked compose strip. The strip owns
   // the upload (scoped to the live focused target's worktree) and its own
@@ -989,6 +1040,7 @@ export const TerminalClient = memo(function TerminalClient({
   useEffect(() => {
     let cancelled = false;
     let terminal: import("@xterm/xterm").Terminal | null = null;
+    let webglAddon: WebglAddon | null = null;
     let fileLinkDisposable: { dispose(): void } | null = null;
     let cancelWebglAttach: (() => void) | null = null;
     let resizeRafId: number | null = null;
@@ -1029,8 +1081,18 @@ export const TerminalClient = memo(function TerminalClient({
       // state for capture-phase click ownership + the adaptive hover card.
       // `allowNonHttpProtocols` stays unset on `linkHandler` so non-http(s) URIs
       // remain refused by xterm's OscLinkProvider.
+      const initialDomFocused = Boolean(
+        typeof document !== "undefined" &&
+          document.activeElement &&
+          terminalRef.current.contains(document.activeElement),
+      );
+      const initialCursorBlink =
+        !evaluateMediaQuery(REDUCED_MOTION_QUERY) &&
+        !hiddenRef.current &&
+        (initialDomFocused || registerFocusRef.current);
+
       terminal = new Terminal({
-        cursorBlink: true,
+        cursorBlink: initialCursorBlink,
         fontFamily: '"MonaspiceNe Nerd Font Mono", ui-monospace, monospace',
         fontSize: fontPx,
         // Mount-time device rule like fontPx — an explicit prop (boards) wins.
@@ -1060,7 +1122,10 @@ export const TerminalClient = memo(function TerminalClient({
       // session options. All fit paths (open, reconnect, resize) use it.
       class ViewerFitAddon extends FitAddon {
         override proposeDimensions() {
-          const grid = super.proposeDimensions();
+          const grid =
+            typeof super.proposeDimensions === "function"
+              ? super.proposeDimensions()
+              : undefined;
           if (grid && hideTmuxStatusRef.current) grid.rows++;
           return grid;
         }
@@ -1078,6 +1143,11 @@ export const TerminalClient = memo(function TerminalClient({
       }
       visibilityShimRef.current = visibilityShim;
       fitAddon.fit();
+      const initialRect = terminalRef.current.getBoundingClientRect();
+      lastObservedSizeRef.current =
+        initialRect.width > 0 && initialRect.height > 0
+          ? { width: initialRect.width, height: initialRect.height }
+          : null;
       xtermRef.current = terminal;
       fitAddonRef.current = fitAddon;
 
@@ -1166,23 +1236,28 @@ export const TerminalClient = memo(function TerminalClient({
       // synchronous WebGL context + texture-atlas compilation.
       setActiveRenderer(windowId, "canvas");
       const termForWebgl = terminal;
-      cancelWebglAttach = scheduleWebglAttach(() => {
-        cancelWebglAttach = null;
-        if (cancelled || xtermRef.current !== termForWebgl) return;
-        try {
-          const webgl = new WebglAddon();
-          webgl.onContextLoss(() => {
-            try { webgl.dispose(); } catch { /* already disposing */ }
+      cancelWebglAttach = scheduleWebglAttach(
+        () => {
+          cancelWebglAttach = null;
+          if (cancelled || xtermRef.current !== termForWebgl) return;
+          try {
+            const webgl = new WebglAddon();
+            webgl.onContextLoss(() => {
+              if (webglAddon === webgl) webglAddon = null;
+              try { webgl.dispose(); } catch { /* already disposing */ }
+              setActiveRenderer(windowIdRef.current, "canvas");
+              reportWebglFallback("context-loss", server, windowIdRef.current, toastRef.current);
+            });
+            termForWebgl.loadAddon(webgl);
+            webglAddon = webgl;
+            setActiveRenderer(windowIdRef.current, "webgl");
+          } catch {
             setActiveRenderer(windowIdRef.current, "canvas");
-            reportWebglFallback("context-loss", server, windowIdRef.current, toastRef.current);
-          });
-          termForWebgl.loadAddon(webgl);
-          setActiveRenderer(windowIdRef.current, "webgl");
-        } catch {
-          setActiveRenderer(windowIdRef.current, "canvas");
-          reportWebglFallback("unavailable", server, windowIdRef.current, toastRef.current);
-        }
-      });
+            reportWebglFallback("unavailable", server, windowIdRef.current, toastRef.current);
+          }
+        },
+        () => registerFocusRef.current,
+      );
 
       // Keyboard input → current WebSocket (wsRef always points to latest)
       terminal.onData((data) => {
@@ -1243,13 +1318,21 @@ export const TerminalClient = memo(function TerminalClient({
         return true;
       });
 
-      resizeObserver = new ResizeObserver(() => {
+      resizeObserver = new ResizeObserver((entries) => {
         if (cancelled) return;
+        const lastEntry = entries?.[entries.length - 1];
+        const rect = lastEntry?.contentRect ?? terminalRef.current?.getBoundingClientRect();
+        const width = rect?.width ?? 0;
+        const height = rect?.height ?? 0;
+        if (width <= 0 || height <= 0) return;
+        const prev = lastObservedSizeRef.current;
+        if (prev && prev.width === width && prev.height === height) return;
+        lastObservedSizeRef.current = { width, height };
         if (resizeRafId) cancelAnimationFrame(resizeRafId);
         resizeRafId = requestAnimationFrame(() => {
           if (cancelled) return;
           resizeRafId = null;
-          fitAndSync();
+          fitAndSync(false);
         });
       });
 
@@ -1295,14 +1378,56 @@ export const TerminalClient = memo(function TerminalClient({
       unsetActiveRenderer(windowId);
       xtermRef.current = null;
       fitAddonRef.current = null;
+      lastObservedSizeRef.current = null;
+      lastSyncedGridRef.current = null;
       visibilityShimRef.current?.dispose();
       visibilityShimRef.current = null;
       fileLinkDisposable?.dispose();
       fileLinkDisposable = null;
+      try { webglAddon?.dispose(); } catch { /* WebGL addon may throw during teardown */ }
+      webglAddon = null;
       try { terminal?.dispose(); } catch { /* WebGL addon may throw during teardown */ }
       setTerminalReady(false);
     };
   }, [wsRef, focusRef, searchAddonRef]);
+
+  // Track real DOM focus inside this terminal container so focus-scoped
+  // cursorBlink follows focus/blur even when registerFocus is false (e.g.
+  // board tiles) without flickering across internal xterm elements.
+  useEffect(() => {
+    const el = terminalRef.current;
+    if (!el || !terminalReady) return;
+    const syncFocus = () => {
+      const active = typeof document !== "undefined" ? document.activeElement : null;
+      setHasDomFocus(Boolean(active && el.contains(active)));
+    };
+    const onFocusIn = () => setHasDomFocus(true);
+    const onFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget;
+      if (next instanceof Node && el.contains(next)) return;
+      setHasDomFocus(false);
+    };
+    syncFocus();
+    el.addEventListener("focusin", onFocusIn);
+    el.addEventListener("focusout", onFocusOut);
+    return () => {
+      el.removeEventListener("focusin", onFocusIn);
+      el.removeEventListener("focusout", onFocusOut);
+      setHasDomFocus(false);
+    };
+  }, [terminalReady]);
+
+  // Scope cursorBlink to the active/focused terminal only (and disable it
+  // when hidden or under prefers-reduced-motion) so 9/16 idle unfocused tiles
+  // stop waking timers and repainting cursor cells while staying live.
+  useEffect(() => {
+    const term = xtermRef.current;
+    if (!term || !terminalReady) return;
+    const nextBlink = !reducedMotion && !hidden && (hasDomFocus || registerFocus);
+    if (term.options.cursorBlink !== nextBlink) {
+      term.options.cursorBlink = nextBlink;
+    }
+  }, [terminalReady, reducedMotion, hidden, hasDomFocus, registerFocus]);
 
   // Tile visibility drives xterm's render pause through the shim installed at
   // open() (see init): a display-hidden terminal keeps streaming but must not
@@ -1319,7 +1444,7 @@ export const TerminalClient = memo(function TerminalClient({
   useLayoutEffect(() => {
     if (hideTmuxStatusRef.current !== hideTmuxStatus) {
       hideTmuxStatusRef.current = hideTmuxStatus;
-      if (xtermRef.current) fitAndSync();
+      if (xtermRef.current) fitAndSync(true);
     }
     const term = xtermRef.current;
     if (!hideTmuxStatus || !terminalReady || !term) return;
@@ -1359,7 +1484,7 @@ export const TerminalClient = memo(function TerminalClient({
     const term = xtermRef.current;
     if (!term || term.options.fontSize === terminalFontSize) return;
     term.options.fontSize = terminalFontSize;
-    fitAndSync();
+    fitAndSync(true);
   }, [terminalFontSize, terminalReady, fitAndSync]);
 
   // Test-only registry, keyed on the CURRENT windowId. The init effect runs
@@ -1985,7 +2110,6 @@ export const TerminalClient = memo(function TerminalClient({
     // stream, tagged with the stream id and demuxed by RelayMux), so there is no
     // string-buffer path — every chunk is a Uint8Array.
     let binaryBuffers: Uint8Array[] = [];
-    let flushRafId: number | null = null;
     // Flow-control & WriteBuffer backpressure state: tracks uncompressed bytes
     // submitted to xterm.js whose completion callback has not fired yet, plus
     // completed bytes waiting to emit `stream.ack(...)`. `openGeneration`
@@ -1997,6 +2121,7 @@ export const TerminalClient = memo(function TerminalClient({
     let openGeneration = 0;
     const streamToken = nextStreamToken++;
     let consecutiveBulkYields = 0;
+    let scheduledStreamId = 0;
     // Bounded per-frame immediate-write budget, reset on each rAF tick.
     // Interactive bursts like Enter + shell/cat echo arrive as 2–3 small chunks
     // (e.g. 48 B + 54 B) within <1 ms; allowing up to IMMEDIATE_WRITES_PER_FRAME
@@ -2066,13 +2191,17 @@ export const TerminalClient = memo(function TerminalClient({
       }
     }
 
-    function flushToTerminal(drainAll = false) {
-      flushRafId = null;
+    function flushToTerminal(
+      drainAll = false,
+      sliceMaxBytes = MAX_WRITE_BYTES_PER_FRAME,
+    ): { outcome: FrameSliceOutcome; hasMore: boolean } {
       // An empty flush (e.g. a zero-message connection's close-time drain)
       // must not consume or execute the pending reset — see above.
-      if (binaryBuffers.length === 0) return;
+      if (binaryBuffers.length === 0) {
+        return { outcome: "drained", hasMore: false };
+      }
       if (!drainAll && inFlightWriteBytes >= MAX_INFLIGHT_WRITE_BYTES) {
-        return;
+        return { outcome: "backpressured", hasMore: false };
       }
       if (!drainAll) {
         const anotherEchoActive =
@@ -2080,8 +2209,7 @@ export const TerminalClient = memo(function TerminalClient({
           interactiveEchoStreamToken !== streamToken;
         if (anotherEchoActive && consecutiveBulkYields < 1) {
           consecutiveBulkYields += 1;
-          scheduleFlush();
-          return;
+          return { outcome: "yielded", hasMore: true };
         }
         consecutiveBulkYields = 0;
       }
@@ -2099,7 +2227,7 @@ export const TerminalClient = memo(function TerminalClient({
         chunks = mergeBinaryBuffers(binaryBuffers);
         binaryBuffers = [];
       } else {
-        const { slice, rest } = takeBinarySlice(binaryBuffers, MAX_WRITE_BYTES_PER_FRAME);
+        const { slice, rest } = takeBinarySlice(binaryBuffers, sliceMaxBytes);
         binaryBuffers = rest;
         chunks = mergeBinaryBuffers(slice);
       }
@@ -2154,20 +2282,33 @@ export const TerminalClient = memo(function TerminalClient({
           scheduleFlush();
         }
       });
-      if (!drainAll && binaryBuffers.length > 0 && inFlightWriteBytes < MAX_INFLIGHT_WRITE_BYTES) {
-        scheduleFlush();
-      }
+      const hasMore =
+        !drainAll &&
+        binaryBuffers.length > 0 &&
+        inFlightWriteBytes < MAX_INFLIGHT_WRITE_BYTES;
+      return { outcome: "flushed", hasMore };
     }
 
-    /** True while we are coalescing — a flush is pending or data is buffered. */
+    scheduledStreamId = terminalFrameScheduler.register({
+      flushSlice: (maxBytes) => flushToTerminal(false, maxBytes),
+      getPriority: () => {
+        if (
+          activeInputStreamToken === streamToken &&
+          performance.now() < activeInputUntilMs
+        ) {
+          return 2;
+        }
+        return registerFocusRef.current ? 1 : 0;
+      },
+    });
+
+    /** True while we are coalescing — data is buffered for the shared frame scheduler. */
     function isBuffering(): boolean {
-      return flushRafId !== null || binaryBuffers.length > 0;
+      return binaryBuffers.length > 0;
     }
 
     function scheduleFlush() {
-      if (flushRafId === null) {
-        flushRafId = requestAnimationFrame(() => flushToTerminal(false));
-      }
+      terminalFrameScheduler.markDirty(scheduledStreamId);
     }
 
     /** Decide whether an inbound chunk of `len` bytes can be written now. */
@@ -2379,19 +2520,25 @@ export const TerminalClient = memo(function TerminalClient({
         // Safe w.r.t. the pendingReset handoff: an empty flush neither
         // consumes nor executes a pending reset (the guard in flushToTerminal).
         binaryBuffers = [];
+        terminalFrameScheduler.clearDirty(scheduledStreamId);
         openGeneration += 1;
         inFlightWriteBytes = 0;
         pendingAckBytes = 0;
-        if (flushRafId !== null) {
-          cancelAnimationFrame(flushRafId);
-          flushRafId = null;
-        }
+        lastSyncedGridRef.current = null;
         const wasInPlaceSwitch = inPlaceSwitchPendingRef.current && stream.mux;
         inPlaceSwitchPendingRef.current = false;
         if (!wasInPlaceSwitch) {
-          fitAddonRef.current?.fit();
-          stream.resize(terminal.cols, terminal.rows);
-          onGridChangeRef.current?.(terminal.cols, terminal.rows);
+          const proposed = fitAddonRef.current?.proposeDimensions?.();
+          if (!proposed || proposed.cols !== terminal.cols || proposed.rows !== terminal.rows) {
+            fitAddonRef.current?.fit();
+          }
+          if (terminal.cols > 0 && terminal.rows > 0) {
+            lastSyncedGridRef.current = { cols: terminal.cols, rows: terminal.rows };
+            stream.resize(terminal.cols, terminal.rows);
+            onGridChangeRef.current?.(terminal.cols, terminal.rows);
+          }
+        } else if (terminal.cols > 0 && terminal.rows > 0) {
+          lastSyncedGridRef.current = { cols: terminal.cols, rows: terminal.rows };
         }
       });
 
@@ -2402,12 +2549,10 @@ export const TerminalClient = memo(function TerminalClient({
 
       stream.onClosed((code) => {
         if (streamRef.current !== stream) return; // stale — a newer stream is live
+        lastSyncedGridRef.current = null;
 
         // Flush any buffered data before handling close.
-        if (flushRafId) {
-          cancelAnimationFrame(flushRafId);
-          flushRafId = null;
-        }
+        terminalFrameScheduler.clearDirty(scheduledStreamId);
         if (frameResetRafId) {
           cancelAnimationFrame(frameResetRafId);
           frameResetRafId = null;
@@ -2494,7 +2639,7 @@ export const TerminalClient = memo(function TerminalClient({
       if (interactiveEchoStreamToken === streamToken) {
         interactiveEchoStreamToken = 0;
       }
-      if (flushRafId) cancelAnimationFrame(flushRafId);
+      terminalFrameScheduler.unregister(scheduledStreamId);
       if (frameResetRafId) cancelAnimationFrame(frameResetRafId);
       // Close the muxed stream (a `close` control op). The tab's single
       // terminals socket stays open for the other panes.
