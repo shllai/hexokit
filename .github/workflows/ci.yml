@@ -94,6 +94,7 @@ jobs:
           tmux -V
 
       - name: Run tmux compatibility tests under -race
+        timeout-minutes: 6
         env:
           RK_TEST_STOCK_TMUX: "1"
         run: |
@@ -152,6 +153,9 @@ jobs:
       - name: Lint
         run: just lint
 
+      - name: Check test deadlines and shard handling
+        run: just test-feedback
+
       - name: Test pinned tmux script
         run: just test-pinned-tmux
 
@@ -185,8 +189,11 @@ jobs:
       - name: Type-check
         run: cd app/frontend && npx tsc --noEmit
 
-      - name: Run frontend unit tests
-        run: just test-frontend
+      - name: Run frontend unit tests (shard 1/2)
+        run: just test-frontend --shard=1/2
+
+      - name: Run frontend unit tests (shard 2/2)
+        run: just test-frontend --shard=2/2
 
   code-bridge:
     name: Code bridge (tsc + node --test)
@@ -213,6 +220,7 @@ jobs:
         run: cd app/code-bridge && npx tsc --noEmit
 
       - name: Run code bridge tests
+        timeout-minutes: 6
         run: cd app/code-bridge && pnpm test
 
   e2e:
@@ -387,6 +395,7 @@ jobs:
           (cd app/desktop && pnpm install --frozen-lockfile)
 
       - name: Compile + run desktop unit tests
+        timeout-minutes: 6
         if: matrix.shard == 1
         run: cd app/desktop && pnpm run compile && pnpm test
 
