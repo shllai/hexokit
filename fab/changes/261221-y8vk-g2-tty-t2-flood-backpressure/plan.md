@@ -76,7 +76,7 @@ Paired Before/After benchmarks on Local and `--wan` (in `< 6 min` Fast Feedback 
 
 ### Phase 3: Integration & Verification
 
-- [ ] T005 Run paired Before/After Local & WAN benchmarks (`flood_cat_20mb`, `surface-echo`, `flood_tui_5s`, `surfaces` stress, WAN `switch` control) in `< 6 min` Fast Feedback shards, run `just lint`, `just test-backend-race`, `just test-frontend`, `just build`, and targeted E2E, write `fab/plans/sahil/perf/26-12-21-g2-tty-t2-results.md`, and record findings for `g2-review` <!-- R5 -->
+- [x] T005 Run paired Before/After Local & WAN benchmarks (`flood_cat_20mb`, `surface-echo`, `flood_tui_5s`, `surfaces` stress, WAN `switch` control) in `< 6 min` Fast Feedback shards, run `just lint`, `just test-backend-race`, `just test-frontend`, `just build`, and targeted E2E, write `fab/plans/sahil/perf/26-12-21-g2-tty-t2-results.md`, and record findings for `g2-review` <!-- R5 -->
 
 ## Execution Order
 
