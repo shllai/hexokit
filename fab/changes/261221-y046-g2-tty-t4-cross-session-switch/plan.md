@@ -94,7 +94,7 @@ Before merge to `hexokit-perf`, the candidate MUST pass:
 
 ### Phase 4: Verification & Report
 
-- [ ] T005 Run clean (`git_dirty: false`) paired Local & `--wan` independent benchmark shards (`--only switch` non-traced + `--only switch --trace-switch` for `A` vs `D`, plus Local & WAN controls `surface-echo`, `flood`, and `surfaces` spot-check), verify `lo` `qdisc` clean pre/post, run qualification (`just lint`, `just test-backend-race`, `just test-frontend` sharded, `just build`), and write `fab/plans/sahil/perf/26-12-21-g2-tty-t4-results.md` enforcing all stop rules <!-- R4 -->
+- [x] T005 Run clean (`git_dirty: false`) paired Local & `--wan` independent benchmark shards (`--only switch` non-traced + `--only switch --trace-switch` for `A` vs `D`, plus Local & WAN controls `surface-echo`, `flood`, and `surfaces` spot-check), verify `lo` `qdisc` clean pre/post, run qualification (`just lint`, `just test-backend-race`, `just test-frontend` sharded, `just build`), and write `fab/plans/sahil/perf/26-12-21-g2-tty-t4-results.md` enforcing all stop rules <!-- R4 -->
 
 ## Execution Order
 
