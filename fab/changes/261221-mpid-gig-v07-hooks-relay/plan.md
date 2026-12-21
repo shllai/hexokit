@@ -198,49 +198,60 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `gigfacts.HooksStatus` decodes both v0.7 object `{"clis": [...], "subscribers": [...]}` and v0.6 array `[]EventsStatusRow` responses, and `gigfacts.EventsStatus` returns `CLIs` cleanly
-- [ ] A-002 R2: `gigfacts.HooksInstallRelay`, `HooksSubscribe`, `HooksUnsubscribe`, and `RelayHookArgv` construct exact schema-1 `gig hooks` argvs and decode results/errors properly
-- [ ] A-003 R3: `internal/riff/gig.go` calls `gig context ls|add|rm` and `cmd/xk/doctor_gig.go` enforces `minGigVersion = "v0.7.0"`
-- [ ] A-004 R4: `xk agent hook` maps `compact`, `subagent_start`, and `subagent_end` to `active` in both `--gig-event` and legacy mode, and `compact` unsets `@rk_pane_context_usage` and `@rk_pane_step_start` without invoking `gig`
-- [ ] A-005 R5: `xk agent hook --gig-event` decodes schema-1 `NormalizedEvent` on stdin covering all 10 moments, `session_id`/`chat`, `mid_turn`, `idle`, `cancelled`, direct `pid` (skipping ancestor walk when `pid > 0`), and `raw` (Codex projection + `Stop` result)
-- [ ] A-006 R6: `xk agent setup` installs/adopts via `gig hooks install --adopt hexokit`, subscribes via `gig hooks subscribe --by hexokit -- <xk> agent hook --gig-event`, and registers `gig context add hexokit -- xk gig-context`
-- [ ] A-007 R7: `xk agent setup --uninstall` and `xk agent teardown` unsubscribe `hexokit` (and remove leftover legacy `hexokit` / pre-gig entries) without ever removing `gig`'s relay hooks (`gig-events:gig`)
-- [ ] A-008 R8: `xk doctor` passes when `gig` relay rows (`tool == "gig"`), runnable `hexokit` subscriber, and `gig context` are healthy, and fails clearly when the `hexokit` subscriber is missing or unrunnable or relay hooks are stale/dangling
-- [ ] A-009 R9: `testdata/clis-full.json`, `testdata/gig`, and `internal/testutil/gig.go` are synced to `gig v0.7.0` (7 CLIs), dead `gemini` cancellation code is pruned from `internal/tmux/`, and `cmd/xk/agent_setup_legacy.go` retains `gemini` teardown
-- [ ] A-010 R10: `app/backend/tests/demo/gig-v07-hooks-relay.demo` exists and passes `just demo gig-v07-hooks-relay --before` and `just test-demo`
+- [x] A-001 R1: `gigfacts.HooksStatus` decodes both v0.7 object `{"clis": [...], "subscribers": [...]}` and v0.6 array `[]EventsStatusRow` responses, and `gigfacts.EventsStatus` returns `CLIs` cleanly
+- [x] A-002 R2: `gigfacts.HooksInstallRelay`, `HooksSubscribe`, `HooksUnsubscribe`, and `RelayHookArgv` construct exact schema-1 `gig hooks` argvs and decode results/errors properly
+- [x] A-003 R3: `internal/riff/gig.go` calls `gig context ls|add|rm` and `cmd/xk/doctor_gig.go` enforces `minGigVersion = "v0.7.0"`
+- [x] A-004 R4: `xk agent hook` maps `compact`, `subagent_start`, and `subagent_end` to `active` in both `--gig-event` and legacy mode, and `compact` unsets `@rk_pane_context_usage` and `@rk_pane_step_start` without invoking `gig`
+- [x] A-005 R5: `xk agent hook --gig-event` decodes schema-1 `NormalizedEvent` on stdin covering all 10 moments, `session_id`/`chat`, `mid_turn`, `idle`, `cancelled`, direct `pid` (skipping ancestor walk when `pid > 0`), and `raw` (Codex projection + `Stop` result)
+- [x] A-006 R6: `xk agent setup` installs/adopts via `gig hooks install --adopt hexokit`, subscribes via `gig hooks subscribe --by hexokit -- <xk> agent hook --gig-event`, and registers `gig context add hexokit -- xk gig-context`
+- [x] A-007 R7: `xk agent setup --uninstall` and `xk agent teardown` unsubscribe `hexokit` (and remove leftover legacy `hexokit` / pre-gig entries) without ever removing `gig`'s relay hooks (`gig-events:gig`)
+- [x] A-008 R8: `xk doctor` passes when `gig` relay rows (`tool == "gig"`), runnable `hexokit` subscriber, and `gig context` are healthy, and fails clearly when the `hexokit` subscriber is missing or unrunnable or relay hooks are stale/dangling
+- [x] A-009 R9: `testdata/clis-full.json`, `testdata/gig`, and `internal/testutil/gig.go` are synced to `gig v0.7.0` (7 CLIs), dead `gemini` cancellation code is pruned from `internal/tmux/`, and `cmd/xk/agent_setup_legacy.go` retains `gemini` teardown
+- [x] A-010 R10: `app/backend/tests/demo/gig-v07-hooks-relay.demo` exists and passes `just demo gig-v07-hooks-relay --before` and `just test-demo`
 
 ### Behavioral Correctness
 
-- [ ] A-011 R5: Legacy positional `xk agent hook --agent <cli> <moment>` (and hidden alias `xk agent-hook`) continues working identically for running sessions that have not restarted
-- [ ] A-012 R6: Running `xk agent setup` when relay hooks are current and `hexokit` is already subscribed with matching runnable argv reports nothing to do without prompting or rewriting configs
+- [x] A-011 R5: Legacy positional `xk agent hook --agent <cli> <moment>` (and hidden alias `xk agent-hook`) continues working identically for running sessions that have not restarted
+- [x] A-012 R6: Running `xk agent setup` when relay hooks are current and `hexokit` is already subscribed with matching runnable argv reports nothing to do without prompting or rewriting configs
 
 ### Removal Verification
 
-- [ ] A-013 R9: `cancellationGeminiLog`, `validGeminiPath`, and `case "gemini":` are removed from `app/backend/internal/tmux/agent_codex.go` and `app/backend/internal/tmux/agent_cancel.go` with no dead code remaining
+- [x] A-013 R9: `cancellationGeminiLog`, `validGeminiPath`, and `case "gemini":` are removed from `app/backend/internal/tmux/agent_codex.go` and `app/backend/internal/tmux/agent_cancel.go` with no dead code remaining
 
 ### Scenario Coverage
 
-- [ ] A-014 R5: Unit tests exercise all 10 moments in `--gig-event` mode plus `mid_turn: true`, `idle: false`, `cancelled: true`, `pid > 0` (asserting ancestor walk skipped), `pid: null` (fallback walk), and Codex `raw` projection
-- [ ] A-015 R6: Tests verify `xk agent setup` adopts legacy `gig-events:hexokit` hooks and subscribes `hexokit` without leaving duplicate `gig-events:hexokit` entries, and honors `--dry-run`, `--yes`, and non-TTY consent refusal
-- [ ] A-016 R8: Tests verify `xk doctor` handles healthy relay + subscriber, missing subscriber, unrunnable subscriber, stale/dangling relay row, leftover legacy `tool == "hexokit"` row, uncovered installed CLIs, and `< v0.7.0` gig
+- [x] A-014 R5: Unit tests exercise all 10 moments in `--gig-event` mode plus `mid_turn: true`, `idle: false`, `cancelled: true`, `pid > 0` (asserting ancestor walk skipped), `pid: null` (fallback walk), and Codex `raw` projection
+- [x] A-015 R6: Tests verify `xk agent setup` adopts legacy `gig-events:hexokit` hooks and subscribes `hexokit` without leaving duplicate `gig-events:hexokit` entries, and honors `--dry-run`, `--yes`, and non-TTY consent refusal
+- [x] A-016 R8: Tests verify `xk doctor` handles healthy relay + subscriber, missing subscriber, unrunnable subscriber, stale/dangling relay row, leftover legacy `tool == "hexokit"` row, uncovered installed CLIs, and `< v0.7.0` gig
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R5: `xk agent hook --gig-event` exits 0 with zero output and zero tmux calls on empty stdin, garbage JSON, non-schema-1 event, invalid `cli`, unknown `moment`, or unset `$TMUX_PANE`
-- [ ] A-018 R1: `gigfacts.HooksStatus` returns `*gigsettings.UnavailableError` on `null` result, `*gigsettings.RefusedError` on error envelope, and succeeds on exit-1 valid status envelope
+- [x] A-017 R5: `xk agent hook --gig-event` exits 0 with zero output and zero tmux calls on empty stdin, garbage JSON, non-schema-1 event, invalid `cli`, unknown `moment`, or unset `$TMUX_PANE`
+- [x] A-018 R1: `gigfacts.HooksStatus` returns `*gigsettings.UnavailableError` on `null` result, `*gigsettings.RefusedError` on error envelope, and succeeds on exit-1 valid status envelope
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New code follows naming, `//exhaustive:enforce` switch discipline, and structural patterns of surrounding `gigfacts`, `riff`, `tmux`, and `cmd/xk` packages; `just lint` passes cleanly
-- [ ] A-020 No unnecessary duplication: Existing `gigsettings.Exec`, `readEventsEnvelope`, `hookOptionBatch`, and `consent.authorizeWrite` helpers are reused
-- [ ] A-021 Process safety & hot-path rule: Every subprocess uses `exec.CommandContext` with explicit argv slices and bounded timeout; `xk agent hook` makes zero `gig` calls on the hot path
-- [ ] A-022 Test suite green: `just test-backend` and `just test-demo` pass with zero failures
+- [x] A-019 Pattern consistency: New code follows naming, `//exhaustive:enforce` switch discipline, and structural patterns of surrounding `gigfacts`, `riff`, `tmux`, and `cmd/xk` packages; `just lint` passes cleanly
+- [x] A-020 No unnecessary duplication: Existing `gigsettings.Exec`, `readEventsEnvelope`, `hookOptionBatch`, and `consent.authorizeWrite` helpers are reused
+- [x] A-021 Process safety & hot-path rule: Every subprocess uses `exec.CommandContext` with explicit argv slices and bounded timeout; `xk agent hook` makes zero `gig` calls on the hot path
+- [x] A-022 Test suite green: `just test-backend` and `just test-demo` pass with zero failures
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/xk/agent_setup.go:1310` (`gigEventsCommandLine` `uninstall == false` branch) — unreachable after `agentInstallStep` switched to `gigRelayInstallCommandLine()`; only teardown calls `gigEventsCommandLine(true)`.
+- `app/backend/internal/gigfacts/events.go:189` (`EventsInstall`) — no production callers remain after `agentInstallStep` migrated to `HooksInstallRelay`; currently called only by `events_test.go`.
+- `app/backend/internal/gigfacts/events.go:309` (`EventsStatus`) — no production callers remain after `doctor.go` and `agent_setup.go` migrated to `HooksStatus`; retained intentionally per R1 for backwards compatibility and removable once no external/test callers need the slice-only wrapper.
+- `app/backend/internal/gigfacts/events.go:166` (`HookArgv`, `HookFormat`) — no production callers remain after relay migration; retained per R2 for legacy direct-mode test coverage (`agent_codex_e2e_test.go`, `agent_setup_ownership_test.go`, `agent_hook_test.go`).
+
+## Deferred Findings
+
+- should-fix — `app/backend/cmd/xk/agent_setup.go:1068` — `legacyEventsRecordPath` prioritizes `$XDG_CONFIG_HOME/gig/events.d/hexokit.yaml` over `$HOME/.config/gig/events.d/hexokit.yaml`, whereas live `gig v0.7.0` writes `events.d/hexokit.yaml` under `$HOME/.config/gig/` even when `XDG_CONFIG_HOME` is set elsewhere; check both (or `$HOME/.config/gig/events.d/hexokit.yaml` alongside `XDG_CONFIG_HOME`) so an orphaned legacy record on a host with a custom `XDG_CONFIG_HOME` is always detected during teardown.
 
 ## Assumptions
 
