@@ -1944,20 +1944,18 @@ export const TerminalClient = memo(function TerminalClient({
     // string-buffer path — every chunk is a Uint8Array.
     let binaryBuffers: Uint8Array[] = [];
     let flushRafId: number | null = null;
-    // At most ONE immediate (synchronous) write per animation frame. The flag is
-    // reset on each rAF tick. This is the flood guard: the first small idle
-    // chunk in a frame paints immediately (interactive echo), but a burst of
-    // small chunks within the same frame coalesces — without it, a program
-    // emitting one byte at a time would write synchronously on every message.
-    let wroteImmediatelyThisFrame = false;
+    // Bounded per-frame immediate-write budget, reset on each rAF tick.
+    // Interactive bursts like Enter + shell/cat echo arrive as 2–3 small chunks
+    // (e.g. 48 B + 54 B) within <1 ms; allowing up to IMMEDIATE_WRITES_PER_FRAME
+    // chunks totaling <= IMMEDIATE_WRITE_MAX_BYTES in one frame avoids deferring
+    // the second chunk to the next rAF and splitting one interaction across two
+    // compositor commits, while still coalescing bulk or 1-byte-at-a-time floods.
+    let immediateBytesThisFrame = 0;
+    let immediateWritesThisFrame = 0;
     let frameResetRafId: number | null = null;
 
-    // A chunk larger than this is treated as "under load" and coalesced rather
-    // than written immediately. A keystroke echo is a handful of bytes; a paste,
-    // a program's burst output, or a redraw is far larger (the relay reads the
-    // PTY in 4KB chunks). The threshold trades a little extra latency on medium
-    // chunks for protection against synchronous-write storms.
-    const IMMEDIATE_WRITE_MAX_BYTES = 64;
+    const IMMEDIATE_WRITE_MAX_BYTES = 256;
+    const IMMEDIATE_WRITES_PER_FRAME = 4;
     // Initial full-screen redraws after a stream open, in-place switch, or
     // same-session ride typically land in a single 0.5–4 KiB chunk. Allowing
     // that single first-paint chunk (while nothing is buffered) to write
@@ -2090,16 +2088,21 @@ export const TerminalClient = memo(function TerminalClient({
       if ((pendingReset || pendingClearRef.current) && len <= FIRST_PAINT_IMMEDIATE_MAX_BYTES) {
         return true;
       }
-      return !wroteImmediatelyThisFrame && len <= IMMEDIATE_WRITE_MAX_BYTES;
+      return (
+        immediateWritesThisFrame < IMMEDIATE_WRITES_PER_FRAME &&
+        immediateBytesThisFrame + len <= IMMEDIATE_WRITE_MAX_BYTES
+      );
     }
 
-    /** Mark that an immediate write happened; arm a one-shot frame reset. */
-    function markImmediateWrite() {
-      wroteImmediatelyThisFrame = true;
+    /** Record an immediate write against this frame's budget and arm a one-shot rAF reset. */
+    function markImmediateWrite(bytes: number) {
+      immediateBytesThisFrame += bytes;
+      immediateWritesThisFrame += 1;
       if (frameResetRafId === null) {
         frameResetRafId = requestAnimationFrame(() => {
           frameResetRafId = null;
-          wroteImmediatelyThisFrame = false;
+          immediateBytesThisFrame = 0;
+          immediateWritesThisFrame = 0;
         });
       }
     }
@@ -2208,7 +2211,7 @@ export const TerminalClient = memo(function TerminalClient({
         } else {
           terminal.write(chunk);
         }
-        markImmediateWrite();
+        markImmediateWrite(chunk.length);
         return;
       }
       binaryBuffers.push(chunk);
@@ -2297,7 +2300,8 @@ export const TerminalClient = memo(function TerminalClient({
           cancelAnimationFrame(frameResetRafId);
           frameResetRafId = null;
         }
-        wroteImmediatelyThisFrame = false;
+        immediateBytesThisFrame = 0;
+        immediateWritesThisFrame = 0;
         try { flushToTerminal(); } catch { /* terminal may be disposed */ }
         inPlaceSwitchPendingRef.current = false;
         eagerRevertTargetRef.current = null;

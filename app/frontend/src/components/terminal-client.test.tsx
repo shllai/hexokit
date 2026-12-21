@@ -835,13 +835,14 @@ describe("TerminalClient deferred reset (reset at first write, not receipt)", ()
   it("drains buffered tail data on close without resetting when the reset was already consumed", async () => {
     const st = await mountAndGetStream();
     const term = terminalSpies();
-    const tail = "t".repeat(100);
+    const tail = "t".repeat(300); // > IMMEDIATE_WRITE_MAX_BYTES → buffers
 
     act(() => {
       st.emitData("a"); // immediate → consumes the reset
       st.emitData(tail); // buffers; flush rAF pending
     });
     expect(term.reset).toHaveBeenCalledTimes(1);
+    expect(term.write).toHaveBeenCalledTimes(1);
 
     act(() => {
       st.emitClosed(1000); // cancels the rAF, drains the tail directly
@@ -849,6 +850,57 @@ describe("TerminalClient deferred reset (reset at first write, not receipt)", ()
 
     expectWritten(term, tail);
     expect(term.reset).toHaveBeenCalledTimes(1); // no second reset on the tail drain
+  });
+
+  it("writes consecutive small post-Enter chunks immediately within the per-frame budget and coalesces once byte or write caps are exceeded", async () => {
+    const st = await mountAndGetStream();
+    const term = terminalSpies();
+
+    // Post-Enter newline (48 B) + echoed line (54 B) + keystroke (1 B) = 103 B, 3 writes:
+    // all stay immediate in the same frame so one interaction does not split across rAFs.
+    const c1 = "a".repeat(48);
+    const c2 = "b".repeat(54);
+    const c3 = "x";
+    const c4 = "y";
+    const c5 = "z"; // 5th write exceeds IMMEDIATE_WRITES_PER_FRAME (4) → buffers
+    const c6 = "!"; // while buffering, even a 1 B chunk buffers to preserve FIFO order
+
+    act(() => {
+      st.emitData(c1);
+      st.emitData(c2);
+      st.emitData(c3);
+      st.emitData(c4);
+    });
+    expect(term.write).toHaveBeenCalledTimes(4);
+
+    act(() => {
+      st.emitData(c5);
+      st.emitData(c6);
+    });
+    expect(term.write).toHaveBeenCalledTimes(4); // c5 & c6 coalesced onto rAF
+
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(term.write).toHaveBeenCalledTimes(5); // merged c5+c6 written in one flush
+    expectWritten(term, "z!");
+
+    // Fresh frame after rAF: byte cap (256 B) coalesces when exceeded and keeps ordering.
+    const b1 = "m".repeat(160);
+    const b2 = "n".repeat(120); // 160 + 120 = 280 > 256 → buffers
+    const b3 = "k"; // buffers behind b2 to preserve strict FIFO order
+    act(() => {
+      st.emitData(b1);
+      st.emitData(b2);
+      st.emitData(b3);
+    });
+    expect(term.write).toHaveBeenCalledTimes(6); // only b1 immediate
+
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(term.write).toHaveBeenCalledTimes(7);
+    expectWritten(term, `${b2}${b3}`);
   });
 });
 
