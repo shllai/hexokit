@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildSchemaV1,
   formatDelta,
+  mergeSchemaV1Docs,
   parseGoBench,
   renderMarkdownReport,
   validateComparison,
@@ -982,4 +983,88 @@ test("evaluateSurfaceHealth catches stalled, misrouted, blank, hidden, and overl
   assert.ok(kinds.has("blank"));
   assert.ok(kinds.has("hidden"));
   assert.ok(kinds.has("overlap"));
+});
+
+test("mergeSchemaV1Docs and CLI --merge combine per-unit snapshots cleanly with provenance", () => {
+  const mkMeta = (label) => ({
+    timestamp: "2026-12-21T08:00:00Z",
+    label,
+    git_sha: "0bef1798b0000000000000000000000000000000",
+    git_dirty: false,
+    tmux_sha256: "5f4b3f91e9c7343f0ae13ef4fe061381e3ad032d7fccbcd8142bcee6c542e489",
+    tmux_version: "tmux 3.8a-hk7",
+    tmux_features: ["option-notify", "stream-mux", "stream-mux-paced"],
+    relay_mode: "mux",
+    enc_mode: "zstd",
+    observed_relay: "mux",
+    observed_encoding: "zstd",
+    host: { os: "linux", arch: "x64", cpus: 8 },
+    wan: { enabled: false, rtt_ms: 0, mbit: 0 },
+  });
+
+  const uCore = buildSchemaV1({
+    browser: {
+      switch_cross_session_ms: { p50: 14, p95: 19, p99: 22, mask_rate: 0, n: 20 },
+      surface_echo_idle_ms: { p50: 20, p95: 30, p99: 35, n: 30 },
+    },
+    meta: mkMeta("local-r2-D-core"),
+  });
+  const u16 = buildSchemaV1({
+    browser: {
+      surfaces_scale: [
+        { surfaces: 16, cold_open_ms: 1900, valid: true, failures: [], mixed: { focused_echo_ms: { n: 80, p50: 22, p95: 40, p99: 60 } } },
+      ],
+      surfaces_stress: {
+        flooding_neighbor: [{ surfaces: 16, focused_echo_ms: { p99: 55, n: 20 }, valid: true, failures: [] }],
+        all_redraw: [{ surfaces: 16, wall_ms: 5100, valid: true, failures: [] }],
+      },
+    },
+    meta: mkMeta("local-r2-D-surfaces-16"),
+  });
+  const u1 = buildSchemaV1({
+    browser: {
+      surfaces_scale: [
+        { surfaces: 1, cold_open_ms: 150, valid: true, failures: [], mixed: { focused_echo_ms: { n: 80, p50: 19, p95: 25, p99: 30 } } },
+      ],
+      surfaces_stress: {
+        flooding_neighbor: [],
+        all_redraw: [{ surfaces: 1, wall_ms: 5010, valid: true, failures: [] }],
+      },
+    },
+    meta: mkMeta("local-r2-D-surfaces-1"),
+  });
+
+  const merged = mergeSchemaV1Docs([uCore, u16, u1], { label: "local-r2-D-mux-zstd" });
+  assert.equal(merged.label, "local-r2-D-mux-zstd");
+  assert.equal(merged.units.length, 3);
+  assert.deepEqual(
+    merged.metrics.surfaces_scale.map((s) => s.surfaces),
+    [1, 16],
+  );
+  assert.deepEqual(
+    merged.metrics.surfaces_stress.all_redraw.map((s) => s.surfaces),
+    [1, 16],
+  );
+  assert.equal(merged.metrics.switch_cross_session_ms.n, 20);
+  assert.equal(merged.metrics.surface_echo_idle_ms.n, 30);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-bench-merge-"));
+  try {
+    const f1 = path.join(tmpDir, "u1.json");
+    const f2 = path.join(tmpDir, "u2.json");
+    const out = path.join(tmpDir, "merged.json");
+    fs.writeFileSync(f1, JSON.stringify(uCore));
+    fs.writeFileSync(f2, JSON.stringify(u1));
+    const md = execFileSync(
+      process.execPath,
+      [REPORT_SCRIPT, "--merge", f1, "--merge", f2, "--label", "cli-merged", "--save", out],
+      { encoding: "utf8", timeout: 10_000 },
+    );
+    assert.match(md, /\| Surfaces 1p cold open \(ms\) \| 150\.0 \|/);
+    const saved = JSON.parse(fs.readFileSync(out, "utf8"));
+    assert.equal(saved.label, "cli-merged");
+    assert.equal(saved.units.length, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

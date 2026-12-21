@@ -1025,6 +1025,100 @@ export function renderMarkdownReport(afterDoc, beforeDoc = null) {
   return `${lines.join("\n")}\n`;
 }
 
+/**
+ * Merge multiple per-unit Schema v1 documents (e.g. `core`, `surfaces-1`,
+ * `surfaces-4`, `surfaces-9`, `surfaces-16` from one cell) into one complete
+ * Schema v1 snapshot while preserving per-unit provenance.
+ */
+export function mergeSchemaV1Docs(docs, { label } = {}) {
+  const list = (Array.isArray(docs) ? docs : []).filter(Boolean);
+  if (list.length === 0) {
+    throw new Error("mergeSchemaV1Docs requires at least one document");
+  }
+  const first = list[0];
+  const mergedMetrics = {};
+  const scaleMap = new Map();
+  const floodStressMap = new Map();
+  const redrawStressMap = new Map();
+  const outliers = [];
+
+  for (const doc of list) {
+    const m = doc.metrics ?? {};
+    for (const [k, v] of Object.entries(m)) {
+      if (v === undefined || v === null) continue;
+      if (k === "surfaces_scale" && Array.isArray(v)) {
+        for (const entry of v) scaleMap.set(entry.surfaces, entry);
+      } else if (k === "surfaces_stress" && typeof v === "object") {
+        for (const entry of v.flooding_neighbor ?? []) {
+          floodStressMap.set(entry.surfaces, entry);
+        }
+        for (const entry of v.all_redraw ?? []) {
+          redrawStressMap.set(entry.surfaces, entry);
+        }
+      } else if (k === "outliers" && Array.isArray(v)) {
+        outliers.push(...v);
+      } else {
+        mergedMetrics[k] = v;
+      }
+    }
+  }
+
+  if (scaleMap.size > 0) {
+    mergedMetrics.surfaces_scale = [...scaleMap.values()].sort(
+      (a, b) => a.surfaces - b.surfaces,
+    );
+  }
+  if (floodStressMap.size > 0 || redrawStressMap.size > 0) {
+    mergedMetrics.surfaces_stress = {
+      flooding_neighbor: [...floodStressMap.values()].sort((a, b) => a.surfaces - b.surfaces),
+      all_redraw: [...redrawStressMap.values()].sort((a, b) => a.surfaces - b.surfaces),
+    };
+  }
+  if (outliers.length > 0) {
+    mergedMetrics.outliers = outliers;
+  }
+
+  const relayFallbackDoc = list.find((d) => d.relay?.fallback === true);
+  const encFallbackDoc = list.find((d) => d.encoding?.fallback === true);
+  const wanFailedDoc = list.find((d) => wanDegraded(d));
+  const dirtyDoc = list.find((d) => d.git_dirty === true);
+
+  return {
+    schema: 1,
+    timestamp: list[list.length - 1].timestamp ?? first.timestamp,
+    label: label ?? first.label ?? "",
+    git_sha: first.git_sha ?? "unknown",
+    git_dirty: Boolean(dirtyDoc),
+    ...(first.tmux_bin ? { tmux_bin: first.tmux_bin } : {}),
+    ...(first.tmux_sha256 ? { tmux_sha256: first.tmux_sha256 } : {}),
+    ...(first.tmux_revision ? { tmux_revision: first.tmux_revision } : {}),
+    tmux_version: first.tmux_version ?? "unknown",
+    tmux_features: Array.isArray(first.tmux_features) ? first.tmux_features : [],
+    relay_mode: first.relay_mode ?? "auto",
+    ...(relayFallbackDoc?.relay
+      ? { relay: relayFallbackDoc.relay }
+      : first.relay
+        ? { relay: first.relay }
+        : {}),
+    ...(encFallbackDoc?.encoding
+      ? { encoding: encFallbackDoc.encoding }
+      : first.encoding
+        ? { encoding: first.encoding }
+        : {}),
+    ...(first.trace_switch !== undefined ? { trace_switch: first.trace_switch } : {}),
+    host: first.host,
+    wan: wanFailedDoc?.wan ?? first.wan,
+    units: list.map((d) => ({
+      label: d.label ?? "",
+      timestamp: d.timestamp ?? "",
+      git_sha: d.git_sha ?? "unknown",
+      git_dirty: Boolean(d.git_dirty),
+      keys: Object.keys(d.metrics ?? {}),
+    })),
+    metrics: mergedMetrics,
+  };
+}
+
 function readJsonFile(filePath, label) {
   let raw;
   try {
@@ -1048,6 +1142,8 @@ function main() {
       go: { type: "string" },
       meta: { type: "string" },
       "wan-state": { type: "string" },
+      merge: { type: "string", multiple: true },
+      label: { type: "string" },
       save: { type: "string" },
       compare: { type: "string" },
       after: { type: "string" },
@@ -1058,13 +1154,20 @@ function main() {
 
   if (values.help) {
     process.stdout.write(
-      "Usage: bench-terminal-report.mjs [--browser <file>] [--go <file>] [--meta <file>] [--wan-state <file>] [--save <out.json>] [--compare <base.json>] [--after <after.json>] [--strict]\n",
+      "Usage: bench-terminal-report.mjs [--browser <file>] [--go <file>] [--meta <file>] [--wan-state <file>] [--merge <file>...] [--label <name>] [--save <out.json>] [--compare <base.json>] [--after <after.json>] [--strict]\n",
     );
     return;
   }
 
   let afterDoc;
-  if (values.after) {
+  if (values.merge && values.merge.length > 0) {
+    const mergePaths = values.merge
+      .flatMap((entry) => entry.split(","))
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const docs = mergePaths.map((p, idx) => readJsonFile(p, `--merge[${idx}]`));
+    afterDoc = mergeSchemaV1Docs(docs, { label: values.label });
+  } else if (values.after) {
     afterDoc = readJsonFile(values.after, "--after");
   } else {
     const browser = values.browser ? readJsonFile(values.browser, "--browser") : null;

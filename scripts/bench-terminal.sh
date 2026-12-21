@@ -24,7 +24,8 @@ usage: just bench-terminal [flags]
                              (100ms RTT, 20 Mbit/s). Degrades gracefully to
                              localhost-only if passwordless sudo/tc is unavailable
   --only <list>              Comma-separated subset of:
-                             switch,echo,flood,board,surfaces,surface-echo,go
+                             switch,echo,flood,board,surfaces,surfaces-1,
+                             surfaces-4,surfaces-9,surfaces-16,surface-echo,go
                              (default: switch,echo,flood,board,go)
   --relay <auto|mux|legacy>  Pass RK_TERMINAL_MUX=<val> to backend (default: auto)
   --enc <zstd|none>          Pass RK_TERMINAL_ENC=<val> to backend (default: zstd)
@@ -174,7 +175,7 @@ for tok in "${_only_tokens[@]}"; do
   tok="${tok//[[:space:]]/}"
   [[ -n "$tok" ]] || { echo "ERROR: empty token in --only '$only_raw'" >&2; exit 2; }
   case "$tok" in
-    switch|echo|flood|board|surfaces|surface-echo)
+    switch|echo|flood|board|surfaces|surfaces-1|surfaces-4|surfaces-9|surfaces-16|surface-echo)
       has_browser=1
       if [[ " ${seen_tokens[*]+"${seen_tokens[*]}"} " != *" $tok "* ]]; then
         browser_workloads+=("$tok")
@@ -188,7 +189,7 @@ for tok in "${_only_tokens[@]}"; do
       fi
       ;;
     *)
-      echo "ERROR: unknown --only workload '$tok' (valid: switch,echo,flood,board,surfaces,surface-echo,go)" >&2
+      echo "ERROR: unknown --only workload '$tok' (valid: switch,echo,flood,board,surfaces,surfaces-1,surfaces-4,surfaces-9,surfaces-16,surface-echo,go)" >&2
       exit 2
       ;;
   esac

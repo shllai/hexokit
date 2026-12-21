@@ -3,7 +3,8 @@
  *
  * Excluded from `just test-e2e` and CI (`playwright.bench.config.ts` targets
  * `./tests/bench`). Measures browser workload groups gated by
- * `BENCH_ONLY`: `switch`, `echo`, `surface-echo`, `flood`, `board`, and `surfaces`.
+ * `BENCH_ONLY`: `switch`, `echo`, `surface-echo`, `flood`, `board`, `surfaces`,
+ * and individual `surfaces-1`/`surfaces-4`/`surfaces-9`/`surfaces-16` units.
  * Writes raw metrics JSON to `BENCH_BROWSER_OUT_JSON`.
  *
  * All subprocess calls use `execFileSync` with argument arrays and explicit
@@ -2133,7 +2134,11 @@ test.describe("Terminal Benchmark Suite", () => {
     });
   }
 
-  if (ONLY_SET.has("surfaces") || SELF_CHECK_DETECTOR) {
+  if (
+    ONLY_SET.has("surfaces") ||
+    SURFACES_SCALE_COUNTS.some((s) => ONLY_SET.has(`surfaces-${s}`)) ||
+    SELF_CHECK_DETECTOR
+  ) {
     const pad2 = (n: number) => String(n).padStart(2, "0");
 
     const resolveFocusIndex = (scale: number): number => {
@@ -2433,18 +2438,15 @@ test.describe("Terminal Benchmark Suite", () => {
         return w.__rkSurfScanStop ? w.__rkSurfScanStop() : {};
       });
 
-    if (ONLY_SET.has("surfaces") && !SELF_CHECK_DETECTOR) {
-      test("workload: surfaces (1, 4, 9, 16 real split TTYs + stress)", async ({ browser }) => {
-        test.setTimeout(1_200_000);
-        const ts = Date.now();
-        const workerScript = writeSurfaceWorkerScript(benchTmpDir);
-        const backendPid = resolveBackendPid();
-        const scaleResults: SurfacesScaleEntry[] = [];
-        const floodStressResults: SurfacesStressFloodEntry[] = [];
-        const redrawStressResults: SurfacesStressRedrawEntry[] = [];
-        const CHARS = ["x", "o"];
-
-        for (const scale of SURFACES_SCALE_COUNTS) {
+    for (const scale of SURFACES_SCALE_COUNTS) {
+      if (!SELF_CHECK_DETECTOR && (ONLY_SET.has("surfaces") || ONLY_SET.has(`surfaces-${scale}`))) {
+        test(`workload: surfaces-${scale} (${scale} real split TTY${scale === 1 ? "" : "s"} + stress)`, async ({
+          browser,
+        }) => {
+          const ts = Date.now();
+          const workerScript = writeSurfaceWorkerScript(benchTmpDir);
+          const backendPid = resolveBackendPid();
+          const CHARS = ["x", "o"];
           const sess = `bench-surf-${scale}-${ts}`;
           trackSession(sess);
           const sockPath = path.join(benchTmpDir, `surf-${scale}-${ts}.sock`);
@@ -2690,7 +2692,12 @@ test.describe("Terminal Benchmark Suite", () => {
             });
             const combinedFailures = [...coldOpenHealth.failures, ...mixedHealth.failures];
 
-            scaleResults.push({
+            const scaleTarget = (collectedMetrics.surfaces_scale ??= []);
+            const stressTarget = (collectedMetrics.surfaces_stress ??= {
+              flooding_neighbor: [],
+              all_redraw: [],
+            });
+            scaleTarget.push({
               surfaces: scale,
               focus_tile_index: focusIdx,
               cold_open_ms: roundTo(coldOpenMs, 1),
@@ -2889,7 +2896,7 @@ test.describe("Terminal Benchmark Suite", () => {
                 tiles: floodObservations,
               });
 
-              floodStressResults.push({
+              stressTarget.flooding_neighbor.push({
                 surfaces: scale,
                 focus_tile_index: focusIdx,
                 flood_tile_index: floodIdx,
@@ -2977,7 +2984,7 @@ test.describe("Terminal Benchmark Suite", () => {
               o.buffer_text.includes(`BENCH_SURF_REDRAW_DONE_${pad2(o.tile_index)}`),
             ).length;
 
-            redrawStressResults.push({
+            stressTarget.all_redraw.push({
               surfaces: scale,
               frames_per_tile: SURFACES_STRESS_REDRAW_FRAMES,
               wall_ms: roundTo(rWallMs, 1),
@@ -3006,14 +3013,8 @@ test.describe("Terminal Benchmark Suite", () => {
             await ctrl.close();
             killSession(sess);
           }
-        }
-
-        collectedMetrics.surfaces_scale = scaleResults;
-        collectedMetrics.surfaces_stress = {
-          flooding_neighbor: floodStressResults,
-          all_redraw: redrawStressResults,
-        };
-      });
+        });
+      }
     }
 
     if (SELF_CHECK_DETECTOR) {

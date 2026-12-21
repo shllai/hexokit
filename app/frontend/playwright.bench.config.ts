@@ -9,7 +9,7 @@ const port = harnessPort();
 export default defineConfig({
   testDir: "./tests/bench",
   testMatch: "*.spec.ts",
-  timeout: 1_500_000,
+  timeout: 300_000,
   retries: 0,
   fullyParallel: false,
   workers: 1,
