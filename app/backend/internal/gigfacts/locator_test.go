@@ -86,6 +86,25 @@ func (s *stubLocator) advance(d time.Duration) {
 	s.clock = s.clock.Add(d)
 }
 
+func (s *stubLocator) waitCompleted(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.completed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background probe never completed")
+	}
+	s.waitIdle(t)
+}
+
+func (s *stubLocator) waitIdle(t *testing.T) {
+	t.Helper()
+	waitFor(t, func() bool {
+		s.ChatLocator.mu.Lock()
+		defer s.ChatLocator.mu.Unlock()
+		return s.ChatLocator.inFlight == 0
+	})
+}
+
 // locatorFacts builds a small facts set with one reader CLI, one export CLI,
 // one identity-only CLI and one non-resumable reader.
 func locatorFacts() Facts {
@@ -198,6 +217,7 @@ func TestLocatorAvailableReaderProbe(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the background probe never ran")
 	}
+	s.waitIdle(t)
 	if !s.Available("clio:id-one") {
 		t.Error("a probed file must be available")
 	}
@@ -221,9 +241,8 @@ func TestLocatorAvailableMissBackoff(t *testing.T) {
 		return ChatLocation{}, ErrChatNotFound
 	}
 	s.Available("clio:id-one")
-	// Wait for the probe to COMPLETE (not just start) — the miss is recorded
-	// only then, and the backoff assertions read it.
-	<-s.completed
+	// Wait for the probe to finish recording its miss before advancing the clock.
+	s.waitCompleted(t)
 
 	s.advance(20 * time.Second)
 	s.Available("clio:id-one")
@@ -232,7 +251,7 @@ func TestLocatorAvailableMissBackoff(t *testing.T) {
 	}
 	s.advance(11 * time.Second)
 	s.Available("clio:id-one")
-	<-s.completed // the retried probe records its miss before the refresh leg
+	s.waitCompleted(t) // the retried probe records its miss before the refresh leg
 
 	// A facts refresh clears the miss, so the next tick probes again.
 	s.FactsRefreshed()
@@ -311,6 +330,7 @@ func TestLocatorAvailableFlightLimits(t *testing.T) {
 			t.Fatal("a probe never completed after release")
 		}
 	}
+	s.waitIdle(t)
 	for _, ref := range refs[4:] {
 		if s.Available(ref) {
 			t.Fatal("a waiting ref must be false on the tick that schedules it")
