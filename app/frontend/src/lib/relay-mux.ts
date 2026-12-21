@@ -39,6 +39,9 @@ export type RelayStream = {
   send: (data: string | ArrayBufferView | ArrayBuffer) => void;
   /** Send a resize control op for this stream. */
   resize: (cols: number, rows: number) => void;
+  /** Acknowledge uncompressed bytes after xterm.js completes writing them,
+   *  replenishing server/tmux flow-control credit. */
+  ack: (bytes: number) => void;
   /** Update the stream's target window WITHOUT reconnecting. A same-session
    *  window switch rides the live stream (tmux moves the attached PTY's active
    *  window in place), but the mux must remember the NEW windowId so a later
@@ -322,6 +325,7 @@ export class RelayMux {
         }
         this.sendControl({ op: "resize", id, cols, rows });
       },
+      ack: (bytes) => this.ackStream(id, bytes),
       setWindowId: (windowId) => {
         // Keep the stream's re-open target fresh on a same-session ride. No wire
         // op — the live PTY already tracks the new active window; this only
@@ -726,6 +730,7 @@ export class RelayMux {
       windowId: s.opts.windowId,
       cols: s.opts.cols,
       rows: s.opts.rows,
+      flowControl: true,
       ...(s.opts.isolate ? { isolate: true } : {}),
       ...(noSelect ? { noSelect: true } : {}),
     });
@@ -759,9 +764,19 @@ export class RelayMux {
       windowId: s.opts.windowId,
       cols: s.opts.cols,
       rows: s.opts.rows,
+      flowControl: true,
       ...(s.opts.isolate ? { isolate: true } : {}),
       ...(opts.noSelect ? { noSelect: true } : {}),
     });
+  }
+
+  private ackStream(id: number, bytes: number): void {
+    if (bytes <= 0 || !Number.isFinite(bytes)) return;
+    const s = this.streams.get(id);
+    if (!s || s.suspended) return;
+    const count = Math.floor(bytes);
+    if (count <= 0) return;
+    this.sendControl({ op: "ack", id, bytes: count });
   }
 
   private closeStream(id: number): void {

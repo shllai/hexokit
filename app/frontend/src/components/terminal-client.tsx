@@ -231,6 +231,26 @@ function reportWebglFallback(
 // 16 contexts within ~4 frames (well before steady-state settle).
 const WEBGL_ATTACH_PER_FRAME = 4;
 const MAX_MERGED_WRITE_BYTES = 16384;
+// Per-frame slice cap and in-flight xterm.js WriteBuffer watermark. Keeping
+// each rAF slice at <=64 KiB (~3.84 MB/s at 60 fps, above 20 Mbit/s WAN) and
+// total in-flight writes <=128 KiB prevents zstd floods from dumping megabytes
+// into WriteBuffer and starving focused keystrokes or sibling tiles.
+const MAX_WRITE_BYTES_PER_FRAME = 65536;
+const MAX_INFLIGHT_WRITE_BYTES = 131072;
+// Client ack batch threshold: balances low control-frame rate against timely
+// tmux credit replenishment inside the 384 KiB FlowControlInitialCredit window.
+const CLIENT_ACK_BATCH_BYTES = 32768;
+// Focused-input yield coordination across mounted TerminalClient instances.
+// When a user is actively typing in one terminal and its immediate interactive
+// echo lands in the current frame, an unfocused sibling draining a bulk flood
+// yields at most one animation frame so the focused echo's xterm parse and
+// paint do not collide with the sibling's WebGL compositor commit.
+const INTERACTIVE_INPUT_WINDOW_MS = 250;
+
+let nextStreamToken = 1;
+let activeInputStreamToken = 0;
+let activeInputUntilMs = 0;
+let interactiveEchoStreamToken = 0;
 const pendingWebglAttaches: Array<() => void> = [];
 let webglAttachRafId: number | null = null;
 
@@ -266,6 +286,28 @@ function scheduleWebglAttach(task: () => void): () => void {
       webglAttachRafId = null;
     }
   };
+}
+
+/** Partition queued binary chunks into a leading slice bounded by maxBytes
+ *  (always taking at least one chunk so an oversized single chunk never stalls)
+ *  plus the remaining chunks for subsequent frames. */
+function takeBinarySlice(
+  buffers: Uint8Array[],
+  maxBytes: number,
+): { slice: Uint8Array[]; rest: Uint8Array[] } {
+  if (buffers.length === 0) return { slice: [], rest: [] };
+  let total = 0;
+  let end = 0;
+  while (end < buffers.length) {
+    const len = buffers[end].length;
+    if (end > 0 && total + len > maxBytes) break;
+    total += len;
+    end++;
+  }
+  if (end >= buffers.length) {
+    return { slice: buffers, rest: [] };
+  }
+  return { slice: buffers.slice(0, end), rest: buffers.slice(end) };
 }
 
 /** Merge queued binary chunks into contiguous Uint8Arrays capped at
@@ -1944,6 +1986,17 @@ export const TerminalClient = memo(function TerminalClient({
     // string-buffer path — every chunk is a Uint8Array.
     let binaryBuffers: Uint8Array[] = [];
     let flushRafId: number | null = null;
+    // Flow-control & WriteBuffer backpressure state: tracks uncompressed bytes
+    // submitted to xterm.js whose completion callback has not fired yet, plus
+    // completed bytes waiting to emit `stream.ack(...)`. `openGeneration`
+    // invalidates late pre-open/pre-switch callbacks so stale writes never
+    // skew the active window's counters or double-ack after server OP_SWITCH
+    // reconciliation.
+    let inFlightWriteBytes = 0;
+    let pendingAckBytes = 0;
+    let openGeneration = 0;
+    const streamToken = nextStreamToken++;
+    let consecutiveBulkYields = 0;
     // Bounded per-frame immediate-write budget, reset on each rAF tick.
     // Interactive bursts like Enter + shell/cat echo arrive as 2–3 small chunks
     // (e.g. 48 B + 54 B) within <1 ms; allowing up to IMMEDIATE_WRITES_PER_FRAME
@@ -2004,11 +2057,34 @@ export const TerminalClient = memo(function TerminalClient({
       terminal.clear();
     }
 
-    function flushToTerminal() {
+    function emitPendingAck(force: boolean) {
+      if (pendingAckBytes <= 0) return;
+      if (force || pendingAckBytes >= CLIENT_ACK_BATCH_BYTES) {
+        const toAck = pendingAckBytes;
+        pendingAckBytes = 0;
+        currentStream.ack(toAck);
+      }
+    }
+
+    function flushToTerminal(drainAll = false) {
       flushRafId = null;
       // An empty flush (e.g. a zero-message connection's close-time drain)
       // must not consume or execute the pending reset — see above.
       if (binaryBuffers.length === 0) return;
+      if (!drainAll && inFlightWriteBytes >= MAX_INFLIGHT_WRITE_BYTES) {
+        return;
+      }
+      if (!drainAll) {
+        const anotherEchoActive =
+          interactiveEchoStreamToken !== 0 &&
+          interactiveEchoStreamToken !== streamToken;
+        if (anotherEchoActive && consecutiveBulkYields < 1) {
+          consecutiveBulkYields += 1;
+          scheduleFlush();
+          return;
+        }
+        consecutiveBulkYields = 0;
+      }
       consumePendingReset();
       consumePendingClear();
       const shouldTraceWrite =
@@ -2018,56 +2094,68 @@ export const TerminalClient = memo(function TerminalClient({
       const shouldNotifyEager =
         !inPlaceSwitchPendingRef.current &&
         pendingEagerPaintCbRef.current?.windowId === windowIdRef.current;
-      const chunks = mergeBinaryBuffers(binaryBuffers);
-      binaryBuffers = [];
-      if (shouldTraceWrite || shouldNotifyEager) {
-        const traceWin = windowIdRef.current;
-        const traceIso = isolateRef.current;
-        const traceRole = roleForIsolate(traceIso);
-        let totalBytes = 0;
-        for (const chunk of chunks) totalBytes += chunk.length;
+      let chunks: Uint8Array[];
+      if (drainAll) {
+        chunks = mergeBinaryBuffers(binaryBuffers);
+        binaryBuffers = [];
+      } else {
+        const { slice, rest } = takeBinarySlice(binaryBuffers, MAX_WRITE_BYTES_PER_FRAME);
+        binaryBuffers = rest;
+        chunks = mergeBinaryBuffers(slice);
+      }
+      let totalBytes = 0;
+      for (const chunk of chunks) totalBytes += chunk.length;
+      const traceWin = windowIdRef.current;
+      const traceIso = isolateRef.current;
+      const traceRole = roleForIsolate(traceIso);
+      if (shouldTraceWrite) {
+        traceAwaitingWriteRef.current = null;
+        recordSwitchTraceStage({
+          stage: "xterm_write_start",
+          windowId: traceWin,
+          isolate: traceIso,
+          role: traceRole,
+          bytes: totalBytes,
+          flushMode: "coalesced",
+        });
+      }
+      const gen = openGeneration;
+      inFlightWriteBytes += totalBytes;
+      const lastIdx = chunks.length - 1;
+      for (let idx = 0; idx < lastIdx; idx++) {
+        terminal.write(chunks[idx]);
+      }
+      terminal.write(chunks[lastIdx], () => {
+        if (cancelled || gen !== openGeneration) return;
+        inFlightWriteBytes = Math.max(0, inFlightWriteBytes - totalBytes);
+        pendingAckBytes += totalBytes;
+        emitPendingAck(binaryBuffers.length === 0 && inFlightWriteBytes === 0);
         if (shouldTraceWrite) {
-          traceAwaitingWriteRef.current = null;
           recordSwitchTraceStage({
-            stage: "xterm_write_start",
+            stage: "xterm_write_complete",
             windowId: traceWin,
             isolate: traceIso,
             role: traceRole,
             bytes: totalBytes,
             flushMode: "coalesced",
           });
-        }
-        const lastIdx = chunks.length - 1;
-        for (let idx = 0; idx < lastIdx; idx++) {
-          terminal.write(chunks[idx]);
-        }
-        terminal.write(chunks[lastIdx], () => {
-          if (cancelled) return;
-          if (shouldTraceWrite) {
+          requestAnimationFrame(() => {
+            if (cancelled) return;
             recordSwitchTraceStage({
-              stage: "xterm_write_complete",
+              stage: "first_raf_observed",
               windowId: traceWin,
               isolate: traceIso,
               role: traceRole,
-              bytes: totalBytes,
-              flushMode: "coalesced",
             });
-            requestAnimationFrame(() => {
-              if (cancelled) return;
-              recordSwitchTraceStage({
-                stage: "first_raf_observed",
-                windowId: traceWin,
-                isolate: traceIso,
-                role: traceRole,
-              });
-            });
-          }
-          if (shouldNotifyEager) flushPendingEagerPaintCb(traceWin);
-        });
-      } else {
-        for (const chunk of chunks) {
-          terminal.write(chunk);
+          });
         }
+        if (shouldNotifyEager) flushPendingEagerPaintCb(traceWin);
+        if (binaryBuffers.length > 0 && inFlightWriteBytes < MAX_INFLIGHT_WRITE_BYTES) {
+          scheduleFlush();
+        }
+      });
+      if (!drainAll && binaryBuffers.length > 0 && inFlightWriteBytes < MAX_INFLIGHT_WRITE_BYTES) {
+        scheduleFlush();
       }
     }
 
@@ -2078,13 +2166,13 @@ export const TerminalClient = memo(function TerminalClient({
 
     function scheduleFlush() {
       if (flushRafId === null) {
-        flushRafId = requestAnimationFrame(flushToTerminal);
+        flushRafId = requestAnimationFrame(() => flushToTerminal(false));
       }
     }
 
     /** Decide whether an inbound chunk of `len` bytes can be written now. */
     function canWriteImmediately(len: number): boolean {
-      if (isBuffering()) return false;
+      if (isBuffering() || inFlightWriteBytes >= MAX_INFLIGHT_WRITE_BYTES) return false;
       if ((pendingReset || pendingClearRef.current) && len <= FIRST_PAINT_IMMEDIATE_MAX_BYTES) {
         return true;
       }
@@ -2103,6 +2191,9 @@ export const TerminalClient = memo(function TerminalClient({
           frameResetRafId = null;
           immediateBytesThisFrame = 0;
           immediateWritesThisFrame = 0;
+          if (interactiveEchoStreamToken === streamToken) {
+            interactiveEchoStreamToken = 0;
+          }
         });
       }
     }
@@ -2163,6 +2254,13 @@ export const TerminalClient = memo(function TerminalClient({
       if (canWriteImmediately(chunk.length)) {
         consumePendingReset();
         consumePendingClear();
+        if (
+          chunk.length <= IMMEDIATE_WRITE_MAX_BYTES &&
+          activeInputStreamToken === streamToken &&
+          performance.now() < activeInputUntilMs
+        ) {
+          interactiveEchoStreamToken = streamToken;
+        }
         const shouldTraceWrite =
           isSwitchTraceEnabled() &&
           !inPlaceSwitchPendingRef.current &&
@@ -2170,7 +2268,8 @@ export const TerminalClient = memo(function TerminalClient({
         const shouldNotifyEager =
           !inPlaceSwitchPendingRef.current &&
           pendingEagerPaintCbRef.current?.windowId === windowIdRef.current;
-        if (shouldTraceWrite || shouldNotifyEager) {
+        const needsAckCallback = pendingAckBytes + chunk.length >= CLIENT_ACK_BATCH_BYTES;
+        if (shouldTraceWrite || shouldNotifyEager || needsAckCallback) {
           const traceWin = windowIdRef.current;
           const traceIso = isolateRef.current;
           const traceRole = roleForIsolate(traceIso);
@@ -2185,15 +2284,21 @@ export const TerminalClient = memo(function TerminalClient({
               flushMode: "immediate",
             });
           }
+          const gen = openGeneration;
+          const chunkLen = chunk.length;
+          inFlightWriteBytes += chunkLen;
           terminal.write(chunk, () => {
-            if (cancelled) return;
+            if (cancelled || gen !== openGeneration) return;
+            inFlightWriteBytes = Math.max(0, inFlightWriteBytes - chunkLen);
+            pendingAckBytes += chunkLen;
+            emitPendingAck(binaryBuffers.length === 0 && inFlightWriteBytes === 0);
             if (shouldTraceWrite) {
               recordSwitchTraceStage({
                 stage: "xterm_write_complete",
                 windowId: traceWin,
                 isolate: traceIso,
                 role: traceRole,
-                bytes: chunk.length,
+                bytes: chunkLen,
                 flushMode: "immediate",
               });
               requestAnimationFrame(() => {
@@ -2207,8 +2312,12 @@ export const TerminalClient = memo(function TerminalClient({
               });
             }
             if (shouldNotifyEager) flushPendingEagerPaintCb(traceWin);
+            if (binaryBuffers.length > 0 && inFlightWriteBytes < MAX_INFLIGHT_WRITE_BYTES) {
+              scheduleFlush();
+            }
           });
         } else {
+          pendingAckBytes += chunk.length;
           terminal.write(chunk);
         }
         markImmediateWrite(chunk.length);
@@ -2270,6 +2379,9 @@ export const TerminalClient = memo(function TerminalClient({
         // Safe w.r.t. the pendingReset handoff: an empty flush neither
         // consumes nor executes a pending reset (the guard in flushToTerminal).
         binaryBuffers = [];
+        openGeneration += 1;
+        inFlightWriteBytes = 0;
+        pendingAckBytes = 0;
         if (flushRafId !== null) {
           cancelAnimationFrame(flushRafId);
           flushRafId = null;
@@ -2302,7 +2414,10 @@ export const TerminalClient = memo(function TerminalClient({
         }
         immediateBytesThisFrame = 0;
         immediateWritesThisFrame = 0;
-        try { flushToTerminal(); } catch { /* terminal may be disposed */ }
+        if (interactiveEchoStreamToken === streamToken) {
+          interactiveEchoStreamToken = 0;
+        }
+        try { flushToTerminal(true); } catch { /* terminal may be disposed */ }
         inPlaceSwitchPendingRef.current = false;
         eagerRevertTargetRef.current = null;
         flushPendingEagerPaintCb();
@@ -2346,6 +2461,8 @@ export const TerminalClient = memo(function TerminalClient({
         // pasted text) — forwarded verbatim to the PTY. Resizes travel on the
         // dedicated `resize` op below, NOT this channel, so a paste that
         // happens to contain `{type:"resize"}` JSON is never swallowed.
+        activeInputStreamToken = streamToken;
+        activeInputUntilMs = performance.now() + INTERACTIVE_INPUT_WINDOW_MS;
         currentStream.send(data);
       },
       resize(cols: number, rows: number) {
@@ -2367,6 +2484,16 @@ export const TerminalClient = memo(function TerminalClient({
       pendingReset = false;
       pendingClearRef.current = false;
       binaryBuffers = [];
+      openGeneration += 1;
+      inFlightWriteBytes = 0;
+      pendingAckBytes = 0;
+      if (activeInputStreamToken === streamToken) {
+        activeInputStreamToken = 0;
+        activeInputUntilMs = 0;
+      }
+      if (interactiveEchoStreamToken === streamToken) {
+        interactiveEchoStreamToken = 0;
+      }
       if (flushRafId) cancelAnimationFrame(flushRafId);
       if (frameResetRafId) cancelAnimationFrame(frameResetRafId);
       // Close the muxed stream (a `close` control op). The tab's single

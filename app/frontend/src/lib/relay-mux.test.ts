@@ -1203,7 +1203,7 @@ describe("RelayMux stream-mux switch + ?relay=legacy", () => {
 
     s.switchWindow({ windowId: "@9", cols: 120, rows: 40 });
     expect(controlsOfOp(ws1, "switch")).toEqual([
-      { op: "switch", id: 1, server: "work", windowId: "@9", cols: 120, rows: 40 },
+      { op: "switch", id: 1, server: "work", windowId: "@9", cols: 120, rows: 40, flowControl: true },
     ]);
     expect(controlsOfOp(ws1, "close")).toHaveLength(0);
 
@@ -1215,6 +1215,7 @@ describe("RelayMux stream-mux switch + ?relay=legacy", () => {
       windowId: "@12",
       cols: 100,
       rows: 30,
+      flowControl: true,
       isolate: true,
       noSelect: true,
     });
@@ -1232,6 +1233,7 @@ describe("RelayMux stream-mux switch + ?relay=legacy", () => {
         windowId: "@12",
         cols: 100,
         rows: 30,
+        flowControl: true,
         isolate: true,
         noSelect: true,
       },
@@ -1261,6 +1263,7 @@ describe("RelayMux stream-mux switch + ?relay=legacy", () => {
       windowId: "@7",
       cols: 110,
       rows: 35,
+      flowControl: true,
       isolate: true,
       noSelect: true,
     });
@@ -1528,5 +1531,41 @@ describe("RelayMux opt-in switch tracing", () => {
     mux.setSystemSuspended(false);
     mux.preconnect();
     expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it("open/switch negotiate flowControl:true and stream.ack emits bounded ack ops", async () => {
+    const mux = new RelayMux();
+    const s = mux.openStream({ server: "default", windowId: "@1", cols: 80, rows: 24 });
+    await vi.runAllTicks();
+    const ws = MockWebSocket.instances[0];
+
+    expect(controlsOfOp(ws, "open")[0]).toMatchObject({
+      op: "open",
+      id: 1,
+      flowControl: true,
+    });
+
+    s.switchWindow({ windowId: "@2", cols: 90, rows: 30 });
+    expect(controlsOfOp(ws, "switch")[0]).toMatchObject({
+      op: "switch",
+      id: 1,
+      windowId: "@2",
+      flowControl: true,
+    });
+
+    // Zero, negative, and non-finite acks emit nothing.
+    s.ack(0);
+    s.ack(-100);
+    s.ack(Number.NaN);
+    expect(controlsOfOp(ws, "ack")).toHaveLength(0);
+
+    s.ack(32768);
+    expect(controlsOfOp(ws, "ack")).toEqual([{ op: "ack", id: 1, bytes: 32768 }]);
+
+    // Suspended streams suppress acks.
+    mux.setSystemSuspended(true);
+    s.ack(16384);
+    expect(controlsOfOp(ws, "ack")).toHaveLength(1);
+    mux.close();
   });
 });

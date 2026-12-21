@@ -17,6 +17,16 @@ const (
 	// (matches STREAM_MUX_DEFAULT_CREDIT in shllai/tmux stream-mux.c).
 	DefaultInitialCredit uint32 = 65536
 
+	// FlowControlInitialCredit is the per-stream flow-control budget used when
+	// end-to-end client-ack backpressure is active (384 KiB: saturates a
+	// 100 ms RTT / 20 Mbit/s WAN BDP with batching headroom while bounding
+	// browser WriteBuffer backlog well below 1 MiB).
+	FlowControlInitialCredit uint32 = 384 * 1024
+
+	// MaxInitialCredit caps OpenReq.InitialCredit to match
+	// STREAM_MUX_MAX_CREDIT (2 MiB) in shllai/tmux stream-mux.c.
+	MaxInitialCredit uint32 = 2 << 20
+
 	// CreditBatchThreshold is the drained-byte threshold before emitting OP_CREDIT.
 	CreditBatchThreshold uint32 = 16384
 

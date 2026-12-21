@@ -299,6 +299,164 @@ func TestIntegration_StreamMux_CreditAntiHOL(t *testing.T) {
 	}
 }
 
+func TestIntegration_StreamMux_CreditBackpressureFinalGridAndSwitchRecovery(t *testing.T) {
+	requireStreamMuxTmux(t)
+
+	server := testSocketName("mux-bp-switch")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Window 0: finite burst (~1 MiB) ending in a distinct final marker.
+	if out, err := exec.CommandContext(ctx, tmux.Binary(), "-L", server,
+		"new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "-n", "burst",
+		"sh", "-c", "sleep 0.2; i=0; while [ $i -lt 12000 ]; do printf 'LINE_%06d_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\\n' $i; i=$((i+1)); done; printf 'T2_FINAL_GRID_MARKER_OK\\n'; sleep 30").CombinedOutput(); err != nil {
+		t.Fatalf("new-session burst: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		_ = tmux.KillServer(server)
+	})
+
+	// Window 1: steady marker target for switching away from a credit-exhausted flood.
+	if out, err := exec.CommandContext(ctx, tmux.Binary(), "-L", server,
+		"new-window", "-d", "-t", "work", "-n", "target",
+		"sh", "-c", "printf 'POST_SWITCH_MARKER_OK\\n'; sleep 30").CombinedOutput(); err != nil {
+		t.Fatalf("new-window target: %v\n%s", err, out)
+	}
+
+	// Window 2: continuous flood used to exhaust credit to 0 before OP_SWITCH.
+	if out, err := exec.CommandContext(ctx, tmux.Binary(), "-L", server,
+		"new-window", "-d", "-t", "work", "-n", "flood2",
+		"sh", "-c", "yes 'EXHAUST_CREDIT_FLOOD_0123456789ABCDEF'").CombinedOutput(); err != nil {
+		t.Fatalf("new-window flood2: %v\n%s", err, out)
+	}
+
+	wins, err := tmux.ListWindows(ctx, "work", server)
+	if err != nil || len(wins) < 3 {
+		t.Fatalf("ListWindows = (%+v, %v)", wins, err)
+	}
+	burstID, targetID, flood2ID := wins[0].WindowID, wins[1].WindowID, wins[2].WindowID
+
+	p := NewPool()
+	p.Enable()
+	defer p.CloseAll()
+
+	// 1. Open burst window with a small credit window so TTY_BLOCK engages during
+	// the burst, then drain and acknowledge to prove the final visible grid
+	// marker arrives intact with zero corruption.
+	burstH, err := p.Open(ctx, server, OpenReq{
+		WindowID:      burstID,
+		Cols:          80,
+		Rows:          24,
+		InitialCredit: DefaultInitialCredit,
+	})
+	if err != nil {
+		t.Fatalf("Open burst: %v", err)
+	}
+	defer burstH.Close()
+
+	// Hold credit briefly so tmux enters TTY_BLOCK while the burst runs.
+	time.Sleep(250 * time.Millisecond)
+
+	var burstBuf bytes.Buffer
+	burstDeadline := time.NewTimer(6 * time.Second)
+	defer burstDeadline.Stop()
+	foundFinal := false
+	for !foundFinal {
+		select {
+		case ev, ok := <-burstH.Events():
+			if !ok {
+				t.Fatal("burst stream closed before final marker")
+			}
+			if len(ev.Data) > 0 {
+				burstBuf.Write(ev.Data)
+				burstH.AckBytes(uint32(len(ev.Data)))
+				burstH.FlushCredit()
+				if bytes.Contains(burstBuf.Bytes(), []byte("T2_FINAL_GRID_MARKER_OK")) {
+					foundFinal = true
+				}
+			}
+		case <-burstDeadline.C:
+			t.Fatalf("timed out waiting for T2_FINAL_GRID_MARKER_OK (received=%d bytes)", burstBuf.Len())
+		}
+	}
+
+	// 2. Open flood2 with small credit and exhaust it to 0 without acking, then
+	// OP_SWITCH to targetID. Flushing accumulated credit after OP_OPENED must
+	// unblock tmux's mux_need_initial_paint and deliver POST_SWITCH_MARKER_OK.
+	swH, err := p.Open(ctx, server, OpenReq{
+		WindowID:      flood2ID,
+		Cols:          80,
+		Rows:          24,
+		Isolate:       true,
+		InitialCredit: CreditBatchThreshold,
+	})
+	if err != nil {
+		t.Fatalf("Open flood2: %v", err)
+	}
+	defer swH.Close()
+
+	// Wait until initial credit is exhausted (receive at least CreditBatchThreshold
+	// bytes without acking so c->mux_credit hits 0).
+	var exhausted uint32
+	exhaustDeadline := time.NewTimer(3 * time.Second)
+	defer exhaustDeadline.Stop()
+	for exhausted < CreditBatchThreshold {
+		select {
+		case ev, ok := <-swH.Events():
+			if !ok {
+				t.Fatal("flood2 closed while exhausting credit")
+			}
+			exhausted += uint32(len(ev.Data))
+		case <-exhaustDeadline.C:
+			t.Fatalf("timed out exhausting flood2 credit (exhausted=%d)", exhausted)
+		}
+	}
+
+	if err := swH.SwitchAsync(SwitchReq{
+		WindowID: targetID,
+		Cols:     80,
+		Rows:     24,
+		Isolate:  true,
+	}); err != nil {
+		t.Fatalf("SwitchAsync: %v", err)
+	}
+
+	var swBuf bytes.Buffer
+	sawOpened := false
+	swDeadline := time.NewTimer(4 * time.Second)
+	defer swDeadline.Stop()
+	for {
+		select {
+		case ev, ok := <-swH.Events():
+			if !ok {
+				t.Fatal("switch stream closed unexpectedly")
+			}
+			if ev.Opened != nil {
+				sawOpened = true
+				// Reconcile pre-switch exhausted bytes and flush even if below threshold.
+				swH.AckBytes(exhausted)
+				swH.FlushCredit()
+				exhausted = 0
+				continue
+			}
+			if len(ev.Data) > 0 {
+				if sawOpened {
+					swBuf.Write(ev.Data)
+					swH.AckBytes(uint32(len(ev.Data)))
+					swH.FlushCredit()
+					if bytes.Contains(swBuf.Bytes(), []byte("POST_SWITCH_MARKER_OK")) {
+						return
+					}
+				} else {
+					exhausted += uint32(len(ev.Data))
+				}
+			}
+		case <-swDeadline.C:
+			t.Fatalf("timed out waiting for POST_SWITCH_MARKER_OK after exhausted-credit switch (sawOpened=%v buf=%q)", sawOpened, swBuf.String())
+		}
+	}
+}
+
 func TestIntegration_StreamMux_KillServerEvictsCleanly(t *testing.T) {
 	requireStreamMuxTmux(t)
 

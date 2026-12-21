@@ -62,6 +62,7 @@ class MockStream implements RelayStream {
   closedCb: ((code: number, reason: string) => void) | null = null;
   send = vi.fn();
   resize = vi.fn();
+  ack = vi.fn();
   setWindowIdSpy = vi.fn();
   switchWindowSpy = vi.fn();
   closeSpy = vi.fn();
@@ -3270,5 +3271,228 @@ describe("TerminalClient switch stage tracing", () => {
       runRafCallbacks();
     });
     expect(vi.mocked(WebglAddon)).not.toHaveBeenCalled();
+  });
+
+  it("slices flood writes per frame, pauses above WriteBuffer watermark, and gates stream.ack on terminal.write callbacks", async () => {
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="test-session"
+            windowId="@0"
+            server="default"
+            wsRef={createWsRef()}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    await act(async () => {});
+    const stream = MockStream.instances.at(-1)!;
+    const term = terminalSpies();
+    const pendingWriteCbs: Array<() => void> = [];
+    const writtenChunks: string[] = [];
+    term.write.mockImplementation((data: unknown, cb?: () => void) => {
+      if (typeof data === "string") {
+        writtenChunks.push(data);
+      } else if (ArrayBuffer.isView(data)) {
+        writtenChunks.push(new TextDecoder().decode(data));
+      }
+      if (cb) pendingWriteCbs.push(cb);
+    });
+
+    act(() => {
+      stream.emitOpened(true);
+      stream.emitData("init");
+    });
+    writtenChunks.length = 0;
+    pendingWriteCbs.length = 0;
+    stream.ack.mockClear();
+
+    // Queue 192 KiB (12 x 16 KiB distinct labeled chunks) -> exceeds 64 KiB/frame and 128 KiB watermark.
+    const expectedParts: string[] = [];
+    act(() => {
+      for (let i = 0; i < 12; i++) {
+        const tag = String.fromCharCode(65 + i);
+        const part = tag.repeat(16384);
+        expectedParts.push(part);
+        stream.emitData(part);
+      }
+    });
+
+    // Frame 1: writes at most 64 KiB (4 x 16 KiB); no ack until callback completes.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(writtenChunks.join("").length).toBe(65536);
+    expect(stream.ack).not.toHaveBeenCalled();
+
+    // Frame 2: pipelines second 64 KiB -> total in-flight hits 128 KiB watermark.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(writtenChunks.join("").length).toBe(131072);
+    expect(stream.ack).not.toHaveBeenCalled();
+
+    // Frame 3 while callbacks still pending: watermark holds remaining 64 KiB without writing.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(writtenChunks.join("").length).toBe(131072);
+
+    // Complete first slice callback -> acks 64 KiB + schedules remaining 64 KiB.
+    act(() => {
+      pendingWriteCbs.shift()?.();
+    });
+    expect(stream.ack).toHaveBeenCalledTimes(1);
+    expect(stream.ack.mock.calls[0]?.[0]).toBeGreaterThanOrEqual(65536);
+
+    // Frame 4 drains final 64 KiB in strict FIFO order with zero lost bytes.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(writtenChunks.join("")).toBe(expectedParts.join(""));
+
+    // Completing all remaining callbacks flushes total acked bytes cleanly.
+    act(() => {
+      while (pendingWriteCbs.length > 0) {
+        pendingWriteCbs.shift()?.();
+      }
+    });
+    const totalAcked = stream.ack.mock.calls.reduce((sum, c) => sum + (c[0] as number), 0);
+    // 192 KiB + 4 B ("init")
+    expect(totalAcked).toBe(196608 + 4);
+  });
+
+  it("ignores stale pre-switch terminal.write callbacks after onOpened resets generation", async () => {
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="test-session"
+            windowId="@0"
+            server="default"
+            wsRef={createWsRef()}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    await act(async () => {});
+    const stream = MockStream.instances.at(-1)!;
+    const term = terminalSpies();
+    const cbs: Array<() => void> = [];
+    term.write.mockImplementation((_data: unknown, cb?: () => void) => {
+      if (cb) cbs.push(cb);
+    });
+
+    act(() => {
+      stream.emitOpened(true);
+      stream.emitData("init");
+      stream.emitData("B".repeat(40000));
+      runRafCallbacks();
+    });
+    expect(cbs.length).toBeGreaterThan(0);
+    stream.ack.mockClear();
+
+    // New opened arrives (e.g. OP_SWITCH) before old write callback resolves.
+    act(() => {
+      stream.emitOpened(true);
+      cbs.shift()?.();
+    });
+    expect(stream.ack).not.toHaveBeenCalled();
+  });
+
+  it("drains >64 KiB queued backlog completely on stream close", async () => {
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient
+            sessionName="test-session"
+            windowId="@0"
+            server="default"
+            wsRef={createWsRef()}
+          />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    await act(async () => {});
+    const stream = MockStream.instances.at(-1)!;
+    const term = terminalSpies();
+    const written: string[] = [];
+    term.write.mockImplementation((data: unknown) => {
+      if (ArrayBuffer.isView(data)) written.push(new TextDecoder().decode(data));
+    });
+
+    act(() => {
+      stream.emitOpened(true);
+      stream.emitData("init");
+    });
+    written.length = 0;
+
+    const tail = "Z".repeat(90000);
+    act(() => {
+      stream.emitData(tail);
+      stream.emitClosed(1000, "closed");
+    });
+    expect(written.join("")).toBe(tail);
+  });
+
+  it("yields at most one frame on an unfocused flooding sibling when the focused terminal receives an interactive echo", async () => {
+    const wsFocused = createWsRef();
+    const wsFlood = createWsRef();
+    render(
+      <ChromeProvider>
+        <FocusedTerminalProvider>
+          <TerminalClient sessionName="s1" windowId="@1" server="default" wsRef={wsFocused} />
+          <TerminalClient sessionName="s2" windowId="@2" server="default" wsRef={wsFlood} isolate={true} />
+        </FocusedTerminalProvider>
+      </ChromeProvider>,
+    );
+    await act(async () => {});
+    await act(async () => {});
+    const focusedStream = MockStream.instances.at(-2)!;
+    const floodStream = MockStream.instances.at(-1)!;
+    const focusedTerm = vi.mocked(Terminal).mock.results[0]?.value as TerminalSpies;
+    const floodTerm = vi.mocked(Terminal).mock.results[1]?.value as TerminalSpies;
+    const written: string[] = [];
+    for (const t of [focusedTerm, floodTerm]) {
+      t.write.mockImplementation((data: unknown, cb?: () => void) => {
+        if (ArrayBuffer.isView(data)) written.push(new TextDecoder().decode(data));
+        cb?.();
+      });
+    }
+
+    act(() => {
+      focusedStream.emitOpened(true);
+      floodStream.emitOpened(true);
+      focusedStream.emitData("ready");
+      floodStream.emitData("ready");
+      runRafCallbacks();
+    });
+    written.length = 0;
+
+    // User sends a keystroke in focused terminal, sibling queues bulk flood, then
+    // focused terminal receives its 1-byte interactive echo in the same frame.
+    const bulkPayload = "F".repeat(4096);
+    act(() => {
+      wsFocused.current?.send("x");
+      floodStream.emitData(bulkPayload);
+      focusedStream.emitData("x");
+    });
+    expect(written).toEqual(["x"]);
+
+    // Frame 1: sibling yields once while focused echo frame paints and resets.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(written).toEqual(["x"]);
+
+    // Frame 2: sibling resumes and drains all bulk bytes with zero data loss.
+    act(() => {
+      runRafCallbacks();
+    });
+    expect(written).toEqual(["x", bulkPayload]);
   });
 });
