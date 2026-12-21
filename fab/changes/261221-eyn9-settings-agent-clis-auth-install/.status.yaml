@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-21T05:56:48Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T06:42:18Z", first_started_at: "2026-12-21T05:56:48Z", active_s: 2730}
     review: {started_at: "2026-12-21T06:42:18Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T07:06:37Z", first_started_at: "2026-12-21T06:42:18Z", active_s: 1459}
     hydrate: {started_at: "2026-12-21T07:06:37Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T07:09:14Z", first_started_at: "2026-12-21T07:06:37Z", active_s: 157}
-    ship: {started_at: "2026-12-21T07:09:14Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-21T07:09:14Z"}
-prs: []
+    ship: {started_at: "2026-12-21T07:09:14Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-21T07:13:56Z", first_started_at: "2026-12-21T07:09:14Z", active_s: 282}
+prs:
+    - https://github.com/shllai/hexokit/pull/1500
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 3333
-    deleted: 36
-    net: 3297
+    added: 3367
+    deleted: 41
+    net: 3326
     excluding:
         added: 2691
         deleted: 36
@@ -49,9 +50,9 @@ true_impact:
         added: 834
         deleted: 2
         net: 832
-    computed_at: "2026-12-21T07:09:14Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-21T07:13:56Z"
+    computed_at_stage: ship
 summary: Add Settings → Agents Agent CLIs section with gig auth readiness, one-click CLI/ACP install/upgrade, and /api/gig/clis/* routes
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-21T07:09:14Z
+last_updated: 2026-12-21T07:13:56Z
