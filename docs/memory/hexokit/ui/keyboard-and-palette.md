@@ -313,6 +313,7 @@ Entries call `openSettings` with the shared places from `lib/settings-address.ts
 | `Settings: Daemon autostart` | `general/autostart` | System card's **Settings** |
 | `Settings: SSH host` | `hosts/ssh-host` | Open menu's **Set SSH host** |
 | `Settings: Agent presets` / `Settings: Edit agent preset…` | `agents/presets` / `agents/preset/<name>` | **Manage presets…**, a card's preset name, **Edit presets** |
+| `Settings: Agent CLIs` | `agents/clis` | Settings → Agents → Agent CLIs section |
 | `Settings: Hosts` / `Host: Edit…` / `Host: Remove…` | `hosts` / `hosts/list` | Settings → Hosts tab (`buildRemoteActions`, `lib/palette/remote.ts`; always listed) |
 | `Remote: Copy canonical URL` | — | Copies active canonical HTTPS URL (`buildRemoteActions`; listed only while non-empty) |
 | `GUI: Settings` | `all/gui.enabled` | Settings row for the GUI switch |
@@ -320,7 +321,7 @@ Entries call `openSettings` with the shared places from `lib/settings-address.ts
 
 The Strip appearance entry uses the same desktop-shell prefs capability as the popover control. `GUI: Settings` is offered on Terminal routes with the GUI action family. `OpenAI MCP: Settings` is global, including before connector status arrives. `Remote: Copy canonical URL` reads `tailscaleSignal !== null ? (tailscaleSignal.canonicalUrl || null) : healthCanonicalUrl` so an initial health URL works immediately while a live `event: tailscale` frame clearing `canonicalUrl` to `""` removes the entry without falling back to stale mount-time health data. (3n73, 261212-5gdj)
 
-**Settings preset-section palette actions** come from `buildPresetSettingsActions` (`lib/palette/agent-presets-settings.ts`) while gig can list presets. **Settings: Agent presets** focuses the list. **Settings: New agent preset…** opens `agents/presets/new` and focuses the name input. **Settings: Edit agent preset…** uses a single-select `subList` over the machine preset list to open the chosen named editor. **Duplicate**, **Rename** and **Delete** use the same picker and open the chosen address with a matching one-shot intent, which the editor consumes to show its form or confirm. Rename and Delete list user-owned presets. Writes run through the form or confirm. (3n73)
+**Settings preset-section palette actions** come from `buildPresetSettingsActions` (`lib/palette/agent-presets-settings.ts`) while gig can list presets. **Settings: Agent presets** focuses the list. **Settings: New agent preset…** opens `agents/presets/new` and focuses the name input. **Settings: Edit agent preset…** uses a single-select `subList` over the machine preset list to open the chosen named editor. **Duplicate**, **Rename** and **Delete** use the same picker and open the chosen address with a matching one-shot intent, which the editor consumes to show its form or confirm. Rename and Delete list user-owned presets. Writes run through the form or confirm. **Settings: Agent CLIs** (`settings-agent-clis`) opens `agents/clis` (`SETTINGS_PLACES.agentClis`) directly to the Agent CLIs section. (3n73, 261221-eyn9)
 
 ### Command Palette Actions
 
