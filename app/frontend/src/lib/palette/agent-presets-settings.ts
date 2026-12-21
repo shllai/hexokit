@@ -76,6 +76,11 @@ export function buildPresetSettingsActions({
       onSelect: () => {},
     })),
     {
+      id: "settings-agent-clis",
+      label: "Settings: Agent CLIs",
+      onSelect: () => open(SETTINGS_PLACES.agentClis),
+    },
+    {
       id: "settings-refresh-agent-models",
       label: "Settings: Refresh agent models",
       onSelect: () => open(SETTINGS_PLACES.agents, { action: "refresh-models" }),

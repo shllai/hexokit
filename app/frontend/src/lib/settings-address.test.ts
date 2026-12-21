@@ -18,6 +18,7 @@ describe("settings address grammar", () => {
     ["appearance/terminal-font", SETTINGS_PLACES.terminalFont],
     ["agents/preset/night-shift", agentPresetAddress("night-shift")],
     ["agents/presets/new", SETTINGS_PLACES.newAgentPreset],
+    ["agents/clis", SETTINGS_PLACES.agentClis],
     ["hosts", SETTINGS_PLACES.hosts],
     ["hosts/list", SETTINGS_PLACES.hostsList],
     ["hosts/list/add", SETTINGS_PLACES.addHost],

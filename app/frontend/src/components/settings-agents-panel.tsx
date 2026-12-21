@@ -18,6 +18,7 @@ import { controlClass } from "@/components/control";
 import { SETTINGS_TOGGLE_BASE } from "@/components/settings-controls";
 import { INPUT_FOCUS } from "@/components/controls";
 import { BoolToggle } from "@/components/settings-all-panel";
+import { AgentClisSection } from "@/components/settings-agent-clis";
 import { PresetsSection, type RunOp } from "@/components/settings-agent-presets";
 import {
   ProvenanceChip,
@@ -499,6 +500,12 @@ export function SettingsAgentsPanel({
     setFabWarnings(warningsOf(doc));
   }, []);
 
+  const refreshGig = useCallback(async () => {
+    await getGigPresets()
+      .then(showGig)
+      .catch(() => {});
+  }, [showGig]);
+
   // Fetched on every mount — the panel only mounts while the tab is visible,
   // so each visit re-reads gig and fab.
   useEffect(() => {
@@ -590,7 +597,7 @@ export function SettingsAgentsPanel({
   return (
     <>
       <div className="flex flex-col gap-3">
-        <GigSections gig={gig} runOp={runGigOp} warnings={gigWarnings} context={{ servers, sessionsByServer }} address={address} onOpenAddress={onOpenAddress} />
+        <GigSections gig={gig} runOp={runGigOp} warnings={gigWarnings} context={{ servers, sessionsByServer }} address={address} onOpenAddress={onOpenAddress} onClisChanged={refreshGig} />
         <DispatchSection state={fab} write={write} />
       </div>
       {fabWarnings.length > 0 && (
@@ -611,6 +618,7 @@ function GigSections({
   context,
   address,
   onOpenAddress,
+  onClisChanged,
 }: {
   gig: Exclude<GigState, { status: "loading" }>;
   runOp: RunOp;
@@ -618,6 +626,7 @@ function GigSections({
   context: Context;
   address: SettingsAddress;
   onOpenAddress: OpenSettings;
+  onClisChanged: () => Promise<void>;
 }) {
   if (gig.status === "error" || !gig.doc.installed) {
     return (
@@ -635,6 +644,7 @@ function GigSections({
     <>
       <UsePresetSection doc={gig.doc} runOp={runOp} />
       <PresetsSection doc={gig.doc} runOp={runOp} {...context} address={address} onOpenAddress={onOpenAddress} />
+      <AgentClisSection onChanged={onClisChanged} />
       {warnings.length > 0 && (
         <div data-testid="gig-warnings" role="status" className="text-[10px] text-signal-yellow space-y-0.5">
           {warnings.map((w) => (

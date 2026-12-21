@@ -45,6 +45,7 @@ export const SETTINGS_PLACES = {
   agentDefault: { tab: "agents", section: "default" },
   agentPresets: { tab: "agents", section: PRESETS_SECTION },
   newAgentPreset: { tab: "agents", section: PRESETS_SECTION, item: "new" },
+  agentClis: { tab: "agents", section: "clis" },
   agentDispatch: { tab: "agents", section: "dispatch" },
   gui: { tab: "all", section: "gui.enabled" },
 } as const satisfies Record<string, SettingsAddress>;

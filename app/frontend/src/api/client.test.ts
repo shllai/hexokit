@@ -76,6 +76,9 @@ import {
   renameGigPreset,
   deleteGigPreset,
   setGigMachineDefault,
+  getGigClisStatus,
+  installGigCli,
+  upgradeGigCli,
   getFabConfig,
   postFabConfig,
   spawnRiff,
@@ -1334,6 +1337,75 @@ describe("POST verb migration + /options contract", () => {
       ),
     );
     await expect(renameGigPreset("p", "q")).rejects.toThrow(/Already done: rename preset p to q/);
+  });
+
+  it("getGigClisStatus GETs /api/gig/clis/status for installed and not-installed hosts", async () => {
+    const installed = {
+      installed: true,
+      clis: [
+        {
+          name: "claude",
+          display_name: "Claude Code",
+          homepage: "https://docs.anthropic.com/en/docs/claude-code",
+          icon: "claude",
+          installed: true,
+          verified: "2.1.352",
+          auth: { status: "ready", method: "file", login: ["claude", "auth", "login"] },
+          install: {
+            methods: [{ manager: "brew", install: ["brew", "install", "--cask", "claude-code"] }],
+            acp_adapter: {
+              binary: "claude-agent-acp",
+              installed: false,
+              methods: [{ manager: "npm", install: ["npm", "install", "-g", "@agentclientprotocol/claude-agent-acp"] }],
+            },
+          },
+          can: { run: true, effort: ["low", "high"], approval: ["bypass", "ask", "plan"], resume: true, fork: true, export: true, import: true, acp: true, native: true },
+        },
+      ],
+      warnings: [],
+    };
+    let flag = true;
+    mswServer.use(http.get("/api/gig/clis/status", () => HttpResponse.json(flag ? installed : { installed: false })));
+    expect(await getGigClisStatus()).toEqual(installed);
+    flag = false;
+    expect(await getGigClisStatus()).toEqual({ installed: false });
+  });
+
+  it("installGigCli and upgradeGigCli POST to /api/gig/clis/{install,upgrade} and throw on error", async () => {
+    const calls: Array<{ op: string; body: unknown }> = [];
+    mswServer.use(
+      http.post("/api/gig/clis/:op", async ({ request, params }) => {
+        const body = await request.json();
+        calls.push({ op: String(params.op), body });
+        if ((body as { cli?: string }).cli === "bogus") {
+          return HttpResponse.json({ error: 'unknown CLI "bogus"' }, { status: 400 });
+        }
+        return HttpResponse.json({
+          cli: (body as { cli: string }).cli,
+          target: (body as { acp?: boolean }).acp ? "acp" : "cli",
+          binary: "codex",
+          action: String(params.op),
+          manager: (body as { method?: string }).method ?? "brew",
+          argv: ["brew", String(params.op), "codex"],
+          dry_run: Boolean((body as { dry_run?: boolean }).dry_run),
+        });
+      }),
+    );
+
+    const installed = await installGigCli({ cli: "codex", method: "brew", dry_run: true });
+    expect(installed.action).toBe("install");
+    expect(installed.dry_run).toBe(true);
+
+    const upgraded = await upgradeGigCli({ cli: "claude", acp: true });
+    expect(upgraded.action).toBe("upgrade");
+    expect(upgraded.target).toBe("acp");
+
+    expect(calls).toEqual([
+      { op: "install", body: { cli: "codex", method: "brew", dry_run: true } },
+      { op: "upgrade", body: { cli: "claude", acp: true } },
+    ]);
+
+    await expect(installGigCli({ cli: "bogus" })).rejects.toThrow('unknown CLI "bogus"');
   });
 
   it("getFabConfig / postFabConfig keep serving /api/fab-config for Dispatch only", async () => {

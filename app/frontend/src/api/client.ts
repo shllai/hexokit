@@ -2137,12 +2137,87 @@ export type GigCli = {
   can: {
     run: boolean;
     effort?: string[];
+    approval?: string[];
     resume: boolean;
     fork?: boolean;
     export?: boolean;
     import?: boolean;
+    acp?: boolean;
     native: boolean;
   };
+};
+
+export type GigAuthStatusValue = "ready" | "unauthenticated" | "not_installed" | "unknown";
+
+export type GigCliAuthStatus = {
+  status: GigAuthStatusValue;
+  method?: string;
+  login?: string[];
+};
+
+export type GigCliInstallMethod = {
+  manager: string;
+  install?: string[];
+  upgrade?: string[];
+};
+
+export type GigCliAcpAdapter = {
+  binary?: string;
+  installed: boolean;
+  methods?: GigCliInstallMethod[];
+};
+
+export type GigCliStatusRow = {
+  name: string;
+  display_name: string;
+  homepage?: string;
+  icon: string;
+  installed: boolean;
+  verified?: string;
+  auth: GigCliAuthStatus;
+  install: {
+    methods: GigCliInstallMethod[];
+    acp_adapter?: GigCliAcpAdapter;
+  };
+  can: {
+    run: boolean;
+    effort?: string[];
+    approval?: string[];
+    resume: boolean;
+    fork?: boolean;
+    export?: boolean;
+    import?: boolean;
+    acp?: boolean;
+    native: boolean;
+  };
+};
+
+export type GigClisStatusDocument =
+  | { installed: false }
+  | {
+      installed: true;
+      clis: GigCliStatusRow[];
+      warnings?: string[];
+    };
+
+export type GigCliActionRequest = {
+  cli: string;
+  method?: string;
+  acp?: boolean;
+  dry_run?: boolean;
+};
+
+export type GigCliActionResult = {
+  cli: string;
+  target: "cli" | "acp";
+  binary?: string;
+  action: "install" | "upgrade";
+  manager: string;
+  argv: string[];
+  dry_run: boolean;
+  exit_code?: number;
+  error?: string;
+  warnings?: string[];
 };
 
 export type GigPresetsDocument =
@@ -2254,6 +2329,29 @@ export function deleteGigPreset(name: string): Promise<GigPresetWrite> {
 /** Set the machine default; `null` clears it (gig's built-in applies). */
 export function setGigMachineDefault(name: string | null): Promise<GigPresetWrite> {
   return gigPost("use", { name });
+}
+
+/** Read CLI metadata, non-secret auth readiness, and install/upgrade methods. */
+export function getGigClisStatus(): Promise<GigClisStatusDocument> {
+  return gigRequest("/api/gig/clis/status");
+}
+
+/** Install a CLI or its separate ACP adapter via `gig clis install`. */
+export function installGigCli(req: GigCliActionRequest): Promise<GigCliActionResult> {
+  return gigRequest("/api/gig/clis/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+}
+
+/** Upgrade a CLI or its separate ACP adapter via `gig clis upgrade`. */
+export function upgradeGigCli(req: GigCliActionRequest): Promise<GigCliActionResult> {
+  return gigRequest("/api/gig/clis/upgrade", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
 }
 
 // --- Theme settings ---

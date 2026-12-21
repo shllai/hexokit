@@ -702,6 +702,79 @@ type GigStub struct {
 	// Switch scripts `gig switch <source> [--preset <p> | --cli <c>] --cwd <dir> --prepare --json`.
 	// Keys may be "<source>|<preset>", "<source>|--cli:<cli>", or "<source>" (fallback).
 	Switch map[string]GigSwitch
+	// AuthStatus overrides `gig auth status --json` stdout; empty derives one
+	// ready/not_installed row per fixture CLI. AuthStatusExit exits with that
+	// code.
+	AuthStatus     string
+	AuthStatusExit int
+	// CLIActions scripts `gig clis install|upgrade <cli> [--method M] [--acp] [--dry-run] --json`.
+	// Keys may be "<action>:<cli>:acp", "<action>:<cli>", or "<cli>".
+	CLIActions map[string]GigCLIAction
+}
+
+// GigCLIAction is one scripted `gig clis install|upgrade` answer.
+type GigCLIAction struct {
+	Target   string
+	Binary   string
+	Manager  string
+	Argv     []string
+	ExitCode *int
+	Error    string
+	// Exit is the gig process exit code (0, 1, or 2).
+	Exit    int
+	Message string
+	// Raw replaces stdout verbatim when non-empty.
+	Raw string
+}
+
+func (a GigCLIAction) JSON(action, cli, method string, acp, dryRun bool) string {
+	if a.Raw != "" {
+		return a.Raw
+	}
+	target := a.Target
+	if target == "" {
+		if acp {
+			target = "acp"
+		} else {
+			target = "cli"
+		}
+	}
+	binary := a.Binary
+	if binary == "" {
+		if target == "acp" {
+			binary = cli + "-acp"
+		} else {
+			binary = cli
+		}
+	}
+	manager := a.Manager
+	if manager == "" {
+		if method != "" {
+			manager = method
+		} else {
+			manager = "brew"
+		}
+	}
+	argv := a.Argv
+	if argv == nil {
+		argv = []string{manager, action, binary}
+	}
+	res := map[string]any{
+		"cli":     cli,
+		"target":  target,
+		"binary":  binary,
+		"action":  action,
+		"manager": manager,
+		"argv":    argv,
+		"dry_run": dryRun,
+	}
+	if a.ExitCode != nil {
+		res["exit_code"] = *a.ExitCode
+	}
+	if a.Error != "" {
+		res["error"] = a.Error
+	}
+	return GigResult(res)
 }
 
 // GigCall is one recorded invocation of the fake gig.
@@ -840,11 +913,59 @@ func writeGig(dir string, g GigStub) (string, error) {
 		b.WriteString("    printf '%s\\n' " + shQuote(g.Who.JSON()) + "; exit 0 ;;\n")
 	}
 	b.WriteString("  clis)\n")
-	if g.CLIsFullExit != 0 {
-		b.WriteString("    echo 'gig: clis failed' >&2; exit " + itoa(g.CLIsFullExit) + " ;;\n")
-	} else {
-		b.WriteString("    printf '%s\\n' " + shQuote(fixtureCLIsFull(g)) + "; exit 0 ;;\n")
+	b.WriteString("    case \"$2\" in\n      install|upgrade)\n")
+	b.WriteString("        cli_action=\"$2\"; cli_name=\"$3\"; cli_method=''; cli_acp=false; cli_dry=false\n")
+	b.WriteString("        shift 3\n")
+	b.WriteString("        while [ $# -gt 0 ]; do\n")
+	b.WriteString("          case \"$1\" in\n")
+	b.WriteString("            --method) cli_method=\"$2\"; shift 2 ;;\n")
+	b.WriteString("            --acp) cli_acp=true; shift ;;\n")
+	b.WriteString("            --dry-run) cli_dry=true; shift ;;\n")
+	b.WriteString("            *) shift ;;\n")
+	b.WriteString("          esac\n")
+	b.WriteString("        done\n")
+	b.WriteString("        cli_key=\"$cli_action:$cli_name\"\n")
+	b.WriteString("        if [ \"$cli_acp\" = 'true' ]; then cli_key=\"$cli_key:acp\"; fi\n")
+	if len(g.CLIActions) > 0 {
+		b.WriteString("        case \"$cli_key\" in\n")
+		for _, k := range sortedKeys(g.CLIActions) {
+			if strings.Contains(k, ":") {
+				writeCLIActionArm(&b, k, g.CLIActions[k])
+			}
+		}
+		b.WriteString("        esac\n")
+		b.WriteString("        case \"$cli_name\" in\n")
+		for _, k := range sortedKeys(g.CLIActions) {
+			if !strings.Contains(k, ":") {
+				writeCLIActionArm(&b, k, g.CLIActions[k])
+			}
+		}
+		b.WriteString("        esac\n")
 	}
+	b.WriteString("        case \"$cli_name\" in\n")
+	for _, c := range fixtureCLIs(g) {
+		b.WriteString("          " + shQuote(c.Name) + ")\n")
+		b.WriteString("            tgt='cli'; bin=" + shQuote(c.Name) + "\n")
+		b.WriteString("            if [ \"$cli_acp\" = 'true' ]; then tgt='acp'; bin=" + shQuote(c.Name+"-acp") + "; fi\n")
+		b.WriteString("            mgr=\"${cli_method:-brew}\"\n")
+		b.WriteString("            printf '{\"schema\":1,\"result\":{\"cli\":\"%s\",\"target\":\"%s\",\"binary\":\"%s\",\"action\":\"%s\",\"manager\":\"%s\",\"argv\":[\"%s\",\"%s\",\"%s\"],\"dry_run\":%s},\"warnings\":[]}\\n' \"$cli_name\" \"$tgt\" \"$bin\" \"$cli_action\" \"$mgr\" \"$mgr\" \"$cli_action\" \"$bin\" \"$cli_dry\"; exit 0 ;;\n")
+	}
+	b.WriteString("          *) printf '{\"schema\":1,\"error\":{\"code\":\"operational\",\"message\":\"unknown CLI \\\\\"%s\\\\\"\"}}\\n' \"$cli_name\"; echo \"gig: unknown CLI $cli_name\" >&2; exit 1 ;;\n")
+	b.WriteString("        esac ;;\n")
+	b.WriteString("      *)\n")
+	if g.CLIsFullExit != 0 {
+		b.WriteString("        echo 'gig: clis failed' >&2; exit " + itoa(g.CLIsFullExit) + " ;;\n")
+	} else {
+		b.WriteString("        printf '%s\\n' " + shQuote(fixtureCLIsFull(g)) + "; exit 0 ;;\n")
+	}
+	b.WriteString("    esac ;;\n")
+	b.WriteString("  auth)\n    case \"$2\" in\n      status)\n")
+	if g.AuthStatusExit != 0 && g.AuthStatus == "" {
+		b.WriteString("        echo 'gig: auth status failed' >&2; exit " + itoa(g.AuthStatusExit) + " ;;\n")
+	} else {
+		b.WriteString("        printf '%s\\n' " + shQuote(fixtureAuthStatus(g)) + "; exit " + itoa(g.AuthStatusExit) + " ;;\n")
+	}
+	b.WriteString("    esac ;;\n")
 	b.WriteString("  skills)\n    case \"$2\" in\n      dirs)\n")
 	b.WriteString("        case \"$3\" in\n")
 	if g.SkillsDirsExit != 0 {
@@ -1062,6 +1183,121 @@ func fixtureEvents(g GigStub, install, dryRun, relay bool) string {
 // fixtureEventsStatus derives the v0.7.0 object shape with one current gig
 // relay row per installed fixture CLI and an empty subscribers list. A
 // configured EventsStatus replaces the whole document.
+func writeCLIActionArm(b *strings.Builder, key string, a GigCLIAction) {
+	b.WriteString("          " + shQuote(key) + ")\n")
+	if a.Raw != "" {
+		b.WriteString("            printf '%s\\n' " + shQuote(a.Raw) + "\n")
+		if a.Message != "" {
+			b.WriteString("            echo " + shQuote(a.Message) + " >&2\n")
+		}
+		b.WriteString("            exit " + itoa(a.Exit) + " ;;\n")
+		return
+	}
+	if a.Exit != 0 && a.ExitCode == nil && a.Error == "" {
+		code := "operational"
+		if a.Exit == 2 {
+			code = "usage"
+		}
+		msg := a.Message
+		if msg == "" {
+			msg = "gig: cli action refused"
+		}
+		b.WriteString("            printf '%s\\n' " + shQuote(GigRefusal(code, msg)) + "\n")
+		b.WriteString("            echo " + shQuote(msg) + " >&2; exit " + itoa(a.Exit) + " ;;\n")
+		return
+	}
+	// Derive dynamic action/cli/method/acp/dryRun by formatting with shell vars when needed.
+	doc := a.JSON("⟦action⟧", "⟦cli⟧", "⟦mgr⟧", false, false)
+	// Replace dry_run:false when a.ExitCode or live/dryRun is dynamic:
+	doc = strings.ReplaceAll(doc, `"dry_run":false`, `"dry_run":⟦dry⟧`)
+	if a.Manager == "" {
+		doc = strings.ReplaceAll(doc, `"manager":"brew"`, `"manager":"⟦mgr⟧"`)
+	}
+	if a.Target == "" {
+		doc = strings.ReplaceAll(doc, `"target":"cli"`, `"target":"⟦tgt⟧"`)
+	}
+	if a.Binary == "" {
+		doc = strings.ReplaceAll(doc, `"binary":"⟦cli⟧"`, `"binary":"⟦bin⟧"`)
+	}
+	format := strings.ReplaceAll(doc, "%", "%%")
+	var args []string
+	// Scan tokens in order so printf %s matches exact order.
+	var out strings.Builder
+	for len(format) > 0 {
+		idx := strings.Index(format, "⟦")
+		if idx < 0 {
+			out.WriteString(format)
+			break
+		}
+		out.WriteString(format[:idx])
+		end := strings.Index(format[idx:], "⟧")
+		if end < 0 {
+			out.WriteString(format[idx:])
+			break
+		}
+		tok := format[idx : idx+end+len("⟧")]
+		format = format[idx+end+len("⟧"):]
+		switch tok {
+		case "⟦action⟧":
+			out.WriteString("%s")
+			args = append(args, `"$cli_action"`)
+		case "⟦cli⟧":
+			out.WriteString("%s")
+			args = append(args, `"$cli_name"`)
+		case "⟦mgr⟧":
+			out.WriteString("%s")
+			args = append(args, `"${cli_method:-brew}"`)
+		case "⟦tgt⟧":
+			out.WriteString("%s")
+			args = append(args, `"$cli_tgt"`)
+		case "⟦bin⟧":
+			out.WriteString("%s")
+			args = append(args, `"$cli_bin"`)
+		case "⟦dry⟧":
+			out.WriteString("%s")
+			args = append(args, `"$cli_dry"`)
+		default:
+			out.WriteString(tok)
+		}
+	}
+	b.WriteString("            cli_tgt='cli'; cli_bin=\"$cli_name\"; if [ \"$cli_acp\" = 'true' ]; then cli_tgt='acp'; cli_bin=\"${cli_name}-acp\"; fi\n")
+	b.WriteString("            printf " + shQuote(out.String()+`\n`))
+	for _, arg := range args {
+		b.WriteString(" " + arg)
+	}
+	b.WriteString("\n")
+	if a.Message != "" {
+		b.WriteString("            echo " + shQuote(a.Message) + " >&2\n")
+	}
+	b.WriteString("            exit " + itoa(a.Exit) + " ;;\n")
+}
+
+func fixtureAuthStatus(g GigStub) string {
+	if g.AuthStatus != "" {
+		return g.AuthStatus
+	}
+	rows := make([]map[string]any, 0)
+	for _, c := range fixtureCLIs(g) {
+		status := "not_installed"
+		method := ""
+		if c.Installed {
+			status = "ready"
+			method = "file"
+		}
+		row := map[string]any{
+			"cli":       c.Name,
+			"installed": c.Installed,
+			"status":    status,
+			"login":     []string{c.Name, "login"},
+		}
+		if method != "" {
+			row["method"] = method
+		}
+		rows = append(rows, row)
+	}
+	return GigResult(rows)
+}
+
 func fixtureEventsStatus(g GigStub) string {
 	if g.EventsStatus != "" {
 		return g.EventsStatus

@@ -27,6 +27,7 @@ vi.mock("@/api/client", async (importOriginal) => {
     getRiffPresets: vi.fn().mockRejectedValue(new Error("no API in test")),
     getKeybindings: vi.fn().mockResolvedValue([]),
     getGigPresets: vi.fn().mockResolvedValue({ installed: false }),
+    getGigClisStatus: vi.fn().mockResolvedValue({ installed: false }),
     getFabConfig: vi.fn().mockResolvedValue({ installed: false }),
     postFabConfig: vi.fn().mockResolvedValue({ installed: false }),
     saveOpenAIMCPKey: vi.fn().mockResolvedValue({ keySet: false }),

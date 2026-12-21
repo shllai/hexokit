@@ -30,7 +30,10 @@ import (
 // Version 5 added the can.export and can.import capability flags; a version-4
 // cache lacks them and would answer CanExport as false, so it is refused and
 // re-read.
-const cacheVersion = 5
+// Version 6 added verified, meta, home, auth, install, can.approval, and
+// can.acp; a version-5 cache lacks them and would return empty metadata, so it
+// is refused and re-read.
+const cacheVersion = 6
 
 // cacheReadLimit bounds a seed-cache read. The facts for every shipped CLI
 // are a few tens of KiB; anything near this size is not a cache gig wrote.

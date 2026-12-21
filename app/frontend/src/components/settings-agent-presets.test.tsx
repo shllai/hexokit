@@ -47,6 +47,9 @@ vi.mock("@/api/client", async (importOriginal) => ({
   renameGigPreset: vi.fn(),
   deleteGigPreset: vi.fn(),
   setGigMachineDefault: vi.fn(),
+  getGigClisStatus: vi.fn(),
+  installGigCli: vi.fn(),
+  upgradeGigCli: vi.fn(),
   getFabConfig: vi.fn(),
   postFabConfig: vi.fn(),
 }));
@@ -55,14 +58,17 @@ import {
   deleteGigPreset,
   duplicateGigPreset,
   getFabConfig,
+  getGigClisStatus,
   getGigModels,
   refreshGigModels,
   getGigPresets,
+  installGigCli,
   postFabConfig,
   putGigPreset,
   renameGigPreset,
   setGigMachineDefault,
   showGigPreset,
+  upgradeGigCli,
 } from "@/api/client";
 
 type Props = Parameters<typeof SettingsAgentsPanel>[0];
@@ -129,7 +135,7 @@ function defineShow(overrides: Record<string, GigPresetDefinition> = {}) {
 }
 
 beforeEach(() => {
-  for (const fn of [getGigPresets, showGigPreset, getGigModels, putGigPreset, duplicateGigPreset, renameGigPreset, deleteGigPreset, setGigMachineDefault, getFabConfig, postFabConfig]) {
+  for (const fn of [getGigPresets, showGigPreset, getGigModels, getGigClisStatus, installGigCli, upgradeGigCli, putGigPreset, duplicateGigPreset, renameGigPreset, deleteGigPreset, setGigMachineDefault, getFabConfig, postFabConfig]) {
     vi.mocked(fn).mockReset();
   }
   defineShow();
@@ -137,6 +143,7 @@ beforeEach(() => {
     gigWrite({}, { ...DEFINITIONS[name], description: body.description, extends: body.extends, roles: body.roles ?? {} }),
   );
   vi.mocked(getGigModels).mockResolvedValue(GIG_MODELS);
+  vi.mocked(getGigClisStatus).mockResolvedValue({ installed: true, clis: [], warnings: [] });
   vi.mocked(getFabConfig).mockResolvedValue(fabDoc());
   resetPresetsIntent();
   vi.mocked(refreshGigModels).mockReset();

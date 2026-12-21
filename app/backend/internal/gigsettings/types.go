@@ -21,16 +21,18 @@ type Role struct {
 	About  string   `json:"about"`
 }
 
-// CLICan is a CLI definition's capabilities; Effort is absent when the CLI
-// takes no effort setting.
+// CLICan is a CLI definition's capabilities; Effort and Approval are absent
+// when the CLI takes no corresponding setting.
 type CLICan struct {
-	Run    bool     `json:"run"`
-	Effort []string `json:"effort,omitempty"`
-	Resume bool     `json:"resume"`
-	Fork   bool     `json:"fork"`
-	Export bool     `json:"export"`
-	Import bool     `json:"import"`
-	Native bool     `json:"native"`
+	Run      bool     `json:"run"`
+	Effort   []string `json:"effort,omitempty"`
+	Approval []string `json:"approval,omitempty"`
+	Resume   bool     `json:"resume"`
+	Fork     bool     `json:"fork"`
+	Export   bool     `json:"export"`
+	Import   bool     `json:"import"`
+	ACP      bool     `json:"acp"`
+	Native   bool     `json:"native"`
 }
 
 // CLI is one `gig clis --json` row.

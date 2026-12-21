@@ -19,7 +19,47 @@
 # named with --cli) are installed.
 case "$1" in
   --version) echo 'gig version v0.7.0' ;;
-  clis) cat "${0%/*}/clis-full.json" ;;
+  clis)
+    case "$2" in
+      install|upgrade)
+        act="$2"; cli="$3"; method=''; acp=false; dry=false
+        shift 3
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            --method) method="$2"; shift 2 ;;
+            --acp) acp=true; shift ;;
+            --dry-run) dry=true; shift ;;
+            *) shift ;;
+          esac
+        done
+        case "$cli" in
+          agy|claude|codex|copilot|kimi|opencode|pi)
+            tgt='cli'; bin="$cli"
+            if [ "$acp" = 'true' ]; then
+              tgt='acp'
+              case "$cli" in
+                claude) bin='claude-agent-acp' ;;
+                codex) bin='codex-acp' ;;
+                pi) bin='pi-acp' ;;
+                *) printf '{"schema":1,"error":{"code":"operational","message":"%s has no separate ACP adapter"}}\n' "$cli"; exit 1 ;;
+              esac
+            fi
+            mgr="${method:-brew}"
+            printf '{"schema":1,"result":{"cli":"%s","target":"%s","binary":"%s","action":"%s","manager":"%s","argv":["%s","%s","%s"],"dry_run":%s},"warnings":[]}\n' \
+              "$cli" "$tgt" "$bin" "$act" "$mgr" "$mgr" "$act" "$bin" "$dry" ;;
+          *)
+            printf '{"schema":1,"error":{"code":"operational","message":"unknown CLI \\"%s\\""}}\n' "$cli"
+            echo "gig: unknown CLI $cli" >&2
+            exit 1 ;;
+        esac ;;
+      *) cat "${0%/*}/clis-full.json" ;;
+    esac ;;
+  auth)
+    case "$2" in
+      status)
+        printf '%s\n' '{"schema":1,"result":[{"cli":"agy","installed":true,"status":"ready","method":"env","login":["agy","login"]},{"cli":"claude","installed":true,"status":"ready","method":"file","login":["claude","auth","login"]},{"cli":"codex","installed":true,"status":"ready","method":"file","login":["codex","login"]},{"cli":"copilot","installed":true,"status":"ready","method":"file","login":["copilot","login"]},{"cli":"kimi","installed":true,"status":"ready","method":"file","login":["kimi","login"]},{"cli":"opencode","installed":true,"status":"ready","method":"file","login":["opencode","auth","login"]},{"cli":"pi","installed":true,"status":"ready","method":"env","login":["pi","auth","login"]}],"warnings":[]}' ;;
+      *) exit 2 ;;
+    esac ;;
   skills|preset|role) printf '{"schema":1,"result":[]}\n' ;;
   context|hook)
     cfg="${XDG_CONFIG_HOME:-$HOME/.config}"

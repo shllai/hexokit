@@ -25,13 +25,18 @@ import (
 // CLI is the subset of one `gig clis --json --full` row hexokit reads. Unknown
 // keys are ignored, so a newer gig never breaks the decode.
 type CLI struct {
-	Name      string  `json:"name"`
-	Installed bool    `json:"installed"`
-	Process   Process `json:"process"`
-	Skills    Skills  `json:"skills"`
-	Screen    Screen  `json:"screen"`
-	Can       Can     `json:"can"`
-	Chat      Chat    `json:"chat"`
+	Name        string     `json:"name"`
+	Installed   bool       `json:"installed"`
+	Verified    string     `json:"verified,omitempty"`
+	Meta        CLIMeta    `json:"meta"`
+	Home        CLIHome    `json:"home"`
+	Auth        CLIAuth        `json:"auth"`
+	Install     CLIInstallSpec `json:"install"`
+	Process     Process    `json:"process"`
+	Skills      Skills     `json:"skills"`
+	Screen      Screen     `json:"screen"`
+	Can         Can        `json:"can"`
+	Chat        Chat       `json:"chat"`
 	// StartPrompt is the raw `start_prompt` key ("" when unset, else
 	// "argument" or "flag:<name>"). Consumers that branch on it parse through
 	// riff.ParseStartPrompt; the raw form stays on the row so a cache round
@@ -40,13 +45,64 @@ type CLI struct {
 	Events      Events `json:"events"`
 }
 
-// Can is a CLI's conversation capabilities, derived by gig from its chat
-// definition: true exactly when the chat key behind it is set.
+// CLIMeta holds declarative UI metadata published by gig for an agent CLI.
+type CLIMeta struct {
+	DisplayName string `json:"display_name,omitempty"`
+	Homepage    string `json:"homepage,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+}
+
+// CLIHome holds the CLI's configuration home env override and default path.
+type CLIHome struct {
+	Env     string `json:"env,omitempty"`
+	Default string `json:"default,omitempty"`
+}
+
+// CLIAuth holds non-secret auth check probes and interactive login argv.
+type CLIAuth struct {
+	Check CLIAuthCheck `json:"check"`
+	Login []string     `json:"login,omitempty"`
+}
+
+// CLIAuthCheck declares the file, env var, and status argv probes gig checks.
+type CLIAuthCheck struct {
+	Files []string `json:"files,omitempty"`
+	Env   []string `json:"env,omitempty"`
+	Argv  []string `json:"argv,omitempty"`
+}
+
+// CLIInstallSpec declares package-manager install/upgrade methods and any
+// separate ACP adapter binary for a CLI.
+type CLIInstallSpec struct {
+	Methods    []CLIInstallMethod `json:"methods,omitempty"`
+	ACPAdapter *CLIACPAdapter     `json:"acp_adapter,omitempty"`
+}
+
+// CLIInstallMethod is one package manager's install and upgrade argv templates.
+type CLIInstallMethod struct {
+	Manager string   `json:"manager"`
+	Install []string `json:"install,omitempty"`
+	Upgrade []string `json:"upgrade,omitempty"`
+}
+
+// CLIACPAdapter describes an external ACP adapter binary when a CLI does not
+// embed ACP directly.
+type CLIACPAdapter struct {
+	Binary  string             `json:"binary,omitempty"`
+	Methods []CLIInstallMethod `json:"methods,omitempty"`
+}
+
+// Can is a CLI's capabilities as published by gig.
 type Can struct {
-	Resume bool `json:"resume"`
-	Fork   bool `json:"fork"`
-	Export bool `json:"export"`
-	Import bool `json:"import"`
+	Run      bool     `json:"run"`
+	Effort   []string `json:"effort,omitempty"`
+	Approval []string `json:"approval,omitempty"`
+	Resume   bool     `json:"resume"`
+	Fork     bool     `json:"fork"`
+	Export   bool     `json:"export"`
+	Import   bool     `json:"import"`
+	ACP      bool     `json:"acp"`
+	Native   bool     `json:"native"`
 }
 
 // Chat is a CLI's chat facts: the id grammar (an RE2 pattern gig wraps as a

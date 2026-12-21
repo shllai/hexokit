@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import type { GigCliModels } from "@/api/client";
+import type { GigCliModels, GigCliStatusRow } from "@/api/client";
 
 // Browser-level `/api/gig/*` stub shared by the Agents-tab and agent-preset
 // e2e specs and demos. gig owns agent presets, roles, CLIs and models; the SPA
@@ -42,6 +42,9 @@ export type GigStub = {
   /** Makes the next write (put/duplicate/rename/delete/use) fail like a gig
    *  refusal: HTTP 400 `{error: message, field?}`, nothing changed. */
   refuseNextWrite: (message: string, field?: string) => void;
+  /** Makes the next `clis/install` or `clis/upgrade` fail (either HTTP error
+   *  when httpStatus is set, or structured HTTP 200 package-manager failure). */
+  failNextCliAction: (failure: { error: string; exit_code?: number; httpStatus?: number }) => void;
 };
 
 type CliDef = { name: string; can: { run: boolean; effort?: string[]; resume: boolean; fork: boolean; export: boolean; import: boolean; native: boolean }; roles: Record<string, { model: string; effort?: string }> };
@@ -153,6 +156,84 @@ export const unknownRoleRefusal = (role: string, roles: readonly string[] = SHIP
  *    daemon does after gig accepts the operation.
  *  - `onWindowPreset` lets a spec update its mocked window state when the tab
  *    route is posted. */
+const DEFAULT_CLI_STATUSES: GigCliStatusRow[] = [
+  {
+    name: "claude",
+    display_name: "Claude Code",
+    homepage: "https://docs.anthropic.com/en/docs/claude-code",
+    icon: "claude",
+    installed: true,
+    verified: "2.1.352",
+    auth: { status: "ready", method: "file", login: ["claude", "auth", "login"] },
+    install: {
+      methods: [
+        { manager: "brew", install: ["brew", "install", "--cask", "claude-code"], upgrade: ["brew", "upgrade", "--cask", "claude-code"] },
+        { manager: "npm", install: ["npm", "install", "-g", "@anthropic-ai/claude-code"], upgrade: ["npm", "install", "-g", "@anthropic-ai/claude-code@latest"] },
+      ],
+      acp_adapter: {
+        binary: "claude-agent-acp",
+        installed: false,
+        methods: [
+          { manager: "npm", install: ["npm", "install", "-g", "@agentclientprotocol/claude-agent-acp"], upgrade: ["npm", "install", "-g", "@agentclientprotocol/claude-agent-acp@latest"] },
+        ],
+      },
+    },
+    can: { run: true, effort: OFFERED.claude, approval: ["bypass", "ask", "plan"], resume: true, fork: true, export: true, import: true, acp: true, native: true },
+  },
+  {
+    name: "codex",
+    display_name: "OpenAI Codex CLI",
+    homepage: "https://github.com/openai/codex",
+    icon: "codex",
+    installed: true,
+    verified: "0.179.0",
+    auth: { status: "unauthenticated", login: ["codex", "login"] },
+    install: {
+      methods: [
+        { manager: "brew", install: ["brew", "install", "--cask", "codex"], upgrade: ["brew", "upgrade", "--cask", "codex"] },
+        { manager: "npm", install: ["npm", "install", "-g", "@openai/codex"], upgrade: ["npm", "install", "-g", "@openai/codex@latest"] },
+      ],
+      acp_adapter: {
+        binary: "codex-acp",
+        installed: true,
+        methods: [
+          { manager: "brew", install: ["brew", "install", "codex-acp"], upgrade: ["brew", "upgrade", "codex-acp"] },
+        ],
+      },
+    },
+    can: { run: true, effort: OFFERED.codex, approval: ["bypass", "ask"], resume: false, fork: true, export: true, import: true, acp: true, native: false },
+  },
+  {
+    name: "agy",
+    display_name: "Antigravity CLI",
+    homepage: "https://antigravity.google",
+    icon: "agy",
+    installed: true,
+    verified: "1.6.1",
+    auth: { status: "ready", method: "env", login: ["agy", "login"] },
+    install: {
+      methods: [{ manager: "brew", install: ["brew", "install", "--cask", "antigravity-cli"], upgrade: ["brew", "upgrade", "--cask", "antigravity-cli"] }],
+    },
+    can: { run: true, approval: ["bypass", "ask", "plan"], resume: false, fork: false, export: true, import: false, acp: true, native: false },
+  },
+  {
+    name: "kimi",
+    display_name: "Kimi Code CLI",
+    homepage: "https://moonshotai.github.io/kimi-code/",
+    icon: "kimi",
+    installed: false,
+    verified: "2.10.1",
+    auth: { status: "not_installed", login: ["kimi", "login"] },
+    install: {
+      methods: [
+        { manager: "brew", install: ["brew", "install", "kimi-code"], upgrade: ["brew", "upgrade", "kimi-code"] },
+        { manager: "npm", install: ["npm", "install", "-g", "@moonshot-ai/kimi-code"], upgrade: ["npm", "install", "-g", "@moonshot-ai/kimi-code@latest"] },
+      ],
+    },
+    can: { run: true, approval: ["bypass", "ask", "plan"], resume: false, fork: false, export: true, import: false, acp: true, native: false },
+  },
+];
+
 export async function stubGig(
   page: Page,
   opts: {
@@ -163,6 +244,7 @@ export async function stubGig(
     repoPresets?: Record<string, StubGigPreset>;
     machineDefault?: string;
     registeredRoles?: string[];
+    cliStatuses?: GigCliStatusRow[];
     onRename?: (from: string, to: string) => void;
     onDelete?: (name: string) => void;
     onWindowPreset?: (post: WindowPresetPost) => void;
@@ -171,8 +253,12 @@ export async function stubGig(
   const user = new Map<string, StubGigPreset>(
     Object.entries(opts.userPresets ?? {}).map(([name, p]) => [name, structuredClone(p)]),
   );
+  const cliStatuses = new Map<string, GigCliStatusRow>(
+    (opts.cliStatuses ?? DEFAULT_CLI_STATUSES).map((row) => [row.name, structuredClone(row)]),
+  );
   let machineDefault = opts.machineDefault ?? "";
   let refusal: { error: string; field?: string } | null = null;
+  let nextCliFailure: { error: string; exit_code?: number; httpStatus?: number } | null = null;
   const roles = [...SHIPPED_ROLES, ...(opts.registeredRoles ?? [])];
   const ops: GigOp[] = [];
   const windowPosts: WindowPresetPost[] = [];
@@ -281,7 +367,7 @@ export async function stubGig(
     const url = new URL(request.url());
     const path = url.pathname.replace(/^.*\/api\/gig\//, "");
     if (opts.installed === false) {
-      if (request.method() === "GET" && path === "presets") {
+      if (request.method() === "GET" && (path === "presets" || path === "clis/status")) {
         await route.fulfill({ json: { installed: false } });
         return;
       }
@@ -303,6 +389,14 @@ export async function stubGig(
       } else if (path === "models") {
         modelsRequests.push("GET");
         await route.fulfill({ json: { models, warnings: [] } });
+      } else if (path === "clis/status") {
+        await route.fulfill({
+          json: {
+            installed: true,
+            clis: [...cliStatuses.values()].map((row) => structuredClone(row)),
+            warnings: [],
+          },
+        });
       } else {
         await route.fallback();
       }
@@ -332,6 +426,80 @@ export async function stubGig(
       await route.fulfill({ status: 400, json: problem });
       return;
     }
+    if (path === "clis/install" || path === "clis/upgrade") {
+      const action = path === "clis/install" ? "install" : "upgrade";
+      const cliName = String(body.cli ?? "");
+      const acp = Boolean(body.acp);
+      const dryRun = Boolean(body.dry_run);
+      const requestedMethod = typeof body.method === "string" ? body.method : "";
+      if (nextCliFailure !== null) {
+        const failure = nextCliFailure;
+        nextCliFailure = null;
+        if (failure.httpStatus) {
+          await fail(route, failure.httpStatus, failure.error);
+          return;
+        }
+        const manager = requestedMethod || "brew";
+        await route.fulfill({
+          json: {
+            cli: cliName,
+            target: acp ? "acp" : "cli",
+            binary: acp ? `${cliName}-acp` : cliName,
+            action,
+            manager,
+            argv: [manager, action, cliName],
+            dry_run: dryRun,
+            exit_code: failure.exit_code ?? 1,
+            error: failure.error,
+          },
+        });
+        return;
+      }
+      const row = cliStatuses.get(cliName);
+      if (!row) {
+        await fail(route, 400, `unknown CLI "${cliName}"`);
+        return;
+      }
+      const targetSpec = acp ? row.install.acp_adapter : row.install;
+      const methods = targetSpec?.methods ?? [];
+      if (!targetSpec || methods.length === 0) {
+        await fail(route, 400, acp ? `${cliName} has no separate ACP adapter` : `${cliName} has no install methods`);
+        return;
+      }
+      const picked = requestedMethod
+        ? methods.find((m) => m.manager === requestedMethod)
+        : methods[0];
+      if (!picked) {
+        await fail(route, 400, `${cliName}: unsupported method "${requestedMethod}"`);
+        return;
+      }
+      const argv = (action === "upgrade" ? picked.upgrade : picked.install) ?? [picked.manager, action, cliName];
+      const binary = acp ? row.install.acp_adapter?.binary ?? `${cliName}-acp` : cliName;
+      if (!dryRun) {
+        if (acp && row.install.acp_adapter) {
+          row.install.acp_adapter.installed = true;
+        } else if (!acp) {
+          row.installed = true;
+          if (row.auth.status === "not_installed") {
+            row.auth = { status: "unauthenticated", login: row.auth.login ?? [cliName, "login"] };
+          }
+        }
+      }
+      await route.fulfill({
+        json: {
+          cli: cliName,
+          target: acp ? "acp" : "cli",
+          binary,
+          action,
+          manager: picked.manager,
+          argv,
+          dry_run: dryRun,
+          warnings: [],
+        },
+      });
+      return;
+    }
+
     const warnings: string[] = [];
     let written: ReturnType<typeof presetDocument> | undefined;
     if (path === "presets/put") {
@@ -450,6 +618,9 @@ export async function stubGig(
     userPreset: (name) => (user.has(name) ? structuredClone(user.get(name)) : undefined),
     refuseNextWrite: (message, field) => {
       refusal = { error: message, field };
+    },
+    failNextCliAction: (failure) => {
+      nextCliFailure = failure;
     },
   };
 }

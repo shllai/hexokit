@@ -29,17 +29,20 @@ describe("buildPresetSettingsActions", () => {
       "Settings: Duplicate agent preset…",
       "Settings: Rename agent preset…",
       "Settings: Delete agent preset…",
+      "Settings: Agent CLIs",
       "Settings: Refresh agent models",
     ]);
   });
 
-  it("opens the list or New form by address and records no one-shot intent", () => {
+  it("opens the list, New form, or Agent CLIs by address and records no one-shot intent", () => {
     const { open, byId } = build();
     byId("settings-agent-presets").onSelect();
     byId("settings-new-agent-preset").onSelect();
+    byId("settings-agent-clis").onSelect();
     expect(open.mock.calls).toEqual([
       [SETTINGS_PLACES.agentPresets],
       [SETTINGS_PLACES.newAgentPreset],
+      [SETTINGS_PLACES.agentClis],
     ]);
   });
 

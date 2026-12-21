@@ -1,0 +1,23 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-21T05:49:08Z"}
+{"args":"Execute step H2 (Settings → Agents: Agent CLIs section (meta display name/icon/homepage, gig auth status readiness \u0026 login hint, one-click gig clis install|upgrade for CLIs \u0026 ACP adapters) + backend /api/gig/clis/* routes) of the plan at /home/ubuntu/code/shllai/hexokit/fab/plans/sahil/26-12-21-hexokit-gig-v07-adoption.md.","cmd":"fab-new","event":"command","ts":"2026-12-21T05:49:08Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-21T05:50:53Z"}
+{"delta":"-0.1","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-21T05:51:18Z"}
+{"action":"exit","duration_s":130,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-21T05:51:18Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-21T05:56:05Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T05:56:48Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"932bbd83","rung":"pane","stage":"apply","ts":"2026-12-21T05:58:32Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-21T06:00:23Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T06:00:23Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T06:02:57Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-21T06:02:57Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-21T06:07:50Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-21T06:08:45Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-21T06:08:45Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-21T06:13:36Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-21T06:13:36Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-21T06:20:32Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-21T06:20:32Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-21T06:41:30Z"}
+{"action":"end","cli":"pi","duration_s":2583,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"932bbd83","rung":"pane","stage":"apply","state":"done","ts":"2026-12-21T06:41:35Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2730,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T06:42:18Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T06:42:18Z"}
