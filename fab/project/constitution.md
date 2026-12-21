@@ -54,6 +54,13 @@ Agent-harness hooks (lifecycle telemetry pushed by hook commands into tmux or th
 ### Test Integrity
 Tests MUST conform to the implementation spec — never the other way around. When tests fail, the fix SHALL either (a) update the tests to match the spec, or (b) update the implementation to match the spec. Modifying implementation code solely to accommodate test fixtures or test infrastructure is prohibited. Specs are the source of truth; tests verify conformance to specs.
 
+### Fast Feedback
+Every ordinary test, suite shard and benchmark workload MUST target completion within five minutes and enforce a six-minute wall-clock limit including rig acquisition, setup, execution and cleanup. Larger suites and matrices MUST be split into independently runnable, independently reported units. A coordinator MAY outlive a unit only when it publishes progress and results as each finishes. A timeout MUST fail the unit, preserve diagnostics and release its resources.
+
+Agents MUST start with the smallest experiment that can answer the current question. After a timeout they MUST diagnose the bottleneck before retrying. Extending the deadline or dropping coverage to pass is prohibited. Full qualification MUST cover every required unit before merge.
+
+Only explicit endurance tests where elapsed duration is the subject of the test MAY exceed this limit. They MUST run unattended with a declared end time, progress checkpoints, a stall watchdog and automatic cleanup.
+
 ### Test Intent Comments
 Every Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` and `app/desktop/tests/e2e/*.spec.ts` MUST carry a JSDoc block immediately above it stating (a) **Proves:** the user-visible behavior under test, in one or two sentences, and (b) **Steps:** a numbered list mirroring the test body, so a reviewer can reason about intent without reading Playwright APIs. Each spec file MUST open with a file-header comment covering shared setup — `beforeAll`/`beforeEach`, fixtures, viewport, `page.route` stubs, and any host-global state the file saves/restores. Intent comments state what the test proves and why the setup is shaped as it is; they SHALL NOT narrate history or cite change IDs / PR numbers (git history and `docs/memory/` own provenance). There are no companion `.spec.md` files: PRs that add or modify a `test()` SHALL update its intent comment in the same commit. Unit tests (`*.test.ts`/`*.test.tsx`, `*_test.go`) are exempt — their scope is narrow enough that the test name plus code is self-documenting.
 
@@ -79,4 +86,4 @@ This tool is part of the shll toolkit and MUST conform to the toolkit's publishe
 
 ## Governance
 
-**Version**: 3.2.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2026-12-14
+**Version**: 3.3.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2026-12-21

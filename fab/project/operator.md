@@ -11,7 +11,16 @@ For operators coordinating lane agents in this repo; `/fab-operator` loads it at
 - In a fresh worktree, run `just setup` before any test or demo. Never borrow `node_modules` or browsers from a sibling worktree.
 - Run tests and recordings only through `just` (`test-backend`, `test-frontend`, `test-e2e`, `pw`, `demo`). Never `npx playwright`, `go test` or `pnpm test` directly.
 - Never touch the live daemon or the user's tmux server: no `xk serve`, no `xk serve --restart`, no `RK_PORT`.
-- e2e runs are throttled across worktrees. "e2e throttle: all slots busy" is a wait, not a hang — don't kill it.
+- Include rig waits in the deadline. On contention, release your own attempt and reschedule. Never stop another lane's rig.
+
+### L1a. Fast feedback
+
+*Source: Constitution § Fast Feedback and `code-quality.md` § Verification.*
+
+- Begin with one question and the smallest relevant check. Aim for 30 seconds per hypothesis and one minute per targeted regression, with 60 and 120 second deadlines respectively.
+- Target five minutes per ordinary unit with a hard six-minute limit. Split suites and benchmark matrices into resumable units. Publish the unit name, duration, outcome and artifact path as each finishes. Run long qualifications unattended. Avoid blocking an agent on the whole batch.
+- On timeout, preserve evidence and diagnose before retrying. Report repeated timeouts or an unsplittable workload to the operator with the last progress, suspected bottleneck and next focused experiment. Never retry the full suite to investigate one failure.
+- Only explicit duration-based endurance tests qualify for the constitutional exception. Require a finite deadline, regular progress, a stall watchdog and cleanup.
 
 ### L2. PR evidence
 
