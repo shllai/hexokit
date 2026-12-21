@@ -77,6 +77,7 @@ import {
   deleteGigPreset,
   setGigMachineDefault,
   getGigClisStatus,
+  getGigQuota,
   installGigCli,
   upgradeGigCli,
   getFabConfig,
@@ -1369,6 +1370,34 @@ describe("POST verb migration + /options contract", () => {
     expect(await getGigClisStatus()).toEqual(installed);
     flag = false;
     expect(await getGigClisStatus()).toEqual({ installed: false });
+  });
+
+  it("getGigQuota GETs /api/gig/quota for installed and not-installed hosts", async () => {
+    const installed = {
+      installed: true,
+      quotas: [
+        {
+          cli: "codex",
+          available: true,
+          windows: [
+            {
+              name: "primary",
+              used_percent: 12,
+              window_minutes: 10080,
+              reset_at: "2026-12-27T03:03:29Z",
+            },
+          ],
+          reset_at: "2026-12-27T03:03:29Z",
+          note: "plan: self_serve_business_prolite",
+        },
+      ],
+      warnings: [],
+    };
+    let flag = true;
+    mswServer.use(http.get("/api/gig/quota", () => HttpResponse.json(flag ? installed : { installed: false })));
+    expect(await getGigQuota()).toEqual(installed);
+    flag = false;
+    expect(await getGigQuota()).toEqual({ installed: false });
   });
 
   it("installGigCli and upgradeGigCli POST to /api/gig/clis/{install,upgrade} and throw on error", async () => {

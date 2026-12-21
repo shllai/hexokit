@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import type { GigCliModels, GigCliStatusRow } from "@/api/client";
+import type { GigCliModels, GigCliStatusRow, GigQuotaRow } from "@/api/client";
 
 // Browser-level `/api/gig/*` stub shared by the Agents-tab and agent-preset
 // e2e specs and demos. gig owns agent presets, roles, CLIs and models; the SPA
@@ -234,6 +234,29 @@ const DEFAULT_CLI_STATUSES: GigCliStatusRow[] = [
   },
 ];
 
+const DEFAULT_QUOTAS: GigQuotaRow[] = [
+  {
+    cli: "codex",
+    available: true,
+    windows: [
+      {
+        name: "primary",
+        used_percent: 12,
+        window_minutes: 10080,
+        reset_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+      },
+    ],
+    reset_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+    note: "plan: self_serve_business_prolite",
+  },
+  {
+    cli: "claude",
+    available: false,
+    windows: [],
+    note: "no local non-secret quota source",
+  },
+];
+
 export async function stubGig(
   page: Page,
   opts: {
@@ -245,6 +268,8 @@ export async function stubGig(
     machineDefault?: string;
     registeredRoles?: string[];
     cliStatuses?: GigCliStatusRow[];
+    quotas?: GigQuotaRow[];
+    quotaWarnings?: string[];
     onRename?: (from: string, to: string) => void;
     onDelete?: (name: string) => void;
     onWindowPreset?: (post: WindowPresetPost) => void;
@@ -256,6 +281,8 @@ export async function stubGig(
   const cliStatuses = new Map<string, GigCliStatusRow>(
     (opts.cliStatuses ?? DEFAULT_CLI_STATUSES).map((row) => [row.name, structuredClone(row)]),
   );
+  const quotas = (opts.quotas ?? DEFAULT_QUOTAS).map((row) => structuredClone(row));
+  const quotaWarnings = [...(opts.quotaWarnings ?? [])];
   let machineDefault = opts.machineDefault ?? "";
   let refusal: { error: string; field?: string } | null = null;
   let nextCliFailure: { error: string; exit_code?: number; httpStatus?: number } | null = null;
@@ -367,7 +394,7 @@ export async function stubGig(
     const url = new URL(request.url());
     const path = url.pathname.replace(/^.*\/api\/gig\//, "");
     if (opts.installed === false) {
-      if (request.method() === "GET" && (path === "presets" || path === "clis/status")) {
+      if (request.method() === "GET" && (path === "presets" || path === "clis/status" || path === "quota")) {
         await route.fulfill({ json: { installed: false } });
         return;
       }
@@ -395,6 +422,14 @@ export async function stubGig(
             installed: true,
             clis: [...cliStatuses.values()].map((row) => structuredClone(row)),
             warnings: [],
+          },
+        });
+      } else if (path === "quota") {
+        await route.fulfill({
+          json: {
+            installed: true,
+            quotas: quotas.map((row) => structuredClone(row)),
+            warnings: quotaWarnings,
           },
         });
       } else {

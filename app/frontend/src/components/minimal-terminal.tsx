@@ -11,6 +11,7 @@ import {
   useInteractions,
   useRole,
 } from "@floating-ui/react";
+import { getGigQuota, type GigQuotaDocument, type GigQuotaRow } from "@/api/client";
 import { DetailsPopover } from "./details-popover";
 import {
   CONTEXT_HIGH_PERCENT,
@@ -18,6 +19,7 @@ import {
   getContextParts,
   getModelParts,
 } from "./sidebar/registers";
+import { formatQuotaReset, formatQuotaWindowDuration, quotaPercentColor } from "@/lib/quota-format";
 import { useActionChord } from "@/hooks/use-action-chord";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useOccludes } from "@/hooks/use-occludes";
@@ -51,11 +53,82 @@ export interface TerminalHeadingRename {
   onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void;
 }
 
+const QUOTA_CACHE_TTL_MS = 30_000;
+let cachedQuota: { fetchedAt: number; doc: GigQuotaDocument } | null = null;
+let inFlightQuota: Promise<GigQuotaDocument> | null = null;
+
+/** Test seam: clears the module-level lazy quota cache between unit tests. */
+export function resetAgentQuotaCacheForTests(): void {
+  cachedQuota = null;
+  inFlightQuota = null;
+}
+
+function readFreshCachedQuota(): GigQuotaDocument | null {
+  if (!cachedQuota) return null;
+  if (Date.now() - cachedQuota.fetchedAt >= QUOTA_CACHE_TTL_MS) {
+    cachedQuota = null;
+    return null;
+  }
+  return cachedQuota.doc;
+}
+
+function fetchQuotaCached(): Promise<GigQuotaDocument> {
+  const fresh = readFreshCachedQuota();
+  if (fresh) return Promise.resolve(fresh);
+  if (!inFlightQuota) {
+    inFlightQuota = getGigQuota()
+      .then((doc) => {
+        cachedQuota = { fetchedAt: Date.now(), doc };
+        return doc;
+      })
+      .finally(() => {
+        inFlightQuota = null;
+      });
+  }
+  return inFlightQuota;
+}
+
+function resolveWindowAgentCli(win: WindowInfo): string {
+  const activePane =
+    win.panes?.find((p) => (win.statusPaneId ? p.paneId === win.statusPaneId : p.isActive)) ??
+    win.panes?.[0];
+  const sessionRef = activePane?.contextUsage?.agentSession ?? win.contextUsage?.agentSession ?? "";
+  const prefix = sessionRef.includes(":") ? sessionRef.split(":")[0] : "";
+  return activePane?.agentProvider || win.agentProvider || prefix;
+}
+
 function AgentDetailsContent({ win }: { win: WindowInfo }) {
   const name = resolveWindowCliDisplayName(win);
   const model = getModelParts(win);
   const usage = getContextParts(win);
   const speed = usage?.tpsText?.replace("t/s", " t/s");
+  const sessionSummary = [usage?.turnsText, usage?.sessionDurationText].filter(Boolean).join(" · ");
+  const cliName = resolveWindowAgentCli(win);
+
+  const [quotaDoc, setQuotaDoc] = useState<GigQuotaDocument | null>(() =>
+    cliName ? readFreshCachedQuota() : null,
+  );
+
+  useEffect(() => {
+    if (!cliName || readFreshCachedQuota()) return;
+    let active = true;
+    void fetchQuotaCached()
+      .then((doc) => {
+        if (active) setQuotaDoc(doc);
+      })
+      .catch(() => {
+        // Quota is optional local context — silently omit on error.
+      });
+    return () => {
+      active = false;
+    };
+  }, [cliName]);
+
+  const quotaRow: GigQuotaRow | undefined =
+    cliName && quotaDoc?.installed
+      ? quotaDoc.quotas.find((q) => q.cli === cliName && q.available && q.windows.length > 0)
+      : undefined;
+
   return (
     <>
       <div className="mb-2 border-b border-border pb-2 font-sans text-sm font-semibold">
@@ -67,6 +140,47 @@ function AgentDetailsContent({ win }: { win: WindowInfo }) {
         {usage?.percentText && <><dt>Context used</dt><dd className={usage.percentColor}>{usage.percentText}</dd></>}
         {usage && <><dt>Tokens</dt><dd>{usage.tokensText.replace("/", " / ")}</dd></>}
         {speed && <><dt>Speed</dt><dd className="text-accent">{speed.replace("t/s", "tok/s")}</dd></>}
+        {sessionSummary && (
+          <>
+            <dt>Session</dt>
+            <dd data-testid="agent-details-session">{sessionSummary}</dd>
+          </>
+        )}
+        {usage?.sessionTokensText && (
+          <>
+            <dt>Session tokens</dt>
+            <dd data-testid="agent-details-session-tokens">{usage.sessionTokensText}</dd>
+          </>
+        )}
+        {usage?.costText && (
+          <>
+            <dt>{usage.costExact ? "Cost" : "Est. cost"}</dt>
+            <dd data-testid="agent-details-cost">{usage.costText}</dd>
+          </>
+        )}
+        {quotaRow && (
+          <>
+            <dt>Quota</dt>
+            <dd data-testid="agent-details-quota" className="flex flex-col items-end gap-0.5">
+              {quotaRow.windows.map((w) => {
+                const dur = formatQuotaWindowDuration(w.window_minutes);
+                const reset = formatQuotaReset(w.reset_at ?? quotaRow.reset_at);
+                return (
+                  <div key={w.name} className="flex flex-col items-end">
+                    <span className={quotaPercentColor(w.used_percent)}>
+                      {w.name} {Math.round(w.used_percent)}%{dur ? ` (${dur})` : ""}
+                    </span>
+                    {reset && (
+                      <span className="text-[11px] text-text-secondary" title={reset.title}>
+                        {reset.label}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </dd>
+          </>
+        )}
       </dl>
     </>
   );

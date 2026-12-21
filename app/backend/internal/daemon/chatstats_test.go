@@ -721,3 +721,138 @@ func TestChatStatsWorkerConcurrencyCapCoalescingAndRetain(t *testing.T) {
 		t.Errorf("ctx.Err() after Close = %v, want context.Canceled", err)
 	}
 }
+
+func TestChatStatsWorkerCumulativeSessionStatsAnd15SegmentPreservation(t *testing.T) {
+	const uuid = "6f0d9e2a-1c3b-4f7e-9a2d-8b5c4e1f0a37"
+	const ref = "claude:" + uuid
+	t0 := time.Date(2026, 12, 12, 5, 7, 40, 0, time.UTC)
+
+	var (
+		mu      sync.Mutex
+		options = map[string]string{}
+		stamps  int
+		queries int
+	)
+
+	model := "claude-opus-4-6"
+	effort := "high"
+	capTokens := 200000
+	outTokens := 400
+	cost := 0.64
+	costSrc := gigfacts.ChatCostSourceFamilyTable
+
+	w := NewChatStatsWorker(context.Background(), ChatStatsConfig{
+		ChatStatsFn: func(_ context.Context, gotRef string) (gigfacts.ChatStatsResult, error) {
+			mu.Lock()
+			queries++
+			mu.Unlock()
+			return gigfacts.ChatStatsResult{
+				Chat:           gotRef,
+				CLI:            "claude",
+				ID:             uuid,
+				Model:          &model,
+				Effort:         &effort,
+				UsedTokens:     86000,
+				CapacityTokens: &capTokens,
+				OutputTokens:   &outTokens,
+				ObservedAt:     "2026-12-12T05:07:44Z",
+				Session: &gigfacts.ChatSessionStats{
+					Turns:            14,
+					InputTokens:      182400,
+					OutputTokens:     19320,
+					DurationMS:       842000,
+					EstimatedCostUSD: &cost,
+					CostSource:       &costSrc,
+				},
+			}, nil
+		},
+		SetPaneOptionFn: func(_ context.Context, _, _, opt, val string) error {
+			mu.Lock()
+			options[opt] = val
+			mu.Unlock()
+			return nil
+		},
+		UnsetPaneOptionFn: func(_ context.Context, _, _, opt string) error {
+			mu.Lock()
+			delete(options, opt)
+			mu.Unlock()
+			return nil
+		},
+		NowFn: func() time.Time { return t0.Add(4 * time.Second) },
+		OnStamped: func(string) {
+			mu.Lock()
+			stamps++
+			mu.Unlock()
+		},
+	})
+	defer w.Close()
+
+	stepStart := fmt.Sprintf("%d:4242", t0.UnixMilli())
+	w.ObserveWindows("srv", []*tmux.WindowInfo{{
+		WindowID: "@1",
+		Panes: []tmux.PaneInfo{{
+			PaneID:          "%7",
+			AgentPID:        4242,
+			AgentState:      tmux.AgentStateIdle,
+			AgentStateEpoch: t0.Unix() + 4,
+			AgentProvider:   "claude",
+			AgentSessionRef: uuid,
+			StepStartRaw:    stepStart,
+		}},
+	}})
+	waitForCondition(t, 2*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return stamps == 1
+	})
+
+	mu.Lock()
+	gotUsage := options[tmux.PaneContextUsageOption]
+	mu.Unlock()
+
+	parts := strings.Split(gotUsage, "|")
+	if len(parts) != tmux.MaxPaneContextUsageSegments {
+		t.Fatalf("segment count = %d, want %d (%q)", len(parts), tmux.MaxPaneContextUsageSegments, gotUsage)
+	}
+	wantTail := "|14|182400|19320|0.64|842000|family_table"
+	if !strings.HasSuffix(gotUsage, wantTail) {
+		t.Errorf("@rk_pane_context_usage = %q, want suffix %q", gotUsage, wantTail)
+	}
+
+	// Verify hasMatchingContextUsageRef and preservedSameObservationTPS work on 15-segment values.
+	if !hasMatchingContextUsageRef(gotUsage, ref, 4242) {
+		t.Errorf("hasMatchingContextUsageRef(%q) = false, want true", gotUsage)
+	}
+	if prevTPS := preservedSameObservationTPS(gotUsage, t0.Unix()+4, 4242, ref); prevTPS != 100 {
+		t.Errorf("preservedSameObservationTPS(%q) = %v, want 100", gotUsage, prevTPS)
+	}
+
+	// Repeat idle observation on the same ObservedAt preserves 100 t/s across 15 segments.
+	w.ObserveWindows("srv", []*tmux.WindowInfo{{
+		WindowID: "@1",
+		Panes: []tmux.PaneInfo{{
+			PaneID:          "%7",
+			AgentPID:        4242,
+			AgentState:      tmux.AgentStateIdle,
+			AgentStateEpoch: t0.Unix() + 5,
+			AgentProvider:   "claude",
+			AgentSessionRef: uuid,
+			ContextUsageRaw: gotUsage,
+		}},
+	}})
+	waitForCondition(t, 2*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return stamps == 2
+	})
+	mu.Lock()
+	secondUsage := options[tmux.PaneContextUsageOption]
+	gotQueries := queries
+	mu.Unlock()
+	if gotQueries != 2 {
+		t.Errorf("queries = %d, want 2", gotQueries)
+	}
+	if secondUsage != gotUsage {
+		t.Errorf("repeat idle on 15-segment usage = %q, want %q", secondUsage, gotUsage)
+	}
+}

@@ -537,7 +537,23 @@ func (w *ChatStatsWorker) executeJob(job chatStatsJob) (clearedStep bool, stampe
 		effort = *stats.Effort
 	}
 
-	val := tmux.FormatPaneContextUsage(stats.UsedTokens, capTokens, outTokens, tps, observedUnix, pid, ref, model, effort)
+	var sess *tmux.PaneContextSession
+	if stats.Session != nil {
+		costSource := ""
+		if stats.Session.CostSource != nil {
+			costSource = string(*stats.Session.CostSource)
+		}
+		sess = &tmux.PaneContextSession{
+			Turns:            stats.Session.Turns,
+			InputTokens:      stats.Session.InputTokens,
+			OutputTokens:     stats.Session.OutputTokens,
+			EstimatedCostUSD: stats.Session.EstimatedCostUSD,
+			DurationMS:       stats.Session.DurationMS,
+			CostSource:       costSource,
+		}
+	}
+
+	val := tmux.FormatPaneContextUsageWithSession(stats.UsedTokens, capTokens, outTokens, tps, observedUnix, pid, ref, model, effort, sess)
 	if err := w.setPaneOptionFn(ctx, job.key.paneID, job.key.server, tmux.PaneContextUsageOption, val); err != nil {
 		slog.Debug("chatstats: set context usage failed", "server", job.key.server, "pane", job.key.paneID, "err", err)
 		return false, false
@@ -582,7 +598,7 @@ func (w *ChatStatsWorker) computeTPS(stats gigfacts.ChatStatsResult, observedTim
 
 func hasMatchingContextUsageRef(raw, ref string, pid int) bool {
 	parts := strings.Split(strings.TrimSpace(raw), "|")
-	if len(parts) < 7 || len(parts) > 9 || parts[5] != ref {
+	if len(parts) < 7 || len(parts) > tmux.MaxPaneContextUsageSegments || parts[5] != ref {
 		return false
 	}
 	prevPID, err := strconv.Atoi(parts[4])
@@ -608,7 +624,7 @@ func parseStepStartValue(raw string) (epochMS int64, pid int, ok bool) {
 
 func preservedSameObservationTPS(existingRaw string, observedUnix int64, pid int, ref string) float64 {
 	parts := strings.Split(strings.TrimSpace(existingRaw), "|")
-	if len(parts) < 7 || len(parts) > 9 {
+	if len(parts) < 7 || len(parts) > tmux.MaxPaneContextUsageSegments {
 		return 0
 	}
 	prevObs, err := strconv.ParseInt(parts[3], 10, 64)

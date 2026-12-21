@@ -1830,7 +1830,30 @@ describe("edge-anchored mount (edgeAnchor)", () => {
     const ctx = screen.getByTestId("row-flyout-ctx");
     expect(mdl).toHaveTextContent("mdl gemini-4-argon · high");
     expect(ctx).toHaveTextContent("ctx 39% · 388k/1M · 9t/s");
+    expect(screen.queryByTestId("row-flyout-ctx-session")).toBeNull();
     expect(mdl.compareDocumentPosition(ctx) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("renders row-flyout-ctx-session continuation line when cumulative session stats are present", () => {
+    render(
+      <WindowFlyoutContent
+        win={makeWindow({
+          contextUsage: {
+            usedTokens: 86136,
+            capacityTokens: 200000,
+            percent: 43,
+            tps: 68.4,
+            observedAt: "2026-12-12T05:07:46Z",
+            agentSession: "claude:sess-1",
+            turns: 14,
+            estimatedCostUSD: 0.64,
+            costSource: "family_table",
+          },
+        })}
+      />,
+    );
+    expect(screen.getByTestId("row-flyout-ctx")).toHaveTextContent("ctx 43% · 86k/200k · 68t/s");
+    expect(screen.getByTestId("row-flyout-ctx-session")).toHaveTextContent("14 turns · ~$0.64");
   });
 
   it("renders split register line and Open beside / Remove from split action row", () => {

@@ -1,5 +1,12 @@
 import { resolveWindowCli } from "@/components/cli-icons";
 import { formatDuration, parseFabChange } from "@/lib/format";
+import {
+  CONTEXT_HIGH_PERCENT,
+  CONTEXT_WARN_PERCENT,
+  formatSessionCost,
+  formatSessionDuration,
+  formatSessionTurns,
+} from "@/lib/quota-format";
 import { PR_STATE_COLORS, PR_CHECKS_COLORS, PR_REVIEW_COLORS } from "@/components/pr-status-model";
 import type { PrRef, WindowInfo } from "@/types";
 
@@ -162,8 +169,7 @@ export function getModelLine(win: WindowInfo): string | null {
   return getModelParts(win)?.displayText ?? null;
 }
 
-export const CONTEXT_WARN_PERCENT = 70;
-export const CONTEXT_HIGH_PERCENT = 85;
+export { CONTEXT_WARN_PERCENT, CONTEXT_HIGH_PERCENT };
 
 export type ContextParts = {
   percent?: number;
@@ -171,6 +177,12 @@ export type ContextParts = {
   percentColor: string;
   tokensText: string;
   tpsText?: string;
+  sessionText?: string;
+  turnsText?: string;
+  sessionTokensText?: string;
+  sessionDurationText?: string;
+  costText?: string;
+  costExact?: boolean;
   copyValue: string;
   titleText: string;
 };
@@ -205,6 +217,31 @@ export function getContextParts(win: WindowInfo): ContextParts | null {
     : `${formatCompactTokens(usage.usedTokens)} tok`;
   const tpsText = usage.tps && usage.tps > 0 ? `${Math.round(usage.tps)}t/s` : undefined;
 
+  const turnsText =
+    usage.turns !== undefined && usage.turns > 0 ? formatSessionTurns(usage.turns) : undefined;
+  const sessionDurationText =
+    usage.sessionDurationMs !== undefined && usage.sessionDurationMs > 0
+      ? formatSessionDuration(usage.sessionDurationMs)
+      : undefined;
+  const hasCost = usage.estimatedCostUSD !== undefined;
+  const costExact = hasCost ? usage.costSource === "transcript" : undefined;
+  const costText =
+    usage.estimatedCostUSD !== undefined
+      ? formatSessionCost(usage.estimatedCostUSD, usage.costSource)
+      : undefined;
+  const sessIn = usage.sessionInputTokens && usage.sessionInputTokens > 0 ? usage.sessionInputTokens : 0;
+  const sessOut = usage.sessionOutputTokens && usage.sessionOutputTokens > 0 ? usage.sessionOutputTokens : 0;
+  const sessionTokensText =
+    sessIn > 0 || sessOut > 0
+      ? [
+          sessIn > 0 ? `${formatCompactTokens(sessIn)} in` : undefined,
+          sessOut > 0 ? `${formatCompactTokens(sessOut)} out` : undefined,
+        ]
+          .filter(Boolean)
+          .join(" / ")
+      : undefined;
+  const sessionSummary = [turnsText, costText].filter(Boolean).join(" · ") || undefined;
+
   const exactTokens = cap
     ? `${usage.usedTokens.toLocaleString("en-US")} / ${cap.toLocaleString("en-US")} tokens`
     : `${usage.usedTokens.toLocaleString("en-US")} tokens`;
@@ -212,6 +249,7 @@ export function getContextParts(win: WindowInfo): ContextParts | null {
     percentText,
     exactTokens,
     usage.tps && usage.tps > 0 ? `${Math.round(usage.tps * 10) / 10} tok/s` : undefined,
+    sessionSummary,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -225,6 +263,12 @@ export function getContextParts(win: WindowInfo): ContextParts | null {
   if (pct !== undefined) parts.percent = pct;
   if (percentText) parts.percentText = percentText;
   if (tpsText) parts.tpsText = tpsText;
+  if (sessionSummary) parts.sessionText = sessionSummary;
+  if (turnsText) parts.turnsText = turnsText;
+  if (sessionTokensText) parts.sessionTokensText = sessionTokensText;
+  if (sessionDurationText) parts.sessionDurationText = sessionDurationText;
+  if (costText) parts.costText = costText;
+  if (costExact !== undefined) parts.costExact = costExact;
   return parts;
 }
 

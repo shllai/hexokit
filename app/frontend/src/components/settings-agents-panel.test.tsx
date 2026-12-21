@@ -23,6 +23,7 @@ vi.mock("@/api/client", () => ({
   deleteGigPreset: vi.fn(),
   setGigMachineDefault: vi.fn(),
   getGigClisStatus: vi.fn(),
+  getGigQuota: vi.fn(),
   installGigCli: vi.fn(),
   upgradeGigCli: vi.fn(),
   safeHttpUrl: (raw: string) => {
@@ -40,6 +41,7 @@ import {
   getFabConfig,
   getGigClisStatus,
   getGigModels,
+  getGigQuota,
   refreshGigModels,
   getGigPresets,
   installGigCli,
@@ -63,12 +65,13 @@ const select = () => screen.getByTestId("agent-preset-select") as HTMLSelectElem
 const optionTexts = (el: HTMLElement) => (el instanceof HTMLSelectElement ? Array.from(el.options).map((o) => o.textContent) : []);
 
 beforeEach(() => {
-  for (const fn of [getGigPresets, showGigPreset, getGigModels, refreshGigModels, setGigMachineDefault, getGigClisStatus, installGigCli, upgradeGigCli, getFabConfig, postFabConfig]) {
+  for (const fn of [getGigPresets, showGigPreset, getGigModels, refreshGigModels, setGigMachineDefault, getGigClisStatus, getGigQuota, installGigCli, upgradeGigCli, getFabConfig, postFabConfig]) {
     vi.mocked(fn).mockReset();
   }
   vi.mocked(showGigPreset).mockImplementation(async (name: string) => DEFINITIONS[name]);
   vi.mocked(getGigModels).mockResolvedValue(GIG_MODELS);
   vi.mocked(getGigClisStatus).mockResolvedValue({ installed: true, clis: [], warnings: [] });
+  vi.mocked(getGigQuota).mockResolvedValue({ installed: false });
 });
 afterEach(cleanup);
 

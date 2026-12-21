@@ -50,6 +50,12 @@ export type PaneContextUsage = {
   effort?: string;
   observedAt: string;
   agentSession: string;
+  turns?: number;
+  sessionInputTokens?: number;
+  sessionOutputTokens?: number;
+  estimatedCostUSD?: number;
+  sessionDurationMs?: number;
+  costSource?: string;
 };
 
 /** A single tmux pane within a window. */

@@ -1070,18 +1070,23 @@ export function WindowFlyoutContent({
             </RegisterLine>
           )}
           {contextParts && (
-            <RegisterLine prefix="ctx " testid="row-flyout-ctx">
-              {contextParts.percentText && (
-                <>
-                  <span className={contextParts.percentColor}>{contextParts.percentText}</span>
-                  <span className="text-text-secondary">{" · "}</span>
-                </>
+            <>
+              <RegisterLine prefix="ctx " testid="row-flyout-ctx">
+                {contextParts.percentText && (
+                  <>
+                    <span className={contextParts.percentColor}>{contextParts.percentText}</span>
+                    <span className="text-text-secondary">{" · "}</span>
+                  </>
+                )}
+                <span className="text-text-secondary">
+                  {contextParts.tokensText}
+                  {contextParts.tpsText ? ` · ${contextParts.tpsText}` : ""}
+                </span>
+              </RegisterLine>
+              {contextParts.sessionText && (
+                <ContinuationLine testid="row-flyout-ctx-session">{contextParts.sessionText}</ContinuationLine>
               )}
-              <span className="text-text-secondary">
-                {contextParts.tokensText}
-                {contextParts.tpsText ? ` · ${contextParts.tpsText}` : ""}
-              </span>
-            </RegisterLine>
+            </>
           )}
           {fabParts && (
             <>

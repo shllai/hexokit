@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -5433,7 +5434,127 @@ func TestFormatAndParsePaneContextUsage(t *testing.T) {
 		"100|200000|0|1797052066|0|claude:abc|opus",                  // non-positive pid
 		"100|200000|0|1797052066|48213|badref|opus",                  // invalid session ref
 		"100|200000|0|1797052066|48213|claude:abc|opus|10|bad\x01ef", // invalid effort segment
-		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|extra", // 10 segments
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|extra", // non-numeric turns segment
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|2|3|4|5|src|too_many", // 16 segments (> MaxPaneContextUsageSegments)
+	} {
+		if u, p := parsePaneContextUsage(bad, nowUnix); u != nil || p != 0 {
+			t.Errorf("parsePaneContextUsage(%q) = %+v, %d, want nil, 0", bad, u, p)
+		}
+	}
+}
+
+func TestFormatAndParsePaneContextUsageWithSession(t *testing.T) {
+	nowUnix := int64(1797052100)
+	cost := 0.64256
+	zeroCost := 0.0
+
+	// 1. Nil or empty session delegates to 7–9 segment FormatPaneContextUsage.
+	if got := FormatPaneContextUsageWithSession(86136, 200000, 512, 68.4, 1797052066, 48213, "claude:abc", "opus", "high", nil); got != FormatPaneContextUsage(86136, 200000, 512, 68.4, 1797052066, 48213, "claude:abc", "opus", "high") {
+		t.Errorf("nil session = %q, want legacy format", got)
+	}
+	if got := FormatPaneContextUsageWithSession(86136, 200000, 0, 0, 1797052066, 48213, "claude:abc", "opus", "", &PaneContextSession{}); got != FormatPaneContextUsage(86136, 200000, 0, 0, 1797052066, 48213, "claude:abc", "opus") {
+		t.Errorf("empty session = %q, want legacy format", got)
+	}
+
+	// 2. Full 15-segment round-trip + ToCLI() snake_case projection.
+	raw := FormatPaneContextUsageWithSession(86136, 200000, 512, 68.4, 1797052066, 48213, "claude:abc", "claude-opus-4-6", "high", &PaneContextSession{
+		Turns:            14,
+		InputTokens:      182400,
+		OutputTokens:     19320,
+		EstimatedCostUSD: &cost,
+		DurationMS:       842000,
+		CostSource:       "family_table",
+	})
+	if parts := strings.Split(raw, "|"); len(parts) != MaxPaneContextUsageSegments {
+		t.Fatalf("segment count = %d, want %d (%q)", len(parts), MaxPaneContextUsageSegments, raw)
+	}
+	got, pid := parsePaneContextUsage(raw, nowUnix)
+	if got == nil || pid != 48213 {
+		t.Fatalf("parsePaneContextUsage(%q) = %+v, %d", raw, got, pid)
+	}
+	if got.Turns == nil || *got.Turns != 14 {
+		t.Errorf("Turns = %v, want 14", got.Turns)
+	}
+	if got.SessionInputTokens == nil || *got.SessionInputTokens != 182400 {
+		t.Errorf("SessionInputTokens = %v, want 182400", got.SessionInputTokens)
+	}
+	if got.SessionOutputTokens == nil || *got.SessionOutputTokens != 19320 {
+		t.Errorf("SessionOutputTokens = %v, want 19320", got.SessionOutputTokens)
+	}
+	if got.EstimatedCostUSD == nil || *got.EstimatedCostUSD != 0.6426 {
+		t.Errorf("EstimatedCostUSD = %v, want 0.6426 (rounded to 4 decimals)", got.EstimatedCostUSD)
+	}
+	if got.SessionDurationMS == nil || *got.SessionDurationMS != 842000 {
+		t.Errorf("SessionDurationMS = %v, want 842000", got.SessionDurationMS)
+	}
+	if got.CostSource != "family_table" {
+		t.Errorf("CostSource = %q, want family_table", got.CostSource)
+	}
+
+	cli := got.ToCLI()
+	if cli == nil || cli.Turns == nil || *cli.Turns != 14 ||
+		cli.SessionInputTokens == nil || *cli.SessionInputTokens != 182400 ||
+		cli.SessionOutputTokens == nil || *cli.SessionOutputTokens != 19320 ||
+		cli.EstimatedCostUSD == nil || *cli.EstimatedCostUSD != 0.6426 ||
+		cli.SessionDurationMS == nil || *cli.SessionDurationMS != 842000 ||
+		cli.CostSource != "family_table" {
+		t.Errorf("ToCLI() = %+v", cli)
+	}
+	cliJSON, err := json.Marshal(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wantKey := range []string{`"turns":14`, `"session_input_tokens":182400`, `"session_output_tokens":19320`, `"estimated_cost_usd":0.6426`, `"session_duration_ms":842000`, `"cost_source":"family_table"`} {
+		if !strings.Contains(string(cliJSON), wantKey) {
+			t.Errorf("CLIContextUsage JSON %s missing %s", cliJSON, wantKey)
+		}
+	}
+
+	// 3. $0.00 cost stays distinct from nil cost.
+	rawZeroCost := FormatPaneContextUsageWithSession(1000, 10000, 0, 0, 1797052066, 42, "codex:s1", "gpt-5", "", &PaneContextSession{
+		Turns:            1,
+		EstimatedCostUSD: &zeroCost,
+		CostSource:       "transcript",
+	})
+	gotZero, _ := parsePaneContextUsage(rawZeroCost, nowUnix)
+	if gotZero == nil || gotZero.EstimatedCostUSD == nil || *gotZero.EstimatedCostUSD != 0 {
+		t.Errorf("zero cost = %+v, want non-nil 0.0", gotZero)
+	}
+
+	rawNilCost := FormatPaneContextUsageWithSession(1000, 10000, 0, 0, 1797052066, 42, "codex:s1", "gpt-5", "", &PaneContextSession{
+		Turns:            1,
+		EstimatedCostUSD: nil,
+	})
+	gotNil, _ := parsePaneContextUsage(rawNilCost, nowUnix)
+	if gotNil == nil || gotNil.EstimatedCostUSD != nil {
+		t.Errorf("nil cost = %+v, want nil EstimatedCostUSD", gotNil)
+	}
+
+	// 4. Negative/NaN/Inf session inputs sanitize on format.
+	nan := math.NaN()
+	rawSanitized := FormatPaneContextUsageWithSession(1000, 10000, 0, 0, 1797052066, 42, "codex:s1", "gpt-5", "", &PaneContextSession{
+		Turns:            2,
+		InputTokens:      -5,
+		OutputTokens:     -1,
+		DurationMS:       -10,
+		EstimatedCostUSD: &nan,
+		CostSource:       "trans|cript\x01",
+	})
+	gotSanitized, _ := parsePaneContextUsage(rawSanitized, nowUnix)
+	if gotSanitized == nil || gotSanitized.SessionInputTokens != nil || gotSanitized.EstimatedCostUSD != nil || gotSanitized.CostSource != "transcript" {
+		t.Errorf("sanitized = %+v", gotSanitized)
+	}
+
+	// 5. Malformed extended segments reject to (nil, 0).
+	for _, bad := range []string{
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|-1|0|0||0|",         // negative turns
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|-5|0||0|",         // negative session_in
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|0|-5||0|",         // negative session_out
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|0|0|-0.5|0|",      // negative cost
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|0|0|NaN|0|",       // NaN cost
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|0|0|Inf|0|",       // Inf cost
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|0|0|0.1|-1|",      // negative duration
+		"100|200000|0|1797052066|48213|claude:abc|opus|10|high|1|0|0|0.1|10|bad s", // space in cost_source
 	} {
 		if u, p := parsePaneContextUsage(bad, nowUnix); u != nil || p != 0 {
 			t.Errorf("parsePaneContextUsage(%q) = %+v, %d, want nil, 0", bad, u, p)

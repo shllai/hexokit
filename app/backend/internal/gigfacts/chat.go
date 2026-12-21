@@ -50,6 +50,24 @@ func ParseChatKind(raw string) (ChatKind, error) {
 	return "", fmt.Errorf("unknown chat kind %q", raw)
 }
 
+// ChatCostSource identifies how gig determined a chat session's estimated USD cost.
+type ChatCostSource string
+
+const (
+	ChatCostSourceTranscript  ChatCostSource = "transcript"
+	ChatCostSourceFamilyTable ChatCostSource = "family_table"
+)
+
+// ParseChatCostSource parses a raw cost_source string into ChatCostSource.
+func ParseChatCostSource(raw string) (ChatCostSource, bool) {
+	switch ChatCostSource(raw) {
+	case ChatCostSourceTranscript, ChatCostSourceFamilyTable:
+		return ChatCostSource(raw), true
+	default:
+		return "", false
+	}
+}
+
 // ErrInvalidChat is a reference gig refuses before it looks for anything:
 // one failing hexokit's floor, a malformed reference, an unknown CLI, or an
 // id failing the CLI's chat.id grammar (gig exit 2).
@@ -74,18 +92,32 @@ type ChatLocation struct {
 	Kind ChatKind `json:"kind"`
 }
 
+// ChatSessionStats holds cumulative session-level totals across all turns of a
+// chat, decoded from the additive `session` object of `gig chat stats --json`.
+type ChatSessionStats struct {
+	Turns            int             `json:"turns"`
+	InputTokens      int             `json:"input_tokens"`
+	OutputTokens     int             `json:"output_tokens"`
+	CacheReadTokens  int             `json:"cache_read_tokens"`
+	CacheWriteTokens int             `json:"cache_write_tokens"`
+	DurationMS       int64           `json:"duration_ms"`
+	EstimatedCostUSD *float64        `json:"estimated_cost_usd,omitempty"`
+	CostSource       *ChatCostSource `json:"cost_source,omitempty"`
+}
+
 // ChatStatsResult is the schema-1 `result` of `gig chat stats <ref> --json`.
 type ChatStatsResult struct {
-	Chat           string   `json:"chat"`
-	CLI            string   `json:"cli"`
-	ID             string   `json:"id"`
-	Model          *string  `json:"model,omitempty"`
-	Effort         *string  `json:"effort,omitempty"`
-	UsedTokens     int      `json:"used_tokens"`
-	CapacityTokens *int     `json:"capacity_tokens,omitempty"`
-	OutputTokens   *int     `json:"output_tokens,omitempty"`
-	TPS            *float64 `json:"tps,omitempty"`
-	ObservedAt     string   `json:"observed_at"`
+	Chat           string            `json:"chat"`
+	CLI            string            `json:"cli"`
+	ID             string            `json:"id"`
+	Model          *string           `json:"model,omitempty"`
+	Effort         *string           `json:"effort,omitempty"`
+	UsedTokens     int               `json:"used_tokens"`
+	CapacityTokens *int              `json:"capacity_tokens,omitempty"`
+	OutputTokens   *int              `json:"output_tokens,omitempty"`
+	TPS            *float64          `json:"tps,omitempty"`
+	ObservedAt     string            `json:"observed_at"`
+	Session        *ChatSessionStats `json:"session,omitempty"`
 }
 
 // ChatExportResult is the schema-1 `result` of `gig chat export <ref> --json`.
@@ -195,6 +227,13 @@ func ChatStats(ctx context.Context, ref string) (ChatStatsResult, error) {
 	cli, id, _ := strings.Cut(ref, ":")
 	if res.Chat != ref || res.CLI != cli || res.ID != id {
 		return ChatStatsResult{}, fmt.Errorf("gig chat stats %s: result names chat %q (cli %q, id %q)", ref, res.Chat, res.CLI, res.ID)
+	}
+	if res.Session != nil && res.Session.CostSource != nil {
+		if parsed, ok := ParseChatCostSource(string(*res.Session.CostSource)); ok {
+			*res.Session.CostSource = parsed
+		} else {
+			res.Session.CostSource = nil
+		}
 	}
 	return *res, nil
 }

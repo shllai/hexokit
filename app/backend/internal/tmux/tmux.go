@@ -1059,33 +1059,50 @@ func ParseAgentSessionRef(raw string) (provider, ref string) {
 	return parseAgentSessionRef(raw)
 }
 
+// MaxPaneContextUsageSegments is the maximum number of pipe-delimited
+// segments supported in @rk_pane_context_usage (7 base + output + effort +
+// 6 optional cumulative session stats segments).
+const MaxPaneContextUsageSegments = 15
+
 // PaneContextUsage is the reconciled context-window occupancy and generation
 // throughput for an agent pane, projected onto PaneInfo and WindowInfo (JSON
 // camelCase for REST /api/sessions and /ws/state).
 type PaneContextUsage struct {
-	UsedTokens     int      `json:"usedTokens"`
-	CapacityTokens *int     `json:"capacityTokens,omitempty"`
-	Percent        *int     `json:"percent,omitempty"`
-	OutputTokens   *int     `json:"outputTokens,omitempty"`
-	TPS            *float64 `json:"tps,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	Effort         string   `json:"effort,omitempty"`
-	ObservedAt     string   `json:"observedAt"`
-	AgentSession   string   `json:"agentSession"`
+	UsedTokens          int      `json:"usedTokens"`
+	CapacityTokens      *int     `json:"capacityTokens,omitempty"`
+	Percent             *int     `json:"percent,omitempty"`
+	OutputTokens        *int     `json:"outputTokens,omitempty"`
+	TPS                 *float64 `json:"tps,omitempty"`
+	Model               string   `json:"model,omitempty"`
+	Effort              string   `json:"effort,omitempty"`
+	ObservedAt          string   `json:"observedAt"`
+	AgentSession        string   `json:"agentSession"`
+	Turns               *int     `json:"turns,omitempty"`
+	SessionInputTokens  *int     `json:"sessionInputTokens,omitempty"`
+	SessionOutputTokens *int     `json:"sessionOutputTokens,omitempty"`
+	EstimatedCostUSD    *float64 `json:"estimatedCostUSD,omitempty"`
+	SessionDurationMS   *int64   `json:"sessionDurationMs,omitempty"`
+	CostSource          string   `json:"costSource,omitempty"`
 }
 
 // CLIContextUsage is the snake_case projection of PaneContextUsage for
 // CLI --json outputs (`rk mux panes --json` and `rk status --json`).
 type CLIContextUsage struct {
-	UsedTokens     int      `json:"used_tokens"`
-	CapacityTokens *int     `json:"capacity_tokens,omitempty"`
-	Percent        *int     `json:"percent,omitempty"`
-	OutputTokens   *int     `json:"output_tokens,omitempty"`
-	TPS            *float64 `json:"tps,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	Effort         string   `json:"effort,omitempty"`
-	ObservedAt     string   `json:"observed_at"`
-	AgentSession   string   `json:"agent_session"`
+	UsedTokens          int      `json:"used_tokens"`
+	CapacityTokens      *int     `json:"capacity_tokens,omitempty"`
+	Percent             *int     `json:"percent,omitempty"`
+	OutputTokens        *int     `json:"output_tokens,omitempty"`
+	TPS                 *float64 `json:"tps,omitempty"`
+	Model               string   `json:"model,omitempty"`
+	Effort              string   `json:"effort,omitempty"`
+	ObservedAt          string   `json:"observed_at"`
+	AgentSession        string   `json:"agent_session"`
+	Turns               *int     `json:"turns,omitempty"`
+	SessionInputTokens  *int     `json:"session_input_tokens,omitempty"`
+	SessionOutputTokens *int     `json:"session_output_tokens,omitempty"`
+	EstimatedCostUSD    *float64 `json:"estimated_cost_usd,omitempty"`
+	SessionDurationMS   *int64   `json:"session_duration_ms,omitempty"`
+	CostSource          string   `json:"cost_source,omitempty"`
 }
 
 // ToCLI returns the snake_case CLI projection, or nil when u is nil.
@@ -1094,16 +1111,33 @@ func (u *PaneContextUsage) ToCLI() *CLIContextUsage {
 		return nil
 	}
 	return &CLIContextUsage{
-		UsedTokens:     u.UsedTokens,
-		CapacityTokens: u.CapacityTokens,
-		Percent:        u.Percent,
-		OutputTokens:   u.OutputTokens,
-		TPS:            u.TPS,
-		Model:          u.Model,
-		Effort:         u.Effort,
-		ObservedAt:     u.ObservedAt,
-		AgentSession:   u.AgentSession,
+		UsedTokens:          u.UsedTokens,
+		CapacityTokens:      u.CapacityTokens,
+		Percent:             u.Percent,
+		OutputTokens:        u.OutputTokens,
+		TPS:                 u.TPS,
+		Model:               u.Model,
+		Effort:              u.Effort,
+		ObservedAt:          u.ObservedAt,
+		AgentSession:        u.AgentSession,
+		Turns:               u.Turns,
+		SessionInputTokens:  u.SessionInputTokens,
+		SessionOutputTokens: u.SessionOutputTokens,
+		EstimatedCostUSD:    u.EstimatedCostUSD,
+		SessionDurationMS:   u.SessionDurationMS,
+		CostSource:          u.CostSource,
 	}
+}
+
+// PaneContextSession holds optional cumulative session totals encoded into
+// trailing segments 9–14 of @rk_pane_context_usage.
+type PaneContextSession struct {
+	Turns            int
+	InputTokens      int
+	OutputTokens     int
+	EstimatedCostUSD *float64
+	DurationMS       int64
+	CostSource       string
 }
 
 // SanitizeContextModel strips whitespace, pipes, tabs, and control characters
@@ -1121,6 +1155,16 @@ func SanitizeContextModel(model string) string {
 	return b.String()
 }
 
+func formatPaneContextTPS(tps float64) string {
+	if tps > 0 && !math.IsNaN(tps) && !math.IsInf(tps, 0) {
+		rounded := math.Round(tps*10) / 10
+		if rounded > 0 {
+			return strconv.FormatFloat(rounded, 'f', -1, 64)
+		}
+	}
+	return "0"
+}
+
 // FormatPaneContextUsage formats the @rk_pane_context_usage value:
 // "<used>|<capacity>|<tps>|<observed_unix>|<pid>|<session_ref>|<model>[|<output>[|<effort>]]".
 // capacityTokens, outputTokens, and tps encode as 0 when unknown/unset.
@@ -1131,13 +1175,7 @@ func FormatPaneContextUsage(usedTokens, capacityTokens, outputTokens int, tps fl
 	if outputTokens < 0 {
 		outputTokens = 0
 	}
-	tpsStr := "0"
-	if tps > 0 && !math.IsNaN(tps) && !math.IsInf(tps, 0) {
-		rounded := math.Round(tps*10) / 10
-		if rounded > 0 {
-			tpsStr = strconv.FormatFloat(rounded, 'f', -1, 64)
-		}
-	}
+	tpsStr := formatPaneContextTPS(tps)
 	cleanModel := SanitizeContextModel(model)
 	rawEffort := ""
 	if len(effort) > 0 {
@@ -1156,6 +1194,56 @@ func FormatPaneContextUsage(usedTokens, capacityTokens, outputTokens int, tps fl
 		usedTokens, capacityTokens, tpsStr, observedUnix, pid, sessionRef, cleanModel)
 }
 
+// FormatPaneContextUsageWithSession formats @rk_pane_context_usage with
+// optional trailing cumulative session segments (9–14). When session is nil or
+// carries no positive totals and nil EstimatedCostUSD, it delegates to
+// FormatPaneContextUsage to emit the compact 7–9 segment form.
+func FormatPaneContextUsageWithSession(usedTokens, capacityTokens, outputTokens int, tps float64, observedUnix int64, pid int, sessionRef, model, effort string, session *PaneContextSession) string {
+	if session == nil || (session.Turns <= 0 && session.InputTokens <= 0 && session.OutputTokens <= 0 && session.DurationMS <= 0 && session.EstimatedCostUSD == nil) {
+		return FormatPaneContextUsage(usedTokens, capacityTokens, outputTokens, tps, observedUnix, pid, sessionRef, model, effort)
+	}
+	if capacityTokens < 0 {
+		capacityTokens = 0
+	}
+	if outputTokens < 0 {
+		outputTokens = 0
+	}
+	tpsStr := formatPaneContextTPS(tps)
+	cleanModel := SanitizeContextModel(model)
+	cleanEffort := SanitizeContextModel(effort)
+
+	turns := session.Turns
+	if turns < 0 {
+		turns = 0
+	}
+	inTokens := session.InputTokens
+	if inTokens < 0 {
+		inTokens = 0
+	}
+	sessOutTokens := session.OutputTokens
+	if sessOutTokens < 0 {
+		sessOutTokens = 0
+	}
+	durationMS := session.DurationMS
+	if durationMS < 0 {
+		durationMS = 0
+	}
+	costStr := ""
+	if session.EstimatedCostUSD != nil {
+		v := *session.EstimatedCostUSD
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+			rounded := math.Round(v*10000) / 10000
+			costStr = strconv.FormatFloat(rounded, 'f', -1, 64)
+		}
+	}
+	cleanCostSource := SanitizeContextModel(session.CostSource)
+
+	return fmt.Sprintf("%d|%d|%s|%d|%d|%s|%s|%d|%s|%d|%d|%d|%s|%d|%s",
+		usedTokens, capacityTokens, tpsStr, observedUnix, pid, sessionRef, cleanModel,
+		outputTokens, cleanEffort,
+		turns, inTokens, sessOutTokens, costStr, durationMS, cleanCostSource)
+}
+
 // parsePaneContextUsage parses a raw @rk_pane_context_usage option value into
 // a validated (*PaneContextUsage, pid) pair. Any malformed segment, non-positive
 // usedTokens/observedUnix/pid, future timestamp (>60s past nowUnix), or invalid
@@ -1166,7 +1254,7 @@ func parsePaneContextUsage(raw string, nowUnix int64) (*PaneContextUsage, int) {
 		return nil, 0
 	}
 	parts := strings.Split(raw, "|")
-	if len(parts) < 7 || len(parts) > 9 {
+	if len(parts) < 7 || len(parts) > MaxPaneContextUsageSegments {
 		return nil, 0
 	}
 	used, err := strconv.Atoi(parts[0])
@@ -1208,19 +1296,80 @@ func parsePaneContextUsage(raw string, nowUnix int64) (*PaneContextUsage, int) {
 		}
 	}
 	var effort string
-	if len(parts) == 9 && parts[8] != "" {
+	if len(parts) >= 9 && parts[8] != "" {
 		effort = SanitizeContextModel(parts[8])
 		if effort != parts[8] {
 			return nil, 0
 		}
 	}
+	var turnsPtr *int
+	if len(parts) >= 10 && parts[9] != "" {
+		v, err := strconv.Atoi(parts[9])
+		if err != nil || v < 0 {
+			return nil, 0
+		}
+		if v > 0 {
+			turnsPtr = &v
+		}
+	}
+	var sessInPtr *int
+	if len(parts) >= 11 && parts[10] != "" {
+		v, err := strconv.Atoi(parts[10])
+		if err != nil || v < 0 {
+			return nil, 0
+		}
+		if v > 0 {
+			sessInPtr = &v
+		}
+	}
+	var sessOutPtr *int
+	if len(parts) >= 12 && parts[11] != "" {
+		v, err := strconv.Atoi(parts[11])
+		if err != nil || v < 0 {
+			return nil, 0
+		}
+		if v > 0 {
+			sessOutPtr = &v
+		}
+	}
+	var costPtr *float64
+	if len(parts) >= 13 && parts[12] != "" {
+		v, err := strconv.ParseFloat(parts[12], 64)
+		if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, 0
+		}
+		costPtr = &v
+	}
+	var durPtr *int64
+	if len(parts) >= 14 && parts[13] != "" {
+		v, err := strconv.ParseInt(parts[13], 10, 64)
+		if err != nil || v < 0 {
+			return nil, 0
+		}
+		if v > 0 {
+			durPtr = &v
+		}
+	}
+	var costSource string
+	if len(parts) >= 15 && parts[14] != "" {
+		costSource = SanitizeContextModel(parts[14])
+		if costSource != parts[14] {
+			return nil, 0
+		}
+	}
 	u := &PaneContextUsage{
-		UsedTokens:   used,
-		OutputTokens: outPtr,
-		Model:        model,
-		Effort:       effort,
-		ObservedAt:   time.Unix(observedUnix, 0).UTC().Format(time.RFC3339),
-		AgentSession: provider + ":" + ref,
+		UsedTokens:          used,
+		OutputTokens:        outPtr,
+		Model:               model,
+		Effort:              effort,
+		ObservedAt:          time.Unix(observedUnix, 0).UTC().Format(time.RFC3339),
+		AgentSession:        provider + ":" + ref,
+		Turns:               turnsPtr,
+		SessionInputTokens:  sessInPtr,
+		SessionOutputTokens: sessOutPtr,
+		EstimatedCostUSD:    costPtr,
+		SessionDurationMS:   durPtr,
+		CostSource:          costSource,
 	}
 	if capVal > 0 {
 		u.CapacityTokens = &capVal

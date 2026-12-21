@@ -1450,6 +1450,7 @@ func (s *Server) buildRouter() chi.Router {
 	r.Get("/api/gig/clis/status", s.handleGetGigClisStatus)
 	r.Post("/api/gig/clis/install", s.handleInstallGigCli)
 	r.Post("/api/gig/clis/upgrade", s.handleUpgradeGigCli)
+	r.Get("/api/gig/quota", s.handleGetGigQuota)
 	r.Post("/api/gig/presets/put", s.handlePutGigPreset)
 	r.Post("/api/gig/presets/duplicate", s.handleDuplicateGigPreset)
 	r.Post("/api/gig/presets/rename", s.handleRenameGigPreset)

@@ -104,6 +104,18 @@ type GigChatPath struct {
 	Message string
 }
 
+// GigChatSessionStats is the scripted `session` object on a `gig chat stats` answer.
+type GigChatSessionStats struct {
+	Turns            int      `json:"turns"`
+	InputTokens      int      `json:"input_tokens"`
+	OutputTokens     int      `json:"output_tokens"`
+	CacheReadTokens  int      `json:"cache_read_tokens"`
+	CacheWriteTokens int      `json:"cache_write_tokens"`
+	DurationMS       int64    `json:"duration_ms"`
+	EstimatedCostUSD *float64 `json:"estimated_cost_usd,omitempty"`
+	CostSource       *string  `json:"cost_source,omitempty"`
+}
+
 // GigChatStats is one scripted `gig chat stats <ref> --json` answer.
 type GigChatStats struct {
 	Chat           string
@@ -116,6 +128,7 @@ type GigChatStats struct {
 	OutputTokens   *int
 	TPS            *float64
 	ObservedAt     string
+	Session        *GigChatSessionStats
 	Exit           int
 	Message        string
 }
@@ -138,7 +151,7 @@ func (a GigChatStats) JSON(ref string) string {
 	if observedAt == "" {
 		observedAt = "2026-12-12T05:07:46Z"
 	}
-	return GigResult(map[string]any{
+	res := map[string]any{
 		"chat":            chat,
 		"cli":             cli,
 		"id":              id,
@@ -149,7 +162,11 @@ func (a GigChatStats) JSON(ref string) string {
 		"output_tokens":   a.OutputTokens,
 		"tps":             a.TPS,
 		"observed_at":     observedAt,
-	})
+	}
+	if a.Session != nil {
+		res["session"] = a.Session
+	}
+	return GigResult(res)
 }
 
 // GigChatExport is one scripted `gig chat export <ref> [--out <path>] --json` answer.
@@ -707,9 +724,34 @@ type GigStub struct {
 	// code.
 	AuthStatus     string
 	AuthStatusExit int
+	// Quota overrides `gig quota --json` stdout; when QuotaRows is non-nil it
+	// renders a schema-1 result envelope with QuotaWarnings. When both are
+	// empty/nil, default fixture quota rows are derived.
+	Quota         string
+	QuotaRows     []GigQuotaRow
+	QuotaWarnings []string
+	QuotaExit     int
+	QuotaStderr   string
 	// CLIActions scripts `gig clis install|upgrade <cli> [--method M] [--acp] [--dry-run] --json`.
 	// Keys may be "<action>:<cli>:acp", "<action>:<cli>", or "<cli>".
 	CLIActions map[string]GigCLIAction
+}
+
+// GigQuotaWindow is one rate-limit window on a scripted `gig quota --json` row.
+type GigQuotaWindow struct {
+	Name          string  `json:"name"`
+	UsedPercent   float64 `json:"used_percent"`
+	WindowMinutes int     `json:"window_minutes,omitempty"`
+	ResetAt       string  `json:"reset_at,omitempty"`
+}
+
+// GigQuotaRow is one CLI row in a scripted `gig quota --json` answer.
+type GigQuotaRow struct {
+	CLI       string           `json:"cli"`
+	Available bool             `json:"available"`
+	Windows   []GigQuotaWindow `json:"windows"`
+	ResetAt   string           `json:"reset_at,omitempty"`
+	Note      string           `json:"note,omitempty"`
 }
 
 // GigCLIAction is one scripted `gig clis install|upgrade` answer.
@@ -966,6 +1008,18 @@ func writeGig(dir string, g GigStub) (string, error) {
 		b.WriteString("        printf '%s\\n' " + shQuote(fixtureAuthStatus(g)) + "; exit " + itoa(g.AuthStatusExit) + " ;;\n")
 	}
 	b.WriteString("    esac ;;\n")
+	b.WriteString("  quota)\n")
+	if g.QuotaStderr != "" {
+		b.WriteString("    echo " + shQuote(g.QuotaStderr) + " >&2\n")
+	}
+	if g.QuotaExit != 0 && g.Quota == "" && g.QuotaRows == nil {
+		if g.QuotaStderr == "" {
+			b.WriteString("    echo 'gig: quota failed' >&2\n")
+		}
+		b.WriteString("    exit " + itoa(g.QuotaExit) + " ;;\n")
+	} else {
+		b.WriteString("    printf '%s\\n' " + shQuote(fixtureQuota(g)) + "; exit " + itoa(g.QuotaExit) + " ;;\n")
+	}
 	b.WriteString("  skills)\n    case \"$2\" in\n      dirs)\n")
 	b.WriteString("        case \"$3\" in\n")
 	if g.SkillsDirsExit != 0 {
@@ -1296,6 +1350,38 @@ func fixtureAuthStatus(g GigStub) string {
 		rows = append(rows, row)
 	}
 	return GigResult(rows)
+}
+
+func fixtureQuota(g GigStub) string {
+	if g.Quota != "" {
+		return g.Quota
+	}
+	if g.QuotaRows != nil {
+		return GigResult(g.QuotaRows, g.QuotaWarnings...)
+	}
+	rows := []GigQuotaRow{
+		{
+			CLI:       "codex",
+			Available: true,
+			Windows: []GigQuotaWindow{
+				{
+					Name:          "primary",
+					UsedPercent:   0,
+					WindowMinutes: 10080,
+					ResetAt:       "2026-12-27T03:03:29Z",
+				},
+			},
+			ResetAt: "2026-12-27T03:03:29Z",
+			Note:    "plan: self_serve_business_prolite",
+		},
+		{
+			CLI:       "claude",
+			Available: false,
+			Windows:   []GigQuotaWindow{},
+			Note:      "no local non-secret quota source",
+		},
+	}
+	return GigResult(rows, g.QuotaWarnings...)
 }
 
 func fixtureEventsStatus(g GigStub) string {

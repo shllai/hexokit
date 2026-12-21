@@ -1,0 +1,21 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-21T07:40:27Z"}
+{"args":"Execute step H3 (Cumulative session stats \u0026 local non-secret gig quota) of 26-12-21-hexokit-gig-v07-adoption.md","cmd":"fab-new","event":"command","ts":"2026-12-21T07:40:27Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-21T07:42:16Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-21T07:42:49Z"}
+{"action":"exit","duration_s":142,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-21T07:42:49Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-21T07:47:41Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T07:47:55Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"651021cc","rung":"pane","stage":"apply","ts":"2026-12-21T07:49:51Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-21T07:51:49Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T07:51:49Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T07:51:49Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-21T07:56:30Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-21T07:56:30Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-21T07:56:30Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-21T07:57:18Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-21T08:05:52Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-21T08:05:52Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-21T08:18:24Z"}
+{"action":"end","cli":"pi","duration_s":1716,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"651021cc","rung":"pane","stage":"apply","state":"done","ts":"2026-12-21T08:18:27Z"}
+{"action":"exit","driver":"fab-fff","duration_s":1853,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T08:18:48Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T08:18:48Z"}

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getGigClisStatus,
+  getGigQuota,
   installGigCli,
   safeHttpUrl,
   upgradeGigCli,
   type GigCliActionResult,
   type GigClisStatusDocument,
   type GigCliStatusRow,
+  type GigQuotaRow,
 } from "@/api/client";
 import { CliIcon, resolveCliIcon } from "@/components/cli-icons";
 import {
@@ -17,6 +19,7 @@ import {
   smallButtonClass,
 } from "@/components/settings-agents-shared";
 import { copyToClipboard } from "@/lib/clipboard";
+import { formatQuotaReset, formatQuotaWindowDuration, quotaPercentColor } from "@/lib/quota-format";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
 type ClisState =
@@ -91,6 +94,7 @@ function actionButtonLabel(
 
 export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void> | void }) {
   const [state, setState] = useState<ClisState>({ status: "loading" });
+  const [quotaByCli, setQuotaByCli] = useState<Record<string, GigQuotaRow>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [selectedMethods, setSelectedMethods] = useState<Record<string, string>>({});
   const [inFlightByCli, setInFlightByCli] = useState<Record<string, InFlightAction>>({});
@@ -102,8 +106,16 @@ export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void
   const loadStatus = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     try {
-      const doc = await getGigClisStatus();
+      const quotaPromise = getGigQuota().catch(() => null);
+      const [doc, quotaDoc] = await Promise.all([getGigClisStatus(), quotaPromise]);
       if (!mountedRef.current) return;
+      const nextQuota: Record<string, GigQuotaRow> = {};
+      if (quotaDoc?.installed) {
+        for (const row of quotaDoc.quotas) {
+          nextQuota[row.cli] = row;
+        }
+      }
+      setQuotaByCli(nextQuota);
       setState({ status: "ready", doc });
     } catch (err) {
       if (!mountedRef.current) return;
@@ -245,6 +257,11 @@ export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void
             const feedback = feedbackByCli[cli.name];
             const primaryAction: "install" | "upgrade" = cli.installed ? "upgrade" : "install";
             const acpAction: "install" | "upgrade" = acpAdapter?.installed ? "upgrade" : "install";
+            const quota = quotaByCli[cli.name];
+            const hasQuota = Boolean(quota && quota.available && quota.windows.length > 0);
+            const rowReset = hasQuota
+              ? formatQuotaReset(quota.reset_at ?? quota.windows[0]?.reset_at)
+              : undefined;
 
             return (
               <div
@@ -302,6 +319,37 @@ export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void
                     </span>
                   </div>
                 </div>
+
+                {hasQuota && quota && (
+                  <div
+                    data-testid={`agent-cli-quota-${cli.name}`}
+                    className="flex flex-wrap items-center gap-2 text-[11px] min-w-0"
+                  >
+                    <span className="text-text-secondary">Quota:</span>
+                    {quota.windows.map((w) => {
+                      const dur = formatQuotaWindowDuration(w.window_minutes);
+                      const pctColor = quotaPercentColor(w.used_percent);
+                      const winReset = w.reset_at ? formatQuotaReset(w.reset_at) : undefined;
+                      return (
+                        <span
+                          key={w.name}
+                          title={winReset?.title}
+                          className={`px-1.5 py-px border border-border rounded bg-bg-card ${pctColor}`}
+                        >
+                          {w.name} {Math.round(w.used_percent)}%{dur ? ` (${dur})` : ""}
+                        </span>
+                      );
+                    })}
+                    {rowReset && (
+                      <span className="text-text-secondary" title={rowReset.title}>
+                        {rowReset.label}
+                      </span>
+                    )}
+                    {quota.note && (
+                      <span className="text-text-secondary truncate">{quota.note}</span>
+                    )}
+                  </div>
+                )}
 
                 {loginCommand && (
                   <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">

@@ -1,11 +1,27 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRef } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { copyToClipboard } from "@/lib/clipboard";
 import { makeWindowWithPanes } from "@/test-utils/fixtures";
-import { TerminalHeading, TtyOverflowMenu, TtyUsagePopover } from "./minimal-terminal";
+import {
+  resetAgentQuotaCacheForTests,
+  TerminalHeading,
+  TtyOverflowMenu,
+  TtyUsagePopover,
+} from "./minimal-terminal";
 
 vi.mock("@/lib/clipboard", () => ({ copyToClipboard: vi.fn().mockResolvedValue(true) }));
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
+  getGigQuota: vi.fn(),
+}));
+
+import { getGigQuota } from "@/api/client";
+
+beforeEach(() => {
+  resetAgentQuotaCacheForTests();
+  vi.mocked(getGigQuota).mockResolvedValue({ installed: false });
+});
 
 afterEach(() => {
   cleanup();
@@ -287,4 +303,109 @@ it("TtyOverflowMenu shows flat agent chat export rows only when canExportChat is
   fireEvent.click(screen.getByRole("button", { name: "More terminal actions" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Export chat bundle (.tar.gz)" }));
   expect(onExport).toHaveBeenCalledWith("chat-bundle");
+});
+
+it("renders cumulative session stats and lazily fetches cached CLI quota only when AgentDetailsContent opens", async () => {
+  vi.mocked(getGigQuota).mockResolvedValue({
+    installed: true,
+    quotas: [
+      {
+        cli: "codex",
+        available: true,
+        windows: [
+          {
+            name: "primary",
+            used_percent: 12,
+            window_minutes: 10080,
+            reset_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+          },
+        ],
+        reset_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+        note: "plan: pro",
+      },
+    ],
+    warnings: [],
+  });
+
+  const win = makeWindowWithPanes({
+    agentProvider: "codex",
+    panes: [
+      {
+        paneId: "%1",
+        paneIndex: 0,
+        cwd: "/work",
+        command: "codex",
+        isActive: true,
+        contextUsage: {
+          usedTokens: 40_000,
+          capacityTokens: 200_000,
+          percent: 20,
+          observedAt: "2026-12-21T12:00:00Z",
+          agentSession: "codex:sess-1",
+          turns: 14,
+          sessionInputTokens: 182_400,
+          sessionOutputTokens: 19_320,
+          estimatedCostUSD: 0.64,
+          sessionDurationMs: 842_000,
+          costSource: "family_table",
+        },
+      },
+    ],
+  });
+
+  const { unmount } = render(<TtyUsagePopover win={win} tileWidth={800} />);
+  // Closed popover must never trigger getGigQuota.
+  expect(getGigQuota).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Agent usage details: Codex" }));
+  const details = await screen.findByRole("dialog", { name: "Agent details" });
+  expect(details).toHaveTextContent("14 turns · 14m");
+  expect(details).toHaveTextContent("182k in / 19k out");
+  expect(details).toHaveTextContent("Est. cost");
+  expect(details).toHaveTextContent("~$0.64");
+
+  const quotaEl = await screen.findByTestId("agent-details-quota");
+  expect(quotaEl).toHaveTextContent("primary 12% (7d)");
+  expect(quotaEl).toHaveTextContent("resets in 5d");
+  expect(getGigQuota).toHaveBeenCalledTimes(1);
+
+  // Re-opening within the 30s TTL reuses the cached quota without another API call.
+  unmount();
+  render(<TtyUsagePopover win={win} tileWidth={800} />);
+  fireEvent.click(screen.getByRole("button", { name: "Agent usage details: Codex" }));
+  expect(await screen.findByTestId("agent-details-quota")).toHaveTextContent("primary 12% (7d)");
+  expect(getGigQuota).toHaveBeenCalledTimes(1);
+});
+
+it("omits quota silently in AgentDetailsContent when getGigQuota fails or reports unavailable", async () => {
+  vi.mocked(getGigQuota).mockRejectedValueOnce(new Error("quota failed"));
+  const win = makeWindowWithPanes({
+    agentProvider: "claude",
+    panes: [
+      {
+        paneId: "%1",
+        paneIndex: 0,
+        cwd: "/work",
+        command: "claude",
+        isActive: true,
+        contextUsage: {
+          usedTokens: 10_000,
+          capacityTokens: 200_000,
+          percent: 5,
+          observedAt: "2026-12-21T12:00:00Z",
+          agentSession: "claude:sess-1",
+          turns: 1,
+          estimatedCostUSD: 0.05,
+          costSource: "transcript",
+        },
+      },
+    ],
+  });
+
+  render(<TtyUsagePopover win={win} tileWidth={800} />);
+  fireEvent.click(screen.getByRole("button", { name: "Agent usage details: Claude" }));
+  const details = await screen.findByRole("dialog", { name: "Agent details" });
+  expect(details).toHaveTextContent("Cost");
+  expect(details).toHaveTextContent("$0.05");
+  expect(screen.queryByTestId("agent-details-quota")).toBeNull();
 });

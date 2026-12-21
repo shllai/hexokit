@@ -6,6 +6,7 @@ import { AgentClisSection } from "./settings-agent-clis";
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   getGigClisStatus: vi.fn(),
+  getGigQuota: vi.fn(),
   installGigCli: vi.fn(),
   upgradeGigCli: vi.fn(),
 }));
@@ -13,7 +14,7 @@ vi.mock("@/lib/clipboard", () => ({
   copyToClipboard: vi.fn().mockResolvedValue(true),
 }));
 
-import { getGigClisStatus, installGigCli, upgradeGigCli } from "@/api/client";
+import { getGigClisStatus, getGigQuota, installGigCli, upgradeGigCli } from "@/api/client";
 import { copyToClipboard } from "@/lib/clipboard";
 
 function clisDoc(clis: GigCliStatusRow[], warnings: string[] = []): GigClisStatusDocument {
@@ -78,6 +79,7 @@ const PI_ROW: GigCliStatusRow = {
 
 beforeEach(() => {
   vi.mocked(getGigClisStatus).mockReset();
+  vi.mocked(getGigQuota).mockReset().mockResolvedValue({ installed: false });
   vi.mocked(installGigCli).mockReset();
   vi.mocked(upgradeGigCli).mockReset();
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(true);
@@ -214,5 +216,65 @@ describe("AgentClisSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(getGigClisStatus).toHaveBeenCalledTimes(2));
+    expect(getGigQuota).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders quota window badges with warn/high color tiers for available CLIs and omits unavailable CLIs", async () => {
+    vi.mocked(getGigClisStatus).mockResolvedValue(clisDoc([CLAUDE_ROW, CODEX_ROW, PI_ROW]));
+    vi.mocked(getGigQuota).mockResolvedValue({
+      installed: true,
+      quotas: [
+        {
+          cli: "codex",
+          available: true,
+          windows: [
+            {
+              name: "primary",
+              used_percent: 72,
+              window_minutes: 10080,
+              reset_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+            },
+            {
+              name: "burst",
+              used_percent: 90,
+              window_minutes: 300,
+            },
+          ],
+          reset_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+          note: "plan: self_serve_business_prolite",
+        },
+        {
+          cli: "claude",
+          available: false,
+          windows: [],
+          note: "no local non-secret quota source",
+        },
+      ],
+      warnings: [],
+    });
+
+    render(<AgentClisSection />);
+    const codexQuota = await screen.findByTestId("agent-cli-quota-codex");
+    expect(codexQuota).toHaveTextContent("Quota:");
+    expect(codexQuota).toHaveTextContent("primary 72% (7d)");
+    expect(codexQuota).toHaveTextContent("burst 90% (5h)");
+    expect(codexQuota).toHaveTextContent("resets in 5d");
+    expect(codexQuota).toHaveTextContent("plan: self_serve_business_prolite");
+    expect(within(codexQuota).getByText("primary 72% (7d)")).toHaveClass("text-signal-yellow");
+    expect(within(codexQuota).getByText("burst 90% (5h)")).toHaveClass("text-signal-red");
+
+    expect(screen.queryByTestId("agent-cli-quota-claude")).toBeNull();
+    expect(screen.queryByTestId("agent-cli-quota-pi")).toBeNull();
+  });
+
+  it("renders CLI rows cleanly even when getGigQuota rejects", async () => {
+    vi.mocked(getGigClisStatus).mockResolvedValue(clisDoc([CLAUDE_ROW, CODEX_ROW]));
+    vi.mocked(getGigQuota).mockRejectedValue(new Error("quota endpoint failed"));
+
+    render(<AgentClisSection />);
+    expect(await screen.findByTestId("agent-cli-row-claude")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-cli-row-codex")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("agent-cli-quota-codex")).toBeNull();
   });
 });

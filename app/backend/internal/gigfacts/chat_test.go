@@ -483,3 +483,149 @@ func TestChatExportRenderSuccessAndErrors(t *testing.T) {
 	}
 }
 
+func TestParseChatCostSource(t *testing.T) {
+	for _, src := range []ChatCostSource{ChatCostSourceTranscript, ChatCostSourceFamilyTable} {
+		got, ok := ParseChatCostSource(string(src))
+		if !ok || got != src {
+			t.Errorf("ParseChatCostSource(%q) = (%q, %v), want (%q, true)", src, got, ok, src)
+		}
+	}
+	for _, raw := range []string{"", "unknown", "provider_api"} {
+		if got, ok := ParseChatCostSource(raw); ok || got != "" {
+			t.Errorf("ParseChatCostSource(%q) = (%q, %v), want (\"\", false)", raw, got, ok)
+		}
+	}
+}
+
+func TestChatStatsSessionStats(t *testing.T) {
+	t.Run("decodes transcript and family_table session stats", func(t *testing.T) {
+		costTranscript := 0.64
+		costFamily := 1.25
+		srcTranscript := "transcript"
+		srcFamily := "family_table"
+		codexRef := "codex:11111111-2222-3333-4444-555555555555"
+
+		testutil.GigOnPath(t, testutil.GigStub{
+			ChatStats: map[string]testutil.GigChatStats{
+				claudeRef: {
+					UsedTokens: 86136,
+					ObservedAt: "2026-12-12T05:07:46Z",
+					Session: &testutil.GigChatSessionStats{
+						Turns:            14,
+						InputTokens:      182400,
+						OutputTokens:     19320,
+						CacheReadTokens:  140000,
+						CacheWriteTokens: 12000,
+						DurationMS:       842000,
+						EstimatedCostUSD: &costTranscript,
+						CostSource:       &srcTranscript,
+					},
+				},
+				codexRef: {
+					UsedTokens: 42000,
+					ObservedAt: "2026-12-12T05:08:00Z",
+					Session: &testutil.GigChatSessionStats{
+						Turns:            6,
+						InputTokens:      50000,
+						OutputTokens:     4200,
+						DurationMS:       120000,
+						EstimatedCostUSD: &costFamily,
+						CostSource:       &srcFamily,
+					},
+				},
+			},
+		})
+
+		gotClaude, err := ChatStats(context.Background(), claudeRef)
+		if err != nil {
+			t.Fatalf("ChatStats claude: %v", err)
+		}
+		if gotClaude.Session == nil {
+			t.Fatal("claude Session is nil")
+		}
+		if gotClaude.Session.Turns != 14 ||
+			gotClaude.Session.InputTokens != 182400 ||
+			gotClaude.Session.OutputTokens != 19320 ||
+			gotClaude.Session.CacheReadTokens != 140000 ||
+			gotClaude.Session.CacheWriteTokens != 12000 ||
+			gotClaude.Session.DurationMS != 842000 {
+			t.Errorf("claude Session totals = %+v", *gotClaude.Session)
+		}
+		if gotClaude.Session.EstimatedCostUSD == nil || *gotClaude.Session.EstimatedCostUSD != 0.64 {
+			t.Errorf("claude EstimatedCostUSD = %v, want 0.64", gotClaude.Session.EstimatedCostUSD)
+		}
+		if gotClaude.Session.CostSource == nil || *gotClaude.Session.CostSource != ChatCostSourceTranscript {
+			t.Errorf("claude CostSource = %v, want transcript", gotClaude.Session.CostSource)
+		}
+
+		gotCodex, err := ChatStats(context.Background(), codexRef)
+		if err != nil {
+			t.Fatalf("ChatStats codex: %v", err)
+		}
+		if gotCodex.Session == nil || gotCodex.Session.CostSource == nil || *gotCodex.Session.CostSource != ChatCostSourceFamilyTable {
+			t.Errorf("codex CostSource = %+v, want family_table", gotCodex.Session)
+		}
+	})
+
+	t.Run("normalizes unknown cost_source to nil and handles null/absent session", func(t *testing.T) {
+		unknownSrc := "future_estimator"
+		emptySrc := ""
+		codexRef := "codex:11111111-2222-3333-4444-555555555555"
+		piRef := "pi:22222222-3333-4444-5555-666666666666"
+
+		testutil.GigOnPath(t, testutil.GigStub{
+			ChatStats: map[string]testutil.GigChatStats{
+				claudeRef: {
+					UsedTokens: 12000,
+					ObservedAt: "2026-12-12T05:07:46Z",
+					Session: &testutil.GigChatSessionStats{
+						Turns:            3,
+						InputTokens:      9000,
+						OutputTokens:     1200,
+						DurationMS:       45000,
+						EstimatedCostUSD: nil,
+						CostSource:       &unknownSrc,
+					},
+				},
+				codexRef: {
+					UsedTokens: 15000,
+					ObservedAt: "2026-12-12T05:07:46Z",
+					Session: &testutil.GigChatSessionStats{
+						Turns:      2,
+						CostSource: &emptySrc,
+					},
+				},
+				piRef: {
+					UsedTokens: 8000,
+					ObservedAt: "2026-12-12T05:07:46Z",
+					Session:    nil,
+				},
+			},
+		})
+
+		got1, err := ChatStats(context.Background(), claudeRef)
+		if err != nil {
+			t.Fatalf("ChatStats unknown cost_source: %v", err)
+		}
+		if got1.Session == nil || got1.Session.Turns != 3 || got1.Session.EstimatedCostUSD != nil || got1.Session.CostSource != nil {
+			t.Errorf("unknown cost_source Session = %+v, want CostSource=nil", got1.Session)
+		}
+
+		got2, err := ChatStats(context.Background(), codexRef)
+		if err != nil {
+			t.Fatalf("ChatStats empty cost_source: %v", err)
+		}
+		if got2.Session == nil || got2.Session.CostSource != nil {
+			t.Errorf("empty cost_source Session = %+v, want CostSource=nil", got2.Session)
+		}
+
+		got3, err := ChatStats(context.Background(), piRef)
+		if err != nil {
+			t.Fatalf("ChatStats absent session: %v", err)
+		}
+		if got3.Session != nil {
+			t.Errorf("absent Session = %+v, want nil", got3.Session)
+		}
+	})
+}
+

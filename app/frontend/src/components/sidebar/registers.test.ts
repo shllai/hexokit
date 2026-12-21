@@ -663,6 +663,56 @@ describe("getContextParts & getContextLine (ctx register)", () => {
     });
     expect(getContextLine(noCap)).toBe("50k tok · 42t/s");
   });
+
+  it("populates cumulative session fields on ContextParts and appends sessionText to title/copy while keeping getContextLine unchanged", () => {
+    const win = makeWindow({
+      contextUsage: {
+        usedTokens: 86136,
+        capacityTokens: 200000,
+        percent: 43,
+        tps: 68.4,
+        observedAt: "2026-12-12T05:07:46Z",
+        agentSession: "claude:1",
+        turns: 14,
+        sessionInputTokens: 182400,
+        sessionOutputTokens: 19320,
+        estimatedCostUSD: 0.64,
+        sessionDurationMs: 842000,
+        costSource: "family_table",
+      },
+    });
+    expect(getContextLine(win)).toBe("43% · 86k/200k · 68t/s");
+    expect(getContextParts(win)).toEqual({
+      percent: 43,
+      percentText: "43%",
+      percentColor: "text-text-primary",
+      tokensText: "86k/200k",
+      tpsText: "68t/s",
+      turnsText: "14 turns",
+      sessionTokensText: "182k in / 19k out",
+      sessionDurationText: "14m",
+      costText: "~$0.64",
+      costExact: false,
+      sessionText: "14 turns · ~$0.64",
+      copyValue: "43% · 86,136 / 200,000 tokens · 68.4 tok/s · 14 turns · ~$0.64",
+      titleText: "43% · 86,136 / 200,000 tokens · 68.4 tok/s · 14 turns · ~$0.64",
+    });
+
+    const singularExact = makeWindow({
+      contextUsage: {
+        usedTokens: 10000,
+        capacityTokens: 100000,
+        percent: 10,
+        observedAt: "2026-12-12T05:07:46Z",
+        agentSession: "claude:1",
+        turns: 1,
+        estimatedCostUSD: 0.05,
+        costSource: "transcript",
+      },
+    });
+    expect(getContextParts(singularExact)?.sessionText).toBe("1 turn · $0.05");
+    expect(getContextParts(singularExact)?.costExact).toBe(true);
+  });
 });
 
 

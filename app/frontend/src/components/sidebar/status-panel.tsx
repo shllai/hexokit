@@ -765,7 +765,7 @@ function WindowContent({
       )}
 
       {/* ctx — single-line context occupancy (% · used/capacity · t/s) from
-          @rk_pane_context_usage. Absent when no context measurement exists. */}
+          @rk_pane_context_usage, with optional cumulative session continuation. */}
       {contextParts && (
         <CopyableRow
           prefix="ctx"
@@ -773,6 +773,11 @@ function WindowContent({
           copied={copiedRow === "ctx"}
           onCopy={() => handleCopy("ctx", contextParts.copyValue)}
           title={contextParts.titleText}
+          continuation={
+            contextParts.sessionText ? (
+              <ContinuationLine testid="register-context-session">{contextParts.sessionText}</ContinuationLine>
+            ) : undefined
+          }
         >
           <span className={ICON_CLASS_COMPACT} aria-hidden="true">{"\uF49B"}</span>{" "}
           <span data-testid="register-context">

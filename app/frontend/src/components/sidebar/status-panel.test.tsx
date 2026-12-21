@@ -1158,6 +1158,7 @@ describe("mdl & ctx register rows", () => {
 
     const ctxSpan = screen.getByTestId("register-context");
     expect(ctxSpan).toHaveTextContent("85% · 170k/200k · 68t/s");
+    expect(screen.queryByTestId("register-context-session")).toBeNull();
     expect(screen.getByText("85%").className).toContain("text-signal-red");
     expect(mdlButton.compareDocumentPosition(ctxSpan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -1166,6 +1167,27 @@ describe("mdl & ctx register rows", () => {
     fireEvent.click(ctxButton);
     expect(copyToClipboard).toHaveBeenCalledWith("85% · 170,000 / 200,000 tokens · 68.4 tok/s");
     expect(ctxButton.textContent).toMatch(/^copied \u2713 /);
+  });
+
+  it("renders register-context-session continuation line on ctx when cumulative session stats are present", () => {
+    const win = makeWindow({
+      agentState: "idle",
+      agentProvider: "claude",
+      contextUsage: {
+        usedTokens: 86136,
+        capacityTokens: 200000,
+        percent: 43,
+        tps: 68.4,
+        observedAt: "2026-12-12T05:07:46Z",
+        agentSession: "claude:sess-1",
+        turns: 14,
+        estimatedCostUSD: 0.64,
+        costSource: "family_table",
+      },
+    });
+    render(<StatusPanel window={win} />);
+    expect(screen.getByTestId("register-context")).toHaveTextContent("43% · 86k/200k · 68t/s");
+    expect(screen.getByTestId("register-context-session")).toHaveTextContent("14 turns · ~$0.64");
   });
 
   it("the mdl and ctx register label tips read 'Model & effort' and 'Context usage'", () => {

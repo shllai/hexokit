@@ -60,6 +60,8 @@ case "$1" in
         printf '%s\n' '{"schema":1,"result":[{"cli":"agy","installed":true,"status":"ready","method":"env","login":["agy","login"]},{"cli":"claude","installed":true,"status":"ready","method":"file","login":["claude","auth","login"]},{"cli":"codex","installed":true,"status":"ready","method":"file","login":["codex","login"]},{"cli":"copilot","installed":true,"status":"ready","method":"file","login":["copilot","login"]},{"cli":"kimi","installed":true,"status":"ready","method":"file","login":["kimi","login"]},{"cli":"opencode","installed":true,"status":"ready","method":"file","login":["opencode","auth","login"]},{"cli":"pi","installed":true,"status":"ready","method":"env","login":["pi","auth","login"]}],"warnings":[]}' ;;
       *) exit 2 ;;
     esac ;;
+  quota)
+    printf '%s\n' '{"schema":1,"result":[{"cli":"codex","available":true,"windows":[{"name":"primary","used_percent":0,"window_minutes":10080,"reset_at":"2026-12-27T03:03:29Z"}],"reset_at":"2026-12-27T03:03:29Z","note":"plan: self_serve_business_prolite"},{"cli":"claude","available":false,"windows":[],"note":"no local non-secret quota source"}],"warnings":[]}' ;;
   skills|preset|role) printf '{"schema":1,"result":[]}\n' ;;
   context|hook)
     cfg="${XDG_CONFIG_HOME:-$HOME/.config}"

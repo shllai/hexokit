@@ -2200,6 +2200,29 @@ export type GigClisStatusDocument =
       warnings?: string[];
     };
 
+export type GigQuotaWindow = {
+  name: string;
+  used_percent: number;
+  window_minutes?: number;
+  reset_at?: string;
+};
+
+export type GigQuotaRow = {
+  cli: string;
+  available: boolean;
+  windows: GigQuotaWindow[];
+  reset_at?: string;
+  note?: string;
+};
+
+export type GigQuotaDocument =
+  | { installed: false }
+  | {
+      installed: true;
+      quotas: GigQuotaRow[];
+      warnings?: string[];
+    };
+
 export type GigCliActionRequest = {
   cli: string;
   method?: string;
@@ -2334,6 +2357,11 @@ export function setGigMachineDefault(name: string | null): Promise<GigPresetWrit
 /** Read CLI metadata, non-secret auth readiness, and install/upgrade methods. */
 export function getGigClisStatus(): Promise<GigClisStatusDocument> {
   return gigRequest("/api/gig/clis/status");
+}
+
+/** Read local non-secret rate-limit quota windows via `gig quota --json`. */
+export function getGigQuota(): Promise<GigQuotaDocument> {
+  return gigRequest("/api/gig/quota");
 }
 
 /** Install a CLI or its separate ACP adapter via `gig clis install`. */
