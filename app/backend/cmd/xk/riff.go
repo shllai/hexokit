@@ -36,6 +36,7 @@ type riffOpts struct {
 	count             int
 	riffPreset        string
 	agentPreset       string
+	approval          string
 	listRiffPresets   bool
 	server            string
 	session           string
@@ -63,7 +64,7 @@ func newRiffCmd() *cobra.Command {
 	cmdPaneFlag := &paneFlag{kind: riff.PaneKindCmd, target: &opts.paneSpecs}
 
 	cmd := &cobra.Command{
-		Use:   "riff [riff-preset] [--skill <skill>...] [--cmd <cmd>...] [--layout <name>] [--count <N>] [--riff-preset <name>] [--agent-preset <name>] [--list-riff-presets] [-- <wt-flags>...]",
+		Use:   "riff [riff-preset] [--skill <skill>...] [--cmd <cmd>...] [--layout <name>] [--count <N>] [--riff-preset <name>] [--agent-preset <name>] [--approval <bypass|ask|plan>] [--list-riff-presets] [-- <wt-flags>...]",
 		Short: "Create a worktree, tmux window, and Claude Code session",
 		Long: `Create a git worktree via wt, open a new tmux window in it, and launch
 a Claude Code session with a skill or slash-command. Supports multi-pane
@@ -105,6 +106,12 @@ Agent presets:
   @rk_ses_agent_preset applies, then the server's @rk_srv_agent_preset, then
   gig's own configuration; an inherited name is not recorded on the tab. An
   unknown name exits 2 before anything is created.
+
+Approval modes:
+  --approval <bypass|ask|plan> sets gig's per-launch permission posture
+  (default: bypass). Forwarded to 'gig who' and 'gig start'. If the resolved
+  agent CLI does not support the requested mode, xk riff exits 2 before
+  creating a worktree or window.
 
 Riff presets:
   Named invocations like 'xk riff incognito' or 'xk riff
@@ -166,6 +173,7 @@ Exit codes:
 	cmd.Flags().IntVarP(&opts.count, "count", "N", 1, "Spawn N worktree/window pairs in parallel (N >= 1)")
 	cmd.Flags().StringVar(&opts.riffPreset, "riff-preset", "", "Named riff preset from HexoKit's riff_presets (built-ins: discuss, incognito, blank)")
 	cmd.Flags().StringVar(&opts.agentPreset, "agent-preset", "", "Agent preset for this spawn (a gig preset name, or 'none'); recorded on the new tab; default: the session's, then the server's agent preset")
+	cmd.Flags().StringVar(&opts.approval, "approval", "", "Approval mode for this launch (bypass, ask, plan; default: bypass)")
 	cmd.Flags().BoolVar(&opts.listRiffPresets, "list-riff-presets", false, "List defined riff presets and exit")
 	cmd.Flags().StringVar(&opts.legacyPreset, "preset", "", "Deprecated spelling of --riff-preset")
 	cmd.Flags().BoolVar(&opts.legacyListPresets, "list-presets", false, "Deprecated spelling of --list-riff-presets")
@@ -200,6 +208,7 @@ func runRiffWithExitCode(cmd *cobra.Command, args []string, opts *riffOpts) erro
 	opts.count = 1
 	opts.riffPreset = ""
 	opts.agentPreset = ""
+	opts.approval = ""
 	opts.listRiffPresets = false
 	opts.legacyPreset = ""
 	opts.legacyListPresets = false
@@ -312,6 +321,10 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 			return usageError(fmt.Errorf("--agent-preset: %s", msg))
 		}
 	}
+	approval, err := riff.ParseApprovalMode(opts.approval)
+	if err != nil {
+		return usageError(fmt.Errorf("--approval: %w", err))
+	}
 
 	// Step 1: --list-riff-presets is a pure read + print. Must short-circuit
 	// BEFORE preconditions — a user outside tmux should still be able to list
@@ -412,7 +425,7 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 	// the spawn with its message before anything is created.
 	if specLaunchesAgent(spec) {
 		agentPreset := riffResolveAgentPresetFn(ctx, opts.agentPreset, opts.server, session, originalTMUX)
-		agent, err := riff.ResolveAgent(ctx, repoRoot, riff.DefaultRole, agentPreset)
+		agent, err := riff.ResolveAgentWithApproval(ctx, repoRoot, riff.DefaultRole, agentPreset, approval)
 		if err != nil {
 			return err
 		}

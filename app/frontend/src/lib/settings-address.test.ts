@@ -19,6 +19,7 @@ describe("settings address grammar", () => {
     ["agents/preset/night-shift", agentPresetAddress("night-shift")],
     ["agents/presets/new", SETTINGS_PLACES.newAgentPreset],
     ["agents/clis", SETTINGS_PLACES.agentClis],
+    ["agents/mcp", SETTINGS_PLACES.agentMcp],
     ["hosts", SETTINGS_PLACES.hosts],
     ["hosts/list", SETTINGS_PLACES.hostsList],
     ["hosts/list/add", SETTINGS_PLACES.addHost],

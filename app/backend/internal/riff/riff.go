@@ -322,6 +322,10 @@ type Options struct {
 	// target session's, then the server's, agent-preset option. Ignored when
 	// Chat is set: a resumed or forked conversation keeps its own agent.
 	AgentPreset string
+	// Approval is gig's per-launch permission posture (--approval). Empty
+	// defaults to gig's/CLI's default ("bypass"). Ignored for chat spawns;
+	// rejected on shell spawns.
+	Approval ApprovalMode
 	// Chat, when non-empty, reopens an existing conversation instead of
 	// starting a fresh agent: a chat reference "<cli>:<id>" (the pane's
 	// @rk_pane_agent_session, verbatim). The spawn resolves it through
@@ -413,9 +417,13 @@ func SpawnObserved(ctx context.Context, opts Options, prepare func(context.Conte
 	if err != nil {
 		return Result{}, ValidationErr("xk riff: %s", err.Error())
 	}
+	approval, aerr := ParseApprovalMode(string(opts.Approval))
+	if aerr != nil {
+		return Result{}, ValidationErr("xk riff: %s", aerr.Error())
+	}
 	if kind == SpawnKindShell {
-		if opts.Task != "" || opts.RiffPreset != "" || opts.Role != "" || opts.AgentPreset != "" || opts.Chat != "" || opts.ChatMode != "" {
-			return Result{}, ValidationErr("xk riff: shell spawn cannot carry task, preset, role, or chat")
+		if opts.Task != "" || opts.RiffPreset != "" || opts.Role != "" || opts.AgentPreset != "" || approval != "" || opts.Chat != "" || opts.ChatMode != "" {
+			return Result{}, ValidationErr("xk riff: shell spawn cannot carry task, preset, role, approval, or chat")
 		}
 	}
 
@@ -474,7 +482,7 @@ func SpawnObserved(ctx context.Context, opts Options, prepare func(context.Conte
 			if perr != nil {
 				return Result{}, perr
 			}
-			agent, err = ResolveAgent(ctx, opts.RepoRoot, opts.Role, presetName)
+			agent, err = ResolveAgentWithApproval(ctx, opts.RepoRoot, opts.Role, presetName, approval)
 			if err != nil {
 				return Result{}, classifyResolveError(err)
 			}

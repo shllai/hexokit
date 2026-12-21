@@ -24,6 +24,9 @@ vi.mock("@/api/client", () => ({
   setGigMachineDefault: vi.fn(),
   getGigClisStatus: vi.fn(),
   getGigQuota: vi.fn(),
+  getGigMcp: vi.fn(),
+  installGigMcp: vi.fn(),
+  removeGigMcp: vi.fn(),
   installGigCli: vi.fn(),
   upgradeGigCli: vi.fn(),
   safeHttpUrl: (raw: string) => {
@@ -40,12 +43,15 @@ vi.mock("@/api/client", () => ({
 import {
   getFabConfig,
   getGigClisStatus,
+  getGigMcp,
   getGigModels,
   getGigQuota,
   refreshGigModels,
   getGigPresets,
   installGigCli,
+  installGigMcp,
   postFabConfig,
+  removeGigMcp,
   showGigPreset,
   setGigMachineDefault,
   upgradeGigCli,
@@ -65,13 +71,14 @@ const select = () => screen.getByTestId("agent-preset-select") as HTMLSelectElem
 const optionTexts = (el: HTMLElement) => (el instanceof HTMLSelectElement ? Array.from(el.options).map((o) => o.textContent) : []);
 
 beforeEach(() => {
-  for (const fn of [getGigPresets, showGigPreset, getGigModels, refreshGigModels, setGigMachineDefault, getGigClisStatus, getGigQuota, installGigCli, upgradeGigCli, getFabConfig, postFabConfig]) {
+  for (const fn of [getGigPresets, showGigPreset, getGigModels, refreshGigModels, setGigMachineDefault, getGigClisStatus, getGigQuota, getGigMcp, installGigMcp, removeGigMcp, installGigCli, upgradeGigCli, getFabConfig, postFabConfig]) {
     vi.mocked(fn).mockReset();
   }
   vi.mocked(showGigPreset).mockImplementation(async (name: string) => DEFINITIONS[name]);
   vi.mocked(getGigModels).mockResolvedValue(GIG_MODELS);
   vi.mocked(getGigClisStatus).mockResolvedValue({ installed: true, clis: [], warnings: [] });
   vi.mocked(getGigQuota).mockResolvedValue({ installed: false });
+  vi.mocked(getGigMcp).mockResolvedValue({ installed: true, clis: [], status: [], warnings: [] });
 });
 afterEach(cleanup);
 
@@ -85,12 +92,12 @@ describe("SettingsAgentsPanel — layout", () => {
     fireEvent.click(within(list).getByRole("option", { name: /^night-shift/ }));
     expect(onOpenAddress).toHaveBeenCalledExactlyOnceWith(agentPresetAddress("night-shift"), { quiet: true });
   });
-  it("renders Use a preset, Presets, Agent CLIs and Dispatch as host-marked boxes with their own config paths", async () => {
+  it("renders Use a preset, Presets, Agent CLIs, MCP Servers and Dispatch as host-marked boxes with their own config paths", async () => {
     await renderPanel(gigDoc(), fabDoc({ systemPath: "/home/svc/.config/fab-kit/config.yaml" }));
-    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Use a preset", "Presets", "Agent CLIs", "Dispatch"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Use a preset", "Presets", "Agent CLIs", "MCP Servers", "Dispatch"]);
     expect(screen.getAllByText("~/.config/gig/")).toHaveLength(2);
     expect(within(screen.getByTestId("dispatch-section")).getByText("~/.config/fab-kit/config.yaml")).toBeInTheDocument();
-    expect(screen.getAllByRole("img", { name: "Stored on this host (this host)" })).toHaveLength(4);
+    expect(screen.getAllByRole("img", { name: "Stored on this host (this host)" })).toHaveLength(5);
   });
 
   it("has no Leftover settings box, no Session/Worker CLI knobs, no agent.* control and no fab CLI-table footer", async () => {

@@ -1146,3 +1146,76 @@ func TestRiffDaemonRefused(t *testing.T) {
 		}
 	})
 }
+
+func TestRiffApprovalFlag(t *testing.T) {
+	t.Run("flag registered with usage", func(t *testing.T) {
+		f := newRiffCmd().Flags().Lookup("approval")
+		if f == nil || f.Hidden || !strings.Contains(f.Usage, "bypass, ask, plan") {
+			t.Fatalf("--approval flag = %+v, want visible flag naming bypass, ask, plan", f)
+		}
+	})
+
+	t.Run("invalid --approval exits 2 before preconditions", func(t *testing.T) {
+		setOriginalTMUX(t, "")
+		t.Setenv("PATH", t.TempDir())
+		cmd := newRiffCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetContext(context.Background())
+
+		err := runRiff(cmd, nil, nil, &riffOpts{approval: "bogus", layout: "auto", count: 1})
+		if err == nil || !strings.Contains(err.Error(), "bypass, ask, plan") {
+			t.Fatalf("err = %v, want error naming bypass, ask, plan", err)
+		}
+		if got := exitCode(err); got != exitUsage {
+			t.Errorf("exit code = %d, want %d", got, exitUsage)
+		}
+	})
+
+	t.Run("valid --approval forwards to gig who and gig start", func(t *testing.T) {
+		repoRoot, tmuxLog, _ := riffTargetFixture(t)
+		gigLog := testutil.WriteGig(t, filepath.Dir(tmuxLog), testutil.GigStub{
+			Who: testutil.GigWho{StartPrompt: "argument"},
+		})
+		opts := &riffOpts{server: "scratch", repo: repoRoot, layout: "auto", count: 1, approval: "plan"}
+		cmd := newRiffCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetContext(context.Background())
+
+		if err := runRiff(cmd, nil, nil, opts); err != nil {
+			t.Fatalf("runRiff: %v", err)
+		}
+		calls := testutil.ReadGigCalls(t, gigLog)
+		if len(calls) != 1 || !reflect.DeepEqual(calls[0].Argv, []string{"who", "session", "--approval", "plan", "--json"}) {
+			t.Errorf("gig calls = %+v, want who session --approval plan --json", calls)
+		}
+		tmuxData, _ := os.ReadFile(tmuxLog)
+		if !strings.Contains(string(tmuxData), "gig start session --approval plan --") {
+			t.Errorf("tmux log missing --approval plan:\n%s", tmuxData)
+		}
+	})
+
+	t.Run("gig who approval refusal exits 2 before tmux", func(t *testing.T) {
+		repoRoot, tmuxLog, wtLog := riffTargetFixture(t)
+		msg := `CLI "pi" does not support approval mode "ask" (supported: bypass)`
+		testutil.WriteGig(t, filepath.Dir(tmuxLog), testutil.GigStub{FailApproval: map[string]string{"ask": msg}})
+		opts := &riffOpts{server: "scratch", repo: repoRoot, layout: "auto", count: 1, approval: "ask"}
+		cmd := newRiffCmd()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetContext(context.Background())
+
+		err := runRiff(cmd, nil, nil, opts)
+		var ece *riff.ExitCodeError
+		if !errors.As(err, &ece) || ece.Code != riff.ExitValidation || !strings.Contains(ece.Msg, msg) {
+			t.Fatalf("err = %v, want ExitValidation with %q", err, msg)
+		}
+		if data, _ := os.ReadFile(tmuxLog); strings.Contains(string(data), "new-window") {
+			t.Errorf("tmux created window despite refusal:\n%s", data)
+		}
+		if data, readErr := os.ReadFile(wtLog); readErr == nil && strings.TrimSpace(string(data)) != "" {
+			t.Errorf("wt ran despite refusal:\n%s", data)
+		}
+	})
+}

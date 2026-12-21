@@ -140,7 +140,7 @@ test.describe("Settings dialog — Agents tab", () => {
    * 1. Stub gig and fab, load `/`, open the palette and run `Settings: Agents`.
    * 2. Assert the dialog is open with Agents selected and the rail order.
    * 3. Assert both preset boxes name gig's config home, and the section
-   *    headings read Use a preset, Presets, Dispatch.
+   *    headings read Use a preset, Presets, Agent CLIs, MCP Servers, Dispatch.
    * 4. Assert the editor lists gig's four role rows.
    * 5. Assert there is no leftover box, no Session/Worker CLI group and no
    *    `tool-default` option anywhere.
@@ -153,7 +153,7 @@ test.describe("Settings dialog — Agents tab", () => {
     const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
     await expect(tabs).toHaveText(["General", "Appearance", "Agents", "Hosts", "Shortcuts", "All settings"]);
     await expect(page.getByText("~/.config/gig/")).toHaveCount(2);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Use a preset", "Presets", "Agent CLIs", "Dispatch"]);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Use a preset", "Presets", "Agent CLIs", "MCP Servers", "Dispatch"]);
     await expect(editor(page).getByTestId(/^role-row-/)).toHaveCount(4);
     for (const role of ["session", "worker", "review", "fast"]) {
       await expect(editor(page).getByTestId(`role-row-${role}`)).toBeVisible();

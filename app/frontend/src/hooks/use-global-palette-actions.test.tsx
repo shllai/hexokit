@@ -221,6 +221,7 @@ describe("useGlobalPaletteActions", () => {
       "settings-rename-agent-preset",
       "settings-delete-agent-preset",
       "settings-agent-clis",
+      "settings-agent-mcp",
       "settings-refresh-agent-models",
       "settings-all",
     ];
@@ -352,6 +353,7 @@ describe("useGlobalPaletteActions", () => {
     ["settings-agent-presets", SETTINGS_PLACES.agentPresets],
     ["settings-new-agent-preset", SETTINGS_PLACES.newAgentPreset],
     ["settings-agent-clis", SETTINGS_PLACES.agentClis],
+    ["settings-agent-mcp", SETTINGS_PLACES.agentMcp],
     ["settings-theme", SETTINGS_PLACES.theme],
     ["settings-host-color", SETTINGS_PLACES.hostColor],
     ["settings-zoom", SETTINGS_PLACES.zoom],

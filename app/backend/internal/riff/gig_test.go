@@ -159,7 +159,7 @@ func TestResolveAgent_NoneFallsBackWhenTheBuiltinIsUnavailable(t *testing.T) {
 
 func TestResolveAgent_CLIArgument(t *testing.T) {
 	calls := withGig(t, testutil.GigStub{Who: testutil.GigWho{Start: []string{"codex"}, SkillPrefix: "$"}})
-	got, err := resolveAgent(context.Background(), t.TempDir(), "session", "review", "codex")
+	got, err := resolveAgent(context.Background(), t.TempDir(), "session", "review", "codex", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -877,5 +877,76 @@ func TestGigContextSubcommands(t *testing.T) {
 		if !reflect.DeepEqual(cs[i].Argv, want[i]) {
 			t.Errorf("call %d = %v, want %v", i, cs[i].Argv, want[i])
 		}
+	}
+}
+
+func TestParseApprovalMode(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want ApprovalMode
+	}{
+		{"", ""},
+		{"bypass", ApprovalBypass},
+		{"ask", ApprovalAsk},
+		{"plan", ApprovalPlan},
+	} {
+		got, err := ParseApprovalMode(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseApprovalMode(%q) = (%q, %v), want (%q, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"auto", "ASK", "yolo", "bypass "} {
+		if _, err := ParseApprovalMode(bad); err == nil || !strings.Contains(err.Error(), "bypass, ask, plan") {
+			t.Errorf("ParseApprovalMode(%q) err = %v, want error naming bypass, ask, plan", bad, err)
+		}
+	}
+}
+
+func TestResolveAgentWithApproval_ForwardsToWhoAndStart(t *testing.T) {
+	calls := withGig(t, testutil.GigStub{Who: testutil.GigWho{Start: []string{"claude", "--permission-mode", "plan"}}})
+	got, err := ResolveAgentWithApproval(context.Background(), t.TempDir(), "review", "claude", ApprovalPlan)
+	if err != nil {
+		t.Fatalf("ResolveAgentWithApproval: %v", err)
+	}
+	wantLauncher := "gig start review --preset claude --approval plan --"
+	if got.Launcher != wantLauncher {
+		t.Errorf("Launcher = %q, want %q", got.Launcher, wantLauncher)
+	}
+	cs := calls()
+	wantArgv := []string{"who", "review", "--preset", "claude", "--approval", "plan", "--json"}
+	if len(cs) != 1 || !reflect.DeepEqual(cs[0].Argv, wantArgv) {
+		t.Errorf("gig calls = %+v, want %v", cs, wantArgv)
+	}
+}
+
+func TestResolveAgentWithApproval_RefusalDoesNotDropPreset(t *testing.T) {
+	msg := `CLI "pi" does not support approval mode "ask" (supported: bypass)`
+	calls := withGig(t, testutil.GigStub{
+		FailApproval: map[string]string{"ask": msg},
+	})
+	_, err := ResolveAgentWithApproval(context.Background(), t.TempDir(), "session", "pi-gemini", ApprovalAsk)
+	var ece *ExitCodeError
+	if !errors.As(err, &ece) || ece.Code != ExitValidation || !strings.Contains(ece.Msg, msg) {
+		t.Fatalf("err = %v, want ExitValidation containing %q", err, msg)
+	}
+	cs := calls()
+	if len(cs) != 1 {
+		t.Fatalf("gig calls = %+v, want exactly 1 (must not drop --preset and retry)", cs)
+	}
+	wantArgv := []string{"who", "session", "--preset", "pi-gemini", "--approval", "ask", "--json"}
+	if !reflect.DeepEqual(cs[0].Argv, wantArgv) {
+		t.Errorf("argv = %v, want %v", cs[0].Argv, wantArgv)
+	}
+}
+
+func TestResolveAgentWithApproval_EmptyPresetRefusalReturnsValidationErr(t *testing.T) {
+	msg := `CLI "pi" does not support approval mode "plan" (supported: bypass)`
+	withGig(t, testutil.GigStub{
+		FailApproval: map[string]string{"plan": msg},
+	})
+	_, err := ResolveAgentWithApproval(context.Background(), t.TempDir(), "session", "", ApprovalPlan)
+	var ece *ExitCodeError
+	if !errors.As(err, &ece) || ece.Code != ExitValidation || !strings.Contains(ece.Msg, msg) {
+		t.Fatalf("err = %v, want ExitValidation containing %q", err, msg)
 	}
 }

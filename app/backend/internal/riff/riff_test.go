@@ -2251,3 +2251,75 @@ func TestSpawn_ChatSwitchPromptDelivery(t *testing.T) {
 		}
 	})
 }
+
+func TestSpawn_ApprovalValidationAndForwarding(t *testing.T) {
+	t.Run("invalid approval fails before any subprocess", func(t *testing.T) {
+		dir := t.TempDir()
+		log := testutil.WriteGig(t, dir, testutil.GigStub{})
+		t.Setenv("PATH", dir)
+
+		_, err := Spawn(context.Background(), Options{
+			Server:   "work",
+			Session:  "dev",
+			RepoRoot: t.TempDir(),
+			Where:    "checkout",
+			Approval: ApprovalMode("bogus"),
+		})
+		var ece *ExitCodeError
+		if !errors.As(err, &ece) || ece.Code != ExitValidation {
+			t.Fatalf("err = %v, want ExitValidation", err)
+		}
+		if calls := testutil.ReadGigCalls(t, log); len(calls) != 0 {
+			t.Errorf("gig was called despite invalid approval: %+v", calls)
+		}
+	})
+
+	t.Run("shell spawn rejects non-empty approval before any subprocess", func(t *testing.T) {
+		dir := t.TempDir()
+		log := testutil.WriteGig(t, dir, testutil.GigStub{})
+		t.Setenv("PATH", dir)
+
+		_, err := Spawn(context.Background(), Options{
+			Server:   "work",
+			Session:  "dev",
+			RepoRoot: t.TempDir(),
+			Where:    "checkout",
+			Kind:     SpawnKindShell,
+			Approval: ApprovalAsk,
+		})
+		var ece *ExitCodeError
+		if !errors.As(err, &ece) || ece.Code != ExitValidation {
+			t.Fatalf("err = %v, want ExitValidation", err)
+		}
+		if calls := testutil.ReadGigCalls(t, log); len(calls) != 0 {
+			t.Errorf("gig was called on shell spawn: %+v", calls)
+		}
+	})
+
+	t.Run("valid approval forwards --approval to gig who and gig start", func(t *testing.T) {
+		dir := t.TempDir()
+		newWindowLog := filepath.Join(dir, "new-window.log")
+		testutil.WriteStub(t, dir, "tmux", stubTmuxScriptServerLabel(newWindowLog))
+		gigLog := testutil.WriteGig(t, dir, testutil.GigStub{})
+		t.Setenv("PATH", dir)
+
+		_, err := Spawn(context.Background(), Options{
+			Server:   "work",
+			Session:  "dev",
+			RepoRoot: t.TempDir(),
+			Where:    "checkout",
+			Approval: ApprovalAsk,
+		})
+		if err != nil {
+			t.Fatalf("Spawn(approval=ask): %v", err)
+		}
+		calls := testutil.ReadGigCalls(t, gigLog)
+		if len(calls) != 1 || !slices.Contains(calls[0].Argv, "--approval") || !slices.Contains(calls[0].Argv, "ask") {
+			t.Errorf("gig calls = %+v, want --approval ask", calls)
+		}
+		raw, _ := os.ReadFile(newWindowLog)
+		if !strings.Contains(string(raw), "gig start session --approval ask --") {
+			t.Errorf("new-window command = %q, want gig start session --approval ask --", string(raw))
+		}
+	})
+}

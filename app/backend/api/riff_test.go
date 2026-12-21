@@ -1120,3 +1120,51 @@ func TestHandleRiffSpawn_WindowIDTargeting(t *testing.T) {
 		}
 	})
 }
+
+func TestHandleRiffSpawn_Approval(t *testing.T) {
+	t.Run("forwards valid approval mode to engine", func(t *testing.T) {
+		repo := gitRepoDir(t)
+		stubForkHead(t, testForkHead, nil)
+		ops := &mockTmuxOps{listWindowsResult: windowsWithActivePaneCwd(repo)}
+		for _, mode := range []string{"bypass", "ask", "plan"} {
+			engine := &mockRiffEngine{result: riff.Result{Server: "work", Session: "s", WindowName: "riff-x", WindowID: "@7"}}
+			rec := postRiff(t, ops, engine, `{"session":"s","approval":"`+mode+`"}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("mode %q: status = %d, body = %s", mode, rec.Code, rec.Body.String())
+			}
+			if string(engine.gotOpts.Approval) != mode {
+				t.Errorf("mode %q: gotOpts.Approval = %q", mode, engine.gotOpts.Approval)
+			}
+		}
+	})
+
+	t.Run("rejects invalid approval before tmux or spawn", func(t *testing.T) {
+		ops := &mockTmuxOps{listWindowsErr: errors.New("should not call tmux")}
+		engine := &mockRiffEngine{}
+		rec := postRiff(t, ops, engine, `{"session":"s","approval":"bogus"}`)
+		if rec.Code != http.StatusBadRequest || engine.called {
+			t.Fatalf("code=%d called=%v body=%s, want 400 without spawn", rec.Code, engine.called, rec.Body.String())
+		}
+	})
+
+	t.Run("rejects shell spawn with approval", func(t *testing.T) {
+		ops := &mockTmuxOps{listWindowsErr: errors.New("should not call tmux")}
+		engine := &mockRiffEngine{}
+		rec := postRiff(t, ops, engine, `{"session":"s","kind":"shell","approval":"ask"}`)
+		if rec.Code != http.StatusBadRequest || engine.called {
+			t.Fatalf("code=%d called=%v body=%s, want 400 without spawn", rec.Code, engine.called, rec.Body.String())
+		}
+	})
+
+	t.Run("maps engine ExitValidation refusal to 400", func(t *testing.T) {
+		repo := gitRepoDir(t)
+		stubForkHead(t, testForkHead, nil)
+		ops := &mockTmuxOps{listWindowsResult: windowsWithActivePaneCwd(repo)}
+		msg := `CLI "pi" does not support approval mode "ask" (supported: bypass)`
+		engine := &mockRiffEngine{err: riff.ValidationErr("xk riff: %s", msg)}
+		rec := postRiff(t, ops, engine, `{"session":"s","approval":"ask"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(errorOf(t, rec), msg) {
+			t.Fatalf("code=%d body=%s, want 400 with %q", rec.Code, rec.Body.String(), msg)
+		}
+	})
+}

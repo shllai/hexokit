@@ -2223,6 +2223,111 @@ export type GigQuotaDocument =
       warnings?: string[];
     };
 
+export type GigApprovalMode = "bypass" | "ask" | "plan";
+
+export type GigMcpServerSummary = {
+  name: string;
+  transport: string;
+  owner: string;
+  command?: string[];
+  url?: string;
+  env_keys?: string[];
+  header_keys?: string[];
+};
+
+export type GigMcpCliRow = {
+  cli: string;
+  installed: boolean;
+  installer: string;
+  path: string;
+  project?: string;
+  key: string;
+  found: boolean;
+  servers: GigMcpServerSummary[];
+};
+
+export type GigMcpStatusState =
+  | "current"
+  | "stale"
+  | "dangling"
+  | "missing"
+  | "unreadable"
+  | "unknown";
+
+export type GigMcpStatusRow = {
+  cli: string;
+  tool: string;
+  server: string;
+  path?: string;
+  present: boolean;
+  current: boolean;
+  runnable: boolean | null;
+  state: GigMcpStatusState;
+  detail?: string;
+};
+
+export type GigMcpDocument =
+  | { installed: false }
+  | {
+      installed: true;
+      clis: GigMcpCliRow[];
+      status: GigMcpStatusRow[];
+      warnings?: string[];
+    };
+
+export type GigMcpCliAction = {
+  cli: string;
+  path?: string;
+  action: string;
+  server?: string;
+  detail?: string;
+  error?: string;
+};
+
+export type GigMcpInstallSpec = {
+  transport: string;
+  argv?: string[];
+  url?: string;
+  env?: Record<string, string>;
+};
+
+export type GigMcpInstallRequest = {
+  by?: string;
+  name: string;
+  clis?: string[];
+  dry_run?: boolean;
+  argv?: string[];
+  url?: string;
+  env?: Record<string, string>;
+};
+
+export type GigMcpInstallResult = {
+  by: string;
+  name: string;
+  spec: GigMcpInstallSpec;
+  dry_run: boolean;
+  record?: string;
+  clis: GigMcpCliAction[];
+  warnings?: string[];
+};
+
+export type GigMcpRemoveRequest = {
+  by?: string;
+  name?: string;
+  clis?: string[];
+  dry_run?: boolean;
+};
+
+export type GigMcpRemoveResult = {
+  by: string;
+  name?: string;
+  dry_run: boolean;
+  record?: string;
+  record_removed: boolean;
+  clis: GigMcpCliAction[];
+  warnings?: string[];
+};
+
 export type GigCliActionRequest = {
   cli: string;
   method?: string;
@@ -2376,6 +2481,29 @@ export function installGigCli(req: GigCliActionRequest): Promise<GigCliActionRes
 /** Upgrade a CLI or its separate ACP adapter via `gig clis upgrade`. */
 export function upgradeGigCli(req: GigCliActionRequest): Promise<GigCliActionResult> {
   return gigRequest("/api/gig/clis/upgrade", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+}
+
+/** Read MCP server listings and verification status across installed CLIs. */
+export function getGigMcp(): Promise<GigMcpDocument> {
+  return gigRequest("/api/gig/mcp");
+}
+
+/** Install a tool-owned MCP server across installed or targeted CLIs. */
+export function installGigMcp(req: GigMcpInstallRequest): Promise<GigMcpInstallResult> {
+  return gigRequest("/api/gig/mcp/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+}
+
+/** Remove tool-owned MCP server entries across installed or targeted CLIs. */
+export function removeGigMcp(req: GigMcpRemoveRequest): Promise<GigMcpRemoveResult> {
+  return gigRequest("/api/gig/mcp/remove", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),
@@ -2568,6 +2696,8 @@ export type SpawnRiffOptions = WorktreeLaunchOpts & {
   /** Explicit agent-preset pick (sent as `agent_preset`); omit to inherit the
    *  group's, then the workspace's. "none" opts out of every preset. */
   agentPreset?: string;
+  /** Per-launch permission posture (`--approval`); `"bypass"` and undefined omit the wire field. */
+  approval?: GigApprovalMode;
   /** Optional tmux window ID (`@N`) whose checkout supplies the repo root / HEAD. */
   windowId?: string;
   /** `"shell"` spawns a bare interactive shell without invoking gig; omit / `"agent"` spawns an agent. */
@@ -2610,6 +2740,7 @@ export async function spawnRiff(
   // defaults-only body matches the shipped path exactly.
   if (opts.role && opts.role !== "session") body.role = opts.role;
   if (opts.agentPreset) body.agent_preset = opts.agentPreset;
+  if (opts.approval && opts.approval !== "bypass") body.approval = opts.approval;
   if (opts.kind && opts.kind !== "agent") body.kind = opts.kind;
   if (opts.detached) body.detached = true;
   const res = await fetch(withServer("/api/riff", server), {

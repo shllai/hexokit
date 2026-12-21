@@ -8,11 +8,15 @@ vi.mock("@/api/client", async (importOriginal) => {
   return {
     ...actual,
     getRiffPresets: vi.fn(),
+    getGigPresets: vi.fn(),
+    showGigPreset: vi.fn(),
     spawnRiff: vi.fn(),
   };
 });
 
 const getRiffPresets = client.getRiffPresets as unknown as ReturnType<typeof vi.fn>;
+const getGigPresets = client.getGigPresets as unknown as ReturnType<typeof vi.fn>;
+const showGigPreset = client.showGigPreset as unknown as ReturnType<typeof vi.fn>;
 const spawnRiff = client.spawnRiff as unknown as ReturnType<typeof vi.fn>;
 
 // The role names `gig role ls` lists, shipped roles first.
@@ -34,8 +38,12 @@ function renderDialog(overrides?: { server?: string; onSpawned?: () => void; onC
 describe("SpawnAgentDialog", () => {
   beforeEach(() => {
     getRiffPresets.mockReset();
+    getGigPresets.mockReset();
+    showGigPreset.mockReset();
     spawnRiff.mockReset();
     getRiffPresets.mockResolvedValue({ riffPresets: [], roles: GIG_ROLES });
+    getGigPresets.mockResolvedValue({ installed: false });
+    showGigPreset.mockRejectedValue(new Error("unscripted"));
     spawnRiff.mockResolvedValue({ server: "work", session: "mysess", window: "riff-x", windowId: "@9" });
   });
   afterEach(cleanup);
@@ -299,6 +307,108 @@ describe("SpawnAgentDialog", () => {
       fireEvent.click(screen.getByRole("button", { name: /spawn/i }));
       await waitFor(() => expect(spawnRiff).toHaveBeenCalledTimes(1));
       expect(spawnRiff.mock.calls[0][2].agentPreset).toBe("none");
+    });
+  });
+
+  describe("Approval mode field", () => {
+    const GIG_DOC: Extract<client.GigPresetsDocument, { installed: true }> = {
+      installed: true,
+      machine_default: "claude",
+      presets: [
+        { name: "claude", source: "shipped", builtin: true, default: true, session: { cli: "claude", model: "opus", effort: "high" } },
+        { name: "codex", source: "shipped", builtin: false, default: false, session: { cli: "codex", model: "gpt-6", effort: "high" } },
+        { name: "pi-gemini", source: "shipped", builtin: false, default: false, session: { cli: "pi", model: "gemini", effort: "high" } },
+      ],
+      roles: [
+        { name: "session", source: "shipped", by: [], about: "" },
+        { name: "review", source: "shipped", by: [], about: "" },
+      ],
+      clis: [
+        { name: "claude", source: "shipped", can: { run: true, approval: ["bypass", "ask", "plan"], resume: true, native: true } },
+        { name: "codex", source: "shipped", can: { run: true, approval: ["bypass", "ask"], resume: true, native: false } },
+        { name: "pi", source: "shipped", can: { run: true, approval: ["bypass"], resume: true, native: false } },
+      ],
+    };
+
+    const AGENT_PRESETS = [
+      { name: "claude", source: "shipped", session: { cli: "claude", model: "opus", effort: "high" } },
+      { name: "codex", source: "shipped", session: { cli: "codex", model: "gpt-6", effort: "high" } },
+      { name: "pi-gemini", source: "shipped", session: { cli: "pi", model: "gemini", effort: "high" } },
+    ];
+
+    it("hides Approval selector when gig is absent", async () => {
+      getGigPresets.mockResolvedValue({ installed: false });
+      renderDialog();
+      await waitFor(() => expect(getGigPresets).toHaveBeenCalled());
+      expect(screen.queryByRole("radiogroup", { name: "Approval mode" })).not.toBeInTheDocument();
+    });
+
+    it("shows 3 modes for claude (bypass default), 2 for codex, and hides for single-mode pi", async () => {
+      getRiffPresets.mockResolvedValue({ riffPresets: [], roles: GIG_ROLES, agentPresets: AGENT_PRESETS });
+      getGigPresets.mockResolvedValue(GIG_DOC);
+      renderDialog();
+
+      const group = await screen.findByRole("radiogroup", { name: "Approval mode" });
+      expect(group).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "bypass" })).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByRole("radio", { name: "ask" })).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByRole("radio", { name: "plan" })).toHaveAttribute("aria-checked", "false");
+
+      // Switch to codex -> only bypass and ask shown.
+      fireEvent.change(screen.getByLabelText("Agent preset"), { target: { value: "codex" } });
+      await waitFor(() => expect(screen.queryByRole("radio", { name: "plan" })).not.toBeInTheDocument());
+      expect(screen.getByRole("radio", { name: "bypass" })).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "ask" })).toBeInTheDocument();
+
+      // Switch to pi-gemini -> Approval selector hidden completely.
+      fireEvent.change(screen.getByLabelText("Agent preset"), { target: { value: "pi-gemini" } });
+      await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "Approval mode" })).not.toBeInTheDocument());
+    });
+
+    it("resets unsupported approval mode to bypass on preset or role change and submits chosen mode", async () => {
+      getRiffPresets.mockResolvedValue({ riffPresets: [], roles: GIG_ROLES, agentPresets: AGENT_PRESETS });
+      getGigPresets.mockResolvedValue(GIG_DOC);
+      showGigPreset.mockResolvedValue({
+        name: "claude",
+        source: "shipped",
+        default: true,
+        editable: false,
+        roles: {},
+        applies: {
+          session: { cli: "claude", model: "opus", effort: "high" },
+          review: { cli: "codex", model: "gpt-6", effort: "high" },
+        },
+        options: {},
+      });
+
+      renderDialog();
+      await screen.findByRole("radiogroup", { name: "Approval mode" });
+
+      // Pick "plan" on claude.
+      fireEvent.click(screen.getByRole("radio", { name: "plan" }));
+      expect(screen.getByRole("radio", { name: "plan" })).toHaveAttribute("aria-checked", "true");
+
+      // Switch role to review (resolved to codex via showGigPreset) -> plan unsupported, resets to bypass.
+      fireEvent.change(screen.getByLabelText("Agent role"), { target: { value: "review" } });
+      await waitFor(() => expect(screen.queryByRole("radio", { name: "plan" })).not.toBeInTheDocument());
+      expect(screen.getByRole("radio", { name: "bypass" })).toHaveAttribute("aria-checked", "true");
+
+      // Pick "ask" and submit -> sends approval: "ask".
+      fireEvent.click(screen.getByRole("radio", { name: "ask" }));
+      fireEvent.click(screen.getByRole("button", { name: /^spawn$/i }));
+      await waitFor(() => expect(spawnRiff).toHaveBeenCalledTimes(1));
+      expect(spawnRiff.mock.calls[0][2].approval).toBe("ask");
+    });
+
+    it("omits approval when default bypass is kept", async () => {
+      getRiffPresets.mockResolvedValue({ riffPresets: [], roles: GIG_ROLES, agentPresets: AGENT_PRESETS });
+      getGigPresets.mockResolvedValue(GIG_DOC);
+      renderDialog();
+      await screen.findByRole("radiogroup", { name: "Approval mode" });
+
+      fireEvent.click(screen.getByRole("button", { name: /^spawn$/i }));
+      await waitFor(() => expect(spawnRiff).toHaveBeenCalledTimes(1));
+      expect(spawnRiff.mock.calls[0][2]).not.toHaveProperty("approval");
     });
   });
 });

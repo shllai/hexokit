@@ -160,6 +160,7 @@ func (s *Server) handleRiffSpawn(w http.ResponseWriter, r *http.Request) {
 		Cwd            string `json:"cwd"`
 		Role           string `json:"role"`
 		AgentPreset    string `json:"agent_preset"`
+		Approval       string `json:"approval"`
 		Kind           string `json:"kind"`
 		Detached       bool   `json:"detached"`
 	}
@@ -189,9 +190,14 @@ func (s *Server) handleRiffSpawn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	approval, err := riff.ParseApprovalMode(body.Approval)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if kind == riff.SpawnKindShell {
-		if body.Task != "" || riffPreset != "" || body.Role != "" || body.AgentPreset != "" {
-			writeError(w, http.StatusBadRequest, "kind \"shell\" cannot be combined with task, riff_preset, role, or agent_preset")
+		if body.Task != "" || riffPreset != "" || body.Role != "" || body.AgentPreset != "" || approval != "" {
+			writeError(w, http.StatusBadRequest, "kind \"shell\" cannot be combined with task, riff_preset, role, agent_preset, or approval")
 			return
 		}
 	}
@@ -302,6 +308,7 @@ func (s *Server) handleRiffSpawn(w http.ResponseWriter, r *http.Request) {
 		WorktreeName: body.WorktreeName,
 		Role:         body.Role,
 		AgentPreset:  body.AgentPreset,
+		Approval:     approval,
 		Kind:         kind,
 		Detached:     body.Detached,
 	}

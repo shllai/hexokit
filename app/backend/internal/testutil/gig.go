@@ -661,6 +661,9 @@ type GigStub struct {
 	// FailPreset makes `gig who` exit 1 with gig's error envelope whenever
 	// `--preset <FailPreset>` is among its arguments.
 	FailPreset string
+	// FailApproval maps an approval mode (e.g. "ask") to gig's refusal message
+	// when `gig who` sees `--approval <mode>`.
+	FailApproval map[string]string
 	// RoleLs is the stdout of `gig role ls`; RoleLsExit makes it fail.
 	RoleLs     string
 	RoleLsExit int
@@ -735,6 +738,19 @@ type GigStub struct {
 	// CLIActions scripts `gig clis install|upgrade <cli> [--method M] [--acp] [--dry-run] --json`.
 	// Keys may be "<action>:<cli>:acp", "<action>:<cli>", or "<cli>".
 	CLIActions map[string]GigCLIAction
+	// MCPList, MCPStatus, MCPInstall, and MCPRemove override `gig mcp
+	// ls|status|install|rm --json` stdout when non-empty; empty derives
+	// schema-1 results from the fixture's CLIs. The *Exit fields print the
+	// configured document and exit with that code (so `gig mcp status` exit 1
+	// with stale rows is directly reachable).
+	MCPList        string
+	MCPListExit    int
+	MCPStatus      string
+	MCPStatusExit  int
+	MCPInstall     string
+	MCPInstallExit int
+	MCPRemove      string
+	MCPRemoveExit  int
 }
 
 // GigQuotaWindow is one rate-limit window on a scripted `gig quota --json` row.
@@ -945,6 +961,14 @@ func writeGig(dir string, g GigStub) (string, error) {
 	b.WriteString("    esac ;;\n")
 	b.WriteString("  who)\n")
 	writeWhoChatScan(&b, g)
+	if len(g.FailApproval) > 0 {
+		b.WriteString("    prev=''; for a in \"$@\"; do if [ \"$prev\" = '--approval' ]; then case \"$a\" in\n")
+		for _, mode := range sortedKeys(g.FailApproval) {
+			msg := g.FailApproval[mode]
+			b.WriteString("      " + shQuote(mode) + ") printf '%s\\n' " + shQuote(GigRefusal("operational", msg)) + "; echo " + shQuote(msg) + " >&2; exit 1 ;;\n")
+		}
+		b.WriteString("    esac; fi; prev=\"$a\"; done\n")
+	}
 	if g.FailPreset != "" {
 		b.WriteString("    prev=''; for a in \"$@\"; do if [ \"$prev\" = '--preset' ] && [ \"$a\" = " + shQuote(g.FailPreset) + " ]; then\n")
 		b.WriteString("      printf '%s\\n' '{\"schema\":1,\"error\":{\"code\":\"operational\",\"message\":\"unknown preset\"}}'; echo 'unknown preset' >&2; exit 1; fi; prev=\"$a\"; done\n")
@@ -1062,6 +1086,40 @@ func writeGig(dir string, g GigStub) (string, error) {
 	b.WriteString("        printf '%s\\n' " + shQuote(fixtureHooksSubscribe(g)) + "; exit " + itoa(g.HooksSubscribeExit) + " ;;\n")
 	b.WriteString("      unsubscribe)\n")
 	b.WriteString("        printf '%s\\n' " + shQuote(fixtureHooksUnsubscribe(g)) + "; exit " + itoa(g.HooksUnsubscribeExit) + " ;;\n")
+	b.WriteString("    esac ;;\n")
+	b.WriteString("  mcp)\n    case \"$2\" in\n")
+	b.WriteString("      ls)\n")
+	if g.MCPListExit != 0 && g.MCPList == "" {
+		b.WriteString("        echo 'gig: mcp ls failed' >&2; exit " + itoa(g.MCPListExit) + " ;;\n")
+	} else {
+		b.WriteString("        printf '%s\\n' " + shQuote(fixtureMCPList(g)) + "; exit " + itoa(g.MCPListExit) + " ;;\n")
+	}
+	b.WriteString("      status)\n")
+	if g.MCPStatusExit != 0 && g.MCPStatus == "" {
+		b.WriteString("        echo 'gig: mcp status failed' >&2; exit " + itoa(g.MCPStatusExit) + " ;;\n")
+	} else {
+		b.WriteString("        printf '%s\\n' " + shQuote(fixtureMCPStatus(g)) + "; exit " + itoa(g.MCPStatusExit) + " ;;\n")
+	}
+	b.WriteString("      install)\n")
+	if g.MCPInstall != "" || g.MCPInstallExit != 0 {
+		if g.MCPInstall != "" {
+			b.WriteString("        printf '%s\\n' " + shQuote(g.MCPInstall) + "; exit " + itoa(g.MCPInstallExit) + " ;;\n")
+		} else {
+			b.WriteString("        echo 'gig: mcp install failed' >&2; exit " + itoa(g.MCPInstallExit) + " ;;\n")
+		}
+	} else {
+		writeDerivedMCPInstall(&b, g)
+	}
+	b.WriteString("      rm)\n")
+	if g.MCPRemove != "" || g.MCPRemoveExit != 0 {
+		if g.MCPRemove != "" {
+			b.WriteString("        printf '%s\\n' " + shQuote(g.MCPRemove) + "; exit " + itoa(g.MCPRemoveExit) + " ;;\n")
+		} else {
+			b.WriteString("        echo 'gig: mcp rm failed' >&2; exit " + itoa(g.MCPRemoveExit) + " ;;\n")
+		}
+	} else {
+		writeDerivedMCPRemove(&b, g)
+	}
 	b.WriteString("    esac ;;\n")
 	b.WriteString("  role)\n")
 	if g.RoleLsExit != 0 {
@@ -1402,6 +1460,110 @@ func fixtureEventsStatus(g GigStub) string {
 		"clis":        rows,
 		"subscribers": []any{},
 	})
+}
+
+func fixtureMCPList(g GigStub) string {
+	if g.MCPList != "" {
+		return g.MCPList
+	}
+	rows := make([]map[string]any, 0)
+	for _, c := range fixtureCLIs(g) {
+		rows = append(rows, map[string]any{
+			"cli":       c.Name,
+			"installed": c.Installed,
+			"installer": "json-map",
+			"path":      "~/" + c.Name + "/mcp.json",
+			"key":       "mcpServers",
+			"found":     c.Installed,
+			"servers":   []any{},
+		})
+	}
+	return GigResult(rows)
+}
+
+func fixtureMCPStatus(g GigStub) string {
+	if g.MCPStatus != "" {
+		return g.MCPStatus
+	}
+	return GigResult([]any{})
+}
+
+func writeDerivedMCPInstall(b *strings.Builder, g GigStub) {
+	b.WriteString("        shift 2; mcp_by=''; mcp_name=''; mcp_url=''; mcp_dry=false; mcp_clis=''; mcp_envs=''\n")
+	b.WriteString("        while [ $# -gt 0 ]; do\n")
+	b.WriteString("          case \"$1\" in\n")
+	b.WriteString("            --by) mcp_by=\"$2\"; shift 2 ;;\n")
+	b.WriteString("            --cli) mcp_clis=\"$mcp_clis $2\"; shift 2 ;;\n")
+	b.WriteString("            --url) mcp_url=\"$2\"; shift 2 ;;\n")
+	b.WriteString("            --env) mcp_envs=\"$mcp_envs $2\"; shift 2 ;;\n")
+	b.WriteString("            --dry-run) mcp_dry=true; shift ;;\n")
+	b.WriteString("            --json) shift ;;\n")
+	b.WriteString("            --) shift; break ;;\n")
+	b.WriteString("            -*) shift ;;\n")
+	b.WriteString("            *) if [ -z \"$mcp_name\" ]; then mcp_name=\"$1\"; fi; shift ;;\n")
+	b.WriteString("          esac\n")
+	b.WriteString("        done\n")
+	b.WriteString("        if [ \"$mcp_by\" = 'user' ]; then\n")
+	b.WriteString("          printf '%s\\n' '{\"schema\":1,\"error\":{\"code\":\"usage\",\"message\":\"tool name \\\"user\\\" is reserved\"}}'; exit 2\n")
+	b.WriteString("        fi\n")
+	b.WriteString("        for kv in $mcp_envs; do\n")
+	b.WriteString("          ev=\"${kv#*=}\"\n")
+	b.WriteString("          case \"$ev\" in\n")
+	b.WriteString("            '$'[A-Za-z_]*|0|1|true|false) ;;\n")
+	b.WriteString("            *) printf '%s\\n' '{\"schema\":1,\"error\":{\"code\":\"operational\",\"message\":\"env value must be $NAME or boolean toggle\"}}'; exit 1 ;;\n")
+	b.WriteString("          esac\n")
+	b.WriteString("        done\n")
+	b.WriteString("        act='written'; if [ \"$mcp_dry\" = 'true' ]; then act='would-write'; fi\n")
+	b.WriteString("        cli_json=''\n")
+	b.WriteString("        if [ -n \"$mcp_clis\" ]; then\n")
+	b.WriteString("          for c in $mcp_clis; do\n")
+	b.WriteString("            cli_json=\"$cli_json${cli_json:+,}{\\\"cli\\\":\\\"$c\\\",\\\"path\\\":\\\"~/$c/mcp.json\\\",\\\"action\\\":\\\"$act\\\",\\\"server\\\":\\\"$mcp_name\\\"}\"\n")
+	b.WriteString("          done\n")
+	b.WriteString("        else\n          :\n")
+	for _, c := range fixtureCLIs(g) {
+		if !c.Installed {
+			continue
+		}
+		b.WriteString("          cli_json=\"$cli_json${cli_json:+,}{\\\"cli\\\":\\\"" + c.Name + "\\\",\\\"path\\\":\\\"~/" + c.Name + "/mcp.json\\\",\\\"action\\\":\\\"$act\\\",\\\"server\\\":\\\"$mcp_name\\\"}\"\n")
+	}
+	b.WriteString("        fi\n")
+	b.WriteString("        if [ -n \"$mcp_url\" ]; then\n")
+	b.WriteString("          spec_json=\"{\\\"transport\\\":\\\"http\\\",\\\"url\\\":\\\"$mcp_url\\\"}\"\n")
+	b.WriteString("        else\n")
+	b.WriteString("          argv_json=''; for a in \"$@\"; do argv_json=\"$argv_json${argv_json:+,}\\\"$a\\\"\"; done\n")
+	b.WriteString("          spec_json=\"{\\\"transport\\\":\\\"stdio\\\",\\\"argv\\\":[$argv_json]}\"\n")
+	b.WriteString("        fi\n")
+	b.WriteString("        printf '{\"schema\":1,\"result\":{\"by\":\"%s\",\"name\":\"%s\",\"spec\":%s,\"dry_run\":%s,\"record\":\"~/.config/gig/mcp.d/%s.yaml\",\"clis\":[%s]},\"warnings\":[]}\\n' \"$mcp_by\" \"$mcp_name\" \"$spec_json\" \"$mcp_dry\" \"$mcp_by\" \"$cli_json\"; exit 0 ;;\n")
+}
+
+func writeDerivedMCPRemove(b *strings.Builder, g GigStub) {
+	b.WriteString("        shift 2; mcp_by=''; mcp_name=''; mcp_dry=false; mcp_clis=''\n")
+	b.WriteString("        while [ $# -gt 0 ]; do\n")
+	b.WriteString("          case \"$1\" in\n")
+	b.WriteString("            --by) mcp_by=\"$2\"; shift 2 ;;\n")
+	b.WriteString("            --cli) mcp_clis=\"$mcp_clis $2\"; shift 2 ;;\n")
+	b.WriteString("            --dry-run) mcp_dry=true; shift ;;\n")
+	b.WriteString("            --json) shift ;;\n")
+	b.WriteString("            -*) shift ;;\n")
+	b.WriteString("            *) if [ -z \"$mcp_name\" ]; then mcp_name=\"$1\"; fi; shift ;;\n")
+	b.WriteString("          esac\n")
+	b.WriteString("        done\n")
+	b.WriteString("        act='removed'; rec_rm='true'; if [ \"$mcp_dry\" = 'true' ]; then act='would-remove'; rec_rm='false'; fi\n")
+	b.WriteString("        if [ -n \"$mcp_clis\" ]; then rec_rm='false'; fi\n")
+	b.WriteString("        cli_json=''\n")
+	b.WriteString("        if [ -n \"$mcp_clis\" ]; then\n")
+	b.WriteString("          for c in $mcp_clis; do\n")
+	b.WriteString("            cli_json=\"$cli_json${cli_json:+,}{\\\"cli\\\":\\\"$c\\\",\\\"path\\\":\\\"~/$c/mcp.json\\\",\\\"action\\\":\\\"$act\\\",\\\"server\\\":\\\"$mcp_name\\\"}\"\n")
+	b.WriteString("          done\n")
+	b.WriteString("        else\n          :\n")
+	for _, c := range fixtureCLIs(g) {
+		if !c.Installed {
+			continue
+		}
+		b.WriteString("          cli_json=\"$cli_json${cli_json:+,}{\\\"cli\\\":\\\"" + c.Name + "\\\",\\\"path\\\":\\\"~/" + c.Name + "/mcp.json\\\",\\\"action\\\":\\\"$act\\\",\\\"server\\\":\\\"$mcp_name\\\"}\"\n")
+	}
+	b.WriteString("        fi\n")
+	b.WriteString("        printf '{\"schema\":1,\"result\":{\"by\":\"%s\",\"name\":\"%s\",\"dry_run\":%s,\"record\":\"~/.config/gig/mcp.d/%s.yaml\",\"record_removed\":%s,\"clis\":[%s]},\"warnings\":[]}\\n' \"$mcp_by\" \"$mcp_name\" \"$mcp_dry\" \"$mcp_by\" \"$rec_rm\" \"$cli_json\"; exit 0 ;;\n")
 }
 
 func fixtureHooksSubscribe(g GigStub) string {

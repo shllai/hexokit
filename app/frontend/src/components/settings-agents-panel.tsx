@@ -19,6 +19,7 @@ import { SETTINGS_TOGGLE_BASE } from "@/components/settings-controls";
 import { INPUT_FOCUS } from "@/components/controls";
 import { BoolToggle } from "@/components/settings-all-panel";
 import { AgentClisSection } from "@/components/settings-agent-clis";
+import { AgentMcpSection } from "@/components/settings-agent-mcp";
 import { PresetsSection, type RunOp } from "@/components/settings-agent-presets";
 import {
   ProvenanceChip,
@@ -645,6 +646,7 @@ function GigSections({
       <UsePresetSection doc={gig.doc} runOp={runOp} />
       <PresetsSection doc={gig.doc} runOp={runOp} {...context} address={address} onOpenAddress={onOpenAddress} />
       <AgentClisSection onChanged={onClisChanged} />
+      <AgentMcpSection />
       {warnings.length > 0 && (
         <div data-testid="gig-warnings" role="status" className="text-[10px] text-signal-yellow space-y-0.5">
           {warnings.map((w) => (

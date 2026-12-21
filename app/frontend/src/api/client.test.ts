@@ -78,6 +78,9 @@ import {
   setGigMachineDefault,
   getGigClisStatus,
   getGigQuota,
+  getGigMcp,
+  installGigMcp,
+  removeGigMcp,
   installGigCli,
   upgradeGigCli,
   getFabConfig,
@@ -1437,6 +1440,91 @@ describe("POST verb migration + /options contract", () => {
     await expect(installGigCli({ cli: "bogus" })).rejects.toThrow('unknown CLI "bogus"');
   });
 
+  it("getGigMcp, installGigMcp, and removeGigMcp talk to /api/gig/mcp* and surface 400 errors", async () => {
+    const installedDoc = {
+      installed: true,
+      clis: [
+        {
+          cli: "claude",
+          installed: true,
+          installer: "json-map",
+          path: "~/.claude.json",
+          key: "mcpServers",
+          found: true,
+          servers: [{ name: "linear", transport: "stdio", owner: "hexokit", command: ["npx", "-y", "linear-mcp"], env_keys: ["LINEAR_API_KEY"] }],
+        },
+      ],
+      status: [
+        {
+          cli: "claude",
+          tool: "hexokit",
+          server: "linear",
+          present: true,
+          current: true,
+          runnable: true,
+          state: "current",
+        },
+      ],
+      warnings: [],
+    };
+    const calls: Array<{ op: string; body: unknown }> = [];
+    let installed = true;
+    mswServer.use(
+      http.get("/api/gig/mcp", () => HttpResponse.json(installed ? installedDoc : { installed: false })),
+      http.post("/api/gig/mcp/:op", async ({ request, params }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        calls.push({ op: String(params.op), body });
+        if (params.op === "install" && (body.env as Record<string, string> | undefined)?.API_KEY === "raw-secret") {
+          return HttpResponse.json({ error: "literal secrets are not allowed" }, { status: 400 });
+        }
+        if (params.op === "install") {
+          return HttpResponse.json({
+            by: "hexokit",
+            name: String(body.name),
+            spec: { transport: "stdio", argv: body.argv, env: body.env },
+            dry_run: Boolean(body.dry_run),
+            clis: [{ cli: "claude", action: "written", server: String(body.name) }],
+          });
+        }
+        return HttpResponse.json({
+          by: "hexokit",
+          name: body.name,
+          dry_run: Boolean(body.dry_run),
+          record_removed: true,
+          clis: [{ cli: "claude", action: "removed", server: String(body.name ?? "") }],
+        });
+      }),
+    );
+
+    expect(await getGigMcp()).toEqual(installedDoc);
+    installed = false;
+    expect(await getGigMcp()).toEqual({ installed: false });
+
+    const installRes = await installGigMcp({
+      name: "linear",
+      clis: ["claude"],
+      argv: ["npx", "-y", "linear-mcp"],
+      env: { LINEAR_API_KEY: "$LINEAR_API_KEY" },
+    });
+    expect(installRes.name).toBe("linear");
+    expect(installRes.clis[0].action).toBe("written");
+
+    const rmRes = await removeGigMcp({ by: "hexokit", name: "linear" });
+    expect(rmRes.record_removed).toBe(true);
+
+    expect(calls).toEqual([
+      {
+        op: "install",
+        body: { name: "linear", clis: ["claude"], argv: ["npx", "-y", "linear-mcp"], env: { LINEAR_API_KEY: "$LINEAR_API_KEY" } },
+      },
+      { op: "remove", body: { by: "hexokit", name: "linear" } },
+    ]);
+
+    await expect(
+      installGigMcp({ name: "bad", argv: ["npx"], env: { API_KEY: "raw-secret" } }),
+    ).rejects.toThrow("literal secrets are not allowed");
+  });
+
   it("getFabConfig / postFabConfig keep serving /api/fab-config for Dispatch only", async () => {
     const bodies: unknown[] = [];
     mswServer.use(
@@ -1492,6 +1580,24 @@ describe("POST verb migration + /options contract", () => {
     await spawnRiff("s", "a", { kind: "agent", detached: false });
     expect(bodies[0]).toEqual({ session: "a", kind: "shell", detached: true });
     expect(bodies[1]).toEqual({ session: "a" });
+  });
+
+  it("spawnRiff sends approval only when set and not bypass", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    mswServer.use(
+      http.post("/api/riff", async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ server: "s", session: "a", window: "w", windowId: "@1" });
+      }),
+    );
+    await spawnRiff("s", "a", {});
+    await spawnRiff("s", "a", { approval: "bypass" });
+    await spawnRiff("s", "a", { approval: "ask" });
+    await spawnRiff("s", "a", { approval: "plan" });
+    expect(bodies[0]).toEqual({ session: "a" });
+    expect(bodies[1]).toEqual({ session: "a" });
+    expect(bodies[2]).toEqual({ session: "a", approval: "ask" });
+    expect(bodies[3]).toEqual({ session: "a", approval: "plan" });
   });
 
   it("spawnRiff forwards worktree target options and cwd when set", async () => {

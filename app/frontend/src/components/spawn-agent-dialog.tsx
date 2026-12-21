@@ -1,7 +1,20 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { spawnRiff, getRiffPresets, type FabAgentPreset, type RiffPreflight, type RiffPreset, type RiffWhere } from "@/api/client";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import {
+  spawnRiff,
+  getRiffPresets,
+  getGigPresets,
+  showGigPreset,
+  type FabAgentPreset,
+  type GigApprovalMode,
+  type GigPresetDefinition,
+  type GigPresetsDocument,
+  type RiffPreflight,
+  type RiffPreset,
+  type RiffWhere,
+} from "@/api/client";
 import { Dialog } from "@/components/dialog";
 import { controlClass } from "@/components/control";
+import { SETTINGS_TOGGLE_BASE } from "@/components/settings-controls";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import { LogoSpinner } from "@/components/logo-spinner";
 import { finalizeSafeName, toSafeWorktreeName } from "@/lib/names";
@@ -41,6 +54,12 @@ function presetOptionLabel(p: FabAgentPreset): string {
   return p.description ? `${p.name} — ${p.description}` : p.name;
 }
 
+const VALID_APPROVAL_MODES: readonly GigApprovalMode[] = ["bypass", "ask", "plan"];
+
+function isGigApprovalMode(value: string): value is GigApprovalMode {
+  return (VALID_APPROVAL_MODES as readonly string[]).includes(value);
+}
+
 /**
  * Compact dialog surfacing `rk riff` as a one-action web spawn (260713-sbk1,
  * extended to the full mockup in 260714-q9cg). Fields in mockup order:
@@ -78,6 +97,9 @@ export function SpawnAgentDialog({ server, session, onSpawned, onClose }: SpawnA
   const [agentPreset, setAgentPreset] = useState("");
   const [agentPresets, setAgentPresets] = useState<FabAgentPreset[] | undefined>(undefined);
   const [agentPresetInherited, setAgentPresetInherited] = useState<RiffPreflight["agentPresetInherited"]>(undefined);
+  const [gigPresetsDoc, setGigPresetsDoc] = useState<Extract<GigPresetsDocument, { installed: true }> | null>(null);
+  const [presetDetails, setPresetDetails] = useState<Record<string, GigPresetDefinition>>({});
+  const [approval, setApproval] = useState<GigApprovalMode>("bypass");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const taskRef = useRef<HTMLInputElement>(null);
@@ -121,10 +143,65 @@ export function SpawnAgentDialog({ server, session, onSpawned, onClose }: SpawnA
           setAgentPresetInherited(undefined);
         }
       });
+    getGigPresets()
+      .then((doc) => {
+        if (cancelled) return;
+        setGigPresetsDoc(doc?.installed ? doc : null);
+      })
+      .catch(() => {
+        if (!cancelled) setGigPresetsDoc(null);
+      });
     return () => {
       cancelled = true;
     };
   }, [server, session]);
+
+  const effectivePresetName = useMemo(() => {
+    if (!gigPresetsDoc) return "";
+    const builtinName = gigPresetsDoc.presets.find((p) => p.builtin)?.name ?? "";
+    if (agentPreset && agentPreset !== NO_AGENT_PRESET) return agentPreset;
+    if (agentPreset === NO_AGENT_PRESET) return builtinName;
+    if (agentPresetInherited?.name) return agentPresetInherited.name;
+    if (gigPresetsDoc.machine_default) return gigPresetsDoc.machine_default;
+    return builtinName || (gigPresetsDoc.presets.find((p) => p.default)?.name ?? "");
+  }, [gigPresetsDoc, agentPreset, agentPresetInherited]);
+
+  useEffect(() => {
+    if (!gigPresetsDoc || role === DEFAULT_ROLE || !effectivePresetName) return;
+    if (presetDetails[effectivePresetName]) return;
+    let cancelled = false;
+    showGigPreset(effectivePresetName)
+      .then((def) => {
+        if (cancelled || !def) return;
+        setPresetDetails((prev) => ({ ...prev, [effectivePresetName]: def }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [gigPresetsDoc, role, effectivePresetName, presetDetails]);
+
+  const supportedApprovals = useMemo<GigApprovalMode[]>(() => {
+    if (!gigPresetsDoc || !effectivePresetName) return [];
+    const presetRow = gigPresetsDoc.presets.find((p) => p.name === effectivePresetName);
+    const agentPresetRow = agentPresets?.find((p) => p.name === effectivePresetName);
+    const roleCli =
+      role !== DEFAULT_ROLE
+        ? presetDetails[effectivePresetName]?.applies?.[role]?.cli
+        : undefined;
+    const resolvedCli = roleCli || presetRow?.session?.cli || agentPresetRow?.session?.cli || "";
+    if (!resolvedCli) return [];
+    const cliRow = gigPresetsDoc.clis.find((c) => c.name === resolvedCli);
+    return (cliRow?.can.approval ?? []).filter(isGigApprovalMode);
+  }, [gigPresetsDoc, effectivePresetName, agentPresets, role, presetDetails]);
+
+  useEffect(() => {
+    if (approval !== "bypass" && !supportedApprovals.includes(approval)) {
+      setApproval("bypass");
+    }
+  }, [approval, supportedApprovals]);
+
+  const effectiveApproval: GigApprovalMode = supportedApprovals.includes(approval) ? approval : "bypass";
 
   useEffect(() => {
     taskRef.current?.focus();
@@ -138,6 +215,8 @@ export function SpawnAgentDialog({ server, session, onSpawned, onClose }: SpawnA
     }
     setBusy(true);
     setError("");
+    const approvalOpt =
+      supportedApprovals.length > 1 && effectiveApproval !== "bypass" ? effectiveApproval : undefined;
     spawnRiff(server, session, {
       task: task.trim() || undefined,
       riffPreset: riffPreset || undefined,
@@ -151,6 +230,7 @@ export function SpawnAgentDialog({ server, session, onSpawned, onClose }: SpawnA
       role: roles.length > 0 ? role : undefined,
       // Only an explicit pick is sent; inherit leaves the ladder to the backend.
       agentPreset: agentPresets && agentPreset ? agentPreset : undefined,
+      ...(approvalOpt ? { approval: approvalOpt } : {}),
     })
       .then((res) => {
         if (!mountedRef.current) return;
@@ -166,7 +246,7 @@ export function SpawnAgentDialog({ server, session, onSpawned, onClose }: SpawnA
         setBusy(false);
         setError(err.message || "Failed to spawn agent");
       });
-  }, [busy, server, session, task, riffPreset, where, worktreeName, role, roles, agentPreset, agentPresets, onClose, onSpawned]);
+  }, [busy, server, session, task, riffPreset, where, worktreeName, role, roles, agentPreset, agentPresets, supportedApprovals, effectiveApproval, onClose, onSpawned]);
 
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Enter") {
@@ -334,6 +414,33 @@ export function SpawnAgentDialog({ server, session, onSpawned, onClose }: SpawnA
             ))}
             <option value={NO_AGENT_PRESET}>none — no preset, even the machine default</option>
           </select>
+        </div>
+      )}
+
+      {/* Approval mode — shown only when the resolved CLI supports > 1 mode. */}
+      {supportedApprovals.length > 1 && (
+        <div className="mb-3" data-testid="spawn-approval-field">
+          <p className="text-xs text-text-secondary mb-1.5">Approval:</p>
+          <div role="radiogroup" aria-label="Approval mode" className="flex flex-wrap gap-1.5">
+            {supportedApprovals.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={effectiveApproval === mode}
+                disabled={busy}
+                onClick={() => setApproval(mode)}
+                className={controlClass({
+                  variant: "toggle",
+                  base: SETTINGS_TOGGLE_BASE,
+                  pressed: effectiveApproval === mode,
+                  disabled: busy,
+                })}
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

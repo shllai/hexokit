@@ -81,6 +81,11 @@ export function buildPresetSettingsActions({
       onSelect: () => open(SETTINGS_PLACES.agentClis),
     },
     {
+      id: "settings-agent-mcp",
+      label: "Settings: MCP servers",
+      onSelect: () => open(SETTINGS_PLACES.agentMcp),
+    },
+    {
       id: "settings-refresh-agent-models",
       label: "Settings: Refresh agent models",
       onSelect: () => open(SETTINGS_PLACES.agents, { action: "refresh-models" }),

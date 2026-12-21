@@ -1,5 +1,11 @@
 import type { Page, Route } from "@playwright/test";
-import type { GigCliModels, GigCliStatusRow, GigQuotaRow } from "@/api/client";
+import type {
+  GigCliModels,
+  GigCliStatusRow,
+  GigMcpCliRow,
+  GigMcpStatusRow,
+  GigQuotaRow,
+} from "@/api/client";
 
 // Browser-level `/api/gig/*` stub shared by the Agents-tab and agent-preset
 // e2e specs and demos. gig owns agent presets, roles, CLIs and models; the SPA
@@ -47,7 +53,7 @@ export type GigStub = {
   failNextCliAction: (failure: { error: string; exit_code?: number; httpStatus?: number }) => void;
 };
 
-type CliDef = { name: string; can: { run: boolean; effort?: string[]; resume: boolean; fork: boolean; export: boolean; import: boolean; native: boolean }; roles: Record<string, { model: string; effort?: string }> };
+type CliDef = { name: string; can: { run: boolean; effort?: string[]; approval?: string[]; resume: boolean; fork: boolean; export: boolean; import: boolean; native: boolean }; roles: Record<string, { model: string; effort?: string }> };
 
 const OFFERED = {
   claude: ["low", "medium", "high"],
@@ -57,7 +63,7 @@ const OFFERED = {
 const CLIS: CliDef[] = [
   {
     name: "claude",
-    can: { run: true, effort: OFFERED.claude, resume: true, fork: true, export: true, import: true, native: true },
+    can: { run: true, effort: OFFERED.claude, approval: ["bypass", "ask", "plan"], resume: true, fork: true, export: true, import: true, native: true },
     roles: {
       session: { model: "opus", effort: "high" },
       worker: { model: "sonnet", effort: "high" },
@@ -67,7 +73,7 @@ const CLIS: CliDef[] = [
   },
   {
     name: "codex",
-    can: { run: true, effort: OFFERED.codex, resume: false, fork: true, export: true, import: true, native: false },
+    can: { run: true, effort: OFFERED.codex, approval: ["bypass", "ask"], resume: false, fork: true, export: true, import: true, native: false },
     roles: {
       session: { model: "gpt-6-astra", effort: "high" },
       worker: { model: "gpt-6-astra", effort: "high" },
@@ -77,7 +83,7 @@ const CLIS: CliDef[] = [
   },
   {
     name: "agy",
-    can: { run: true, resume: false, fork: false, export: true, import: false, native: false },
+    can: { run: true, approval: ["bypass", "ask", "plan"], resume: false, fork: false, export: true, import: false, native: false },
     roles: {
       session: { model: "gemini-3.1-pro-high" },
       worker: { model: "gemini-3.1-pro-high" },
@@ -87,12 +93,22 @@ const CLIS: CliDef[] = [
   },
   {
     name: "kimi",
-    can: { run: true, resume: false, fork: false, export: true, import: false, native: false },
+    can: { run: true, approval: ["bypass", "ask", "plan"], resume: false, fork: false, export: true, import: false, native: false },
     roles: {
       session: { model: "kimi-3.1-pro" },
       worker: { model: "kimi-3.1-pro" },
       review: { model: "kimi-3.1-pro" },
       fast: { model: "kimi-3.1-pro" },
+    },
+  },
+  {
+    name: "pi",
+    can: { run: true, approval: ["bypass"], resume: true, fork: true, export: true, import: false, native: false },
+    roles: {
+      session: { model: "gemini-4-neon" },
+      worker: { model: "gemini-4-neon" },
+      review: { model: "gemini-4-neon" },
+      fast: { model: "gemini-4-neon" },
     },
   },
 ];
@@ -257,6 +273,85 @@ const DEFAULT_QUOTAS: GigQuotaRow[] = [
   },
 ];
 
+const DEFAULT_MCP_CLIS: GigMcpCliRow[] = [
+  {
+    cli: "claude",
+    installed: true,
+    installer: "json-map",
+    path: "~/.claude.json",
+    project: ".mcp.json",
+    key: "mcpServers",
+    found: true,
+    servers: [
+      {
+        name: "personal",
+        transport: "http",
+        owner: "user",
+        url: "https://user.example.com/mcp",
+        header_keys: ["Authorization"],
+      },
+      {
+        name: "linear",
+        transport: "stdio",
+        owner: "hexokit",
+        command: ["npx", "-y", "linear-mcp"],
+        env_keys: ["LINEAR_API_KEY"],
+      },
+    ],
+  },
+  {
+    cli: "codex",
+    installed: true,
+    installer: "toml-table",
+    path: "~/.codex/config.toml",
+    project: ".codex/config.toml",
+    key: "mcp_servers",
+    found: true,
+    servers: [
+      {
+        name: "linear",
+        transport: "stdio",
+        owner: "hexokit",
+        command: ["npx", "-y", "linear-mcp"],
+        env_keys: ["LINEAR_API_KEY"],
+      },
+    ],
+  },
+  {
+    cli: "agy",
+    installed: true,
+    installer: "json-map",
+    path: "~/.gemini/config/mcp_config.json",
+    key: "mcpServers",
+    found: true,
+    servers: [],
+  },
+];
+
+const DEFAULT_MCP_STATUS: GigMcpStatusRow[] = [
+  {
+    cli: "claude",
+    tool: "hexokit",
+    server: "linear",
+    path: "~/.claude.json",
+    present: true,
+    current: true,
+    runnable: true,
+    state: "current",
+  },
+  {
+    cli: "codex",
+    tool: "hexokit",
+    server: "linear",
+    path: "~/.codex/config.toml",
+    present: true,
+    current: false,
+    runnable: true,
+    state: "stale",
+    detail: "spec differs from mcp.d/hexokit.yaml",
+  },
+];
+
 export async function stubGig(
   page: Page,
   opts: {
@@ -270,6 +365,8 @@ export async function stubGig(
     cliStatuses?: GigCliStatusRow[];
     quotas?: GigQuotaRow[];
     quotaWarnings?: string[];
+    mcpClis?: GigMcpCliRow[];
+    mcpStatus?: GigMcpStatusRow[];
     onRename?: (from: string, to: string) => void;
     onDelete?: (name: string) => void;
     onWindowPreset?: (post: WindowPresetPost) => void;
@@ -283,6 +380,8 @@ export async function stubGig(
   );
   const quotas = (opts.quotas ?? DEFAULT_QUOTAS).map((row) => structuredClone(row));
   const quotaWarnings = [...(opts.quotaWarnings ?? [])];
+  const mcpClis = (opts.mcpClis ?? DEFAULT_MCP_CLIS).map((row) => structuredClone(row));
+  const mcpStatus = (opts.mcpStatus ?? DEFAULT_MCP_STATUS).map((row) => structuredClone(row));
   let machineDefault = opts.machineDefault ?? "";
   let refusal: { error: string; field?: string } | null = null;
   let nextCliFailure: { error: string; exit_code?: number; httpStatus?: number } | null = null;
@@ -394,7 +493,7 @@ export async function stubGig(
     const url = new URL(request.url());
     const path = url.pathname.replace(/^.*\/api\/gig\//, "");
     if (opts.installed === false) {
-      if (request.method() === "GET" && (path === "presets" || path === "clis/status" || path === "quota")) {
+      if (request.method() === "GET" && (path === "presets" || path === "clis/status" || path === "quota" || path === "mcp")) {
         await route.fulfill({ json: { installed: false } });
         return;
       }
@@ -430,6 +529,15 @@ export async function stubGig(
             installed: true,
             quotas: quotas.map((row) => structuredClone(row)),
             warnings: quotaWarnings,
+          },
+        });
+      } else if (path === "mcp") {
+        await route.fulfill({
+          json: {
+            installed: true,
+            clis: mcpClis.map((row) => structuredClone(row)),
+            status: mcpStatus.map((row) => structuredClone(row)),
+            warnings: [],
           },
         });
       } else {
@@ -529,6 +637,141 @@ export async function stubGig(
           manager: picked.manager,
           argv,
           dry_run: dryRun,
+          warnings: [],
+        },
+      });
+      return;
+    }
+
+    if (path === "mcp/install") {
+      const by = typeof body.by === "string" && body.by ? body.by : "hexokit";
+      if (by === "user") {
+        await fail(route, 400, 'Tool name "user" is reserved for user-authored entries');
+        return;
+      }
+      const srvName = typeof body.name === "string" ? body.name.trim() : "";
+      if (!srvName) {
+        await fail(route, 400, "MCP server name cannot be empty");
+        return;
+      }
+      const argv = Array.isArray(body.argv) ? (body.argv as string[]) : undefined;
+      const srvUrl = typeof body.url === "string" ? body.url : "";
+      const env = (body.env && typeof body.env === "object" ? body.env : {}) as Record<string, string>;
+      if (Boolean(argv?.length) === Boolean(srvUrl)) {
+        await fail(route, 400, "MCP install requires exactly one transport: either argv (stdio) or url (http)");
+        return;
+      }
+      if (srvUrl && Object.keys(env).length > 0) {
+        await fail(route, 400, "env variables are only supported for stdio MCP servers");
+        return;
+      }
+      for (const [k, v] of Object.entries(env)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) {
+          await fail(route, 400, `MCP env key "${k}" is invalid`);
+          return;
+        }
+        if (!/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(v) && !["0", "1", "true", "false"].includes(v)) {
+          await fail(route, 400, `MCP env "${k}" value must be a $NAME reference or boolean toggle (0, 1, true, false) — literal secrets are not allowed`);
+          return;
+        }
+      }
+      const requestedClis = Array.isArray(body.clis) && body.clis.length > 0
+        ? (body.clis as string[])
+        : mcpClis.filter((c) => c.installed).map((c) => c.cli);
+      const dryRun = Boolean(body.dry_run);
+      const actions = [];
+      for (const cliName of requestedClis) {
+        const row = mcpClis.find((c) => c.cli === cliName);
+        if (!row) {
+          await fail(route, 400, `unknown CLI "${cliName}"`);
+          return;
+        }
+        const existingUser = row.servers.find((s) => s.name === srvName && s.owner === "user");
+        if (existingUser) {
+          await fail(route, 400, `server "${srvName}" in ${cliName} is user-owned and cannot be overwritten`);
+          return;
+        }
+        if (!dryRun) {
+          row.servers = [
+            ...row.servers.filter((s) => !(s.name === srvName && s.owner === by)),
+            {
+              name: srvName,
+              transport: srvUrl ? "http" : "stdio",
+              owner: by,
+              ...(argv ? { command: argv } : {}),
+              ...(srvUrl ? { url: srvUrl } : {}),
+              ...(Object.keys(env).length > 0 ? { env_keys: Object.keys(env).sort() } : {}),
+            },
+          ];
+          const nextStatus: GigMcpStatusRow = {
+            cli: cliName,
+            tool: by,
+            server: srvName,
+            path: row.path,
+            present: true,
+            current: true,
+            runnable: srvUrl ? null : true,
+            state: "current",
+          };
+          const idx = mcpStatus.findIndex((st) => st.cli === cliName && st.tool === by && st.server === srvName);
+          if (idx >= 0) mcpStatus[idx] = nextStatus;
+          else mcpStatus.push(nextStatus);
+        }
+        actions.push({ cli: cliName, path: row.path, action: dryRun ? "would-write" : "written", server: srvName });
+      }
+      await route.fulfill({
+        json: {
+          by,
+          name: srvName,
+          spec: { transport: srvUrl ? "http" : "stdio", ...(argv ? { argv } : {}), ...(srvUrl ? { url: srvUrl } : {}), ...(Object.keys(env).length > 0 ? { env } : {}) },
+          dry_run: dryRun,
+          record: `~/.config/gig/mcp.d/${by}.yaml`,
+          clis: actions,
+          warnings: [],
+        },
+      });
+      return;
+    }
+
+    if (path === "mcp/remove") {
+      const by = typeof body.by === "string" && body.by ? body.by : "hexokit";
+      if (by === "user") {
+        await fail(route, 400, 'Tool name "user" is reserved for user-authored entries');
+        return;
+      }
+      const srvName = typeof body.name === "string" ? body.name.trim() : "";
+      const dryRun = Boolean(body.dry_run);
+      const requestedClis = Array.isArray(body.clis) && body.clis.length > 0
+        ? (body.clis as string[])
+        : mcpClis.map((c) => c.cli);
+      const actions = [];
+      for (const cliName of requestedClis) {
+        const row = mcpClis.find((c) => c.cli === cliName);
+        if (!row) continue;
+        const had = row.servers.some((s) => s.owner === by && (!srvName || s.name === srvName));
+        if (!dryRun && had) {
+          row.servers = row.servers.filter((s) => !(s.owner === by && (!srvName || s.name === srvName)));
+          for (let i = mcpStatus.length - 1; i >= 0; i -= 1) {
+            if (mcpStatus[i].cli === cliName && mcpStatus[i].tool === by && (!srvName || mcpStatus[i].server === srvName)) {
+              mcpStatus.splice(i, 1);
+            }
+          }
+        }
+        actions.push({
+          cli: cliName,
+          path: row.path,
+          action: had ? (dryRun ? "would-remove" : "removed") : "absent",
+          ...(srvName ? { server: srvName } : {}),
+        });
+      }
+      await route.fulfill({
+        json: {
+          by,
+          ...(srvName ? { name: srvName } : {}),
+          dry_run: dryRun,
+          record: `~/.config/gig/mcp.d/${by}.yaml`,
+          record_removed: !dryRun && !(Array.isArray(body.clis) && body.clis.length > 0),
+          clis: actions,
           warnings: [],
         },
       });

@@ -86,6 +86,29 @@ func runGig(parent context.Context, dir string, args ...string) ([]byte, error) 
 	return nil, err
 }
 
+// ApprovalMode is gig's per-launch permission posture (--approval).
+// Empty means omitted (defaults to gig's/CLI's default, "bypass").
+type ApprovalMode string
+
+const (
+	ApprovalBypass ApprovalMode = "bypass"
+	ApprovalAsk    ApprovalMode = "ask"
+	ApprovalPlan   ApprovalMode = "plan"
+)
+
+// ParseApprovalMode validates a raw approval mode string.
+// An empty string returns ("", nil) to represent the omitted default.
+func ParseApprovalMode(raw string) (ApprovalMode, error) {
+	//exhaustive:enforce
+	switch ApprovalMode(raw) {
+	case "":
+		return "", nil
+	case ApprovalBypass, ApprovalAsk, ApprovalPlan:
+		return ApprovalMode(raw), nil
+	}
+	return "", fmt.Errorf("unknown approval mode %q (known: %s, %s, %s)", raw, ApprovalBypass, ApprovalAsk, ApprovalPlan)
+}
+
 func normalizeRole(role string) string {
 	if role == "" {
 		return DefaultRole
@@ -93,13 +116,16 @@ func normalizeRole(role string) string {
 	return role
 }
 
-func whoArgs(role, preset, cli string) []string {
+func whoArgs(role, preset, cli string, approval ApprovalMode) []string {
 	args := []string{"who", normalizeRole(role)}
 	if preset != "" {
 		args = append(args, "--preset", preset)
 	}
 	if cli != "" {
 		args = append(args, "--cli", cli)
+	}
+	if approval != "" {
+		args = append(args, "--approval", string(approval))
 	}
 	return append(args, "--json")
 }
@@ -143,30 +169,53 @@ func whoPreset(ctx context.Context, repoRoot, preset string) string {
 	return ""
 }
 
-// resolveGig asks `gig who <role> [--preset P] [--cli C] --json`. A preset gig refuses
+func isApprovalRefusal(stdout []byte) (string, bool) {
+	msg, ok := switchEnvelopeError(stdout)
+	if !ok {
+		return "", false
+	}
+	if !strings.Contains(strings.ToLower(msg), "approval mode") {
+		return "", false
+	}
+	return msg, true
+}
+
+// resolveGig asks `gig who <role> [--preset P] [--cli C] [--approval M] --json`. A preset gig refuses
 // (exit 1: stale or unknown) is retried once without it, so gig's own chain
-// decides and a stale name still spawns. Any other failure ends resolution
-// with an error naming the role. usedPreset is the --preset value of the
-// call that answered ("" after the retry), so a launch through gig repeats
+// decides and a stale name still spawns. An approval-mode refusal surfaces as
+// a ValidationErr without retrying without --preset. Any other failure ends
+// resolution with an error naming the role. usedPreset is the --preset value of
+// the call that answered ("" after the retry), so a launch through gig repeats
 // exactly the lookup that succeeded.
-func resolveGig(parent context.Context, repoRoot, role, preset, cli string) (res gigResult, usedPreset string, err error) {
+func resolveGig(parent context.Context, repoRoot, role, preset, cli string, approval ApprovalMode) (res gigResult, usedPreset string, err error) {
 	if preset = whoPreset(parent, repoRoot, preset); preset != "" {
-		out, gerr := runGig(parent, repoRoot, whoArgs(role, preset, cli)...)
+		out, gerr := runGig(parent, repoRoot, whoArgs(role, preset, cli, approval)...)
 		if res, ok := parseGigWho(out, gerr); ok {
 			return res, preset, nil
 		}
 		// Only gig REFUSING the preset (exit 1) earns the retry; a usage
-		// error (exit 2) or any other failure is gig rejecting our argv, and
-		// retrying would silently drop the requested preset.
+		// error (exit 2), an approval-mode refusal, or any other failure is gig
+		// rejecting our request, and retrying would silently drop --preset.
 		var exitErr *gigsettings.ExitError
 		if !errors.As(gerr, &exitErr) || exitErr.Code != 1 {
 			return gigResult{}, "", resolutionError(role, gerr)
 		}
+		if approval != "" {
+			if msg, ok := isApprovalRefusal(exitErr.Stdout); ok {
+				return gigResult{}, "", ValidationErr("xk riff: %s", msg)
+			}
+		}
 		slog.Warn("gig refused the agent preset; resolving without it", "preset", preset, "role", role)
 	}
-	out, gerr := runGig(parent, repoRoot, whoArgs(role, "", cli)...)
+	out, gerr := runGig(parent, repoRoot, whoArgs(role, "", cli, approval)...)
 	res, ok := parseGigWho(out, gerr)
 	if !ok {
+		var exitErr *gigsettings.ExitError
+		if approval != "" && errors.As(gerr, &exitErr) && exitErr.Code == 1 {
+			if msg, ok := isApprovalRefusal(exitErr.Stdout); ok {
+				return gigResult{}, "", ValidationErr("xk riff: %s", msg)
+			}
+		}
 		return gigResult{}, "", resolutionError(role, gerr)
 	}
 	return res, "", nil
@@ -198,13 +247,16 @@ func gigRunArgv(role, preset string) []string {
 
 // gigStartArgv is the interactive launch through gig. Arguments appended after
 // the separator reach the agent unchanged.
-func gigStartArgv(role, preset, cli string) []string {
+func gigStartArgv(role, preset, cli string, approval ApprovalMode) []string {
 	argv := []string{gigBinary, "start", normalizeRole(role)}
 	if preset != "" {
 		argv = append(argv, "--preset", preset)
 	}
 	if cli != "" {
 		argv = append(argv, "--cli", cli)
+	}
+	if approval != "" {
+		argv = append(argv, "--approval", string(approval))
 	}
 	return append(argv, "--")
 }
@@ -564,16 +616,16 @@ func ResolveLauncher(parent context.Context, repoRoot, role, preset string) (str
 	return agent.Launcher, nil
 }
 
-func resolveAgent(parent context.Context, repoRoot, role, preset, cli string) (ResolvedAgent, error) {
-	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, cli)
+func resolveAgent(parent context.Context, repoRoot, role, preset, cli string, approval ApprovalMode) (ResolvedAgent, error) {
+	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, cli, approval)
 	if err != nil {
 		return ResolvedAgent{}, err
 	}
-	return interactiveAgent(res, role, usedPreset, cli), nil
+	return interactiveAgent(res, role, usedPreset, cli, approval), nil
 }
 
-func interactiveAgent(res gigResult, role, preset, cli string) ResolvedAgent {
-	return agentFromAnswer(res, gigStartArgv(role, preset, cli))
+func interactiveAgent(res gigResult, role, preset, cli string, approval ApprovalMode) ResolvedAgent {
+	return agentFromAnswer(res, gigStartArgv(role, preset, cli, approval))
 }
 
 // agentFromAnswer is the ONE conversion of a `gig who` answer into a
@@ -602,14 +654,23 @@ func agentFromAnswer(res gigResult, argv []string) ResolvedAgent {
 // ErrGigMissing), a failed, timed-out or unreadable answer is an error —
 // never a silent fallback launcher.
 func ResolveAgent(parent context.Context, repoRoot, role, preset string) (ResolvedAgent, error) {
-	return resolveAgent(parent, repoRoot, role, preset, "")
+	return ResolveAgentWithApproval(parent, repoRoot, role, preset, "")
+}
+
+// ResolveAgentWithApproval is ResolveAgent with an optional per-launch
+// approval mode forwarded to both `gig who` and `gig start`.
+func ResolveAgentWithApproval(parent context.Context, repoRoot, role, preset string, approval ApprovalMode) (ResolvedAgent, error) {
+	if _, err := ParseApprovalMode(string(approval)); err != nil {
+		return ResolvedAgent{}, ValidationErr("xk riff: %s", err.Error())
+	}
+	return resolveAgent(parent, repoRoot, role, preset, "", approval)
 }
 
 // ResolveAgentOr resolves role, or fallback when gig reports the first role
 // as unregistered. Older gig releases resolve an unknown role as a worker.
 // The error taxonomy is ResolveAgent's.
 func ResolveAgentOr(parent context.Context, repoRoot, role, fallback, preset string) (ResolvedAgent, error) {
-	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, "")
+	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, "", "")
 	if err != nil {
 		return ResolvedAgent{}, err
 	}
@@ -617,7 +678,7 @@ func ResolveAgentOr(parent context.Context, repoRoot, role, fallback, preset str
 		slog.Warn("gig does not know the agent role; run gig update", "role", normalizeRole(role), "fallback", normalizeRole(fallback))
 		return ResolveAgent(parent, repoRoot, fallback, usedPreset)
 	}
-	return interactiveAgent(res, role, usedPreset, ""), nil
+	return interactiveAgent(res, role, usedPreset, "", ""), nil
 }
 
 // ResolveHeadlessAgent resolves the non-interactive launcher for a gig role,
@@ -626,7 +687,7 @@ func ResolveAgentOr(parent context.Context, repoRoot, role, fallback, preset str
 // the preset that lookup accepted. A CLI with no headless form (can.run false
 // or no command.run) is an error naming the role — no default launcher floor.
 func ResolveHeadlessAgent(parent context.Context, repoRoot, role, preset string) (string, error) {
-	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, "")
+	res, usedPreset, err := resolveGig(parent, repoRoot, role, preset, "", "")
 	if err != nil {
 		return "", err
 	}

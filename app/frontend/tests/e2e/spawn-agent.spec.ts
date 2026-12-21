@@ -74,6 +74,9 @@ type RiffMock = {
   // gig's presets and the inherited pick, returned when set.
   agentPresets?: unknown[];
   agentPresetInherited?: { name: string; from: "group" | "workspace" };
+  // Optional /api/gig/presets document for capability-driven approval selector tests.
+  gigPresetsDoc?: Record<string, unknown>;
+  gigPresetShows?: Record<string, Record<string, unknown>>;
 };
 
 async function mockBackend(page: Page, riff: RiffMock): Promise<{ spawnBodies: () => Record<string, unknown>[] }> {
@@ -91,6 +94,25 @@ async function mockBackend(page: Page, riff: RiffMock): Promise<{ spawnBodies: (
     }),
   );
   await mockStateSocket(page, { sessions: sessionsPayload() });
+
+  // GET /api/gig/presets and /api/gig/presets/show — stubbed so approval
+  // capability tests never touch live gig or user configs.
+  await page.route("**/api/gig/presets/show*", (route) => {
+    const url = new URL(route.request().url());
+    const name = url.searchParams.get("name") ?? "";
+    const def = riff.gigPresetShows?.[name];
+    if (def) {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(def) });
+    }
+    return route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "not found" }) });
+  });
+  await page.route("**/api/gig/presets*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(riff.gigPresetsDoc ?? { installed: false }),
+    }),
+  );
 
   // GET /api/riff/presets* — MUST match the presets glob BEFORE the broader
   // riff glob, so register it first (Playwright matches most-recently-added
@@ -508,5 +530,123 @@ test.describe("Web-UI Spawn Agent", () => {
     await openViaPalette(page);
     await expect(page.getByLabel("Task")).toBeVisible({ timeout: 5_000 });
     await expect(page.getByLabel("Agent preset")).toHaveCount(0);
+  });
+
+  const APPROVAL_GIG_DOC = {
+    installed: true,
+    machine_default: "claude",
+    presets: [
+      { name: "claude", source: "shipped", builtin: true, default: true, session: { cli: "claude", model: "opus", effort: "high" } },
+      { name: "codex", source: "shipped", builtin: false, default: false, session: { cli: "codex", model: "gpt-6", effort: "high" } },
+      { name: "pi-gemini", source: "shipped", builtin: false, default: false, session: { cli: "pi", model: "gemini", effort: "high" } },
+    ],
+    roles: [
+      { name: "session", source: "shipped", by: [], about: "" },
+      { name: "review", source: "shipped", by: [], about: "" },
+    ],
+    clis: [
+      { name: "claude", source: "shipped", can: { run: true, approval: ["bypass", "ask", "plan"], resume: true, native: true } },
+      { name: "codex", source: "shipped", can: { run: true, approval: ["bypass", "ask"], resume: true, native: false } },
+      { name: "pi", source: "shipped", can: { run: true, approval: ["bypass"], resume: true, native: false } },
+    ],
+  };
+
+  const APPROVAL_AGENT_PRESETS = [
+    { name: "claude", description: "Claude", source: "shipped", session: { cli: "claude", model: "opus", effort: "high" } },
+    { name: "codex", description: "Codex", source: "shipped", session: { cli: "codex", model: "gpt-6", effort: "high" } },
+    { name: "pi-gemini", description: "Pi", source: "shipped", session: { cli: "pi", model: "gemini", effort: "high" } },
+  ];
+
+  /**
+   * Proves: the Approval segmented control appears only when the resolved CLI
+   * supports more than one mode, updates/resets when switching presets, and
+   * forwards a non-default selection (`ask` / `plan`) in `POST /api/riff`.
+   *
+   * Steps:
+   * 1. Mock `/api/gig/presets` with `claude` (3 modes), `codex` (2 modes), and
+   *    `pi` (1 mode); gotoTerminal and openViaPalette.
+   * 2. Verify `bypass`, `ask`, `plan` appear with `bypass` checked.
+   * 3. Select `plan`, then switch preset to `codex`; verify `plan` disappears
+   *    and selection resets to `bypass`.
+   * 4. Switch preset to `pi-gemini`; verify the Approval radiogroup hides.
+   * 5. Switch back to `claude`, select `ask`, fill Task, and press Enter;
+   *    verify `POST /api/riff` carries `approval: "ask"`.
+   */
+  test("Approval segmented selector tracks resolved CLI capabilities and submits chosen mode", async ({ page }) => {
+    const { spawnBodies } = await mockBackend(page, {
+      ...OK_SPAWN,
+      agentPresets: APPROVAL_AGENT_PRESETS,
+      gigPresetsDoc: APPROVAL_GIG_DOC,
+    });
+    await gotoTerminal(page);
+    await openViaPalette(page);
+
+    const group = page.getByRole("radiogroup", { name: "Approval mode" });
+    await expect(group).toBeVisible({ timeout: 5_000 });
+    await expect(group.getByRole("radio", { name: "bypass" })).toHaveAttribute("aria-checked", "true");
+    await expect(group.getByRole("radio", { name: "ask" })).toBeVisible();
+    await expect(group.getByRole("radio", { name: "plan" })).toBeVisible();
+
+    await group.getByRole("radio", { name: "plan" }).click();
+    await expect(group.getByRole("radio", { name: "plan" })).toHaveAttribute("aria-checked", "true");
+
+    await page.getByLabel("Agent preset").selectOption("codex");
+    await expect(group.getByRole("radio", { name: "plan" })).toHaveCount(0);
+    await expect(group.getByRole("radio", { name: "bypass" })).toHaveAttribute("aria-checked", "true");
+
+    await page.getByLabel("Agent preset").selectOption("pi-gemini");
+    await expect(group).toHaveCount(0);
+
+    await page.getByLabel("Agent preset").selectOption("claude");
+    await expect(group).toBeVisible();
+    await group.getByRole("radio", { name: "ask" }).click();
+
+    const task = page.getByLabel("Task");
+    await task.fill("ask before editing");
+    await task.press("Enter");
+
+    await expect(page).toHaveURL(new RegExp(`/${SERVER}/7(?:$|[/?#])`), { timeout: 5_000 });
+    await expect.poll(() => spawnBodies().length).toBeGreaterThan(0);
+    expect(spawnBodies()[0]).toMatchObject({
+      task: "ask before editing",
+      session: "dev",
+      agent_preset: "claude",
+      approval: "ask",
+    });
+  });
+
+  /**
+   * Proves: at phone width (375×812), the Approval segmented selector in
+   * SpawnAgentDialog fits cleanly within the viewport without horizontal overflow.
+   *
+   * Steps:
+   * 1. Set viewport to 375×812, mock backend with `APPROVAL_GIG_DOC`, and
+   *    gotoTerminal; openViaPalette.
+   * 2. Verify the Approval radiogroup is visible and document has no horizontal overflow.
+   * 3. Click `plan` and submit via the Spawn button; verify `approval: "plan"`.
+   */
+  test("mobile viewport renders Approval selector without horizontal overflow", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const { spawnBodies } = await mockBackend(page, {
+      ...OK_SPAWN,
+      agentPresets: APPROVAL_AGENT_PRESETS,
+      gigPresetsDoc: APPROVAL_GIG_DOC,
+    });
+    await gotoTerminal(page);
+    await openViaPalette(page);
+
+    const group = page.getByRole("radiogroup", { name: "Approval mode" });
+    await expect(group).toBeVisible({ timeout: 5_000 });
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+
+    await group.getByRole("radio", { name: "plan" }).click();
+    await page.getByRole("button", { name: /^spawn$/i }).click();
+
+    await expect.poll(() => spawnBodies().length).toBeGreaterThan(0);
+    expect(spawnBodies()[0]).toMatchObject({ session: "dev", approval: "plan" });
   });
 });
