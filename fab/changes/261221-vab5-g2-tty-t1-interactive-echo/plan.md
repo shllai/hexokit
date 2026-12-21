@@ -66,11 +66,11 @@ A concise T1 attribution and before/after evidence report MUST be committed unde
 
 ### Phase 3: Integration & Edge Cases
 
-- [ ] T004 Run Fast-Feedback-bounded HexoKit checks (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E) and paired Before/After benchmarks (`surface-echo` idle + under flood, `surfaces-4`, `surfaces-16`, `switch`, `flood_tui_5s` on local and `--wan`) confirming local idle echo `p50 ≤ 21 ms` and `p99 ≤ 40 ms` with no control regressions or stop-rule violations <!-- R4 -->
+- [x] T004 Run Fast-Feedback-bounded HexoKit checks (`just lint`, `just test-backend-race`, `just test-frontend`, `just build`, targeted E2E) and paired Before/After benchmarks (`surface-echo` idle + under flood, `surfaces-4`, `surfaces-16`, `switch`, `flood_tui_5s` on local and `--wan`) confirming local idle echo `p50 ≤ 21 ms` and `p99 ≤ 40 ms` with no control regressions or stop-rule violations <!-- R4 -->
 
 ### Phase 4: Polish
 
-- [ ] T005 Write the T1 evidence & attribution report in `fab/plans/sahil/perf/26-12-21-g2-tty-t1-results.md` citing all SHAs, traces, test logs, and `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T1/<session>/` artifacts and record findings for `g2-review` <!-- R5 -->
+- [x] T005 Write the T1 evidence & attribution report in `fab/plans/sahil/perf/26-12-21-g2-tty-t1-results.md` citing all SHAs, traces, test logs, and `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T1/<session>/` artifacts and record findings for `g2-review` <!-- R5 -->
 
 ## Acceptance
 
