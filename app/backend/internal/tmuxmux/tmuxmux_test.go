@@ -428,6 +428,98 @@ func TestAckBytesBatching(t *testing.T) {
 	}
 }
 
+func TestFlushCreditAndInitialCredit(t *testing.T) {
+	openCredits := make(chan uint32, 4)
+	credits := make(chan uint32, 4)
+	p := NewPool(WithDialer(func(ctx context.Context, server string) (*Transport, error) {
+		fp, tr := newFakePeer()
+		go func() {
+			_ = fp.sendHello(1)
+			for {
+				op, sid, payload, err := fp.readFrame()
+				if err != nil {
+					return
+				}
+				switch op {
+				case OpOpen:
+					var req openPayloadJSON
+					_ = json.Unmarshal(payload, &req)
+					openCredits <- req.InitialCredit
+					_ = fp.sendJSON(OpOpened, sid, OpenedInfo{Session: "s", WindowID: req.WindowID, ClientName: fmt.Sprintf("mux-1-%d", sid)})
+				case OpCredit:
+					credits <- binary.BigEndian.Uint32(payload)
+				}
+			}
+		}()
+		return tr, nil
+	}))
+	p.Enable()
+	defer p.CloseAll()
+
+	h, err := p.Open(context.Background(), "srv", OpenReq{
+		WindowID:      "@1",
+		InitialCredit: FlowControlInitialCredit,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer h.Close()
+
+	select {
+	case ic := <-openCredits:
+		if ic != FlowControlInitialCredit {
+			t.Fatalf("OP_OPEN initial_credit = %d, want %d", ic, FlowControlInitialCredit)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for OP_OPEN")
+	}
+
+	// Oversized InitialCredit clamps to MaxInitialCredit.
+	hClamped, err := p.Open(context.Background(), "srv", OpenReq{
+		WindowID:      "@2",
+		InitialCredit: MaxInitialCredit * 4,
+	})
+	if err != nil {
+		t.Fatalf("Open clamped: %v", err)
+	}
+	defer hClamped.Close()
+
+	select {
+	case ic := <-openCredits:
+		if ic != MaxInitialCredit {
+			t.Fatalf("clamped OP_OPEN initial_credit = %d, want %d", ic, MaxInitialCredit)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for clamped OP_OPEN")
+	}
+
+	// Sub-threshold AckBytes stays buffered until FlushCredit is called.
+	h.AckBytes(4096)
+	select {
+	case c := <-credits:
+		t.Fatalf("unexpected OP_CREDIT before FlushCredit: %d", c)
+	case <-time.After(30 * time.Millisecond):
+	}
+
+	h.FlushCredit()
+	select {
+	case c := <-credits:
+		if c != 4096 {
+			t.Fatalf("FlushCredit OP_CREDIT = %d, want 4096", c)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for flushed OP_CREDIT")
+	}
+
+	// Repeated FlushCredit with zero remainder emits nothing.
+	h.FlushCredit()
+	select {
+	case c := <-credits:
+		t.Fatalf("unexpected OP_CREDIT on empty FlushCredit: %d", c)
+	case <-time.After(30 * time.Millisecond):
+	}
+}
+
 func TestAntiHOLIsolation(t *testing.T) {
 	var peer *fakePeer
 	ready := make(chan struct{})

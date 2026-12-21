@@ -156,13 +156,18 @@ type openOp struct {
 	// by RelayMux on socket reconnects and suspension resumes so a stale or
 	// sleeping viewer never yanks active viewers back to an old tab.
 	NoSelect bool `json:"noSelect,omitempty"`
+	// FlowControl opts the stream into browser write-completion backpressure:
+	// the server withholds tmuxmux AckBytes (and pauses legacy PTY bulk drain
+	// above creditWindow) until the client reports written bytes via {"op":"ack"}.
+	FlowControl bool `json:"flowControl,omitempty"`
 }
 
 // controlIn is the shape read from every JSON control frame to discriminate the
 // op before unmarshalling into the specific op struct. `id`/`cols`/`rows` are
-// shared across resize/close so one decode covers them; `isolate` and `noSelect`
-// ride the open op (an open is rebuilt from this decode field-by-field, so a
-// field added to openOp must be added here too or it is silently dropped).
+// shared across resize/close so one decode covers them; `isolate`, `noSelect`,
+// and `flowControl` ride the open op (an open is rebuilt from this decode
+// field-by-field, so a field added to openOp must be added here too or it is
+// silently dropped). `bytes` rides the client→server `ack` op.
 type controlIn struct {
 	Op           string  `json:"op"`
 	ID           uint32  `json:"id"`
@@ -172,6 +177,8 @@ type controlIn struct {
 	Rows         uint16  `json:"rows"`
 	Isolate      bool    `json:"isolate,omitempty"`
 	NoSelect     bool    `json:"noSelect,omitempty"`
+	FlowControl  bool    `json:"flowControl,omitempty"`
+	Bytes        uint32  `json:"bytes,omitempty"`
 	Seq          uint64  `json:"seq,omitempty"`
 	ClientMonoMs float64 `json:"clientMonoMs,omitempty"`
 }
@@ -308,9 +315,10 @@ type closedFrame struct {
 // JSON text frame) rides the priority tier; `data` (a binary payload, already
 // prefixed with the u32 BE stream id) is bulk unless len ≤ shortFrameMax.
 type outFrame struct {
-	control     []byte // non-nil ⇒ a JSON text control frame (always priority)
-	data        []byte // non-nil ⇒ a binary data frame (already stream-id-prefixed)
-	creditBytes uint32 // non-zero ⇒ AckBytes after successful socket write
+	control               []byte // non-nil ⇒ a JSON text control frame (always priority)
+	data                  []byte // non-nil ⇒ a binary data frame (already stream-id-prefixed)
+	creditBytes           uint32 // non-zero ⇒ AckBytes after write (when flowControl is false)
+	reconcileSwitchCredit bool   // true on post-switch opened ⇒ flush pre-switch in-flight credit
 }
 
 func (f outFrame) isText() bool { return f.control != nil }
@@ -344,6 +352,12 @@ type stream struct {
 	switchMu  sync.Mutex
 	switchSeq atomic.Uint64
 
+	// Client-ack flow control state (enabled when open carries flowControl:true).
+	flowControl      bool
+	creditWindow     uint32
+	ackMu            sync.Mutex
+	inFlightAckBytes uint32
+
 	ptmx    *os.File
 	cancel  context.CancelFunc
 	cmd     *exec.Cmd
@@ -373,6 +387,33 @@ func (st *stream) getTraceTarget() (string, bool, bool) {
 	st.traceMu.Lock()
 	defer st.traceMu.Unlock()
 	return st.traceWindowID, st.traceIsolate, st.traceIsSwitch
+}
+
+func (st *stream) noteWrittenBytes(n uint32) {
+	if n == 0 {
+		return
+	}
+	st.ackMu.Lock()
+	st.inFlightAckBytes += n
+	st.ackMu.Unlock()
+}
+
+func (st *stream) legacyBulkPaused() bool {
+	if !st.flowControl || st.muxHandle != nil || st.creditWindow == 0 {
+		return false
+	}
+	st.ackMu.Lock()
+	paused := st.inFlightAckBytes >= st.creditWindow
+	st.ackMu.Unlock()
+	return paused
+}
+
+func (st *stream) reconcileAndResetInFlight() uint32 {
+	st.ackMu.Lock()
+	rem := st.inFlightAckBytes
+	st.inFlightAckBytes = 0
+	st.ackMu.Unlock()
+	return rem
 }
 
 // attachRegistry maps the pid of each relay-forked attach process (and the
@@ -659,28 +700,32 @@ func (s *Server) handleTerminalsWS(w http.ResponseWriter, r *http.Request) {
 		switch ctl.Op {
 		case "open":
 			tc.startStream(openOp{
-				Op:       ctl.Op,
-				ID:       ctl.ID,
-				Server:   ctl.Server,
-				WindowID: ctl.WindowID,
-				Cols:     ctl.Cols,
-				Rows:     ctl.Rows,
-				Isolate:  ctl.Isolate,
-				NoSelect: ctl.NoSelect,
+				Op:          ctl.Op,
+				ID:          ctl.ID,
+				Server:      ctl.Server,
+				WindowID:    ctl.WindowID,
+				Cols:        ctl.Cols,
+				Rows:        ctl.Rows,
+				Isolate:     ctl.Isolate,
+				NoSelect:    ctl.NoSelect,
+				FlowControl: ctl.FlowControl,
 			})
 		case "switch":
 			tc.switchStream(openOp{
-				Op:       ctl.Op,
-				ID:       ctl.ID,
-				Server:   ctl.Server,
-				WindowID: ctl.WindowID,
-				Cols:     ctl.Cols,
-				Rows:     ctl.Rows,
-				Isolate:  ctl.Isolate,
-				NoSelect: ctl.NoSelect,
+				Op:          ctl.Op,
+				ID:          ctl.ID,
+				Server:      ctl.Server,
+				WindowID:    ctl.WindowID,
+				Cols:        ctl.Cols,
+				Rows:        ctl.Rows,
+				Isolate:     ctl.Isolate,
+				NoSelect:    ctl.NoSelect,
+				FlowControl: ctl.FlowControl,
 			})
 		case "resize":
 			tc.resizeStream(ctl.ID, ctl.Cols, ctl.Rows)
+		case "ack":
+			tc.ackStream(ctl.ID, ctl.Bytes)
 		case "close":
 			tc.closeStream(ctl.ID, closeNormal, "closed")
 		case "ping":
@@ -784,10 +829,16 @@ func (tc *terminalsConn) startStream(op openOp) {
 		return
 	default:
 	}
+	var creditWindow uint32
+	if op.FlowControl {
+		creditWindow = tmuxmux.FlowControlInitialCredit
+	}
 	st := &stream{
-		id:     op.ID,
-		queue:  make(chan outFrame, streamQueueDepth),
-		closed: make(chan struct{}),
+		id:           op.ID,
+		queue:        make(chan outFrame, streamQueueDepth),
+		closed:       make(chan struct{}),
+		flowControl:  op.FlowControl,
+		creditWindow: creditWindow,
 	}
 	if tc.traceSwitch {
 		st.setTraceTarget(op.WindowID, op.Isolate, false)
@@ -876,10 +927,17 @@ func (tc *terminalsConn) switchStream(op openOp) {
 		return
 	}
 
+	fc := op.FlowControl || (old != nil && old.flowControl)
+	var creditWindow uint32
+	if fc {
+		creditWindow = tmuxmux.FlowControlInitialCredit
+	}
 	newSt := &stream{
-		id:     op.ID,
-		queue:  make(chan outFrame, streamQueueDepth),
-		closed: make(chan struct{}),
+		id:           op.ID,
+		queue:        make(chan outFrame, streamQueueDepth),
+		closed:       make(chan struct{}),
+		flowControl:  fc,
+		creditWindow: creditWindow,
 	}
 	if tc.traceSwitch {
 		newSt.setTraceTarget(op.WindowID, op.Isolate, true)
@@ -1246,11 +1304,12 @@ func (tc *terminalsConn) attachMuxStream(op openOp, st *stream, server string, f
 		}
 	}
 	handle, err := tc.s.muxPool().Open(openCtx, server, tmuxmux.OpenReq{
-		WindowID: op.WindowID,
-		Cols:     cols,
-		Rows:     rows,
-		Isolate:  isolate,
-		NoSelect: op.NoSelect,
+		WindowID:      op.WindowID,
+		Cols:          cols,
+		Rows:          rows,
+		Isolate:       isolate,
+		NoSelect:      op.NoSelect,
+		InitialCredit: st.creditWindow,
 	})
 	openCancel()
 	if err != nil {
@@ -1328,7 +1387,10 @@ func (tc *terminalsConn) pumpMux(st *stream) {
 			}
 			if ev.Opened != nil {
 				select {
-				case st.queue <- outFrame{control: mustMarshalOpened(st.id, true)}:
+				case st.queue <- outFrame{
+					control:               mustMarshalOpened(st.id, true),
+					reconcileSwitchCredit: st.flowControl,
+				}:
 					tc.signalWake()
 				case <-st.closed:
 					return
@@ -1621,8 +1683,20 @@ func (tc *terminalsConn) drainReady() (bool, error) {
 			if err := tc.writeFrame(f); err != nil {
 				return wrote, err
 			}
-			if f.creditBytes > 0 && st.muxHandle != nil {
-				st.muxHandle.AckBytes(f.creditBytes)
+			if f.reconcileSwitchCredit && st.muxHandle != nil {
+				// OP_SWITCH preserves c->mux_credit in tmux; flush pre-switch
+				// in-flight bytes so a switch away from a credit-exhausted
+				// flood never stalls at mux_need_initial_paint.
+				if rem := st.reconcileAndResetInFlight(); rem > 0 {
+					st.muxHandle.AckBytes(rem)
+				}
+				st.muxHandle.FlushCredit()
+			} else if !f.isText() && len(f.data) > 4 {
+				if st.flowControl {
+					st.noteWrittenBytes(uint32(len(f.data) - 4))
+				} else if f.creditBytes > 0 && st.muxHandle != nil {
+					st.muxHandle.AckBytes(f.creditBytes)
+				}
 			}
 			wrote = true
 		}
@@ -1635,12 +1709,21 @@ func (tc *terminalsConn) drainReady() (bool, error) {
 		if !hasBulk[i] {
 			continue
 		}
+		if streams[i].legacyBulkPaused() {
+			streams[i].peeked = stashedBulk[i]
+			streams[i].hasPeeked = true
+			continue
+		}
 		frame := coalesceBulk(streams[i], stashedBulk[i])
 		if err := tc.writeFrame(frame); err != nil {
 			return wrote, err
 		}
-		if frame.creditBytes > 0 && streams[i].muxHandle != nil {
-			streams[i].muxHandle.AckBytes(frame.creditBytes)
+		if len(frame.data) > 4 {
+			if streams[i].flowControl {
+				streams[i].noteWrittenBytes(uint32(len(frame.data) - 4))
+			} else if frame.creditBytes > 0 && streams[i].muxHandle != nil {
+				streams[i].muxHandle.AckBytes(frame.creditBytes)
+			}
 		}
 		wrote = true
 	}
@@ -1707,6 +1790,49 @@ func (tc *terminalsConn) resizeStream(id uint32, cols, rows uint16) {
 		return
 	}
 	_ = pty.Setsize(ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+}
+
+// ackStream processes a client {"op":"ack","id":id,"bytes":n} confirmation
+// emitted after xterm.js finishes writing n uncompressed bytes. Excess acks are
+// clamped to inFlightAckBytes so a client cannot inflate tmux credit.
+func (tc *terminalsConn) ackStream(id, bytes uint32) {
+	if bytes == 0 {
+		return
+	}
+	tc.mu.Lock()
+	st := tc.streams[id]
+	var muxHandle *tmuxmux.StreamHandle
+	if st != nil {
+		muxHandle = st.muxHandle
+	}
+	tc.mu.Unlock()
+	if st == nil || !st.flowControl {
+		return
+	}
+
+	st.ackMu.Lock()
+	acked := bytes
+	if acked > st.inFlightAckBytes {
+		acked = st.inFlightAckBytes
+	}
+	st.inFlightAckBytes -= acked
+	remaining := st.inFlightAckBytes
+	window := st.creditWindow
+	st.ackMu.Unlock()
+
+	if acked == 0 {
+		return
+	}
+	if muxHandle != nil {
+		muxHandle.AckBytes(acked)
+		if remaining == 0 {
+			muxHandle.FlushCredit()
+		}
+		return
+	}
+	if remaining < window {
+		tc.signalWake()
+	}
 }
 
 // closeStream tears down a live stream and emits a `closed` control event. Safe

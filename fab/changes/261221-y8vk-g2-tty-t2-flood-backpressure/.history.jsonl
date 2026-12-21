@@ -1,0 +1,22 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-21T15:11:52Z"}
+{"args":"Execute T2 from /home/ubuntu/.local/share/hexokit/perf/g2-261220/plan.md targeting hexokit-perf only. Scope: Fix root cause of zstd dumping 17.2 MB into xterm.js WriteBuffer during heavy flood (WAN cat 20MB and surface-echo under flood). Bound in-flight WriteBuffer backlog via terminal.write callback backpressure / AckBytes gating on xterm write completion (ensuring credit window handles BDP without WAN stalls), and yield/slice browser decode/write work so focused keystrokes and neighbors stay responsive. Never discard terminal data.","cmd":"fab-new","event":"command","ts":"2026-12-21T15:11:52Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-21T15:14:36Z"}
+{"delta":"-0.1","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-21T15:15:08Z"}
+{"action":"exit","duration_s":196,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-21T15:15:08Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-21T15:20:11Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-21T15:21:07Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-21T15:30:27Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-21T15:32:03Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-21T15:37:12Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-21T16:12:24Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-21T16:57:56Z"}
+{"action":"exit","driver":"fab-fff","duration_s":5809,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-21T16:57:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-21T16:57:56Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"078f8236","rung":"pane","stage":"review","ts":"2026-12-21T16:59:31Z"}
+{"action":"end","cli":"pi","duration_s":414,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"078f8236","rung":"pane","stage":"review","state":"done","ts":"2026-12-21T17:06:25Z"}
+{"action":"exit","driver":"fab-fff","duration_s":529,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-21T17:06:45Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-21T17:06:45Z"}
+{"event":"review","result":"passed","ts":"2026-12-21T17:06:45Z"}
+{"action":"exit","driver":"fab-fff","duration_s":81,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-21T17:08:06Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-21T17:08:06Z"}
+{"action":"exit","driver":"git-pr","duration_s":62,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-21T17:09:08Z"}

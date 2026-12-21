@@ -167,6 +167,8 @@ func (p *Pool) Open(ctx context.Context, server string, req OpenReq) (*StreamHan
 	credit := req.InitialCredit
 	if credit == 0 {
 		credit = DefaultInitialCredit
+	} else if credit > MaxInitialCredit {
+		credit = MaxInitialCredit
 	}
 	payload, err := json.Marshal(openPayloadJSON{
 		WindowID:      req.WindowID,

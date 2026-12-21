@@ -252,6 +252,26 @@ func (h *StreamHandle) AckBytes(n uint32) {
 	_ = h.conn.writeFrame(OpCredit, h.id, payload[:])
 }
 
+// FlushCredit immediately emits OP_CREDIT for any sub-threshold unacknowledged
+// drained bytes accumulated via AckBytes. Used on in-place OP_SWITCH and idle
+// drain so tmux never remains stalled at mux_credit == 0.
+func (h *StreamHandle) FlushCredit() {
+	if h.closedLocally.Load() {
+		return
+	}
+	h.creditMu.Lock()
+	if h.closedLocally.Load() || h.unackedBytes == 0 {
+		h.creditMu.Unlock()
+		return
+	}
+	add := h.unackedBytes
+	h.unackedBytes = 0
+	h.creditMu.Unlock()
+
+	payload := encodeCreditPayload(add)
+	_ = h.conn.writeFrame(OpCredit, h.id, payload[:])
+}
+
 // SwitchAsync sends OP_SWITCH without waiting for OP_OPENED; the resulting
 // OP_OPENED (or OP_CLOSED) flows strictly in wire order through Events().
 func (h *StreamHandle) SwitchAsync(req SwitchReq) error {

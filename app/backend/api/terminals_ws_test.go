@@ -2434,3 +2434,397 @@ func TestTerminalsWS_TraceSwitchOptInClockSyncAndPayloadFreeStages(t *testing.T)
 		}
 	}
 }
+
+func TestTerminalsWS_FlowControlAckGatingClampingAndSwitchReconcile(t *testing.T) {
+	var writeMu sync.Mutex
+	openCredits := make(chan uint32, 8)
+	creditEvents := make(chan uint32, 32)
+	var switchPaintWaiting atomic.Bool
+	var switchPaintSID atomic.Uint32
+	var switchCreditAccum atomic.Uint32
+	var sendFn func(op uint8, sid uint32, payload []byte) error
+
+	pool := tmuxmux.NewPool(tmuxmux.WithDialer(func(ctx context.Context, server string) (*tmuxmux.Transport, error) {
+		c2pR, c2pW := io.Pipe()
+		p2cR, p2cW := io.Pipe()
+		send := func(op uint8, sid uint32, payload []byte) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return testMuxWriteFrame(p2cW, op, sid, payload)
+		}
+		sendFn = send
+		go func() {
+			hello, _ := json.Marshal(tmuxmux.HelloInfo{V: 1, PID: 100, MuxPID: 201, Features: []string{"stream-mux"}})
+			_ = send(tmuxmux.OpHello, 0, hello)
+			for {
+				op, sid, payload, err := testMuxReadFrame(c2pR)
+				if err != nil {
+					return
+				}
+				switch op {
+				case tmuxmux.OpOpen:
+					var req struct {
+						WindowID      string `json:"window_id"`
+						InitialCredit uint32 `json:"initial_credit"`
+					}
+					_ = json.Unmarshal(payload, &req)
+					openCredits <- req.InitialCredit
+					opened, _ := json.Marshal(tmuxmux.OpenedInfo{Session: "home", WindowID: req.WindowID, ClientName: fmt.Sprintf("mux-201-%d", sid)})
+					_ = send(tmuxmux.OpOpened, sid, opened)
+					// Emit 24 KiB (> CreditBatchThreshold) so write-time acking would immediately emit OP_CREDIT.
+					chunk := bytes.Repeat([]byte("A"), 4096)
+					for range 6 {
+						_ = send(tmuxmux.OpDataOut, sid, chunk)
+					}
+				case tmuxmux.OpSwitch:
+					var req struct {
+						WindowID string `json:"window_id"`
+					}
+					_ = json.Unmarshal(payload, &req)
+					switchPaintSID.Store(sid)
+					switchCreditAccum.Store(0)
+					switchPaintWaiting.Store(true)
+					opened, _ := json.Marshal(tmuxmux.OpenedInfo{Session: "other", WindowID: req.WindowID, ClientName: fmt.Sprintf("mux-201-%d", sid)})
+					_ = send(tmuxmux.OpOpened, sid, opened)
+				case tmuxmux.OpCredit:
+					if len(payload) == 4 {
+						add := binary.BigEndian.Uint32(payload)
+						creditEvents <- add
+						if switchPaintWaiting.Load() && sid == switchPaintSID.Load() {
+							if switchCreditAccum.Add(add) >= 24576 && switchPaintWaiting.Swap(false) {
+								_ = send(tmuxmux.OpDataOut, sid, []byte("WIN_TWO_AFTER_CREDIT"))
+							}
+						}
+					}
+				case tmuxmux.OpClose:
+					closed, _ := json.Marshal(tmuxmux.ClosedInfo{Code: 1000, Reason: "closed"})
+					_ = send(tmuxmux.OpClosed, sid, closed)
+				}
+			}
+		}()
+		return &tmuxmux.Transport{
+			Stdin:  c2pW,
+			Stdout: p2cR,
+			Close: func() error {
+				_ = c2pW.Close()
+				_ = c2pR.Close()
+				_ = p2cW.Close()
+				_ = p2cR.Close()
+				return nil
+			},
+		}, nil
+	}))
+	pool.Enable()
+	defer pool.CloseAll()
+	_ = sendFn
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	router, s := NewTestRouterAndServer(logger, &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
+	s.tmuxMuxPool = pool
+	s.probeBinaryFeaturesFn = func(context.Context) tmux.Features { return tmux.Features{StreamMux: true} }
+	s.serverFeaturesFn = func(context.Context, string) tmux.Features { return tmux.Features{StreamMux: true} }
+
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	drainBinaryBytes := func(t *testing.T, conn *websocket.Conn, want int) {
+		t.Helper()
+		var got int
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		for got < want {
+			mt, msg, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatalf("ReadMessage (got %d/%d): %v", got, want, err)
+			}
+			if mt == websocket.BinaryMessage && len(msg) > 4 {
+				got += len(msg) - 4
+			}
+		}
+	}
+
+	t.Run("flowControl gates OP_CREDIT on client ack and clamps excess", func(t *testing.T) {
+		t.Setenv("RK_TERMINAL_MUX", "mux")
+		conn := dialTerminals(t, ts)
+		defer conn.Close()
+
+		openBody, _ := json.Marshal(openOp{
+			Op:          "open",
+			ID:          7,
+			Server:      "muxsrv",
+			WindowID:    "@1",
+			Cols:        100,
+			Rows:        30,
+			FlowControl: true,
+		})
+		if err := conn.WriteMessage(websocket.TextMessage, openBody); err != nil {
+			t.Fatalf("write open: %v", err)
+		}
+
+		select {
+		case ic := <-openCredits:
+			if ic != tmuxmux.FlowControlInitialCredit {
+				t.Fatalf("OP_OPEN initial_credit = %d, want %d", ic, tmuxmux.FlowControlInitialCredit)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for OP_OPEN")
+		}
+
+		// Receive all 24 KiB on the WS without sending {"op":"ack"}.
+		drainBinaryBytes(t, conn, 24576)
+
+		// Server must NOT emit OP_CREDIT before the client acks.
+		select {
+		case c := <-creditEvents:
+			t.Fatalf("unexpected OP_CREDIT before client ack: %d", c)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		// Ack 16 KiB -> emits OP_CREDIT(16384).
+		ack1, _ := json.Marshal(controlIn{Op: "ack", ID: 7, Bytes: 16384})
+		if err := conn.WriteMessage(websocket.TextMessage, ack1); err != nil {
+			t.Fatalf("write ack1: %v", err)
+		}
+		select {
+		case c := <-creditEvents:
+			if c != 16384 {
+				t.Fatalf("OP_CREDIT = %d, want 16384", c)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for OP_CREDIT after ack1")
+		}
+
+		// Send bogus oversized ack -> must clamp to remaining 8192 and flush on idle.
+		ackBig, _ := json.Marshal(controlIn{Op: "ack", ID: 7, Bytes: 999999})
+		if err := conn.WriteMessage(websocket.TextMessage, ackBig); err != nil {
+			t.Fatalf("write ackBig: %v", err)
+		}
+		select {
+		case c := <-creditEvents:
+			if c != 8192 {
+				t.Fatalf("clamped OP_CREDIT = %d, want 8192", c)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for clamped OP_CREDIT")
+		}
+
+		// No extra credit emitted beyond clamped total.
+		select {
+		case c := <-creditEvents:
+			t.Fatalf("unexpected extra OP_CREDIT after clamping: %d", c)
+		case <-time.After(50 * time.Millisecond):
+		}
+	})
+
+	t.Run("OP_SWITCH reconciles unacked pre-switch credit to unblock initial paint", func(t *testing.T) {
+		t.Setenv("RK_TERMINAL_MUX", "mux")
+		conn := dialTerminals(t, ts)
+		defer conn.Close()
+
+		openBody, _ := json.Marshal(openOp{
+			Op:          "open",
+			ID:          8,
+			Server:      "muxsrv",
+			WindowID:    "@1",
+			Cols:        100,
+			Rows:        30,
+			FlowControl: true,
+		})
+		if err := conn.WriteMessage(websocket.TextMessage, openBody); err != nil {
+			t.Fatalf("write open: %v", err)
+		}
+		<-openCredits
+		drainBinaryBytes(t, conn, 24576)
+
+		// Drain any stray credit events channel entries.
+		for len(creditEvents) > 0 {
+			<-creditEvents
+		}
+
+		// Switch without acking any of the 24 KiB. Fake peer withholds WIN_TWO_AFTER_CREDIT
+		// until OP_CREDIT reconciles all 24576 bytes (mirroring mux_need_initial_paint).
+		swBody, _ := json.Marshal(openOp{
+			Op:          "switch",
+			ID:          8,
+			Server:      "muxsrv",
+			WindowID:    "@2",
+			Cols:        100,
+			Rows:        30,
+			FlowControl: true,
+		})
+		if err := conn.WriteMessage(websocket.TextMessage, swBody); err != nil {
+			t.Fatalf("write switch: %v", err)
+		}
+
+		var sawOpened bool
+		var postSwitch bytes.Buffer
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		for !bytes.Contains(postSwitch.Bytes(), []byte("WIN_TWO_AFTER_CREDIT")) {
+			mt, msg, err := conn.ReadMessage()
+			if err != nil {
+				t.Fatalf("ReadMessage waiting for post-switch paint: %v (sawOpened=%v got=%q)", err, sawOpened, postSwitch.String())
+			}
+			if mt == websocket.TextMessage {
+				var ctl struct {
+					Op string `json:"op"`
+				}
+				if json.Unmarshal(msg, &ctl) == nil && ctl.Op == "opened" {
+					sawOpened = true
+				}
+			} else if mt == websocket.BinaryMessage && sawOpened && len(msg) > 4 {
+				postSwitch.Write(msg[4:])
+			}
+		}
+	})
+
+	t.Run("omitting flowControl preserves write-time OP_CREDIT and DefaultInitialCredit", func(t *testing.T) {
+		t.Setenv("RK_TERMINAL_MUX", "mux")
+		conn := dialTerminals(t, ts)
+		defer conn.Close()
+
+		for len(creditEvents) > 0 {
+			<-creditEvents
+		}
+		openStream(t, conn, 9, "muxsrv", "@1", 100, 30)
+		select {
+		case ic := <-openCredits:
+			if ic != tmuxmux.DefaultInitialCredit {
+				t.Fatalf("legacy-client OP_OPEN initial_credit = %d, want %d", ic, tmuxmux.DefaultInitialCredit)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for OP_OPEN")
+		}
+		drainBinaryBytes(t, conn, 24576)
+
+		select {
+		case c := <-creditEvents:
+			if c < tmuxmux.CreditBatchThreshold {
+				t.Fatalf("write-time OP_CREDIT = %d, want >= %d", c, tmuxmux.CreditBatchThreshold)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for write-time OP_CREDIT")
+		}
+	})
+}
+
+func TestScheduler_LegacyFlowControlPausesBulkAndResumesOnAck(t *testing.T) {
+	const (
+		floodID uint32 = 1
+		echoID  uint32 = 2
+	)
+
+	var writtenMu sync.Mutex
+	var writtenFlood [][]byte
+	var writtenEcho [][]byte
+
+	tc := &terminalsConn{
+		streams: map[uint32]*stream{},
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
+		writeFrame: func(f outFrame) error {
+			if f.isText() || len(f.data) < 4 {
+				return nil
+			}
+			sid := binary.BigEndian.Uint32(f.data[:4])
+			payload := append([]byte(nil), f.data[4:]...)
+			writtenMu.Lock()
+			if sid == floodID {
+				writtenFlood = append(writtenFlood, payload)
+			} else if sid == echoID {
+				writtenEcho = append(writtenEcho, payload)
+			}
+			writtenMu.Unlock()
+			return nil
+		},
+	}
+
+	floodSt := &stream{
+		id:           floodID,
+		queue:        make(chan outFrame, streamQueueDepth),
+		closed:       make(chan struct{}),
+		flowControl:  true,
+		creditWindow: 8192,
+	}
+	echoSt := &stream{
+		id:           echoID,
+		queue:        make(chan outFrame, streamQueueDepth),
+		closed:       make(chan struct{}),
+		flowControl:  true,
+		creditWindow: 8192,
+	}
+	tc.streams[floodID] = floodSt
+	tc.streams[echoID] = echoSt
+
+	makeBinFrame := func(id uint32, b []byte) outFrame {
+		buf := make([]byte, 4+len(b))
+		binary.BigEndian.PutUint32(buf[:4], id)
+		copy(buf[4:], b)
+		return outFrame{data: buf}
+	}
+
+	// Enqueue 4 distinct 4096 B bulk chunks on floodSt (16 KiB > 8 KiB creditWindow)
+	// and 1 short 32 B frame on echoSt.
+	for i := range 4 {
+		chunk := bytes.Repeat([]byte{byte('A' + i)}, 4096)
+		floodSt.queue <- makeBinFrame(floodID, chunk)
+	}
+	echoSt.queue <- makeBinFrame(echoID, []byte("ECHO_1"))
+
+	// Drain until paused (no more frames writable).
+	for {
+		wrote, err := tc.drainReady()
+		if err != nil {
+			t.Fatalf("drainReady: %v", err)
+		}
+		if !wrote {
+			break
+		}
+	}
+
+	writtenMu.Lock()
+	if len(writtenFlood) != 2 {
+		t.Fatalf("paused flood writes = %d, want 2 (8192 B window)", len(writtenFlood))
+	}
+	if len(writtenEcho) != 1 || string(writtenEcho[0]) != "ECHO_1" {
+		t.Fatalf("echo writes = %q, want [ECHO_1]", writtenEcho)
+	}
+	writtenMu.Unlock()
+
+	// Sibling short frames must still drain while floodSt is paused.
+	echoSt.queue <- makeBinFrame(echoID, []byte("ECHO_2"))
+	wrote, err := tc.drainReady()
+	if err != nil || !wrote {
+		t.Fatalf("drainReady sibling echo = (%v, %v), want (true, nil)", wrote, err)
+	}
+	writtenMu.Lock()
+	if len(writtenEcho) != 2 || string(writtenEcho[1]) != "ECHO_2" {
+		t.Fatalf("echo writes after pause = %q, want [ECHO_1 ECHO_2]", writtenEcho)
+	}
+	if len(writtenFlood) != 2 {
+		t.Fatalf("flood must remain paused at 2 writes, got %d", len(writtenFlood))
+	}
+	writtenMu.Unlock()
+
+	// Ack 8192 B on floodSt -> remaining 2 chunks must drain in strict FIFO order (C then D).
+	tc.ackStream(floodID, 8192)
+	for {
+		wrote, err := tc.drainReady()
+		if err != nil {
+			t.Fatalf("drainReady post-ack: %v", err)
+		}
+		if !wrote {
+			break
+		}
+	}
+
+	writtenMu.Lock()
+	defer writtenMu.Unlock()
+	if len(writtenFlood) != 4 {
+		t.Fatalf("post-ack flood writes = %d, want 4", len(writtenFlood))
+	}
+	for i := range 4 {
+		wantByte := byte('A' + i)
+		if len(writtenFlood[i]) != 4096 || writtenFlood[i][0] != wantByte {
+			t.Fatalf("flood chunk %d corrupted/reordered: len=%d first=%q want=%q", i, len(writtenFlood[i]), writtenFlood[i][0], wantByte)
+		}
+	}
+}
