@@ -1,0 +1,58 @@
+id: ke8i
+name: 261221-ke8i-g2-tty-qualification-t5-t6
+created: 2026-12-21T23:09:48Z
+created_by: sahil-noon
+change_type: docs
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 10
+    acceptance_completed: 10
+confidence:
+    certain: 7
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 90.6
+        reversibility: 92.2
+        competence: 92.8
+        disambiguation: 91.1
+stage_metrics:
+    intake: {started_at: "2026-12-21T23:09:48Z", driver: fab-new, iterations: 1, completed_at: "2026-12-21T23:17:04Z", first_started_at: "2026-12-21T23:09:48Z", active_s: 156}
+    apply: {started_at: "2026-12-21T23:17:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-22T04:34:36Z", first_started_at: "2026-12-21T23:17:04Z", active_s: 19052}
+    review: {started_at: "2026-12-22T04:34:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-22T04:39:45Z", first_started_at: "2026-12-22T04:34:36Z", active_s: 309}
+    hydrate: {started_at: "2026-12-22T04:39:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-22T04:40:07Z", first_started_at: "2026-12-22T04:39:45Z", active_s: 22}
+    ship: {started_at: "2026-12-22T04:40:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-22T04:40:45Z", first_started_at: "2026-12-22T04:40:07Z", active_s: 38}
+prs:
+    - https://github.com/shllai/hexokit/pull/1512
+change_type_source: explicit
+base_branch: hexokit-perf
+true_impact:
+    added: 644
+    deleted: 0
+    net: 644
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-22T04:40:45Z"
+    computed_at_stage: ship
+summary: Executed G2 Live TTY Surfaces 4-round Local+WAN precheck matrix (32/32 valid cells) and published Interim Precheck HOLD report (2/6 PASS, 4/6 FAIL) targeting hexokit-perf.
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-22T04:40:45Z
