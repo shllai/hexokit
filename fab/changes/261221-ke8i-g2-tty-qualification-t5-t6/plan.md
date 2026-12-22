@@ -71,31 +71,35 @@ The qualification outcome MUST be documented at `fab/plans/sahil/perf/26-12-20-p
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Clean release `tmux` built from `f478ddf3a677a161a9533a099f44a71fc52cd3a2` has recorded SHA-256 and verified `stream-mux-paced` feature, every scored JSON records `git_sha: f675efbdfde2a819444d7504cfa7a04e4cde81ec` and `git_dirty: false`, and temporary detached worktree(s) are cleaned up
-- [ ] A-002 R2: All 32 logical cell-rounds (4 rounds × 4 cells × Local & WAN) completed from independently sharded ≤6 min units with explicit `--relay`/`--enc` flags, `fallback: false`, `wan.observed.verified: true` on all WAN runs, `lo` qdisc `noqueue` pre/post WAN, and raw shards + merged JSONs + logs preserved under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T5-precheck/`
-- [ ] A-003 R3: `aggregate.json` mechanically pools raw trial arrays (never averaging percentiles), reports medians and min–max spreads, compares before rounding, evaluates all 6 revised G2 targets & safeguards honestly, and strictly honors the precheck gate (HOLD & STOP on any failure; conditional T5 + T6 only on 6/6 pass)
-- [ ] A-004 R4: `fab/plans/sahil/perf/26-12-20-phase2-stabilization-and-tuning-results.md` contains exact provenance (including `shllai/tmux#7` `OPEN` PR state), historical 2/6 verdict kept separate, per-target scorecard, capacity table, T0 comparison, known gaps, reproducible next actions, and verified raw artifact paths
+- [x] A-001 R1: Clean release `tmux` built from `f478ddf3a677a161a9533a099f44a71fc52cd3a2` has recorded SHA-256 and verified `stream-mux-paced` feature, every scored JSON records `git_sha: f675efbdfde2a819444d7504cfa7a04e4cde81ec` and `git_dirty: false`, and temporary detached worktree(s) are cleaned up *(verified: `tmux-rel-f478ddf3/tmux` SHA-256 `73cad4eae...`, `#{hexokit_features}` includes `stream-mux-paced`, 32/32 merged + 160/160 unit JSONs have exact `git_sha` & `git_dirty: false`, `/tmp/hk-g2-qualify*` removed)*
+- [x] A-002 R2: All 32 logical cell-rounds (4 rounds × 4 cells × Local & WAN) completed from independently sharded ≤6 min units with explicit `--relay`/`--enc` flags, `fallback: false`, `wan.observed.verified: true` on all WAN runs, `lo` qdisc `noqueue` pre/post WAN, and raw shards + merged JSONs + logs preserved under `/home/ubuntu/.local/share/hexokit/perf/g2-261220/T5-precheck/` *(verified: 160/160 units `VALID`, durations 52–134 s, all 160 `commands.txt` lines carry explicit flags, 160/160 `wan-qdisc.log` checks `noqueue`)*
+- [x] A-003 R3: `aggregate.json` mechanically pools raw trial arrays (never averaging percentiles), reports medians and min–max spreads, compares before rounding, evaluates all 6 revised G2 targets & safeguards honestly, and strictly honors the precheck gate (HOLD & STOP on any failure; conditional T5 + T6 only on 6/6 pass) *(verified: `analyze-precheck.mjs` pools `trials_ms`, compares unrounded floats, scores 2/6 PASS / 4/6 FAIL → `INTERIM_PRECHECK_HOLD`, zero T5/T6 dirs created)*
+- [x] A-004 R4: `fab/plans/sahil/perf/26-12-20-phase2-stabilization-and-tuning-results.md` contains exact provenance (including `shllai/tmux#7` `OPEN` PR state), historical 2/6 verdict kept separate, per-target scorecard, capacity table, T0 comparison, known gaps, reproducible next actions, and verified raw artifact paths *(verified: all numbers cross-checked against `aggregate.json` & raw JSONs, `shllai/tmux#7` confirmed `OPEN`, every cited artifact path exists on disk)*
 
 ### Scenario Coverage
 
-- [ ] A-005 R2: Round-order balance (`A B D C`, `B C A D`, `C D B A`, `D A C B`) and 2×2 factorial comparisons (`A→B`, `C→D`, `A→C`, `B→D`, `A→D`) are preserved and reported for both Local and WAN
-- [ ] A-006 R4: `git diff origin/hexokit-perf -- app/ scripts/ configs/` is empty, `RK_TERMINAL_MUX=legacy` / `RK_TERMINAL_ENC=zstd` / tracing off / `configs/tmux/pinned-version.env` are unchanged, and `g2-review` on tmux server `hexokit` records the report path, artifact paths, and per-target results/blockers
+- [x] A-005 R2: Round-order balance (`A B D C`, `B C A D`, `C D B A`, `D A C B`) and 2×2 factorial comparisons (`A→B`, `C→D`, `A→C`, `B→D`, `A→D`) are preserved and reported for both Local and WAN *(verified: `progress.jsonl` matches Latin square order exactly for Local & WAN; § 5 reports 2×2 factorial & round-by-round paired diffs)*
+- [x] A-006 R4: `git diff origin/hexokit-perf -- app/ scripts/ configs/` is empty, `RK_TERMINAL_MUX=legacy` / `RK_TERMINAL_ENC=zstd` / tracing off / `configs/tmux/pinned-version.env` are unchanged, and `g2-review` on tmux server `hexokit` records the report path, artifact paths, and per-target results/blockers *(verified: 0-line code/script/config diff, `TMUX_VERSION=3.8a-hk5` & defaults untouched, `xk operator track -L hexokit show g2-review` records 2026-12-22T04:34:26Z summary)*
 
 ### Edge Cases & Error Handling
 
-- [ ] A-007 R2: Any timed-out, failed, or degraded shard is preserved on disk and disclosed transparently in the report rather than hidden or selectively dropped; zero live `xk serve` or user tmux servers were touched
-- [ ] A-008 R3: If any precheck target fails, zero overnight soak or T6 budget is spent and every skipped conditional T5/T6 item is explicitly listed under Known Gaps; if precheck passes, every endurance test runs with a declared deadline, periodic checkpoints, stall watchdog, and EXIT cleanup
+- [x] A-007 R2: Any timed-out, failed, or degraded shard is preserved on disk and disclosed transparently in the report rather than hidden or selectively dropped; zero live `xk serve` or user tmux servers were touched *(verified: 0/160 non-valid units, fail-closed `run-precheck.sh` with `unset TMUX TMUX_PANE` + isolated `TMUX_TMPDIR` per subprocess)*
+- [x] A-008 R3: If any precheck target fails, zero overnight soak or T6 budget is spent and every skipped conditional T5/T6 item is explicitly listed under Known Gaps; if precheck passes, every endurance test runs with a declared deadline, periodic checkpoints, stall watchdog, and EXIT cleanup *(verified: 0 soak/T6 runs executed, all skipped T5/T6 items & real-device/WAN gap listed in § 8)*
 
 ### Code Quality
 
-- [ ] A-009 Pattern consistency: Report structure, tables, provenance, and artifact layout follow the conventions established in `fab/plans/sahil/perf/26-12-19-phase2-stabilization-results.md` and `26-12-21-g2-tty-t0..t4-results.md`
-- [ ] A-010 No unnecessary duplication: Existing benchmark harness (`scripts/bench-terminal.sh`) and merger (`scripts/bench-terminal-report.mjs --merge`) are reused without duplicating or altering repo scripts
+- [x] A-009 Pattern consistency: Report structure, tables, provenance, and artifact layout follow the conventions established in `fab/plans/sahil/perf/26-12-19-phase2-stabilization-results.md` and `26-12-21-g2-tty-t0..t4-results.md` *(verified against `26-12-19-phase2-stabilization-results.md` and `26-12-21-g2-tty-t0-results.md`)*
+- [x] A-010 No unnecessary duplication: Existing benchmark harness (`scripts/bench-terminal.sh`) and merger (`scripts/bench-terminal-report.mjs --merge`) are reused without duplicating or altering repo scripts *(verified: `run-precheck.sh` invokes `just bench-terminal` and `scripts/bench-terminal-report.mjs --merge --strict`; zero diff in `scripts/`)*
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deferred Findings
+
+- should-fix — `fab/plans/sahil/perf/26-12-20-phase2-stabilization-and-tuning-results.md:154,158` — Two rows in Table 5.1 display deltas computed from rounded table cells instead of raw unrounded values in `aggregate.json`: `surfaces-16` All-Redraw Stress CPU Local (`A` median `38.95%`, not `39.0%`) gives `A→B = +6.35`, `A→C = -0.15`, `A→D = +6.45` (vs reported `+6.30`, `-0.20`, `+6.40`), and WAN `surface_echo_under_flood` `p99` gives `C→D = -32.31`, `A→C = +98.92` (vs reported `-32.32`, `+98.93`). Does not affect any scorecard target or verdict (`aggregate.json` compares raw floats before rounding).
 
 ## Assumptions
 
