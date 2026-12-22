@@ -1,6 +1,6 @@
 # The Grid Project | HexoKit feature inventory
 
-[Project plan](../26-12-22-the-grid-project.md) · [Native pane protocol v0](https://github.com/shllai/tmux/blob/a7f5ab17eb435eb33bae9242cc723e85d60fba57/docs/grid/protocol-v0.md) · Source review of HexoKit `04cc98cfa` and tmux `798e2488`, 22 December 2026.
+[Project plan](26-12-22-the-grid-project.md) · [Native pane protocol v0](https://github.com/shllai/tmux/blob/b17e16b84e562c0c3bc18f841660ab896417d053/docs/grid/protocol-v0.md) · Source review of HexoKit `04cc98cfa` and tmux `798e2488`, 22 December 2026.
 
 The first milestone is an interactive native pane in a reference client. Product readiness comes later. These proposed priorities come from code inspection. Runtime verification is still pending. Traditional tmux presentation and Board rendering are outside the project.
 

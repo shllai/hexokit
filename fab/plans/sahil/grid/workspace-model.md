@@ -1,6 +1,6 @@
 # The Grid Project | Workspace and surface specification
 
-22 December 2026 · [Project plan](../26-12-22-the-grid-project.md) · [Terminal feature inventory](feature-inventory.md) · [Native pane protocol v0](https://github.com/shllai/tmux/blob/a7f5ab17eb435eb33bae9242cc723e85d60fba57/docs/grid/protocol-v0.md)
+22 December 2026 · [Project plan](26-12-22-the-grid-project.md) · [Terminal feature inventory](feature-inventory.md) · [Native pane protocol v0](https://github.com/shllai/tmux/blob/b17e16b84e562c0c3bc18f841660ab896417d053/docs/grid/protocol-v0.md)
 
 **Design status.** The tab, surface and layout model below is the target for Grid. Omitting Groups, using embedded SQLite and the precise close and recovery rules are proposals for review. This document defines product behavior and the capabilities it requires from tmux. It does not freeze the storage format or change the v0 terminal wire protocol.
 
