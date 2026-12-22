@@ -4,9 +4,11 @@
 
 The first milestone is an interactive native pane in a reference client. Product readiness comes later. These proposed priorities come from code inspection. Runtime verification is still pending. Traditional tmux presentation and Board rendering are outside the project.
 
-## What a surface represents
+## What a terminal surface represents
 
-A session contains windows. A window can be linked to multiple sessions and contain multiple panes. A surface displays one pane's application screen. Keep existing window routes and surface layout. Resolve the requested pane for that window once, defaulting to its active pane if none was specified. Show the selected pane identity. Never follow subsequent active-pane changes implicitly.
+The [workspace specification](workspace-model.md) defines four immutable surface types. This inventory covers terminal surfaces. A Grid tab can hold several terminals or none. Keep its identity independent of the window ID.
+
+A managed terminal uses one tmux window and one pane initially. Existing tmux windows may be linked across sessions or contain multiple panes. Preserve old routes through an explicit mapping. Resolve the intended pane once and reject ambiguous targets. Never follow subsequent active-pane changes implicitly.
 
 A stream is scoped to a live server connection plus window and pane IDs. Duplicate views may observe the same pane. Distinct panes are the primary scaling workload. Rendering a grid never selects a window or changes another user's session.
 
@@ -15,18 +17,18 @@ A stream is scoped to a live server connection plus window and pane IDs. Duplica
 | Existing behavior or dependency | Native pane responsibility | Small verification |
 |---|---|---|
 | [Window and pane discovery](../../../../app/backend/internal/tmux/tmux.go) and [pane membership check](../../../../app/backend/api/windows.go) | HexoKit chooses server, @window and %pane. tmux rechecks membership and life at subscribe and dispatch. | Move a pane or restart its server while input is queued. No input reaches a replacement. |
-| [One tab socket, multiple streams](../../../../app/frontend/src/lib/relay-mux.ts) and [relay lifecycle](../../../../app/backend/api/terminals_ws.go) | Many independent IDs on one pipe per server. Open, priority, unsubscribe, error, snapshot and reconnect. Browser adapter follows later. | Close a flooding stream while typing in a sibling. Check cleanup and latency. |
+| [One browser tab socket, multiple streams](../../../../app/frontend/src/lib/relay-mux.ts) and [relay lifecycle](../../../../app/backend/api/terminals_ws.go) | Many independent IDs on one pipe per server. Open, priority, unsubscribe, error, snapshot and reconnect. Browser adapter follows later. | Close a flooding stream while typing in a sibling. Check cleanup and latency. |
 | [Terminal display](../../../../app/frontend/src/components/terminal-client.tsx) | tmux owns graphemes, width, styles, palette, blanks, wraps, cursor, normal and alternate screens. Stage updates atomically. | Compare a shell, editor, progress loop, combined accents, CJK and emoji with authoritative cells after each barrier. |
 | [Keyboard and mobile controls](../../../../app/frontend/src/components/bottom-bar.tsx) | Start with text, common navigation, modifiers, interrupt, Enter and bounded paste. tmux applies application modes. | Arrow keys in an editor, Ctrl-C, multiline paste with bracketed paste on and off. Check application input bytes. |
 | [Fit and multiple viewers](../../../../docs/memory/hexokit/tmux-sessions.md) | One interactive owner per pane initially. Observers never resize. Only resize an uncontested single-pane window. Always report actual geometry. | Open a narrow observer, resize the owner, attach an external client and verify conflicts are explicit. |
-| [Independent tiles and focus](../../../../app/frontend/src/contexts/focused-terminal-context.tsx) | Focus controls input routing and scheduling. Every visible surface keeps receiving changes. | Display two sibling panes. Switch focus during a flood. Verify both advance and input stays on target. |
+| [Independent tiles and focus](../../../../app/frontend/src/contexts/focused-terminal-context.tsx) | Focus controls input routing and scheduling. Every visible surface keeps receiving changes. | Display two independent terminals. Switch focus during a flood. Verify both advance and input stays on target. |
 | [Agent delivery](../../../../app/backend/api/send.go) and [mode checks](../../../../app/backend/internal/tmux/pane_target.go) | Preserve existing agent and shell automation outside the protocol. Reject unsafe interactive delivery while tmux copy mode or synchronized pane input is active. | Run an existing agent delivery probe beside an observer. Verify no duplicate paste or Enter and no mode cancellation. |
 
 ## Needed for HexoKit adoption
 
 | Capability | Where it belongs | What must be checked before cutover |
 |---|---|---|
-| Splits, sizing and co-viewers | HexoKit owns tile geometry. tmux owns actual PTY size. | Decide how shared and split windows resize. Today's smallest-client rule depends on attached clients. Define input takeover, disconnect release and observer clipping. |
+| Splits, sizing and co-viewers | HexoKit owns tile geometry. tmux owns actual PTY size. | Decide how shared terminals resize and how to handle existing split windows. Today's smallest-client rule depends on attached clients. Define input takeover, disconnect release and observer clipping. |
 | Viewer identity | Daemon joins server subscription facts to ephemeral device metadata. | [Current PID registry](../../../../app/backend/api/terminals_ws.go) and `list-clients` stop describing Grid viewers. Preserve external clients, avoid double counting, rebuild after reconnect. |
 | History, touch scroll, selection, copy, [find](../../../../app/frontend/src/lib/terminal-find.ts) and [export](../../../../app/frontend/src/lib/terminal-export.ts) | tmux supplies bounded, anchored history pages. Browser owns selection, search and serialization. | Reflow, truncation, wraps, stale anchors, alternate screen export rules and isolation across switches. Define whether find covers loaded rows or all retained history. |
 | Input completeness | Browser handles IME, mobile keyboard, Option-as-Meta, shortcuts, drag and paste UI. tmux encodes supported keys and application events. | Test F-keys, large paste, modifiers, mouse drag/wheel, focus reporting and bracketed paste. Keep shortcut and touch-scroll ownership explicit. |

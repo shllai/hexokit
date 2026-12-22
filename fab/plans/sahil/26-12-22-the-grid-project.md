@@ -4,7 +4,7 @@
 
 Build a native pane stream for HexoKit that keeps hundreds of terminal sessions running and streaming together. A user should be able to type in one surface while others redraw, open another without changing anyone else's active window, and recover the view after a disconnect.
 
-[Feature inventory](grid/feature-inventory.md) · [Protocol draft v0](https://github.com/shllai/tmux/blob/a7f5ab17eb435eb33bae9242cc723e85d60fba57/docs/grid/protocol-v0.md) · [Working protocol](https://github.com/shllai/tmux/blob/grid/docs/grid/protocol-v0.md)
+[Workspace and surface specification](grid/workspace-model.md) · [Terminal feature inventory](grid/feature-inventory.md) · [Protocol draft v0](https://github.com/shllai/tmux/blob/a7f5ab17eb435eb33bae9242cc723e85d60fba57/docs/grid/protocol-v0.md) · [Working protocol](https://github.com/shllai/tmux/blob/grid/docs/grid/protocol-v0.md)
 
 | Repository | Working branch | Starting point | Owns |
 |---|---|---|---|
@@ -22,12 +22,13 @@ Applications → pane PTYs → tmux parser and authoritative pane grids
                                     ↓
                   one daemon connection per tmux server
                                     ↓
-                   one multiplexed WebSocket per tab
+                   one multiplexed WebSocket per browser tab
                                     ↓
                   live pane replicas → shared renderer
 ```
 
-- A surface shows one application's pane, including its normal or alternate screen. HexoKit owns layout and focus. A session may have several windows and a window several panes. Count sessions, distinct panes, subscriptions, active producers and visible surfaces separately.
+- A workspace contains tabs. Each tab arranges one or more fixed-type surfaces in stacks and splits. A webview, VS Code or GUI surface needs no terminal. The diagram shows the terminal path only. See the [workspace specification](grid/workspace-model.md) for identity, lifetime and restore rules.
+- A managed terminal initially uses one tmux window with one pane. A terminal surface presents its normal or alternate screen. HexoKit owns layout and focus. Count tmux sessions, distinct terminals, subscriptions, active producers and visible surfaces separately.
 - Use native pane grids exclusively in this project. Drop traditional terminal presentation, tmux decorations and Board rendering from scope. Keep the existing application PTY, tmux session management and external clients intact. No extra attach process, viewer PTY or synthetic session per subscription.
 - Prioritize focused input and keep every visible neighbor live. Idle subscriptions should do no periodic screen scans or redraws. Slow viewers must have bounded costs. Coalesce superseded visual state while protecting application input, retained history and ordered events.
 - Keep the protocol in tmux, with versioned fixtures and an independent decoder. Revise v0 while testing actual workloads. Freeze a version only after independent implementations agree. No third repository is needed.
@@ -37,7 +38,7 @@ Applications → pane PTYs → tmux parser and authoritative pane grids
 
 | Milestone | Work and exit evidence |
 |---|---|
-| **Design** | This plan, the feature inventory and v0 draft define the first slice. Review identity, ownership, input semantics and the measurement contract. |
+| **Design** | The workspace specification, feature inventory and v0 draft define the first slice. Review identity, ownership, input semantics and the measurement contract. |
 | **TM1 · Baseline** | Build an isolated standalone driver, deterministic workload generators and correctness oracle. Capture existing attach and prior stream-mux on the same host. Publish raw data, limits and proposed acceptance budgets before tuning. |
 | **TM2 · Read-only stream** | Negotiate capabilities. Subscribe by window and pane. Deliver an atomic snapshot, changed rows, cursor and modes to a reference decoder outside tmux. Verify two sibling streams, detach, exit, server loss and fresh snapshots. |
 | **TM3 · Interactive pane** | Add text, special keys, paste and safe resize. Validate normal and alternate screens, Unicode, synchronized output and identity races. Exercise a shell and an editor without a browser. |
@@ -48,6 +49,10 @@ Applications → pane PTYs → tmux parser and authoritative pane grids
 | **HK3 · Adoption review** | Resolve the remaining [inventory](grid/feature-inventory.md) items, including history, input, sizing and accessibility. Validate real devices, WAN conditions, recovery and rollback. Require a separate human release decision. |
 
 **First usable milestone is TM3.** The reference client should open a pane, display a live shell, accept input and survive a resync. A successful prototype establishes feasibility. It leaves the scaling and adoption decisions open.
+
+### Workspace state work
+
+Review the [storage proposal and recovery checks](grid/workspace-model.md#persistence-proposal) separately from the terminal benchmarks. First inventory the existing session, operator, URL and restore dependencies. Then test atomic tab moves, concurrent edits and crash recovery on a small prototype. Keep workspace commits outside the terminal event loop and measure typing during slow writes. Resolve the storage policy before adopting a backend. TM1 can proceed independently.
 
 ## Measurement contract
 
