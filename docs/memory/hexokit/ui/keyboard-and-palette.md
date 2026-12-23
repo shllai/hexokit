@@ -306,7 +306,7 @@ Entries call `openSettings` with the shared places from `lib/settings-address.ts
 | Palette entry | Destination | In-context entry |
 |---------------|-------------|------------------|
 | `Settings: Theme` | `appearance/theme` | Theme selector's **Theme settings** |
-| `Settings: Host color` / `Host: Change Color…` | `appearance/host-color` | Self row color popover's **More in Settings** |
+| `Settings: Host color` / `Host: Change Color…` | `hosts/host-color` | Self row color popover's **More in Settings** |
 | `Settings: Zoom` | `appearance/zoom` | Overflow menu's **Zoom settings** cog (both zoom rows) |
 | `Settings: Terminal font` | `appearance/terminal-font` | The Terminal text row inside the Zoom group |
 | `Settings: Strip appearance` | `appearance/strip` | Settings → Appearance → Titlebar |

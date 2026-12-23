@@ -545,7 +545,7 @@ export async function renameSession(server: string, session: string, name: strin
 }
 ```
 
-**Functions that intentionally do NOT take `server`** (operate on the server itself or are global): `listServers`, `createServer`, `killServer`, theme settings (`getThemePreference`, `setThemePreference`), and server-color settings. `killServer` targets the server via request body (`{"name":"runkit"}`) rather than `?server=` query.
+**Functions that intentionally do NOT take `server`** (operate on the server itself or are global): `listServers`, `createServer`, `killServer`, `getSettingsEntries`/`postSettings`, `getInstanceColor`/`setInstanceColor`, and server-color settings. `killServer` targets the server via request body (`{"name":"runkit"}`) rather than `?server=` query.
 
 Neither muxed socket carries `?server=` in its URL — `/ws/state` names servers in-band via `subscribe` ops, and `/ws/terminals` carries the server in each `open` op (state socket (260716-qf3j); terminals mux (260717-803u)) — so the same "server is explicit, never ambient" property holds on the in-band control frame rather than the URL query.
 
