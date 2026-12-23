@@ -11,7 +11,7 @@ import {
 } from "react";
 import { useMatches } from "@tanstack/react-router";
 import { useChromeDispatch } from "./chrome-context";
-import { listServers, compareServersRanked, triggerUpdate, triggerForceUpdate, triggerRestart, type ServerInfo, type UpdateTriggerOptions, type UpdateTriggerResult } from "@/api/client";
+import { listServers, compareServersRanked, triggerUpdate, triggerForceUpdate, triggerRestart, type ServerInfo, type UpdateTriggerOptions, type UpdateTriggerResult, type UpdateWatchTarget } from "@/api/client";
 import { StateSocket } from "@/lib/state-socket";
 import { SELF_TOOL_NAMES, computeUpdateKey, findMajorHexokitUpdate, type MajorHexokitUpdate } from "@/lib/palette/update";
 import {
@@ -284,6 +284,16 @@ export type SessionContextType = {
    *  state socket and the reconnect's differing `boot` drives the reload guard
    *  even at the same version. Rejects on a non-2xx (e.g. 409 on a dev build). */
   restartNow: () => Promise<UpdateTriggerResult>;
+  /** True while an update triggered via `updateNow` / `forceUpdateNow` is in
+   *  flight (cleared on request rejection, post-restart reload, or an R13
+   *  effective-key change). Shared across all update surfaces so overflowing
+   *  the chip into the menu or triggering from the palette stays in sync. */
+  updating: boolean;
+  /** Live job-window target returned by `POST /api/update` (`rk-daemon`
+   *  `rk-jobs:update`), or `null` while the POST is pending or on an older
+   *  daemon without `watch`. Powers click-to-watch on the `updating…` chip and
+   *  overflow-menu version row. */
+  updateWatchTarget: UpdateWatchTarget | null;
 };
 
 export const SessionContext = createContext<SessionContextType | null>(null);
@@ -709,13 +719,78 @@ export function SessionProvider({ children }: SessionProviderProps) {
     setUpdateDismissedKey(key);
   }, [updateAvailable, manualCheck, daemonVersion, updateDismissedKey]);
 
-  const updateNow = useCallback((opts?: UpdateTriggerOptions) => triggerUpdate(opts), []);
+  const [updating, setUpdating] = useState(false);
+  const [updateWatchTarget, setUpdateWatchTarget] = useState<UpdateWatchTarget | null>(null);
+  const updateClickKeyRef = useRef<string | null | undefined>(undefined);
+  const updateRunSeqRef = useRef(0);
+
+  const effectiveUpdateKey = useMemo(() => {
+    const ambientTools = (updateAvailable?.tools ?? EMPTY_TOOLS).filter((t) => t.notable !== false);
+    const manualTools = manualCheck?.tools ?? EMPTY_TOOLS;
+    return deriveUpdateFeed(
+      ambientTools,
+      updateAvailable?.key ?? null,
+      manualTools,
+      manualTools.length > 0 ? computeUpdateKey(manualTools) : null,
+      daemonVersion === DEV_VERSION,
+      updateDismissedKey,
+    ).key;
+  }, [updateAvailable, manualCheck, daemonVersion, updateDismissedKey]);
+
+  const effectiveUpdateKeyRef = useRef<string | null>(effectiveUpdateKey);
+  effectiveUpdateKeyRef.current = effectiveUpdateKey;
+
+  // Clear shared `updating` and `updateWatchTarget` once the effective
+  // composite key changes away from the trigger-time baseline (R13
+  // siblings-only post-remediation re-check completion).
+  useEffect(() => {
+    if (!updating) return;
+    if (effectiveUpdateKey !== updateClickKeyRef.current) {
+      setUpdating(false);
+      setUpdateWatchTarget(null);
+      updateClickKeyRef.current = undefined;
+    }
+  }, [updating, effectiveUpdateKey]);
+
+  const runTrackedUpdate = useCallback(
+    (invoke: () => Promise<UpdateTriggerResult>): Promise<UpdateTriggerResult> => {
+      const seq = ++updateRunSeqRef.current;
+      updateClickKeyRef.current = effectiveUpdateKeyRef.current;
+      setUpdating(true);
+      setUpdateWatchTarget(null);
+      return invoke().then(
+        (result) => {
+          if (seq === updateRunSeqRef.current) {
+            setUpdateWatchTarget(result.watch ?? null);
+          }
+          return result;
+        },
+        (err: unknown) => {
+          if (seq === updateRunSeqRef.current) {
+            setUpdating(false);
+            setUpdateWatchTarget(null);
+            updateClickKeyRef.current = undefined;
+          }
+          throw err;
+        },
+      );
+    },
+    [],
+  );
+
+  const updateNow = useCallback(
+    (opts?: UpdateTriggerOptions) => runTrackedUpdate(() => triggerUpdate(opts)),
+    [runTrackedUpdate],
+  );
   // Maintenance actions (palette-only): force a self-upgrade regardless of the
   // qualifying snapshot, and bounce the daemon. Thin wrappers over the client
   // helpers — same shape as updateNow. The ensuing state-socket drop +
   // boot/version-driven reload IS the feedback; the caller catches rejections
   // (no toast).
-  const forceUpdateNow = useCallback((opts?: UpdateTriggerOptions) => triggerForceUpdate(opts), []);
+  const forceUpdateNow = useCallback(
+    (opts?: UpdateTriggerOptions) => runTrackedUpdate(() => triggerForceUpdate(opts)),
+    [runTrackedUpdate],
+  );
   const restartNow = useCallback(() => triggerRestart(), []);
 
   // Last raw host-metrics payload applied to `hostMetrics`. The `metrics` event
@@ -1500,6 +1575,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
       brew: isBrew,
       forceUpdateNow,
       restartNow,
+      updating,
+      updateWatchTarget,
     }),
     [
       sessionsByServer,
@@ -1534,6 +1611,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
       isBrew,
       forceUpdateNow,
       restartNow,
+      updating,
+      updateWatchTarget,
     ],
   );
 
@@ -1677,6 +1756,8 @@ export function useUpdateNotification(): {
   brew: boolean;
   forceUpdateNow: (opts?: UpdateTriggerOptions) => Promise<UpdateTriggerResult>;
   restartNow: () => Promise<UpdateTriggerResult>;
+  updating: boolean;
+  updateWatchTarget: UpdateWatchTarget | null;
 } {
   // Tolerant of a missing provider: the update chip/palette are chrome that must
   // degrade to "no update" (never crash) when mounted outside SessionProvider
@@ -1692,6 +1773,8 @@ export function useUpdateNotification(): {
   const brew = ctx?.brew ?? false;
   const forceUpdateNow = ctx?.forceUpdateNow ?? ((_opts?: UpdateTriggerOptions) => Promise.resolve({ status: "" }));
   const restartNow = ctx?.restartNow ?? (() => Promise.resolve({ status: "" }));
+  const updating = ctx?.updating ?? false;
+  const updateWatchTarget = ctx?.updateWatchTarget ?? null;
   const isDev = daemonVersion === DEV_VERSION;
   // The payload's tools list is the FULL verdict list (incl. sub-threshold
   // rows); chip/palette consumers care about the NOTABLE subset only. A missing
@@ -1752,6 +1835,8 @@ export function useUpdateNotification(): {
     brew,
     forceUpdateNow,
     restartNow,
+    updating,
+    updateWatchTarget,
   };
 }
 
@@ -1909,6 +1994,8 @@ export function StandaloneSessionContextProvider({
     brew: value.brew ?? false,
     forceUpdateNow: value.forceUpdateNow ?? (() => Promise.resolve({ status: "" })),
     restartNow: value.restartNow ?? (() => Promise.resolve({ status: "" })),
+    updating: value.updating ?? false,
+    updateWatchTarget: value.updateWatchTarget ?? null,
   };
   return (
     <SessionContext.Provider value={fullValue}>

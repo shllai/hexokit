@@ -24,13 +24,15 @@ import type { MetricsSnapshot } from "@/types";
 import type { GuiSignal } from "./session-context";
 
 // Keep the real module (so pure helpers like `compareServers` — exercised by
-// the infra-sort test below — run for real); only `listServers` is stubbed.
+// the infra-sort test below — run for real); only network helpers are stubbed.
 vi.mock("@/api/client", async (importActual) => ({
   ...(await importActual<typeof import("@/api/client")>()),
   listServers: vi.fn().mockResolvedValue([]),
+  triggerUpdate: vi.fn().mockResolvedValue({ status: "updating" }),
+  triggerForceUpdate: vi.fn().mockResolvedValue({ status: "updating" }),
 }));
 
-import { listServers } from "@/api/client";
+import { listServers, triggerUpdate, triggerForceUpdate } from "@/api/client";
 
 // Mock TanStack Router's useMatches so the provider can compute currentServer
 // without spinning up a real router. Tests can flip the matched route shape
@@ -1820,5 +1822,105 @@ describe("useUpdateNotification — majorHexokitUpdate & isMajorUpdate", () => {
     });
     expect(result.current.majorHexokitUpdate).toBeNull();
     expect(result.current.isMajorUpdate).toBe(false);
+  });
+});
+
+describe("SessionProvider: shared updating & updateWatchTarget state", () => {
+  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+
+  it("defaults updating=false and updateWatchTarget=null outside SessionProvider", () => {
+    const { result } = renderHook(() => useUpdateNotification());
+    expect(result.current.updating).toBe(false);
+    expect(result.current.updateWatchTarget).toBeNull();
+  });
+
+  it("tracks pending → watch-populated → R13 key-change clear via updateNow without altering showChip", async () => {
+    let resolvePost!: (v: { status: string; watch?: typeof WATCH }) => void;
+    vi.mocked(triggerUpdate).mockImplementationOnce(
+      () => new Promise((res) => { resolvePost = res; }),
+    );
+    setMockMatches([{ params: {} }]);
+    const { result } = renderHook(() => useUpdateNotification(), { wrapper: Wrapper });
+    await settle();
+
+    act(() => {
+      WS.forHostMetrics()!.emit("version", { version: "3.44.0", brew: true });
+      WS.forHostMetrics()!.emit("update-available", {
+        tools: [{ tool: "fab-kit", current: "2.16.0", latest: "2.17.0", notable: true }],
+        key: "fab-kit@2.17.0",
+        current: "",
+        latest: "",
+      });
+    });
+    expect(result.current.showChip).toBe(true);
+    expect(result.current.updating).toBe(false);
+    expect(result.current.updateWatchTarget).toBeNull();
+
+    let postPromise!: Promise<unknown>;
+    act(() => {
+      postPromise = result.current.updateNow();
+    });
+    expect(result.current.updating).toBe(true);
+    expect(result.current.updateWatchTarget).toBeNull();
+    expect(result.current.showChip).toBe(true);
+
+    await act(async () => {
+      resolvePost({ status: "updating", watch: WATCH });
+      await postPromise;
+    });
+    expect(result.current.updating).toBe(true);
+    expect(result.current.updateWatchTarget).toEqual(WATCH);
+
+    // Post-remediation re-check broadcasts cleared verdict → resets both.
+    act(() => {
+      WS.forHostMetrics()!.emit("update-available", {
+        tools: [],
+        key: "",
+        current: "",
+        latest: "",
+      });
+    });
+    expect(result.current.updating).toBe(false);
+    expect(result.current.updateWatchTarget).toBeNull();
+  });
+
+  it("populates shared updating + updateWatchTarget via forceUpdateNow while keeping showChip false", async () => {
+    vi.mocked(triggerForceUpdate).mockResolvedValueOnce({ status: "updating", watch: WATCH });
+    setMockMatches([{ params: {} }]);
+    const { result } = renderHook(() => useUpdateNotification(), { wrapper: Wrapper });
+    await settle();
+
+    act(() => {
+      WS.forHostMetrics()!.emit("version", { version: "3.44.0", brew: true });
+    });
+    expect(result.current.showChip).toBe(false);
+
+    await act(async () => {
+      await result.current.forceUpdateNow();
+    });
+    expect(result.current.updating).toBe(true);
+    expect(result.current.updateWatchTarget).toEqual(WATCH);
+    // showChip stays false so peek Easter egg triggers are unaffected.
+    expect(result.current.showChip).toBe(false);
+  });
+
+  it("clears updating and updateWatchTarget and rethrows on request failure", async () => {
+    vi.mocked(triggerUpdate).mockRejectedValueOnce(new Error("daemon not running"));
+    setMockMatches([{ params: {} }]);
+    const { result } = renderHook(() => useUpdateNotification(), { wrapper: Wrapper });
+    await settle();
+
+    let caught: unknown = null;
+    await act(async () => {
+      try {
+        await result.current.updateNow();
+      } catch (err) {
+        caught = err;
+      }
+    });
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe("daemon not running");
+    expect(result.current.updating).toBe(false);
+    expect(result.current.updateWatchTarget).toBeNull();
   });
 });

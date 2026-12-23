@@ -9,10 +9,14 @@ let feed: {
   manualOnly: boolean;
   key: string | null;
   majorHexokitUpdate: { current: string; latest: string } | null;
+  updating?: boolean;
+  updateWatchTarget?: { server: string; session: string; window: string; window_id: string } | null;
 } = {
   manualOnly: false,
   key: "run-kit@3.9.0",
   majorHexokitUpdate: null,
+  updating: false,
+  updateWatchTarget: null,
 };
 vi.mock("@/contexts/session-context", () => ({
   useUpdateNotification: () => ({
@@ -21,6 +25,8 @@ vi.mock("@/contexts/session-context", () => ({
     manualOnly: feed.manualOnly,
     key: feed.key,
     majorHexokitUpdate: feed.majorHexokitUpdate,
+    updating: feed.updating ?? false,
+    updateWatchTarget: feed.updateWatchTarget ?? null,
   }),
 }));
 
@@ -56,7 +62,13 @@ beforeEach(() => {
   confirmProviderPresent = true;
   addToast.mockReset();
   mockNavigate.mockReset();
-  feed = { manualOnly: false, key: "run-kit@3.9.0", majorHexokitUpdate: null };
+  feed = {
+    manualOnly: false,
+    key: "run-kit@3.9.0",
+    majorHexokitUpdate: null,
+    updating: false,
+    updateWatchTarget: null,
+  };
 });
 afterEach(() => {
   cleanup();
@@ -165,13 +177,65 @@ describe("useUpdateClick — watch-target affordance (260812-z1ya)", () => {
     });
   });
 
-  it("old daemon (no watch) — no toast action, no navigation", async () => {
+  it("old daemon (no watch) — no toast action, no navigation, watchTarget stays null", async () => {
     updateNow.mockResolvedValue({ status: "updating" });
     const { result } = renderHook(() => useUpdateClick());
     act(() => result.current.triggerUpdate());
     await waitFor(() => expect(result.current.updating).toBe(true));
+    expect(result.current.watchTarget).toBeNull();
     expect(addToast).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+    // Second click with no watchTarget remains a no-op.
+    act(() => result.current.triggerUpdate());
+    expect(updateNow).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("exposes watchTarget after 202 and navigates on second click without re-POSTing", async () => {
+    updateNow.mockResolvedValue({ status: "updating", watch: WATCH });
+    const { result } = renderHook(() => useUpdateClick());
+    act(() => result.current.triggerUpdate());
+    await waitFor(() => expect(result.current.watchTarget).toEqual(WATCH));
+    expect(result.current.updating).toBe(true);
+    expect(addToast).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.triggerUpdate());
+    expect(updateNow).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
+  });
+
+  it("clears both updating and watchTarget when the effective key changes (R13)", async () => {
+    updateNow.mockResolvedValue({ status: "updating", watch: WATCH });
+    const { result, rerender } = renderHook(() => useUpdateClick());
+    act(() => result.current.triggerUpdate());
+    await waitFor(() => expect(result.current.watchTarget).toEqual(WATCH));
+
+    feed = { ...feed, key: null };
+    rerender();
+    await waitFor(() => expect(result.current.updating).toBe(false));
+    expect(result.current.watchTarget).toBeNull();
+  });
+
+  it("consumes shared context updating + updateWatchTarget and navigates on click", () => {
+    feed = {
+      ...feed,
+      updating: true,
+      updateWatchTarget: WATCH,
+    };
+    const { result } = renderHook(() => useUpdateClick());
+    expect(result.current.updating).toBe(true);
+    expect(result.current.watchTarget).toEqual(WATCH);
+
+    act(() => result.current.triggerUpdate());
+    expect(updateNow).not.toHaveBeenCalled();
+    expect(forceUpdateNow).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
   });
 });
 

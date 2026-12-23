@@ -8,6 +8,12 @@ import { MajorUpdateConfirmProvider } from "@/contexts/major-update-context";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import type { SessionContextType, UpdateAvailable, UpdateTool } from "@/contexts/session-context";
 
+const mockNavigate = vi.fn();
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return { ...actual, useNavigate: () => mockNavigate };
+});
+
 beforeEach(() => {
   // ThemeProvider reads matchMedia; jsdom doesn't provide it.
   vi.stubGlobal(
@@ -27,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  mockNavigate.mockReset();
   vi.restoreAllMocks();
 });
 
@@ -661,5 +668,59 @@ describe("UpdateChip & overflow menu — major-update warning & confirm intercep
 
     fireEvent.click(screen.getByRole("button", { name: "Cycle sessions & update to v4.0.0" }));
     await waitFor(() => expect(updateNow).toHaveBeenCalledWith({ allowMajor: true }));
+  });
+});
+
+describe("UpdateChip — clickable watch link while updating", () => {
+  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+
+  it("stays disabled while POST is pending, then enables and navigates to rk-daemon/@5 on click once watch arrives", async () => {
+    let resolveUpdate!: (v: { status: string; watch?: typeof WATCH }) => void;
+    const updateNow = vi.fn(
+      () =>
+        new Promise<{ status: string; watch?: typeof WATCH }>((res) => {
+          resolveUpdate = res;
+        }),
+    );
+    renderChip({
+      daemonVersion: "3.44.0",
+      updateAvailable: updateAvailable([runKit("3.44.0", "3.45.0")]),
+      updateNow,
+    });
+
+    fireEvent.click(screen.getByLabelText("Update HexoKit: v3.44.0 → v3.45.0"));
+    expect(updateNow).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByLabelText("Updating HexoKit")).toBeDisabled());
+
+    resolveUpdate({ status: "updating", watch: WATCH });
+    const watchChip = await screen.findByLabelText("Updating… — click to watch rk-jobs:update");
+    expect(watchChip).not.toBeDisabled();
+    expect(screen.getByText("updating…")).toBeInTheDocument();
+
+    fireEvent.click(watchChip);
+    expect(updateNow).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
+  });
+
+  it("renders the clickable updating… chip from shared context state even when no ambient tools exist (palette force-update)", () => {
+    renderChip({
+      daemonVersion: "3.44.0",
+      updateAvailable: null,
+      updating: true,
+      updateWatchTarget: WATCH,
+    });
+
+    const watchChip = screen.getByLabelText("Updating… — click to watch rk-jobs:update");
+    expect(watchChip).not.toBeDisabled();
+    expect(screen.getByText("updating…")).toBeInTheDocument();
+
+    fireEvent.click(watchChip);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
   });
 });

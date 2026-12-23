@@ -12,7 +12,7 @@ import { STAGE_COLUMN_GAP_PX, STAGE_PADDING_PX } from "@/components/shell/shell"
 import { useOptimisticAction } from "@/hooks/use-optimistic-action";
 import { useSplitPane } from "@/hooks/use-split-pane";
 import { useToast } from "@/components/toast";
-import { useUpdateClick } from "@/hooks/use-update-click";
+import { useUpdateClick, updateWatchAriaLabel, updateWatchTipLabel } from "@/hooks/use-update-click";
 import { useUpdateNotification } from "@/contexts/session-context";
 import { updateChipToolSummary } from "@/lib/palette/update";
 import { closePane } from "@/api/client";
@@ -914,7 +914,7 @@ export function TopBar({
   // qualifying, undismissed, non-dev update). When it does but the chip's
   // registry entry is overflowed into the menu, the version row becomes the
   // update surface and the chevron shows an attention badge (change areas 2–3).
-  const { showChip, key: updateKey, daemonVersion } = useUpdateNotification();
+  const { showChip, key: updateKey, daemonVersion, updating } = useUpdateNotification();
   // The Restart HexoKit… confirm is mounted here, not in its menu row: the row
   // unmounts when the menu closes on click.
   const [restartOpen, setRestartOpen] = useState(false);
@@ -1345,7 +1345,7 @@ export function TopBar({
       id: "update-chip",
       modes: ["terminal", "board", "server", "host"],
       menuGroup: "app",
-      hidden: !showChip,
+      hidden: !showChip && !updating,
       barRender: () => <UpdateChip />,
       menuRender: () => null,
     },
@@ -1555,7 +1555,7 @@ export function TopBar({
     if (pinnedRef.current) ro.observe(pinnedRef.current);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidateKey, compactDepth, mode, updateKey, showChip, showAgentTab, toolSlot]);
+  }, [candidateKey, compactDepth, mode, updateKey, showChip, updating, showAgentTab, toolSlot]);
 
   // Keep the LAST `visibleCount` entries of the fit ORDER in-bar (the L3-end
   // suffix plus any `dropLast` entries); the rest (L1-end prefix) overflow.
@@ -1600,7 +1600,7 @@ export function TopBar({
   // menu — drives the chevron attention badge, and is one of the menu's two
   // update-surface derivations (the other, dismissed-pending, is computed
   // inside TopBarOverflowMenu from context — 260720-ml7k).
-  const updateOverflowed = showChip && overflowItems.some((e) => e.id === "update-chip");
+  const updateOverflowed = (showChip || updating) && overflowItems.some((e) => e.id === "update-chip");
 
   return (
     // pt guard: viewport-fit=cover (safe-area work, 260724-2bmy) can expose the
@@ -3191,11 +3191,12 @@ function RefreshButton() {
 function UpdateChip() {
   const { showChip, tools, singleRunKit, latest, current, isMajorUpdate, dismissUpdate } =
     useUpdateNotification();
-  // Shared one-click-update behavior (updating state + catch/toast + major
-  // confirmation intercept) with the overflow menu's version-row update surface.
-  const { updating, triggerUpdate } = useUpdateClick();
+  // Shared one-click-update behavior (updating state + watchTarget + catch/toast
+  // + major confirmation intercept) with the overflow menu's version-row update
+  // surface.
+  const { updating, watchTarget, triggerUpdate } = useUpdateClick();
 
-  if (!showChip || tools.length === 0) return null;
+  if (!updating && (!showChip || tools.length === 0)) return null;
 
   // Presentation (R15): a single run-kit match keeps today's `⬆ v{latest}`
   // with the `v{current} → v{latest}` transition in the title/aria. Any other
@@ -3221,6 +3222,8 @@ function UpdateChip() {
   const chipColors = isMajorUpdate
     ? "border border-signal-yellow text-signal-yellow hover:border-signal-yellow"
     : "border border-accent-green text-accent-green hover:border-accent-green";
+  const tipLabel = updating ? updateWatchTipLabel(watchTarget) : restLabel;
+  const ariaLabel = updating ? updateWatchAriaLabel(watchTarget) : restLabel;
 
   // No `hidden sm:flex` (review M2 / R14): responsive gating is 100%
   // registry-driven now — below `sm` the chip's registry entry overflows into
@@ -3229,12 +3232,12 @@ function UpdateChip() {
   // copy corrupting the fit input and render in NEITHER bar nor menu.
   return (
     <span className="flex items-center">
-      <Tip label={updating ? "Updating\u2026" : restLabel}>
+      <Tip label={tipLabel}>
       <button
         type="button"
         onClick={triggerUpdate}
-        disabled={updating}
-        aria-label={updating ? "Updating HexoKit" : restLabel}
+        disabled={updating && !watchTarget}
+        aria-label={ariaLabel}
         className={`flex items-center gap-1 px-1.5 rounded transition-colors text-xs disabled:opacity-60 disabled:cursor-not-allowed ${controlClass({ variant: "icon", box: "height", rest: chipColors })}`}
       >
         {updating ? (

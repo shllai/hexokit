@@ -8,6 +8,12 @@ import type { SessionContextType, UpdateAvailable, UpdateTool } from "@/contexts
 import { checkForUpdates } from "@/api/client";
 import type { UpdateCheckResult } from "@/api/client";
 
+const mockNavigate = vi.fn();
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return { ...actual, useNavigate: () => mockNavigate };
+});
+
 // Partial-mock the API client: only checkForUpdates is intercepted (the check
 // affordance's single network seam); everything else keeps its real shape.
 vi.mock("@/api/client", async (importOriginal) => {
@@ -321,5 +327,75 @@ describe("HelpMenuRow", () => {
     const boards = HELP_TOPICS.find((t) => t.id === "boards");
     expect(openHelpTopicMock).toHaveBeenCalledExactlyOnceWith(boards);
     expect(screen.queryByRole("menu", { name: "More controls" })).not.toBeInTheDocument();
+  });
+});
+
+describe("TopBarOverflowMenu — clickable updating… watch row", () => {
+  const WATCH = { server: "rk-daemon", session: "rk-jobs", window: "update", window_id: "@5" };
+
+  it("enables the updating… version row once watchTarget arrives, navigates on click, and closes the menu", async () => {
+    renderMenu(
+      {
+        daemonVersion: "3.44.0",
+        updateAvailable: updateAvailable([{ tool: "run-kit", current: "3.44.0", latest: "3.45.0" }]),
+        updating: true,
+        updateWatchTarget: WATCH,
+      },
+      { updateOverflowed: true },
+    );
+
+    const menu = openMenu();
+    const row = within(menu).getByRole("menuitem", {
+      name: "Updating… — click to watch rk-jobs:update",
+    });
+    expect(row).not.toBeDisabled();
+    expect(row).toHaveTextContent("updating…");
+
+    fireEvent.click(row);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
+    expect(screen.queryByRole("menu", { name: "More controls" })).not.toBeInTheDocument();
+  });
+
+  it("shows the clickable updating… row during a palette-initiated update without lighting the ambient badge", () => {
+    renderMenu(
+      {
+        daemonVersion: "3.44.0",
+        updateAvailable: null,
+        updating: true,
+        updateWatchTarget: WATCH,
+      },
+      { updateOverflowed: true },
+    );
+
+    expect(screen.queryByTestId("overflow-attention")).not.toBeInTheDocument();
+    const menu = openMenu();
+    const row = within(menu).getByRole("menuitem", {
+      name: "Updating… — click to watch rk-jobs:update",
+    });
+    expect(row).not.toBeDisabled();
+    fireEvent.click(row);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "rk-daemon", window: "@5" },
+    });
+  });
+
+  it("keeps the updating… version row disabled when watchTarget is null (old daemon / POST pending)", () => {
+    renderMenu(
+      {
+        daemonVersion: "3.44.0",
+        updateAvailable: updateAvailable([{ tool: "run-kit", current: "3.44.0", latest: "3.45.0" }]),
+        updating: true,
+        updateWatchTarget: null,
+      },
+      { updateOverflowed: true },
+    );
+
+    const menu = openMenu();
+    const row = within(menu).getByRole("menuitem", { name: "Updating HexoKit" });
+    expect(row).toBeDisabled();
   });
 });

@@ -15,7 +15,7 @@ import { updateChipToolSummary } from "@/lib/palette/update";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useToast } from "@/components/toast";
 import { LogoSpinner } from "@/components/logo-spinner";
-import { useUpdateClick } from "@/hooks/use-update-click";
+import { useUpdateClick, updateWatchAriaLabel } from "@/hooks/use-update-click";
 import { useUpdateCheck } from "@/hooks/use-update-check";
 import { Tip } from "@/components/tip";
 import { HELP_URL, HelpIcon } from "@/components/global-chrome";
@@ -341,7 +341,7 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
     useUpdateNotification();
   const { addToast } = useToast();
   // Shared one-click-update behavior with the in-bar UpdateChip (review M5).
-  const { updating, triggerUpdate } = useUpdateClick();
+  const { updating, watchTarget, triggerUpdate } = useUpdateClick();
   // Shared check flow with the palette check commands (260720-ml7k) — POST →
   // one result toast, fail-loud error toast; `checking` drives the ⟳ spinner.
   const { runUpdateCheck, checking } = useUpdateCheck();
@@ -490,14 +490,14 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
   }, [daemonVersion, addToast]);
 
   // Chevron attention badge: ONLY the undismissed-overflowed case — a dismissed
-  // update must not light ambient chrome (the dismissal contract).
-  const showBadge = updateOverflowed && tools.length > 0;
-  // The version row becomes the update surface whenever a qualifying update is
-  // pending AND the chip is not in-bar: its entry is overflowed into this menu,
-  // OR the update is dismissed (`qualifies && !showChip`, 260720-ml7k — the
-  // update surface is the stronger affordance than the ⟳ when a verdict is
-  // already known; the menu is deliberate discovery, like the palette).
-  const asUpdateSurface = tools.length > 0 && (updateOverflowed || (qualifies && !showChip));
+  // update or a palette force-update must not light ambient chrome.
+  const showBadge = updateOverflowed && showChip && tools.length > 0;
+  // The version row becomes the update surface whenever an update is actively
+  // running without an in-bar chip, or a qualifying update is pending without
+  // an in-bar chip (overflowed into this menu, or dismissed).
+  const asUpdateSurface =
+    (updating && (updateOverflowed || !showChip)) ||
+    (tools.length > 0 && (updateOverflowed || (qualifies && !showChip)));
   // Resting-row check-again affordance (260720-ml7k): shown whenever no update
   // surface is showing, EXCEPT on the dev sentinel (a dev daemon never checks —
   // same gate as the palette check entries; a null version counts as non-dev).
@@ -546,9 +546,9 @@ export function TopBarOverflowMenu({ rows, updateOverflowed, verticalTrigger = f
       tabIndex={versionRowFocused ? 0 : -1}
       onFocus={() => setVersionRowFocused(true)}
       onBlur={() => setVersionRowFocused(false)}
-      disabled={updating}
+      disabled={updating && !watchTarget}
       onClick={triggerUpdate}
-      aria-label={updating ? "Updating HexoKit" : updateLabel}
+      aria-label={updating ? updateWatchAriaLabel(watchTarget) : updateLabel}
       className={`${controlClass({ variant: "menu-row", bare: true })} ${isMajorUpdate ? "text-signal-yellow" : "text-accent-green"} hover:bg-bg-card disabled:opacity-60 disabled:cursor-not-allowed`}
     >
       {updating ? (
