@@ -20,7 +20,6 @@ import {
 import { SETTINGS_CONTROL_H, settingsButtonClass } from "@/components/settings-controls";
 import { Tip } from "@/components/tip";
 import { copyToClipboard } from "@/lib/clipboard";
-import { THEMES, getThemeById } from "@/themes";
 import {
   useTextSettingDraft,
   textSettingInputClass,
@@ -118,10 +117,8 @@ export function BoolToggle({ id, label, on, commit }: { id?: string; label: stri
   );
 }
 
-/** A closed-set select — used for `enum` kinds (over the entry's `options`)
- *  and the theme_dark/theme_light key overrides (over the client theme list,
- *  filtered to the slot's category so a pick can never land in the wrong
- *  slot). No empty option: every choice is a legal value. */
+/** A closed-set select — used for `enum` kinds (over the entry's `options`).
+ *  No empty option: every choice is a legal value. */
 function ValueSelect({
   entry,
   value,
@@ -222,7 +219,7 @@ function ColorEntryControl({
           <SwatchPopover
             selectedColor={value || undefined}
             // instance_color is a host color: the fixed hue × step grid writing
-            // canonical cell values, the same picker as Settings → Appearance.
+            // canonical cell values, the same picker as Settings → Hosts.
             hostColorSet={entry.key === "instance_color"}
             // Selection does NOT close (the picker's dismissal contract).
             onSelect={(c) => void commit(c)}
@@ -268,28 +265,9 @@ function EntryControl({ entry, registry }: { entry: SettingsEntry; registry: Set
   const value = registry.settingValue(entry.key);
   const commit = (v: string | boolean | null) => registry.commitSetting(entry.key, v);
 
-  // The desktop picker's named-key override (same precedent as theme_dark
-  // below — no registry kind): the select + Other… reveal own the row.
+  // The desktop picker's named-key override (no registry kind): the select + Other… reveal own the row.
   if (entry.key === "gui.wm") {
     return <GuiWMPicker entry={entry} value={stringValue(value)} commit={commit} />;
-  }
-
-  if (entry.key === "theme_dark" || entry.key === "theme_light") {
-    const category = entry.key === "theme_dark" ? "dark" : "light";
-    const options = THEMES.filter((t) => t.category === category).map((t) => ({
-      id: t.id,
-      label: t.name,
-    }));
-    const current = stringValue(value);
-    // An out-of-list stored id can't be represented by the closed select;
-    // fall back to the entry's registry default (always a valid theme id)
-    // WITHOUT committing — the invalid stored value stays until the user
-    // deliberately picks.
-    const selected =
-      getThemeById(current) && getThemeById(current)?.category === category
-        ? current
-        : entry.default;
-    return <ValueSelect entry={entry} value={selected} options={options} commit={commit} />;
   }
 
   switch (entry.kind) {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useQuakeOpacity } from "./quake-terminal";
 import { isShellNotificationsEnabled } from "./shell-notifications";
 import {
+  EASTER_EGGS_STORAGE_KEY,
   LEGACY_QUAKE_OPACITY_KEY,
   PANEL_BOARDS_HEIGHT_KEY,
   PANEL_BOARDS_OPEN_KEY,
@@ -15,7 +16,11 @@ import {
   SIDEBAR_SECTION_BOARDS_KEY,
   SIDEBAR_SECTION_PANE_KEY,
   SIDEBAR_WIDTH_STORAGE_KEY,
+  STATUS_BADGE_STYLE_KEY,
   TERMINAL_FONT_STORAGE_KEY,
+  THEME_DARK_STORAGE_KEY,
+  THEME_LIGHT_STORAGE_KEY,
+  THEME_STORAGE_KEY,
 } from "./viewer-prefs-cache";
 import { useViewerPrefs, writeViewerPref } from "./viewer-prefs-store";
 
@@ -206,5 +211,89 @@ describe("notifications and opacity viewer preferences", () => {
     act(() => writeViewerPref("panelServerHeight", 180, useLocal));
     expect(useLocal).toHaveBeenCalledOnce();
     expect(app.set).not.toHaveBeenCalled();
+  });
+
+  it("seeds and echoes theme, statusBadgeStyle, and easterEggs across hosts", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dracula");
+    localStorage.setItem(THEME_DARK_STORAGE_KEY, "dracula");
+    localStorage.setItem(THEME_LIGHT_STORAGE_KEY, "solarized-light");
+    localStorage.setItem(STATUS_BADGE_STYLE_KEY, "matrix4");
+    localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "false");
+    const app = shell({});
+    const { result } = renderHook(() => useViewerPrefs());
+    await waitFor(() =>
+      expect(app.seed).toHaveBeenCalledExactlyOnceWith({
+        theme: "dracula",
+        themeDark: "dracula",
+        themeLight: "solarized-light",
+        statusBadgeStyle: "matrix4",
+        easterEggs: false,
+      }),
+    );
+    expect(result.current.sharesAppearancePrefs).toBe(true);
+    act(() =>
+      app.push({
+        theme: "nord",
+        themeDark: "nord",
+        themeLight: "github-light",
+        statusBadgeStyle: "matrix3",
+        easterEggs: true,
+      }),
+    );
+    expect(result.current.effective.theme).toBe("nord");
+    expect(result.current.effective.themeDark).toBe("nord");
+    expect(result.current.effective.themeLight).toBe("github-light");
+    expect(result.current.effective.statusBadgeStyle).toBe("matrix3");
+    expect(result.current.effective.easterEggs).toBe(true);
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("nord");
+    expect(localStorage.getItem(THEME_DARK_STORAGE_KEY)).toBe("nord");
+    expect(localStorage.getItem(THEME_LIGHT_STORAGE_KEY)).toBe("github-light");
+    expect(localStorage.getItem(STATUS_BADGE_STYLE_KEY)).toBe("matrix3");
+    expect(localStorage.getItem(EASTER_EGGS_STORAGE_KEY)).toBe("true");
+  });
+
+  it("retries seed without appearance keys and falls back to local writes when an older shell rejects appearance keys", async () => {
+    localStorage.setItem(SIDEBAR_SECTION_PANE_KEY, "true");
+    localStorage.setItem(THEME_STORAGE_KEY, "dracula");
+    localStorage.setItem(STATUS_BADGE_STYLE_KEY, "matrix4");
+    const app = shell({});
+    app.seed.mockImplementation(async (entries: Record<string, unknown>) => ({
+      ok: !("theme" in entries) && !("statusBadgeStyle" in entries),
+    }));
+    app.set.mockImplementation(async (key: string) => ({
+      ok: key !== "viewer.easterEggs",
+    }));
+    const { result } = renderHook(() => useViewerPrefs());
+    await waitFor(() => expect(app.seed).toHaveBeenCalledTimes(2));
+    expect(app.seed).toHaveBeenNthCalledWith(1, {
+      sidebarSectionPane: true,
+      theme: "dracula",
+      statusBadgeStyle: "matrix4",
+    });
+    expect(app.seed).toHaveBeenNthCalledWith(2, {
+      sidebarSectionPane: true,
+    });
+    expect(result.current.sharesSidebarLayout).toBe(true);
+    expect(result.current.sharesAppearancePrefs).toBe(false);
+
+    const useLocal = vi.fn();
+    act(() => writeViewerPref("theme", "nord", useLocal));
+    expect(useLocal).toHaveBeenCalledOnce();
+    expect(app.set).not.toHaveBeenCalled();
+  });
+
+  it("flips sharesAppearancePrefs false and calls useLocal when an older shell rejects an appearance write", async () => {
+    const app = shell({ theme: "dracula", sidebarOpen: true });
+    app.set.mockResolvedValue({ ok: false });
+    const { result } = renderHook(() => useViewerPrefs());
+    await waitFor(() => expect(result.current.confirmed).toEqual({ theme: "dracula", sidebarOpen: true }));
+    const useLocal = vi.fn();
+    await act(async () => {
+      writeViewerPref("theme", "nord", useLocal);
+    });
+    expect(app.set).toHaveBeenCalledWith("viewer.theme", "nord");
+    expect(result.current.sharesAppearancePrefs).toBe(false);
+    expect(result.current.confirmed).toEqual({ sidebarOpen: true });
+    expect(useLocal).toHaveBeenCalledOnce();
   });
 });

@@ -7,8 +7,14 @@ import {
   deriveUIColors,
 } from "@/themes";
 import type { Theme, UIColors } from "@/themes";
-import { getThemePreference, setThemePreference } from "@/api/client";
 import { applyThemeColorMeta } from "@/instance-accent";
+import { notifyLocalStorageKey, subscribeLocalStorageKey } from "@/lib/local-storage-subscription";
+import {
+  THEME_DARK_STORAGE_KEY,
+  THEME_LIGHT_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from "@/lib/viewer-prefs-cache";
+import { useViewerPrefs, writeViewerPref } from "@/lib/viewer-prefs-store";
 
 export type ResolvedTheme = "light" | "dark";
 
@@ -26,16 +32,32 @@ type ThemeActions = {
   cancelPreview: () => void;
 };
 
-const THEME_STORAGE_KEY = "hexokit-theme";
-const THEME_DARK_STORAGE_KEY = "hexokit-theme-dark";
-const THEME_LIGHT_STORAGE_KEY = "hexokit-theme-light";
-
 const ThemeStateContext = createContext<ThemeState | null>(null);
 const ThemeActionsContext = createContext<ThemeActions | null>(null);
 
-function resolveThemeObject(preference: string, themeDark: string, themeLight: string): Theme {
+function validatePreference(raw: string | null | undefined): string {
+  if (raw === "system") return "system";
+  if (raw && getThemeById(raw)) return raw;
+  return "system";
+}
+
+function validateThemeDark(raw: string | null | undefined): string {
+  if (raw && getThemeById(raw)) return raw;
+  return "default-dark";
+}
+
+function validateThemeLight(raw: string | null | undefined): string {
+  if (raw && getThemeById(raw)) return raw;
+  return "default-light";
+}
+
+function resolveThemeObject(
+  preference: string,
+  themeDark: string,
+  themeLight: string,
+  prefersDark: boolean,
+): Theme {
   if (preference === "system") {
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
     if (prefersDark) {
       return getThemeById(themeDark) ?? DEFAULT_DARK_THEME;
     }
@@ -49,24 +71,27 @@ function readPreference(): { preference: string; themeDark: string; themeLight: 
   let themeDark = "default-dark";
   let themeLight = "default-light";
   try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === "system") {
-      preference = "system";
-    } else if (stored && getThemeById(stored)) {
-      preference = stored;
-    }
-    const storedDark = localStorage.getItem(THEME_DARK_STORAGE_KEY);
-    if (storedDark && getThemeById(storedDark)) {
-      themeDark = storedDark;
-    }
-    const storedLight = localStorage.getItem(THEME_LIGHT_STORAGE_KEY);
-    if (storedLight && getThemeById(storedLight)) {
-      themeLight = storedLight;
-    }
+    preference = validatePreference(localStorage.getItem(THEME_STORAGE_KEY));
+    themeDark = validateThemeDark(localStorage.getItem(THEME_DARK_STORAGE_KEY));
+    themeLight = validateThemeLight(localStorage.getItem(THEME_LIGHT_STORAGE_KEY));
   } catch {
     // localStorage unavailable
   }
   return { preference, themeDark, themeLight };
+}
+
+function writeLocalThemeKey(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // localStorage unavailable
+  }
+  notifyLocalStorageKey(key, value);
+}
+
+function readOsPrefersDark(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 function applyThemeToDOM(theme: Theme): void {
@@ -96,162 +121,90 @@ function applyThemeToDOM(theme: Theme): void {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const initial = readPreference();
-  const [preference, setPreference] = useState<string>(initial.preference);
-  const [themeDark, setThemeDark] = useState<string>(initial.themeDark);
-  const [themeLight, setThemeLight] = useState<string>(initial.themeLight);
-  const [activeTheme, setActiveTheme] = useState<Theme>(() =>
-    resolveThemeObject(initial.preference, initial.themeDark, initial.themeLight),
-  );
-  const [isPreview, setIsPreview] = useState(false);
-  const persistedPreferenceRef = useRef(preference);
-  const themeDarkRef = useRef(themeDark);
-  const themeLightRef = useRef(themeLight);
+  const viewer = useViewerPrefs();
+  const [localPrefs, setLocalPrefs] = useState(readPreference);
+  const [osPrefersDark, setOsPrefersDark] = useState(readOsPrefersDark);
+  const [preview, setPreview] = useState<Theme | null>(null);
 
-  // Apply theme to DOM whenever activeTheme changes
   useEffect(() => {
-    applyThemeToDOM(activeTheme);
-  }, [activeTheme]);
-
-  // On mount: load theme preference from API, fall back to localStorage
-  useEffect(() => {
-    let cancelled = false;
-    getThemePreference()
-      .then((apiPrefs) => {
-        if (cancelled) return;
-        // Validate the API values
-        const validPref =
-          apiPrefs.theme === "system" || getThemeById(apiPrefs.theme) ? apiPrefs.theme : "system";
-        const validDark = getThemeById(apiPrefs.themeDark) ? apiPrefs.themeDark : "default-dark";
-        const validLight = getThemeById(apiPrefs.themeLight) ? apiPrefs.themeLight : "default-light";
-
-        setPreference(validPref);
-        setThemeDark(validDark);
-        setThemeLight(validLight);
-        persistedPreferenceRef.current = validPref;
-        themeDarkRef.current = validDark;
-        themeLightRef.current = validLight;
-        setActiveTheme(resolveThemeObject(validPref, validDark, validLight));
-        // Update localStorage cache
-        try {
-          localStorage.setItem(THEME_STORAGE_KEY, validPref);
-          localStorage.setItem(THEME_DARK_STORAGE_KEY, validDark);
-          localStorage.setItem(THEME_LIGHT_STORAGE_KEY, validLight);
-        } catch {
-          // localStorage unavailable
-        }
-      })
-      .catch(() => {
-        // API failed — keep localStorage/default value
-      });
+    const sync = () => setLocalPrefs(readPreference());
+    const unsubTheme = subscribeLocalStorageKey(THEME_STORAGE_KEY, sync);
+    const unsubDark = subscribeLocalStorageKey(THEME_DARK_STORAGE_KEY, sync);
+    const unsubLight = subscribeLocalStorageKey(THEME_LIGHT_STORAGE_KEY, sync);
+    sync();
     return () => {
-      cancelled = true;
+      unsubTheme();
+      unsubDark();
+      unsubLight();
     };
   }, []);
+
+  const appWide = viewer.confirmed !== null && viewer.sharesAppearancePrefs;
+  const preference = appWide
+    ? validatePreference(viewer.effective.theme ?? "system")
+    : localPrefs.preference;
+  const themeDark = appWide
+    ? validateThemeDark(viewer.effective.themeDark ?? "default-dark")
+    : localPrefs.themeDark;
+  const themeLight = appWide
+    ? validateThemeLight(viewer.effective.themeLight ?? "default-light")
+    : localPrefs.themeLight;
 
   // Listen to OS preference changes when in "system" mode
   useEffect(() => {
     if (preference !== "system") return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
 
     const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    setOsPrefersDark(mql.matches);
     const handler = (e: MediaQueryListEvent) => {
-      const nextTheme = e.matches
-        ? (getThemeById(themeDarkRef.current) ?? DEFAULT_DARK_THEME)
-        : (getThemeById(themeLightRef.current) ?? DEFAULT_LIGHT_THEME);
-      setActiveTheme(nextTheme);
+      setOsPrefersDark(e.matches);
     };
 
     mql.addEventListener("change", handler);
     return () => mql.removeEventListener("change", handler);
   }, [preference]);
 
+  const persistedTheme = useMemo(
+    () => resolveThemeObject(preference, themeDark, themeLight, osPrefersDark),
+    [preference, themeDark, themeLight, osPrefersDark],
+  );
+  const activeTheme = preview ?? persistedTheme;
+
+  // Apply theme to DOM whenever activeTheme changes
+  useEffect(() => {
+    applyThemeToDOM(activeTheme);
+  }, [activeTheme]);
+
   const setTheme = useCallback((next: string) => {
+    setPreview(null);
     if (next === "system") {
-      // System mode — OS picks between per-mode prefs
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, "system");
-      } catch {
-        // localStorage unavailable
-      }
-      setThemePreference({ theme: "system" }).catch(() => {});
-      setPreference("system");
-      persistedPreferenceRef.current = "system";
-      setActiveTheme(resolveThemeObject("system", themeDarkRef.current, themeLightRef.current));
-      setIsPreview(false);
+      writeViewerPref("theme", "system", () => writeLocalThemeKey(THEME_STORAGE_KEY, "system"));
       return;
     }
 
     const theme = getThemeById(next);
     if (!theme) {
       // Unknown theme ID, fall back to system
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, "system");
-      } catch {
-        // localStorage unavailable
-      }
-      setThemePreference({ theme: "system" }).catch(() => {});
-      setPreference("system");
-      persistedPreferenceRef.current = "system";
-      setActiveTheme(resolveThemeObject("system", themeDarkRef.current, themeLightRef.current));
-      setIsPreview(false);
+      writeViewerPref("theme", "system", () => writeLocalThemeKey(THEME_STORAGE_KEY, "system"));
       return;
     }
 
-    // Known theme: update per-mode slot and set preference to this theme ID
-    let nextDark = themeDarkRef.current;
-    let nextLight = themeLightRef.current;
-
+    writeViewerPref("theme", next, () => writeLocalThemeKey(THEME_STORAGE_KEY, next));
     if (theme.category === "dark") {
-      nextDark = next;
-      setThemeDark(nextDark);
-      themeDarkRef.current = nextDark;
+      writeViewerPref("themeDark", next, () => writeLocalThemeKey(THEME_DARK_STORAGE_KEY, next));
     } else {
-      nextLight = next;
-      setThemeLight(nextLight);
-      themeLightRef.current = nextLight;
+      writeViewerPref("themeLight", next, () => writeLocalThemeKey(THEME_LIGHT_STORAGE_KEY, next));
     }
-
-    // Preference = the specific theme ID (not "system")
-    setPreference(next);
-    persistedPreferenceRef.current = next;
-    setActiveTheme(theme);
-    setIsPreview(false);
-
-    // Persist all values
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-      localStorage.setItem(THEME_DARK_STORAGE_KEY, nextDark);
-      localStorage.setItem(THEME_LIGHT_STORAGE_KEY, nextLight);
-    } catch {
-      // localStorage unavailable
-    }
-
-    const apiPayload: { theme: string; themeDark?: string; themeLight?: string } = {
-      theme: next,
-    };
-    if (theme.category === "dark") {
-      apiPayload.themeDark = nextDark;
-    } else {
-      apiPayload.themeLight = nextLight;
-    }
-    setThemePreference(apiPayload).catch(() => {});
   }, []);
 
   const previewTheme = useCallback((theme: Theme) => {
-    setActiveTheme(theme);
-    setIsPreview(true);
+    setPreview(theme);
   }, []);
 
   const cancelPreview = useCallback(() => {
-    if (!isPreview) return;
-    const restoredTheme = resolveThemeObject(
-      persistedPreferenceRef.current,
-      themeDarkRef.current,
-      themeLightRef.current,
-    );
-    setActiveTheme(restoredTheme);
-    setIsPreview(false);
-  }, [isPreview]);
+    setPreview(null);
+  }, []);
 
   const resolved: ResolvedTheme = activeTheme.category;
 

@@ -62,13 +62,15 @@ const PALETTE_ATTEMPT_TIMEOUT = 3_000;
  * the mechanism. The first attempt leaves focus alone so specs that assert
  * focus-dependent behavior are unaffected.
  */
+const PALETTE_CHORD = process.platform === "darwin" ? "Meta+k" : "Shift+Control+k";
+
 export async function openPalette(page: Page): Promise<Locator> {
   const input = page.getByPlaceholder("Type a command");
   for (let attempt = 0; attempt < PALETTE_ATTEMPTS; attempt++) {
     if (attempt > 0) {
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     }
-    await page.keyboard.press("Shift+Control+k");
+    await page.keyboard.press(PALETTE_CHORD);
     // The last attempt asserts rather than probes, so exhaustion costs the same
     // three waits as success and the failure still names the palette — never a
     // fourth timeout, and never a downstream locator taking the blame.

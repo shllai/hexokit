@@ -3,9 +3,9 @@ import { render, screen, cleanup, act, fireEvent, waitFor } from "@testing-libra
 import { ScreenBreak, ScreenBreakController } from "./screen-break";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import type { SessionContextType } from "@/contexts/session-context";
-import type { SettingsEntry } from "@/api/client";
 import {
   _resetForTests,
+  EASTER_EGGS_STORAGE_KEY,
   easterEggsEnabled,
   fire,
   finish,
@@ -14,11 +14,6 @@ import {
   registerGlass,
 } from "@/lib/screen-break-store";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
-
-const getSettingsEntries = vi.fn();
-vi.mock("@/api/client", () => ({
-  getSettingsEntries: (...a: unknown[]) => getSettingsEntries(...a),
-}));
 
 vi.mock("@tanstack/react-router", () => ({
   useMatches: () => [{ params: {} }],
@@ -272,18 +267,19 @@ describe("ScreenBreak", () => {
   });
 });
 
-describe("ScreenBreakController — the easter_eggs mount fetch", () => {
+describe("ScreenBreakController — client-side easterEggs preference", () => {
   beforeEach(() => {
     _resetForTests();
     localStorage.clear();
     stubMotion(false);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
-    getSettingsEntries.mockReset();
   });
   afterEach(() => {
     cleanup();
+    delete window.runkitShell;
     _resetForTests();
     localStorage.clear();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -303,7 +299,7 @@ describe("ScreenBreakController — the easter_eggs mount fetch", () => {
 
   function renderControllerWithUpdate() {
     // The update chip is lit from the first render — the peek trigger's
-    // arrival case is the one that can outrun the seed read.
+    // arrival case is the one that can outrun an async shell pref read.
     return render(
       <StandaloneSessionContextProvider
         value={{ daemonVersion: "3.8.0", updateAvailable: updateAvailable("run-kit@3.9.0") }}
@@ -313,79 +309,62 @@ describe("ScreenBreakController — the easter_eggs mount fetch", () => {
     );
   }
 
-  function eggEntry(value: unknown): SettingsEntry {
-    return {
-      key: "easter_eggs",
-      kind: "bool",
-      default: "true",
-      description: "",
-      category: "behavior",
-      ui: true,
-      live: true,
-      value,
-    };
-  }
-
-  it("an easter_eggs: false entry disables the automatic occasions", async () => {
-    getSettingsEntries.mockResolvedValue([
-      {
-        key: "easter_eggs",
-        kind: "bool",
-        default: "true",
-        description: "",
-        category: "behavior",
-        ui: true,
-        live: true,
-        value: false,
-      },
-    ]);
-    renderController();
-    await waitFor(() => expect(easterEggsEnabled()).toBe(false));
-  });
-
-  it("a missing key keeps the store enabled (default on)", async () => {
-    getSettingsEntries.mockResolvedValue([]);
-    renderController();
-    await waitFor(() => expect(getSettingsEntries).toHaveBeenCalled());
-    await act(async () => {});
-    expect(easterEggsEnabled()).toBe(true);
-  });
-
-  it("a rejected fetch keeps the store enabled", async () => {
-    getSettingsEntries.mockRejectedValue(new Error("no API"));
-    renderController();
-    await act(async () => {});
-    expect(easterEggsEnabled()).toBe(true);
-  });
-
-  it("the triggers stay unmounted until the seed read settles — a lit update chip cannot outrun a persisted off value", async () => {
-    let resolveFetch: (entries: SettingsEntry[]) => void = () => {};
-    getSettingsEntries.mockReturnValue(
-      new Promise((res) => {
-        resolveFetch = res;
-      }),
-    );
+  it("hexokit-easter-eggs: false in localStorage disables automatic occasions immediately with zero fetch calls", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "false");
     renderControllerWithUpdate();
-    await act(async () => {});
-    // Fetch still pending: no trigger has mounted, so the lit chip fired nothing.
+    expect(easterEggsEnabled()).toBe(false);
     expect(getState().flight).toBeNull();
     expect(localStorage.getItem(PEEK_KEY)).toBeNull();
-
-    await act(async () => {
-      resolveFetch([eggEntry(false)]);
-    });
-    await waitFor(() => expect(easterEggsEnabled()).toBe(false));
-    await act(async () => {});
-    // The trigger's arrival observation now runs against the seeded off value.
-    expect(getState().flight).toBeNull();
-    expect(localStorage.getItem(PEEK_KEY)).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("a lit update chip fires on arrival once the seed read settles with the store on", async () => {
-    getSettingsEntries.mockResolvedValue([]);
+  it("absent or unrecognized hexokit-easter-eggs keeps the store enabled (default on)", () => {
+    renderController();
+    expect(easterEggsEnabled()).toBe(true);
+  });
+
+  it("a lit update chip fires on arrival when easterEggs is enabled", async () => {
     renderControllerWithUpdate();
     await waitFor(() => expect(getState().flight?.egg).toBe("peek"));
     expect(localStorage.getItem(PEEK_KEY)).toBe("run-kit@3.9.0");
     act(() => finish());
+  });
+
+  it("in Desktop App, triggers stay unmounted until prefs.get settles — a lit update chip cannot outrun viewer.easterEggs: false", async () => {
+    let resolveGet: (v: unknown) => void = () => {};
+    let push: (payload: unknown) => void = () => {};
+    window.runkitShell = {
+      version: "test",
+      platform: "linux",
+      prefs: {
+        get: () =>
+          new Promise((res) => {
+            resolveGet = res;
+          }),
+        set: vi.fn().mockResolvedValue({ ok: true }),
+        seed: vi.fn().mockResolvedValue({ ok: true }),
+        onViewerChange: (cb: typeof push) => {
+          push = cb;
+          return () => {};
+        },
+      },
+    };
+    renderControllerWithUpdate();
+    await act(async () => {});
+    // prefs.get still pending: no trigger has mounted, so the lit chip fired nothing.
+    expect(getState().flight).toBeNull();
+    expect(localStorage.getItem(PEEK_KEY)).toBeNull();
+
+    await act(async () => {
+      resolveGet({ ok: true, prefs: { viewer: { easterEggs: false } } });
+    });
+    await waitFor(() => expect(easterEggsEnabled()).toBe(false));
+    expect(getState().flight).toBeNull();
+    expect(localStorage.getItem(PEEK_KEY)).toBeNull();
+
+    // Live broadcast flips easterEggs back on.
+    act(() => push({ viewer: { easterEggs: true } }));
+    expect(easterEggsEnabled()).toBe(true);
   });
 });

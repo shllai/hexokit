@@ -9,16 +9,22 @@
  * fire bypasses the identity check and writes nothing, so pressing the entry
  * can never consume a future automatic occasion.
  *
- * The `easter_eggs` setting gates the automatic occasions only: while disabled,
- * a non-force `fire` returns false with no side effects — and in particular
- * writes no identity, because the triggers fire only on observed transitions,
- * so nothing needs consuming and re-enabling later cannot replay an old
- * occasion. A flight already in progress when the flag flips off is not
+ * The client-side `easterEggs` preference gates the automatic occasions only:
+ * while disabled, a non-force `fire` returns false with no side effects — and
+ * in particular writes no identity, because the triggers fire only on observed
+ * transitions, so nothing needs consuming and re-enabling later cannot replay
+ * an old occasion. A flight already in progress when the flag flips off is not
  * cancelled; the gate governs starting, not running.
  */
 
+import { useCallback, useSyncExternalStore } from "react";
+import { notifyLocalStorageKey, subscribeLocalStorageKey } from "@/lib/local-storage-subscription";
 import { prefersReducedMotion } from "@/lib/motion";
 import { pickImpact, radiusFor, type BreakPoint } from "@/lib/screen-break-geometry";
+import { EASTER_EGGS_STORAGE_KEY } from "@/lib/viewer-prefs-cache";
+import { useViewerPrefs, writeViewerPref } from "@/lib/viewer-prefs-store";
+
+export { EASTER_EGGS_STORAGE_KEY };
 
 export type ScreenBreakEgg = "smash" | "peek";
 
@@ -45,25 +51,54 @@ let state: ScreenBreakState = { flight: null };
 const listeners = new Set<() => void>();
 let glass: HTMLElement | null = null;
 let enabled = true;
-let committed = false;
 
-/** Flip the automatic occasions. Palette (`force`) fires ignore this. Marks
- *  the value as committed so a mount-fetch seed still in flight cannot
- *  overwrite it with the older fetched value. */
+/** Flip the automatic occasions. Palette (`force`) fires ignore this. */
 export function setEasterEggsEnabled(v: boolean): void {
   enabled = v;
-  committed = true;
-}
-
-/** The controller's mount-fetch seed. A flip committed through the settings
- *  seam while the fetch was in flight is newer — the seed then changes
- *  nothing. */
-export function seedEasterEggsEnabled(v: boolean): void {
-  if (!committed) enabled = v;
 }
 
 export function easterEggsEnabled(): boolean {
   return enabled;
+}
+
+export function readEasterEggsEnabled(): boolean {
+  try {
+    return localStorage.getItem(EASTER_EGGS_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function writeEasterEggsEnabled(next: boolean): void {
+  setEasterEggsEnabled(next);
+  writeViewerPref("easterEggs", next, () => {
+    try {
+      localStorage.setItem(EASTER_EGGS_STORAGE_KEY, String(next));
+    } catch {
+      // Storage unavailable; still update in-memory gate and notify subscribers.
+    }
+    notifyLocalStorageKey(EASTER_EGGS_STORAGE_KEY, String(next));
+  });
+}
+
+function subscribeLocalEasterEggs(onStoreChange: () => void): () => void {
+  return subscribeLocalStorageKey(EASTER_EGGS_STORAGE_KEY, onStoreChange);
+}
+
+/** Reactive viewer preference for automatic screen-break Easter eggs. */
+export function useEasterEggsEnabled(): [boolean, (next: boolean) => void] {
+  const localEnabled = useSyncExternalStore(
+    subscribeLocalEasterEggs,
+    readEasterEggsEnabled,
+    () => true,
+  );
+  const viewer = useViewerPrefs();
+  const appWide = viewer.confirmed !== null && viewer.sharesAppearancePrefs;
+  const effectiveEnabled = appWide ? (viewer.effective.easterEggs ?? true) : localEnabled;
+  const setEnabled = useCallback((next: boolean) => {
+    writeEasterEggsEnabled(next);
+  }, []);
+  return [effectiveEnabled, setEnabled];
 }
 
 function notify(): void {
@@ -162,6 +197,5 @@ export function _resetForTests(): void {
   state = { flight: null };
   glass = null;
   enabled = true;
-  committed = false;
   listeners.clear();
 }

@@ -166,10 +166,10 @@ func TestMigrateConfigHomeWholeTree(t *testing.T) {
 	if got := readFile(t, filepath.Join(newCfg, "config.yaml")); got != wantCfg {
 		t.Errorf("config.yaml = %q, want %q", got, wantCfg)
 	}
-	// And it parses back through the real settings loader.
+	// And it parses back through the real settings loader (legacy theme: dark is ignored cleanly).
 	s := settings.Load()
-	if s.Port != 3000 || !s.PortPinNote || s.Theme != "dark" || s.RiffPresets["foo"] != "/fab-discuss" {
-		t.Errorf("settings.Load = port %d (pin %v), theme %q, presets %v — want 3000/true/dark/foo", s.Port, s.PortPinNote, s.Theme, s.RiffPresets)
+	if s.Port != 3000 || !s.PortPinNote || s.RiffPresets["foo"] != "/fab-discuss" {
+		t.Errorf("settings.Load = port %d (pin %v), presets %v — want 3000/true/foo", s.Port, s.PortPinNote, s.RiffPresets)
 	}
 	assertTreeEqual(t, "legacy config home", before, treeSnapshot(t, legacyCfg))
 	assertNoTempDirs(t, configRoot, stateRoot)
@@ -278,8 +278,8 @@ func TestMigratePinNoTrailingNewline(t *testing.T) {
 	if got != want {
 		t.Errorf("config.yaml = %q, want %q (newline inserted before the pin)", got, want)
 	}
-	if s := settings.Load(); s.Port != 3000 || s.Theme != "dark" {
-		t.Errorf("settings.Load = port %d theme %q, want 3000/dark", s.Port, s.Theme)
+	if s := settings.Load(); s.Port != 3000 {
+		t.Errorf("settings.Load = port %d, want 3000", s.Port)
 	}
 }
 
@@ -565,8 +565,8 @@ func TestMigratePinThroughSymlinkedConfig(t *testing.T) {
 	if fi.Mode()&os.ModeSymlink == 0 {
 		t.Error("migrated config.yaml must be a symlink, not a copy")
 	}
-	if s := settings.Load(); s.Port != portpolicy.DaemonLegacy || s.Theme != "dark" || !s.PortPinNote {
-		t.Errorf("settings.Load = port %d theme %q pin %v, want %d/dark/true", s.Port, s.Theme, s.PortPinNote, portpolicy.DaemonLegacy)
+	if s := settings.Load(); s.Port != portpolicy.DaemonLegacy || !s.PortPinNote {
+		t.Errorf("settings.Load = port %d pin %v, want %d/true", s.Port, s.PortPinNote, portpolicy.DaemonLegacy)
 	}
 }
 

@@ -8,8 +8,6 @@ import { DEFAULT_DARK_THEME } from "@/themes";
 
 // Mock the API client module so no real HTTP calls happen in tests.
 vi.mock("@/api/client", () => ({
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
   getInstanceColor: vi.fn(),
   initInstanceColor: vi.fn(),
   setInstanceColor: vi.fn().mockResolvedValue(undefined),

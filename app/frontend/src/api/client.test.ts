@@ -46,8 +46,6 @@ import {
   killServer,
   createServer,
   setServerProtected,
-  getThemePreference,
-  setThemePreference,
   getServerColor,
   setServerColor,
   getAllServerColors,
@@ -1712,21 +1710,6 @@ describe("POST verb migration + /options contract", () => {
     expect(old.agentPresetInherited).toBeUndefined();
   });
 
-  it("setThemePreference issues POST (not PUT) with the changed keys as a patch", async () => {
-    let capturedMethod = "";
-    let capturedBody: Record<string, unknown> = {};
-    mswServer.use(
-      http.post("/api/settings", async ({ request }) => {
-        capturedMethod = request.method;
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ status: "ok" });
-      }),
-    );
-    await setThemePreference({ theme: "dark" });
-    expect(capturedMethod).toBe("POST");
-    expect(capturedBody).toEqual({ theme: "dark" });
-  });
-
   it("setServerColor posts a one-entry server_colors patch (null clears)", async () => {
     const bodies: unknown[] = [];
     mswServer.use(
@@ -2222,9 +2205,6 @@ describe("settings client (registry-driven GET/POST /api/settings)", () => {
         getCount++;
         return HttpResponse.json({
           settings: [
-            settingsEntry("theme", "enum", "system"),
-            settingsEntry("theme_dark", "string", "default-dark"),
-            settingsEntry("theme_light", "string", "default-light"),
             settingsEntry("instance_color", "color", "4"),
             settingsEntry("ssh_host", "string", "devbox"),
             settingsEntry("instance_name", "string", "my-box"),
@@ -2234,8 +2214,7 @@ describe("settings client (registry-driven GET/POST /api/settings)", () => {
         });
       }),
     );
-    const [theme, sshHost, name, color, colors, flairs, serverColor] = await Promise.all([
-      getThemePreference(),
+    const [sshHost, name, color, colors, flairs, serverColor] = await Promise.all([
       getSSHHost(),
       getInstanceName(),
       getInstanceColor(),
@@ -2244,7 +2223,6 @@ describe("settings client (registry-driven GET/POST /api/settings)", () => {
       getServerColor("dev"),
     ]);
     expect(getCount).toBe(1);
-    expect(theme).toEqual({ theme: "system", themeDark: "default-dark", themeLight: "default-light" });
     expect(sshHost).toBe("devbox");
     expect(name).toBe("my-box");
     expect(color).toBe("4");

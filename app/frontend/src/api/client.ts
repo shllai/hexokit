@@ -2510,34 +2510,6 @@ export function removeGigMcp(req: GigMcpRemoveRequest): Promise<GigMcpRemoveResu
   });
 }
 
-// --- Theme settings ---
-
-export async function getThemePreference(): Promise<{
-  theme: string;
-  themeDark: string;
-  themeLight: string;
-}> {
-  const entries = await getSettingsEntries();
-  return {
-    theme: stringSetting(settingValue(entries, "theme")) || "system",
-    themeDark: stringSetting(settingValue(entries, "theme_dark")),
-    themeLight: stringSetting(settingValue(entries, "theme_light")),
-  };
-}
-
-export async function setThemePreference(prefs: {
-  theme?: string;
-  themeDark?: string;
-  themeLight?: string;
-}): Promise<void> {
-  const patch: Record<string, unknown> = {};
-  if (prefs.theme !== undefined) patch.theme = prefs.theme;
-  if (prefs.themeDark !== undefined) patch.theme_dark = prefs.themeDark;
-  if (prefs.themeLight !== undefined) patch.theme_light = prefs.themeLight;
-  if (Object.keys(patch).length === 0) return;
-  await postSettings(patch);
-}
-
 // --- Server color settings ---
 
 export async function getServerColor(server: string): Promise<string | null> {

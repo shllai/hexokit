@@ -6,11 +6,6 @@ import { InstanceAccentValueProvider, type InstanceAccent } from "@/contexts/ins
 import { hostColorCell } from "@/lib/host-colors";
 import type { ShellServer } from "@/lib/shell";
 
-vi.mock("@/api/client", () => ({
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
-}));
-
 let shellServers: ShellServer[] = [];
 vi.mock("@/hooks/use-shell-servers", () => ({
   useShellServers: () => shellServers,

@@ -5,12 +5,6 @@ import { ThemeSelector } from "./theme-selector";
 import { THEMES, getThemeById, deriveUIColors } from "@/themes";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
 
-// Mock the API client module so we don't make real HTTP calls in tests
-vi.mock("@/api/client", () => ({
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
-}));
-
 // Mock matchMedia
 function mockMatchMedia(prefersDark: boolean) {
   const listeners: Array<(e: MediaQueryListEvent) => void> = [];

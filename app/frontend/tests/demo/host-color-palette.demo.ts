@@ -1,5 +1,5 @@
 /**
- * Demo: Settings → Appearance → Host color in the browser, recorded for PR
+ * Demo: Settings → Hosts → Host color in the browser, recorded for PR
  * evidence. The row is a fixed hue × lightness grid (13 hues × 4 steps plus
  * None) with a real-size preview square; the recording walks one hue through
  * its four lightness steps, picks another hue, clears with None and settles on
@@ -10,8 +10,8 @@
  * testDir ./tests/demo), against the throwaway e2e rig, once per project
  * (desktop 1280x800, mobile 375x812). Picks write the rig's own throwaway
  * settings file through the real `instance_color` API. The `--before` pass
- * runs the base ref, whose row is nine theme-derived swatches: the spec then
- * picks blue, violet, None and teal there.
+ * runs the base ref, where `Settings: Host color` opens the prior Host color
+ * row.
  */
 import { test, expect, beat } from "./_demo";
 import { openPalette } from "../e2e/_ready";
@@ -23,8 +23,8 @@ test.describe("host-color-palette demo", () => {
    * None, and contained mobile scrolling.
    *
    * Steps:
-   * 1. Load `/`, open Settings → Appearance from the palette, bring the Host
-   *    color row into view; `beat()`.
+   * 1. Load `/`, open Settings → Hosts → Host color from the palette, bring the
+   *    Host color row into view; `beat()`.
    * 2. On the base ref pick blue, violet, None, teal with a `beat()` each and
    *    stop.
    * 3. Pick blue light → mid-light → mid-dark → dark; `beat()` each.
@@ -34,9 +34,9 @@ test.describe("host-color-palette demo", () => {
   test("host color grid walks a hue's lightness steps, clears and repicks", async ({ page }) => {
     await page.goto("/");
     const palette = await openPalette(page);
-    await palette.fill("Settings: Appearance");
+    await palette.fill("Settings: Host color");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 
     const grid = page.getByTestId("host-color-grid");
     if ((await grid.count()) === 0) {

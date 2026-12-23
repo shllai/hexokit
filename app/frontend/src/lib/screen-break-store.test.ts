@@ -1,16 +1,20 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   _resetForTests,
+  EASTER_EGGS_STORAGE_KEY,
   easterEggsEnabled,
   fire,
   dismiss,
   finish,
   getState,
   PEEK_KEY,
-  seedEasterEggsEnabled,
+  readEasterEggsEnabled,
   setEasterEggsEnabled,
   SMASH_KEY,
   subscribe,
+  useEasterEggsEnabled,
+  writeEasterEggsEnabled,
 } from "./screen-break-store";
 
 function stubMotion(reduced: boolean) {
@@ -41,6 +45,8 @@ describe("screen-break store", () => {
     stubWidth(1280);
   });
   afterEach(() => {
+    cleanup();
+    delete window.runkitShell;
     _resetForTests();
     localStorage.clear();
     vi.unstubAllGlobals();
@@ -133,21 +139,49 @@ describe("screen-break store", () => {
     expect(easterEggsEnabled()).toBe(true);
   });
 
-  it("the mount-fetch seed applies when no flip was committed", () => {
-    seedEasterEggsEnabled(false);
-    expect(easterEggsEnabled()).toBe(false);
+  it("readEasterEggsEnabled defaults to true and respects hexokit-easter-eggs", () => {
+    expect(readEasterEggsEnabled()).toBe(true);
+    localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "false");
+    expect(readEasterEggsEnabled()).toBe(false);
+    localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "true");
+    expect(readEasterEggsEnabled()).toBe(true);
+    localStorage.setItem(EASTER_EGGS_STORAGE_KEY, "bogus");
+    expect(readEasterEggsEnabled()).toBe(true);
   });
 
-  it("a committed flip wins over a mount-fetch seed resolving later", () => {
-    setEasterEggsEnabled(false);
-    seedEasterEggsEnabled(true);
+  it("useEasterEggsEnabled reads/writes localStorage and syncs Desktop App broadcasts", async () => {
+    const { result, unmount } = renderHook(() => useEasterEggsEnabled());
+    expect(result.current[0]).toBe(true);
+    act(() => result.current[1](false));
+    expect(result.current[0]).toBe(false);
     expect(easterEggsEnabled()).toBe(false);
-  });
+    expect(localStorage.getItem(EASTER_EGGS_STORAGE_KEY)).toBe("false");
+    unmount();
 
-  it("_resetForTests clears the committed flag — a seed applies again", () => {
-    setEasterEggsEnabled(false);
+    // Desktop App mode: reads prefs.json and reacts to broadcasts.
+    localStorage.clear();
     _resetForTests();
-    seedEasterEggsEnabled(false);
+    let push: (payload: unknown) => void = () => {};
+    const set = vi.fn().mockResolvedValue({ ok: true });
+    window.runkitShell = {
+      version: "test",
+      platform: "linux",
+      prefs: {
+        get: async () => ({ ok: true, prefs: { viewer: { easterEggs: false } } }),
+        set,
+        seed: vi.fn().mockResolvedValue({ ok: true }),
+        onViewerChange: (cb: typeof push) => {
+          push = cb;
+          return () => {};
+        },
+      },
+    };
+    const hook = renderHook(() => useEasterEggsEnabled());
+    await waitFor(() => expect(hook.result.current[0]).toBe(false));
+    act(() => push({ viewer: { easterEggs: true } }));
+    expect(hook.result.current[0]).toBe(true);
+    act(() => writeEasterEggsEnabled(false));
+    expect(set).toHaveBeenCalledWith("viewer.easterEggs", false);
     expect(easterEggsEnabled()).toBe(false);
   });
 

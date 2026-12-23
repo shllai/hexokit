@@ -75,8 +75,8 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 
 	entries := getSettingsList(t, router)
 	wantKeys := []string{
-		"theme", "theme_dark", "theme_light", "instance_color", "ssh_host", "port",
-		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", "easter_eggs", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
+		"instance_color", "ssh_host", "port",
+		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
 		"operator.merge_mode", "tmux_conf",
 		"log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
@@ -98,9 +98,6 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 		}
 	}
 	// Fresh-instance defaults (values decode into interface{} shapes).
-	if got := byKey["theme"].Value; got != "system" {
-		t.Errorf("theme.value = %v, want %q", got, "system")
-	}
 	if got := byKey["instance_color"].Value; got != nil {
 		t.Errorf("instance_color.value = %v, want null", got)
 	}
@@ -128,9 +125,6 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 	}
 	if got := byKey["cron_ticker"].Value; got != true {
 		t.Errorf("cron_ticker.value = %v, want true", got)
-	}
-	if e := byKey["easter_eggs"]; e.Kind != "bool" || e.Default != "true" || e.Value != true || e.Options != nil {
-		t.Errorf("easter_eggs entry = %+v, want kind=bool default=true value=true options=nil", e)
 	}
 	if e := byKey[settings.TelemetryEnabledKey]; e.Kind != "bool" || e.Default != "true" || e.Value != true || e.Category != "behavior" || !e.UI || !e.Live {
 		t.Errorf("telemetry setting = %+v, want a default-on live Behavior toggle", e)
@@ -203,8 +197,8 @@ func TestGetSettings_enumOptionsWireShape(t *testing.T) {
 	}
 
 	wantOptions := map[string][]any{
-		"theme":     {"system", "dark", "light"},
-		"log_level": {"info", "debug"},
+		"operator.merge_mode": {"cherry-pick-ladder", "stacked-prs", "merge-auto"},
+		"log_level":           {"info", "debug"},
 	}
 	for key, want := range wantOptions {
 		got, present := byKey[key]["options"]
@@ -219,7 +213,7 @@ func TestGetSettings_enumOptionsWireShape(t *testing.T) {
 
 	// Non-enum kinds omit the options key entirely (omitempty).
 	for _, key := range []string{
-		"theme_dark", "theme_light", "instance_color", "ssh_host",
+		"instance_color", "ssh_host",
 		"instance_name", "auto_name", "cron_ticker", "gui.geometry", "tmux_conf",
 		"server_colors", "server_flairs", "board_order",
 	} {
@@ -381,12 +375,20 @@ func TestPostSettings_unknownKeyRejected(t *testing.T) {
 	isolateSettings(t)
 	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 
-	rec := postJSON(t, router, "/api/settings", `{"theme": "dark", "bogus_key": 1}`)
+	rec := postJSON(t, router, "/api/settings", `{"log_level": "debug", "bogus_key": 1}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
-	if got := settings.Load().Theme; got != "system" {
-		t.Errorf("theme persisted as %q despite unknown key, want unchanged %q", got, "system")
+	if got := settings.Load().LogLevel; got != "info" {
+		t.Errorf("log_level persisted as %q despite unknown key, want unchanged %q", got, "info")
+	}
+
+	// Removed viewer-only keys are now rejected as unknown keys.
+	for _, body := range []string{`{"theme": "dark"}`, `{"theme_dark": "dracula"}`, `{"theme_light": "solarized-light"}`, `{"easter_eggs": false}`} {
+		rec = postJSON(t, router, "/api/settings", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("removed key %s: status = %d, want 400", body, rec.Code)
+		}
 	}
 }
 
@@ -405,10 +407,9 @@ func TestPostSettings_perKeyValidation400s(t *testing.T) {
 		{"invalid board name", `{"board_order": ["ok", "bad name!"]}`},
 		{"duplicate board name", `{"board_order": ["a", "b", "a"]}`},
 		{"log_level outside enum", `{"log_level": "trace"}`},
-		{"empty theme", `{"theme": "  "}`},
 		{"non-bool auto_name", `{"auto_name": "yes"}`},
 		{"wrong type for map", `{"server_colors": "4"}`},
-		{"wrong type for scalar", `{"theme": 42}`},
+		{"wrong type for scalar", `{"ssh_host": 42}`},
 		{"wrong type for list", `{"board_order": {"a": 1}}`},
 	}
 	for _, c := range cases {
@@ -456,7 +457,7 @@ func TestPostSettings_malformedBody(t *testing.T) {
 	isolateSettings(t)
 	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
 
-	for _, body := range []string{`{"theme":`, `not json`, `[1,2]`} {
+	for _, body := range []string{`{"log_level":`, `not json`, `[1,2]`} {
 		rec := postJSON(t, router, "/api/settings", body)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("body %q: status = %d, want %d", body, rec.Code, http.StatusBadRequest)
@@ -518,7 +519,7 @@ func TestPostSettings_withoutBoardOrderBroadcastsNothing(t *testing.T) {
 	}
 
 	router := server.buildRouter()
-	rec := postJSON(t, router, "/api/settings", `{"theme": "dark"}`)
+	rec := postJSON(t, router, "/api/settings", `{"log_level": "debug"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
 	}
@@ -739,7 +740,7 @@ func TestPostSettings_unrelatedKeysCallNeitherGuiSeam(t *testing.T) {
 	isolateSettings(t)
 	server, ensures, kills := newGuiSideEffectServer()
 	router := server.buildRouter()
-	for _, body := range []string{`{"theme": "dark"}`, `{"auto_name": true}`, `{"board_order": ["reviews"]}`} {
+	for _, body := range []string{`{"log_level": "debug"}`, `{"auto_name": true}`, `{"board_order": ["reviews"]}`} {
 		if rec := postJSON(t, router, "/api/settings", body); rec.Code != http.StatusOK {
 			t.Fatalf("body %s: status = %d, body=%s", body, rec.Code, rec.Body.String())
 		}

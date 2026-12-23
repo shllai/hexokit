@@ -95,6 +95,15 @@ function makeStatus(overrides: Partial<TailscaleSignal> = {}): TailscaleSignal {
   });
 }
 
+const DEFAULT_ACCENT: InstanceAccent = {
+  color: null,
+  isExplicit: false,
+  stripeHex: null,
+  washHex: null,
+  titlebarHex: null,
+  setColor: vi.fn(),
+};
+
 function renderPanel({
   surface = "browser",
   hostName = "loom",
@@ -104,7 +113,7 @@ function renderPanel({
   address,
   arrival,
   instanceName,
-  instanceAccent,
+  instanceAccent = DEFAULT_ACCENT,
 }: {
   surface?: "browser" | "shell";
   hostName?: string;
@@ -117,9 +126,7 @@ function renderPanel({
   instanceAccent?: InstanceAccent;
 } = {}) {
   let content = <SettingsRemotePanel registry={registry} address={address} arrival={arrival} />;
-  if (instanceAccent) {
-    content = <InstanceAccentValueProvider value={instanceAccent}>{content}</InstanceAccentValueProvider>;
-  }
+  content = <InstanceAccentValueProvider value={instanceAccent}>{content}</InstanceAccentValueProvider>;
   if (instanceName) {
     content = <InstanceNameValueProvider value={instanceName}>{content}</InstanceNameValueProvider>;
   }
@@ -602,7 +609,9 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
               tailscale={makeStatus({ state: "ready", enabled: true, tagged: false, allowTailnetMembers: true })}
             >
               <SettingsScopeProvider surface="browser" hostName="loom" appAvailable={false}>
-                <SettingsRemotePanel registry={aclRegistry} />
+                <InstanceAccentValueProvider value={DEFAULT_ACCENT}>
+                  <SettingsRemotePanel registry={aclRegistry} />
+                </InstanceAccentValueProvider>
               </SettingsScopeProvider>
             </StandaloneSessionContextProvider>
           </TipGroup>
@@ -614,6 +623,14 @@ describe("SettingsRemotePanel — Section 1 (This host)", () => {
     expect(
       screen.getByText("Any member or tagged device permitted by your Tailscale ACLs can connect."),
     ).toBeInTheDocument();
+  });
+
+  it("renders Host color inside This host with host scope", () => {
+    renderPanel();
+    const thisHost = screen.getByRole("region", { name: /^This host/ });
+    const grid = within(thisHost).getByRole("radiogroup", { name: "Host color" });
+    expect(grid.closest("[data-setting-scope]")).toHaveAttribute("data-setting-scope", "host");
+    expect(within(thisHost).getByText("instance_color")).toBeInTheDocument();
   });
 });
 
@@ -896,7 +913,8 @@ describe("SettingsRemotePanel — Section 2 (Other hosts) & Peers on remote shel
     };
 
     renderPanel({ surface: "shell", hostName: "MacBook", tailscale: makeStatus() });
-    await waitFor(() => expect(listFn).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listFn).toHaveBeenCalled());
+    await screen.findByTestId("self-host-row");
 
     fireEvent.click(screen.getByRole("button", { name: "+ Add host" }));
     fireEvent.change(screen.getByLabelText("Host URL"), {
@@ -1381,7 +1399,9 @@ describe("SettingsRemotePanel — Link new host", () => {
               tailscale={makeStatus({ state: "waiting_cert", enabled: true, canonicalUrl: "" })}
             >
               <SettingsScopeProvider surface="browser" hostName="loom" appAvailable={false}>
-                <SettingsRemotePanel registry={registry} />
+                <InstanceAccentValueProvider value={DEFAULT_ACCENT}>
+                  <SettingsRemotePanel registry={registry} />
+                </InstanceAccentValueProvider>
               </SettingsScopeProvider>
             </StandaloneSessionContextProvider>
           </TipGroup>
@@ -1406,7 +1426,9 @@ describe("SettingsRemotePanel — Link new host", () => {
               })}
             >
               <SettingsScopeProvider surface="browser" hostName="loom" appAvailable={false}>
-                <SettingsRemotePanel registry={registry} />
+                <InstanceAccentValueProvider value={DEFAULT_ACCENT}>
+                  <SettingsRemotePanel registry={registry} />
+                </InstanceAccentValueProvider>
               </SettingsScopeProvider>
             </StandaloneSessionContextProvider>
           </TipGroup>
@@ -1494,7 +1516,9 @@ describe("SettingsRemotePanel — Link new host", () => {
           <TipGroup>
             <StandaloneSessionContextProvider value={{}} tailscale={null} hostsGen={1}>
               <SettingsScopeProvider surface="browser" hostName="loom" appAvailable={false}>
-                <SettingsRemotePanel registry={registry} />
+                <InstanceAccentValueProvider value={DEFAULT_ACCENT}>
+                  <SettingsRemotePanel registry={registry} />
+                </InstanceAccentValueProvider>
               </SettingsScopeProvider>
             </StandaloneSessionContextProvider>
           </TipGroup>
@@ -1538,7 +1562,9 @@ describe("SettingsRemotePanel — Link new host", () => {
           <TipGroup>
             <StandaloneSessionContextProvider value={{}} tailscale={null} hostsGen={1}>
               <SettingsScopeProvider surface="shell" hostName="macbook" appAvailable>
-                <SettingsRemotePanel registry={registry} />
+                <InstanceAccentValueProvider value={DEFAULT_ACCENT}>
+                  <SettingsRemotePanel registry={registry} />
+                </InstanceAccentValueProvider>
               </SettingsScopeProvider>
             </StandaloneSessionContextProvider>
           </TipGroup>

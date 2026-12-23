@@ -75,7 +75,7 @@ func normalizeSettingValue(value any) any {
 // entry); board_order replaces wholesale. The whole body is validated BEFORE
 // anything persists — an unknown key, malformed body, or any per-key
 // validation failure is a 400 with nothing written.
-// POST /api/settings ← {"theme": "dark", "server_colors": {"dev": "4"}, ...} → 200 {"status": "ok"}
+// POST /api/settings ← {"instance_color": "blue-2", "server_colors": {"dev": "4"}, ...} → 200 {"status": "ok"}
 //
 // Board-order entry validity (tmux.ValidBoardName, duplicates) is checked
 // here, not in internal/settings — settings cannot import tmux (tmux imports
