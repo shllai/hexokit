@@ -143,47 +143,57 @@ When running inside an older Desktop App whose `prefs:seed` or `prefs:set` rejec
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `app/desktop/src/prefs.ts` validates, persists, and seeds `viewer.theme`, `viewer.themeDark`, `viewer.themeLight`, `viewer.statusBadgeStyle`, and `viewer.easterEggs` in `<userData>/prefs.json` and routes all five exclusively over `prefs:viewer-changed`
-- [ ] A-002 R2: `viewer-prefs.ts`, `viewer-prefs-cache.ts`, and `viewer-prefs-store.ts` seed, cache, and subscribe to all five keys with `sharesAppearancePrefs` fallback when an older Desktop App rejects them
-- [ ] A-003 R3: `ThemeProvider` operates 100% client-side (zero `/api/settings` calls), applies live `prefs:viewer-changed` theme broadcasts across views, and `getThemePreference`/`setThemePreference` are removed from `api/client.ts`
-- [ ] A-004 R4: `statusBadgeStyle` and `easterEggs` read/write via viewer prefs + `localStorage` fallback, and `ScreenBreakController` performs zero `GET /api/settings` fetches on mount while keeping palette (`force: true`) triggers ungated
-- [ ] A-005 R5: `internal/settings` omits `theme`, `theme_dark`, `theme_light`, and `easter_eggs` from `Settings`, `GET /api/settings`, and `POST /api/settings`, while preserving `instance_color`, `server_colors`, and `server_flairs`
-- [ ] A-006 R6: Settings → Appearance contains zero host-scoped settings; `Host color` renders inside Settings → Hosts → `This host` (`scope="host"`); Settings → General → `Easter eggs` renders with `app`/`local` viewer scope
-- [ ] A-007 R7: `SETTINGS_PLACES.hostColor` resolves to `hosts/host-color` and `parseSettingsAddress("appearance/host-color")` redirects to `hosts/host-color`
+- [x] A-001 R1: `app/desktop/src/prefs.ts` validates, persists, and seeds `viewer.theme`, `viewer.themeDark`, `viewer.themeLight`, `viewer.statusBadgeStyle`, and `viewer.easterEggs` in `<userData>/prefs.json` and routes all five exclusively over `prefs:viewer-changed`
+- [x] A-002 R2: `viewer-prefs.ts`, `viewer-prefs-cache.ts`, and `viewer-prefs-store.ts` seed, cache, and subscribe to all five keys with `sharesAppearancePrefs` fallback when an older Desktop App rejects them
+- [x] A-003 R3: `ThemeProvider` operates 100% client-side (zero `/api/settings` calls), applies live `prefs:viewer-changed` theme broadcasts across views, and `getThemePreference`/`setThemePreference` are removed from `api/client.ts`
+- [x] A-004 R4: `statusBadgeStyle` and `easterEggs` read/write via viewer prefs + `localStorage` fallback, and `ScreenBreakController` performs zero `GET /api/settings` fetches on mount while keeping palette (`force: true`) triggers ungated
+- [x] A-005 R5: `internal/settings` omits `theme`, `theme_dark`, `theme_light`, and `easter_eggs` from `Settings`, `GET /api/settings`, and `POST /api/settings`, while preserving `instance_color`, `server_colors`, and `server_flairs`
+- [x] A-006 R6: Settings → Appearance contains zero host-scoped settings; `Host color` renders inside Settings → Hosts → `This host` (`scope="host"`); Settings → General → `Easter eggs` renders with `app`/`local` viewer scope
+- [x] A-007 R7: `SETTINGS_PLACES.hostColor` resolves to `hosts/host-color` and `parseSettingsAddress("appearance/host-color")` redirects to `hosts/host-color`
 
 ### Behavioral Correctness
 
-- [ ] A-008 R3: Theme switching via Settings → Appearance, Theme Selector modal, and Command Palette persists locally (and app-wide in Desktop App) and updates CSS variables, `data-theme`, `theme-color` meta, and xterm theme live
-- [ ] A-009 R5: Pre-existing `~/.config/hexokit/config.yaml` files with legacy `theme:`, `theme_dark:`, `theme_light:`, and `easter_eggs:` lines load cleanly via `settings.Load()` without error and omit those keys on subsequent `Save()`
-- [ ] A-010 R6: `settings-registry-seam.ts` and `settings-all-panel.tsx` contain no residual special-case handling for `theme`, `theme_dark`, `theme_light`, or `easter_eggs`
+- [x] A-008 R3: Theme switching via Settings → Appearance, Theme Selector modal, and Command Palette persists locally (and app-wide in Desktop App) and updates CSS variables, `data-theme`, `theme-color` meta, and xterm theme live
+- [x] A-009 R5: Pre-existing `~/.config/hexokit/config.yaml` files with legacy `theme:`, `theme_dark:`, `theme_light:`, and `easter_eggs:` lines load cleanly via `settings.Load()` without error and omit those keys on subsequent `Save()`
+- [x] A-010 R6: `settings-registry-seam.ts` and `settings-all-panel.tsx` contain no residual special-case handling for `theme`, `theme_dark`, `theme_light`, or `easter_eggs`
 
 ### Removal Verification
 
-- [ ] A-011 R3: No references to `getThemePreference` or `setThemePreference` remain anywhere in `app/frontend/src/`
-- [ ] A-012 R5: No `theme`, `theme_dark`, `theme_light`, or `easter_eggs` registry entries remain in `app/backend/internal/settings/`
+- [x] A-011 R3: No references to `getThemePreference` or `setThemePreference` remain anywhere in `app/frontend/src/`
+- [x] A-012 R5: No `theme`, `theme_dark`, `theme_light`, or `easter_eggs` registry entries remain in `app/backend/internal/settings/`
 
 ### Scenario Coverage
 
-- [ ] A-013 R1: Desktop shell unit tests (`app/desktop/src/prefs.test.ts`) verify valid/invalid writes, seeding, round-trip persistence, and `prefs:viewer-changed` channel routing for all five keys
-- [ ] A-014 R2: Frontend unit tests (`viewer-prefs-store.test.tsx`, `theme-context.test.tsx`, `screen-break.test.tsx`, `settings-dialog.test.tsx`, `settings-remote-panel.test.tsx`) exercise seeding, live broadcast, older-shell fallback, scope badges, and `Host color` relocation
-- [ ] A-015 R6: Updated Playwright e2e tests (`settings-dialog.spec.ts`, `host-color-picker.spec.ts`) verify Appearance viewer-scoped controls, Hosts tab `Host color`, and `?settings=appearance/host-color` redirect
+- [x] A-013 R1: Desktop shell unit tests (`app/desktop/src/prefs.test.ts`) verify valid/invalid writes, seeding, round-trip persistence, and `prefs:viewer-changed` channel routing for all five keys
+- [x] A-014 R2: Frontend unit tests (`viewer-prefs-store.test.tsx`, `theme-context.test.tsx`, `screen-break.test.tsx`, `settings-dialog.test.tsx`, `settings-remote-panel.test.tsx`) exercise seeding, live broadcast, older-shell fallback, scope badges, and `Host color` relocation
+- [x] A-015 R6: Updated Playwright e2e tests (`settings-dialog.spec.ts`, `host-color-picker.spec.ts`) verify Appearance viewer-scoped controls, Hosts tab `Host color`, and `?settings=appearance/host-color` redirect
 
 ### Edge Cases & Error Handling
 
-- [ ] A-016 R2: When an older Desktop App rejects a seed batch containing appearance keys, `viewer-prefs-store.ts` strips appearance keys, retries seeding supported keys, sets `sharesAppearancePrefs = false`, and falls back to `localStorage` without breaking other viewer prefs
-- [ ] A-017 R3: Unrecognized theme IDs stored in `prefs.json` or `localStorage` fall back cleanly to `"system"` / `DEFAULT_DARK_THEME` / `DEFAULT_LIGHT_THEME`
+- [x] A-016 R2: When an older Desktop App rejects a seed batch containing appearance keys, `viewer-prefs-store.ts` strips appearance keys, retries seeding supported keys, sets `sharesAppearancePrefs = false`, and falls back to `localStorage` without breaking other viewer prefs
+- [x] A-017 R3: Unrecognized theme IDs stored in `prefs.json` or `localStorage` fall back cleanly to `"system"` / `DEFAULT_DARK_THEME` / `DEFAULT_LIGHT_THEME`
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New code follows existing `viewer-prefs`, `prefs.ts`, `settings-dialog`, and Go `internal/settings` conventions (named types/constants, type narrowing over `as` casts, no magic strings)
-- [ ] A-019 No unnecessary duplication: Existing `viewer-prefs-store`, `local-storage-subscription`, and `HostColorControl` components/helpers are reused directly
-- [ ] A-020 Test Intent Comments: Any modified Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` keeps an accurate JSDoc `Proves:` + `Steps:` block matching the test body
+- [x] A-018 Pattern consistency: New code follows existing `viewer-prefs`, `prefs.ts`, `settings-dialog`, and Go `internal/settings` conventions (named types/constants, type narrowing over `as` casts, no magic strings)
+- [x] A-019 No unnecessary duplication: Existing `viewer-prefs-store`, `local-storage-subscription`, and `HostColorControl` components/helpers are reused directly
+- [x] A-020 Test Intent Comments: Any modified Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` keeps an accurate JSDoc `Proves:` + `Steps:` block matching the test body
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/api/client.ts:2020-2022` (`stringSetting`) — Helper was only called by the removed `getThemePreference()` function and now has zero call sites.
+- `app/frontend/tests/e2e/chrome-material.spec.ts:69-74` (inline `/api/settings` `theme` entry in `mockBackend`) — Stubbing `{ key: "theme", value: themeId }` in `/api/settings` is redundant now that `ThemeProvider` reads theme exclusively from viewer prefs / `localStorage` (already seeded by the spec's `addInitScript`).
+
+## Deferred Findings
+
+- should-fix — `app/desktop/tests/demo/shell-strip-host-squares.demo.ts:138-144` — `pickBlue()` still opens the Appearance tab before clicking `blue, mid-light`; update it to open the Hosts tab (with Appearance fallback for `--before`) so `just demo shell-strip-host-squares` continues to find the Host color grid.
+- should-fix — `app/frontend/src/api/client.ts:2020-2022` — `stringSetting()` has zero remaining call sites after removing `getThemePreference()` and can be deleted.
 
 ## Assumptions
 
