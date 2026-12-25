@@ -317,6 +317,37 @@ func TestTick_FailClosedCanceledAndEscalatedWorkerAndClosedPR(t *testing.T) {
 	}
 }
 
+func TestTick_StaleEscalationIgnoredWhileWorkerPaneAlive(t *testing.T) {
+	fl := newFakeLinear(
+		linear.DefaultPolicy(),
+		linear.Issue{ID: "i8", Identifier: "SHL-8", Title: "Recovered build", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+	)
+	env := Env{
+		Linear: fl,
+		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return []autopilot.QueueSnapshotItem{
+				{ID: "plan-shl-8", Pane: "%4", EscalatedKeys: []string{"prior-spawn-failed"}},
+			}, nil
+		},
+		LivePanes: func(_ context.Context) (map[string]operator.PaneInfo, error) {
+			return map[string]operator.PaneInfo{
+				"%4": {PaneID: "%4", AgentState: "active"},
+			}, nil
+		},
+	}
+
+	res, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+		t.Fatalf("expected SHL-8 to stay In Progress while pane %%4 is alive, got %s", fl.graph.Issues[0].CanonicalState)
+	}
+	if res.Changed || res.HITLQuiescent {
+		t.Fatalf("expected no escalation while worker pane is alive, got %+v", res)
+	}
+}
+
 func TestTick_ReviewCapAndDeliverAutoMergeAndDryRun(t *testing.T) {
 	// 1. Review cap holds new build while allowing research through; non-fab build gets plain=true.
 	fl := newFakeLinear(

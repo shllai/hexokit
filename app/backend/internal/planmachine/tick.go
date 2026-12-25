@@ -167,7 +167,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// Crash recovery: if a Ready AI issue already has an active Autopilot
 		// entry (daemon died between Enqueue and Linear UpdateIssueState),
 		// repair Linear to In Progress without spawning a duplicate tab.
-		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done && len(apItem.EscalatedKeys) == 0 {
+		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done && (paneAlive(apItem, panes) || len(apItem.EscalatedKeys) == 0) {
 			tabURL := stampAndResolveTab(ctx, env, apItem.Pane, iss.Identifier, opts.DryRun)
 			transitionIssue(i, linear.StateInProgress, "", ActionRepairClaim, "repaired Linear state to In Progress (existing autopilot attempt)", "", tabURL)
 			continue
@@ -258,8 +258,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 		}
 
-		// Escalate stuck/failed Autopilot workers (after engine's 1 respawn).
-		if hasAP && len(apItem.EscalatedKeys) > 0 {
+		// Escalate stuck/failed Autopilot workers only when no live pane is
+		// currently running the attempt (Autopilot retains historical
+		// escalation keys even after a subsequent step recovers and spawns a
+		// live worker pane).
+		if hasAP && len(apItem.EscalatedKeys) > 0 && !paneAlive(apItem, panes) {
 			reason := strings.Join(apItem.EscalatedKeys, "; ")
 			note := fmt.Sprintf("Escalated by Plan Machine: worker failed/escalated (%s).", reason)
 			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "autopilot escalated: "+reason, "", "")
@@ -492,6 +495,14 @@ func effectiveIssueMode(iss linear.Issue, pol linear.ProjectPolicy) string {
 		return pol.MergeMode
 	}
 	return linear.MergeModeCherryPickLadder
+}
+
+func paneAlive(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInfo) bool {
+	if ap.Pane == "" {
+		return false
+	}
+	_, ok := panes[ap.Pane]
+	return ok
 }
 
 func workerIdleOrGone(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInfo) bool {
