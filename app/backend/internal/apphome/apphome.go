@@ -124,6 +124,13 @@ func DesktopDir() (string, error) {
 	return stateLeaf("desktop")
 }
 
+// LinearKeyPath is the 0600 fallback file for the Linear personal API key
+// when LINEAR_API_KEY is not set in the process environment (e.g. headless
+// LaunchAgent / systemd daemon autostart). Never written under ~/.config.
+func LinearKeyPath() (string, error) {
+	return stateLeaf("linear-key")
+}
+
 // HomeSeededPath is the one-time marker written once fresh-install `home`
 // workspace seeding has been evaluated (either seeded on a brand-new install
 // or skipped because workspaces/snapshots already existed).

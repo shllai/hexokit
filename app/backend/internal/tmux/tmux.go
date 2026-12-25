@@ -41,6 +41,15 @@ const ServerRankOption = "@rk_srv_rank"
 // started. Its lifetime is the server's — the same as the operator window's.
 const OperatorRootOption = "@rk_srv_operator_root"
 
+// PlanProjectOption is the tmux server-scoped user option binding a workspace
+// to one Linear Project slugId (e.g. "573761b6c268"). Set by `xk plan bind`,
+// cleared by `xk plan unbind`.
+const PlanProjectOption = "@rk_srv_plan_project"
+
+// PlanIssueOption is the tmux window-scoped user option linking a live agent
+// or charting tab back to its Linear issue identifier (e.g. "SHL-6").
+const PlanIssueOption = "@rk_win_plan_issue"
+
 // OriginOption is the tmux server-scoped user option that stores the full
 // origin string (e.g. "http://127.0.0.1:3001") of the run-kit deployment
 // covering this tmux server. The covering daemon stamps it on every supervisor
@@ -5156,6 +5165,82 @@ func SetOperatorRoot(ctx context.Context, server, dir string) error {
 
 	_, err := tmuxExecRawServer(ctx, server, "set-option", "-s", OperatorRootOption, dir)
 	return err
+}
+
+// GetPlanProject reads the Linear project slugId bound to this workspace from
+// @rk_srv_plan_project. Returns ("", nil) when unset or when the server is gone.
+func GetPlanProject(ctx context.Context, server string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
+	defer cancel()
+
+	out, err := tmuxExecRawServer(ctx, server, "show-option", "-sv", PlanProjectOption)
+	if err != nil {
+		if isUnsetOptionErr(err) || IsServerGone(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read %s: %w", PlanProjectOption, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// SetPlanProject binds a workspace to a Linear project slugId via
+// @rk_srv_plan_project.
+func SetPlanProject(ctx context.Context, server, projectSlug string) error {
+	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
+	defer cancel()
+
+	_, err := tmuxExecRawServer(ctx, server, "set-option", "-s", PlanProjectOption, projectSlug)
+	return err
+}
+
+// ClearPlanProject unbinds the workspace's Linear project (@rk_srv_plan_project).
+// Already-unset is success.
+func ClearPlanProject(ctx context.Context, server string) error {
+	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
+	defer cancel()
+
+	_, err := tmuxExecRawServer(ctx, server, "set-option", "-s", "-u", PlanProjectOption)
+	if err != nil && !isUnsetOptionErr(err) {
+		return fmt.Errorf("unset %s: %w", PlanProjectOption, err)
+	}
+	return nil
+}
+
+// GetWindowPlanIssue reads @rk_win_plan_issue for windowID on server.
+// Returns ("", nil) when unset or when the server is gone.
+func GetWindowPlanIssue(ctx context.Context, server, windowID string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
+	defer cancel()
+
+	out, err := tmuxExecRawServer(ctx, server, "show-option", "-wv", "-t", windowID, PlanIssueOption)
+	if err != nil {
+		if isUnsetOptionErr(err) || IsServerGone(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read %s: %w", PlanIssueOption, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// SetWindowPlanIssue stamps @rk_win_plan_issue on windowID.
+func SetWindowPlanIssue(ctx context.Context, server, windowID, issueKey string) error {
+	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
+	defer cancel()
+
+	_, err := tmuxExecRawServer(ctx, server, "set-option", "-w", "-t", windowID, PlanIssueOption, issueKey)
+	return err
+}
+
+// ClearWindowPlanIssue unsets @rk_win_plan_issue on windowID. Already-unset is success.
+func ClearWindowPlanIssue(ctx context.Context, server, windowID string) error {
+	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
+	defer cancel()
+
+	_, err := tmuxExecRawServer(ctx, server, "set-option", "-w", "-u", "-t", windowID, PlanIssueOption)
+	if err != nil && !isUnsetOptionErr(err) {
+		return fmt.Errorf("unset %s: %w", PlanIssueOption, err)
+	}
+	return nil
 }
 
 // isUnsetOptionErr reports whether a tmux subprocess error is the "option is
