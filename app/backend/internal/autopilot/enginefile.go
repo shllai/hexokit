@@ -103,6 +103,52 @@ func normalizeEngineItem(it *engineItem) {
 	}
 }
 
+// QueueSnapshotItem is a read-only summary of one Autopilot engine item
+// exposed to orchestrators such as internal/planmachine without leaking the
+// engine file's internal YAML representation.
+type QueueSnapshotItem struct {
+	ID            string
+	Repo          string
+	Branch        string
+	Pane          string
+	Session       string
+	Plain         bool
+	Respawned     bool
+	Done          bool
+	EscalatedKeys []string
+	PRTracked     string
+}
+
+// SnapshotQueue reads the server's autopilot engine file read-only and returns
+// its current queue items. An absent engine file returns an empty slice and
+// nil error.
+func SnapshotQueue(statePath string) ([]QueueSnapshotItem, error) {
+	st, err := loadEngineFile(statePath)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]QueueSnapshotItem, 0, len(st.Queue))
+	for _, it := range st.Queue {
+		keys := make([]string, 0, len(it.Escalated))
+		for k := range it.Escalated {
+			keys = append(keys, k)
+		}
+		out = append(out, QueueSnapshotItem{
+			ID:            it.ID,
+			Repo:          it.Repo,
+			Branch:        it.Branch,
+			Pane:          it.Pane,
+			Session:       it.Session,
+			Plain:         it.Plain,
+			Respawned:     it.Respawned,
+			Done:          it.DoneAt != nil && strings.TrimSpace(*it.DoneAt) != "",
+			EscalatedKeys: keys,
+			PRTracked:     it.PRTracked,
+		})
+	}
+	return out, nil
+}
+
 func writeEngineFile(statePath string, st *engineState) error {
 	st.Version = 1
 	if err := os.MkdirAll(filepath.Dir(engineFilePath(statePath)), 0o700); err != nil {

@@ -95,6 +95,7 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanUnbindCmd())
 	cmd.AddCommand(newPlanShowCmd())
 	cmd.AddCommand(newPlanFrontierCmd())
+	cmd.AddCommand(newPlanTickCmd())
 	cmd.AddCommand(newPlanResultCmd())
 	cmd.AddCommand(newPlanIssueCmd())
 	cmd.AddCommand(newPlanMapCmd())
@@ -620,6 +621,13 @@ func newPlanResultCmd() *cobra.Command {
 			cm, err := client.CreateComment(cmd.Context(), iss.ID, body)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			// Wake the current workspace's operator loop if it is bound to a plan,
+			// so finishing a research/prototype ## Result immediately triggers the next tick.
+			if srv := planServer(""); srv != "" {
+				if slug, bErr := planGetBindingFn(cmd.Context(), srv); bErr == nil && slug != "" {
+					wakeWorkspacePlanLoop(srv, "plan-result:"+iss.Identifier)
+				}
 			}
 			if asJSON {
 				return sink.Envelope(map[string]any{

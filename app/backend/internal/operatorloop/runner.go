@@ -59,6 +59,11 @@ var (
 	selfPathFn      = selfpath.Stable
 	homeDirFn       = os.UserHomeDir
 	newRunIDFn      = func() (string, error) { return NewRunID(nowTime()) }
+	// PlanTickHook, when wired by the daemon, runs one deterministic Plan
+	// Machine pass (`xk plan tick`) for workspaces bound to a Linear Project
+	// (@rk_srv_plan_project) ahead of the normal operator check. Unbound
+	// workspaces return (false, nil) with zero Linear traffic.
+	PlanTickHook func(ctx context.Context, server, reason string) (bool, error)
 )
 
 // Run handles one due loop fire for fire.Server, in order: a live run window
@@ -85,6 +90,12 @@ func Run(ctx context.Context, fire cron.Fire) cron.Outcome {
 			id = "unknown"
 		}
 		return outcome(cron.OutcomeSkippedBusy(id))
+	}
+
+	if PlanTickHook != nil {
+		if _, pErr := PlanTickHook(ctx, server, string(fire.Reason)); pErr != nil {
+			slog.Warn("operator loop: plan tick failed", "server", server, "err", pErr)
+		}
 	}
 
 	res, err := checkFn(ctx, server, operator.CheckOptions{IgnoreIdleFloor: manualTrigger(fire)})
