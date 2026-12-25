@@ -98,6 +98,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newGigContextCmd())
 	root.AddCommand(newOperatorCmd())
 	root.AddCommand(newConductorCmd())
+	root.AddCommand(newPlanCmd())
 	root.AddCommand(newHostsCmd())
 	root.AddCommand(newRoleCmd())
 	root.AddCommand(newCodeServerCmd())

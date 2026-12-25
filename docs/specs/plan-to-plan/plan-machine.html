@@ -1,0 +1,2108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plan Machine — Linear-Backed Human + AI Plans in HexoKit</title>
+  <style>
+    :root {
+      --bg: #f8f8fb;
+      --paper: #ffffff;
+      --ink: #141824;
+      --muted: #555e72;
+      --line: #dfe3ec;
+      --line-strong: #c8cfdf;
+      --blue: #2f49d1;
+      --blue-soft: #edf0ff;
+      --amber: #b85309;
+      --amber-soft: #fff2e0;
+      --amber-border: #f3c48d;
+      --green: #0f6b4e;
+      --green-soft: #dff7ed;
+      --green-border: #9bdcc3;
+      --red: #b42318;
+      --red-soft: #feeceb;
+      --cyan: #0b6e8a;
+      --cyan-soft: #e3f6fb;
+      --dark: #0f131d;
+      --dark-panel: #161c2a;
+      --dark-card: #1c2436;
+      --dark-line: #2a344d;
+      --dark-ink: #eef2fa;
+      --dark-muted: #93a1be;
+      --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+      --serif: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.6 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Top Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(248, 248, 251, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--line);
+    }
+    .nav-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .brand-mark {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #2f49d1, #0b6e8a);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font: 700 13px/1 var(--mono);
+    }
+    .brand small {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 13px;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 13.5px;
+      font-weight: 550;
+      overflow-x: auto;
+    }
+    nav a { color: var(--muted); white-space: nowrap; }
+    nav a:hover { color: var(--blue); text-decoration: none; }
+
+    /* Container & Typography */
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    section {
+      padding: 64px 0;
+      border-top: 1px solid var(--line);
+    }
+    section:first-of-type { border-top: none; }
+
+    .eyebrow {
+      font: 650 11.5px/1.3 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--blue);
+      margin-bottom: 10px;
+      display: inline-block;
+    }
+    h1, h2 {
+      font-family: var(--serif);
+      font-weight: 400;
+      letter-spacing: -0.03em;
+      margin: 0;
+      color: var(--ink);
+    }
+    h1 {
+      font-size: clamp(40px, 5.2vw, 64px);
+      line-height: 1.05;
+      margin-bottom: 18px;
+    }
+    h1 em { font-style: italic; color: var(--blue); }
+    h2 {
+      font-size: clamp(28px, 3.4vw, 40px);
+      line-height: 1.12;
+      margin-bottom: 14px;
+    }
+    h3 {
+      font-size: 18px;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      margin: 0 0 8px;
+    }
+    p.lead {
+      font-size: 18px;
+      line-height: 1.55;
+      color: var(--muted);
+      max-width: 760px;
+      margin: 0 0 28px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 58px 0 46px;
+    }
+    .hero-top {
+      display: grid;
+      grid-template-columns: 1.3fr 0.9fr;
+      gap: 36px;
+      align-items: start;
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font: 600 11.5px/1.3 var(--mono);
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--muted);
+    }
+    .pill.blue { background: var(--blue-soft); border-color: #c8d2ff; color: var(--blue); }
+    .pill.amber { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber); }
+    .pill.green { background: var(--green-soft); border-color: var(--green-border); color: var(--green); }
+
+    .hero-summary-card {
+      background: var(--dark);
+      color: var(--dark-ink);
+      border-radius: 16px;
+      padding: 22px 24px;
+      border: 1px solid var(--dark-line);
+      box-shadow: 0 14px 36px rgba(15, 19, 29, 0.14);
+    }
+    .hero-summary-card .eyebrow { color: #8fa6ff; }
+    .loop-diagram {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+    .loop-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--dark-panel);
+      border: 1px solid var(--dark-line);
+    }
+    .loop-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex: none;
+    }
+    .loop-row span { color: var(--dark-muted); font-size: 11.5px; margin-left: auto; }
+
+    /* 6 Principles Grid */
+    .principles-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 32px;
+    }
+    .principle {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .principle-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .p-num {
+      font: 700 11px/1 var(--mono);
+      padding: 4px 7px;
+      border-radius: 6px;
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+    .p-mech {
+      font: 600 11px/1.2 var(--mono);
+      color: var(--muted);
+    }
+    .principle p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .principle code {
+      font: 600 12px/1 var(--mono);
+      background: #f1f3f9;
+      padding: 2px 5px;
+      border-radius: 4px;
+      color: var(--ink);
+    }
+
+    /* Interactive Workbench (Dark) */
+    .workbench {
+      background: var(--dark);
+      color: var(--dark-ink);
+      border-radius: 20px;
+      border: 1px solid var(--dark-line);
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(15, 19, 29, 0.22);
+    }
+    .wb-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 16px 22px;
+      background: #0b0e16;
+      border-bottom: 1px solid var(--dark-line);
+    }
+    .wb-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+    }
+    .wb-title strong { font-size: 15px; color: #fff; }
+    .wb-chip {
+      font: 600 11.5px/1.2 var(--mono);
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: #1a2235;
+      border: 1px solid var(--dark-line);
+      color: #b7c4e0;
+    }
+    .wb-chip.ws { color: #7ce8c3; border-color: #215247; background: #102a25; }
+    .wb-chip.state-running { color: #90b4ff; border-color: #2b4482; background: #132142; }
+    .wb-chip.state-hitl { color: #ffca7a; border-color: #704916; background: #2d1e0a; }
+    .wb-chip.state-done { color: #7ce8c3; border-color: #1f5c43; background: #0f2e22; }
+
+    .wb-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid var(--dark-line);
+      background: var(--dark-card);
+      color: var(--dark-ink);
+      font: 600 12.5px/1 var(--sans);
+      padding: 9px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.14s, border-color 0.14s, transform 0.08s;
+    }
+    .btn:hover:not(:disabled) { background: #24304a; border-color: #3e4e73; }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn.primary { background: #3655e8; border-color: #4f6cf0; color: #fff; }
+    .btn.primary:hover:not(:disabled) { background: #4462f2; }
+    .btn.amber { background: #b85309; border-color: #d96b18; color: #fff; }
+    .btn.amber:hover:not(:disabled) { background: #cf600e; }
+    .btn.green { background: #117555; border-color: #1b946c; color: #fff; }
+    .btn.green:hover:not(:disabled) { background: #168a65; }
+    .btn.ghost { background: transparent; color: var(--dark-muted); }
+    .btn.sm { padding: 6px 10px; font-size: 12px; }
+
+    /* Light buttons outside workbench */
+    .btn-light {
+      border: 1px solid var(--line-strong);
+      background: var(--paper);
+      color: var(--ink);
+    }
+
+    /* Status Strip */
+    .wb-metrics {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 1px;
+      background: var(--dark-line);
+      border-bottom: 1px solid var(--dark-line);
+    }
+    .metric {
+      background: var(--dark-panel);
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .metric label {
+      font: 600 10.5px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--dark-muted);
+    }
+    .metric .val {
+      font: 700 20px/1.2 var(--mono);
+      color: #fff;
+    }
+    .metric.m-ai .val { color: #7aa7ff; }
+    .metric.m-run .val { color: #67e8f9; }
+    .metric.m-hitl .val { color: #ffbe63; }
+    .metric.m-done .val { color: #5ee6b3; }
+
+    /* Edge Case Bar */
+    .wb-edgebar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 22px;
+      background: #121725;
+      border-bottom: 1px solid var(--dark-line);
+      font-size: 12.5px;
+      color: var(--dark-muted);
+    }
+    .edge-toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      user-select: none;
+      color: #c7d1e6;
+      font-size: 12.5px;
+    }
+    .toggle-label input { accent-color: #f59e0b; cursor: pointer; }
+
+    /* Workbench Main Split */
+    .wb-body {
+      display: grid;
+      grid-template-columns: 1.48fr 1fr;
+      min-height: 540px;
+    }
+    .wb-left {
+      padding: 18px 20px;
+      border-right: 1px solid var(--dark-line);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .wb-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font: 650 11.5px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--dark-muted);
+    }
+
+    /* DAG Canvas */
+    .dag-stage {
+      position: relative;
+      background: #0d111b;
+      border: 1px solid var(--dark-line);
+      border-radius: 14px;
+      padding: 16px;
+      overflow-x: auto;
+    }
+    .dag-canvas {
+      position: relative;
+      width: 650px;
+      height: 365px;
+      margin: 0 auto;
+    }
+    svg.dag-edges {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .node-card {
+      position: absolute;
+      width: 148px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--dark-card);
+      border: 1.5px solid #303c58;
+      cursor: pointer;
+      transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s, background 0.2s;
+      font-size: 11.5px;
+    }
+    .node-card:hover { transform: translateY(-1px); border-color: #6b84c7; }
+    .node-card.selected { box-shadow: 0 0 0 2px #7aa7ff; }
+
+    .node-card.st-ai-ready { border-color: #4f73f5; background: #162140; }
+    .node-card.st-running {
+      border-color: #38bdf8;
+      background: #10283b;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.25);
+    }
+    .node-card.st-hitl {
+      border-color: #f59e0b;
+      background: #2b1d09;
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.25);
+    }
+    .node-card.st-done { border-color: #10b981; background: #0f2920; opacity: 0.92; }
+    .node-card.st-canceled { border-color: #ef4444; background: #2c1317; opacity: 0.72; text-decoration: line-through; }
+    .node-card.st-blocked { border-color: #2c354c; background: #151b29; opacity: 0.84; }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      margin-bottom: 4px;
+      font: 700 10.5px/1 var(--mono);
+    }
+    .node-key { color: #dbe5ff; }
+    .node-kind {
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      text-transform: uppercase;
+    }
+    .kind-ai { background: #1f3266; color: #9ec0ff; }
+    .kind-human { background: #4a2d08; color: #ffd18a; }
+    .node-title {
+      color: #edf2ff;
+      font-weight: 550;
+      line-height: 1.25;
+      margin-bottom: 6px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .node-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font: 600 10px/1 var(--mono);
+      color: var(--dark-muted);
+    }
+    .pulse-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #38bdf8;
+      margin-right: 4px;
+      animation: pulse 1.2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.8); }
+    }
+
+    /* Workspace Tabs Strip */
+    .ws-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-height: 36px;
+      align-items: center;
+    }
+    .ws-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      font: 600 11.5px/1 var(--mono);
+      background: #14263a;
+      border: 1px solid #27587d;
+      color: #a8e8ff;
+    }
+    .ws-tab.chart-tab {
+      background: #2f200c;
+      border-color: #7d531b;
+      color: #ffd596;
+    }
+    .ws-empty {
+      font: 500 12px/1.3 var(--mono);
+      color: var(--dark-muted);
+    }
+
+    /* Right Panel: Clear Queue + Log */
+    .wb-right {
+      display: flex;
+      flex-direction: column;
+      background: #121723;
+    }
+    .wb-tabs-nav {
+      display: flex;
+      border-bottom: 1px solid var(--dark-line);
+      background: #0e131e;
+    }
+    .wb-tab-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--dark-muted);
+      padding: 12px 14px;
+      font: 650 12.5px/1 var(--sans);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+    .wb-tab-btn.active {
+      color: #fff;
+      border-bottom-color: #4f73f5;
+      background: #141a29;
+    }
+    .count-badge {
+      font: 700 10.5px/1 var(--mono);
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: #25304a;
+      color: #d6e0f5;
+    }
+    .count-badge.hot { background: #b85309; color: #fff; }
+
+    .wb-right-body {
+      padding: 16px;
+      flex: 1;
+      overflow-y: auto;
+      max-height: 495px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* HITL Blocker Cards */
+    .hitl-card {
+      background: #1a2133;
+      border: 1px solid #59401d;
+      border-left: 4px solid #f59e0b;
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .hitl-card.escalated { border-left-color: #ef4444; border-color: #5e2429; }
+    .hitl-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font: 700 11px/1 var(--mono);
+    }
+    .impact-pill {
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: #3d2809;
+      color: #ffd082;
+      border: 1px solid #784f14;
+    }
+    .hitl-card h4 {
+      margin: 0;
+      font-size: 14px;
+      color: #fff;
+      line-height: 1.3;
+    }
+    .hitl-evidence {
+      font-size: 12.5px;
+      color: #b7c3db;
+      background: #111623;
+      border: 1px solid #263047;
+      border-radius: 8px;
+      padding: 9px 10px;
+      line-height: 1.45;
+    }
+    .hitl-evidence strong { color: #e2eaff; }
+    .hitl-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .empty-inbox {
+      text-align: center;
+      padding: 32px 18px;
+      border: 1px dashed var(--dark-line);
+      border-radius: 12px;
+      color: var(--dark-muted);
+      font-size: 13.5px;
+    }
+    .empty-inbox strong { display: block; color: #fff; font-size: 15px; margin-bottom: 6px; }
+
+    /* Tick Log */
+    .log-entry {
+      font: 12px/1.45 var(--mono);
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: #0d111b;
+      border: 1px solid #222b40;
+      color: #b8c5df;
+    }
+    .log-entry .log-head {
+      display: flex;
+      justify-content: space-between;
+      color: #7ea3ff;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .log-entry.quiescent { border-color: #784f14; background: #1e160a; }
+    .log-entry.quiescent .log-head { color: #ffbe63; }
+    .log-entry.complete { border-color: #16654a; background: #0c211a; }
+    .log-entry.complete .log-head { color: #5ee6b3; }
+
+    /* Inspector Card inside Right Panel */
+    .inspector-box {
+      background: #161d2e;
+      border: 1px solid var(--dark-line);
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 13px;
+      color: #c5d0e6;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .inspector-box pre {
+      margin: 0;
+      white-space: pre-wrap;
+      font: 11.5px/1.45 var(--mono);
+      background: #0d111b;
+      border: 1px solid #222b40;
+      border-radius: 8px;
+      padding: 10px;
+      color: #a9e6cb;
+    }
+
+    /* Cards, Grids, Tables for Spec Sections */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+
+    .card {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px 24px;
+    }
+    .card p { margin: 0 0 10px; color: var(--muted); font-size: 14.5px; }
+    .card p:last-child { margin-bottom: 0; }
+
+    .step-list {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 10px;
+      margin: 24px 0 28px;
+    }
+    .step-box {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .step-box .num {
+      font: 700 11px/1 var(--mono);
+      color: var(--blue);
+    }
+    .step-box strong { font-size: 14px; }
+    .step-box span { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th {
+      background: #f3f5fa;
+      font: 650 11.5px/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    tr:last-child td { border-bottom: none; }
+    td code, li code, p code {
+      font: 600 12.5px/1.2 var(--mono);
+      background: #f0f2f8;
+      padding: 2px 5px;
+      border-radius: 4px;
+      color: var(--ink);
+    }
+
+    .tag {
+      display: inline-block;
+      font: 700 10.5px/1.2 var(--mono);
+      padding: 3px 7px;
+      border-radius: 5px;
+      text-transform: uppercase;
+    }
+    .tag.ai { background: var(--blue-soft); color: var(--blue); }
+    .tag.human { background: var(--amber-soft); color: var(--amber); }
+    .tag.green { background: var(--green-soft); color: var(--green); }
+    .tag.red { background: var(--red-soft); color: var(--red); }
+
+    .callout {
+      background: linear-gradient(135deg, #eef2ff, #f5f8ff);
+      border: 1px solid #cdd7ff;
+      border-radius: 14px;
+      padding: 18px 22px;
+      margin-top: 20px;
+      font-size: 14.5px;
+      color: var(--ink);
+    }
+    .callout strong { color: var(--blue); }
+
+    .code-block {
+      background: var(--dark);
+      color: #dbe5ff;
+      border-radius: 12px;
+      padding: 16px 18px;
+      font: 12.5px/1.6 var(--mono);
+      overflow-x: auto;
+      margin: 14px 0 0;
+    }
+    .code-block .c { color: #7e8da8; }
+    .code-block .k { color: #7ce8c3; }
+    .code-block .s { color: #ffcf82; }
+
+    /* Phase Timeline */
+    .phases {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .phase {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--blue);
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .phase.p2 { border-top-color: #d97706; }
+    .phase.p3 { border-top-color: #0b6e8a; }
+    .phase.p4 { border-top-color: #6b7280; }
+    .phase .p-tag { font: 700 11px/1 var(--mono); text-transform: uppercase; color: var(--muted); }
+    .phase ul { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--muted); }
+    .phase li { margin-bottom: 5px; }
+    .phase .exit {
+      margin-top: auto;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      font-size: 12.5px;
+      color: var(--ink);
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 36px 0 54px;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+    }
+
+    @media (max-width: 980px) {
+      .hero-top, .wb-body, .grid-2, .grid-3, .principles-grid, .phases { grid-template-columns: 1fr; }
+      .step-list { grid-template-columns: repeat(2, 1fr); }
+      .wb-metrics { grid-template-columns: repeat(2, 1fr); }
+      .wb-left { border-right: none; border-bottom: 1px solid var(--dark-line); }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="nav-inner">
+    <div class="brand">
+      <div class="brand-mark">PM</div>
+      <div>Plan Machine <small>· HexoKit × Linear Spec Proposal</small></div>
+    </div>
+    <nav>
+      <a href="#principles">6 Principles</a>
+      <a href="#simulator">Live Simulator</a>
+      <a href="#state-machine">State Machine</a>
+      <a href="#clear-mode">Batch Clear</a>
+      <a href="#architecture">Linear + Workspace</a>
+      <a href="#synthesis">Synthesis</a>
+      <a href="#rollout">Rollout</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- HERO + 6 PRINCIPLES -->
+  <section class="hero" id="principles">
+    <div class="hero-top">
+      <div>
+        <div class="hero-badges">
+          <span class="pill blue">Canonical Spec: spec-plan-machine.md</span>
+          <span class="pill green">Zero Local Plan DB</span>
+          <span class="pill amber">Loop Until HITL Quiescent</span>
+        </div>
+        <h1>One Linear Project.<br>One <em>State-Machine</em> Loop.</h1>
+        <p class="lead">
+          Bind a HexoKit <strong>Workspace</strong> to a single <strong>Linear Project</strong>.
+          A deterministic, zero-LLM loop reconciles issues, drives every unblocked AI piece automatically until only human blockers remain, and lets you sweep through every decision in one focused check-in.
+        </p>
+      </div>
+      <div class="hero-summary-card">
+        <span class="eyebrow">The Core Rhythm</span>
+        <div class="loop-diagram">
+          <div class="loop-row">
+            <i class="loop-dot" style="background:#4f73f5"></i>
+            <strong>1. xk plan tick</strong>
+            <span>Pure Go · 0 LLM calls</span>
+          </div>
+          <div class="loop-row">
+            <i class="loop-dot" style="background:#38bdf8"></i>
+            <strong>2. Dispatch AI Frontier</strong>
+            <span>Autopilot spawns tabs</span>
+          </div>
+          <div class="loop-row">
+            <i class="loop-dot" style="background:#10b981"></i>
+            <strong>3. Task Done → Wake Tick</strong>
+            <span>Chains Wave N → N+1</span>
+          </div>
+          <div class="loop-row">
+            <i class="loop-dot" style="background:#f59e0b"></i>
+            <strong>4. Rest at HITL Quiescence</strong>
+            <span>Notify once · 0 wasted tokens</span>
+          </div>
+          <div class="loop-row">
+            <i class="loop-dot" style="background:#c084fc"></i>
+            <strong>5. Human Clears All Blocks</strong>
+            <span>Wakes next AI wave live</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="principles-grid">
+      <div class="principle">
+        <div class="principle-head">
+          <span class="p-num">P1</span>
+          <span class="p-mech">Single Source of Truth</span>
+        </div>
+        <h3>One Linear Project</h3>
+        <p>The entire plan state, policy, decisions, and <code>## Result</code> handoffs live in one Linear Project. HexoKit keeps zero local plan database.</p>
+      </div>
+      <div class="principle">
+        <div class="principle-head">
+          <span class="p-num">P2</span>
+          <span class="p-mech">HexoKit Binding Unit</span>
+        </div>
+        <h3>Bound to a Workspace</h3>
+        <p>One tmux workspace binds via <code>@rk_srv_plan_project</code>. Spawned agent and charting tabs carry <code>@rk_win_plan_issue</code>.</p>
+      </div>
+      <div class="principle">
+        <div class="principle-head">
+          <span class="p-num">P3</span>
+          <span class="p-mech">Plan Pieces</span>
+        </div>
+        <h3>Linear Issues + <code>blocks</code></h3>
+        <p>Every work item or human decision is one Linear Issue with a single owner (AI or Human) and native <code>blocks</code> edges.</p>
+      </div>
+      <div class="principle">
+        <div class="principle-head">
+          <span class="p-num">P4</span>
+          <span class="p-mech">Deterministic Pass</span>
+        </div>
+        <h3>Clear AI vs. HITL Split</h3>
+        <p>One <code>xk plan tick</code> pass classifies every issue cleanly into <code>AI_READY</code>, <code>AI_RUNNING</code>, <code>HITL_ACTIONABLE</code>, or <code>BLOCKED</code>.</p>
+      </div>
+      <div class="principle">
+        <div class="principle-head">
+          <span class="p-num">P5</span>
+          <span class="p-mech">Event-Driven Loop</span>
+        </div>
+        <h3>Auto-Chain Until HITLs</h3>
+        <p>Any completed AI task or merged PR immediately wakes the next pass — running autonomously until only human blockers remain.</p>
+      </div>
+      <div class="principle">
+        <div class="principle-head">
+          <span class="p-num">P6</span>
+          <span class="p-mech">Batch Check-In</span>
+        </div>
+        <h3>Clear All Human Blocks</h3>
+        <p>Return to one ranked <strong>Clear Queue</strong> (sorted by downstream unlock count). Clearing block #1 already launches new AI tabs while you clear #2.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE SIMULATOR -->
+  <section id="simulator">
+    <span class="eyebrow">Interactive Prototype</span>
+    <h2>Watch the State Machine Drive a Plan</h2>
+    <p class="lead">
+      Press <strong>Run Auto-Loop</strong> to watch <code>xk plan tick</code> chain across AI waves until only human blocks remain — then sweep through the <strong>Needs You</strong> Clear Queue to release Wave 2 in real time. Click any issue node to inspect its <code>## Result</code> and dependencies.
+    </p>
+
+    <div class="workbench">
+      <div class="wb-topbar">
+        <div class="wb-title">
+          <strong>Linear Project: SHL · Desktop Companion</strong>
+          <span class="wb-chip ws">@rk_srv_plan_project=d82f4a19</span>
+          <span class="wb-chip">authority: build</span>
+          <span class="wb-chip" id="sim-phase-badge">Ready to Run</span>
+        </div>
+        <div class="wb-controls">
+          <button class="btn primary" id="btn-auto">▶ Run Auto-Loop</button>
+          <button class="btn" id="btn-step">Step 1 Tick</button>
+          <button class="btn ghost" id="btn-reset">↺ Reset</button>
+        </div>
+      </div>
+
+      <div class="wb-metrics">
+        <div class="metric m-ai">
+          <label>AI Ready</label>
+          <div class="val" id="m-ai-ready">0</div>
+        </div>
+        <div class="metric m-run">
+          <label>AI Running</label>
+          <div class="val" id="m-ai-run">0</div>
+        </div>
+        <div class="metric m-hitl">
+          <label>Needs You (HITL)</label>
+          <div class="val" id="m-hitl">0</div>
+        </div>
+        <div class="metric">
+          <label>Blocked</label>
+          <div class="val" id="m-blocked">0</div>
+        </div>
+        <div class="metric m-done">
+          <label>Done / Total</label>
+          <div class="val" id="m-done">0/9</div>
+        </div>
+      </div>
+
+      <div class="wb-edgebar">
+        <div>
+          <strong>Edge-case drills:</strong> toggle before or during a run to verify fail-closed safety.
+        </div>
+        <div class="edge-toggles">
+          <label class="toggle-label">
+            <input type="checkbox" id="chk-stuck">
+            Inject stuck AI agent on <code>SHL-104</code> (escalates to Clear Queue)
+          </label>
+          <button class="btn sm" id="btn-cancel-101">Cancel <code>SHL-101</code> (Fail-Closed Demo)</button>
+        </div>
+      </div>
+
+      <div class="wb-body">
+        <div class="wb-left">
+          <div class="wb-section-head">
+            <span>Linear Issue Graph (4 Waves · Native <code>blocks</code> Edges)</span>
+            <span id="pass-counter">Pass #0</span>
+          </div>
+
+          <div class="dag-stage">
+            <div class="dag-canvas" id="dag-canvas">
+              <svg class="dag-edges" id="dag-edges" viewBox="0 0 650 365"></svg>
+              <!-- Nodes injected by JS -->
+            </div>
+          </div>
+
+          <div>
+            <div class="wb-section-head" style="margin-bottom:8px;">
+              <span>Bound Workspace Tabs (<code>companion-ws</code> · <code>@rk_win_plan_issue</code>)</span>
+              <span>Autopilot bridge: <code>depends_on: []</code></span>
+            </div>
+            <div class="ws-tabs" id="ws-tabs">
+              <span class="ws-empty">No active worker tabs — press "Run Auto-Loop" to dispatch Wave 0.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="wb-right">
+          <div class="wb-tabs-nav">
+            <button class="wb-tab-btn active" data-tab="inbox" id="tab-btn-inbox">
+              Needs You <span class="count-badge" id="inbox-badge">0</span>
+            </button>
+            <button class="wb-tab-btn" data-tab="log" id="tab-btn-log">
+              Tick Log <span class="count-badge" id="log-badge">0</span>
+            </button>
+            <button class="wb-tab-btn" data-tab="inspect" id="tab-btn-inspect">
+              Node Detail
+            </button>
+          </div>
+          <div class="wb-right-body" id="wb-right-body"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- THE STATE MACHINE -->
+  <section id="state-machine">
+    <span class="eyebrow">Deterministic Core · Zero LLM Calls</span>
+    <h2>How One <code>xk plan tick</code> Pass Works</h2>
+    <p class="lead">
+      Scheduling is pure deterministic Go code. AI does the creative work <em>inside</em> issues; it never decides what runs next. Every pass is idempotent — kill the daemon mid-run and the next pass repairs state cleanly.
+    </p>
+
+    <div class="step-list">
+      <div class="step-box">
+        <span class="num">01 · SNAPSHOT</span>
+        <strong>Read 3 Truths</strong>
+        <span>Fetch Linear project (complexity-safe), workspace Autopilot attempts, and GitHub PR/CI checks.</span>
+      </div>
+      <div class="step-box">
+        <span class="num">02 · RECONCILE</span>
+        <strong>Verify Evidence</strong>
+        <span>Confirm GitHub merges, check <code>## Result</code> comments, catch dead workers, canceled edges, and result drift.</span>
+      </div>
+      <div class="step-box">
+        <span class="num">03 · PROMOTE</span>
+        <strong>Surface HITLs</strong>
+        <span>Unblocked <code>decision</code> &amp; <code>gate</code> issues automatically enter <code>Needs Input</code>.</span>
+      </div>
+      <div class="step-box">
+        <span class="num">04 · CLASSIFY</span>
+        <strong>Split Frontier</strong>
+        <span>Compute <code>AI_READY</code>, <code>AI_RUNNING</code>, <code>HITL_ACTIONABLE</code>, <code>WAITING_CAPACITY</code>, <code>BLOCKED</code>.</span>
+      </div>
+      <div class="step-box">
+        <span class="num">05 · DISPATCH</span>
+        <strong>Spawn &amp; Claim</strong>
+        <span>Claim-before-spawn guard → <code>In Progress</code> → inject upstream <code>## Result</code>s → queue via Autopilot.</span>
+      </div>
+      <div class="step-box">
+        <span class="num">06 · QUIESCE</span>
+        <strong>Notify or Loop</strong>
+        <span>Notify once per new HITL. When <code>AI_RUNNING=0</code> &amp; <code>AI_READY=0</code>, rest cleanly at HITL Quiescence.</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <h3 style="margin-bottom:12px;">Single-Owner Kinds, PRs &amp; Done Evidence</h3>
+        <table>
+          <thead>
+            <tr>
+              <th><code>kind</code></th>
+              <th>Actor</th>
+              <th>PR?</th>
+              <th>Evidence Verified by <code>tick</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>build</code></td>
+              <td><span class="tag ai">AI</span></td>
+              <td><strong>1 PR</strong></td>
+              <td>GitHub PR <strong>merged</strong> (or open + green CI for same-repo stacking). Works with or without <code>fab-kit</code> — never inspects <code>.fab-status.yaml</code>.</td>
+            </tr>
+            <tr>
+              <td><code>research</code></td>
+              <td><span class="tag ai">AI</span></td>
+              <td>No</td>
+              <td><code>## Result</code> posted (<code>plain: true</code>, no PR ceremony) + worker finished.</td>
+            </tr>
+            <tr>
+              <td><code>prototype</code></td>
+              <td><span class="tag ai">AI</span></td>
+              <td>No</td>
+              <td><code>## Result</code> linking artifact/HTML + try instructions (<code>plain: true</code>). Design choice is a separate <code>decision</code>.</td>
+            </tr>
+            <tr>
+              <td><code>decision</code></td>
+              <td><span class="tag human">Human</span></td>
+              <td>No</td>
+              <td>Human-confirmed <code>## Result</code> stating chosen option + rationale (0 tabs needed unless charting).</td>
+            </tr>
+            <tr>
+              <td><code>gate</code></td>
+              <td><span class="tag human">Human</span></td>
+              <td>No</td>
+              <td>Human sign-off / manual check recorded as <code>## Result</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout">
+          <strong>Multi-PR Rule (1 Leaf = 1 Repo = 1 PR):</strong> Large or multi-repo work is a <strong>Linear Parent Issue</strong> broken into <code>kind:build</code> <strong>Sub-Issues</strong> (1 PR each, wired with <code>blocks</code>). If an agent discovers mid-flight that an issue needs multiple PRs, it calls <code>xk plan propose</code> to add sub-issues in <code>Backlog</code> and escalates to <code>Needs Input</code>.
+        </div>
+      </div>
+
+      <div>
+        <h3 style="margin-bottom:12px;">Linear States (6 Out-of-the-Box + 1 Custom)</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>State</th>
+              <th>Linear Default?</th>
+              <th>Role in Plan Machine</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>Backlog</code></td>
+              <td>Default</td>
+              <td>Draft / fog / AI-proposed (<code>propose</code>) / paused. Ignored by AI.</td>
+            </tr>
+            <tr>
+              <td><code>Todo</code> <span style="color:var(--muted);font-size:12px;">(or <code>Ready</code>)</span></td>
+              <td>Default</td>
+              <td>Authorized to run as soon as blockers are <code>Done</code>. No rename needed.</td>
+            </tr>
+            <tr>
+              <td><code>Needs Input</code></td>
+              <td><span class="tag human">+1 Custom</span></td>
+              <td><strong>Human Frontier</strong> — unblocked HITL, stuck agent, canceled blocker, drift. Provisioned by <code>xk plan init</code>.</td>
+            </tr>
+            <tr>
+              <td><code>In Progress</code></td>
+              <td>Default</td>
+              <td>Active AI tab running (<code>@rk_win_plan_issue</code>).</td>
+            </tr>
+            <tr>
+              <td><code>In Review</code></td>
+              <td>Optional</td>
+              <td>PR open (visibility only — <code>tick</code> verifies GitHub directly).</td>
+            </tr>
+            <tr>
+              <td><code>Done</code></td>
+              <td>Default</td>
+              <td><strong>Completed</strong> — set only when <code>kind</code> evidence is verified.</td>
+            </tr>
+            <tr>
+              <td><code>Canceled</code> / <code>Duplicate</code></td>
+              <td>Default</td>
+              <td>Dropped. <strong>Fail-closed:</strong> dependents move to <code>Needs Input</code>.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3 style="margin:20px 0 10px;">Project Authority Presets</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Preset</th>
+              <th>AI Authorized Automatically</th>
+              <th>Escalates to HITL</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>explore</code></td>
+              <td><code>research</code> + <code>prototype</code></td>
+              <td>All PRs, merges, deps</td>
+            </tr>
+            <tr>
+              <td><code>build</code> <span class="tag green">Default</span></td>
+              <td>Explore + <code>build</code> PRs + CI fixes</td>
+              <td>Merges, new deps, API breaks, prod</td>
+            </tr>
+            <tr>
+              <td><code>deliver</code></td>
+              <td>Build + auto-merge green PRs</td>
+              <td>Prod deploy, spend, scope, <code>gate</code>s</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- BATCH CLEAR MODE -->
+  <section id="clear-mode">
+    <span class="eyebrow">Principle #6 · Human Check-In</span>
+    <h2>Come Back and Clear Every Human Block in One Sitting</h2>
+    <p class="lead">
+      You shouldn't have to hunt across 12 tmux panes, GitHub tabs, and Linear filters. Everything blocked on you converges into one ranked <strong>Clear Queue</strong> — sorted by how much downstream AI work each answer unlocks.
+    </p>
+
+    <div class="grid-3">
+      <div class="card">
+        <span class="tag human" style="margin-bottom:10px;">1 · 0 Tabs for Routine Clears</span>
+        <h3>Where Options Come From</h3>
+        <p>A decision doesn't need its own agent tab to show options. Options come either <strong>pre-authored during planning</strong> (gates/simple choices) or from an <strong>upstream <code>research</code>/<code>prototype</code> <code>## Result</code></strong> pulled directly onto the blocker card.</p>
+      </div>
+      <div class="card">
+        <span class="tag ai" style="margin-bottom:10px;">2 · Streaming Release</span>
+        <h3>AI Resumes While You Clear</h3>
+        <p>Clearing blocker #1 immediately writes <code>## Result</code>, marks it <code>Done</code>, and fires <code>xk plan tick</code> in the background. By the time you clear blocker #4, Wave N+1 agents are already coding.</p>
+      </div>
+      <div class="card">
+        <span class="tag green" style="margin-bottom:10px;">3 · 1 On-Demand Tab</span>
+        <h3>"Chart in Tab" for Hard Calls</h3>
+        <p>When options aren't clear yet or you want to debate tradeoffs, click <strong>Chart in Tab</strong> (<code>xk plan chart</code>). HexoKit focuses or spawns 1 workspace tab preloaded with the Project Map + evidence so an agent helps draft the <code>## Result</code>.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:20px;">
+      <h3 style="margin-bottom:10px;">CLI ↔ HexoKit Workspace UI Equivalents</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>CLI Command</th>
+            <th>HexoKit Workspace UI Equivalent</th>
+            <th>What Happens</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>xk plan inbox</code></td>
+            <td><strong><code>Plan · Needs You (N)</code> pill</strong> in workspace header/sidebar</td>
+            <td>Live count badge (amber when <code>N &gt; 0</code>, green at <code>0</code>). Clicking opens the Clear Queue drawer inside the workspace.</td>
+          </tr>
+          <tr>
+            <td><code>xk plan clear</code></td>
+            <td><strong>Workspace "Clear Queue" Drawer</strong> (side drawer / mobile sheet)</td>
+            <td>Stepped <code>1 of N</code> card queue sorted by unlock count — one-click option pills + custom input + <strong>Save &amp; Next</strong> + <strong>Skip</strong>.</td>
+          </tr>
+          <tr>
+            <td><code>xk plan chart &lt;KEY&gt;</code></td>
+            <td><strong>"Chart in Tab" button</strong> on any blocker card</td>
+            <td><code>POST /api/plans/{id}/issues/{key}/chart</code> — jumps to existing <code>@rk_win_plan_issue=&lt;KEY&gt;</code> tab or spawns a preloaded charting tab.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="code-block">
+<span class="c"># Return after 6 hours away — see everything waiting on you, highest leverage first:</span>
+$ <span class="k">xk plan clear</span>
+
+<span class="s">[1/3] SHL-105 · DECISION · Unlocks 3 downstream tasks (SHL-107 → SHL-109)</span>
+  Upstream SHL-102 Result: Built Sidebar + Cmd+K prototypes (docs/specs/.../nav.html).
+  Recommendation: Ship BOTH (keeps status visible + fast keyboard jump).
+  <span class="k">[a] Accept recommendation  [e] Custom answer  [c] Chart in tab  [s] Skip</span> &gt; a
+  ✓ Wrote ## Result · Marked SHL-105 Done · Woke tick → spawned SHL-107 in companion-ws/@4
+
+<span class="s">[2/3] SHL-106 · GATE · Unlocks 2 downstream tasks (SHL-108 → SHL-109)</span>
+  Approve adding tauri-plugin-notification (MIT, 0 runtime cost) for closed-window alerts?
+  <span class="k">[y] Approve gate  [n] Reject/Cancel  [c] Chart in tab  [s] Skip</span> &gt; y
+  ✓ Cleared SHL-106 · Woke tick → spawned SHL-108 in companion-ws/@5
+    </div>
+  </section>
+
+  <!-- LINEAR + WORKSPACE ARCHITECTURE -->
+  <section id="architecture">
+    <span class="eyebrow">HexoKit Ecosystem Fit</span>
+    <h2>Ownership, Context Passing &amp; Autopilot Bridge</h2>
+    <p class="lead">
+      No new database, no webhooks, no Autopilot rewrite. Plan Machine snaps onto HexoKit's existing tmux options, <code>hop</code> repo resolver, <code>prstatus</code> checks, and <code>xk operator autopilot queue</code>.
+    </p>
+
+    <div class="grid-3">
+      <div class="card">
+        <span class="eyebrow">1 · Linear Project</span>
+        <h3>Canonical State Store</h3>
+        <p>Stores Goal + Policy in <code>Project.content</code>, pieces as Issues, dependencies as native <code>blocks</code> relations, and decisions/outcomes as <code>## Result</code> comments.</p>
+        <p>Queried via top-level <code>issues(filter: {project})</code> inside one host-level in-memory cache (stays well under Linear's 10k complexity limit).</p>
+      </div>
+      <div class="card">
+        <span class="eyebrow">2 · HexoKit Workspace</span>
+        <h3>Execution Runtime</h3>
+        <p>Workspace binds via <code>@rk_srv_plan_project=&lt;slugId&gt;</code>. Each live tab stamps <code>@rk_win_plan_issue=&lt;KEY&gt;</code>. Repos resolve through <code>internal/hop</code>.</p>
+        <p>Calls <code>xk operator autopilot queue</code> with <code>"depends_on": []</code> — Plan Machine owns DAG readiness; Autopilot keeps worktrees, spawn, and 1-respawn recovery.</p>
+      </div>
+      <div class="card">
+        <span class="eyebrow">3 · GitHub + Handoffs</span>
+        <h3>Evidence &amp; Context</h3>
+        <p>Every dispatched AI worker receives exactly four things: <strong>Plan Goal</strong>, <strong>Issue Brief</strong>, <strong>direct upstream <code>## Result</code>s</strong> (&lt;10 lines each), and its <strong>Done Evidence rule</strong>.</p>
+        <p>GitHub PR &amp; CI status is queried directly to verify merges — never trusting stale flags.</p>
+      </div>
+    </div>
+
+    <div class="callout" style="margin-top:22px;">
+      <strong>Event Triggers (How the Loop Stays Alive Without Polling Spam):</strong>
+      (1) Agent tab exits / escalates → <code>xk operator wake</code> ·
+      (2) PR opens / CI greens / merges → operator check wakes <code>tick</code> ·
+      (3) Human runs <code>xk plan clear/answer</code> or clicks Web Inbox → immediate wake ·
+      (4) Human edits directly in Linear web/phone → 1 cheap <code>project.updatedAt</code> check on the operator clock.
+    </div>
+  </section>
+
+  <!-- SYNTHESIS MATRIX -->
+  <section id="synthesis">
+    <span class="eyebrow">Best of All Three Specs</span>
+    <h2>What We Borrowed — and What We Deliberately Cut</h2>
+    <p class="lead">
+      Each of the three earlier drafts nailed a different slice of the problem. Plan Machine combines their strongest mechanics into one cohesive design while stripping premature complexity.
+    </p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Source Spec</th>
+          <th>Borrowed Into Plan Machine</th>
+          <th>Deliberately Cut / Deferred</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong><code>spec-gemini.md</code></strong><br><span style="color:var(--muted);font-size:12.5px;">Linear &amp; HexoKit plumbing</span></td>
+          <td>Linear Project = plan, Issues = pieces, native <code>blocks</code> edges, <code>@rk_srv_plan_project</code> &amp; <code>@rk_win_plan_issue</code>, <code>hop</code> repo mapping, host-level auth/cache (no webhooks), claim-before-spawn guard, fail-closed <code>Canceled</code> rule.</td>
+          <td>Deferred full pan/zoom <code>/plan/$id</code> DAG route &amp; Conductor orchestration to Phase 4. Stopped relying solely on Linear's GitHub webhook for merge truth.</td>
+        </tr>
+        <tr>
+          <td><strong><code>spec-claude.md</code></strong><br><span style="color:var(--muted);font-size:12.5px;">Deterministic loop &amp; inbox</span></td>
+          <td>Zero-LLM idempotent <code>tick</code> loop, reusing Autopilot with <code>depends_on: []</code>, compact <code>## Result</code> forward handoffs, ranked single Human Inbox, <code>review_cap</code> backpressure, <code>propose</code> → <code>Backlog</code>, changed-answer drift flag.</td>
+          <td>Upgraded passive inbox into an active streaming <strong>Batch Clear Queue</strong> (<code>xk plan clear</code> + Workspace Drawer) and added project-level authority presets.</td>
+        </tr>
+        <tr>
+          <td><strong><code>specs-codex.md</code></strong><br><span style="color:var(--muted);font-size:12.5px;">Delegation &amp; evidence</span></td>
+          <td>Evidence-based Done rules, clean single-owner split (<code>prototype</code> AI → <code>decision</code> Human), project <code>authority</code> presets (<code>explore</code>/<code>build</code>/<code>deliver</code>), 15-min check-in framing, scope-limited replanning.</td>
+          <td>Dropped abstract parallel storage concepts — grounded every contract directly in native Linear fields and HexoKit's tmux/Autopilot primitives.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- PHASED ROLLOUT -->
+  <section id="rollout">
+    <span class="eyebrow">Build Order</span>
+    <h2>4 Phases — Proven Loop First, Graph UI Earned</h2>
+    <p class="lead">
+      Ship the deterministic loop and workspace binding first so real multi-wave plans run end-to-end before investing in heavy visual graph chrome.
+    </p>
+
+    <div class="phases">
+      <div class="phase p1">
+        <span class="p-tag">Phase 1 · Core Loop</span>
+        <h3>The State Machine</h3>
+        <ul>
+          <li><code>internal/linear</code> client, auth, host cache</li>
+          <li><code>@rk_srv_plan_project</code> &amp; <code>@rk_win_plan_issue</code></li>
+          <li><code>xk plan bind|show|tick</code></li>
+          <li>Autopilot bridge (<code>depends_on: []</code>) + <code>## Result</code> injection</li>
+          <li>Auto-wake on worker/PR completion</li>
+        </ul>
+        <div class="exit"><strong>Exit test:</strong> 5-issue AI plan chains end-to-end and survives daemon restart with 0 duplicates.</div>
+      </div>
+
+      <div class="phase p2">
+        <span class="p-tag">Phase 2 · Human Loop</span>
+        <h3>Batch HITL Clear</h3>
+        <ul>
+          <li><code>xk plan inbox|clear|answer|chart</code></li>
+          <li>Unlock-count ranking &amp; deduped <code>xk notify</code></li>
+          <li>Workspace <strong>Needs You</strong> drawer (desktop + mobile)</li>
+          <li>Streaming background <code>tick</code> on each clear</li>
+        </ul>
+        <div class="exit"><strong>Exit test:</strong> Reach HITL quiescence, clear 3 blocks in &lt;5 min, watch Wave 2 launch live.</div>
+      </div>
+
+      <div class="phase p3">
+        <span class="p-tag">Phase 3 · Safety</span>
+        <h3>Guardrails &amp; Drift</h3>
+        <ul>
+          <li><code>explore</code> / <code>build</code> / <code>deliver</code> presets</li>
+          <li><code>review_cap</code> backpressure</li>
+          <li><code>xk plan propose</code> → <code>Backlog</code></li>
+          <li>Upstream <code>## Result</code> drift detection</li>
+          <li><code>xk skill plan</code> charting skill</li>
+        </ul>
+        <div class="exit"><strong>Exit test:</strong> Edit an upstream decision mid-flight; only dependent work pauses.</div>
+      </div>
+
+      <div class="phase p4">
+        <span class="p-tag">Phase 4 · Earned Scale</span>
+        <h3>Graph UI &amp; Fleet</h3>
+        <ul>
+          <li>Dedicated <code>/plan/$id</code> live DAG page (from <code>design-mock.html</code>)</li>
+          <li>Constitution IV route amendment</li>
+          <li><code>xk conductor</code> multi-plan workspace orchestration</li>
+        </ul>
+        <div class="exit"><strong>Exit test:</strong> Built only when real daily plans show a clear bottleneck without a graph canvas.</div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap footer-inner">
+    <div><strong>Plan Machine</strong> · Proposal Spec: <code>docs/specs/plan-to-plan/spec-plan-machine.md</code></div>
+    <div>Synthesized from <code>spec-gemini.md</code>, <code>spec-claude.md</code> &amp; <code>specs-codex.md</code></div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  // Initial DAG definition (4 columns x 3 rows on 650x365 canvas)
+  const INITIAL_NODES = [
+    {
+      id: 'SHL-101', title: 'Benchmark terminal rendering throughput',
+      kind: 'research', actor: 'ai', repo: 'hexokit',
+      x: 10, y: 18, blocks: ['SHL-104'], blockedBy: [],
+      brief: 'Measure xterm.js vs WebGL renderer at 10k lines/sec on recorded tmux output.',
+      resultText: 'WebGL renderer sustains 60fps at 10k lines/sec (3.4× faster than DOM canvas). Downstream viewport must keep WebGL context pool ≤ 4 tabs.'
+    },
+    {
+      id: 'SHL-102', title: 'Prototype workspace switchers (Sidebar vs Cmd+K)',
+      kind: 'prototype', actor: 'ai', repo: 'hexokit',
+      x: 10, y: 136, blocks: ['SHL-105'], blockedBy: [],
+      brief: 'Build two interactive HTML prototypes comparing Sidebar visibility vs Cmd+K speed.',
+      resultText: 'Published interactive study at docs/specs/companion/nav.html. Recommendation: Ship BOTH — Sidebar keeps waiting-agent badges visible; Cmd+K gives instant jump.'
+    },
+    {
+      id: 'SHL-103', title: 'Scaffold desktop shell & tmux socket discovery',
+      kind: 'build', actor: 'ai', repo: 'hexokit',
+      x: 10, y: 254, blocks: ['SHL-106'], blockedBy: [],
+      brief: 'Create minimal Tauri shell discovering local xk daemon and workspace sockets.',
+      resultText: 'PR #501 merged (CI green). Shell connects to xk serve over local socket and lists workspaces cleanly.'
+    },
+    {
+      id: 'SHL-104', title: 'Wire virtualized terminal viewport (WebGL)',
+      kind: 'build', actor: 'ai', repo: 'hexokit',
+      x: 178, y: 18, blocks: ['SHL-107'], blockedBy: ['SHL-101'],
+      brief: 'Implement terminal viewport respecting SHL-101 context pool invariant.',
+      resultText: 'PR #504 merged. WebGL viewport passes stress test with context pool capped at 4.'
+    },
+    {
+      id: 'SHL-105', title: 'Choose workspace navigation model',
+      kind: 'decision', actor: 'human', repo: '—',
+      x: 178, y: 136, blocks: ['SHL-107'], blockedBy: ['SHL-102'],
+      brief: 'Review SHL-102 prototypes and pick navigation architecture.',
+      question: 'Which workspace switching model should SHL-107 implement?',
+      recommendation: 'Ship Both (Sidebar + Cmd+K) — keeps agent alerts visible and switching fast.',
+      altOption: 'Sidebar only (simpler maintenance, drop Cmd+K)',
+      resultText: null
+    },
+    {
+      id: 'SHL-106', title: 'Approve native notifications dependency',
+      kind: 'gate', actor: 'human', repo: 'hexokit',
+      x: 178, y: 254, blocks: ['SHL-108'], blockedBy: ['SHL-103'],
+      brief: 'Adding a new crate is outside Build authority; explicit human approval required.',
+      question: 'Allow adding tauri-plugin-notification (MIT) for closed-window HITL alerts?',
+      recommendation: 'Approve tauri-plugin-notification (scoped to SHL-108 only).',
+      altOption: 'Decline (keep in-app notifications only)',
+      resultText: null
+    },
+    {
+      id: 'SHL-107', title: 'Implement workspace switcher + focus loop',
+      kind: 'build', actor: 'ai', repo: 'hexokit',
+      x: 346, y: 76, blocks: ['SHL-109'], blockedBy: ['SHL-104', 'SHL-105'],
+      brief: 'Build chosen navigation model with WebGL viewport focus handoff.',
+      resultText: 'PR #509 merged. Switcher + focus handoff verified under chosen navigation decision.'
+    },
+    {
+      id: 'SHL-108', title: 'Integrate native alerts for Needs Input',
+      kind: 'build', actor: 'ai', repo: 'hexokit',
+      x: 346, y: 234, blocks: ['SHL-109'], blockedBy: ['SHL-106'],
+      brief: 'Connect xk notify / HITL quiescence alerts to desktop notifications.',
+      resultText: 'PR #511 merged. Closed-window alerts click straight to the workspace Clear Queue.'
+    },
+    {
+      id: 'SHL-109', title: 'Smoke-test on real macOS desktop (browser closed)',
+      kind: 'gate', actor: 'human', repo: 'hexokit',
+      x: 496, y: 155, blocks: [], blockedBy: ['SHL-107', 'SHL-108'],
+      brief: 'Goal-level verification: notice waiting agent, switch workspace, reply with browser closed.',
+      question: 'Confirm end-to-end goal test passed on real macOS desktop?',
+      recommendation: 'Verified — desktop alert received, workspace switched, reply delivered.',
+      altOption: null,
+      resultText: null
+    }
+  ];
+
+  let nodes = [];
+  let passNum = 0;
+  let logs = [];
+  let activeRightTab = 'inbox';
+  let selectedId = 'SHL-105';
+  let autoTimer = null;
+  let chartTabs = new Set();
+  let stuckAlreadyInjected = false;
+
+  const $ = id => document.getElementById(id);
+
+  function cloneInitial() {
+    nodes = INITIAL_NODES.map(n => ({
+      ...n,
+      blocks: [...n.blocks],
+      blockedBy: [...n.blockedBy],
+      state: 'Ready', // Ready | In Progress | Needs Input | Done | Canceled
+      result: null,
+      hitlReason: null,
+      escalated: false,
+      tabNum: null
+    }));
+    passNum = 0;
+    logs = [];
+    chartTabs.clear();
+    stuckAlreadyInjected = false;
+    selectedId = 'SHL-105';
+    stopAuto();
+    $('btn-cancel-101').disabled = false;
+    addLog('INIT', 'Loaded Linear Project SHL (9 issues). Bound workspace: companion-ws.', '');
+    render();
+  }
+
+  function getNode(id) { return nodes.find(n => n.id === id); }
+
+  // Transitive downstream unlock count
+  function unlockCount(id) {
+    const visited = new Set();
+    const stack = [...getNode(id).blocks];
+    while (stack.length) {
+      const cur = stack.pop();
+      if (!visited.has(cur)) {
+        const cn = getNode(cur);
+        if (cn && cn.state !== 'Done' && cn.state !== 'Canceled') {
+          visited.add(cur);
+          stack.push(...cn.blocks);
+        }
+      }
+    }
+    return visited.size;
+  }
+
+  function classifyNode(n) {
+    if (n.state === 'Done') return 'DONE';
+    if (n.state === 'Canceled') return 'CANCELED';
+    if (n.state === 'In Progress') return 'AI_RUNNING';
+    if (n.state === 'Needs Input') return 'HITL_ACTIONABLE';
+
+    const blockers = n.blockedBy.map(getNode);
+    const hasCanceled = blockers.some(b => b.state === 'Canceled');
+    if (hasCanceled) return 'HITL_ACTIONABLE';
+    const allDone = blockers.every(b => b.state === 'Done');
+    if (!allDone) return 'BLOCKED';
+    if (n.actor === 'human') return 'HITL_ACTIONABLE';
+    return 'AI_READY';
+  }
+
+  function addLog(head, text, cls) {
+    logs.unshift({ head, text, cls: cls || '' });
+  }
+
+  let nextTabId = 2;
+
+  function runTick(triggerReason) {
+    passNum++;
+    const events = [];
+
+    // 1. Reconcile running AI tasks (complete them cleanly, or escalate if stuck drill is toggled)
+    const running = nodes.filter(n => n.state === 'In Progress');
+    for (const n of running) {
+      if (n.id === 'SHL-104' && $('chk-stuck').checked && !stuckAlreadyInjected) {
+        stuckAlreadyInjected = true;
+        n.state = 'Needs Input';
+        n.escalated = true;
+        n.hitlReason = 'Worker exited after 1 respawn: WebGL test flaked on headless GPU flag.';
+        n.tabNum = null;
+        events.push(`ESCALATED ${n.id} → Needs Input (1 respawn exhausted)`);
+      } else {
+        n.state = 'Done';
+        n.result = n.resultText;
+        n.tabNum = null;
+        events.push(`VERIFIED ${n.id} (${n.kind}) → Done + wrote ## Result`);
+      }
+    }
+
+    // 2. Fail-closed check for any Ready node with a Canceled blocker
+    for (const n of nodes) {
+      if (n.state === 'Ready' && n.blockedBy.some(id => getNode(id).state === 'Canceled')) {
+        n.state = 'Needs Input';
+        n.escalated = true;
+        n.hitlReason = 'Fail-closed: upstream blocker was Canceled. Remove edge or cancel this issue.';
+        events.push(`FAIL-CLOSED ${n.id} → Needs Input (blocker Canceled)`);
+      }
+    }
+
+    // 3. Promote unblocked Human issues into Needs Input
+    for (const n of nodes) {
+      if (n.state === 'Ready' && n.actor === 'human') {
+        const allDone = n.blockedBy.every(id => getNode(id).state === 'Done');
+        if (allDone) {
+          n.state = 'Needs Input';
+          n.hitlReason = n.question;
+          events.push(`PROMOTED ${n.id} (${n.kind}) → Needs Input`);
+        }
+      }
+    }
+
+    // 4. Dispatch AI_READY issues (highest unlock_count first)
+    const aiReady = nodes
+      .filter(n => classifyNode(n) === 'AI_READY')
+      .sort((a, b) => unlockCount(b.id) - unlockCount(a.id));
+
+    for (const n of aiReady) {
+      n.state = 'In Progress';
+      n.tabNum = nextTabId++;
+      events.push(`DISPATCHED ${n.id} → In Progress (tab @${n.tabNum})`);
+    }
+
+    // 5. Evaluate Quiescence / Completion
+    const stillRunning = nodes.filter(n => n.state === 'In Progress').length;
+    const hitls = nodes.filter(n => classifyNode(n) === 'HITL_ACTIONABLE');
+    const allTerminal = nodes.every(n => n.state === 'Done' || n.state === 'Canceled');
+
+    let logClass = '';
+    if (allTerminal) {
+      events.push('PLAN COMPLETE — all non-canceled issues verified Done.');
+      logClass = 'complete';
+      stopAuto();
+    } else if (stillRunning === 0 && hitls.length > 0) {
+      events.push(`HITL QUIESCENT — 0 AI running. Notified human (${hitls.length} blocker${hitls.length > 1 ? 's' : ''} in Clear Queue).`);
+      logClass = 'quiescent';
+      stopAuto();
+      activeRightTab = 'inbox';
+    } else if (events.length === 0) {
+      events.push('No state transitions — waiting.');
+    }
+
+    addLog(`PASS #${passNum} · ${triggerReason}`, events.join('\n'), logClass);
+    render();
+  }
+
+  function startAutoLoop(trigger) {
+    stopAuto();
+    const step = () => {
+      const running = nodes.filter(n => n.state === 'In Progress').length;
+      const aiReady = nodes.filter(n => classifyNode(n) === 'AI_READY').length;
+      const allTerminal = nodes.every(n => n.state === 'Done' || n.state === 'Canceled');
+      if (allTerminal) { stopAuto(); return; }
+      if (running === 0 && aiReady === 0) {
+        // Run one tick to promote any unpromoted HITL if passNum===0
+        const unpromoted = nodes.some(n => n.state === 'Ready' && classifyNode(n) === 'HITL_ACTIONABLE');
+        if (unpromoted) runTick(trigger || 'auto-loop');
+        stopAuto();
+        return;
+      }
+      runTick(running > 0 ? 'AI task completed → wake' : (trigger || 'auto-loop'));
+      // Check if we should keep looping
+      const nowRunning = nodes.filter(n => n.state === 'In Progress').length;
+      const nowReady = nodes.filter(n => classifyNode(n) === 'AI_READY').length;
+      if (nowRunning > 0 || nowReady > 0) {
+        autoTimer = setTimeout(() => step(), 950);
+      } else {
+        stopAuto();
+      }
+    };
+    step();
+    render();
+  }
+
+  function stopAuto() {
+    if (autoTimer) {
+      clearTimeout(autoTimer);
+      autoTimer = null;
+    }
+    updateControlState();
+  }
+
+  function updateControlState() {
+    const running = Boolean(autoTimer);
+    $('btn-auto').textContent = running ? '⏸ Running Loop…' : '▶ Run Auto-Loop';
+    $('btn-auto').disabled = running;
+  }
+
+  // Human clear actions
+  function clearHitl(id, resolutionText, actionType) {
+    const n = getNode(id);
+    if (!n) return;
+    chartTabs.delete(id);
+
+    if (actionType === 'retry') {
+      n.state = 'Ready';
+      n.escalated = false;
+      n.hitlReason = null;
+      addLog(`HUMAN CLEAR · ${id}`, `Sent retry hint: "${resolutionText}". Waking state-machine loop…`, '');
+    } else if (actionType === 'remove-edge') {
+      n.blockedBy = n.blockedBy.filter(bid => getNode(bid).state !== 'Canceled');
+      n.state = 'Ready';
+      n.escalated = false;
+      n.hitlReason = null;
+      addLog(`HUMAN CLEAR · ${id}`, `Removed canceled dependency edge. Marked Ready → waking loop…`, '');
+    } else {
+      n.state = 'Done';
+      n.escalated = false;
+      n.hitlReason = null;
+      n.result = resolutionText;
+      addLog(`HUMAN CLEAR · ${id}`, `Recorded ## Result & marked Done → waking tick to release downstream AI…`, '');
+    }
+
+    render();
+    // Immediately wake loop!
+    startAutoLoop(`human cleared ${id}`);
+  }
+
+  function openChartTab(id) {
+    chartTabs.add(id);
+    addLog(`CHART TAB · ${id}`, `Spawned workspace tab @${nextTabId++} stamped @rk_win_plan_issue=${id} with Project Map + evidence.`, '');
+    render();
+  }
+
+  function batchClearAll() {
+    const hitls = nodes
+      .filter(n => classifyNode(n) === 'HITL_ACTIONABLE')
+      .sort((a, b) => unlockCount(b.id) - unlockCount(a.id));
+    if (!hitls.length) return;
+
+    const cleared = [];
+    for (const n of hitls) {
+      chartTabs.delete(n.id);
+      if (n.escalated && n.blockedBy.some(bid => getNode(bid).state === 'Canceled')) {
+        n.blockedBy = n.blockedBy.filter(bid => getNode(bid).state !== 'Canceled');
+        n.state = 'Ready';
+        n.escalated = false;
+        n.hitlReason = null;
+        cleared.push(`${n.id} (edge cleaned)`);
+      } else if (n.escalated) {
+        n.state = 'Ready';
+        n.escalated = false;
+        n.hitlReason = null;
+        cleared.push(`${n.id} (retried)`);
+      } else {
+        n.state = 'Done';
+        n.result = n.recommendation || 'Approved by human.';
+        n.hitlReason = null;
+        cleared.push(`${n.id} (Done)`);
+      }
+    }
+    addLog(`BATCH CLEAR (${cleared.length} blocks)`, `Cleared: ${cleared.join(', ')}. Waking state-machine loop…`, '');
+    render();
+    startAutoLoop('batch clear');
+  }
+
+  function cancelSHL101() {
+    const n = getNode('SHL-101');
+    if (n.state === 'Done' || n.state === 'Canceled') return;
+    n.state = 'Canceled';
+    n.tabNum = null;
+    $('btn-cancel-101').disabled = true;
+    addLog('EXTERNAL LINEAR EDIT', 'Human marked SHL-101 as Canceled in Linear. Waking tick…', '');
+    runTick('SHL-101 Canceled');
+  }
+
+  // Rendering
+  function render() {
+    updateControlState();
+    $('pass-counter').textContent = `Pass #${passNum}`;
+
+    // Metrics
+    const counts = { AI_READY: 0, AI_RUNNING: 0, HITL_ACTIONABLE: 0, BLOCKED: 0, DONE: 0, CANCELED: 0 };
+    nodes.forEach(n => counts[classifyNode(n)]++);
+
+    $('m-ai-ready').textContent = counts.AI_READY;
+    $('m-ai-run').textContent = counts.AI_RUNNING;
+    $('m-hitl').textContent = counts.HITL_ACTIONABLE;
+    $('m-blocked').textContent = counts.BLOCKED;
+    $('m-done').textContent = `${counts.DONE}/${nodes.length - counts.CANCELED}`;
+
+    // Phase badge
+    const badge = $('sim-phase-badge');
+    badge.className = 'wb-chip';
+    if (counts.DONE + counts.CANCELED === nodes.length) {
+      badge.textContent = '✓ Plan Complete';
+      badge.classList.add('state-done');
+    } else if (counts.AI_RUNNING > 0) {
+      badge.textContent = `● AI Loop Active (${counts.AI_RUNNING} running)`;
+      badge.classList.add('state-running');
+    } else if (counts.HITL_ACTIONABLE > 0) {
+      badge.textContent = `◆ HITL Quiescent (${counts.HITL_ACTIONABLE} waiting on you)`;
+      badge.classList.add('state-hitl');
+    } else {
+      badge.textContent = 'Ready to Run';
+    }
+
+    // Badges on right tabs
+    const inboxBadge = $('inbox-badge');
+    inboxBadge.textContent = counts.HITL_ACTIONABLE;
+    inboxBadge.className = 'count-badge' + (counts.HITL_ACTIONABLE > 0 ? ' hot' : '');
+    $('log-badge').textContent = logs.length;
+
+    renderDAG();
+    renderWorkspaceTabs();
+    renderRightPanel();
+  }
+
+  function renderDAG() {
+    const canvas = $('dag-canvas');
+    // Remove old node cards
+    canvas.querySelectorAll('.node-card').forEach(el => el.remove());
+
+    // Render SVG edges
+    const svg = $('dag-edges');
+    const edgePaths = [];
+    for (const src of nodes) {
+      for (const dstId of src.blocks) {
+        const dst = getNode(dstId);
+        if (!dst) continue;
+        const x1 = src.x + 148;
+        const y1 = src.y + 40;
+        const x2 = dst.x;
+        const y2 = dst.y + 40;
+        const mx = (x1 + x2) / 2;
+
+        let stroke = '#33415f';
+        let dash = '';
+        let width = 1.8;
+        if (src.state === 'Done') { stroke = '#10b981'; width = 2.2; }
+        else if (src.state === 'Canceled') { stroke = '#ef4444'; dash = '4 4'; width = 2; }
+        else if (src.state === 'In Progress') { stroke = '#38bdf8'; dash = '5 3'; width = 2; }
+        else if (src.state === 'Needs Input') { stroke = '#f59e0b'; dash = '4 3'; width = 2; }
+
+        edgePaths.push(
+          `<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ''} />`
+        );
+      }
+    }
+    svg.innerHTML = edgePaths.join('');
+
+    // Render node cards
+    for (const n of nodes) {
+      const bucket = classifyNode(n);
+      const clsMap = {
+        AI_READY: 'st-ai-ready',
+        AI_RUNNING: 'st-running',
+        HITL_ACTIONABLE: 'st-hitl',
+        BLOCKED: 'st-blocked',
+        DONE: 'st-done',
+        CANCELED: 'st-canceled'
+      };
+      const labelMap = {
+        AI_READY: 'AI Ready',
+        AI_RUNNING: 'Running',
+        HITL_ACTIONABLE: n.escalated ? 'Escalated' : 'Needs You',
+        BLOCKED: 'Blocked',
+        DONE: 'Done',
+        CANCELED: 'Canceled'
+      };
+
+      const el = document.createElement('div');
+      el.className = `node-card ${clsMap[bucket]} ${selectedId === n.id ? 'selected' : ''}`;
+      el.style.left = `${n.x}px`;
+      el.style.top = `${n.y}px`;
+      el.innerHTML = `
+        <div class="node-top">
+          <span class="node-key">${n.id}</span>
+          <span class="node-kind ${n.actor === 'ai' ? 'kind-ai' : 'kind-human'}">${n.kind}</span>
+        </div>
+        <div class="node-title">${n.title}</div>
+        <div class="node-foot">
+          <span>${bucket === 'AI_RUNNING' ? '<i class="pulse-dot"></i>' : ''}${labelMap[bucket]}</span>
+          <span>${n.tabNum ? '@' + n.tabNum : (n.blocks.length ? '→' + unlockCount(n.id) : 'goal')}</span>
+        </div>
+      `;
+      el.addEventListener('click', () => {
+        selectedId = n.id;
+        activeRightTab = 'inspect';
+        syncRightTabBtns();
+        render();
+      });
+      canvas.appendChild(el);
+    }
+  }
+
+  function renderWorkspaceTabs() {
+    const wrap = $('ws-tabs');
+    const running = nodes.filter(n => n.state === 'In Progress');
+    const items = [];
+    for (const n of running) {
+      items.push(`<span class="ws-tab"><i class="pulse-dot"></i>@${n.tabNum} · ${n.id} (${n.kind})</span>`);
+    }
+    for (const cid of chartTabs) {
+      items.push(`<span class="ws-tab chart-tab">◆ chart · ${cid}</span>`);
+    }
+    wrap.innerHTML = items.length
+      ? items.join('')
+      : `<span class="ws-empty">Workspace idle — 0 live agent tabs. ${nodes.some(n => classifyNode(n) === 'HITL_ACTIONABLE') ? 'Resting at HITL Quiescence.' : ''}</span>`;
+  }
+
+  function syncRightTabBtns() {
+    document.querySelectorAll('.wb-tab-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === activeRightTab);
+    });
+  }
+
+  function renderRightPanel() {
+    syncRightTabBtns();
+    const body = $('wb-right-body');
+
+    if (activeRightTab === 'inbox') {
+      const hitls = nodes
+        .filter(n => classifyNode(n) === 'HITL_ACTIONABLE')
+        .sort((a, b) => unlockCount(b.id) - unlockCount(a.id));
+
+      if (!hitls.length) {
+        const done = nodes.every(n => n.state === 'Done' || n.state === 'Canceled');
+        body.innerHTML = `
+          <div class="empty-inbox">
+            <strong>${done ? 'All Plan Goals Verified ✓' : 'Zero Human Blockers Right Now'}</strong>
+            ${done
+              ? 'Every issue is Done and every decision is recorded in Linear. Reset to run again.'
+              : 'Press <b>Run Auto-Loop</b> above to let AI execute every unblocked task until it hits a decision or gate.'}
+          </div>`;
+        return;
+      }
+
+      let html = '';
+      if (hitls.length > 1) {
+        html += `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:4px;">
+            <span style="font-size:12.5px;color:#b7c3db;">Sorted by downstream unlock impact</span>
+            <button class="btn amber sm" id="btn-clear-all">⚡ Clear All (${hitls.length})</button>
+          </div>`;
+      }
+
+      for (const n of hitls) {
+        const upstream = n.blockedBy.map(getNode).filter(b => b && b.result);
+        const upstreamSummary = upstream.length
+          ? upstream.map(u => `<strong>${u.id} Result:</strong> ${u.result}`).join('<br>')
+          : (n.hitlReason || n.brief);
+        const uc = unlockCount(n.id);
+        const hasCanceledBlocker = n.blockedBy.some(bid => getNode(bid).state === 'Canceled');
+
+        let buttons = '';
+        if (hasCanceledBlocker) {
+          buttons = `<button class="btn green sm" data-act="remove-edge" data-id="${n.id}">Remove Canceled Edge &amp; Run</button>`;
+        } else if (n.escalated) {
+          buttons = `
+            <button class="btn green sm" data-act="retry" data-id="${n.id}">Retry w/ Software WebGL Flag</button>
+            <button class="btn sm" data-act="chart" data-id="${n.id}">Chart in Tab</button>`;
+        } else {
+          buttons = `
+            <button class="btn green sm" data-act="rec" data-id="${n.id}">✓ ${n.kind === 'gate' ? 'Approve Gate' : 'Accept Recommendation'}</button>
+            ${n.altOption ? `<button class="btn sm" data-act="alt" data-id="${n.id}">Pick Alternative</button>` : ''}
+            <button class="btn sm" data-act="chart" data-id="${n.id}">Chart in Tab</button>`;
+        }
+
+        html += `
+          <div class="hitl-card ${n.escalated ? 'escalated' : ''}">
+            <div class="hitl-head">
+              <span style="color:${n.escalated ? '#fca5a5' : '#ffd18a'}">${n.id} · ${n.escalated ? 'ESCALATED' : n.kind.toUpperCase()}</span>
+              <span class="impact-pill">${uc > 0 ? `Unlocks ${uc} downstream` : 'Final Plan Gate'}</span>
+            </div>
+            <h4>${n.title}</h4>
+            <div class="hitl-evidence">
+              ${upstreamSummary}
+              ${!n.escalated && n.recommendation ? `<div style="margin-top:6px;color:#9debc9;"><strong>Recommended:</strong> ${n.recommendation}</div>` : ''}
+            </div>
+            <div class="hitl-actions">${buttons}</div>
+          </div>`;
+      }
+
+      body.innerHTML = html;
+
+      const clearAllBtn = $('btn-clear-all');
+      if (clearAllBtn) clearAllBtn.addEventListener('click', batchClearAll);
+
+      body.querySelectorAll('button[data-act]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.id;
+          const act = btn.dataset.act;
+          const node = getNode(id);
+          if (act === 'rec') clearHitl(id, node.recommendation, 'done');
+          else if (act === 'alt') clearHitl(id, node.altOption, 'done');
+          else if (act === 'retry') clearHitl(id, 'Use --enable-unsafe-swiftshader for headless WebGL CI.', 'retry');
+          else if (act === 'remove-edge') clearHitl(id, 'Dropped canceled blocker', 'remove-edge');
+          else if (act === 'chart') openChartTab(id);
+        });
+      });
+    } else if (activeRightTab === 'log') {
+      body.innerHTML = logs.map(l => `
+        <div class="log-entry ${l.cls}">
+          <div class="log-head"><span>${l.head}</span></div>
+          <div style="white-space:pre-line">${l.text}</div>
+        </div>
+      `).join('');
+    } else if (activeRightTab === 'inspect') {
+      const n = getNode(selectedId) || nodes[0];
+      const bucket = classifyNode(n);
+      const upstream = n.blockedBy.map(getNode).filter(Boolean);
+      const promptPreview = [
+        `# Goal: Desktop companion (notice waiting agent, switch ws, reply browser-closed)`,
+        `# Policy: authority=build · merge_mode=merge-auto`,
+        `# Brief (${n.id} · ${n.kind}): ${n.brief}`,
+        upstream.length
+          ? `# Direct Upstream Results:\n` + upstream.map(u => `  - ${u.id}: ${u.result || '(pending)'}`).join('\n')
+          : `# Direct Upstream Results: (none — Wave 0)`
+      ].join('\n');
+
+      body.innerHTML = `
+        <div class="inspector-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#fff;font-size:15px;">${n.id} · ${n.title}</strong>
+            <span class="wb-chip">${bucket}</span>
+          </div>
+          <div style="font-size:12.5px;color:#9eb0d1;">
+            Actor: <strong>${n.actor.toUpperCase()}</strong> · Kind: <code>${n.kind}</code> · Repo: <code>${n.repo}</code> · Linear State: <code>${n.state}</code>
+          </div>
+          <div>
+            <div style="font:650 11px/1 var(--mono);color:#8fa6ff;margin-bottom:6px;text-transform:uppercase;">Context Packet Injected on Dispatch</div>
+            <pre>${promptPreview}</pre>
+          </div>
+          ${n.result ? `
+            <div>
+              <div style="font:650 11px/1 var(--mono);color:#5ee6b3;margin-bottom:6px;text-transform:uppercase;">Recorded Linear ## Result Comment</div>
+              <pre>## Result\n${n.result}</pre>
+            </div>` : ''}
+        </div>`;
+    }
+  }
+
+  // Wire UI listeners
+  $('btn-auto').addEventListener('click', () => startAutoLoop('manual start'));
+  $('btn-step').addEventListener('click', () => { stopAuto(); runTick('manual step'); });
+  $('btn-reset').addEventListener('click', cloneInitial);
+  $('btn-cancel-101').addEventListener('click', cancelSHL101);
+
+  document.querySelectorAll('.wb-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeRightTab = btn.dataset.tab;
+      render();
+    });
+  });
+
+  cloneInitial();
+})();
+</script>
+</body>
+</html>

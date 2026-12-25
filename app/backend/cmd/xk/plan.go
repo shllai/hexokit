@@ -1,0 +1,1022 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+
+	"hexokit/internal/linear"
+	"hexokit/internal/tmux"
+
+	"github.com/spf13/cobra"
+)
+
+// Package-level seams keep plan CLI unit tests isolated from real tmux servers,
+// ~/.local/state, and the live Linear API.
+var (
+	planKeyPathFn      = linear.DefaultKeyPath
+	planEndpoint       = linear.DefaultEndpoint
+	planOriginalTMUXFn = func() string { return tmux.OriginalTMUX }
+	planGetBindingFn   = tmux.GetPlanProject
+	planSetBindingFn   = tmux.SetPlanProject
+	planClearBindingFn = tmux.ClearPlanProject
+	planListServersFn  = tmux.ListServers
+)
+
+func planServer(flagVal string) string {
+	if s := strings.TrimSpace(flagVal); s != "" {
+		return s
+	}
+	tmuxEnv := planOriginalTMUXFn()
+	if tmuxEnv == "" {
+		return "default"
+	}
+	socket := tmuxEnv
+	if i := strings.IndexByte(socket, ','); i >= 0 {
+		socket = socket[:i]
+	}
+	if socket == "" {
+		return "default"
+	}
+	return filepath.Base(socket)
+}
+
+func planClient() (*linear.Client, error) {
+	keyPath, err := planKeyPathFn()
+	if err != nil {
+		return nil, fmt.Errorf("resolve linear key path: %w", err)
+	}
+	apiKey, _, err := linear.ResolveKey(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	return linear.NewClient(apiKey, linear.WithEndpoint(planEndpoint))
+}
+
+func resolvePlanProjectRef(ctx context.Context, argRef, serverFlag string) (string, string, error) {
+	server := planServer(serverFlag)
+	if slug := linear.ExtractProjectSlug(argRef); slug != "" {
+		return slug, server, nil
+	}
+	bound, err := planGetBindingFn(ctx, server)
+	if err != nil {
+		return "", server, err
+	}
+	if bound == "" {
+		return "", server, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `xk plan bind <project-id>`)", server)
+	}
+	return bound, server, nil
+}
+
+func readTextOrStdin(cmd *cobra.Command, raw string) (string, error) {
+	if raw != "-" {
+		return raw, nil
+	}
+	b, err := io.ReadAll(cmd.InOrStdin())
+	if err != nil {
+		return "", fmt.Errorf("read stdin: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+func newPlanCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "plan",
+		Short: "Inspect and manage Linear-backed Plan Machine graphs",
+	}
+	cmd.AddCommand(newPlanAuthCmd())
+	cmd.AddCommand(newPlanInitCmd())
+	cmd.AddCommand(newPlanListCmd())
+	cmd.AddCommand(newPlanBindCmd())
+	cmd.AddCommand(newPlanUnbindCmd())
+	cmd.AddCommand(newPlanShowCmd())
+	cmd.AddCommand(newPlanFrontierCmd())
+	cmd.AddCommand(newPlanResultCmd())
+	cmd.AddCommand(newPlanIssueCmd())
+	cmd.AddCommand(newPlanMapCmd())
+	return cmd
+}
+
+// --- xk plan auth ---
+
+func newPlanAuthCmd() *cobra.Command {
+	var asJSON bool
+	var verify bool
+	cmd := &cobra.Command{
+		Use:   "auth",
+		Short: "Inspect or manage the Linear API key (env or 0600 state-home fallback)",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runPlanAuthStatus(cmd, verify, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	cmd.Flags().BoolVar(&verify, "verify", false, "Verify reachability against Linear viewer API")
+
+	statusCmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show Linear API key source without printing the secret",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runPlanAuthStatus(cmd, verify, asJSON)
+		},
+	}
+	statusCmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	statusCmd.Flags().BoolVar(&verify, "verify", false, "Verify reachability against Linear viewer API")
+
+	var setJSON bool
+	setCmd := &cobra.Command{
+		Use:   "set <api-key | ->",
+		Short: "Write Linear API key to the 0600 state-home fallback file",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			keyPath, err := planKeyPathFn()
+			if err != nil {
+				return finishPlanResult(sink, setJSON, nil, err)
+			}
+			val, err := readTextOrStdin(cmd, args[0])
+			if err != nil {
+				return finishPlanResult(sink, setJSON, nil, err)
+			}
+			if err := linear.WriteKey(keyPath, val); err != nil {
+				return finishPlanResult(sink, setJSON, nil, usageError(err))
+			}
+			st := linear.CheckAuth(keyPath)
+			if setJSON {
+				return sink.Envelope(st, nil)
+			}
+			sink.Dataf("saved linear key to %s (active source: %s)\n", keyPath, st.Source)
+			return nil
+		},
+	}
+	setCmd.Flags().BoolVar(&setJSON, "json", false, "Emit JSON envelope")
+
+	var clearJSON bool
+	clearCmd := &cobra.Command{
+		Use:   "clear",
+		Short: "Remove the state-home Linear API key fallback file",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			keyPath, err := planKeyPathFn()
+			if err != nil {
+				return finishPlanResult(sink, clearJSON, nil, err)
+			}
+			if err := linear.ClearKey(keyPath); err != nil {
+				return finishPlanResult(sink, clearJSON, nil, err)
+			}
+			st := linear.CheckAuth(keyPath)
+			if clearJSON {
+				return sink.Envelope(st, nil)
+			}
+			sink.Dataf("cleared %s (active source: %s)\n", keyPath, st.Source)
+			return nil
+		},
+	}
+	clearCmd.Flags().BoolVar(&clearJSON, "json", false, "Emit JSON envelope")
+
+	cmd.AddCommand(statusCmd, setCmd, clearCmd)
+	return cmd
+}
+
+type planAuthStatusResult struct {
+	linear.AuthStatus
+	Viewer *linear.Viewer `json:"viewer,omitempty"`
+}
+
+func runPlanAuthStatus(cmd *cobra.Command, verify, asJSON bool) error {
+	sink := newSink(cmd)
+	keyPath, err := planKeyPathFn()
+	if err != nil {
+		return finishPlanResult(sink, asJSON, nil, err)
+	}
+	res := planAuthStatusResult{AuthStatus: linear.CheckAuth(keyPath)}
+	if verify {
+		if !res.Configured {
+			return finishPlanResult(sink, asJSON, res, linear.ErrNoAPIKey)
+		}
+		client, err := planClient()
+		if err != nil {
+			return finishPlanResult(sink, asJSON, res, err)
+		}
+		v, err := client.Viewer(cmd.Context())
+		if err != nil {
+			return finishPlanResult(sink, asJSON, res, err)
+		}
+		res.Viewer = &v
+	}
+	if asJSON {
+		return sink.Envelope(res, nil)
+	}
+	if !res.Configured {
+		sink.Dataf("linear auth: not configured (export %s or run `xk plan auth set -`)\n", linear.EnvAPIKey)
+		return nil
+	}
+	if res.Viewer != nil {
+		sink.Dataf("linear auth: %s (verified: %s <%s>)\n", res.Source, res.Viewer.Name, res.Viewer.Email)
+		return nil
+	}
+	sink.Dataf("linear auth: %s\n", res.Source)
+	return nil
+}
+
+// --- xk plan init ---
+
+func newPlanInitCmd() *cobra.Command {
+	var teamKey string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "Ensure the Linear team has Needs Input state and kind label group",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			teams, err := client.ListTeams(cmd.Context())
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if len(teams) == 0 {
+				return finishPlanResult(sink, asJSON, nil, errors.New("no accessible Linear teams found"))
+			}
+			var target linear.TeamRef
+			if strings.TrimSpace(teamKey) == "" {
+				if len(teams) > 1 {
+					keys := make([]string, 0, len(teams))
+					for _, t := range teams {
+						keys = append(keys, t.Key)
+					}
+					return finishPlanResult(sink, asJSON, nil, usageError(fmt.Errorf("multiple Linear teams available (%s); pass --team <KEY>", strings.Join(keys, ", "))))
+				}
+				target = teams[0]
+			} else {
+				found := false
+				for _, t := range teams {
+					if strings.EqualFold(t.Key, teamKey) || t.ID == teamKey {
+						target = t
+						found = true
+						break
+					}
+				}
+				if !found {
+					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("Linear team %q not found", teamKey))
+				}
+			}
+			res, err := client.EnsureTeamSchema(cmd.Context(), target.ID)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(res, nil)
+			}
+			sink.Dataf("team %s initialized: created states=%v existed states=%v created labels=%v\n",
+				res.TeamKey, res.CreatedStates, res.ExistedStates, res.CreatedLabels)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&teamKey, "team", "", "Linear team key (e.g. SHL); auto-selected when only one team exists")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- xk plan list ---
+
+type planListRow struct {
+	linear.ProjectSummary
+	BoundWorkspaces []string `json:"bound_workspaces,omitempty"`
+}
+
+func newPlanListCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "List accessible Linear projects and their bound HexoKit workspaces",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			projects, err := client.ListProjects(cmd.Context())
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			bindings := collectWorkspaceBindings(cmd.Context())
+			rows := make([]planListRow, 0, len(projects))
+			for _, p := range projects {
+				rows = append(rows, planListRow{
+					ProjectSummary:  p,
+					BoundWorkspaces: bindings[p.SlugID],
+				})
+			}
+			if asJSON {
+				return sink.Envelope(rows, nil)
+			}
+			if len(rows) == 0 {
+				sink.Dataf("no Linear projects found\n")
+				return nil
+			}
+			tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
+			fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
+			for _, r := range rows {
+				ws := "-"
+				if len(r.BoundWorkspaces) > 0 {
+					ws = strings.Join(r.BoundWorkspaces, ",")
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
+			}
+			_ = tw.Flush()
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func collectWorkspaceBindings(ctx context.Context) map[string][]string {
+	out := make(map[string][]string)
+	servers, err := planListServersFn(ctx)
+	if err != nil {
+		return out
+	}
+	for _, s := range servers {
+		if slug, err := planGetBindingFn(ctx, s); err == nil && slug != "" {
+			out[slug] = append(out[slug], s)
+		}
+	}
+	return out
+}
+
+// --- xk plan bind / unbind ---
+
+func newPlanBindCmd() *cobra.Command {
+	var serverFlag string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "bind <project-id-or-url>",
+		Short: "Bind a HexoKit workspace (@rk_srv_plan_project) to a Linear Project",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			slug := linear.ExtractProjectSlug(args[0])
+			if slug == "" {
+				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("project id or URL must not be empty")))
+			}
+			server := planServer(serverFlag)
+			// Verify the project exists and normalize to its canonical slugId when Linear auth is configured.
+			projectName := ""
+			if client, err := planClient(); err == nil {
+				p, err := client.GetProject(cmd.Context(), slug)
+				if err != nil {
+					return finishPlanResult(sink, asJSON, nil, err)
+				}
+				if p.SlugID != "" {
+					slug = p.SlugID
+				}
+				projectName = p.Name
+			}
+			if err := planSetBindingFn(cmd.Context(), server, slug); err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			receipt := map[string]any{
+				"workspace":    server,
+				"project_slug": slug,
+				"project_name": projectName,
+				"option":       tmux.PlanProjectOption,
+			}
+			if asJSON {
+				return sink.Envelope(receipt, nil)
+			}
+			if projectName != "" {
+				sink.Dataf("bound workspace %s -> %s (%s)\n", server, slug, projectName)
+			} else {
+				sink.Dataf("bound workspace %s -> %s\n", server, slug)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newPlanUnbindCmd() *cobra.Command {
+	var serverFlag string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "unbind",
+		Short: "Clear @rk_srv_plan_project on the target workspace",
+		Args:  usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			server := planServer(serverFlag)
+			if err := planClearBindingFn(cmd.Context(), server); err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"workspace": server,
+					"unbound":   true,
+				}, nil)
+			}
+			sink.Dataf("unbound workspace %s\n", server)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- xk plan show ---
+
+type planShowResult struct {
+	Workspace string                 `json:"workspace,omitempty"`
+	Frontier  linear.FrontierSummary `json:"frontier"`
+}
+
+func newPlanShowCmd() *cobra.Command {
+	var serverFlag string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "show [<project-id-or-url>]",
+		Short: "Show a Linear plan's policy and computed state-machine buckets",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			argRef := ""
+			if len(args) == 1 {
+				argRef = args[0]
+			}
+			slug, server, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			g, err := client.GetProjectGraph(cmd.Context(), slug)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			f := linear.ComputeFrontier(g)
+			res := planShowResult{Workspace: server, Frontier: f}
+			if asJSON {
+				return sink.Envelope(res, nil)
+			}
+			renderPlanShow(sink, f)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
+	p := f.Project
+	sink.Dataf("%s (%s) — %s\n", p.Name, p.SlugID, p.URL)
+	sink.Dataf("Policy: authority=%s · merge_mode=%s · review_cap=%d", p.Policy.Authority, p.Policy.MergeMode, p.Policy.ReviewCap)
+	if p.Policy.DefaultRepo != "" {
+		sink.Dataf(" · default_repo=%s", p.Policy.DefaultRepo)
+	}
+	sink.Dataf("\n")
+	if f.PlanComplete {
+		sink.Dataf("Status: PLAN COMPLETE (%d done)\n", len(f.Done))
+	} else if f.HITLQuiescent {
+		sink.Dataf("Status: HITL QUIESCENT (%d waiting on human · 0 AI running)\n", len(f.HumanFrontier))
+	} else {
+		sink.Dataf("Status: %d AI ready · %d running · %d in review · %d needs you · %d blocked · %d done\n",
+			len(f.AIFrontier), len(f.Running), len(f.InReview), len(f.HumanFrontier), len(f.Blocked), len(f.Done))
+	}
+
+	printBucket := func(label string, items []linear.ClassifiedIssue) {
+		if len(items) == 0 {
+			return
+		}
+		sink.Dataf("\n%s (%d):\n", label, len(items))
+		for _, ci := range items {
+			extra := ""
+			if ci.UnlockCount > 0 {
+				extra = fmt.Sprintf(" [unlocks %d]", ci.UnlockCount)
+			}
+			if ci.Reason != "" && (label == "NEEDS YOU (HUMAN FRONTIER)" || label == "BLOCKED") {
+				extra += " — " + ci.Reason
+			}
+			sink.Dataf("  %-8s %-10s %s%s\n", ci.Issue.Identifier, optionalColumn(ci.Issue.Kind), ci.Issue.Title, extra)
+		}
+	}
+
+	printBucket("NEEDS YOU (HUMAN FRONTIER)", f.HumanFrontier)
+	printBucket("AI READY (DISPATCHABLE)", f.AIFrontier)
+	printBucket("RUNNING", f.Running)
+	printBucket("IN REVIEW", f.InReview)
+	printBucket("BLOCKED", f.Blocked)
+	printBucket("BACKLOG", f.Backlog)
+	printBucket("CONTAINERS (PARENT ISSUES)", f.Containers)
+	printBucket("DONE", f.Done)
+}
+
+// --- xk plan frontier ---
+
+type planFrontierResult struct {
+	ProjectSlug   string                   `json:"project_slug"`
+	ProjectName   string                   `json:"project_name"`
+	HITLQuiescent bool                     `json:"hitl_quiescent"`
+	PlanComplete  bool                     `json:"plan_complete"`
+	HumanFrontier []linear.ClassifiedIssue `json:"human_frontier"`
+	AIFrontier    []linear.ClassifiedIssue `json:"ai_frontier"`
+}
+
+func newPlanFrontierCmd() *cobra.Command {
+	var serverFlag string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "frontier [<project-id-or-url>]",
+		Short: "List the Human Frontier (HITLs) and AI Frontier (dispatchable now)",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			argRef := ""
+			if len(args) == 1 {
+				argRef = args[0]
+			}
+			slug, _, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			g, err := client.GetProjectGraph(cmd.Context(), slug)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			f := linear.ComputeFrontier(g)
+			res := planFrontierResult{
+				ProjectSlug:   f.Project.SlugID,
+				ProjectName:   f.Project.Name,
+				HITLQuiescent: f.HITLQuiescent,
+				PlanComplete:  f.PlanComplete,
+				HumanFrontier: f.HumanFrontier,
+				AIFrontier:    f.AIFrontier,
+			}
+			if asJSON {
+				return sink.Envelope(res, nil)
+			}
+			sink.Dataf("Human Frontier (%d):\n", len(f.HumanFrontier))
+			for _, ci := range f.HumanFrontier {
+				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title, ci.Reason)
+			}
+			sink.Dataf("AI Frontier (%d):\n", len(f.AIFrontier))
+			for _, ci := range f.AIFrontier {
+				sink.Dataf("  %-8s [unlocks %d] %-10s %s\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- xk plan result ---
+
+func newPlanResultCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "result <issue-key> <summary | ->",
+		Short: "Post a canonical `## Result` handoff comment on an issue",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			text, err := readTextOrStdin(cmd, args[1])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if strings.TrimSpace(text) == "" {
+				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("result summary must not be empty")))
+			}
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			iss, err := client.GetIssue(cmd.Context(), args[0])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			body := linear.FormatResultComment(text)
+			cm, err := client.CreateComment(cmd.Context(), iss.ID, body)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"issue":      iss.Identifier,
+					"comment_id": cm.ID,
+					"body":       cm.Body,
+				}, nil)
+			}
+			sink.Dataf("recorded ## Result on %s (comment %s)\n", iss.Identifier, cm.ID)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- xk plan issue ---
+
+func newPlanIssueCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "issue",
+		Short: "Inspect and mutate individual plan issues and blocks edges",
+	}
+	cmd.AddCommand(newPlanIssueShowCmd())
+	cmd.AddCommand(newPlanIssueCreateCmd())
+	cmd.AddCommand(newPlanIssueStateCmd())
+	cmd.AddCommand(newPlanIssueCommentCmd())
+	cmd.AddCommand(newPlanIssueBlockCmd())
+	cmd.AddCommand(newPlanIssueUnblockCmd())
+	return cmd
+}
+
+func newPlanIssueShowCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "show <issue-key>",
+		Short: "Show details, edges, and ## Result for one issue",
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			iss, err := client.GetIssue(cmd.Context(), args[0])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(iss, nil)
+			}
+			sink.Dataf("%s [%s] (%s · %s) — %s\n", iss.Identifier, iss.StateName, optionalColumn(iss.Kind), optionalColumn(iss.Repo), iss.Title)
+			sink.Dataf("URL: %s\n", iss.URL)
+			if iss.ParentKey != "" {
+				sink.Dataf("Parent: %s\n", iss.ParentKey)
+			}
+			if len(iss.BlockedBy) > 0 {
+				sink.Dataf("Blocked by: %s\n", strings.Join(iss.BlockedBy, ", "))
+			}
+			if len(iss.Blocks) > 0 {
+				sink.Dataf("Blocks: %s\n", strings.Join(iss.Blocks, ", "))
+			}
+			if iss.Result != nil {
+				sink.Dataf("\n%s\n", iss.Result.Body)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newPlanIssueCreateCmd() *cobra.Command {
+	var title, kind, repo, state, parentKey, desc, serverFlag string
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "create [<project-id-or-url>]",
+		Short: "Create a plan issue (or sub-issue) in a Linear Project",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			if strings.TrimSpace(title) == "" {
+				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("--title is required")))
+			}
+			argRef := ""
+			if len(args) == 1 {
+				argRef = args[0]
+			}
+			slug, _, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			proj, err := client.GetProject(cmd.Context(), slug)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if len(proj.Teams) == 0 {
+				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("project %s has no associated team", proj.SlugID))
+			}
+			teamID := proj.Teams[0].ID
+			schema, err := client.GetTeamSchema(cmd.Context(), teamID)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+
+			in := linear.CreateIssueInput{
+				TeamID:      teamID,
+				ProjectID:   proj.ID,
+				Title:       strings.TrimSpace(title),
+				Description: desc,
+			}
+			if state == "" {
+				state = linear.StateBacklog
+			}
+			if stID, ok := schema.FindStateID(state); ok {
+				in.StateID = stID
+			} else {
+				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("workflow state %q not found on team %s", state, schema.TeamKey))
+			}
+			if kind != "" {
+				if lID, ok := schema.FindGroupedLabelID("kind", kind); ok {
+					in.LabelIDs = append(in.LabelIDs, lID)
+				} else {
+					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("label kind:%s not found on team %s (run `xk plan init`)", kind, schema.TeamKey))
+				}
+			}
+			if repo != "" {
+				if lID, ok := schema.FindGroupedLabelID("repo", repo); ok {
+					in.LabelIDs = append(in.LabelIDs, lID)
+				} else {
+					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("label repo:%s not found on team %s", repo, schema.TeamKey))
+				}
+			}
+			if parentKey != "" {
+				parent, err := client.GetIssue(cmd.Context(), parentKey)
+				if err != nil {
+					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("resolve parent %s: %w", parentKey, err))
+				}
+				in.ParentID = parent.ID
+			}
+
+			created, err := client.CreateIssue(cmd.Context(), in)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(created, nil)
+			}
+			sink.Dataf("created %s [%s] — %s (%s)\n", created.Identifier, created.StateName, created.Title, created.URL)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&title, "title", "", "Issue title (required)")
+	cmd.Flags().StringVar(&kind, "kind", "", "Plan kind label (build|research|prototype|decision|gate)")
+	cmd.Flags().StringVar(&repo, "repo", "", "Target hop repo label (e.g. hexokit)")
+	cmd.Flags().StringVar(&state, "state", linear.StateBacklog, "Initial workflow state (default: Backlog)")
+	cmd.Flags().StringVar(&parentKey, "parent", "", "Optional parent issue key (for multi-PR sub-issues)")
+	cmd.Flags().StringVar(&desc, "desc", "", "Issue Markdown description")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newPlanIssueStateCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "state <issue-key> <state-name>",
+		Short: "Transition an issue to a Linear workflow state",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			iss, err := client.GetIssue(cmd.Context(), args[0])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			schema, err := client.GetTeamSchema(cmd.Context(), iss.TeamID)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			stID, ok := schema.FindStateID(args[1])
+			if !ok {
+				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("workflow state %q not found on team %s", args[1], schema.TeamKey))
+			}
+			updated, err := client.UpdateIssueState(cmd.Context(), iss.ID, stID)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(updated, nil)
+			}
+			sink.Dataf("%s -> %s\n", updated.Identifier, updated.StateName)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newPlanIssueCommentCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "comment <issue-key> <text | ->",
+		Short: "Post a comment on an issue",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			text, err := readTextOrStdin(cmd, args[1])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if strings.TrimSpace(text) == "" {
+				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("comment text must not be empty")))
+			}
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			iss, err := client.GetIssue(cmd.Context(), args[0])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			cm, err := client.CreateComment(cmd.Context(), iss.ID, text)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"issue":      iss.Identifier,
+					"comment_id": cm.ID,
+				}, nil)
+			}
+			sink.Dataf("commented on %s (%s)\n", iss.Identifier, cm.ID)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newPlanIssueBlockCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "block <blocker-key> <blocked-key>",
+		Short: "Add a `blocks` dependency edge from blocker to blocked",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			src, err := client.GetIssue(cmd.Context(), args[0])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			dst, err := client.GetIssue(cmd.Context(), args[1])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			relID, err := client.CreateBlockRelation(cmd.Context(), src.ID, dst.ID)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"relation_id": relID,
+					"blocker":     src.Identifier,
+					"blocked":     dst.Identifier,
+				}, nil)
+			}
+			sink.Dataf("%s blocks %s\n", src.Identifier, dst.Identifier)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+func newPlanIssueUnblockCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "unblock <blocker-key> <blocked-key>",
+		Short: "Remove a `blocks` dependency edge between two issues",
+		Args:  usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			src, err := client.GetIssue(cmd.Context(), args[0])
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			targetKey := strings.ToUpper(strings.TrimSpace(args[1]))
+			var relID string
+			for _, rel := range src.BlockRelationIDs {
+				if strings.EqualFold(rel.TargetKey, targetKey) {
+					relID = rel.ID
+					break
+				}
+			}
+			if relID == "" {
+				return finishPlanResult(sink, asJSON, nil, fmt.Errorf("no blocks edge found from %s to %s", src.Identifier, targetKey))
+			}
+			if err := client.DeleteRelation(cmd.Context(), relID); err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"removed":     true,
+					"relation_id": relID,
+					"blocker":     src.Identifier,
+					"blocked":     targetKey,
+				}, nil)
+			}
+			sink.Dataf("removed blocks edge %s -> %s\n", src.Identifier, targetKey)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
+}
+
+// --- xk plan map update ---
+
+func newPlanMapCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "map",
+		Short: "Maintain the Linear Project Overview Map (Project.content)",
+	}
+	var decisionKey, gist, serverFlag string
+	var asJSON bool
+	updateCmd := &cobra.Command{
+		Use:   "update [<project-id-or-url>]",
+		Short: "Append or update a decision bullet under ## Decisions So Far",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			if strings.TrimSpace(decisionKey) == "" || strings.TrimSpace(gist) == "" {
+				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("--decision and --gist are required")))
+			}
+			argRef := ""
+			if len(args) == 1 {
+				argRef = args[0]
+			}
+			slug, _, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			client, err := planClient()
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			proj, err := client.GetProject(cmd.Context(), slug)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			iss, err := client.GetIssue(cmd.Context(), decisionKey)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			updated := linear.AppendDecisionToMap(proj.Content, iss.Identifier, iss.Title, iss.URL, gist)
+			if err := client.UpdateProjectContent(cmd.Context(), proj.ID, updated); err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(map[string]any{
+					"project_slug": proj.SlugID,
+					"decision":     iss.Identifier,
+					"updated":      true,
+				}, nil)
+			}
+			sink.Dataf("updated ## Decisions So Far on %s with %s\n", proj.SlugID, iss.Identifier)
+			return nil
+		},
+	}
+	updateCmd.Flags().StringVar(&decisionKey, "decision", "", "Decision issue key (e.g. SHL-4)")
+	updateCmd.Flags().StringVar(&gist, "gist", "", "One-line summary of the locked decision")
+	updateCmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	updateCmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+
+	cmd.AddCommand(updateCmd)
+	return cmd
+}
+
+func finishPlanResult(sink outputSink, asJSON bool, result any, err error) error {
+	if asJSON {
+		return sink.Envelope(result, err)
+	}
+	return err
+}

@@ -28,6 +28,7 @@ import (
 	"hexokit/internal/gui"
 	"hexokit/internal/homemigrate"
 	"hexokit/internal/hop"
+	"hexokit/internal/linear"
 	"hexokit/internal/mcp"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
@@ -270,7 +271,31 @@ func runDoctorChecks() doctorReport {
 	// hop never fails doctor.
 	report.Checks = append(report.Checks, hopDoctorCheck())
 
+	// linear — optional Plan Machine backend (LINEAR_API_KEY or state-home key).
+	// Always OK-shaped: absence never fails doctor.
+	report.Checks = append(report.Checks, linearDoctorCheck())
+
 	return report
+}
+
+func linearDoctorCheck() doctorCheck {
+	check := doctorCheck{Name: "linear", OK: true}
+	keyPath, err := planKeyPathFn()
+	if err != nil {
+		check.Note = fmt.Sprintf("key path unavailable (%v)", err)
+		return check
+	}
+	st := linear.CheckAuth(keyPath)
+	if !st.Configured {
+		check.Note = "not configured (optional — export LINEAR_API_KEY or run `xk plan auth set -`)"
+		return check
+	}
+	if st.Source == linear.AuthSourceFile {
+		check.Note = fmt.Sprintf("configured via file (%s)", st.KeyPath)
+		return check
+	}
+	check.Note = fmt.Sprintf("configured via %s (%s)", st.Source, linear.EnvAPIKey)
+	return check
 }
 
 var hopListFn = func(ctx context.Context) (hop.ListResult, error) {

@@ -1,0 +1,1311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan to Plan — Architecture Spec &amp; /plan/$id Interactive Preview</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --chrome: #141720;
+    --card: #171b24;
+    --card-2: #1c212d;
+    --inset: #0a0c12;
+    --tp: #e8eaf0;
+    --ts: #8d97ab;
+    --tm: #5c6578;
+    --border: #2e364a;
+    --border-dim: rgba(56, 64, 87, 0.55);
+    --accent: #5b8af0;
+    --green: #22c55e;
+    --yellow: #facc15;
+    --purple: #c084fc;
+    --blue: #60a5fa;
+    --cyan: #22d3ee;
+    --red: #f87171;
+    --amber: #f59e0b;
+    --indigo: #818cf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    --bg: #f5f7fb;
+    --chrome: #ebeff6;
+    --card: #ffffff;
+    --card-2: #f1f4f9;
+    --inset: #e4e9f2;
+    --tp: #141821;
+    --ts: #4b5568;
+    --tm: #778296;
+    --border: #c5cddb;
+    --border-dim: rgba(155, 166, 186, 0.6);
+    --accent: #2563eb;
+    --green: #15803d;
+    --yellow: #a16207;
+    --purple: #7e22ce;
+    --blue: #1d4ed8;
+    --cyan: #0e7490;
+    --red: #dc2626;
+    --amber: #c2650a;
+    --indigo: #4f46e5;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--tp);
+    font: 13.5px/1.55 var(--sans);
+    padding: 0 24px 96px;
+  }
+  @media (max-width: 720px) { body { padding: 0 12px 72px; } }
+  code, pre, .mono { font-family: var(--mono); }
+  code {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 12px;
+  }
+
+  .wrap { max-width: 1220px; margin: 0 auto; }
+
+  /* Toolbar */
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-dim);
+    margin: 0 -24px 24px;
+    padding: 10px 24px;
+  }
+  .toolbar-inner {
+    max-width: 1220px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .brand .hex { color: var(--green); font-size: 16px; }
+  .brand .sub { color: var(--ts); font-weight: 500; font-size: 12px; }
+  .nav-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .nav-pill, .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 12px/1 var(--mono);
+    color: var(--ts);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    text-decoration: none;
+    cursor: pointer;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .nav-pill:hover, .btn:hover { color: var(--tp); border-color: var(--accent); }
+  .btn.primary {
+    background: color-mix(in srgb, var(--accent) 18%, var(--card));
+    border-color: var(--accent);
+    color: var(--tp);
+  }
+  .btn.amber {
+    background: color-mix(in srgb, var(--amber) 16%, var(--card));
+    border-color: var(--amber);
+    color: var(--tp);
+  }
+  .btn.green {
+    background: color-mix(in srgb, var(--green) 16%, var(--card));
+    border-color: var(--green);
+    color: var(--tp);
+  }
+  .btn.active {
+    background: color-mix(in srgb, var(--green) 15%, var(--inset));
+    border-color: var(--green);
+    color: var(--green);
+  }
+
+  /* Headings */
+  .hero {
+    padding: 6px 0 20px;
+    border-bottom: 1px solid var(--border-dim);
+    margin-bottom: 26px;
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font: 700 22px/1.25 var(--mono);
+    letter-spacing: -0.02em;
+  }
+  .hero p { margin: 0; color: var(--ts); max-width: 820px; }
+  .hero-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  section { margin-bottom: 38px; scroll-margin-top: 64px; }
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .sec-head h2 {
+    margin: 0;
+    font: 700 15px/1.3 var(--mono);
+    letter-spacing: -0.01em;
+  }
+  .sec-head .num { color: var(--green); margin-right: 6px; }
+  .sec-head .hint { font: 12px var(--mono); color: var(--tm); }
+
+  /* Chips & Badges */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 11px/1 var(--mono);
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--ts);
+    white-space: nowrap;
+  }
+  .chip.done { color: var(--indigo); border-color: color-mix(in srgb, var(--indigo) 50%, var(--border)); background: color-mix(in srgb, var(--indigo) 12%, var(--card)); }
+  .chip.needs { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); background: color-mix(in srgb, var(--amber) 14%, var(--card)); }
+  .chip.ready { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 50%, var(--border)); background: color-mix(in srgb, var(--blue) 12%, var(--card)); }
+  .chip.prog { color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 50%, var(--border)); background: color-mix(in srgb, var(--cyan) 12%, var(--card)); }
+  .chip.review { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, var(--border)); background: color-mix(in srgb, var(--green) 12%, var(--card)); }
+  .chip.backlog { color: var(--tm); }
+  .chip.kind-decision { color: var(--amber); }
+  .chip.kind-prototype { color: var(--purple); }
+  .chip.kind-research { color: var(--blue); }
+  .chip.kind-build { color: var(--green); }
+  .chip.kind-gate { color: var(--red); }
+
+  /* Live /plan/$id App Mock Frame */
+  .app-frame {
+    background: var(--chrome);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+  }
+  .app-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border-dim);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .app-topbar-left, .app-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .route-pill {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    padding: 3px 8px;
+    border-radius: 5px;
+    color: var(--ts);
+    font-size: 11.5px;
+  }
+  .route-pill strong { color: var(--tp); }
+  .frontier-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .frontier-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 11.5px/1 var(--mono);
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ts);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .fchip:hover { border-color: var(--accent); color: var(--tp); }
+  .fchip.active { background: var(--inset); border-color: var(--green); color: var(--tp); box-shadow: inset 0 1px 4px rgba(0,0,0,0.3); }
+  .fchip .dot { width: 7px; height: 7px; border-radius: 50%; }
+
+  .plan-body {
+    display: grid;
+    grid-template-columns: 1fr 330px;
+    min-height: 495px;
+    position: relative;
+  }
+  @media (max-width: 960px) {
+    .plan-body { grid-template-columns: 1fr; }
+    .inspector { border-left: none; border-top: 1px solid var(--border-dim); }
+  }
+
+  .dag-stage {
+    position: relative;
+    overflow: auto;
+    background:
+      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 0);
+    background-size: 20px 20px;
+    padding: 18px 18px 24px;
+  }
+  .dag-inner {
+    position: relative;
+    width: 860px;
+    height: 455px;
+  }
+  .wave-label {
+    position: absolute;
+    top: 0;
+    font: 600 10.5px/1 var(--mono);
+    color: var(--tm);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  svg.dag-edges {
+    position: absolute;
+    inset: 0;
+    width: 860px;
+    height: 455px;
+    pointer-events: none;
+  }
+  .edge-path {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1.75;
+    transition: stroke .15s, opacity .15s, stroke-width .15s;
+  }
+  .edge-path.highlight { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
+  .edge-path.dim { opacity: 0.16; }
+  .edge-path.critical { stroke: var(--green); stroke-dasharray: 4 3; }
+
+  .node-card {
+    position: absolute;
+    width: 188px;
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    transition: transform .12s, border-color .15s, opacity .15s, box-shadow .15s;
+    user-select: none;
+  }
+  .node-card:hover { transform: translateY(-1px); border-color: var(--accent); }
+  .node-card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .node-card.dim { opacity: 0.24; }
+  .node-card.st-needs { border-left: 3.5px solid var(--amber); }
+  .node-card.st-ready { border-left: 3.5px solid var(--blue); }
+  .node-card.st-prog { border-left: 3.5px solid var(--cyan); }
+  .node-card.st-review { border-left: 3.5px solid var(--green); }
+  .node-card.st-done { border-left: 3.5px solid var(--indigo); opacity: 0.85; }
+  .node-card.st-backlog { border-left: 3.5px solid var(--tm); }
+
+  .node-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+    font: 600 11px/1 var(--mono);
+  }
+  .node-id { color: var(--ts); display: inline-flex; align-items: center; gap: 5px; }
+  .node-title {
+    font: 600 12px/1.3 var(--sans);
+    color: var(--tp);
+    margin-bottom: 6px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .node-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .live-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: 600 10.5px/1 var(--mono);
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--cyan) 15%, var(--inset));
+    color: var(--cyan);
+    border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent);
+  }
+  .pulse {
+    width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+    animation: pulse 1.5s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.8); }
+  }
+
+  /* Inspector & Map Drawer */
+  .inspector {
+    background: var(--card);
+    border-left: 1px solid var(--border-dim);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    max-height: 495px;
+  }
+  .insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .insp-id { font: 700 13px var(--mono); color: var(--accent); }
+  .insp-title { margin: 0; font: 700 14.5px/1.35 var(--sans); }
+  .insp-sec-label {
+    font: 700 10.5px/1 var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--tm);
+    margin-bottom: 5px;
+  }
+  .insp-box {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 6px;
+    padding: 9px 10px;
+    font-size: 12.5px;
+    color: var(--ts);
+  }
+  .insp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .insp-links { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mini-link {
+    font: 11px/1 var(--mono);
+    padding: 4px 7px;
+    border-radius: 5px;
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    color: var(--tp);
+    cursor: pointer;
+  }
+  .mini-link:hover { border-color: var(--accent); }
+
+  .map-panel {
+    display: none;
+    background: var(--card-2);
+    border-bottom: 1px solid var(--border-dim);
+    padding: 14px 16px;
+    font-size: 12.5px;
+  }
+  .map-panel.open { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .map-panel h4 { margin: 0 0 6px; font: 700 11.5px var(--mono); color: var(--green); text-transform: uppercase; }
+  .map-panel p, .map-panel ul { margin: 0; padding-left: 16px; color: var(--ts); }
+  .map-panel p { padding-left: 0; }
+
+  /* Architecture & Cards */
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  @media (max-width: 900px) { .grid-3, .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 14px 16px;
+  }
+  .card h3 {
+    margin: 0 0 8px;
+    font: 700 13.5px/1.3 var(--mono);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card p { margin: 0 0 8px; color: var(--ts); }
+  .card ul { margin: 0; padding-left: 18px; color: var(--ts); }
+  .card li { margin-bottom: 4px; }
+
+  .q-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 3.5px solid var(--amber);
+    border-radius: 8px;
+    padding: 13px 15px;
+  }
+  .q-card.ui { border-left-color: var(--purple); }
+  .q-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .q-num {
+    font: 700 11.5px/1 var(--mono);
+    padding: 3px 7px;
+    border-radius: 4px;
+    background: var(--inset);
+    color: var(--amber);
+    border: 1px solid var(--border-dim);
+  }
+  .q-card.ui .q-num { color: var(--purple); }
+  .q-title { font: 700 13.5px var(--sans); color: var(--tp); }
+  .q-rec {
+    background: color-mix(in srgb, var(--green) 8%, var(--inset));
+    border: 1px solid color-mix(in srgb, var(--green) 35%, var(--border-dim));
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-top: 8px;
+    font-size: 12.5px;
+    color: var(--tp);
+  }
+  .q-rec strong { color: var(--green); font-family: var(--mono); font-size: 11.5px; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border-dim);
+    vertical-align: top;
+  }
+  th {
+    background: var(--card-2);
+    font: 700 11px var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ts);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Mobile Phone Frame */
+  .phone-wrap {
+    display: grid;
+    grid-template-columns: 375px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { .phone-wrap { grid-template-columns: 1fr; } }
+  .phone {
+    width: 375px;
+    max-width: 100%;
+    background: var(--chrome);
+    border: 2px solid var(--border);
+    border-radius: 22px;
+    overflow: hidden;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  .phone-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border-dim);
+    font: 700 12px var(--mono);
+  }
+  .phone-seg {
+    display: inline-flex;
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .phone-seg span {
+    font: 600 10.5px var(--mono);
+    padding: 3px 7px;
+    border-radius: 4px;
+    color: var(--ts);
+  }
+  .phone-seg span.on { background: var(--card); color: var(--green); }
+  .phone-body { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .phone-group-title {
+    font: 700 10.5px var(--mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ts);
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .phone-item {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+  }
+  .phone-item.amber { border-left: 3px solid var(--amber); }
+  .phone-item.blue { border-left: 3px solid var(--blue); }
+  .phone-item.cyan { border-left: 3px solid var(--cyan); }
+  .phone-item-top { display: flex; justify-content: space-between; font: 600 11px var(--mono); color: var(--ts); margin-bottom: 3px; }
+  .phone-item-title { font: 600 12.5px/1.3 var(--sans); margin-bottom: 6px; }
+  .phone-item-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+
+  .callout {
+    background: color-mix(in srgb, var(--accent) 10%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    border-radius: 8px;
+    padding: 11px 14px;
+    font-size: 13px;
+    color: var(--tp);
+    margin-bottom: 16px;
+  }
+  .callout strong { font-family: var(--mono); color: var(--accent); }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="toolbar-inner">
+    <div class="brand">
+      <span class="hex">⬡</span>
+      <span>Plan to Plan</span>
+      <span class="sub">Linear 573761b6c268 · Spec &amp; /plan/$id Preview</span>
+    </div>
+    <div class="nav-links">
+      <a class="nav-pill" href="#s1">1. Live Graph</a>
+      <a class="nav-pill" href="#s2">2. Architecture</a>
+      <a class="nav-pill" href="#s3">3. States &amp; Labels</a>
+      <a class="nav-pill" href="#s4">4. SHL-4 Questions</a>
+      <a class="nav-pill" href="#s5">5. SHL-5 Questions</a>
+      <button class="btn" id="themeBtn" type="button">☀ Light</button>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <h1>Plan to Plan — Parallel Charting &amp; Execution on Linear DAGs</h1>
+    <p>
+      Make large, multi-session, multi-repo projects first-class in HexoKit: one live <strong>Linear Project DAG</strong>
+      where human charting (<code>decision</code>, <code>prototype</code>, <code>gate</code>) and autonomous Autopilot
+      execution (<code>build</code>, <code>research</code>) run <strong>in parallel</strong>, visualized on a zero-local-state
+      <code>/plan/$id</code> page bound to a workspace via tmux.
+    </p>
+    <div class="hero-meta">
+      <span class="chip done">✓ SHL-2 Schema locked</span>
+      <span class="chip done">✓ SHL-3 Auth &amp; Host Sync locked</span>
+      <span class="chip ready">● SHL-6 Ready for AI</span>
+      <span class="chip needs">◆ SHL-4, SHL-5 Needs Input</span>
+      <span class="chip">Constitution II · Zero local plan DB</span>
+    </div>
+  </div>
+
+  <!-- SECTION 1: INTERACTIVE LIVE GRAPH PREVIEW -->
+  <section id="s1">
+    <div class="sec-head">
+      <h2><span class="num">01</span>Interactive <code>/plan/573761b6c268</code> Preview (Live Project Graph)</h2>
+      <span class="hint">Click any node to inspect · Toggle “Live Today” vs “Simulated Mid-Flight”</span>
+    </div>
+
+    <div class="app-frame">
+      <div class="app-topbar">
+        <div class="app-topbar-left">
+          <span style="color:var(--green);font-weight:700">⬡</span>
+          <span class="route-pill">Plan: <strong>Plan to Plan</strong> <span style="color:var(--tm)">/plan/573761b6c268</span></span>
+          <span class="chip" id="wsChip">Workspace: unbound</span>
+        </div>
+        <div class="app-topbar-right">
+          <button class="btn active" id="modeToday" type="button">● Real State Today</button>
+          <button class="btn" id="modeMid" type="button">▶ Simulated Mid-Flight</button>
+          <button class="btn" id="mapToggle" type="button">☰ Map</button>
+          <button class="btn" id="critToggle" type="button">⚡ Highlight Visual Path</button>
+        </div>
+      </div>
+
+      <div class="map-panel" id="mapPanel">
+        <div>
+          <h4>Destination</h4>
+          <p>Live Linear Project DAG in HexoKit where human charting and Autopilot builds run in parallel, surfaced on zero-local-state <code>/plan/$id</code>.</p>
+        </div>
+        <div>
+          <h4>Decisions So Far</h4>
+          <ul>
+            <li><strong>SHL-2:</strong> Project=Plan, Issue=Node, native <code>blocks</code>=Edges; zero local DB; <code>@rk_srv_plan_project</code> + <code>@rk_win_plan_issue</code>; <code>kind/repo/mode</code> label groups.</li>
+            <li><strong>SHL-3:</strong> <code>LINEAR_API_KEY</code> primary; host-level poller like <code>prstatus</code> (no webhooks); bounded queries; claim-before-spawn guard.</li>
+          </ul>
+        </div>
+        <div>
+          <h4>Fog (Not Yet Specified)</h4>
+          <ul>
+            <li>Subsystem spec: <code>docs/specs/plan-to-plan/spec-gemini.md</code></li>
+            <li><code>integration-branch</code> merge mode timing</li>
+            <li><code>fab-new</code> non-MCP Linear issue fetch polish</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="frontier-bar">
+        <div class="frontier-filters" id="frontierFilters"></div>
+        <span class="mono" style="font-size:11px;color:var(--tm)" id="syncNote">Synced from Linear · host cache · 0 local DB</span>
+      </div>
+
+      <div class="plan-body">
+        <div class="dag-stage">
+          <div class="dag-inner" id="dagInner">
+            <div class="wave-label" style="left:10px">Wave 0 · Decisions &amp; Prototype</div>
+            <div class="wave-label" style="left:230px">Wave 1 · Linear Foundation</div>
+            <div class="wave-label" style="left:450px">Wave 2 · Skill, API &amp; Autopilot</div>
+            <div class="wave-label" style="left:670px">Wave 3 · UI &amp; Conductor</div>
+            <svg class="dag-edges" id="dagEdges"></svg>
+          </div>
+        </div>
+        <aside class="inspector" id="inspector"></aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: SYSTEM ARCHITECTURE -->
+  <section id="s2">
+    <div class="sec-head">
+      <h2><span class="num">02</span>System Architecture &amp; Ownership Split</h2>
+      <span class="hint">Disposable Daemon (Constitution II) · Wrap, Don’t Reinvent (Constitution III)</span>
+    </div>
+
+    <div class="grid-3" style="margin-bottom:16px">
+      <div class="card">
+        <h3>1. Linear <span class="chip done">Plan Truth</span></h3>
+        <p>The single canonical store for plan structure &amp; human collaboration. Nothing duplicated to a local DB.</p>
+        <ul>
+          <li><strong>Project Overview (<code>content</code>):</strong> slim 1-page Map (Destination, Decisions index, Fog, Out of Scope).</li>
+          <li><strong>Issues:</strong> nodes with <code>kind</code>, <code>repo</code>, <code>mode</code> label groups.</li>
+          <li><strong><code>blocks</code> relations:</strong> native DAG topology.</li>
+          <li><strong>Workflow states:</strong> human vs autopilot frontiers.</li>
+          <li><strong>Comments:</strong> decision resolutions &amp; escalations.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>2. HexoKit Daemon <span class="chip prog">Runtime Join</span></h3>
+        <p>Joins live sources in memory at request time — killable at any instant without losing plan state.</p>
+        <ul>
+          <li><strong>Host-level <code>internal/linear</code> poller:</strong> shared across all workspaces on the host (just like <code>prstatus</code>; no webhooks).</li>
+          <li><strong>tmux bindings:</strong> <code>@rk_srv_plan_project</code> (workspace ↔ project) and <code>@rk_win_plan_issue</code> (tab ↔ issue).</li>
+          <li><strong><code>internal/hop</code>:</strong> resolves <code>repo:hexokit</code> / <code>repo:gig</code> → local git root.</li>
+          <li><strong><code>internal/autopilot</code>:</strong> drains <code>Ready</code> frontier for bound workspaces.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>3. Agents &amp; GitHub <span class="chip review">Execution</span></h3>
+        <p>Every agent CLI works identically through <code>xk plan</code>; <code>fab-kit</code> handles each single-change build unit.</p>
+        <ul>
+          <li><strong>Universal CLI:</strong> <code>xk plan …</code> works in <code>claude</code>, <code>codex</code>, <code>pi</code>, <code>gemini</code>, <code>opencode</code> (no per-harness MCP config).</li>
+          <li><strong><code>fab-kit</code> link:</strong> Autopilot passes <code>SHL-N</code> into <code>fab status add-issue</code> → PR title carries <code>SHL-N</code>.</li>
+          <li><strong>GitHub PRs:</strong> live CI/merge checks via <code>prstatus</code> + Linear's native GitHub sync.</li>
+        </ul>
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width:22%">Artifact / Knowledge</th>
+          <th style="width:24%">Canonical Home</th>
+          <th>Rule (Zero Duplication)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>In-flight decisions &amp; Q&amp;A</strong></td>
+          <td>Linear <code>decision</code> issue comment</td>
+          <td>Full rationale, chosen option &amp; rejected alternatives live on the ticket; works across repos, worktrees, hosts, and phone.</td>
+        </tr>
+        <tr>
+          <td><strong>Project Map (index)</strong></td>
+          <td>Linear Project Overview (<code>content</code>)</td>
+          <td>Slim ~1–2 KB index: Destination, 1-line link per closed decision, coarse Fog, Out of Scope. Loaded at the start of every session.</td>
+        </tr>
+        <tr>
+          <td><strong>Visual prototypes</strong></td>
+          <td><code>docs/wiki/*-studies.html</code></td>
+          <td>Git-tracked self-contained HTML opened via <code>xk present</code>; the <code>prototype</code> Linear ticket links the file and records the winning variant.</td>
+        </tr>
+        <tr>
+          <td><strong>Subsystem design intent</strong></td>
+          <td><code>docs/specs/&lt;name&gt;.md</code></td>
+          <td>Only created when a subsystem warrants lasting pre-implementation spec (e.g. <code>docs/specs/plans.md</code>). Tactical choices stay in Linear.</td>
+        </tr>
+        <tr>
+          <td><strong>Shipped codebase truth</strong></td>
+          <td><code>docs/memory/</code></td>
+          <td>Automatically hydrated by <code>fab-kit</code> (<code>hydrate</code> stage) as each <code>build</code> node merges — future plans read repo memory, not old Linear tickets.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- SECTION 3: STATES & LABELS -->
+  <section id="s3">
+    <div class="sec-head">
+      <h2><span class="num">03</span>Locked Schema (<code>SHL-2</code>): Workflow States &amp; Label Groups</h2>
+      <span class="hint">Already live on Linear team SHL</span>
+    </div>
+
+    <div class="grid-2">
+      <table>
+        <thead>
+          <tr><th>State</th><th>Frontier / Role</th><th>Who moves into it</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="chip backlog">Backlog</span></td><td>Fog / parked / paused. Autopilot ignores.</td><td>Human or charting agent</td></tr>
+          <tr><td><span class="chip needs">Needs Input</span></td><td><strong>Human Frontier</strong> — unblocked HITL or escalated AI node.</td><td>Autopilot auto-promote / escalation</td></tr>
+          <tr><td><span class="chip ready">Ready</span></td><td><strong>Autopilot Frontier</strong> — greenlit <code>build</code>/<code>research</code>.</td><td>Human / charting agent</td></tr>
+          <tr><td><span class="chip prog">In Progress</span></td><td>Active tab running (<code>@rk_win_plan_issue</code> stamped).</td><td>Autopilot spawn or “Chart in tab”</td></tr>
+          <tr><td><span class="chip review">In Review</span></td><td>PR open / prototype ready for sign-off.</td><td>Autopilot / GitHub PR sync</td></tr>
+          <tr><td><span class="chip done">Done</span></td><td>Merged / decided / gate cleared. Unblocks all downstream.</td><td>GitHub PR sync / charting / “Mark Done”</td></tr>
+          <tr><td><span class="chip backlog">Canceled</span></td><td>Out of scope / superseded. Off-frontier.</td><td>Human / charting agent</td></tr>
+        </tbody>
+      </table>
+
+      <div class="card">
+        <h3>Mutually-Exclusive Label Groups</h3>
+        <p>Linear enforces at-most-one label per group automatically.</p>
+        <div style="margin-bottom:10px">
+          <div class="insp-sec-label">kind (required · 1 per node)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <span class="chip kind-decision">decision · HITL</span>
+            <span class="chip kind-prototype">prototype · HITL</span>
+            <span class="chip kind-research">research · AFK</span>
+            <span class="chip kind-build">build · AFK</span>
+            <span class="chip kind-gate">gate · HITL</span>
+          </div>
+        </div>
+        <div style="margin-bottom:10px">
+          <div class="insp-sec-label">repo (optional · resolved via hop)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <span class="chip">hexokit</span>
+            <span class="chip">fab-kit</span>
+            <span class="chip">gig</span>
+            <span class="chip">wt</span>
+            <span class="chip">shll-cli</span>
+          </div>
+        </div>
+        <div>
+          <div class="insp-sec-label">mode (optional per-node override)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <span class="chip">merge-auto</span>
+            <span class="chip">stacked-prs</span>
+            <span class="chip">cherry-pick-ladder</span>
+            <span class="chip">integration-branch</span>
+            <span class="chip">plain</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: SHL-4 QUESTIONS -->
+  <section id="s4">
+    <div class="sec-head">
+      <h2><span class="num">04</span>Open Decisions for <code>SHL-4</code> — Autopilot ↔ Linear Orchestration</h2>
+      <span class="hint">Confirm or override Q1–Q4 in chat to close SHL-4</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="q-card">
+        <div class="q-head">
+          <span class="q-title">When does a <code>blocks</code> edge satisfy downstream work?</span>
+          <span class="q-num">Q1</span>
+        </div>
+        <p style="margin:0;color:var(--ts);font-size:12.5px">
+          GitHub's native <code>blocked-by</code> stalls stacked PRs because blockers only close on merge. Linear lets us separate logical edges from merge-mode readiness:
+        </p>
+        <div class="q-rec">
+          <strong>REC:</strong> Blocker is <code>decision</code> / <code>prototype</code> / <code>research</code> / <code>gate</code> / cross-repo <code>build</code> / <code>merge-auto</code> → requires <code>Done</code>. Same-repo <code>build</code> under <code>stacked-prs</code> or <code>cherry-pick-ladder</code> → satisfied at <code>In Review</code> (PR open / fab <code>ship</code>).
+        </div>
+      </div>
+
+      <div class="q-card">
+        <div class="q-head">
+          <span class="q-title">Auto-promote unblocked HITL nodes to <code>Needs Input</code>?</span>
+          <span class="q-num">Q2</span>
+        </div>
+        <p style="margin:0;color:var(--ts);font-size:12.5px">
+          Suppose a <code>decision</code> or <code>gate</code> sits in <code>Backlog</code> blocked by a <code>research</code> or <code>build</code> node. When its last blocker finishes:
+        </p>
+        <div class="q-rec">
+          <strong>REC:</strong> Yes — Autopilot automatically moves the unblocked HITL node from <code>Backlog</code> → <code>Needs Input</code> and sends one deduped <code>xk notify</code> so your Human Frontier stays fresh with zero manual scanning.
+        </div>
+      </div>
+
+      <div class="q-card">
+        <div class="q-head">
+          <span class="q-title">Linear lifecycle writes vs. GitHub PR sync</span>
+          <span class="q-num">Q3</span>
+        </div>
+        <p style="margin:0;color:var(--ts);font-size:12.5px">
+          Avoid ping-pong between HexoKit and Linear's native GitHub integration:
+        </p>
+        <div class="q-rec">
+          <strong>REC:</strong> Spawn → <code>In Progress</code> + attach canonical tab URL + pass <code>SHL-N</code> to <code>fab status add-issue</code>. Fab <code>ship</code> / PR open → <code>In Review</code> (no-op if already there). PR merge → <code>Done</code> (GitHub sync primary; Autopilot fallback). Escalation / double-death → <code>Needs Input</code> + comment + <code>xk notify</code>.
+        </div>
+      </div>
+
+      <div class="q-card">
+        <div class="q-head">
+          <span class="q-title">Dangling <code>Canceled</code> blocker</span>
+          <span class="q-num">Q4</span>
+        </div>
+        <p style="margin:0;color:var(--ts);font-size:12.5px">
+          What if an issue in <code>Ready</code> still has a <code>blocked by</code> edge pointing at a <code>Canceled</code> issue?
+        </p>
+        <div class="q-rec">
+          <strong>REC:</strong> Fail closed — do not auto-spawn. Move the dependent to <code>Needs Input</code> with a comment ("Blocker SHL-X was canceled — remove edge or adjust scope").
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: SHL-5 QUESTIONS + MOBILE MOCK -->
+  <section id="s5">
+    <div class="sec-head">
+      <h2><span class="num">05</span>Open UI Choices for <code>SHL-5</code> — <code>/plan/$id</code> Design Study</h2>
+      <span class="hint">Confirm or override Q5–Q8 in chat to lock the prototype for SHL-9</span>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:18px">
+      <div class="q-card ui">
+        <div class="q-head">
+          <span class="q-title">Canvas layout &amp; top Frontier strip</span>
+          <span class="q-num">Q5</span>
+        </div>
+        <div class="q-rec">
+          <strong>REC:</strong> Left-to-right topological DAG (pan/zoom/fit-to-view, crisp <code>blocks</code> edges — as previewed in Section 01 above) + pinned Frontier strip (<code>Needs Input</code> · <code>Active</code> · <code>Ready</code> · <code>In Review</code> · <code>Done</code>) for instant filtering.
+        </div>
+      </div>
+
+      <div class="q-card ui">
+        <div class="q-head">
+          <span class="q-title">Node click inspector &amp; contextual actions</span>
+          <span class="q-num">Q6</span>
+        </div>
+        <div class="q-rec">
+          <strong>REC:</strong> Right-side inspector drawer (keeps DAG visible) with blockers/dependents, live tab/PR status, and kind-specific primary action: <code>Chart in tab</code> (decision/prototype), <code>Mark Done</code> (gate), <code>Jump to tab</code> / <code>Ready ↔ Backlog</code> (build/research), plus header <code>Map</code> drawer.
+        </div>
+      </div>
+
+      <div class="q-card ui">
+        <div class="q-head">
+          <span class="q-title">Navigation into <code>/plan/$id</code> (Constitution IV + V)</span>
+          <span class="q-num">Q7</span>
+        </div>
+        <div class="q-rec">
+          <strong>REC:</strong> Compact <code>Plan</code> chip in bound workspace sidebar header + active plans section on Host Overview (<code>/</code>) + <code>Cmd+K</code> (<code>Plan: Open…</code> &amp; <code>Plan: Open bound plan</code>) + direct <code>/plan/&lt;slugId&gt;</code> URL.
+        </div>
+      </div>
+
+      <div class="q-card ui">
+        <div class="q-head">
+          <span class="q-title">Mobile (375px) layout</span>
+          <span class="q-num">Q8</span>
+        </div>
+        <div class="q-rec">
+          <strong>REC:</strong> Default to a <strong>Frontier-first grouped list</strong> (<code>Needs Input</code> → <code>In Progress</code> → <code>Ready</code> → <code>In Review</code> → <code>Backlog</code> → <code>Done</code>) with 1-tap actions + a <code>Graph</code> toggle to pan/pinch the SVG canvas when needed.
+        </div>
+      </div>
+    </div>
+
+    <div class="phone-wrap">
+      <div class="phone">
+        <div class="phone-bar">
+          <span>⬡ Plan to Plan</span>
+          <div class="phone-seg">
+            <span class="on">Frontier</span>
+            <span>Graph</span>
+          </div>
+        </div>
+        <div class="phone-body">
+          <div>
+            <div class="phone-group-title" style="color:var(--amber)"><span>◆ Needs Input</span><span>2</span></div>
+            <div class="phone-item amber">
+              <div class="phone-item-top"><span>SHL-4 · decision</span><span>unblocked</span></div>
+              <div class="phone-item-title">Autopilot ↔ Linear orchestration &amp; merge-mode rules</div>
+              <div class="phone-item-foot">
+                <span class="chip">blocks SHL-10</span>
+                <span class="btn amber" style="padding:4px 7px;font-size:11px">Chart in tab →</span>
+              </div>
+            </div>
+            <div class="phone-item amber">
+              <div class="phone-item-top"><span>SHL-5 · prototype</span><span>repo:hexokit</span></div>
+              <div class="phone-item-title">Design study: /plan/$id DAG graph UI</div>
+              <div class="phone-item-foot">
+                <span class="chip">blocks SHL-9</span>
+                <span class="btn amber" style="padding:4px 7px;font-size:11px">Chart in tab →</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="phone-group-title" style="color:var(--cyan)"><span>● In Progress (AI)</span><span>1</span></div>
+            <div class="phone-item cyan">
+              <div class="phone-item-top"><span>SHL-6 · build</span><span>repo:hexokit</span></div>
+              <div class="phone-item-title">internal/linear Go client &amp; xk plan CLI</div>
+              <div class="phone-item-foot">
+                <span class="live-badge"><span class="pulse"></span>@3 working</span>
+                <span class="btn" style="padding:4px 7px;font-size:11px">Jump to tab ↗</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Shortest Critical Path to Live <code>/plan/$id</code></h3>
+        <p>Dropping the unnecessary <code>SHL-4 → SHL-8</code> edge keeps Autopilot design completely off the UI critical path:</p>
+        <pre style="background:var(--inset);border:1px solid var(--border-dim);border-radius:6px;padding:12px;overflow:auto;font-size:12px;line-height:1.6;color:var(--tp)">PARALLEL TRACK A — VISUAL PLAN PAGE (FASTEST):
+  SHL-6 (Ready now: internal/linear + xk plan CLI)
+    └──▶ SHL-8 (Backend /api/plans/{id} + SSE + tmux opts)
+           └──▶ SHL-9 (/plan/$id visual DAG page)  ◀── SHL-5 (UI study, Needs Input)
+
+PARALLEL TRACK B — AUTONOMOUS EXECUTION:
+  SHL-4 (Needs Input: Autopilot ↔ Linear rules) + SHL-6
+    └──▶ SHL-10 (Autopilot Linear frontier + fab-kit auto-link)
+           └──▶ SHL-11 (Conductor Linear Plans)
+
+PARALLEL TRACK C — CHARTING SKILL:
+  SHL-6 ──▶ SHL-7 (xk skill plan)</pre>
+        <p style="margin-bottom:0;font-size:12.5px">
+          Click <strong>⚡ Highlight Visual Path</strong> in the Section 01 toolbar above to see Track A light up on the live graph.
+        </p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const BASE_NODES = [
+  { id: "SHL-2", wave: 0, row: 0, kind: "decision",  repo: null,      state: "done",    title: "Linear schema, states, labels & decision persistence",
+    desc: "Canonical Linear schema: Project=Plan, Issue=Node, native blocks=edges, 6 active states, mutually-exclusive kind/repo/mode label groups, and zero-local-DB tmux bindings.",
+    resolution: "Locked 2026-12-23. States & 15 labels live on Linear team SHL." },
+  { id: "SHL-3", wave: 0, row: 1, kind: "decision",  repo: null,      state: "done",    title: "Linear auth, host-level sync & multi-host ownership",
+    desc: "LINEAR_API_KEY env primary (state-home 0600 fallback), host-level poller like prstatus (no webhooks), complexity-safe bounded queries, claim-before-spawn guard.",
+    resolution: "Locked 2026-12-23. Unblocked SHL-6 into Ready." },
+  { id: "SHL-4", wave: 0, row: 2, kind: "decision",  repo: null,      state: "needs",   title: "Autopilot ↔ Linear orchestration & merge-mode rules",
+    desc: "Settle Q1–Q4: blocker satisfaction by kind & merge mode, HITL auto-promotion to Needs Input, GitHub PR sync boundaries, and Canceled blocker fail-closed rule." },
+  { id: "SHL-5", wave: 0, row: 3, kind: "prototype", repo: "hexokit", state: "needs",   title: "Design study: /plan/$id DAG graph UI",
+    desc: "Settle Q5–Q8 & lock docs/specs/plan-to-plan/design-mock.html: DAG layout, Frontier strip, right-side inspector actions, navigation hooks, and 375px mobile list/graph toggle." },
+
+  { id: "SHL-6", wave: 1, row: 1, kind: "build",     repo: "hexokit", state: "ready",   title: "internal/linear Go client, auth store & xk plan CLI",
+    desc: "Complexity-safe Linear GraphQL client, host-level cache seam, xk plan CLI verbs (auth/list/show/frontier/bind/issue/map), and xk doctor row. Unlocks dogfooding from every agent CLI." },
+
+  { id: "SHL-7", wave: 2, row: 0, kind: "build",     repo: "hexokit", state: "backlog", title: "Charting skill (xk skill plan) & fog graduation",
+    desc: "Built-in skill teaching any CLI to load the Project Map, claim 1 decision/prototype, resolve it, update Decisions So Far, and graduate fog into new issues." },
+  { id: "SHL-8", wave: 2, row: 1, kind: "build",     repo: "hexokit", state: "backlog", title: "Backend Plan API, SSE updates & tmux bindings",
+    desc: "@rk_srv_plan_project + @rk_win_plan_issue, GET /api/plans/{id} joining Linear + tmux + prstatus + hop, POST mutations, SSE push, and allowlisted MCP tools." },
+  { id: "SHL-10", wave: 2, row: 2, kind: "build",    repo: "hexokit", state: "backlog", title: "Workspace Autopilot driven by Linear frontier",
+    desc: "Drive autopilot.Step from bound Linear Project, resolve repo:* via hop, pass SHL-N to fab status add-issue, promote unblocked HITL nodes, handle escalations." },
+
+  { id: "SHL-9", wave: 3, row: 1, kind: "build",     repo: "hexokit", state: "backlog", title: "/plan/$id frontend DAG view & Constitution IV",
+    desc: "Dedicated /plan/$id route implementing locked SHL-5 design study, live agent/PR overlays, contextual actions, Cmd+K + sidebar nav, Playwright e2e + just demo evidence." },
+  { id: "SHL-11", wave: 3, row: 2, kind: "build",    repo: "hexokit", state: "backlog", title: "Conductor integration for Linear Plans",
+    desc: "xk conductor accepts a Linear project URL, creates & binds workspace, launches operator, subscribes to completion & Needs Input events." },
+];
+
+const EDGES = [
+  ["SHL-3", "SHL-6", true],
+  ["SHL-6", "SHL-7", false],
+  ["SHL-6", "SHL-8", true],
+  ["SHL-5", "SHL-9", true],
+  ["SHL-8", "SHL-9", true],
+  ["SHL-6", "SHL-10", false],
+  ["SHL-4", "SHL-10", false],
+  ["SHL-10", "SHL-11", false],
+];
+
+const STATE_META = {
+  needs:   { label: "Needs Input", cls: "needs",   dot: "var(--amber)" },
+  prog:    { label: "In Progress", cls: "prog",    dot: "var(--cyan)" },
+  ready:   { label: "Ready",       cls: "ready",   dot: "var(--blue)" },
+  review:  { label: "In Review",   cls: "review",  dot: "var(--green)" },
+  backlog: { label: "Backlog",     cls: "backlog", dot: "var(--tm)" },
+  done:    { label: "Done",        cls: "done",    dot: "var(--indigo)" },
+};
+
+let simMode = "today";
+let filterState = "all";
+let selectedId = "SHL-6";
+let highlightCritical = false;
+
+function getNodes() {
+  return BASE_NODES.map(n => {
+    const copy = { ...n, liveTab: null, pr: null };
+    if (simMode === "mid") {
+      if (n.id === "SHL-6")  { copy.state = "review"; copy.pr = "#1421 ✓"; copy.liveTab = "@3 idle"; }
+      if (n.id === "SHL-5")  { copy.state = "done"; copy.resolution = "Locked variant A (L→R DAG + Frontier strip + right inspector)."; }
+      if (n.id === "SHL-8")  { copy.state = "prog"; copy.liveTab = "@5 working"; }
+      if (n.id === "SHL-7")  { copy.state = "ready"; }
+      if (n.id === "SHL-4")  { copy.state = "needs"; copy.liveTab = "@2 charting"; }
+    }
+    return copy;
+  });
+}
+
+function pos(node) {
+  return { x: 10 + node.wave * 220, y: 26 + node.row * 106 };
+}
+
+function renderFilters(nodes) {
+  const counts = { all: nodes.length, needs: 0, prog: 0, ready: 0, review: 0, backlog: 0, done: 0 };
+  nodes.forEach(n => counts[n.state]++);
+  const order = [
+    ["all", "All", "var(--tp)"],
+    ["needs", "Needs Input", "var(--amber)"],
+    ["prog", "Active", "var(--cyan)"],
+    ["ready", "Ready", "var(--blue)"],
+    ["review", "In Review", "var(--green)"],
+    ["backlog", "Backlog", "var(--tm)"],
+    ["done", "Done", "var(--indigo)"],
+  ];
+  const el = document.getElementById("frontierFilters");
+  el.innerHTML = order
+    .filter(([k]) => k === "all" || counts[k] > 0)
+    .map(([k, lbl, dot]) => `
+      <button type="button" class="fchip ${filterState === k ? "active" : ""}" data-filter="${k}">
+        <span class="dot" style="background:${dot}"></span>${lbl} <strong>${counts[k]}</strong>
+      </button>
+    `).join("");
+  el.querySelectorAll(".fchip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      filterState = btn.dataset.filter;
+      renderAll();
+    });
+  });
+}
+
+function renderDAG(nodes) {
+  const inner = document.getElementById("dagInner");
+  inner.querySelectorAll(".node-card").forEach(e => e.remove());
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+
+  const visibleIds = new Set(
+    nodes.filter(n => filterState === "all" || n.state === filterState).map(n => n.id)
+  );
+
+  // Render edges
+  const svg = document.getElementById("dagEdges");
+  svg.innerHTML = `
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--border)" />
+      </marker>
+      <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
+      </marker>
+      <marker id="arr-crit" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)" />
+      </marker>
+    </defs>
+  `;
+
+  EDGES.forEach(([from, to, isCrit]) => {
+    const a = pos(byId[from]);
+    const b = pos(byId[to]);
+    const x1 = a.x + 188, y1 = a.y + 42;
+    const x2 = b.x - 2,   y2 = b.y + 42;
+    const dx = Math.max(36, (x2 - x1) * 0.45);
+    const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+    const touchesSel = (from === selectedId || to === selectedId);
+    const dim = filterState !== "all" && !visibleIds.has(from) && !visibleIds.has(to);
+    const cls = ["edge-path",
+      touchesSel ? "highlight" : "",
+      highlightCritical && isCrit ? "critical" : "",
+      dim ? "dim" : ""
+    ].filter(Boolean).join(" ");
+    const marker = highlightCritical && isCrit ? "url(#arr-crit)" : (touchesSel ? "url(#arr-hi)" : "url(#arr)");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", cls);
+    path.setAttribute("marker-end", marker);
+    svg.appendChild(path);
+  });
+
+  // Render nodes
+  nodes.forEach(n => {
+    const p = pos(n);
+    const sm = STATE_META[n.state];
+    const card = document.createElement("div");
+    const dim = (filterState !== "all" && !visibleIds.has(n.id)) ||
+                (highlightCritical && !["SHL-3","SHL-5","SHL-6","SHL-8","SHL-9"].includes(n.id));
+    card.className = `node-card st-${n.state} ${n.id === selectedId ? "selected" : ""} ${dim ? "dim" : ""}`;
+    card.style.left = `${p.x}px`;
+    card.style.top = `${p.y}px`;
+    card.innerHTML = `
+      <div class="node-top">
+        <span class="node-id">${n.id}</span>
+        <span class="chip ${sm.cls}" style="padding:2px 6px;font-size:10px">${sm.label}</span>
+      </div>
+      <div class="node-title">${n.title}</div>
+      <div class="node-foot">
+        <span class="chip kind-${n.kind}" style="padding:2px 5px;font-size:10px">${n.kind}</span>
+        ${n.repo ? `<span class="chip" style="padding:2px 5px;font-size:10px">${n.repo}</span>` : ""}
+        ${n.liveTab ? `<span class="live-badge"><span class="pulse"></span>${n.liveTab}</span>` : ""}
+        ${n.pr ? `<span class="chip review" style="padding:2px 5px;font-size:10px">PR ${n.pr}</span>` : ""}
+      </div>
+    `;
+    card.addEventListener("click", () => {
+      selectedId = n.id;
+      renderAll();
+    });
+    inner.appendChild(card);
+  });
+}
+
+function renderInspector(nodes) {
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const n = byId[selectedId] || nodes[0];
+  const sm = STATE_META[n.state];
+  const blockers = EDGES.filter(([, to]) => to === n.id).map(([from]) => byId[from]);
+  const blocks = EDGES.filter(([from]) => from === n.id).map(([, to]) => byId[to]);
+
+  let actions = "";
+  if (n.kind === "decision" || n.kind === "prototype") {
+    actions += n.state === "done"
+      ? `<span class="chip done">✓ Resolved</span>`
+      : `<button class="btn amber" type="button" onclick="alert('In /plan/$id this spawns a charting tab stamped @rk_win_plan_issue=${n.id} pre-seeded with the Map + ${n.id}.')">◆ Chart in tab</button>`;
+  } else if (n.kind === "gate") {
+    actions += `<button class="btn green" type="button">✓ Mark Done</button>`;
+  } else {
+    if (n.liveTab) actions += `<button class="btn primary" type="button">↗ Jump to ${n.liveTab.split(" ")[0]}</button>`;
+    if (n.pr) actions += `<button class="btn green" type="button">↗ Open PR ${n.pr}</button>`;
+    if (n.state === "ready") actions += `<button class="btn" type="button">⏸ Move to Backlog</button>`;
+    if (n.state === "backlog") actions += `<button class="btn primary" type="button">▶ Mark Ready</button>`;
+  }
+  actions += `<a class="btn" href="https://linear.app/shllai/issue/${n.id}" target="_blank" rel="noreferrer">Linear ↗</a>`;
+
+  document.getElementById("inspector").innerHTML = `
+    <div class="insp-head">
+      <span class="insp-id">${n.id}</span>
+      <span class="chip ${sm.cls}">${sm.label}</span>
+    </div>
+    <h3 class="insp-title">${n.title}</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">
+      <span class="chip kind-${n.kind}">kind:${n.kind}</span>
+      ${n.repo ? `<span class="chip">repo:${n.repo}</span>` : ""}
+      ${n.liveTab ? `<span class="live-badge"><span class="pulse"></span>tab ${n.liveTab}</span>` : ""}
+      ${n.pr ? `<span class="chip review">PR ${n.pr}</span>` : ""}
+    </div>
+    <div>
+      <div class="insp-sec-label">Scope / Question</div>
+      <div class="insp-box">${n.desc}</div>
+    </div>
+    ${n.resolution ? `
+      <div>
+        <div class="insp-sec-label">Resolution</div>
+        <div class="insp-box" style="color:var(--tp);border-color:color-mix(in srgb,var(--indigo) 45%,var(--border))">${n.resolution}</div>
+      </div>
+    ` : ""}
+    <div>
+      <div class="insp-sec-label">Blocked By (${blockers.length})</div>
+      <div class="insp-links">
+        ${blockers.length ? blockers.map(b => `<button type="button" class="mini-link" data-jump="${b.id}">${b.id} · ${STATE_META[b.state].label}</button>`).join("") : `<span style="color:var(--tm);font-size:12px">None — unblocked</span>`}
+      </div>
+    </div>
+    <div>
+      <div class="insp-sec-label">Blocks (${blocks.length})</div>
+      <div class="insp-links">
+        ${blocks.length ? blocks.map(b => `<button type="button" class="mini-link" data-jump="${b.id}">${b.id} · ${STATE_META[b.state].label}</button>`).join("") : `<span style="color:var(--tm);font-size:12px">Leaf node</span>`}
+      </div>
+    </div>
+    <div>
+      <div class="insp-sec-label">Contextual Actions</div>
+      <div class="insp-actions">${actions}</div>
+    </div>
+  `;
+
+  document.querySelectorAll("[data-jump]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      selectedId = btn.dataset.jump;
+      renderAll();
+    });
+  });
+}
+
+function renderAll() {
+  const nodes = getNodes();
+  document.getElementById("wsChip").textContent = simMode === "mid"
+    ? "Workspace: plan-to-plan (@rk_srv_plan_project)"
+    : "Workspace: unbound (click Simulated Mid-Flight)";
+  document.getElementById("wsChip").className = simMode === "mid" ? "chip review" : "chip";
+  renderFilters(nodes);
+  renderDAG(nodes);
+  renderInspector(nodes);
+}
+
+document.getElementById("modeToday").addEventListener("click", () => {
+  simMode = "today";
+  document.getElementById("modeToday").classList.add("active");
+  document.getElementById("modeMid").classList.remove("active");
+  renderAll();
+});
+document.getElementById("modeMid").addEventListener("click", () => {
+  simMode = "mid";
+  document.getElementById("modeMid").classList.add("active");
+  document.getElementById("modeToday").classList.remove("active");
+  renderAll();
+});
+document.getElementById("mapToggle").addEventListener("click", (e) => {
+  const p = document.getElementById("mapPanel");
+  p.classList.toggle("open");
+  e.target.classList.toggle("active");
+});
+document.getElementById("critToggle").addEventListener("click", (e) => {
+  highlightCritical = !highlightCritical;
+  e.target.classList.toggle("active");
+  renderAll();
+});
+document.getElementById("themeBtn").addEventListener("click", (e) => {
+  const html = document.documentElement;
+  const light = html.getAttribute("data-theme") === "light";
+  html.setAttribute("data-theme", light ? "dark" : "light");
+  e.target.textContent = light ? "☀ Light" : "☾ Dark";
+});
+
+renderAll();
+</script>
+</body>
+</html>

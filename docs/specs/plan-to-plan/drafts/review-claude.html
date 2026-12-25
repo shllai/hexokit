@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan to Plan review</title>
+<meta name="claude:search" content="A design review of a Linear-backed plan graph proposal for an agent orchestration tool. It opens with a recommendation and a before-and-after dependency graph, then six findings on overengineering and failure risks, each with evidence and a simpler alternative. Reads like a technical review memo or architecture critique.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#e9e8f2);--soft:light-dark(#55565f,#a4a5b6);--rule:light-dark(#dcdde3,#2a2c3d);--panel:light-dark(#f4f5f8,#151728);--acc:light-dark(#1d2bd8,#8d96ff);--accbg:light-dark(#e8eaff,#1d2150);--warn:light-dark(#9a3412,#fdba8c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1100px;margin:0 auto}
+h1,h2,h3{font-family:Spectral,Georgia,serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,5vw,50px);max-width:20ch}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+h3{font-size:21px;margin-bottom:8px}
+p{margin:0 0 12px;max-width:70ch}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+a{color:var(--acc)}
+.meta{color:var(--soft);font-size:14px;margin-top:14px}
+.lede{font-size:18px;margin-top:18px;max-width:62ch}
+.hero{background:var(--accbg)}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:18px;padding:12px max(5vw,16px);border-bottom:1px solid var(--rule);font-size:14px;white-space:nowrap}
+nav a{text-decoration:none;color:var(--soft)}nav a:hover{color:var(--acc)}
+.graphs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:28px;margin-top:26px}
+figure{margin:0;background:var(--bg);border-radius:10px;padding:16px}
+figcaption{font-weight:600;margin-bottom:8px}
+figure .note{font-size:14px;color:var(--soft);margin:8px 0 0}
+svg{display:block;width:100%;min-width:440px;height:auto}
+svg text{font:600 13px Inter,sans-serif;fill:var(--ink)}
+svg text.s{font-weight:400;font-size:11.5px;fill:var(--soft)}
+.keep rect{fill:var(--accbg);stroke:var(--acc);stroke-width:1.5}
+.narrow rect{fill:var(--bg);stroke:var(--acc);stroke-width:2}
+.defer rect{fill:var(--panel);stroke:var(--soft);stroke-dasharray:5 4}
+.defer text{fill:var(--soft)}
+.new rect{fill:var(--bg);stroke:var(--warn);stroke-width:2}
+.done rect{fill:var(--panel);stroke:var(--rule)}
+.edge{fill:none;stroke:var(--soft);stroke-width:1.4}
+.edge.off{stroke-dasharray:4 4;opacity:.6}
+.find{display:grid;grid-template-columns:56px minmax(0,1fr);gap:18px;padding:26px 0;border-top:1px solid var(--rule)}
+.find:first-of-type{border-top:0}
+.num{font:600 34px/1 Spectral,serif;color:var(--acc)}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;margin-top:10px}
+.split div{background:var(--panel);border-radius:8px;padding:14px 16px}
+.split b{display:block;font-size:14px;margin-bottom:4px}
+.split p{font-size:15px;margin:0 0 6px}
+.risk{font-size:14px;color:var(--warn);margin-top:8px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--accbg);color:var(--acc);margin-left:8px;vertical-align:middle}
+.tag.big{background:var(--warn);color:var(--bg)}
+.bars{margin-top:10px;display:grid;gap:8px;max-width:620px}
+.bar{display:grid;grid-template-columns:9em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px}
+.bar i{display:block;height:14px;border-radius:3px;background:var(--acc)}
+.bar span:last-child{text-align:right;color:var(--soft)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-size:14px;color:var(--soft);font-weight:600}
+td:first-child{font-weight:600;white-space:nowrap}
+ul{margin:0;padding-left:20px;max-width:72ch}li{margin-bottom:8px}
+.alt{background:var(--panel)}
+.alt .split div{background:var(--bg)}
+@media(max-width:600px){.find{grid-template-columns:1fr;gap:6px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft);font-weight:400}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band hero">
+  <div class="wrap">
+    <h1>Plan to Plan: keep the core, cut the scaffolding</h1>
+    <p class="lede">Linear as the plan graph, plus the <code>xk plan</code> CLI and the charting skill, is sound and cheap, and it carries most of the value. The overengineering sits in three places: how autopilot is wired in, the daemon and <code>/plan/$id</code> layer, and the docs. The fix is to feed Linear into the autopilot engine you already have, and to defer the UI until the CLI has been dogfooded.</p>
+    <p class="meta">Review of <code>docs/specs/plan-to-plan/</code> (index, spec, design mock, overview) and Linear project <code>573761b6c268</code> (SHL-2 to SHL-11, with their decision comments) · 25 Dec 2026</p>
+
+    <div class="graphs">
+      <figure>
+        <figcaption>Plan today: 6 build issues, all in scope for v1</figcaption>
+        <div class="scroll"><svg id="g1" viewBox="0 0 800 330" role="img" aria-label="Current plan graph"></svg></div>
+      </figure>
+      <figure>
+        <figcaption>Proposed: two build issues narrowed, UI track behind a dogfood gate</figcaption>
+        <div class="scroll"><svg id="g2" viewBox="0 0 800 330" role="img" aria-label="Proposed plan graph"></svg></div>
+        <p class="note">Solid blue issues run now. Dashed grey issues wait until two projects have been run through the CLI.</p>
+      </figure>
+    </div>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+  <a href="#findings">Findings</a>
+  <a href="#reshape">Reshaped graph</a>
+  <a href="#unverified">Not verified</a>
+  <a href="#next">Next steps</a>
+</nav>
+
+<main>
+<section class="band" id="findings">
+  <div class="wrap">
+    <h2>Six findings</h2>
+
+    <article class="find">
+      <div class="num">1</div>
+      <div>
+        <h3>Feed the existing autopilot instead of rebuilding it <span class="tag big">biggest risk</span></h3>
+        <p>The spec has <code>autopilot.Step</code> read the frontier from the daemon's host-level Linear cache. There is no path for that: autopilot passes run in the operator-run wrapper, a separate process in its own tmux window, not in the daemon (<code>docs/memory/hexokit/operator-loop.md:11</code>, <code>:244</code>). The engine also has to keep runtime state per item (<code>spawning</code>, <code>respawned</code>, <code>branch</code>, <code>base_sha</code>, <code>pr_tracked</code>) in <code>&lt;slug&gt;.autopilot.yaml</code>, so "zero local state" can't hold for execution anyway.</p>
+        <div class="split">
+          <div><b>The plan today</b><p>SHL-10 rewires <code>internal/autopilot</code> and the operator loop to read Linear directly, in an engine of roughly 10,000 lines.</p></div>
+          <div><b>Simpler</b><p><code>xk plan sync</code> turns unblocked <code>Ready</code> issues into <code>xk operator autopilot queue</code> entries: <code>id=SHL-N</code>, <code>depends_on</code> from <code>blocks</code> edges, <code>repo</code> from the label, <code>group</code> set to the project slug.</p><p>It adds two writebacks: spawn moves the issue to <code>In Progress</code> with a comment, and escalation moves it to <code>Needs Input</code>.</p></div>
+        </div>
+        <p style="margin-top:12px">The engine stays as it is. The Conductor's <code>plan-done</code> subscription keeps working, so SHL-11 shrinks to "accept a slugId".</p>
+      </div>
+    </article>
+
+    <article class="find">
+      <div class="num">2</div>
+      <div>
+        <h3>Don't let Linear's GitHub automation decide when downstream work starts</h3>
+        <p>Blocker satisfaction depends on Linear moving issues to <code>In Review</code> and <code>Done</code>. That only works if every path gets <code>SHL-N</code> into the PR. In fab repos, <code>/fab-new</code> renames the spawn branch to the change name, so the key doesn't survive in the branch name. Only <code>fab status add-issue</code> carries it.</p>
+        <div class="split">
+          <div><b>How it fails</b><p>A PR without the key leaves the node at <code>In Progress</code> forever, and every issue after it stalls with no error.</p></div>
+          <div><b>Simpler</b><p>The engine already reads PR state from <code>gh</code> on every pass, in every merge mode. Let GitHub decide readiness, and treat Linear's state as a mirror for people to read.</p></div>
+        </div>
+        <p class="risk">Not verified: whether Linear marks an issue Done when a stacked PR merges into its parent branch rather than main. That depends on team settings.</p>
+      </div>
+    </article>
+
+    <article class="find">
+      <div class="num">3</div>
+      <div>
+        <h3>Collapse the merge-mode matrix to one mode per project</h3>
+        <p>The schema has a <code>mode</code> label group with five values and per-node overrides. That creates exactly the mixed-base chains the engine already refuses (<code>app/backend/internal/autopilot/queue.go:426</code>, <code>:430</code>).</p>
+        <div class="split">
+          <div><b>Drop</b><p>The <code>mode</code> label group. Also <code>integration-branch</code>, which the engine doesn't implement, and <code>plain</code>, which is an item flag in the engine rather than a merge mode.</p></div>
+          <div><b>Keep</b><p>One <code>merge_mode</code> in the project's Defaults, stamped onto every queued item, the same way <code>xk operator autopilot queue --mode</code> works today.</p></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="find">
+      <div class="num">4</div>
+      <div>
+        <h3>Defer the daemon layer and <code>/plan/$id</code></h3>
+        <p>SHL-8, SHL-9 and most of SHL-5 make up the most expensive track, and they add the least. The CLI needs no cache, and an autopilot pass can query Linear directly. Linear's own web and mobile apps already let you work the human frontier from your phone.</p>
+        <p><b>What the UI track adds:</b></p>
+        <div class="bars" id="bars"></div>
+        <div class="split" style="margin-top:16px">
+          <div><b>If you want something sooner</b><p>A read-only sidebar chip showing the <code>Needs Input</code> count is enough.</p></div>
+          <div><b>Pin this in SHL-6</b><p>Query from the top level (<code>issues(filter:{project…})</code>). I ran the spec's query shape that way and it fits under Linear's 10k complexity cap. Nesting it under <code>project { issues }</code> came back at 66k to 130k and was refused.</p></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="find">
+      <div class="num">5</div>
+      <div>
+        <h3>Compute the human frontier rather than writing it</h3>
+        <p>HITL auto-promotion (<code>Backlog</code> to <code>Needs Input</code>) means a background writer, dedupe logic, and races with your own edits in Linear. <code>xk plan frontier</code> already works out "unblocked HITL" when asked.</p>
+        <div class="split">
+          <div><b>Simpler</b><p>Keep <code>Needs Input</code> for escalations and canceled blockers only, and send notifications when the computed frontier changes.</p></div>
+          <div><b>Tradeoff</b><p>Linear's own views won't show "unblocked" without the write. This is a judgment call, less clear-cut than findings 1 to 4.</p></div>
+        </div>
+        <p style="margin-top:12px">Also: the claim-before-spawn guard is read-then-write, and Linear has no atomic check, so it isn't a real lock. It's fine as a heuristic, but don't build multi-host logic on it.</p>
+      </div>
+    </article>
+
+    <article class="find">
+      <div class="num">6</div>
+      <div>
+        <h3>The docs repeat the problem they set out to fix</h3>
+        <p>Problem #1 in the spec is plans growing into 30 to 50 KB files. This folder is about 138 KB across four files, and each decision is restated in Linear comments, the Project Map, <code>spec.md</code>, <code>overview.html</code>, the index snapshot and the SHL-6 and SHL-10 descriptions. They are already out of sync:</p>
+        <ul>
+          <li><code>overview.html</code> still shows SHL-4 and SHL-5 as open, with Q1 to Q8 unanswered.</li>
+          <li>SHL-2 and the overview put prototypes in <code>docs/wiki/</code>, while <code>spec.md</code> puts them in <code>docs/specs/&lt;plan&gt;/</code>.</li>
+          <li>SHL-5 points at <code>docs/wiki/plan-graph-studies.html</code>, which doesn't exist; the mock is <code>docs/specs/plan-to-plan/design-mock.html</code>.</li>
+          <li>SHL-9 cites a "locked P1 design study" that doesn't exist either.</li>
+        </ul>
+        <p style="margin-top:12px"><b>Fix:</b> keep only <code>spec.md</code> and <code>design-mock.html</code>. Drop <code>overview.html</code> and the status snapshot in <code>index.md</code>: your own rule says Linear owns status.</p>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="band alt" id="reshape">
+  <div class="wrap">
+    <h2>Reshaped graph</h2>
+    <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>Issue</th><th>Today</th><th>Proposed</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="unverified">
+  <div class="wrap">
+    <h2>Not verified</h2>
+    <ul>
+      <li>Whether the <code>shllai</code> Linear workspace has the GitHub integration installed and set to move issues on PR open and merge.</li>
+      <li>How Linear handles a stacked PR merging into a branch other than <code>main</code> (finding 2).</li>
+      <li>Whether <code>fab status add-issue</code> puts the issue key into the PR title or body that fab creates.</li>
+      <li>The Linear connector in this session is signed into a different workspace, so I read <code>shllai</code> through <code>LINEAR_API_KEY</code>. The data came from the same project and issues.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band alt" id="next">
+  <div class="wrap">
+    <h2>Next steps</h2>
+    <ul>
+      <li>Trim SHL-6 to the client, the read verbs, issue state and comment changes, and <code>frontier</code>, plus the top-level query shape from finding 4.</li>
+      <li>Rewrite SHL-10 as "<code>xk plan sync</code> into the autopilot queue, plus writebacks" (findings 1 to 3).</li>
+      <li>Add a <code>gate</code> issue, "dogfooded 2 projects via CLI", and move SHL-8 and SHL-9 behind it.</li>
+      <li>Delete <code>overview.html</code>, remove the snapshot from <code>index.md</code>, and fix the stale paths in SHL-5 and SHL-9.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<script>
+{
+  const X=[20,215,410,605],W=175,H=64;
+  const pos=(c,r)=>({x:X[c],y:30+r*100});
+  const cur=[
+    {id:'SHL-6',s:'Linear client and xk plan CLI',c:0,r:1,k:'keep'},
+    {id:'SHL-7',s:'Charting skill',c:1,r:0,k:'keep'},
+    {id:'SHL-8',s:'Plan API, SSE, poller, MCP',c:1,r:1,k:'keep'},
+    {id:'SHL-10',s:'Autopilot reads Linear',c:1,r:2,k:'keep'},
+    {id:'SHL-5',s:'/plan/$id design mock',c:2,r:0,k:'keep'},
+    {id:'SHL-9',s:'/plan/$id page and route',c:2,r:1,k:'keep'},
+    {id:'SHL-11',s:'Conductor for Linear plans',c:2,r:2,k:'keep'}
+  ];
+  const curE=[['SHL-6','SHL-7'],['SHL-6','SHL-8'],['SHL-6','SHL-10'],['SHL-8','SHL-9'],['SHL-5','SHL-9'],['SHL-10','SHL-11']];
+  const prop=[
+    {id:'SHL-6',s:'Trimmed client and CLI',c:0,r:1,k:'keep'},
+    {id:'SHL-7',s:'Charting skill',c:1,r:0,k:'keep'},
+    {id:'SHL-10',s:'Narrowed: plan sync to queue',c:1,r:1,k:'narrow'},
+    {id:'SHL-11',s:'Narrowed: accept a slugId',c:2,r:1,k:'narrow'},
+    {id:'Gate',s:'New: dogfood 2 projects',c:1,r:2,k:'new'},
+    {id:'SHL-8',s:'Deferred: API and SSE',c:2,r:2,k:'defer'},
+    {id:'SHL-9',s:'Deferred: /plan/$id page',c:3,r:2,k:'defer'},
+    {id:'SHL-5',s:'Paused: mock kept as reference',c:3,r:1,k:'defer'}
+  ];
+  const propE=[['SHL-6','SHL-7'],['SHL-6','SHL-10'],['SHL-10','SHL-11'],['SHL-6','Gate'],['Gate','SHL-8',1],['SHL-8','SHL-9',1],['SHL-5','SHL-9',1]];
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const draw=(el,nodes,edges)=>{
+    const m={};nodes.forEach(n=>m[n.id]=Object.assign(n,pos(n.c,n.r)));
+    const path=([a,b,off])=>{
+      const A=m[a],B=m[b];let d;
+      if(B.c>A.c){const x1=A.x+W,y1=A.y+H/2,x2=B.x-6,y2=B.y+H/2,mx=(x1+x2)/2;d=`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`}
+      else{const x=A.x+W/2;d=`M${x} ${A.y+H} L${x} ${B.y-6}`}
+      return `<path class="edge${off?' off':''}" d="${d}" marker-end="url(#ah${el.id})"/>`;
+    };
+    el.innerHTML=`<defs><marker id="ah${el.id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" style="color:var(--soft)"/></marker></defs>`+
+      edges.map(path).join('')+
+      nodes.map(n=>`<g class="${n.k}"><rect x="${n.x}" y="${n.y}" width="${W}" height="${H}" rx="8"/><text x="${n.x+12}" y="${n.y+26}">${esc(n.id)}</text><text class="s" x="${n.x+12}" y="${n.y+46}">${esc(n.s)}</text></g>`).join('');
+  };
+  draw(document.getElementById('g1'),cur,curE);
+  draw(document.getElementById('g2'),prop,propE);
+
+  const bars=[
+    'A host-level poller modelled on internal/prstatus, which is about 9,400 lines today',
+    'An SSE plans event, plus invalidation logic',
+    'MCP plan tools in the allowlist policy table',
+    'A new route, which needs a Constitution IV amendment',
+    'A sidebar chip, a Host Overview tile and palette entries',
+    'A mobile frontier list and a separate graph view'
+  ];
+  document.getElementById('bars').innerHTML='<ul>'+bars.map(t=>`<li>${esc(t)}</li>`).join('')+'</ul>';
+
+  const rows=[
+    ['SHL-6','Client, auth, host-cache seam, full CLI','Client, read verbs, issue state and comment, frontier; no cache seam'],
+    ['SHL-7','Charting skill','Unchanged'],
+    ['SHL-10','Autopilot and operator loop read Linear','xk plan sync feeds the existing queue, plus two writebacks'],
+    ['SHL-11','Conductor orchestrates Linear projects','Accepts a slugId: bind, sync, existing plan-done flow'],
+    ['Gate (new)','Not in the graph','"Dogfooded 2 projects via CLI" blocks SHL-8'],
+    ['SHL-8','API, SSE, poller, tmux bindings, MCP','Backlog behind the gate; tmux bindings move to SHL-6 or SHL-10'],
+    ['SHL-9','/plan/$id page, route amendment','Backlog behind SHL-8'],
+    ['SHL-5','Design mock awaiting sign-off','Keep as reference; sign off when SHL-9 starts']
+  ];
+  document.getElementById('rows').innerHTML=rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+}
+</script>
+</body>
+</html>
