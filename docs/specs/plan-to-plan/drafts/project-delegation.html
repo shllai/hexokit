@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delegate projects, not tasks. — HexoKit</title>
+  <style>
+    :root {
+      --ink: #181b2a;
+      --muted: #565e71;
+      --line: #dce0e8;
+      --blue: #344cd9;
+      --wash: #eef1ff;
+      --orange: #ae480e;
+      --peach: #fff0db;
+      --green: #14634c;
+      --mint: #ddf6ea;
+      --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+      --serif: Georgia, 'Times New Roman', serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 72px; }
+    body { margin: 0; color: var(--ink); background: #fbfbfd; font: 17px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    main, .bar, footer { width: min(1100px, 90%); margin: auto; }
+    header { position: sticky; top: 0; background: #fbfbfdf7; z-index: 3; border-bottom: 1px solid var(--line); }
+    .bar, .brand, nav, .row, .actions, .legend { display: flex; align-items: center; }
+    .bar, .row { justify-content: space-between; gap: 14px; }
+    .bar { min-height: 62px; }
+    .brand { gap: 10px; font-weight: 720; letter-spacing: -.035em; }
+    .brand span { color: var(--muted); font-weight: 450; }
+    nav { gap: 24px; font-size: 14px; font-weight: 540; color: var(--muted); }
+    a { color: inherit; text-decoration: none; }
+    nav a:hover, nav a[aria-current], footer a { color: var(--blue); }
+    :focus-visible { outline: 3px solid #dd7528; outline-offset: 4px; }
+    h1, h2, h3, p, figure, dl, dd, ol { margin: 0; }
+    h1, h2 { font-family: var(--serif); font-weight: 400; line-height: 1.02; letter-spacing: -.052em; }
+    h1 { font-size: clamp(60px, 6.2vw, 83px); margin: 18px 0 24px; }
+    h1 em { color: var(--blue); }
+    h2 { font-size: clamp(36px, 4vw, 53px); text-wrap: balance; margin: 12px 0 16px; }
+    h3 { font-size: 21px; line-height: 1.25; letter-spacing: -.03em; }
+    p, dd { color: var(--muted); }
+    strong, dt { color: var(--ink); font-weight: 650; }
+    .label, .tag, .number, .version { font: 600 12px/1.35 var(--mono); color: var(--blue); text-transform: uppercase; letter-spacing: .09em; }
+    .hero { display: grid; grid-template-columns: 1.18fr 1fr; align-items: center; gap: 4%; padding: 66px 0 58px; }
+    .hero p, .intro { font-size: 19px; line-height: 1.5; letter-spacing: -.012em; max-width: 720px; }
+    .hero p { max-width: 520px; }
+    .map { width: 100%; display: block; }
+    .legend { font: 12px var(--mono); justify-content: center; gap: 20px; color: var(--muted); }
+    .legend span { display: flex; gap: 8px; align-items: center; }
+    .legend span::before { content: ''; background: var(--blue); width: 10px; height: 10px; border-radius: 50%; }
+    .legend .person::before { background: #ee873d; border-radius: 1px; transform: rotate(45deg); }
+    section { padding: 56px 0 62px; border-top: 1px solid var(--line); }
+    .intro { margin-bottom: 30px; }
+    .demo { border-radius: 16px; border: 1px solid #ccd2e1; background: white; box-shadow: 0 8px 24px #232b5509; overflow: hidden; }
+    .demo-head { background: var(--ink); color: white; padding: 19px 26px; }
+    .demo-head .label { color: #c3caff; font-size: 11px; }
+    .demo-head h3 { margin-top: 4px; }
+    button { cursor: pointer; border: 1px solid var(--line); background: white; border-radius: 7px; color: var(--ink); padding: 10px 14px; font: 560 14px/1.35 inherit; font-family: inherit; font-weight: 560; font-size: 14px; min-height: 42px; }
+    button:hover { background: #f4f5fb; }
+    button.primary { background: var(--blue); border-color: var(--blue); color: white; }
+    button.primary:hover { background: #2237b6; }
+    #reset { background: transparent; color: white; border-color: #606679; min-height: 36px; padding: 7px 12px; white-space: nowrap; }
+    #reset:hover { background: #34394e; }
+    .demo-grid { display: grid; grid-template-columns: 1fr 315px; }
+    .decisions { padding: 0 28px; }
+    .choice { padding: 26px 0; }
+    .choice + .choice { border-top: 1px solid var(--line); }
+    .tag { display: inline-block; font-size: 11px; color: var(--orange); padding: 5px 8px; background: var(--peach); border-radius: 5px; letter-spacing: .05em; }
+    .answered .tag { color: var(--green); background: var(--mint); }
+    .choice h3 { margin: 12px 0 8px; font-size: 23px; }
+    .choice p { font-size: 16px; }
+    .choice .row { font-size: 13px; font-weight: 580; color: var(--muted); }
+    .actions { flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    button[aria-pressed="true"] { color: var(--green); background: var(--mint); border-color: #98ceba; }
+    button[aria-pressed="false"] { background: white; color: var(--muted); border-color: var(--line); }
+    .options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 16px 0 18px; }
+    .options figure { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: center; }
+    .options svg { width: 100%; border-radius: 6px; }
+    .options figcaption, aside, .note { font-size: 14px; line-height: 1.45; color: var(--muted); }
+    .options strong { display: block; }
+    aside { background: #f5f6fb; padding: 26px 24px; border-left: 1px solid var(--line); }
+    .counts { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; padding-bottom: 22px; border-bottom: 1px solid var(--line); font-size: 12px; }
+    .counts strong { display: block; font-size: 30px; font-weight: 550; line-height: 1.25; font-variant-numeric: tabular-nums; }
+    #needed { color: var(--orange); }
+    aside h4 { margin: 22px 0 10px; font-size: 15px; color: var(--ink); }
+    aside ul { list-style: none; padding: 0; margin: 0; }
+    aside li { margin: 8px 0; padding-left: 16px; position: relative; }
+    aside li::before { content: ''; width: 7px; height: 7px; background: var(--blue); border-radius: 50%; position: absolute; left: 0; top: .48em; }
+    #effect { border-top: 1px solid var(--line); margin-top: 23px; }
+    #effect p + p { margin-top: 10px; }
+    .note { margin-top: 18px; max-width: 800px; }
+    .thirds, .terms { display: grid; grid-template-columns: repeat(3,1fr); gap: 30px; margin: 32px 0; }
+    .thirds article { border-top: 2px solid var(--blue); padding: 16px 0 5px; }
+    .thirds h3 { margin: 7px 0 9px; }
+    .thirds p, dd { font-size: 16px; }
+    .terms { grid-template-columns: repeat(4,1fr); margin-bottom: 0; }
+    .terms dt { margin-bottom: 6px; }
+    .horizons { display: grid; grid-template-columns: repeat(3,1fr); gap: 4px; background: white; border-radius: 12px; overflow: hidden; }
+    .horizons div { padding: 22px; background: var(--wash); }
+    .horizons div:first-child { background: var(--blue); }
+    .horizons div:first-child :is(dt,dd) { color: white; }
+    .horizons div:last-child { background: #f1f2f6; }
+    .horizons dt { font-size: 18px; margin-bottom: 4px; }
+    .rule { background: var(--ink); color: #e3e6ff; padding: 24px 28px; border-radius: 12px; }
+    .rule .label { color: #abb8ff; }
+    .rule p { color: white; font-size: 19px; margin-top: 7px; }
+    .rule small { display: block; margin-top: 12px; color: #cad0e7; }
+    details { margin-top: 16px; border-bottom: 1px solid var(--line); }
+    summary { cursor: pointer; color: var(--blue); padding: 12px 0 18px; font-weight: 600; }
+    .pairs { margin-bottom: 18px; }
+    .pairs div { display: grid; grid-template-columns: 24% 1fr; gap: 20px; padding: 12px 0; border-top: 1px solid var(--line); }
+    .boundary { display: grid; grid-template-columns: 1fr .85fr; gap: 44px; align-items: start; margin: 28px 0 36px; }
+    .boundary .pairs div { grid-template-columns: 90px 1fr; padding: 16px 0; }
+    .boundary .pairs { margin: 0; }
+    .ask { border-radius: 12px; background: var(--peach); padding: 24px; }
+    .ask h3 { color: #853b10; margin-bottom: 8px; }
+    .ask p { font-size: 16px; color: #673d26; }
+    .ask p + p { margin-top: 10px; }
+    .evidence { margin-top: 16px; }
+    .incident { display: grid; grid-template-columns: 1fr 1.2fr; gap: 48px; align-items: center; margin-top: 32px; }
+    .affected { background: #f0f2ff; border-radius: 12px; padding: 32px; }
+    .affected .lane { display: flex; align-items: center; gap: 7px; margin: 10px 0 24px; }
+    .lane span { width: 23%; height: 12px; background: #ed904d; border-radius: 4px; }
+    .lane:last-of-type span { background: var(--blue); }
+    .affected p { font-size: 15px; }
+    ol { list-style: none; padding: 0; }
+    .steps li, .roadmap li { display: grid; grid-template-columns: 36px 1fr; gap: 12px; padding: 15px 0; font-size: 16px; color: var(--muted); border-top: 1px solid var(--line); }
+    .steps .number, .version { padding-top: 5px; }
+    .roadmap li { grid-template-columns: 46px 26% 1fr; padding: 19px 0; }
+    .roadmap strong { font-size: 18px; line-height: 1.35; }
+    .measure { margin-top: 32px; padding: 28px 32px; border-left: 4px solid var(--blue); background: var(--wash); }
+    .measure h3 { margin: 9px 0; font: 400 30px/1.2 var(--serif); letter-spacing: -.03em; }
+    .measure p { max-width: 800px; font-size: 16px; }
+    footer { border-top: 1px solid var(--line); padding: 24px 0 40px; font-size: 14px; color: var(--muted); }
+    @media (max-width: 950px) {
+      .brand span { display: none; }
+      .demo-grid { grid-template-columns: 1fr 265px; }
+      .options figure { grid-template-columns: 1fr; gap: 6px; }
+      .options svg { max-width: 125px; }
+      .terms { grid-template-columns: 1fr 1fr; }
+      .thirds, .boundary, .incident { gap: 22px; }
+      .hero { grid-template-columns: 1.08fr 1fr; gap: 2%; }
+      .hero h1 { font-size: 6.45vw; }
+    }
+    @media (max-width: 740px) {
+      html { scroll-padding-top: 53px; }
+      .brand { display: none; }
+      .bar { min-height: 48px; }
+      nav { width: 100%; justify-content: space-between; gap: 4px; font-size: clamp(12px, 3.4vw, 15px); }
+      .hero, .boundary, .thirds, .demo-grid, .incident, .horizons { grid-template-columns: 1fr; }
+      .hero { gap: 20px; padding: 38px 0 32px; }
+      .hero h1 { font-size: clamp(39px, 10.9vw, 68px); margin: 12px 0 15px; }
+      .hero p, .intro { font-size: 17px; }
+      .hero figure { width: min(420px,100%); margin: auto; }
+      .legend { font-size: 11px; }
+      section { padding: 36px 0 40px; }
+      h2 { font-size: 36px; }
+      .demo-head, aside, .horizons div, .ask, .rule, .measure, .affected { padding: 18px; }
+      .demo-head h3 { font-size: 18px; }
+      .demo-head .label { font-size: 10px; }
+      .decisions { padding: 0 18px; }
+      .choice { padding: 22px 0; }
+      .choice .row { gap: 6px; font-size: 12px; }
+      .choice h3 { font-size: 21px; }
+      .choice p, dd, .options figcaption { font-size: 15px; }
+      .actions { gap: 8px; }
+      button { padding: 10px 12px; }
+      aside { border-left: none; border-top: 1px solid var(--line); }
+      .counts { font-size: 13px; }
+      .pairs div { grid-template-columns: 1fr; gap: 2px; }
+      .boundary .pairs div { grid-template-columns: 76px 1fr; gap: 10px; }
+      .thirds { gap: 14px; margin: 24px 0; }
+      .terms { gap: 20px; }
+      .roadmap li { grid-template-columns: 30px 1fr; gap: 6px; }
+      .roadmap p { grid-column: 2; }
+      .rule p { font-size: 17px; }
+      footer { font-size: 12px; }
+    }
+    @media print {
+      header, .actions, #reset, footer { display: none; }
+      body { background: white; font-size: 12pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      main { width: 100%; }
+      section, .hero { padding: 20px 0; }
+      h2, h3, .label { break-after: avoid; }
+      article, .pairs div, .rule, .measure, .affected, li { break-inside: avoid; }
+      details::details-content { display: block; content-visibility: visible; }
+    }
+  </style>
+</head>
+<body id="top">
+  <header>
+    <div class="bar">
+      <a class="brand" href="#top" aria-label="HexoKit project execution, back to top">
+        <svg width="24" height="26" viewBox="0 0 24 26" aria-hidden="true"><path fill="#344cd9" d="M12 0 24 6.5v13L12 26 0 19.5v-13Z"/><path fill="none" stroke="white" stroke-width="2.5" d="M7 7v12m10-12v12M7 13h10"/></svg>
+        HexoKit <span>/ Project execution</span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#inbox">Check-in</a><a href="#plan">Plan</a><a href="#engine">Engine</a><a href="#trust">Limits</a><a href="#change">Replan</a><a href="#build">Rollout</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <div class="hero">
+      <div>
+        <div class="label">HexoKit &nbsp;/&nbsp; Design proposal</div>
+        <h1>Delegate projects,<br><em>not tasks.</em></h1>
+        <p>Give the system a goal and set its limits. Spend 15 minutes reviewing results and making decisions. Walk away while the team keeps working.</p>
+      </div>
+      <figure>
+        <svg class="map" viewBox="0 0 460 280" role="img" aria-label="A person sets the goal. AI builds, tests and prepares options in parallel. Only the options need a human decision. Verified results inform the next round.">
+          <defs>
+            <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".9" fill="#d8dded"/></pattern>
+            <marker id="tip" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto"><path d="M0 0 5 3 0 6Z" fill="#344cd9"/></marker>
+          </defs>
+          <rect x="4" y="2" width="452" height="258" fill="url(#dots)" rx="18"/>
+          <g stroke="#344cd9" stroke-width="3.5" fill="none">
+            <path d="M50 126H402"/>
+            <path d="M79 126C119 126 94 56 142 56H317C361 56 333 126 381 126"/>
+            <path d="M79 126C119 126 94 196 142 196H317C361 196 333 126 381 126"/>
+            <path d="M404 137V221Q404 244 380 244H74Q50 244 50 221V171" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#tip)"/>
+          </g>
+          <g fill="white" stroke="#344cd9" stroke-width="4">
+            <circle cx="175" cy="56" r="9"/><circle cx="175" cy="126" r="9"/><circle cx="175" cy="196" r="9"/>
+            <circle cx="404" cy="126" r="14" fill="#344cd9"/>
+          </g>
+          <path d="m397 126 5 5 9-10" stroke="white" stroke-width="3" fill="none"/>
+          <path fill="#ee873d" stroke="#fbfbfd" stroke-width="3" d="m50 109 17 17-17 17-17-17ZM292 179l17 17-17 17-17-17Z"/>
+          <g font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-weight="600" font-size="15" fill="#181b2a" text-anchor="middle">
+            <text x="50" y="99">Goal</text><text x="175" y="32">Build</text><text x="175" y="102">Test</text><text x="175" y="172">Prepare options</text><text x="292" y="172" fill="#974315">Decide</text><text x="404" y="99">Verify</text>
+            <rect x="143" y="230" width="165" height="28" fill="#fbfbfd" rx="12"/><text x="225" y="249" fill="#344cd9" font-size="14">Revise the plan</text>
+          </g>
+        </svg>
+        <figcaption class="legend"><span class="person">Human judgment</span><span>Automated work</span></figcaption>
+      </figure>
+    </div>
+
+    <section id="inbox">
+      <div class="label">01 &nbsp;/&nbsp; The human experience</div>
+      <h2>Six hours later, you come back.</h2>
+      <p class="intro">You asked for a desktop app to monitor and interact with HexoKit agents without opening a browser. You left navigation undecided. Here’s what you’d see first.</p>
+      <div class="demo">
+        <div class="demo-head row">
+          <div><div class="label">Sample inbox &nbsp;·&nbsp; Build mode</div><h3>Desktop companion</h3></div>
+          <button type="button" id="reset">Reset demo</button>
+        </div>
+        <div class="demo-grid">
+          <div class="decisions">
+            <article class="choice" id="navigation">
+              <div class="row"><span class="tag">Design decision</span><span>Unlocks 3 tasks</span></div>
+              <h3>How should people switch workspaces?</h3>
+              <div class="options">
+                <figure>
+                  <svg viewBox="0 0 106 70" aria-hidden="true">
+                    <rect width="106" height="70" fill="#e6e9f5"/><rect x="5" y="5" width="96" height="60" rx="3" fill="white"/>
+                    <path d="M5 15H101M39 15V65" stroke="#d9def1"/><circle cx="11" cy="10" r="1.6" fill="#a2acc3"/><circle cx="16" cy="10" r="1.6" fill="#a2acc3"/>
+                    <rect x="8" y="21" width="28" height="9" rx="2" fill="#344cd9"/><path stroke="#fff" stroke-width="2" d="M12 25.5H29"/>
+                    <path stroke="#98a4c3" stroke-width="2.5" d="M12 36H26M12 44H32M12 52H24M46 25H71"/><path stroke="#e1e5f3" stroke-width="3" d="M46 35H94M46 43H82M46 51H89"/>
+                  </svg>
+                  <figcaption><strong>Sidebar</strong>See all workspaces at a glance.</figcaption>
+                </figure>
+                <figure>
+                  <svg viewBox="0 0 106 70" aria-hidden="true">
+                    <rect width="106" height="70" fill="#e6e9f5"/><rect x="5" y="5" width="96" height="60" rx="3" fill="#cdd3e6"/>
+                    <path stroke="#a4aec9" stroke-width="2.5" d="M11 12H34M11 21H79M11 29H93M11 37H91M11 45H89M11 53H65"/>
+                    <rect x="18" y="16" width="70" height="39" rx="4" fill="white"/><circle cx="26" cy="23" r="2.3" stroke="#6577ae" fill="none"/><path stroke="#6577ae" d="m28 25 2 2M34 23H61"/>
+                    <rect x="22" y="30" width="62" height="9" rx="2" fill="#344cd9"/><path stroke="white" stroke-width="2" d="M26 34.5H54"/><path stroke="#98a4c3" stroke-width="2.5" d="M26 46H66"/>
+                  </svg>
+                  <figcaption><strong>Command palette</strong>Jump directly to a known workspace.</figcaption>
+                </figure>
+              </div>
+              <p><strong>Recommendation:</strong> Keep the sidebar visible for monitoring. Add a keyboard shortcut for quick switching. That gives us two controls to maintain, but neither workflow gets buried.</p>
+              <div class="actions" role="group" aria-label="Navigation decision">
+                <button type="button" class="primary" data-answer="both">Use both</button>
+                <button type="button" data-answer="sidebar">Sidebar only</button>
+                <button type="button" data-answer="defer">Decide later</button>
+              </div>
+            </article>
+            <article class="choice" id="notifications">
+              <div class="row"><span class="tag">Permission request</span><span>Unlocks 1 task</span></div>
+              <h3>Allow a new notifications library?</h3>
+              <p>Native alerts would tell you when an agent needs input, even with the window closed. Adding a dependency needs permission. Without it, we’ll keep alerts inside the app.</p>
+              <div class="actions" role="group" aria-label="Notifications permission">
+                <button type="button" class="primary" data-answer="approve">Approve this library</button>
+                <button type="button" data-answer="decline">Keep in-app alerts</button>
+              </div>
+            </article>
+          </div>
+          <aside aria-label="Simulated execution status" aria-live="polite" aria-atomic="true">
+            <div class="counts">
+              <div><strong>4</strong>Completed</div><div><strong>3</strong>Running</div><div><strong id="needed">2</strong>Need you</div>
+            </div>
+            <h4>Still running either way</h4>
+            <ul><li>Build the app shell</li><li>Benchmark terminal rendering</li><li>Discover local workspaces</li></ul>
+            <div id="effect">
+              <h4 id="eligible">0 newly eligible tasks</h4>
+              <p id="nav-result">Navigation work waits for your choice. Both prototypes are ready.</p>
+              <p id="library-result">Native alerts are on hold. No new dependency is allowed yet.</p>
+            </div>
+            <h4>At the next free slot</h4>
+            <p>Recheck permissions and conflicts before starting anything. An answer makes work eligible, not complete.</p>
+          </aside>
+        </div>
+      </div>
+      <p class="note"><strong>Try a choice.</strong> This is a local simulation. Nothing is sent to Linear or launched. In the product, sort questions by urgency, risk, age and work unlocked. Keep the graph and terminals one click deeper.</p>
+    </section>
+
+    <section id="plan">
+      <div class="label">02 &nbsp;/&nbsp; Planning</div>
+      <h2>Plan to the next useful check-in.</h2>
+      <p class="intro">Decide enough to start safe work. Investigate expensive or hard-to-reverse choices early, but don’t turn every unknown into a backlog of speculative tasks.</p>
+      <dl class="horizons">
+        <div><dt>Now · executable</dt><dd>Build a Tauri shell that opens a workspace. Verify it launches on a clean machine.</dd></div>
+        <div><dt>Next · needs evidence</dt><dd>Prototype two navigation models. Compare monitoring and switching before committing to one.</dd></div>
+        <div><dt>Later · intent only</dt><dd>Make distribution and updates simple. Flag signing costs now; leave the installer design open.</dd></div>
+      </dl>
+      <dl class="terms">
+        <div><dt>Goal</dt><dd>The outcome and how to recognize it. A person owns this.</dd></div>
+        <div><dt>Work</dt><dd>A deliverable from a person or agent, with a completion check.</dd></div>
+        <div><dt>Question</dt><dd>A choice, approval or action that needs a person. Include options and consequences.</dd></div>
+        <div><dt>Dependency</dt><dd>A condition for specific work, such as a recorded answer or a verified merge.</dd></div>
+      </dl>
+    </section>
+
+    <section id="engine">
+      <div class="label">03 &nbsp;/&nbsp; Execution</div>
+      <h2>AI proposes. Code enforces. You decide.</h2>
+      <p class="intro">The planner runs when something meaningful changes. The executor can keep making progress without repeatedly asking a model what to do next.</p>
+      <div class="thirds">
+        <article><div class="number">01 / Planner</div><h3>Prepare the work</h3><p>Turn the goal into small deliverables. Investigate unknowns, link prerequisites and prepare choices. Never rewrite the goal or expand permissions.</p></article>
+        <article><div class="number">02 / Executor</div><h3>Check and dispatch</h3><p>Apply explicit rules, reserve a slot and record the attempt before launch. Give each worker a scoped task, inputs and a way to prove completion.</p></article>
+        <article><div class="number">03 / Feedback</div><h3>Verify and repeat</h3><p>Workers return evidence. The executor checks it and reevaluates waiting work. A new risk, changed goal or failed assumption brings the planner back.</p></article>
+      </div>
+      <div class="rule">
+        <div class="label">Start work only when all five are true</div>
+        <p>Authorized &nbsp;+&nbsp; prerequisites met &nbsp;+&nbsp; tools permitted &nbsp;+&nbsp; capacity available &nbsp;+&nbsp; no conflicts</p>
+        <small>Proposed → Authorized → Running → Verifying → Complete. Cancel any item independently. A project can be running and need attention at the same time.</small>
+      </div>
+      <details>
+        <summary>How I’d wire this into HexoKit</summary>
+        <dl class="pairs">
+          <div><dt>Linear</dt><dd>Store the project brief, approved limits, issues, decisions and native links here. Don’t maintain a second local plan database.</dd></div>
+          <div><dt>Shared plan logic</dt><dd>Use the same code to calculate dependencies, permissions, readiness and human attention for the CLI, inbox, planner skill and Autopilot.</dd></div>
+          <div><dt>Autopilot</dt><dd>One designated executor per project, many viewers. Persist attempt IDs, branches, worker references and verification results in operator state.</dd></div>
+          <div><dt>Workers</dt><dd>Run a plain agent or Fab for one change in an isolated Git worktree and tmux pane. Feed outputs to dependent work, not just the original agent’s chat.</dd></div>
+          <div><dt>Recovery</dt><dd>After a restart, reconcile recorded attempts with live workers, GitHub and CI before dispatch. Retry only known-safe failures with a limit. If the result is uncertain, stop that item and ask.</dd></div>
+          <div><dt>HexoKit</dt><dd>Show the inbox first. Link out to the relevant tab, evidence or terminal. Use existing notifications for time-sensitive requests.</dd></div>
+        </dl>
+      </details>
+    </section>
+
+    <section id="trust">
+      <div class="label">04 &nbsp;/&nbsp; Authority and proof</div>
+      <h2>Set limits once per project.</h2>
+      <p class="intro">Choose what can happen while you’re away. The executor checks each action against that agreement, even when a worker asks for more access.</p>
+      <div class="boundary">
+        <dl class="pairs">
+          <div><dt>Explore</dt><dd>Research and build disposable prototypes in isolation.</dd></div>
+          <div><dt>Build</dt><dd>Also implement in-scope changes and open pull requests. Stop before merging.</dd></div>
+          <div><dt>Deliver</dt><dd>Also merge when required reviews and automated checks pass for the current revision.</dd></div>
+        </dl>
+        <div class="ask">
+          <h3>Ask before crossing a limit.</h3>
+          <p>New dependencies, public API changes and spending need explicit permission by default. Production deployment always requires approval.</p>
+          <p>Scope each exception to the requested action. Restrict tools and credentials so a prompt can’t override the limit.</p>
+        </div>
+      </div>
+      <h3>What counts as done?</h3>
+      <dl class="pairs evidence">
+        <div><dt>Research / prototype</dt><dd>Findings with sources and remaining uncertainty, or a working artifact the reviewer can actually open.</dd></div>
+        <div><dt>Decision</dt><dd>A recorded answer from the authorized person, linked to the affected work. Silence is not approval.</dd></div>
+        <div><dt>Implementation</dt><dd>A pull request with passing checks. If other work requires integration, wait for the actual merge and passing integration checks.</dd></div>
+        <div><dt>Deployment</dt><dd>Confirmation that the approved revision reached its destination and health checks passed.</dd></div>
+      </dl>
+      <p class="note"><strong>Project completion is a separate check.</strong> Can someone notice an agent waiting, switch workspaces and reply from the desktop app with their browser closed? Demonstrate that flow before calling the project finished.</p>
+    </section>
+
+    <section id="change">
+      <div class="label">05 &nbsp;/&nbsp; When the plan changes</div>
+      <h2>A failed assumption stops one branch.</h2>
+      <p class="intro">Suppose the terminal benchmark shows that the chosen renderer can’t keep up with a busy session. The system should surface the result before more work depends on it.</p>
+      <div class="incident">
+        <div class="affected">
+          <strong>4 rendering tasks paused</strong>
+          <div class="lane" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          <strong>2 independent tasks continue</strong>
+          <div class="lane" aria-hidden="true"><span></span><span></span></div>
+          <p>Workspace discovery and the app shell don’t depend on the renderer. They keep their slots.</p>
+        </div>
+        <ol class="steps">
+          <li><span class="number">01</span><div><strong>Record the failed check.</strong> Attach the benchmark and identify which assumption it invalidates.</div></li>
+          <li><span class="number">02</span><div><strong>Investigate alternatives.</strong> Compare tuning the existing renderer with a native surface. Show the performance gain against extra platform maintenance.</div></li>
+          <li><span class="number">03</span><div><strong>Ask for the architecture change.</strong> Show the four tasks that would be replaced and what would take their place.</div></li>
+          <li><span class="number">04</span><div><strong>Resume after approval.</strong> Preserve the old work and rationale, update dependencies and run the eligibility checks again.</div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="build">
+      <div class="label">06 &nbsp;/&nbsp; Delivery sequence</div>
+      <h2>Build one reliable loop first.</h2>
+      <p class="intro">Start with one project, one executor and an outcome you can verify. Each release should earn the next layer of automation.</p>
+      <ol class="roadmap">
+        <li><span class="version">V0</span><strong>Resume after three days</strong><p>Use a planning skill and native Linear issues. Can a fresh session recover the goal, open questions and next action without the original conversation?</p></li>
+        <li><span class="version">V1</span><strong>Leave it unattended</strong><p>Add readiness rules, permission presets, Autopilot and restart recovery. Prove that one change reaches a verified PR without duplicate runs or unauthorized actions.</p></li>
+        <li><span class="version">V2</span><strong>Check in from a phone</strong><p>Build the decision inbox. Can you review evidence and unblock the right work in five minutes without opening a terminal?</p></li>
+        <li><span class="version">V3</span><strong>Adapt to new evidence</strong><p>Trigger replanning on material changes. Test a failed assumption and confirm that unrelated work continues.</p></li>
+        <li><span class="version">V4</span><strong>Scale across projects</strong><p>Only when needed, add portfolio views, dependency graphs, capacity planning, stacked changes, multiple hosts and Conductor integration.</p></li>
+      </ol>
+      <div class="measure">
+        <div class="label">The metric I’d optimize</div>
+        <h3>Human minutes per verified outcome.</h3>
+        <p>Track useful work completed while away, time waiting for people, unnecessary interruptions and rework from bad assumptions. Count duplicate and unauthorized actions separately. Both should be zero.</p>
+        <p style="margin-top:12px"><strong>If there’s nothing useful and safe to do, idle is the right state.</strong></p>
+      </div>
+    </section>
+  </main>
+  <footer class="row"><span>HexoKit · Design proposal, not live project status</span><a href="#top">Back to top ↑</a></footer>
+  <script>
+    const choices = {
+      navigation: {
+        pending: ['Design decision', 0, 'Navigation work waits for your choice. Both prototypes are ready.'],
+        defer: ['Deferred', 0, 'Navigation stays open. No design is assumed while you’re away.'],
+        both: ['Both selected', 3, 'Ready: build the sidebar, add the command palette and prepare switching tests.'],
+        sidebar: ['Sidebar selected', 2, 'Ready: build the sidebar and prepare switching tests. Leave out the palette.']
+      },
+      notifications: {
+        pending: ['Permission request', 0, 'Native alerts are on hold. No new dependency is allowed yet.'],
+        approve: ['Exception approved', 1, 'Ready: integrate native alerts. Only this library is approved.'],
+        decline: ['Request declined', 0, 'Keep existing in-app alerts. No new library or native integration.']
+      }
+    };
+    const answers = { navigation: 'pending', notifications: 'pending' };
+    const element = id => document.getElementById(id);
+    function render() {
+      let eligible = 0;
+      let needed = 0;
+      for (const [topic, answer] of Object.entries(answers)) {
+        const card = element(topic);
+        const [tag, count, result] = choices[topic][answer];
+        const unresolved = answer === 'pending' || answer === 'defer';
+        eligible += count;
+        if (unresolved) needed++;
+        card.classList.toggle('answered', !unresolved);
+        card.querySelector('.tag').textContent = tag;
+        const potential = topic === 'navigation' ? 3 : 1;
+        const amount = unresolved ? potential : count;
+        card.querySelector('.row span:last-child').textContent = `${unresolved ? 'Unlocks' : 'Unlocked'} ${amount} task${amount === 1 ? '' : 's'}`;
+        card.querySelectorAll('button').forEach(button => {
+          if (answer === 'pending') button.removeAttribute('aria-pressed');
+          else button.setAttribute('aria-pressed', String(button.dataset.answer === answer));
+        });
+        element(topic === 'navigation' ? 'nav-result' : 'library-result').textContent = result;
+      }
+      element('needed').textContent = needed;
+      element('eligible').textContent = `${eligible} newly eligible task${eligible === 1 ? '' : 's'}`;
+    }
+    document.querySelectorAll('[data-answer]').forEach(button => {
+      button.addEventListener('click', () => {
+        answers[button.closest('article').id] = button.dataset.answer;
+        render();
+      });
+    });
+    element('reset').addEventListener('click', () => {
+      answers.navigation = 'pending';
+      answers.notifications = 'pending';
+      render();
+    });
+    const links = [...document.querySelectorAll('nav a')];
+    function updateSection() {
+      const active = links.filter(link => document.querySelector(link.hash).getBoundingClientRect().top < 130).pop();
+      for (const link of links) {
+        if (link === active) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
+    }
+    window.addEventListener('scroll', updateSection, { passive: true });
+    updateSection();
+  </script>
+</body>
+</html>

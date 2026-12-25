@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A design review of HexoKit’s Linear-backed planning system, with a local simulation of the SHL-6 handoff and a narrower release sequence.">
+  <title>Plan to Plan — HexoKit design review</title>
+  <style>
+    :root {
+      --paper: #f9f8f3;
+      --ink: #192e2c;
+      --muted: #526461;
+      --line: #cdd5cd;
+      --green: #006955;
+      --mint: #e1efe7;
+      --amber: #9a490e;
+      --wheat: #fbead3;
+      --white: #fffefa;
+      --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+      --serif: Georgia, 'Times New Roman', serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font: 16px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; }
+    a { color: inherit; text-underline-offset: 4px; text-decoration-color: #96aba4; }
+    a:hover { color: var(--green); text-decoration-color: currentColor; }
+    button { color: inherit; cursor: pointer; font: inherit; }
+    :focus-visible { outline: 3px solid #cf7629; outline-offset: 4px; }
+    h1, h2, h3, p, figure, ol { margin: 0; }
+    h1, h2, h3 { line-height: 1.1; text-wrap: balance; }
+    h1, h2 { letter-spacing: -.035em; }
+    h2 { font-size: clamp(32px, 3.45vw, 48px); font-weight: 620; }
+    h3 { font-size: 21px; letter-spacing: -.028em; line-height: 1.22; }
+    p { text-wrap: pretty; }
+    code { font: .91em var(--mono); overflow-wrap: anywhere; }
+    .wrap { width: min(1136px, 89%); margin: 0 auto; }
+    .meta, .eyebrow, .num, .key { font: 600 11px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .115em; }
+    .eyebrow, .num { color: var(--green); }
+    .eyebrow { margin-bottom: 14px; }
+    header { border-bottom: 1px solid var(--line); }
+    .bar, .brand, nav, .section-head, .section-link, .stage-picker { display: flex; align-items: center; }
+    .bar, .section-head { justify-content: space-between; gap: 24px; }
+    .bar { min-height: 72px; }
+    .brand { gap: 10px; letter-spacing: -.035em; font-weight: 680; font-size: 19px; text-decoration: none; }
+    .brand span { border-left: 1px solid var(--line); margin-left: 6px; padding-left: 16px; font-weight: 450; color: var(--muted); font-size: 14px; letter-spacing: 0; }
+    nav { gap: 30px; font-size: 14px; font-weight: 530; }
+    nav a, .section-link { text-decoration: none; }
+    nav a:hover, .section-link:hover { text-decoration: underline; }
+    .hero { display: grid; grid-template-columns: 1.15fr 1fr; gap: 5%; padding: clamp(54px, 6vw, 86px) 0; align-items: center; }
+    .hero .meta { color: var(--muted); display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+    .hero .meta::before { content: ''; width: 24px; height: 2px; background: var(--green); }
+    h1 { font-size: clamp(62px, 7.4vw, 100px); line-height: 1; letter-spacing: -.045em; font-weight: 650; }
+    .verdict { color: var(--green); font: italic clamp(29px, 3.6vw, 48px)/1.18 var(--serif); letter-spacing: -.025em; margin: 10px 0 22px; }
+    .lede { max-width: 55ch; font-size: 18px; line-height: 1.58; color: #405451; }
+    .hero figure { padding: 18px 0 0; }
+    .hero svg { display: block; width: 100%; overflow: visible; }
+    figcaption { text-align: center; font-size: 14px; color: var(--muted); margin-top: 12px; }
+    .chapter { border-top: 1px solid var(--line); padding: 60px 0 68px; }
+    .section-head { align-items: end; margin-bottom: 26px; }
+    .section-link { font-size: 14px; color: var(--green); gap: 6px; font-weight: 560; flex-shrink: 0; }
+    .intro { color: var(--muted); max-width: 75ch; margin-top: 15px; font-size: 17px; }
+    .experiment { background: var(--white); border: 1px solid #becdc6; border-radius: 16px; overflow: hidden; }
+    .stage-picker { gap: 4px; padding: 7px; background: #eaece6; border-bottom: 1px solid var(--line); }
+    .stage-picker button { border: 1px solid transparent; background: none; border-radius: 10px; flex: 1; padding: 13px 8px; font-size: 15px; font-weight: 570; }
+    .stage-picker button span { font: 12px var(--mono); margin-right: 10px; opacity: .75; }
+    .stage-picker button:hover { background: #ffffff80; }
+    .stage-picker button[aria-pressed=true] { color: white; background: var(--ink); }
+    .simulation { padding: 30px 32px; display: grid; grid-template-columns: 1.5fr 1fr; align-items: stretch; gap: 36px; }
+    table { border-collapse: collapse; width: 100%; text-align: left; font-size: 15px; }
+    th, td { padding: 16px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th:first-child, td:first-child { padding-left: 0; }
+    th:last-child, td:last-child { padding-right: 0; }
+    tbody tr:last-child > * { border-bottom: 0; }
+    thead th { font: 600 11px/1.5 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .065em; padding-top: 0; }
+    .compare { table-layout: fixed; align-self: start; }
+    .compare th:first-child { width: 28%; }
+    .compare tbody th { line-height: 1.4; font-weight: 560; }
+    .compare td { color: var(--muted); padding-block: 14px; }
+    .compare td:last-child { color: var(--ink); }
+    .key { color: var(--green); padding: 4px 7px; border-radius: 4px; background: var(--mint); display: inline-block; letter-spacing: .01em; font-size: 12px; margin: 1px 2px 2px 0; white-space: nowrap; text-decoration: none; }
+    .key:hover { text-decoration: underline; }
+    .human .key { color: var(--amber); background: var(--wheat); }
+    .none { color: #61716e; font-size: 14px; }
+    .takeaway { border-left: 1px solid var(--line); padding-left: 32px; }
+    .takeaway h3 { font: 27px/1.16 var(--serif); letter-spacing: -.035em; margin-bottom: 12px; }
+    .takeaway p, .note { font-size: 14px; color: var(--muted); }
+    .takeaway .meta { color: var(--amber); margin-bottom: 12px; }
+    .experiment details { border-top: 1px solid var(--line); padding: 0 32px; }
+    summary { list-style: none; padding: 16px 0; cursor: pointer; font-size: 14px; font-weight: 570; }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: '+'; float: right; font: 20px/1 var(--mono); color: var(--green); }
+    details[open] summary::after { content: '−'; }
+    .issue-list { margin: 10px 0 20px; font-size: 14px; }
+    .issue-list td, .issue-list tbody th { padding-block: 10px; }
+    .issue-list td:last-child { color: var(--muted); }
+    .issue-list th:first-child { white-space: nowrap; }
+    .note { margin-top: 14px; font-size: 13px; }
+    .print-only { display: none; }
+    .risks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 38px 34px; margin-top: 36px; }
+    .risks article { border-top: 2px solid var(--ink); padding-top: 16px; }
+    .risks article:nth-child(-n+3) { border-color: #b96327; }
+    .risks .meta { color: var(--muted); margin-bottom: 14px; }
+    .risks article:nth-child(-n+3) .meta { color: var(--amber); }
+    .risks p { font-size: 15px; color: var(--muted); margin-top: 12px; }
+    .risks p:last-child { color: var(--ink); }
+    .risks strong { color: var(--green); }
+    .rules { background: var(--ink); color: var(--white); padding: 58px 0; }
+    .split { display: grid; grid-template-columns: 4fr 6fr; gap: 7%; }
+    .rules .eyebrow { color: #9dd6c0; }
+    .rules h2 { font: 42px/1.09 var(--serif); letter-spacing: -.04em; }
+    .rules p { color: #d0ddd6; margin-top: 18px; font-size: 16px; }
+    .rules strong { color: #b7e4d1; }
+    .rules dl { margin: 0; }
+    .rules dl div { display: grid; grid-template-columns: 125px 1fr; gap: 14px; padding: 14px 0; border-bottom: 1px solid #405451; font-size: 15px; }
+    .rules dl div:first-child { padding-top: 0; }
+    .rules dl div:last-child { border: 0; padding-bottom: 0; }
+    dt { font-weight: 600; }
+    dd { margin: 0; color: #d0ddd6; }
+    #rollout { border: 0; }
+    .milestones { list-style: none; padding-left: 0; counter-reset: phase; margin-top: 32px; }
+    .milestones li { display: grid; grid-template-columns: 40px 1fr 1.65fr; gap: 22px; padding: 22px 0; align-items: start; border-top: 1px solid var(--line); counter-increment: phase; }
+    .milestones li::before { content: counter(phase, decimal-leading-zero); font: 15px/1 var(--mono); color: var(--green); padding-top: 4px; }
+    .milestones .meta { display: block; color: var(--green); margin-bottom: 5px; }
+    .milestones p { color: var(--muted); }
+    .milestones h3 { font-size: 19px; }
+    .milestones li:last-child .meta, .milestones li:last-child::before { color: var(--muted); }
+    .decision { padding: 30px 34px; background: var(--mint); border-radius: 12px; margin-top: 22px; }
+    .decision p { margin: 10px 0 0; max-width: 88ch; }
+    .decision code { display: inline-block; color: #fcfffb; background: var(--ink); padding: 11px 15px; border-radius: 6px; margin-top: 18px; }
+    footer { border-top: 1px solid var(--line); padding: 32px 0 48px; font-size: 14px; color: var(--muted); }
+    footer .meta { margin-bottom: 12px; }
+    footer p + p { margin-top: 8px; }
+    footer a { display: inline-block; margin: 0 18px 6px 0; }
+    @media (max-width: 920px) {
+      .hero { grid-template-columns: 1fr 1fr; gap: 3%; }
+      .hero .lede { font-size: 16px; }
+      .simulation { grid-template-columns: 1fr; gap: 12px; }
+      .takeaway { border: 0; border-top: 1px solid var(--line); padding: 20px 0 0; }
+      .risks { grid-template-columns: repeat(2, 1fr); }
+      .split { grid-template-columns: 1fr; gap: 30px; }
+      .milestones li { grid-template-columns: 26px 1fr 1.4fr; }
+    }
+    @media (max-width: 720px) {
+      .bar { min-height: 60px; gap: 10px; }
+      .brand span, nav a:last-child { display: none; }
+      .brand { font-size: 17px; gap: 6px; }
+      nav { gap: 14px; font-size: 13px; }
+      .hero { grid-template-columns: 1fr; padding: 46px 0 36px; gap: 12px; }
+      h1 { font-size: clamp(45px, 14vw, 72px); }
+      .hero figure { max-width: 480px; justify-self: center; }
+      .hero .meta { margin-bottom: 16px; font-size: 10px; }
+      .verdict { margin: 8px 0 16px; }
+      figcaption { font-size: 13px; margin-top: 5px; }
+      .chapter, .rules { padding: 40px 0; }
+      .section-head { display: block; margin-bottom: 20px; }
+      .section-link { margin-top: 12px; }
+      .intro { font-size: 16px; }
+      .simulation { padding: 20px 14px; }
+      .stage-picker { align-items: stretch; padding: 5px; gap: 2px; }
+      .stage-picker button { font-size: 13px; line-height: 1.35; padding: 10px 4px; text-wrap: balance; }
+      .stage-picker button span { display: none; }
+      .compare, .issue-list { font-size: 13px; }
+      .compare th:first-child { width: 29%; }
+      th, td { padding-inline: 4px; }
+      thead th { font-size: 10px; letter-spacing: .02em; }
+      .experiment details { padding: 0 14px; }
+      .issue-list { font-size: 12px; overflow-wrap: anywhere; }
+      .issue-list th:first-child { width: 20%; }
+      .key { padding: 3px 5px; font-size: 11px; }
+      .risks { grid-template-columns: 1fr; gap: 30px; }
+      .rules h2 { font-size: 34px; }
+      .rules dl div { grid-template-columns: 94px 1fr; gap: 12px; font-size: 14px; }
+      .milestones li { grid-template-columns: 24px 1fr; gap: 10px; }
+      .milestones p { grid-column: 2; font-size: 15px; }
+      .decision { padding: 22px 18px; }
+      .decision code { font-size: 12px; padding: 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @media print {
+      @page { margin: 12mm; }
+      body { font-size: 10pt; line-height: 1.34; background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .wrap { width: 100%; }
+      nav, .stage-picker, .simulation, .experiment details, .section-link { display: none; }
+      .print-only { display: block; padding: 20px; }
+      .print-only p + p { margin-top: 10px; }
+      .hero { padding: 32px 0; grid-template-columns: 1fr 1fr; }
+      h1 { font-size: 48px; }
+      h2, .rules h2 { font-size: 30px; }
+      .chapter, .rules { padding: 18px 0; }
+      .risks { grid-template-columns: repeat(2, 1fr); gap: 16px 24px; margin-top: 18px; }
+      .risks article { padding-top: 8px; }
+      #risks, #rollout { break-before: page; }
+      article, .experiment, .milestones li, .decision, .rules, footer { break-inside: avoid; }
+      .milestones { margin-top: 16px; }
+      .milestones li { padding: 10px 0; grid-template-columns: 22px 1fr 1.9fr; gap: 12px; }
+      .risks p, .rules p, .rules dl div, .milestones p { font-size: 9.5pt; }
+      .decision { padding: 16px; margin-top: 10px; }
+      .decision code { margin-top: 10px; }
+      footer { padding: 14px 0; font-size: 9pt; }
+      footer .note { margin-top: 6px; font-size: 9pt; }
+      .intro { font-size: 11pt; }
+      .rules .wrap { width: 94%; }
+      .rules .split { grid-template-columns: 4fr 6fr; }
+      .rules dl div { grid-template-columns: 85px 1fr; padding: 7px 0; }
+      .risks p { margin-top: 6px; }
+      .risks h3, .milestones h3 { font-size: 16px; }
+      .risks .meta { margin-bottom: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top">
+        <svg width="27" height="30" viewBox="0 0 27 30" fill="none" aria-hidden="true">
+          <path d="M13.5 1 26 8v14l-12.5 7L1 22V8Z" fill="#006955"/>
+          <path d="M7 10v10m13-10v10M7 18l13-6" stroke="#fffefa" stroke-width="2.5"/>
+        </svg>
+        HexoKit <span>Design review</span>
+      </a>
+      <nav aria-label="Review sections"><a href="#frontier">Handoff</a><a href="#risks">Risks</a><a href="#rollout">Rollout</a><a href="#sources">Sources</a></nav>
+    </div>
+  </header>
+  <main id="top">
+    <div class="wrap">
+      <section class="hero" aria-labelledby="title">
+        <div>
+          <div class="meta">Release scope &nbsp;/&nbsp; 25 Dec 2026</div>
+          <h1 id="title">Plan to Plan</h1>
+          <p class="verdict">Prove the handoff first.</p>
+          <p class="lede">Keep people resolving open questions while agents ship settled work. Before building the graph UI, prove that HexoKit can show what needs you, start only work you’ve approved, and recover if a launch fails.</p>
+        </div>
+        <figure>
+          <svg viewBox="0 0 480 222" role="img" aria-labelledby="diagramTitle diagramText">
+            <title id="diagramTitle">One decision, two parallel tracks</title>
+            <desc id="diagramText">Human approval hands off a settled slice to agents. Two independent builds proceed while the human explores the next question.</desc>
+            <defs>
+              <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".95" fill="#ccd4cb"/></pattern>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#006955"/></marker>
+              <marker id="ochre" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#b7611a"/></marker>
+            </defs>
+            <rect x="0" y="0" width="480" height="222" fill="url(#dots)"/>
+            <g font-family="monospace" font-size="12" font-weight="600" letter-spacing="1">
+              <text x="9" y="25" fill="#9a490e">HUMAN</text><text x="9" y="135" fill="#006955">AGENTS</text>
+            </g>
+            <g fill="none" stroke-width="2.2" stroke-linecap="round">
+              <path d="M9 59H316" stroke="#b7611a" marker-end="url(#ochre)"/>
+              <path d="M358 59H464" stroke="#b7611a" stroke-dasharray="5 7" marker-end="url(#ochre)"/>
+              <path d="M122 75V127Q122 145 141 145H206Q223 145 238 129T269 113H448" stroke="#006955" marker-end="url(#arrow)"/>
+              <path d="M207 145Q224 145 238 161T269 177H448" stroke="#006955" marker-end="url(#arrow)"/>
+            </g>
+            <path d="M122 39 142 59 122 79 102 59Z" fill="#fbead3" stroke="#b7611a" stroke-width="2"/>
+            <path d="m115 59 5 5 9-10" fill="none" stroke="#9a490e" stroke-width="2.5"/>
+            <circle cx="338" cy="59" r="16" stroke="#b7611a" stroke-width="2" fill="#fbead3"/>
+            <text x="338" y="65" font-size="18" text-anchor="middle" fill="#9a490e">?</text>
+            <circle cx="206" cy="145" r="5.5" fill="#006955"/>
+            <g font-size="15" font-weight="550" text-anchor="middle" fill="#192e2c">
+              <text x="122" y="25">Approve</text><text x="338" y="25">Next question</text>
+              <rect x="285" y="93" width="106" height="40" rx="8" fill="#e1efe7" stroke="#006955" stroke-width="1.5"/>
+              <rect x="285" y="157" width="106" height="40" rx="8" fill="#e1efe7" stroke="#006955" stroke-width="1.5"/>
+              <text x="338" y="118" fill="#006955">Build A</text><text x="338" y="182" fill="#006955">Build B</text>
+            </g>
+          </svg>
+          <figcaption>Independent builds don’t need to wait for every decision.</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="frontier">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">01 &nbsp; / &nbsp; Test the handoff</div>
+            <h2>What happens when SHL-6 merges?</h2>
+            <p class="intro">Three builds lose their last blocker. None has permission to run. Step through the project’s own issues to see what each queue would show.</p>
+          </div>
+          <a class="section-link" href="https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview">Linear project ↗</a>
+        </div>
+        <div class="experiment">
+          <div class="stage-picker" role="group" aria-label="Simulated project state">
+            <button type="button" aria-pressed="false" data-stage="snapshot"><span>01</span>Snapshot</button>
+            <button type="button" aria-pressed="true" data-stage="merged"><span>02</span>SHL-6 merged</button>
+            <button type="button" aria-pressed="false" data-stage="approved"><span>03</span>Three builds approved</button>
+          </div>
+          <div class="simulation" aria-live="polite" aria-atomic="true">
+            <table class="compare" aria-label="Current specification versus proposed queues">
+              <thead><tr><th scope="col">Queue</th><th scope="col">As specified</th><th scope="col">Proposed</th></tr></thead>
+              <tbody>
+                <tr class="human"><th scope="row">Needs me</th><td><span class="none">Empty</span></td><td><a class="key" href="https://linear.app/shllai/issue/SHL-5">SHL-5</a> Sign-off</td></tr>
+                <tr><th scope="row">Can run</th><td id="specified"><span class="none">Empty</span></td><td id="proposed"><span class="none">Empty</span></td></tr>
+                <tr><th scope="row">Unblocked backlog</th><td><span class="none">Not listed</span></td><td id="unapproved">SHL-7, 8, 10</td></tr>
+              </tbody>
+            </table>
+            <div class="takeaway">
+              <div class="meta" id="step-label">After merge</div>
+              <h3 id="step-title">Both queues go quiet.</h3>
+              <p id="step-body">SHL-7, SHL-8 and SHL-10 are still in Backlog. Show them as options, not assignments. SHL-5 is still waiting for your design sign-off.</p>
+            </div>
+          </div>
+          <div class="print-only">
+            <p><strong>Snapshot:</strong> The spec shows only SHL-6 as runnable. Also surface SHL-5 for its explicit sign-off request, despite its In Progress status.</p>
+            <p><strong>After SHL-6 merges:</strong> Both specified queues are empty. Show SHL-7, SHL-8 and SHL-10 as unblocked options, not authorized builds.</p>
+            <p><strong>After explicit approval:</strong> All three can run. SHL-9 and SHL-11 remain blocked and unauthorized.</p>
+          </div>
+          <details>
+            <summary>Trace all 10 issues and their blockers</summary>
+            <table class="issue-list" aria-label="Issues in the selected scenario">
+              <thead><tr><th scope="col">Issue</th><th scope="col">Work</th><th scope="col">State</th><th scope="col">Still waiting on</th></tr></thead>
+              <tbody id="issues"></tbody>
+            </table>
+          </details>
+        </div>
+        <p class="note">Local simulation · Linear snapshot, 25 Dec 2026. Assumes valid repo targets, no active launches and no other edits. SHL-5’s sign-off comes from the project notes. No writes to Linear.</p>
+      </section>
+
+      <section class="chapter" id="risks">
+        <div class="eyebrow">02 &nbsp; / &nbsp; Design risks</div>
+        <h2>Three safety fixes. Three ways to cut scope.</h2>
+        <div class="risks">
+          <article>
+            <div class="meta">01 &nbsp; / &nbsp; Permission</div>
+            <h3>Status can hide a decision or start the wrong work.</h3>
+            <p>The spec treats ordinary Todo as Ready and automatically resurfaces parked decisions. A canceled dependency triggers Needs Input, but the “unblocked only” filter can hide that very escalation.</p>
+            <p><strong>Change:</strong> Require explicit Ready for builds and research. Leave Backlog untouched. Show sign-offs, escalations and broken dependencies even when work is blocked. Use an explicit signal for sign-off, not every In Progress issue.</p>
+          </article>
+          <article>
+            <div class="meta">02 &nbsp; / &nbsp; Launch ownership</div>
+            <h3>Two hosts can launch the same issue.</h3>
+            <p>A laptop and a server both read Ready before either writes In Progress. Both can then write and launch. A crash between the write and launch causes the opposite failure: an active issue without a tab.</p>
+            <p><strong>Change:</strong> Allow many viewers but designate one execution workspace per project. Keep the local pass lock and reconcile interrupted launches. This is an operating rule, not a distributed lock.</p>
+          </article>
+          <article>
+            <div class="meta">03 &nbsp; / &nbsp; Git dependencies</div>
+            <h3>Two open PRs don’t give you one base branch.</h3>
+            <p>If D needs both B and C, stacked mode can count both as satisfied at In Review. Neither branch necessarily contains the other. Autopilot’s existing stacked-base check rejects two independent chains.</p>
+            <p><strong>Change:</strong> Wait for Done in v1. B and C still run in parallel. Add stacking only when one verified base contains all required changes. Test draft → review → merge before trusting PR state.</p>
+          </article>
+          <article>
+            <div class="meta">04 &nbsp; / &nbsp; Recovery</div>
+            <h3>Keep launch history without copying the plan.</h3>
+            <p>Linear can tell you what should happen. It can’t tell you whether the last launch opened a pane, used a particular base or already consumed its retry.</p>
+            <p><strong>Keep:</strong> Autopilot’s existing execution records. Record the attempt before launch, attach the pane when it opens, and check both on restart. Escalate uncertainty rather than blindly retrying.</p>
+          </article>
+          <article>
+            <div class="meta">05 &nbsp; / &nbsp; Documentation</div>
+            <h3>The project already has two versions of the truth.</h3>
+            <p>The <a href="overview.html">overview</a> still marks SHL-4 as Needs Input. <a href="https://linear.app/shllai/issue/SHL-4">Linear</a> says Done. Rewriting the same decision in a comment, map and index invites drift and competing edits.</p>
+            <p><strong>Cut:</strong> Hand-maintained status and decision lists. Keep destination, constraints, open questions and exclusions in the map. Derive decisions from resolved issues and status from live sources.</p>
+          </article>
+          <article>
+            <div class="meta">06 &nbsp; / &nbsp; Charting</div>
+            <h3>A session is a poor unit of planning.</h3>
+            <p>One decision per session can split related choices across conversations. Requiring a map update and new downstream tickets every time rewards paperwork over progress.</p>
+            <p><strong>Cut:</strong> The fixed quota. Resolve one coherent uncertainty, record the answer on its ticket, and create only independently shippable work. Leave the rest open. Approval is a separate step.</p>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <section class="rules" aria-labelledby="ownership">
+      <div class="wrap split">
+        <div>
+          <div class="eyebrow">03 &nbsp; / &nbsp; Ownership</div>
+          <h2 id="ownership">One shared answer to “what can run?”</h2>
+          <p>Use the same rule in the CLI, the page and Autopilot. <strong>Runnable = approved build or research + all blockers Done + valid target + no existing attempt in flight.</strong></p>
+          <p>Recheck before launch. If the current state is unclear, explain why and stop.</p>
+        </div>
+        <dl>
+          <div><dt>Linear</dt><dd>Project, issues, native blocking relationships, decisions and authorization. No second plan database.</dd></div>
+          <div><dt>HexoKit</dt><dd>Compute both queues, explain exclusions and connect issues to the right workspace.</dd></div>
+          <div><dt>Autopilot</dt><dd>Launch attempts, actual branch and base, retry history and escalation records.</dd></div>
+          <div><dt>tmux</dt><dd>Which workspace, tab and pane are alive right now.</dd></div>
+          <div><dt>GitHub</dt><dd>PRs, checks and merges. Verify Linear’s transitions against these events.</dd></div>
+          <div><dt>Fab</dt><dd>Deliver one change. The plan should work just as well with a person or another agent, without knowing Fab’s stages.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <div class="wrap">
+      <section class="chapter" id="rollout">
+        <div class="eyebrow">04 &nbsp; / &nbsp; Recommended rollout</div>
+        <h2>Start with an answer you can check.</h2>
+        <p class="intro">Use Plan to Plan on itself. Verify the queues by hand before letting them launch anything. The lettered splits below are proposals, not new Linear issues.</p>
+        <ol class="milestones">
+          <li>
+            <div><span class="meta">SHL-6a · Read</span><h3>Ship two CLI commands.</h3></div>
+            <p>Read the project with <code>xk plan show</code> and explain both queues with <code>xk plan frontier</code>. Use the existing environment key. Defer credential management, continuous polling and general-purpose editing.</p>
+          </li>
+          <li>
+            <div><span class="meta">SHL-7 · Chart</span><h3>Work a real decision.</h3></div>
+            <p>Use a short charting guide and native Linear edits. Try SHL-5: record the visual decision, then check that SHL-9 still waits for SHL-8. Don’t make design sign-off a prerequisite for testing the CLI.</p>
+          </li>
+          <li>
+            <div><span class="meta">SHL-10a · Preview</span><h3>Dry-run Autopilot.</h3></div>
+            <p>Print what would launch, where, and why everything else stays put. Confirm that merging SHL-6 alone starts nothing. Test a canceled blocker and a missing repo. No launches or state changes.</p>
+          </li>
+          <li>
+            <div><span class="meta">SHL-10b · Dispatch</span><h3>Turn on one executor.</h3></div>
+            <p>Reuse Autopilot with Done-only dependencies. Interrupt a launch before and after the pane opens. A restart must find the existing run or surface a recovery action, never silently duplicate or abandon it.</p>
+          </li>
+          <li>
+            <div><span class="meta">SHL-8 + SHL-9 · View</span><h3>Put the queues on a page.</h3></div>
+            <p>Show the same answers as the CLI, with dependency reasons and links to tabs and PRs. Add the minimum HTTP reads needed. Keep the <a href="design-mock.html">design mock</a> as direction, not a release checklist.</p>
+          </li>
+          <li>
+            <div><span class="meta">Later · Including SHL-11</span><h3>Expand only on evidence.</h3></div>
+            <p>Measure where people actually wait. Then consider stacking, more merge modes, graph navigation on desktop and mobile, live updates, richer mutations, MCP or Conductor. Keep multi-host execution out until ownership is enforceable.</p>
+          </li>
+        </ol>
+        <aside class="decision">
+          <h3>The decision to make now</h3>
+          <p>Keep SHL-2’s schema, but remove implicit Todo authorization. Revisit only the ownership rule in SHL-3 and the promotion and dependency rules in SHL-4. Narrow SHL-6 to a read-only slice, then use it with SHL-7.</p>
+          <code>xk plan frontier 573761b6c268</code>
+          <p class="note">Proposed first milestone: explain why SHL-5 needs you, SHL-6 can run, and the other builds cannot.</p>
+        </aside>
+      </section>
+      <footer id="sources">
+        <div class="meta">Review evidence &nbsp; / &nbsp; 25 Dec 2026</div>
+        <p><a href="index.md">Project index</a><a href="spec.md">Target spec §§3–10</a><a href="overview.html">Architecture overview</a><a href="design-mock.html">Design mock</a><a href="https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview">Linear · SHL-2–11 ↗</a></p>
+        <p><a href="../../../app/backend/internal/autopilot/passlock.go">Server pass lock · line 14</a><a href="../../../app/backend/internal/autopilot/spawn.go">Launch record &amp; stacked base · lines 206, 354</a><a href="../../../.agents/skills/git-pr/SKILL.md">Fab draft PR · line 424</a></p>
+        <p class="note">The SHL team’s observed automation maps start to In Progress, review to In Review and merge to Done. No distinct draft rule was configured. Fab opens drafts, so the actual transition needs an end-to-end check.</p>
+      </footer>
+    </div>
+  </main>
+  <script>
+    const tickets = [
+      [2, 'Linear schema', 'Done', []],
+      [3, 'Auth and sync', 'Done', []],
+      [4, 'Orchestration', 'Done', []],
+      [5, 'Design mock', 'In Progress', []],
+      [6, 'Linear CLI', 'Ready', [3]],
+      [7, 'Charting skill', 'Backlog', [6]],
+      [8, 'Backend API', 'Backlog', [6]],
+      [9, 'Plan page', 'Backlog', [5, 8]],
+      [10, 'Autopilot', 'Backlog', [6, 4]],
+      [11, 'Conductor', 'Backlog', [10]]
+    ];
+    const scenarios = {
+      snapshot: ['Review snapshot', 'The prototype is easy to miss.', 'SHL-6 can run because its auth decision is done. SHL-5 is In Progress, not Needs Input, but the project notes explicitly ask for visual sign-off. Show that request.'],
+      merged: ['After merge', 'Both queues go quiet.', 'SHL-7, SHL-8 and SHL-10 are still in Backlog. Show them as options, not assignments. SHL-5 is still waiting for your design sign-off.'],
+      approved: ['After explicit approval', 'Three builds can run in parallel.', 'Marking SHL-7, SHL-8 and SHL-10 Ready authorizes them. SHL-9 still needs both SHL-5 and SHL-8. SHL-11 needs SHL-10. Neither downstream issue is approved.']
+    };
+    const buttons = document.querySelectorAll('[data-stage]');
+    const byId = identifier => document.getElementById(identifier);
+    const ticketLink = number => `<a class="key" href="https://linear.app/shllai/issue/SHL-${number}">SHL-${number}</a>`;
+    const renderQueue = queue => queue.map(ticket => ticketLink(ticket.number)).join(' ') || '<span class="none">Empty</span>';
+    function selectStage(stage) {
+      const states = new Map(tickets.map(([number, title, status]) => [number, status]));
+      if (stage !== 'snapshot') states.set(6, 'Done');
+      if (stage === 'approved') [7, 8, 10].forEach(number => states.set(number, 'Ready'));
+      const project = tickets.map(([number, title, status, dependencies]) => ({
+        number, title, state: states.get(number), blockers: dependencies.filter(parent => states.get(parent) !== 'Done')
+      }));
+      const available = project.filter(ticket => !ticket.blockers.length);
+      const runnable = available.filter(ticket => ticket.state === 'Ready');
+      const options = available.filter(ticket => ticket.state === 'Backlog');
+      buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.stage === stage)));
+      byId('specified').innerHTML = renderQueue(runnable);
+      byId('proposed').innerHTML = renderQueue(runnable);
+      byId('unapproved').innerHTML = renderQueue(options);
+      const [label, title, body] = scenarios[stage];
+      byId('step-label').textContent = label;
+      byId('step-title').textContent = title;
+      byId('step-body').textContent = body;
+      byId('issues').innerHTML = project.map(ticket => {
+        const waiting = ticket.blockers.map(number => `SHL-${number}`);
+        if (ticket.state === 'Backlog') waiting.push('approval');
+        if (ticket.number === 5) waiting.push('visual sign-off');
+        return `<tr><th scope="row">${ticketLink(ticket.number)}</th><td>${ticket.title}</td><td>${ticket.state}</td><td>${waiting.join(', ') || '—'}</td></tr>`;
+      }).join('');
+    }
+    buttons.forEach(button => button.addEventListener('click', () => selectStage(button.dataset.stage)));
+    selectStage('merged');
+  </script>
+</body>
+</html>

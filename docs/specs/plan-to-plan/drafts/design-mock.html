@@ -1,0 +1,1409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHL-5 Design Mock — /plan/$id in HexoKit (Desktop + Mobile + Nav)</title>
+<style>
+  :root {
+    --bg: #0d1016;
+    --chrome: #131722;
+    --sidebar: #151924;
+    --card: #181d29;
+    --card-2: #1e2433;
+    --inset: #0a0d13;
+    --tp: #e7eaf1;
+    --ts: #8d98ae;
+    --tm: #5c667b;
+    --border: #2b3448;
+    --border-dim: rgba(56, 66, 90, 0.55);
+    --accent: #5b8af0;
+    --green: #22c55e;
+    --yellow: #facc15;
+    --purple: #c084fc;
+    --blue: #60a5fa;
+    --cyan: #22d3ee;
+    --red: #f87171;
+    --amber: #f59e0b;
+    --indigo: #818cf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html[data-theme="light"] {
+    --bg: #f4f6fa;
+    --chrome: #e9edf5;
+    --sidebar: #edf0f7;
+    --card: #ffffff;
+    --card-2: #f1f4fa;
+    --inset: #e2e7f1;
+    --tp: #141821;
+    --ts: #4b5568;
+    --tm: #778296;
+    --border: #c5cddb;
+    --border-dim: rgba(155, 166, 186, 0.65);
+    --accent: #2563eb;
+    --green: #15803d;
+    --yellow: #a16207;
+    --purple: #7e22ce;
+    --blue: #1d4ed8;
+    --cyan: #0e7490;
+    --red: #dc2626;
+    --amber: #c2650a;
+    --indigo: #4f46e5;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--tp);
+    font: 13px/1.5 var(--sans);
+    padding: 0 20px 80px;
+  }
+  code, .mono { font-family: var(--mono); }
+  code {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 11.5px;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; }
+
+  /* Study Top Toolbar */
+  .study-bar {
+    position: sticky;
+    top: 0;
+    z-index: 80;
+    background: color-mix(in srgb, var(--bg) 93%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-dim);
+    margin: 0 -20px 20px;
+    padding: 10px 20px;
+  }
+  .study-bar-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .study-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font: 700 13px var(--mono);
+  }
+  .study-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+  .ctl {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 11.5px/1 var(--mono);
+    color: var(--ts);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 9px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color .14s, color .14s, background .14s;
+  }
+  .ctl:hover { color: var(--tp); border-color: var(--accent); }
+  .ctl.on {
+    background: var(--inset);
+    border-color: var(--green);
+    color: var(--green);
+    box-shadow: inset 0 1px 3px rgba(0,0,0,.35);
+  }
+  .ctl.amber { border-color: color-mix(in srgb, var(--amber) 60%, var(--border)); color: var(--amber); background: color-mix(in srgb, var(--amber) 12%, var(--card)); }
+  .ctl.green { border-color: color-mix(in srgb, var(--green) 60%, var(--border)); color: var(--green); background: color-mix(in srgb, var(--green) 12%, var(--card)); }
+  .ctl.blue  { border-color: color-mix(in srgb, var(--blue) 60%, var(--border)); color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, var(--card)); }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: 600 10.5px/1 var(--mono);
+    padding: 3px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--ts);
+    white-space: nowrap;
+  }
+  .chip.needs   { color: var(--amber);  border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); background: color-mix(in srgb, var(--amber) 13%, var(--card)); }
+  .chip.ready   { color: var(--blue);   border-color: color-mix(in srgb, var(--blue) 55%, var(--border)); background: color-mix(in srgb, var(--blue) 12%, var(--card)); }
+  .chip.prog    { color: var(--cyan);   border-color: color-mix(in srgb, var(--cyan) 55%, var(--border)); background: color-mix(in srgb, var(--cyan) 12%, var(--card)); }
+  .chip.review  { color: var(--green);  border-color: color-mix(in srgb, var(--green) 55%, var(--border)); background: color-mix(in srgb, var(--green) 12%, var(--card)); }
+  .chip.done    { color: var(--indigo); border-color: color-mix(in srgb, var(--indigo) 50%, var(--border)); background: color-mix(in srgb, var(--indigo) 12%, var(--card)); }
+  .chip.backlog { color: var(--tm); }
+  .chip.canceled { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+
+  .chip.k-decision  { color: var(--amber); }
+  .chip.k-prototype { color: var(--purple); }
+  .chip.k-research  { color: var(--blue); }
+  .chip.k-build     { color: var(--green); }
+  .chip.k-gate      { color: var(--red); }
+
+  .sec-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 26px 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .sec-title h2 { margin: 0; font: 700 14px var(--mono); }
+  .sec-title .hint { font: 11.5px var(--mono); color: var(--tm); }
+
+  /* REAL HEXOKIT DESKTOP SHELL MOCK */
+  .hk-shell {
+    background: var(--chrome);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.42);
+    position: relative;
+  }
+
+  /* Row 1: 32px OS/Global Chrome */
+  .hk-row1 {
+    height: 32px;
+    display: grid;
+    grid-template-columns: 236px 1fr auto;
+    align-items: center;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border-dim);
+    padding: 0 8px 0 10px;
+    font: 11.5px/1 var(--mono);
+  }
+  .hk-r1-left { display: flex; align-items: center; gap: 7px; }
+  .traffic { display: flex; gap: 5px; margin-right: 4px; }
+  .traffic i { width: 9px; height: 9px; border-radius: 50%; display: block; opacity: .75; }
+  .host-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 5px;
+    background: var(--card);
+    border: 1px solid var(--border-dim);
+    color: var(--tp);
+    font-size: 11px;
+  }
+  .host-sq { width: 8px; height: 8px; border-radius: 2px; background: #22c55e; }
+  .hk-r1-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--ts);
+  }
+  .hk-r1-right { display: flex; align-items: center; gap: 5px; }
+  .icon-btn {
+    height: 22px;
+    min-width: 24px;
+    padding: 0 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border-dim);
+    background: var(--card);
+    color: var(--ts);
+    font: 11px/1 var(--mono);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .icon-btn:hover { color: var(--tp); border-color: var(--accent); }
+  .icon-btn.on { color: var(--green); border-color: var(--green); background: var(--inset); }
+
+  /* Body: Sidebar (236px) + Main Stage */
+  .hk-grid {
+    display: grid;
+    grid-template-columns: 236px 1fr;
+    min-height: 590px;
+  }
+  @media (max-width: 980px) {
+    .hk-row1 { grid-template-columns: auto 1fr auto; }
+    .hk-grid { grid-template-columns: 1fr; }
+    .hk-sidebar { display: none; }
+  }
+
+  /* Sidebar */
+  .hk-sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--border-dim);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .sb-head {
+    height: 36px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .sb-brand { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--tp); cursor: pointer; }
+  .sb-scroll { padding: 8px 6px; flex: 1; overflow-y: auto; }
+  .sb-sec {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--tm);
+    padding: 6px 6px 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .ws-block {
+    background: color-mix(in srgb, var(--card) 60%, transparent);
+    border: 1px solid var(--border-dim);
+    border-radius: 7px;
+    padding: 5px;
+    margin-bottom: 8px;
+  }
+  .ws-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 5px 5px;
+    font-weight: 700;
+    color: var(--tp);
+  }
+  .plan-chip-sb {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 7px;
+    margin: 2px 0 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent) 13%, var(--inset));
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    color: var(--tp);
+    cursor: pointer;
+    font-size: 11px;
+  }
+  .plan-chip-sb:hover { border-color: var(--green); }
+  .plan-chip-sb.active {
+    background: color-mix(in srgb, var(--green) 14%, var(--inset));
+    border-color: var(--green);
+  }
+  .sb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: 5px;
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .sb-row:hover { background: var(--card-2); color: var(--tp); }
+  .sb-row .l { display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .sdot.work { background: var(--blue); box-shadow: 0 0 6px var(--blue); }
+  .sdot.wait { background: var(--yellow); box-shadow: 0 0 6px var(--yellow); }
+  .sdot.idle { background: var(--tm); }
+  .sb-foot {
+    height: 30px;
+    border-top: 1px solid var(--border-dim);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--tm);
+    font-size: 11px;
+  }
+
+  /* Main Stage */
+  .hk-stage {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    min-width: 0;
+  }
+
+  /* Row 2: 36px Page Header */
+  .hk-row2 {
+    height: 36px;
+    padding: 0 12px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .r2-left, .r2-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .page-type { color: var(--tm); }
+  .page-name { color: var(--tp); font-weight: 700; }
+
+  /* Frontier Bar */
+  .frontier-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 7px 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .f-group { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 11px/1 var(--mono);
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .fchip:hover { color: var(--tp); border-color: var(--accent); }
+  .fchip.active {
+    background: var(--inset);
+    border-color: var(--green);
+    color: var(--tp);
+  }
+  .fchip .d { width: 6px; height: 6px; border-radius: 50%; }
+
+  /* Collapsible Map Drawer */
+  .map-drawer {
+    display: none;
+    background: var(--card-2);
+    border-bottom: 1px solid var(--border-dim);
+    padding: 12px 14px;
+    font-size: 12px;
+  }
+  .map-drawer.open { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 900px) { .map-drawer.open { grid-template-columns: 1fr; } }
+  .map-drawer h4 { margin: 0 0 5px; font: 700 10.5px var(--mono); text-transform: uppercase; color: var(--green); }
+  .map-drawer p, .map-drawer ul { margin: 0; color: var(--ts); padding-left: 15px; }
+  .map-drawer p { padding-left: 0; }
+
+  /* Plan Canvas + Right Inspector */
+  .plan-workspace {
+    display: grid;
+    grid-template-columns: 1fr 315px;
+    flex: 1;
+    min-height: 480px;
+    position: relative;
+  }
+  @media (max-width: 920px) {
+    .plan-workspace { grid-template-columns: 1fr; }
+    .insp { border-left: none; border-top: 1px solid var(--border-dim); }
+  }
+
+  .dag-viewport {
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 0);
+    background-size: 20px 20px;
+    cursor: grab;
+  }
+  .dag-viewport:active { cursor: grabbing; }
+  .dag-canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 900px;
+    height: 480px;
+    transform-origin: 0 0;
+  }
+  .zoom-controls {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    z-index: 15;
+    display: flex;
+    gap: 4px;
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px;
+  }
+  .legend-pill {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    z-index: 15;
+    display: flex;
+    gap: 10px;
+    font: 10.5px var(--mono);
+    color: var(--ts);
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 9px;
+  }
+
+  .wave-col-hdr {
+    position: absolute;
+    top: 10px;
+    font: 700 10px var(--mono);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--tm);
+  }
+  svg.edges { position: absolute; inset: 0; width: 900px; height: 480px; pointer-events: none; }
+  .edge {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1.7;
+    transition: stroke .14s, opacity .14s;
+  }
+  .edge.satisfied { stroke: color-mix(in srgb, var(--green) 65%, var(--border)); }
+  .edge.stacked { stroke: var(--cyan); stroke-dasharray: 5 3; }
+  .edge.danger { stroke: var(--red); stroke-dasharray: 3 3; }
+  .edge.hi { stroke: var(--accent); stroke-width: 2.5; }
+  .edge.dim { opacity: 0.14; }
+
+  .nd {
+    position: absolute;
+    width: 186px;
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 9px;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color .14s, opacity .14s, box-shadow .14s, transform .1s;
+  }
+  .nd:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .nd.sel { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent); }
+  .nd.dim { opacity: 0.22; }
+  .nd.st-needs    { border-left: 3.5px solid var(--amber); }
+  .nd.st-ready    { border-left: 3.5px solid var(--blue); }
+  .nd.st-prog     { border-left: 3.5px solid var(--cyan); }
+  .nd.st-review   { border-left: 3.5px solid var(--green); }
+  .nd.st-done     { border-left: 3.5px solid var(--indigo); opacity: 0.85; }
+  .nd.st-backlog  { border-left: 3.5px solid var(--tm); }
+  .nd.st-canceled { border-left: 3.5px solid var(--red); opacity: 0.55; }
+
+  .nd-top { display: flex; justify-content: space-between; align-items: center; gap: 5px; font: 700 10.5px var(--mono); margin-bottom: 4px; }
+  .nd-title {
+    font: 600 11.5px/1.3 var(--sans);
+    color: var(--tp);
+    margin-bottom: 6px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .nd-foot { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .tab-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    font: 600 10px/1 var(--mono);
+    padding: 2px 5px; border-radius: 4px;
+    color: var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 14%, var(--inset));
+    border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent);
+  }
+  .pulse { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: p 1.4s infinite; }
+  @keyframes p { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+  /* Right Inspector */
+  .insp {
+    background: var(--card);
+    border-left: 1px solid var(--border-dim);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    max-height: 520px;
+  }
+  .insp-lbl { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--tm); margin-bottom: 4px; }
+  .insp-box {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 6px;
+    padding: 8px 9px;
+    font-size: 12px;
+    color: var(--ts);
+  }
+  .insp-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mini-dep {
+    font: 10.5px var(--mono);
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    color: var(--tp);
+    cursor: pointer;
+  }
+  .mini-dep:hover { border-color: var(--accent); }
+
+  /* Toast Banner */
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    z-index: 100;
+    background: var(--card);
+    border: 1px solid var(--green);
+    color: var(--tp);
+    font: 12px var(--mono);
+    padding: 9px 13px;
+    border-radius: 7px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45);
+    display: none;
+  }
+
+  /* Host Overview + Cmd+K Overlay */
+  .host-overview {
+    display: none;
+    padding: 18px 20px;
+    flex: 1;
+    overflow-y: auto;
+  }
+  .host-overview.on { display: block; }
+  .plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 10px; }
+  .plan-tile {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: border-color .14s;
+  }
+  .plan-tile:hover { border-color: var(--green); }
+
+  .palette-backdrop {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 50;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 72px;
+  }
+  .palette-backdrop.open { display: flex; }
+  .palette-box {
+    width: 480px;
+    max-width: 92%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55);
+    font-family: var(--mono);
+  }
+  .palette-input {
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid var(--border-dim);
+    background: var(--inset);
+    color: var(--tp);
+    padding: 11px 13px;
+    font: 12.5px var(--mono);
+    outline: none;
+  }
+  .palette-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 13px;
+    font-size: 12px;
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .palette-row:hover, .palette-row.hi { background: color-mix(in srgb, var(--accent) 16%, var(--card)); color: var(--tp); }
+
+  /* Mobile Section */
+  .mobile-grid {
+    display: grid;
+    grid-template-columns: 375px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 880px) { .mobile-grid { grid-template-columns: 1fr; } }
+  .phone {
+    width: 375px;
+    max-width: 100%;
+    background: var(--chrome);
+    border: 2px solid var(--border);
+    border-radius: 24px;
+    overflow: hidden;
+    box-shadow: 0 12px 34px rgba(0,0,0,.4);
+  }
+  .ph-top {
+    height: 42px;
+    padding: 0 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font: 700 12px var(--mono);
+  }
+  .ph-seg {
+    display: inline-flex;
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 6px;
+    padding: 2px;
+  }
+  .ph-seg button {
+    border: none;
+    background: transparent;
+    color: var(--ts);
+    font: 600 10.5px var(--mono);
+    padding: 4px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .ph-seg button.on { background: var(--card); color: var(--green); }
+  .ph-body { height: 500px; overflow-y: auto; padding: 10px; }
+  .ph-grp { margin-bottom: 12px; }
+  .ph-grp-h {
+    font: 700 10.5px var(--mono);
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 5px;
+  }
+  .ph-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+  }
+  .ph-card.needs { border-left: 3px solid var(--amber); }
+  .ph-card.prog  { border-left: 3px solid var(--cyan); }
+  .ph-card.ready { border-left: 3px solid var(--blue); }
+  .ph-card.review { border-left: 3px solid var(--green); }
+  .ph-card.done  { border-left: 3px solid var(--indigo); opacity: .75; }
+  .ph-card-top { display: flex; justify-content: space-between; font: 600 10.5px var(--mono); color: var(--ts); margin-bottom: 3px; }
+  .ph-card-title { font: 600 12px/1.3 var(--sans); margin-bottom: 6px; }
+  .ph-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .info-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 14px 16px;
+  }
+  .info-card h3 { margin: 0 0 8px; font: 700 13px var(--mono); }
+  .info-card ul { margin: 0; padding-left: 18px; color: var(--ts); }
+  .info-card li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+
+<div class="study-bar">
+  <div class="study-bar-inner">
+    <div class="study-title">
+      <span style="color:var(--green);font-size:15px">⬡</span>
+      <span>SHL-5 · /plan/$id Design Mock</span>
+      <span class="chip k-prototype">prototype</span>
+      <span class="chip prog">Interactive · Live Mutations</span>
+    </div>
+    <div class="study-controls">
+      <button class="ctl on" id="btnViewPlan" type="button">/plan/573761b6c268</button>
+      <button class="ctl" id="btnViewHost" type="button">Host Overview (/)</button>
+      <button class="ctl" id="btnCmdK" type="button">⌘K Palette</button>
+      <button class="ctl" id="btnMergeMode" type="button">Mode: stacked-prs</button>
+      <button class="ctl" id="btnReset" type="button">↺ Reset Mock State</button>
+      <button class="ctl" id="btnTheme" type="button">☀ Light</button>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="sec-title" style="margin-top:4px">
+    <h2>Desktop Shell — Full Two-Row Chrome + Sidebar Plan Chip + Live Interactive DAG</h2>
+    <span class="hint">Try clicking nodes, mutating states (Mark Done · Ready ↔ Backlog · Chart in tab), toggling stacked-prs vs merge-auto, or dragging/zooming the canvas</span>
+  </div>
+
+  <!-- FULL HEXOKIT DESKTOP SHELL MOCK -->
+  <div class="hk-shell">
+    <!-- Row 1: 32px -->
+    <div class="hk-row1">
+      <div class="hk-r1-left">
+        <div class="traffic"><i style="background:#ff5f56"></i><i style="background:#ffbd2e"></i><i style="background:#27c93f"></i></div>
+        <span class="icon-btn" title="Sidebar toggle">◧</span>
+        <span class="icon-btn" title="Back">‹</span>
+        <span class="icon-btn" title="Forward">›</span>
+        <span class="host-pill"><span class="host-sq"></span>mac-studio ●</span>
+      </div>
+      <div class="hk-r1-center">
+        <span>Linear host cache · 0 local plan DB · 18s ago</span>
+      </div>
+      <div class="hk-r1-right">
+        <button class="icon-btn" id="r1CmdK" type="button">⌘K</button>
+        <button class="icon-btn" id="r1Refresh" type="button" title="Refresh from Linear">↻</button>
+        <span class="icon-btn">⋮</span>
+      </div>
+    </div>
+
+    <div class="hk-grid">
+      <!-- Sidebar -->
+      <aside class="hk-sidebar">
+        <div>
+          <div class="sb-head">
+            <span class="sb-brand" id="sbBrand"><span style="color:var(--green)">⬡</span> HexoKit</span>
+            <span class="icon-btn">+ New ▾</span>
+          </div>
+
+          <div class="sb-scroll">
+            <div class="sb-sec"><span>Workspaces</span><span>2</span></div>
+
+            <!-- Bound workspace -->
+            <div class="ws-block">
+              <div class="ws-hdr">
+                <span>plan-to-plan</span>
+                <span class="chip review" style="font-size:9.5px;padding:2px 5px">autopilot</span>
+              </div>
+              <!-- Q7: Bound workspace Plan chip -->
+              <div class="plan-chip-sb active" id="sbPlanChip" title="@rk_srv_plan_project=573761b6c268">
+                <span>◈ Plan: Plan to Plan</span>
+                <span class="chip needs" id="sbNeedsCount" style="font-size:9.5px;padding:1px 5px">2</span>
+              </div>
+              <div class="sb-row" data-select="SHL-6">
+                <span class="l"><span class="sdot work"></span>SHL-6 · internal/linear</span>
+                <span style="color:var(--tm)">@3</span>
+              </div>
+              <div class="sb-row" data-select="SHL-5">
+                <span class="l"><span class="sdot wait"></span>SHL-5 · plan-ui-mock</span>
+                <span style="color:var(--tm)">@2</span>
+              </div>
+              <div class="sb-row" data-select="SHL-8">
+                <span class="l"><span class="sdot work"></span>SHL-8 · plan-api</span>
+                <span style="color:var(--tm)">@5</span>
+              </div>
+            </div>
+
+            <!-- Unbound regular workspace -->
+            <div class="ws-block" style="opacity:.8">
+              <div class="ws-hdr">
+                <span>hexokit</span>
+                <span style="color:var(--tm);font-size:10px">main</span>
+              </div>
+              <div class="sb-row">
+                <span class="l"><span class="sdot idle"></span>mighty-barracuda</span>
+                <span style="color:var(--tm)">@1</span>
+              </div>
+            </div>
+
+            <div class="sb-sec"><span>Boards</span></div>
+            <div class="sb-row"><span class="l">⊞ Conductors</span></div>
+            <div class="sb-row"><span class="l">⊞ Operators</span></div>
+          </div>
+        </div>
+
+        <div class="sb-foot">
+          <span>⚙ Settings</span>
+          <span>◷ 14s · ∿ SSE</span>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <main class="hk-stage">
+        <!-- Row 2: 36px Page Heading -->
+        <div class="hk-row2">
+          <div class="r2-left">
+            <span class="page-type" id="r2Type">Plan:</span>
+            <span class="page-name" id="r2Name">Plan to Plan</span>
+            <span class="chip" id="r2BindChip">@rk_srv_plan_project · plan-to-plan</span>
+            <span class="chip" id="r2ModeChip">mode: stacked-prs</span>
+          </div>
+          <div class="r2-right" id="r2PlanActions">
+            <button class="icon-btn" id="btnMap" type="button">☰ Map</button>
+            <button class="icon-btn" id="btnBind" type="button">⛓ Unbind WS</button>
+            <a class="icon-btn" href="https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview" target="_blank" rel="noreferrer">Linear ↗</a>
+          </div>
+        </div>
+
+        <!-- PLAN ROUTE BODY -->
+        <div id="planRoute" style="display:flex;flex-direction:column;flex:1">
+          <!-- Collapsible Map Drawer -->
+          <div class="map-drawer" id="mapDrawer">
+            <div>
+              <h4>Destination</h4>
+              <p>Live Linear Project DAG in HexoKit where human charting and Autopilot builds run in parallel on zero-local-state <code>/plan/$id</code>.</p>
+            </div>
+            <div>
+              <h4>Decisions So Far</h4>
+              <ul>
+                <li><strong>SHL-2:</strong> Linear schema, 6 active states, <code>kind/repo/mode</code> groups, tmux bindings.</li>
+                <li><strong>SHL-3:</strong> <code>LINEAR_API_KEY</code> + host-level poller (like <code>prstatus</code>), no webhooks.</li>
+                <li><strong>SHL-4:</strong> Follow <code>merge_mode</code>; GitHub↔Linear owns PR states; HITL auto-promote; fail closed on <code>Canceled</code>.</li>
+              </ul>
+            </div>
+            <div>
+              <h4>Fog (Not Yet Specified)</h4>
+              <ul>
+                <li><code>integration-branch</code> merge mode timing</li>
+                <li><code>fab-new</code> non-MCP Linear fetch polish</li>
+                <li>Spec index: <code>docs/specs/plan-to-plan/index.md</code></li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Pinned Frontier Strip -->
+          <div class="frontier-strip">
+            <div class="f-group" id="fStrip"></div>
+            <div class="f-group">
+              <span class="mono" style="font-size:10.5px;color:var(--tm)" id="frontierSummary"></span>
+            </div>
+          </div>
+
+          <!-- Canvas + Right Inspector -->
+          <div class="plan-workspace">
+            <div class="dag-viewport" id="dagViewport">
+              <div class="dag-canvas" id="dagCanvas">
+                <div class="wave-col-hdr" style="left:16px">Wave 0 · Decisions &amp; Study</div>
+                <div class="wave-col-hdr" style="left:236px">Wave 1 · Linear Core</div>
+                <div class="wave-col-hdr" style="left:456px">Wave 2 · Skill, API, Autopilot</div>
+                <div class="wave-col-hdr" style="left:676px">Wave 3 · UI &amp; Conductor</div>
+                <svg class="edges" id="edgesSvg"></svg>
+              </div>
+
+              <div class="zoom-controls">
+                <button class="icon-btn" id="zOut" type="button">−</button>
+                <button class="icon-btn" id="zFit" type="button">Fit</button>
+                <button class="icon-btn" id="zIn" type="button">+</button>
+              </div>
+              <div class="legend-pill">
+                <span style="color:var(--green)">━━ Done blocker</span>
+                <span style="color:var(--cyan)">┅┅ Stacked (In Review)</span>
+                <span style="color:var(--tm)">━━ Pending</span>
+              </div>
+            </div>
+
+            <aside class="insp" id="inspPanel"></aside>
+          </div>
+        </div>
+
+        <!-- HOST OVERVIEW ROUTE MOCK (/) -->
+        <div class="host-overview" id="hostRoute">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="mono" style="font-weight:700;font-size:12px;color:var(--ts)">PLANS (LINEAR)</span>
+            <span class="mono" style="font-size:11px;color:var(--tm)">Zero local DB · live from host cache</span>
+          </div>
+          <div class="plan-grid">
+            <div class="plan-tile" id="openPlanTile">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong class="mono">◈ Plan to Plan</strong>
+                <span class="chip review">bound: plan-to-plan</span>
+              </div>
+              <div style="color:var(--ts);font-size:12px;margin-bottom:9px">Parallel charting + Autopilot execution over Linear Project DAGs in HexoKit (/plan/$id).</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                <span class="chip needs" id="tileNeeds">Needs Input: 2</span>
+                <span class="chip prog" id="tileProg">Active: 1</span>
+                <span class="chip review" id="tileRev">In Review: 1</span>
+                <span class="chip done" id="tileDone">Done: 3</span>
+              </div>
+            </div>
+            <div class="plan-tile" style="opacity:.75">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong class="mono">◈ Agent Switching v2</strong>
+                <span class="chip backlog">unbound</span>
+              </div>
+              <div style="color:var(--ts);font-size:12px;margin-bottom:9px">Example second Linear project spanning gig + hexokit — chartable before binding a workspace.</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                <span class="chip needs">Needs Input: 1</span>
+                <span class="chip backlog">Backlog: 4</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- CMD+K PALETTE MODAL -->
+    <div class="palette-backdrop" id="paletteModal">
+      <div class="palette-box">
+        <input class="palette-input" id="paletteInput" value="Plan: " readonly>
+        <div class="palette-row hi" data-pal="open-plan"><span>◈ Plan: Open bound plan (Plan to Plan)</span><span style="color:var(--tm)">/plan/573761b6c268</span></div>
+        <div class="palette-row" data-pal="open-plan"><span>◈ Plan: Open… → Plan to Plan (SHL)</span><span style="color:var(--tm)">bound · plan-to-plan</span></div>
+        <div class="palette-row" data-pal="open-host"><span>⬡ Host: Overview (all plans &amp; workspaces)</span><span style="color:var(--tm)">/</span></div>
+        <div class="palette-row" data-pal="toggle-map"><span>☰ Plan: Toggle Project Overview Map</span><span style="color:var(--tm)">SHL</span></div>
+        <div class="palette-row" data-pal="refresh"><span>↻ Plan: Refresh from Linear now</span><span style="color:var(--tm)">host cache</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOBILE 375px MOCK -->
+  <div class="sec-title">
+    <h2>Mobile Viewport (375px) — Frontier-First List Default + Interactive Graph Toggle</h2>
+    <span class="hint">Q8 · Tap Frontier ↔ Graph or tap any action button inside the phone frame</span>
+  </div>
+
+  <div class="mobile-grid">
+    <div class="phone">
+      <div class="ph-top">
+        <span>⬡ Plan to Plan</span>
+        <div class="ph-seg">
+          <button class="on" id="phBtnList" type="button">Frontier</button>
+          <button id="phBtnGraph" type="button">Graph</button>
+        </div>
+      </div>
+      <div class="ph-body" id="phBody"></div>
+    </div>
+
+    <div class="info-card">
+      <h3>What this Design Mock Validates for <code>SHL-5</code></h3>
+      <ul>
+        <li><strong>Parallel Frontiers at a Glance (Q5):</strong> Top Frontier strip separates <code>Needs Input</code> (amber, human), <code>In Progress</code> (cyan, live tab), <code>Ready</code> (blue, Autopilot queue), <code>In Review</code> (green, open PR), <code>Backlog</code>, and <code>Done</code>.</li>
+        <li><strong>Merge-Mode Edge Awareness (SHL-4 Q1):</strong> Toggle <code>Mode: stacked-prs</code> ↔ <code>Mode: merge-auto</code> in the top bar and watch the <code>SHL-6 → SHL-8</code> edge switch between dashed-cyan (unblocked at <code>In Review</code>) and gray (waiting for <code>Done</code>).</li>
+        <li><strong>Live Mutation Loop (Q6):</strong> Click any node (try gate <code>SHL-G1</code> or <code>SHL-5</code> or <code>SHL-7</code>) and click <strong>Mark Done</strong>, <strong>Ready ↔ Backlog</strong>, or <strong>Chart in tab</strong> — the graph, Frontier counts, sidebar badge, and mobile view all update together.</li>
+        <li><strong>Zero-Bloat Navigation (Q7):</strong> Sidebar bound workspace carries the compact <code>◈ Plan</code> chip with live Needs Input count; click <strong>Host Overview (/)</strong> or <strong>⌘K Palette</strong> to test the other two entry points.</li>
+        <li><strong>Phone-First Triage (Q8):</strong> 375px defaults to the grouped Frontier list with 1-tap <code>Mark Done</code> / <code>Chart in tab</code> / <code>Jump to tab</code>, with a 1-tap <code>Graph</code> switch when you want the visual DAG.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const INITIAL_NODES = [
+  { id:"SHL-2", wave:0, row:0, kind:"decision",  repo:null,      state:"done",    title:"Linear schema, states, labels & decision persistence",
+    desc:"Canonical Linear schema: Project=Plan, Issue=Node, native blocks=edges, 6 states, mutually-exclusive kind/repo/mode groups.",
+    res:"Locked 2026-12-23 · live on SHL" },
+  { id:"SHL-3", wave:0, row:1, kind:"decision",  repo:null,      state:"done",    title:"Linear auth, host-level sync & multi-host ownership",
+    desc:"LINEAR_API_KEY env primary, host-level poller like prstatus (no webhooks), complexity-safe bounded queries.",
+    res:"Locked 2026-12-23 · unblocked SHL-6" },
+  { id:"SHL-4", wave:0, row:2, kind:"decision",  repo:null,      state:"done",    title:"Autopilot ↔ Linear orchestration & merge-mode rules",
+    desc:"Follow merge_mode for same-repo build unblocking; GitHub↔Linear owns PR states; HITL auto-promote; fail closed on Canceled.",
+    res:"Locked 2026-12-23 · decoupled from fab stages" },
+  { id:"SHL-5", wave:0, row:3, kind:"prototype", repo:"hexokit", state:"needs",   title:"Design study: /plan/$id DAG graph UI",
+    desc:"Review this interactive mock and lock docs/specs/plan-to-plan/design-mock.html to unblock SHL-9.", liveTab:"@2 waiting" },
+
+  { id:"SHL-6", wave:1, row:1, kind:"build",     repo:"hexokit", state:"review",  title:"internal/linear Go client, auth store & xk plan CLI",
+    desc:"Complexity-safe Linear GraphQL client, host-level cache seam, xk plan CLI verbs, and xk doctor row.", liveTab:"@3 idle", pr:"#1421 ✓" },
+  { id:"SHL-G1", wave:1, row:3, kind:"gate",     repo:null,      state:"needs",   title:"Manual gate example: confirm Linear GitHub PR sync on SHL",
+    desc:"Example gate node — click 'Mark Done' to test live HITL gate completion & downstream unblocking!" },
+
+  { id:"SHL-7", wave:2, row:0, kind:"build",     repo:"hexokit", state:"ready",   title:"Charting skill (xk skill plan) & fog graduation",
+    desc:"Built-in skill teaching any CLI to load Project Map, claim 1 decision/prototype, resolve, and graduate fog." },
+  { id:"SHL-8", wave:2, row:1, kind:"build",     repo:"hexokit", state:"prog",    title:"Backend Plan API, SSE updates & tmux bindings",
+    desc:"@rk_srv_plan_project + @rk_win_plan_issue, GET /api/plans/{id} joining Linear + tmux + prstatus + hop, POST mutations, SSE.", liveTab:"@5 working" },
+  { id:"SHL-10", wave:2, row:2, kind:"build",    repo:"hexokit", state:"backlog", title:"Workspace Autopilot driven by Linear frontier",
+    desc:"Drive autopilot.Step from bound Linear Project per SHL-4 rules (pure GitHub PR ↔ Linear sync, hop repo lookup)." },
+
+  { id:"SHL-9", wave:3, row:1, kind:"build",     repo:"hexokit", state:"backlog", title:"/plan/$id frontend DAG view & Constitution IV",
+    desc:"Dedicated /plan/$id route implementing locked SHL-5 design mock + Constitution IV amendment + Playwright e2e." },
+  { id:"SHL-11", wave:3, row:2, kind:"build",    repo:"hexokit", state:"backlog", title:"Conductor integration for Linear Plans",
+    desc:"xk conductor accepts a Linear Project URL, binds workspace, launches operator, subscribes to completion & Needs Input." },
+];
+
+const EDGES = [
+  ["SHL-3",  "SHL-6"],
+  ["SHL-6",  "SHL-7"],
+  ["SHL-6",  "SHL-8"],
+  ["SHL-5",  "SHL-9"],
+  ["SHL-8",  "SHL-9"],
+  ["SHL-6",  "SHL-10"],
+  ["SHL-4",  "SHL-10"],
+  ["SHL-G1", "SHL-10"],
+  ["SHL-10", "SHL-11"],
+];
+
+const SM = {
+  needs:   { lbl:"Needs Input", cls:"needs",   col:"var(--amber)" },
+  prog:    { lbl:"In Progress", cls:"prog",    col:"var(--cyan)" },
+  ready:   { lbl:"Ready",       cls:"ready",   col:"var(--blue)" },
+  review:  { lbl:"In Review",   cls:"review",  col:"var(--green)" },
+  backlog: { lbl:"Backlog",     cls:"backlog", col:"var(--tm)" },
+  done:    { lbl:"Done",        cls:"done",    col:"var(--indigo)" },
+};
+
+let nodes = structuredClone(INITIAL_NODES);
+let selectedId = "SHL-8";
+let filterState = "all";
+let mergeMode = "stacked-prs";
+let boundWs = true;
+let scale = 1, panX = 0, panY = 0;
+let mobileView = "list";
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => { t.style.display = "none"; }, 2600);
+}
+
+function pos(n) { return { x: 16 + n.wave * 220, y: 34 + n.row * 108 }; }
+
+function edgeStatus(fromNode, toNode) {
+  if (fromNode.state === "done") return "satisfied";
+  const sameRepoBuilds = fromNode.kind === "build" && toNode.kind === "build" && fromNode.repo && fromNode.repo === toNode.repo;
+  if (sameRepoBuilds && mergeMode !== "merge-auto" && fromNode.state === "review") return "stacked";
+  return "pending";
+}
+
+function renderAll() {
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const counts = { all: nodes.length, needs:0, prog:0, ready:0, review:0, backlog:0, done:0 };
+  nodes.forEach(n => counts[n.state]++);
+
+  // Sidebar & Host Overview counters
+  document.getElementById("sbNeedsCount").textContent = counts.needs;
+  document.getElementById("tileNeeds").textContent = `Needs Input: ${counts.needs}`;
+  document.getElementById("tileProg").textContent = `Active: ${counts.prog}`;
+  document.getElementById("tileRev").textContent = `In Review: ${counts.review}`;
+  document.getElementById("tileDone").textContent = `Done: ${counts.done}`;
+
+  document.getElementById("r2BindChip").textContent = boundWs ? "@rk_srv_plan_project · plan-to-plan" : "Workspace: unbound";
+  document.getElementById("r2BindChip").className = boundWs ? "chip review" : "chip";
+  document.getElementById("btnBind").textContent = boundWs ? "⛓ Unbind WS" : "⛓ Bind Workspace";
+  document.getElementById("r2ModeChip").textContent = `mode: ${mergeMode}`;
+  document.getElementById("btnMergeMode").textContent = `Mode: ${mergeMode}`;
+
+  // Frontier strip
+  const order = [["all","All","var(--tp)"],["needs","Needs Input","var(--amber)"],["prog","Active","var(--cyan)"],["ready","Ready","var(--blue)"],["review","In Review","var(--green)"],["backlog","Backlog","var(--tm)"],["done","Done","var(--indigo)"]];
+  const fStrip = document.getElementById("fStrip");
+  fStrip.innerHTML = order.filter(([k]) => k === "all" || counts[k] > 0).map(([k,lbl,col]) => `
+    <button type="button" class="fchip ${filterState === k ? "active" : ""}" data-f="${k}">
+      <span class="d" style="background:${col}"></span>${lbl} <strong>${counts[k]}</strong>
+    </button>
+  `).join("");
+  fStrip.querySelectorAll("[data-f]").forEach(b => b.addEventListener("click", () => { filterState = b.dataset.f; renderAll(); }));
+  document.getElementById("frontierSummary").textContent = `Human Frontier: ${counts.needs} · AI Active/Ready: ${counts.prog + counts.ready}`;
+
+  // DAG Canvas
+  const canvas = document.getElementById("dagCanvas");
+  canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+  canvas.querySelectorAll(".nd").forEach(e => e.remove());
+
+  const vis = new Set(nodes.filter(n => filterState === "all" || n.state === filterState).map(n => n.id));
+  const svg = document.getElementById("edgesSvg");
+  svg.innerHTML = `<defs>
+    <marker id="m-def" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--border)"/></marker>
+    <marker id="m-sat" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--green)"/></marker>
+    <marker id="m-stk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--cyan)"/></marker>
+    <marker id="m-hi"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--accent)"/></marker>
+  </defs>`;
+
+  EDGES.forEach(([f, t]) => {
+    const fn = byId[f], tn = byId[t];
+    const a = pos(fn), b = pos(tn);
+    const x1 = a.x + 186, y1 = a.y + 42, x2 = b.x - 2, y2 = b.y + 42;
+    const dx = Math.max(36, (x2 - x1) * 0.45);
+    const st = edgeStatus(fn, tn);
+    const hi = f === selectedId || t === selectedId;
+    const dim = filterState !== "all" && !vis.has(f) && !vis.has(t);
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", `M ${x1} ${y1} C ${x1+dx} ${y1}, ${x2-dx} ${y2}, ${x2} ${y2}`);
+    p.setAttribute("class", ["edge", st === "satisfied" ? "satisfied" : (st === "stacked" ? "stacked" : ""), hi ? "hi" : "", dim ? "dim" : ""].filter(Boolean).join(" "));
+    p.setAttribute("marker-end", hi ? "url(#m-hi)" : (st === "stacked" ? "url(#m-stk)" : (st === "satisfied" ? "url(#m-sat)" : "url(#m-def)")));
+    svg.appendChild(p);
+  });
+
+  nodes.forEach(n => {
+    const p = pos(n), sm = SM[n.state];
+    const el = document.createElement("div");
+    el.className = `nd st-${n.state} ${n.id === selectedId ? "sel" : ""} ${filterState !== "all" && !vis.has(n.id) ? "dim" : ""}`;
+    el.style.left = `${p.x}px`;
+    el.style.top  = `${p.y}px`;
+    el.innerHTML = `
+      <div class="nd-top">
+        <span style="color:var(--ts)">${n.id}</span>
+        <span class="chip ${sm.cls}" style="font-size:9.5px;padding:2px 5px">${sm.lbl}</span>
+      </div>
+      <div class="nd-title">${n.title}</div>
+      <div class="nd-foot">
+        <span class="chip k-${n.kind}" style="font-size:9.5px;padding:2px 5px">${n.kind}</span>
+        ${n.repo ? `<span class="chip" style="font-size:9.5px;padding:2px 5px">${n.repo}</span>` : ""}
+        ${n.liveTab ? `<span class="tab-pill"><span class="pulse"></span>${n.liveTab}</span>` : ""}
+        ${n.pr ? `<span class="chip review" style="font-size:9.5px;padding:2px 5px">PR ${n.pr}</span>` : ""}
+      </div>
+    `;
+    el.addEventListener("click", (e) => { e.stopPropagation(); selectedId = n.id; renderAll(); });
+    canvas.appendChild(el);
+  });
+
+  renderInspector(byId);
+  renderMobile(byId);
+}
+
+function renderInspector(byId) {
+  const n = byId[selectedId] || nodes[0];
+  const sm = SM[n.state];
+  const blockers = EDGES.filter(([,t]) => t === n.id).map(([f]) => byId[f]);
+  const blocks   = EDGES.filter(([f]) => f === n.id).map(([,t]) => byId[t]);
+  const unsatisfied = blockers.filter(b => edgeStatus(b, n) === "pending");
+
+  let btns = "";
+  if (n.kind === "decision" || n.kind === "prototype") {
+    if (n.state !== "done") {
+      btns += `<button class="ctl amber" data-act="chart" type="button">◆ Chart in tab</button>`;
+      btns += `<button class="ctl green" data-act="done" type="button">✓ Mark Done</button>`;
+    }
+  } else if (n.kind === "gate") {
+    if (n.state !== "done") btns += `<button class="ctl green" data-act="done" type="button">✓ Mark Gate Done</button>`;
+  } else {
+    if (n.liveTab) btns += `<button class="ctl blue" data-act="jump" type="button">↗ Jump to ${n.liveTab.split(" ")[0]}</button>`;
+    if (n.pr) btns += `<button class="ctl green" data-act="pr" type="button">↗ Open PR ${n.pr}</button>`;
+    if (n.state === "backlog") btns += `<button class="ctl blue" data-act="ready" type="button">▶ Move to Ready</button>`;
+    if (n.state === "ready") btns += `<button class="ctl" data-act="backlog" type="button">⏸ Pause → Backlog</button>`;
+    if (n.state === "prog" || n.state === "review") btns += `<button class="ctl green" data-act="done" type="button">✓ Simulate PR Merged</button>`;
+  }
+  btns += `<a class="ctl" href="https://linear.app/shllai/issue/${n.id}" target="_blank" rel="noreferrer">Linear ↗</a>`;
+
+  const panel = document.getElementById("inspPanel");
+  panel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong class="mono" style="color:var(--accent);font-size:13px">${n.id}</strong>
+      <span class="chip ${sm.cls}">${sm.lbl}</span>
+    </div>
+    <div style="font:700 14px/1.35 var(--sans)">${n.title}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:5px">
+      <span class="chip k-${n.kind}">kind:${n.kind}</span>
+      ${n.repo ? `<span class="chip">repo:${n.repo} (via hop)</span>` : ""}
+      ${n.liveTab ? `<span class="tab-pill"><span class="pulse"></span>tab ${n.liveTab}</span>` : ""}
+      ${n.pr ? `<span class="chip review">PR ${n.pr}</span>` : ""}
+    </div>
+    <div>
+      <div class="insp-lbl">Readiness (${mergeMode})</div>
+      <div class="insp-box" style="color:${unsatisfied.length ? "var(--ts)" : "var(--green)"}">
+        ${unsatisfied.length ? `Blocked by ${unsatisfied.map(b => `${b.id} (${SM[b.state].lbl})`).join(", ")}` : "✓ All blockers satisfied under " + mergeMode}
+      </div>
+    </div>
+    <div>
+      <div class="insp-lbl">Description</div>
+      <div class="insp-box">${n.desc}</div>
+    </div>
+    ${n.res ? `<div><div class="insp-lbl">Resolution</div><div class="insp-box" style="color:var(--tp)">${n.res}</div></div>` : ""}
+    <div>
+      <div class="insp-lbl">Blocked By (${blockers.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">
+        ${blockers.length ? blockers.map(b => `<button type="button" class="mini-dep" data-jump="${b.id}">${b.id} · ${SM[b.state].lbl}</button>`).join("") : `<span style="color:var(--tm);font-size:11.5px">None</span>`}
+      </div>
+    </div>
+    <div>
+      <div class="insp-lbl">Blocks (${blocks.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">
+        ${blocks.length ? blocks.map(b => `<button type="button" class="mini-dep" data-jump="${b.id}">${b.id} · ${SM[b.state].lbl}</button>`).join("") : `<span style="color:var(--tm);font-size:11.5px">Leaf</span>`}
+      </div>
+    </div>
+    <div>
+      <div class="insp-lbl">Actions (Interactive)</div>
+      <div class="insp-actions">${btns}</div>
+    </div>
+  `;
+
+  panel.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => { selectedId = b.dataset.jump; renderAll(); }));
+  panel.querySelectorAll("[data-act]").forEach(b => b.addEventListener("click", () => handleAction(n, b.dataset.act)));
+}
+
+function handleAction(n, act) {
+  if (act === "done") {
+    n.state = "done";
+    n.liveTab = null;
+    toast(`POST /api/plans/573761b6c268/issues/${n.id}/state → Done`);
+  } else if (act === "ready") {
+    n.state = "ready";
+    toast(`Moved ${n.id} → Ready (Autopilot will spawn once unblocked)`);
+  } else if (act === "backlog") {
+    n.state = "backlog";
+    toast(`Paused ${n.id} → Backlog`);
+  } else if (act === "chart") {
+    n.state = "prog";
+    n.liveTab = "@6 charting";
+    toast(`Spawned charting tab @6 stamped @rk_win_plan_issue=${n.id}`);
+  } else if (act === "jump") {
+    toast(`Navigating to /plan-to-plan/${n.liveTab.split(" ")[0].slice(1)} (${n.id})`);
+  } else if (act === "pr") {
+    toast(`Opening GitHub PR ${n.pr} for ${n.id}`);
+  }
+  renderAll();
+}
+
+function renderMobile(byId) {
+  const body = document.getElementById("phBody");
+  if (mobileView === "graph") {
+    body.innerHTML = `
+      <div style="font:11px var(--mono);color:var(--ts);margin-bottom:8px">Pan/pinch mini-DAG preview · tap any node to select</div>
+      <div style="overflow:auto;border:1px solid var(--border-dim);border-radius:8px;padding:8px;background:var(--inset)">
+        ${[0,1,2,3].map(w => `
+          <div style="margin-bottom:8px">
+            <div style="font:700 9.5px var(--mono);color:var(--tm);margin-bottom:4px">WAVE ${w}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${nodes.filter(n => n.wave === w).map(n => `
+                <button type="button" class="chip ${SM[n.state].cls}" data-mjump="${n.id}" style="cursor:pointer;padding:5px 7px">
+                  ${n.id} · ${n.kind}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+    body.querySelectorAll("[data-mjump]").forEach(b => b.addEventListener("click", () => { selectedId = b.dataset.mjump; renderAll(); toast(`Selected ${selectedId}`); }));
+    return;
+  }
+
+  const groups = [
+    ["needs", "◆ Needs Input (You)", "var(--amber)"],
+    ["prog",  "● In Progress (AI)",  "var(--cyan)"],
+    ["ready", "▶ Ready (Autopilot)", "var(--blue)"],
+    ["review","✓ In Review (PR)",    "var(--green)"],
+    ["done",  "✓ Done",              "var(--indigo)"],
+  ];
+  body.innerHTML = groups.map(([st, lbl, col]) => {
+    const list = nodes.filter(n => n.state === st);
+    if (!list.length) return "";
+    return `
+      <div class="ph-grp">
+        <div class="ph-grp-h" style="color:${col}"><span>${lbl}</span><span>${list.length}</span></div>
+        ${list.map(n => `
+          <div class="ph-card ${st}">
+            <div class="ph-card-top"><span>${n.id} · ${n.kind}</span><span>${n.repo || "plan"}</span></div>
+            <div class="ph-card-title">${n.title}</div>
+            <div class="ph-card-foot">
+              <span style="font:10.5px var(--mono);color:var(--tm)">${n.liveTab || n.pr || SM[n.state].lbl}</span>
+              ${st === "needs" && n.kind === "gate" ? `<button class="ctl green" style="padding:4px 7px;font-size:10.5px" data-mact="done" data-mid="${n.id}">✓ Mark Done</button>` : ""}
+              ${st === "needs" && n.kind !== "gate" ? `<button class="ctl amber" style="padding:4px 7px;font-size:10.5px" data-mact="chart" data-mid="${n.id}">Chart →</button>` : ""}
+              ${st === "prog" ? `<button class="ctl blue" style="padding:4px 7px;font-size:10.5px" data-mact="jump" data-mid="${n.id}">Tab ↗</button>` : ""}
+              ${st === "ready" ? `<button class="ctl" style="padding:4px 7px;font-size:10.5px" data-mact="backlog" data-mid="${n.id}">Pause</button>` : ""}
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+  }).join("");
+  body.querySelectorAll("[data-mact]").forEach(b => b.addEventListener("click", () => handleAction(byId[b.dataset.mid], b.dataset.mact)));
+}
+
+// Route switches
+function showPlanRoute() {
+  document.getElementById("planRoute").style.display = "flex";
+  document.getElementById("hostRoute").classList.remove("on");
+  document.getElementById("r2Type").textContent = "Plan:";
+  document.getElementById("r2Name").textContent = "Plan to Plan";
+  document.getElementById("r2PlanActions").style.display = "flex";
+  document.getElementById("btnViewPlan").classList.add("on");
+  document.getElementById("btnViewHost").classList.remove("on");
+  document.getElementById("sbPlanChip").classList.add("active");
+}
+function showHostRoute() {
+  document.getElementById("planRoute").style.display = "none";
+  document.getElementById("hostRoute").classList.add("on");
+  document.getElementById("r2Type").textContent = "";
+  document.getElementById("r2Name").textContent = "Host";
+  document.getElementById("r2PlanActions").style.display = "none";
+  document.getElementById("btnViewHost").classList.add("on");
+  document.getElementById("btnViewPlan").classList.remove("on");
+  document.getElementById("sbPlanChip").classList.remove("active");
+}
+
+document.getElementById("btnViewPlan").addEventListener("click", showPlanRoute);
+document.getElementById("sbPlanChip").addEventListener("click", showPlanRoute);
+document.getElementById("openPlanTile").addEventListener("click", showPlanRoute);
+document.getElementById("btnViewHost").addEventListener("click", showHostRoute);
+document.getElementById("sbBrand").addEventListener("click", showHostRoute);
+
+document.getElementById("btnMap").addEventListener("click", (e) => {
+  document.getElementById("mapDrawer").classList.toggle("open");
+  e.target.classList.toggle("on");
+});
+document.getElementById("btnBind").addEventListener("click", () => {
+  boundWs = !boundWs;
+  toast(boundWs ? "Set @rk_srv_plan_project=573761b6c268 on workspace plan-to-plan" : "Unset @rk_srv_plan_project");
+  renderAll();
+});
+document.getElementById("btnMergeMode").addEventListener("click", () => {
+  mergeMode = mergeMode === "stacked-prs" ? "merge-auto" : "stacked-prs";
+  toast(`Switched merge_mode → ${mergeMode} (watch SHL-6 → SHL-8 edge!)`);
+  renderAll();
+});
+document.getElementById("btnReset").addEventListener("click", () => {
+  nodes = structuredClone(INITIAL_NODES);
+  filterState = "all"; selectedId = "SHL-8"; mergeMode = "stacked-prs"; boundWs = true;
+  scale = 1; panX = 0; panY = 0;
+  toast("Reset mock state");
+  renderAll();
+});
+document.getElementById("r1Refresh").addEventListener("click", () => toast("Refreshed Plan to Plan from Linear host cache"));
+
+// Palette
+const pal = document.getElementById("paletteModal");
+const openPal = () => pal.classList.add("open");
+const closePal = () => pal.classList.remove("open");
+document.getElementById("btnCmdK").addEventListener("click", openPal);
+document.getElementById("r1CmdK").addEventListener("click", openPal);
+pal.addEventListener("click", (e) => { if (e.target === pal) closePal(); });
+pal.querySelectorAll("[data-pal]").forEach(r => r.addEventListener("click", () => {
+  const a = r.dataset.pal;
+  closePal();
+  if (a === "open-plan") showPlanRoute();
+  if (a === "open-host") showHostRoute();
+  if (a === "toggle-map") { showPlanRoute(); document.getElementById("mapDrawer").classList.toggle("open"); }
+  if (a === "refresh") toast("Refreshed Plan to Plan from Linear");
+}));
+
+// Pan & Zoom on DAG viewport
+const vp = document.getElementById("dagViewport");
+let dragging = false, sx = 0, sy = 0, px0 = 0, py0 = 0;
+vp.addEventListener("mousedown", (e) => {
+  if (e.target.closest(".nd") || e.target.closest(".zoom-controls")) return;
+  dragging = true; sx = e.clientX; sy = e.clientY; px0 = panX; py0 = panY;
+});
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  panX = px0 + (e.clientX - sx);
+  panY = py0 + (e.clientY - sy);
+  document.getElementById("dagCanvas").style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+});
+window.addEventListener("mouseup", () => { dragging = false; });
+document.getElementById("zIn").addEventListener("click", () => { scale = Math.min(1.4, +(scale + 0.12).toFixed(2)); renderAll(); });
+document.getElementById("zOut").addEventListener("click", () => { scale = Math.max(0.6, +(scale - 0.12).toFixed(2)); renderAll(); });
+document.getElementById("zFit").addEventListener("click", () => { scale = 1; panX = 0; panY = 0; renderAll(); });
+
+// Sidebar rows select node
+document.querySelectorAll(".sb-row[data-select]").forEach(r => r.addEventListener("click", () => {
+  showPlanRoute();
+  selectedId = r.dataset.select;
+  renderAll();
+}));
+
+// Mobile toggle
+document.getElementById("phBtnList").addEventListener("click", () => {
+  mobileView = "list";
+  document.getElementById("phBtnList").classList.add("on");
+  document.getElementById("phBtnGraph").classList.remove("on");
+  renderAll();
+});
+document.getElementById("phBtnGraph").addEventListener("click", () => {
+  mobileView = "graph";
+  document.getElementById("phBtnGraph").classList.add("on");
+  document.getElementById("phBtnList").classList.remove("on");
+  renderAll();
+});
+
+// Theme
+document.getElementById("btnTheme").addEventListener("click", (e) => {
+  const html = document.documentElement;
+  const light = html.getAttribute("data-theme") === "light";
+  html.setAttribute("data-theme", light ? "dark" : "light");
+  e.target.textContent = light ? "☀ Light" : "☾ Dark";
+});
+
+renderAll();
+</script>
+</body>
+</html>
