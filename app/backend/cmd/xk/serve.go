@@ -430,6 +430,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 		allowBackgroundActuation := managedPollingEnabled()
 		router, apiServer := api.NewRouterAndServer(ctx, logger, cfg, allowBackgroundActuation)
+		apiServer.SetPlanLinear(servePlanLinear)
+		planTickChangedFn = apiServer.PlanChanged
 		// Settings > Agents > Refresh models also reloads the agent-CLI facts.
 		apiServer.SetGigFactsRefresher(refreshGigFacts)
 		// Chats and capabilities from gig, both derived server-side from the

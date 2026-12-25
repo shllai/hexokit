@@ -70,6 +70,14 @@ func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 	return c, nil
 }
 
+// ErrProjectNotFound means Linear answered and has no such project.
+var ErrProjectNotFound = errors.New("linear project not found")
+
+// redact keeps the API key out of error text built from a response.
+func (c *Client) redact(s string) string {
+	return strings.ReplaceAll(s, c.apiKey, "[redacted]")
+}
+
 type gqlRequest struct {
 	Query     string         `json:"query"`
 	Variables map[string]any `json:"variables,omitempty"`
@@ -110,7 +118,7 @@ func (c *Client) do(ctx context.Context, query string, vars map[string]any, out 
 	var parsed gqlResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		if resp.StatusCode >= 400 {
-			return fmt.Errorf("linear HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			return fmt.Errorf("linear HTTP %d: %s", resp.StatusCode, c.redact(strings.TrimSpace(string(body))))
 		}
 		return fmt.Errorf("decode linear response: %w", err)
 	}
@@ -119,7 +127,7 @@ func (c *Client) do(ctx context.Context, query string, vars map[string]any, out 
 		for _, e := range parsed.Errors {
 			msgs = append(msgs, e.Message)
 		}
-		return fmt.Errorf("linear graphql error: %s", strings.Join(msgs, "; "))
+		return fmt.Errorf("linear graphql error: %s", c.redact(strings.Join(msgs, "; ")))
 	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("linear HTTP %d", resp.StatusCode)
@@ -221,10 +229,15 @@ func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, erro
 		}
 	}`
 	if err := c.do(ctx, qID, map[string]any{"id": ref}, &byID); err != nil {
-		return Project{}, fmt.Errorf("project %q not found: %w", idOrSlug, err)
+		// Linear reports an unknown id as a GraphQL error naming it not found;
+		// anything else is a failure to ask.
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			return Project{}, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
+		}
+		return Project{}, fmt.Errorf("look up project %q: %w", idOrSlug, err)
 	}
 	if byID.Project == nil || byID.Project.ID == "" {
-		return Project{}, fmt.Errorf("project %q not found", idOrSlug)
+		return Project{}, fmt.Errorf("project %q: %w", idOrSlug, ErrProjectNotFound)
 	}
 	return byID.Project.toProject(), nil
 }
@@ -258,18 +271,37 @@ func (r rawProject) toProject() Project {
 	}
 }
 
-// GetProjectUpdatedAt runs a minimal 1-field check for the operator clock.
-func (c *Client) GetProjectUpdatedAt(ctx context.Context, projectID string) (time.Time, error) {
-	var data struct {
-		Project struct {
-			UpdatedAt time.Time `json:"updatedAt"`
-		} `json:"project"`
+// GetProjectRevision is the cheap change probe: the latest of the project's
+// own updatedAt and the newest issue and comment updatedAt inside it. The
+// project's timestamp alone does not move when an issue or comment is edited.
+// GraphRevision is the matching computation over a fetched graph.
+func (c *Client) GetProjectRevision(ctx context.Context, projectID string) (time.Time, error) {
+	type stamped struct {
+		UpdatedAt time.Time `json:"updatedAt"`
 	}
-	const q = `query($id: String!) { project(id: $id) { updatedAt } }`
-	if err := c.do(ctx, q, map[string]any{"id": projectID}, &data); err != nil {
+	type newest struct {
+		Nodes []stamped `json:"nodes"`
+	}
+	var data struct {
+		Project  stamped `json:"project"`
+		Issues   newest  `json:"issues"`
+		Comments newest  `json:"comments"`
+	}
+	const q = `query($id: String!, $pid: ID!) {
+		project(id: $id) { updatedAt }
+		issues(filter: { project: { id: { eq: $pid } } }, first: 1, orderBy: updatedAt) { nodes { updatedAt } }
+		comments(filter: { issue: { project: { id: { eq: $pid } } } }, first: 1, orderBy: updatedAt) { nodes { updatedAt } }
+	}`
+	if err := c.do(ctx, q, map[string]any{"id": projectID, "pid": projectID}, &data); err != nil {
 		return time.Time{}, err
 	}
-	return data.Project.UpdatedAt, nil
+	rev := data.Project.UpdatedAt
+	for _, n := range [][]stamped{data.Issues.Nodes, data.Comments.Nodes} {
+		if len(n) > 0 && n[0].UpdatedAt.After(rev) {
+			rev = n[0].UpdatedAt
+		}
+	}
+	return rev, nil
 }
 
 // ListTeams returns accessible Linear teams.
@@ -550,7 +582,7 @@ func (c *Client) fetchProjectIssuesPage(ctx context.Context, projectID string, a
 				labels(first: 10) { nodes { name parent { name } } }
 				relations(first: 15) { nodes { id type relatedIssue { id identifier } } }
 				inverseRelations(first: 15) { nodes { id type issue { id identifier } } }
-				comments(first: 15) { nodes { id body createdAt updatedAt user { name } } }
+				comments(first: 15, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { name } } }
 			}
 			pageInfo { hasNextPage endCursor }
 		}
@@ -591,7 +623,7 @@ func (c *Client) GetIssue(ctx context.Context, keyOrID string) (Issue, error) {
 			labels(first: 10) { nodes { name parent { name } } }
 			relations(first: 15) { nodes { id type relatedIssue { id identifier } } }
 			inverseRelations(first: 15) { nodes { id type issue { id identifier } } }
-			comments(first: 20) { nodes { id body createdAt updatedAt user { name } } }
+			comments(first: 20, orderBy: updatedAt) { nodes { id body createdAt updatedAt user { name } } }
 		}
 	}`
 	if err := c.do(ctx, q, map[string]any{"id": keyOrID}, &data); err != nil {

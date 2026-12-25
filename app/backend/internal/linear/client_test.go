@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClient_GetProjectGraph_PaginatedAndComplexitySafe(t *testing.T) {
@@ -133,5 +134,42 @@ func TestClient_EnsureTeamSchema_CreatesMissingOnly(t *testing.T) {
 	// build already existed; research, prototype, decision, gate created = 4.
 	if createdLabels != 4 || len(res.CreatedLabels) != 4 {
 		t.Fatalf("expected 4 created kind labels, got %d (%+v)", createdLabels, res.CreatedLabels)
+	}
+}
+
+func TestClient_GetProjectRevision_NewestOfProjectIssueComment(t *testing.T) {
+	var query string
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		query = req.Query
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	for _, tc := range []struct{ name, project, issue, comment, want string }{
+		{"issue newest", "2026-12-25T10:00:00Z", "2026-12-25T12:00:00Z", "2026-12-25T11:00:00Z", "2026-12-25T12:00:00Z"},
+		{"comment newest", "2026-12-25T10:00:00Z", "2026-12-25T11:00:00Z", "2026-12-25T13:00:00Z", "2026-12-25T13:00:00Z"},
+		{"project newest", "2026-12-25T14:00:00Z", "2026-12-25T11:00:00Z", "2026-12-25T13:00:00Z", "2026-12-25T14:00:00Z"},
+	} {
+		body = `{"data":{"project":{"updatedAt":"` + tc.project + `"},` +
+			`"issues":{"nodes":[{"updatedAt":"` + tc.issue + `"}]},` +
+			`"comments":{"nodes":[{"updatedAt":"` + tc.comment + `"}]}}}`
+		got, err := c.GetProjectRevision(context.Background(), "proj-1")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got.Format(time.RFC3339) != tc.want {
+			t.Errorf("%s: revision = %s, want %s", tc.name, got.Format(time.RFC3339), tc.want)
+		}
+	}
+	// Issues stay a top-level connection (query complexity).
+	if !strings.Contains(query, "issues(filter:") || strings.Contains(query, "project(id: $id) { updatedAt issues") {
+		t.Errorf("unexpected probe shape: %s", query)
 	}
 }

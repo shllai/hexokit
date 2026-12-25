@@ -50,6 +50,14 @@ const (
 //
 // POST /api/status/refresh → 202 {"status":"started"|"coalesced"|"throttled"}
 func (s *Server) handleStatusRefresh(w http.ResponseWriter, r *http.Request) {
+	// Started, coalesced, or throttled — all fire-and-forget, all 202. The body
+	// distinguishes them so the client gives honest per-status feedback.
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": string(s.kickStatusRefresh())})
+}
+
+// kickStatusRefresh starts a throttled PR refresh in the background and reports
+// which fate applied.
+func (s *Server) kickStatusRefresh() refreshOutcome {
 	outcome := s.startStatusRefresh()
 	if outcome == refreshStarted {
 		// Detach the two refreshes from the request lifecycle: context.Background
@@ -70,9 +78,7 @@ func (s *Server) handleStatusRefresh(w http.ResponseWriter, r *http.Request) {
 			s.finishStatusRefresh()
 		}()
 	}
-	// Started, coalesced, or throttled — all fire-and-forget, all 202. The body
-	// distinguishes them so the client gives honest per-status feedback.
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": string(outcome)})
+	return outcome
 }
 
 // startStatusRefresh decides the fate of a forced refresh under the coalesce +

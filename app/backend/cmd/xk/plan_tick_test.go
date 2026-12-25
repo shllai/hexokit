@@ -123,3 +123,26 @@ func TestResolvePlanQueueGroup_FallsBackToRepoBasename(t *testing.T) {
 		t.Fatalf("expected empty group for nil entries, got %q", empty)
 	}
 }
+
+func TestRunBoundWorkspacePlanTick_ReportsOnlyChanges(t *testing.T) {
+	origGet, origEnv, origTick, origChanged := planGetBindingFn, planEnvFn, planTickFn, planTickChangedFn
+	t.Cleanup(func() {
+		planGetBindingFn, planEnvFn, planTickFn, planTickChangedFn = origGet, origEnv, origTick, origChanged
+	})
+	planGetBindingFn = func(context.Context, string) (string, error) { return "573761b6c268", nil }
+	planEnvFn = func(context.Context, string, bool) (planmachine.Env, error) { return planmachine.Env{}, nil }
+	var told []string
+	planTickChangedFn = func(slug string) { told = append(told, slug) }
+
+	for _, changed := range []bool{false, true} {
+		planTickFn = func(context.Context, planmachine.Env, string, planmachine.TickOptions) (planmachine.TickResult, error) {
+			return planmachine.TickResult{Changed: changed}, nil
+		}
+		if _, err := runBoundWorkspacePlanTick(context.Background(), "work", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(told) != 1 || told[0] != "573761b6c268" {
+		t.Fatalf("plan changes reported = %v, want one", told)
+	}
+}

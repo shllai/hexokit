@@ -348,6 +348,8 @@ type sseHub struct {
 	// hostsGen is a monotonically increasing generation counter broadcast as
 	// `event: hosts` (`{"gen": N}`) whenever hosts.yaml mutates. Guarded by h.mu.
 	hostsGen uint64
+	// plansGen is the generation counter of `event: plans`. Guarded by h.mu.
+	plansGen uint64
 	// The guiEnabled/guiProbeAt/guiInfo/guiBackend/guiDisplay/guiWM/guiViewers/
 	// cachedGuiJSON group implements the host-global `event: gui` slot
 	// (mirroring the code-server slot). guiEnabled and guiGeometry are re-read
@@ -1806,6 +1808,35 @@ func (h *sseHub) notifyHostsChanged() {
 	}
 	ev := preRendered(hubEvent{kind: kindGlobal, typ: "hosts", data: string(jsonBytes)})
 	h.broadcastGlobalLocked(ev)
+}
+
+// stateClientCount is the number of live state-socket connections.
+func (h *sseHub) stateClientCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.stateConns)
+}
+
+// notifyPlansChanged broadcasts a global `event: plans` frame
+// (`{"gen": N, "projects": [slug]}`) naming the plans a client should refetch.
+// It carries no plan data and has no replay slot.
+func (h *sseHub) notifyPlansChanged(slugs []string) {
+	projects := slices.DeleteFunc(append([]string{}, slugs...), func(s string) bool { return s == "" })
+	slices.Sort(projects)
+	projects = slices.Compact(projects)
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.plansGen++
+	jsonBytes, err := json.Marshal(struct {
+		Gen      uint64   `json:"gen"`
+		Projects []string `json:"projects"`
+	}{Gen: h.plansGen, Projects: projects})
+	if err != nil {
+		slog.Warn("plans broadcast marshal failed", "err", err)
+		return
+	}
+	h.broadcastGlobalLocked(preRendered(hubEvent{kind: kindGlobal, typ: "plans", data: string(jsonBytes)}))
 }
 
 // broadcastGlobalLocked fans a host-global event out to every live state-socket

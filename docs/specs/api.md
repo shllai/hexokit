@@ -953,6 +953,144 @@ omit `Origin`.
 
 ---
 
+### Plans
+
+The Plan Machine's HTTP surface. Each request joins Linear (the plan), tmux
+(`@rk_srv_plan_project` bindings and `@rk_win_plan_issue` tabs) and the cached
+PR status; the daemon stores nothing of its own. Linear reads go through one
+in-memory cache shared by every workspace and viewer. The Linear key is read on
+each use (`LINEAR_API_KEY`, else the file `xk plan auth set` writes), so a key
+set after startup needs no restart. It never appears in a response or log.
+
+**Common rules**
+
+- `{id}` is a project slugId or UUID (`^[A-Za-z0-9-]{1,64}$`); `{key}` is an
+  issue identifier (`^[A-Z][A-Z0-9]*-[0-9]+$`). Both, plus `server` and
+  `session`, are validated before any subprocess or Linear call.
+- Errors are `{"error": "..."}`: `400` invalid input, `404` unknown plan or an
+  issue not in that plan, `409` the action does not apply, `502` Linear failed,
+  `503` no Linear key.
+- Request bodies are capped at 64 KiB. All mutations are `POST`.
+- `woke` lists `{"workspace", "loop"}` for each bound workspace whose cron wake
+  marker was requested. `loop: false` means no operator-loop cron entry will
+  consume it.
+
+#### `GET /api/plans`
+
+The plans bound to at least one live workspace. Unbound Linear projects are not
+listed.
+
+```json
+{"configured": true, "plans": [{
+  "slug_id": "573761b6c268", "name": "Plan to Plan", "url": "https://linear.app/...",
+  "workspaces": ["hexokit"],
+  "counts": {"needs_you": 1, "ai_ready": 0, "running": 1, "in_review": 0,
+             "waiting_capacity": 0, "blocked": 1, "backlog": 5, "done": 5},
+  "hitl_quiescent": false, "plan_complete": false, "fetched_at": "2026-12-25T17:43:07Z"
+}]}
+```
+
+Without a key the response is `200` with `configured: false`, and each row
+carries only `slug_id` and `workspaces`. A plan that fails to load carries
+`error` on its own row.
+
+#### `GET /api/plans/{id}`
+
+```json
+{
+  "project": {"slug_id": "...", "name": "...", "url": "...", "content": "...",
+              "policy": {"authority": "build", "merge_mode": "cherry-pick-ladder",
+                         "review_cap": 3, "default_repo": "hexokit"}},
+  "workspaces": ["hexokit"],
+  "issues": [{
+    "identifier": "SHL-8", "title": "...", "url": "...", "description": "...",
+    "kind": "build", "actor": "ai", "repo": "hexokit",
+    "canonical_state": "In Progress", "bucket": "AI_RUNNING", "unlock_count": 4, "reason": "",
+    "blocks": ["SHL-12"], "blocked_by": ["SHL-6"], "unmet_blockers": [], "canceled_blockers": [],
+    "result": null,
+    "tabs": [{"server": "hexokit", "session": "hexokit", "window_id": "@12",
+              "name": "plan-shl-8", "agent_state": "active"}],
+    "pr": {"number": 1518, "url": "...", "state": "open", "is_draft": true,
+           "checks": "pending", "review": "none"}
+  }],
+  "human_queue": ["SHL-14"],
+  "hitl_quiescent": false, "plan_complete": false, "fetched_at": "..."
+}
+```
+
+- `human_queue` is already ranked; clients do not re-sort it.
+- `bucket` is one of `AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `HITL_ACTIONABLE`,
+  `WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`, `CONTAINER`, `DONE`, `CANCELED`.
+- `result` is `{comment_id, body, hash, updated_at}` or `null`. Other comments
+  are not returned.
+- `pr` comes from the issue's live tab, else from a cached PR naming the issue
+  key in its title or head branch, or is `null`. No `gh` call is made. The cache
+  covers the viewer's own PRs, so another author's PR shows only while its tab
+  is live.
+- A workspace whose tabs cannot be listed contributes no tabs.
+
+#### `POST /api/plans/{id}/bind`
+
+Body `{"server": "<workspace>"}`. Stores the canonical slugId on the workspace,
+overwriting any earlier binding, and wakes it. `200`:
+`{"workspace", "slug_id", "name", "previous"}`. `403` for `rk-daemon`; `404` for
+a workspace that is not running (none is created).
+
+#### `POST /api/plans/{id}/refresh`
+
+Refetches the plan past the cache, starts the throttled PR refresh of
+`POST /api/status/refresh`, and returns the `GET /api/plans/{id}` body.
+
+#### `POST /api/plans/{id}/issues/{key}/answer`
+
+Body `{"result": "<markdown>", "gist": "<optional one line>"}`. For `decision`
+and `gate` issues only; other kinds, and issues already Done, Canceled or
+Duplicate, return `409`. In order: post the `## Result` comment (skipped when
+the current one already matches), add the `## Decisions So Far` bullet
+(decisions only; `gist` defaults to the result's first content line), move the
+issue to Done, then wake the bound workspaces. A failed step stops the sequence
+with the issue still open, and repeating the request completes it. `200`:
+`{"issue", "state": "Done", "result": {...}, "woke": [...]}`.
+
+#### `POST /api/plans/{id}/issues/{key}/state`
+
+Body `{"state": "Backlog" | "Ready" | "Needs Input" | "Canceled"}` (`Todo` is
+`Ready`). `Done` returns `400` pointing at `/answer`; `In Progress` and
+`In Review` return `400`. `200`: `{"issue", "state", "woke"}`.
+
+#### `POST /api/plans/{id}/issues/{key}/chart`
+
+Body, all optional: `{"server", "session", "agent_preset"}`. Focuses the issue's
+live tab if a bound workspace has one; otherwise spawns a tab in the repo
+checkout (no worktree) prompted with the plan's map, the issue and its upstream
+results, and links it to the issue. The prompt tells the agent to record nothing
+until the human confirms. `200`: `{"server", "session", "window_id", "created"}`.
+
+- `server` defaults to the only bound workspace: several with none named is
+  `400`; an unbound one, or no bound workspace, is `409`.
+- `session` defaults to the workspace's first user session.
+- `409` also when no repo can be resolved for the issue.
+- `500` when a bound workspace's tabs cannot be listed, or the new tab cannot be
+  linked (it is killed).
+
+The spawn may exceed the 5s tmux bound, like `POST /api/riff`.
+
+#### `plans` event (`/ws/state`)
+
+```json
+{"op": "event", "kind": "global", "type": "plans", "data": {"gen": 7, "projects": ["573761b6c268"]}}
+```
+
+An invalidation only: clients fetch on connect and refetch the named plans.
+`gen` increases for the daemon's lifetime, there is no replay, and one change
+may be announced twice. It follows every successful mutation and refresh, a
+daemon tick that wrote to Linear, and any difference a watcher finds in
+bindings, plan tabs or PR status (checked every 10s) or in Linear itself
+(probed at most every 30s per plan). The watcher reads nothing while no state
+socket is connected.
+
+---
+
 ### SPA Fallback
 
 #### `GET /*` (catch-all, lowest priority)
@@ -1076,6 +1214,13 @@ omit `Origin`.
 | `POST` `GET` `DELETE` | `/mcp` | `mcp.go` | MCP streamable-HTTP transport (Constitution IX exception, see § MCP) |
 | `POST` | `/api/openai-mcp/key` | `openaimcp.go` | ChatGPT connector runtime key: `{"key":"sk-…"}` writes the `0600` key file, `{"key":""}` clears it; answers `{ok, keySet}`, never the key ([`openai-mcp.md`](openai-mcp.md) § Settings) |
 | `POST` | `/api/openai-mcp/restart` | `openaimcp.go` | Kill and re-ensure the connector's tunnel-client; `409` while `openai_mcp.enabled` is off |
+| `GET` | `/api/plans` | `plans_view.go` | Plans bound to a live workspace, with bucket counts (§ Plans) |
+| `GET` | `/api/plans/{id}` | `plans_view.go` | Joined plan detail: issues, buckets, tabs, PRs |
+| `POST` | `/api/plans/{id}/bind` | `plans.go` | Bind a workspace to the plan (`{server}`) |
+| `POST` | `/api/plans/{id}/refresh` | `plans.go` | Bypass the plan cache and refresh PR status |
+| `POST` | `/api/plans/{id}/issues/{key}/answer` | `plans.go` | Record a decision or gate answer (`{result, gist?}`) |
+| `POST` | `/api/plans/{id}/issues/{key}/state` | `plans.go` | Move an issue to a permitted state (`{state}`) |
+| `POST` | `/api/plans/{id}/issues/{key}/chart` | `plans_chart.go` | Focus or spawn the issue's tab |
 | `GET` | `/*` | `spa.go` | SPA static + fallback |
 
 ### Built-in board names

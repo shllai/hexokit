@@ -56,13 +56,13 @@ type Env struct {
 
 // Tick executes one pure deterministic state-machine pass (zero LLM calls):
 //
-//	1. SNAPSHOT   — read Linear graph, Autopilot queue, live panes
-//	2. RECONCILE  — verify GitHub PRs & ## Result comments, repair crashes,
-//	                catch escalations & fail-closed Canceled blockers
-//	3. PROMOTE    — move unblocked Human decision/gate issues to Needs Input
-//	4. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
-//	5. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
-//	6. QUIESCE    — deduped HITL notify, plan-complete signal, wake if chained
+//  1. SNAPSHOT   — read Linear graph, Autopilot queue, live panes
+//  2. RECONCILE  — verify GitHub PRs & ## Result comments, repair crashes,
+//     catch escalations & fail-closed Canceled blockers
+//  3. PROMOTE    — move unblocked Human decision/gate issues to Needs Input
+//  4. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
+//  5. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
+//  6. QUIESCE    — deduped HITL notify, plan-complete signal, wake if chained
 func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (TickResult, error) {
 	if env.Linear == nil {
 		return TickResult{}, errors.New("planmachine: Linear client is required")
@@ -295,13 +295,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 	// ── 4 & 5. CLASSIFY, RANK & DISPATCH AI_READY WORK ───────────────────────
 	preDispatch := linear.ComputeFrontier(g)
-	activeWorkers := len(preDispatch.Running)
-	openUnreviewedPRs := 0
-	for _, ci := range preDispatch.InReview {
-		if ci.Issue.Kind == linear.KindBuild {
-			openUnreviewedPRs++
-		}
-	}
+	capacity := NewCapacity(preDispatch, opts.MaxWorkers)
 
 	var newlyDispatched bool
 	for _, ci := range preDispatch.AIFrontier {
@@ -310,12 +304,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		if _, exists := queueByID[itemID]; exists {
 			continue
 		}
-		if activeWorkers >= opts.MaxWorkers {
-			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (worker cap %d)", iss.Identifier, opts.MaxWorkers))
-			continue
-		}
-		if iss.Kind == linear.KindBuild && policy.ReviewCap > 0 && openUnreviewedPRs >= policy.ReviewCap {
-			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (review_cap %d reached)", iss.Identifier, policy.ReviewCap))
+		if reason := capacity.Hold(iss.Kind); reason != "" {
+			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (%s)", iss.Identifier, reason))
 			continue
 		}
 
@@ -367,7 +357,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				Applied:  false,
 			})
 			res.Changed = true
-			activeWorkers++
+			capacity.Take()
 			continue
 		}
 
@@ -419,7 +409,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		})
 		res.Changed = true
 		newlyDispatched = true
-		activeWorkers++
+		capacity.Take()
 	}
 
 	// ── 6. QUIESCENCE & NOTIFICATIONS ────────────────────────────────────────

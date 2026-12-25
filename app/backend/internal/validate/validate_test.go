@@ -1138,3 +1138,47 @@ func TestValidatePRNumber(t *testing.T) {
 		}
 	}
 }
+
+func TestValidatePlanID(t *testing.T) {
+	tests := []struct {
+		raw   string
+		valid bool
+	}{
+		{"573761b6c268", true},
+		{"0b9c2f4e-1a2b-4c3d-8e9f-001122334455", true},
+		{strings.Repeat("a", 64), true},
+		{strings.Repeat("a", 65), false},
+		{"", false},
+		{"a b", false},
+		{"../etc", false},
+		{"abc;rm", false},
+	}
+	for _, tc := range tests {
+		if got := ValidatePlanID(tc.raw) == ""; got != tc.valid {
+			t.Errorf("ValidatePlanID(%q) valid = %v, want %v", tc.raw, got, tc.valid)
+		}
+	}
+}
+
+func TestValidateIssueKey(t *testing.T) {
+	tests := []struct {
+		raw   string
+		valid bool
+	}{
+		{"SHL-8", true},
+		{"A1-100", true},
+		{"", false},
+		{"shl-8", false},
+		{"SHL8", false},
+		{"SHL-", false},
+		{"-8", false},
+		{"1SHL-8", false},
+		{"SHL-8 ", false},
+		{"SHL-8;rm", false},
+	}
+	for _, tc := range tests {
+		if got := ValidateIssueKey(tc.raw) == ""; got != tc.valid {
+			t.Errorf("ValidateIssueKey(%q) valid = %v, want %v", tc.raw, got, tc.valid)
+		}
+	}
+}
