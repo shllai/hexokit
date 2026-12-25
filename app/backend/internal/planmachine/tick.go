@@ -242,6 +242,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 					note := fmt.Sprintf("Escalated by Plan Machine: PR #%d (%s) closed without merging.", pr.Number, pr.URL)
 					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, fmt.Sprintf("PR #%d closed unmerged", pr.Number), pr.URL, "")
 					continue
+
+				case PRNone:
+					// No PR opened yet; fall through to check worker escalation below.
 				}
 			}
 		}
