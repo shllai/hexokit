@@ -23,4 +23,5 @@ func wireOperatorLoop(deps *cron.Deps, resolveSelf func() (string, error)) {
 	deps.LoopLogged = operatorloop.MarkLogged
 	deps.LoopSeed = operatorloop.StateFileExists
 	deps.LoopIdleRecheck = operatorloop.IdleRecheck
+	operatorloop.PlanTickHook = runBoundWorkspacePlanTick
 }

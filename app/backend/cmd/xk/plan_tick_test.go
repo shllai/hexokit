@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"hexokit/internal/linear"
+	"hexokit/internal/planmachine"
+)
+
+func TestPlanTickCLI_DryRunJSONAndHumanOutput(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
+	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	bindings["work-ws"] = "573761b6c268"
+
+	origTick := planTickFn
+	origEnv := planEnvFn
+	t.Cleanup(func() {
+		planTickFn = origTick
+		planEnvFn = origEnv
+	})
+
+	var gotSlug string
+	var gotOpts planmachine.TickOptions
+	planEnvFn = func(_ context.Context, server string, _ bool) (planmachine.Env, error) {
+		return planmachine.Env{Workspace: server}, nil
+	}
+	planTickFn = func(_ context.Context, env planmachine.Env, slug string, opts planmachine.TickOptions) (planmachine.TickResult, error) {
+		gotSlug = slug
+		gotOpts = opts
+		return planmachine.TickResult{
+			ProjectSlug:   slug,
+			ProjectName:   "Plan to Plan",
+			Workspace:     env.Workspace,
+			DryRun:        opts.DryRun,
+			Changed:       true,
+			HITLQuiescent: true,
+			Actions: []planmachine.Action{
+				{Kind: planmachine.ActionPromoteHITL, IssueKey: "SHL-5", Detail: "unblocked decision (unlocks 2)", Applied: !opts.DryRun},
+			},
+			WaitingCapacity: []string{"SHL-9 (review_cap 3 reached)"},
+			Frontier: linear.FrontierSummary{
+				HumanFrontier: []linear.ClassifiedIssue{{Issue: linear.Issue{Identifier: "SHL-5"}}},
+			},
+		}, nil
+	}
+
+	// JSON dry-run resolving slug from bound workspace.
+	out, err := runPlanCLI(t, "", "tick", "--dry-run", "--max-workers", "2", "--json")
+	if err != nil {
+		t.Fatalf("plan tick --dry-run --json failed: %v (%s)", err, out)
+	}
+	if gotSlug != "573761b6c268" || !gotOpts.DryRun || gotOpts.MaxWorkers != 2 {
+		t.Fatalf("unexpected tick args: slug=%q opts=%+v", gotSlug, gotOpts)
+	}
+	var env struct {
+		OK     bool                   `json:"ok"`
+		Result planmachine.TickResult `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("unmarshal tick json: %v\n%s", err, out)
+	}
+	if !env.OK || !env.Result.DryRun || !env.Result.HITLQuiescent || len(env.Result.Actions) != 1 {
+		t.Fatalf("unexpected tick result envelope: %+v", env)
+	}
+
+	// Human output check.
+	human, err := runPlanCLI(t, "", "tick", "573761b6c268")
+	if err != nil {
+		t.Fatalf("plan tick human failed: %v (%s)", err, human)
+	}
+	if !strings.Contains(human, "promote_hitl") || !strings.Contains(human, "HITL QUIESCENT") || !strings.Contains(human, "review_cap 3 reached") {
+		t.Fatalf("unexpected human output:\n%s", human)
+	}
+}
+
+func TestRunBoundWorkspacePlanTick_SkipsUnboundWorkspace(t *testing.T) {
+	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {})
+	origTick := planTickFn
+	origEnv := planEnvFn
+	t.Cleanup(func() {
+		planTickFn = origTick
+		planEnvFn = origEnv
+	})
+
+	tickCalls := 0
+	planEnvFn = func(_ context.Context, server string, _ bool) (planmachine.Env, error) {
+		return planmachine.Env{Workspace: server}, nil
+	}
+	planTickFn = func(_ context.Context, _ planmachine.Env, slug string, _ planmachine.TickOptions) (planmachine.TickResult, error) {
+		tickCalls++
+		return planmachine.TickResult{ProjectSlug: slug, Changed: true}, nil
+	}
+
+	// Unbound workspace -> zero Linear/tick calls.
+	changed, err := runBoundWorkspacePlanTick(context.Background(), "unbound-ws", "clock")
+	if err != nil || changed || tickCalls != 0 {
+		t.Fatalf("unbound workspace should no-op: changed=%v err=%v calls=%d", changed, err, tickCalls)
+	}
+
+	// Bound workspace -> invokes planTickFn once.
+	bindings["bound-ws"] = "573761b6c268"
+	changed, err = runBoundWorkspacePlanTick(context.Background(), "bound-ws", "wake")
+	if err != nil || !changed || tickCalls != 1 {
+		t.Fatalf("bound workspace should run tick: changed=%v err=%v calls=%d", changed, err, tickCalls)
+	}
+}

@@ -1,0 +1,521 @@
+package planmachine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"hexokit/internal/autopilot"
+	"hexokit/internal/linear"
+	"hexokit/internal/operator"
+)
+
+// LinearClient is the minimal Linear API surface required by Tick.
+// *linear.Client satisfies it directly.
+type LinearClient interface {
+	GetProjectGraph(ctx context.Context, idOrSlug string) (*linear.PlanGraph, error)
+	GetTeamSchema(ctx context.Context, teamID string) (linear.TeamSchema, error)
+	GetIssue(ctx context.Context, keyOrID string) (linear.Issue, error)
+	UpdateIssueState(ctx context.Context, issueID, stateID string) (linear.Issue, error)
+	CreateComment(ctx context.Context, issueID, body string) (linear.Comment, error)
+}
+
+// Env holds all external dependencies for one deterministic Tick pass.
+// Every field except Linear is optional or injectable so tests run fast and
+// offline with zero real tmux, GitHub, or Linear calls.
+type Env struct {
+	Linear    LinearClient
+	Workspace string
+
+	// ResolveRepo resolves an issue's repo label (or project default_repo) to
+	// a local git repository root path (production: internal/hop -> fallback
+	// workspace @rk_srv_operator_root).
+	ResolveRepo func(ctx context.Context, repoLabel, defaultRepo string) (string, error)
+	// HasFab reports whether repoPath contains a fab/ project directory.
+	HasFab func(repoPath string) bool
+
+	// Autopilot engine seams.
+	QueueSnapshot func(ctx context.Context) ([]autopilot.QueueSnapshotItem, error)
+	Enqueue       func(ctx context.Context, entries []autopilot.Entry, mode string) error
+	StepAutopilot func(ctx context.Context) error
+
+	// Live tmux pane view and tab binding helpers.
+	LivePanes func(ctx context.Context) (map[string]operator.PaneInfo, error)
+	StampTab  func(ctx context.Context, paneID, issueKey string) error
+	TabURL    func(ctx context.Context, paneID string) string
+
+	// GitHub PR/CI evidence probe.
+	PR PRProbe
+
+	// Out-of-band notification and operator wake hooks.
+	Notify func(ctx context.Context, title, body string)
+	Dedupe *NotifyDedupe
+	Wake   func(ctx context.Context, reason string)
+}
+
+// Tick executes one pure deterministic state-machine pass (zero LLM calls):
+//
+//	1. SNAPSHOT   — read Linear graph, Autopilot queue, live panes
+//	2. RECONCILE  — verify GitHub PRs & ## Result comments, repair crashes,
+//	                catch escalations & fail-closed Canceled blockers
+//	3. PROMOTE    — move unblocked Human decision/gate issues to Needs Input
+//	4. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
+//	5. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
+//	6. QUIESCE    — deduped HITL notify, plan-complete signal, wake if chained
+func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (TickResult, error) {
+	if env.Linear == nil {
+		return TickResult{}, errors.New("planmachine: Linear client is required")
+	}
+	if opts.MaxWorkers <= 0 {
+		opts.MaxWorkers = DefaultMaxWorkers
+	}
+
+	// ── 1. SNAPSHOT ──────────────────────────────────────────────────────────
+	g, err := env.Linear.GetProjectGraph(ctx, projectSlug)
+	if err != nil {
+		return TickResult{}, fmt.Errorf("fetch Linear project graph: %w", err)
+	}
+	res := TickResult{
+		ProjectSlug: g.Project.SlugID,
+		ProjectName: g.Project.Name,
+		Workspace:   env.Workspace,
+		DryRun:      opts.DryRun,
+		Actions:     []Action{},
+	}
+
+	teamID := resolvePrimaryTeamID(g)
+	if teamID == "" {
+		return res, fmt.Errorf("project %s has no associated Linear team", g.Project.SlugID)
+	}
+	schema, err := env.Linear.GetTeamSchema(ctx, teamID)
+	if err != nil {
+		return res, fmt.Errorf("fetch team schema: %w", err)
+	}
+
+	queueByID := map[string]autopilot.QueueSnapshotItem{}
+	if env.QueueSnapshot != nil {
+		items, qErr := env.QueueSnapshot(ctx)
+		if qErr != nil {
+			res.Warnings = append(res.Warnings, "autopilot snapshot: "+qErr.Error())
+		} else {
+			for _, it := range items {
+				queueByID[it.ID] = it
+			}
+		}
+	}
+
+	panes := map[string]operator.PaneInfo{}
+	if env.LivePanes != nil {
+		if p, pErr := env.LivePanes(ctx); pErr == nil && p != nil {
+			panes = p
+		}
+	}
+
+	policy := g.Project.Policy
+	if policy.Authority == "" {
+		policy = linear.DefaultPolicy()
+	}
+
+	// Helper to transition an issue in Linear AND update our in-memory graph so
+	// subsequent stages in the same pass see the fresh state immediately.
+	transitionIssue := func(idx int, targetState, comment string, kind ActionKind, detail, prURL, tabURL string) bool {
+		iss := &g.Issues[idx]
+		stID, ok := schema.FindStateID(targetState)
+		if !ok {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: team %s missing workflow state %q", iss.Identifier, schema.TeamKey, targetState))
+			return false
+		}
+		act := Action{
+			Kind:     kind,
+			IssueKey: iss.Identifier,
+			Detail:   detail,
+			Applied:  !opts.DryRun,
+			PRURL:    prURL,
+			TabURL:   tabURL,
+		}
+		if !opts.DryRun {
+			if comment != "" {
+				if _, cErr := env.Linear.CreateComment(ctx, iss.ID, comment); cErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s comment: %v", iss.Identifier, cErr))
+				}
+			}
+			if _, uErr := env.Linear.UpdateIssueState(ctx, iss.ID, stID); uErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s -> %s: %v", iss.Identifier, targetState, uErr))
+				return false
+			}
+		}
+		iss.StateName = targetState
+		iss.CanonicalState = linear.CanonicalState(targetState, "")
+		res.Actions = append(res.Actions, act)
+		res.Changed = true
+		return true
+	}
+
+	// ── 2. RECONCILE & VERIFY EVIDENCE ───────────────────────────────────────
+	for i := range g.Issues {
+		iss := &g.Issues[i]
+		if iss.CanonicalState == linear.StateDone || iss.CanonicalState == linear.StateCanceled || iss.CanonicalState == linear.StateDuplicate {
+			if env.Dedupe != nil {
+				env.Dedupe.Clear(hitlKey(g.Project.SlugID, iss.Identifier))
+			}
+			continue
+		}
+
+		apItem, hasAP := queueByID[AutopilotItemID(iss.Identifier)]
+
+		// Crash recovery: if a Ready AI issue already has an active Autopilot
+		// entry (daemon died between Enqueue and Linear UpdateIssueState),
+		// repair Linear to In Progress without spawning a duplicate tab.
+		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done && len(apItem.EscalatedKeys) == 0 {
+			tabURL := stampAndResolveTab(ctx, env, apItem.Pane, iss.Identifier, opts.DryRun)
+			transitionIssue(i, linear.StateInProgress, "", ActionRepairClaim, "repaired Linear state to In Progress (existing autopilot attempt)", "", tabURL)
+			continue
+		}
+
+		if iss.CanonicalState != linear.StateInProgress && iss.CanonicalState != linear.StateInReview {
+			continue
+		}
+
+		// Keep @rk_win_plan_issue stamped on live worker tabs.
+		if hasAP && apItem.Pane != "" {
+			if _, alive := panes[apItem.Pane]; alive {
+				_ = stampAndResolveTab(ctx, env, apItem.Pane, iss.Identifier, opts.DryRun)
+			}
+		}
+
+		// Reconcile AI `build` issues directly against GitHub PR/CI truth.
+		if iss.Kind == linear.KindBuild && env.PR != nil {
+			repoDir := ""
+			if hasAP && apItem.Repo != "" {
+				repoDir = apItem.Repo
+			} else if env.ResolveRepo != nil {
+				if r, rErr := env.ResolveRepo(ctx, iss.Repo, policy.DefaultRepo); rErr == nil {
+					repoDir = r
+				}
+			}
+			branch := ""
+			if hasAP {
+				branch = apItem.Branch
+			}
+			pr, prErr := env.PR.FindIssuePR(ctx, repoDir, branch, iss.Identifier)
+			if prErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s PR probe: %v", iss.Identifier, prErr))
+			} else {
+				switch pr.State {
+				case PRMerged:
+					var fallbackComment string
+					if iss.Result == nil {
+						fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
+					}
+					transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d verified merged on GitHub", pr.Number), pr.URL, "")
+					continue
+
+				case PROpen:
+					effMode := effectiveIssueMode(*iss, policy)
+					if policy.Authority == linear.AuthorityDeliver && effMode == linear.MergeModeMergeAuto && !pr.IsDraft && pr.ChecksGreen {
+						if !opts.DryRun {
+							if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
+								res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
+							} else {
+								var fallbackComment string
+								if iss.Result == nil {
+									fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
+								}
+								res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("auto-merged green PR #%d", pr.Number), Applied: true, PRURL: pr.URL})
+								transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + merge-auto)", pr.Number), pr.URL, "")
+								continue
+							}
+						} else {
+							res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("would auto-merge green PR #%d", pr.Number), Applied: false, PRURL: pr.URL})
+							res.Changed = true
+						}
+					}
+					if iss.CanonicalState != linear.StateInReview {
+						if _, hasInReview := schema.FindStateID(linear.StateInReview); hasInReview {
+							transitionIssue(i, linear.StateInReview, "", ActionMarkInReview, fmt.Sprintf("PR #%d open on GitHub", pr.Number), pr.URL, "")
+						}
+					}
+					continue
+
+				case PRClosed:
+					note := fmt.Sprintf("Escalated by Plan Machine: PR #%d (%s) closed without merging.", pr.Number, pr.URL)
+					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, fmt.Sprintf("PR #%d closed unmerged", pr.Number), pr.URL, "")
+					continue
+				}
+			}
+		}
+
+		// Reconcile AI `research` / `prototype` issues by ## Result comment + finished worker.
+		if iss.Kind == linear.KindResearch || iss.Kind == linear.KindPrototype {
+			workerFinished := !hasAP || apItem.Done || workerIdleOrGone(apItem, panes)
+			if iss.Result != nil && workerFinished {
+				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment", "", "")
+				continue
+			}
+		}
+
+		// Escalate stuck/failed Autopilot workers (after engine's 1 respawn).
+		if hasAP && len(apItem.EscalatedKeys) > 0 {
+			reason := strings.Join(apItem.EscalatedKeys, "; ")
+			note := fmt.Sprintf("Escalated by Plan Machine: worker failed/escalated (%s).", reason)
+			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "autopilot escalated: "+reason, "", "")
+			continue
+		}
+	}
+
+	// Fail-closed Canceled blocker check across open Ready / In Progress leaves.
+	initialFrontier := linear.ComputeFrontier(g)
+	idxByKey := make(map[string]int, len(g.Issues))
+	for i := range g.Issues {
+		idxByKey[g.Issues[i].Identifier] = i
+	}
+	for _, ci := range initialFrontier.HumanFrontier {
+		if len(ci.CanceledBlockers) > 0 && ci.Issue.CanonicalState != linear.StateNeedsInput {
+			idx := idxByKey[ci.Issue.Identifier]
+			note := fmt.Sprintf("Fail-closed by Plan Machine: blocker %s was Canceled. Remove the dependency edge or cancel this issue.", strings.Join(ci.CanceledBlockers, ", "))
+			transitionIssue(idx, linear.StateNeedsInput, note, ActionFailClosed, ci.Reason, "", "")
+		}
+	}
+
+	// ── 3. PROMOTE UNBLOCKED HITLs ───────────────────────────────────────────
+	midFrontier := linear.ComputeFrontier(g)
+	for _, ci := range midFrontier.HumanFrontier {
+		if ci.Issue.Actor == linear.ActorHuman && ci.Issue.CanonicalState == linear.StateReady {
+			idx := idxByKey[ci.Issue.Identifier]
+			transitionIssue(idx, linear.StateNeedsInput, "", ActionPromoteHITL, fmt.Sprintf("unblocked %s (unlocks %d)", ci.Issue.Kind, ci.UnlockCount), "", "")
+		}
+	}
+
+	// ── 4 & 5. CLASSIFY, RANK & DISPATCH AI_READY WORK ───────────────────────
+	preDispatch := linear.ComputeFrontier(g)
+	activeWorkers := len(preDispatch.Running)
+	openUnreviewedPRs := 0
+	for _, ci := range preDispatch.InReview {
+		if ci.Issue.Kind == linear.KindBuild {
+			openUnreviewedPRs++
+		}
+	}
+
+	var newlyDispatched bool
+	for _, ci := range preDispatch.AIFrontier {
+		iss := ci.Issue
+		itemID := AutopilotItemID(iss.Identifier)
+		if _, exists := queueByID[itemID]; exists {
+			continue
+		}
+		if activeWorkers >= opts.MaxWorkers {
+			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (worker cap %d)", iss.Identifier, opts.MaxWorkers))
+			continue
+		}
+		if iss.Kind == linear.KindBuild && policy.ReviewCap > 0 && openUnreviewedPRs >= policy.ReviewCap {
+			res.WaitingCapacity = append(res.WaitingCapacity, fmt.Sprintf("%s (review_cap %d reached)", iss.Identifier, policy.ReviewCap))
+			continue
+		}
+
+		// Resolve target repo path via hop / workspace operator root.
+		repoPath := ""
+		if env.ResolveRepo != nil {
+			r, rErr := env.ResolveRepo(ctx, iss.Repo, policy.DefaultRepo)
+			if rErr != nil || strings.TrimSpace(r) == "" {
+				idx := idxByKey[iss.Identifier]
+				msg := fmt.Sprintf("Escalated by Plan Machine: cannot resolve target repo %q (%v).", iss.Repo, rErr)
+				transitionIssue(idx, linear.StateNeedsInput, msg, ActionEscalate, "unresolvable repo: "+iss.Repo, "", "")
+				continue
+			}
+			repoPath = r
+		}
+
+		// Claim-before-spawn guard: re-read issue from Linear before spawning
+		// to prevent duplicate spawns across hosts or concurrent ticks.
+		if !opts.DryRun {
+			fresh, fErr := env.Linear.GetIssue(ctx, iss.ID)
+			if fErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim check: %v", iss.Identifier, fErr))
+				continue
+			}
+			if fresh.CanonicalState != linear.StateReady {
+				continue
+			}
+		}
+
+		// Enqueue into Autopilot with depends_on: [] (Plan Machine owns DAG readiness).
+		packet := BuildContextPacket(g, iss)
+		plain := IsPlainIssue(iss, repoPath, env.HasFab)
+		emptyDeps := []string{}
+		entry := autopilot.Entry{
+			ID:        itemID,
+			Repo:      repoPath,
+			Task:      packet,
+			Plain:     plain,
+			DependsOn: &emptyDeps,
+		}
+		effMode := effectiveIssueMode(iss, policy)
+
+		idx := idxByKey[iss.Identifier]
+		if opts.DryRun {
+			res.Actions = append(res.Actions, Action{
+				Kind:     ActionDispatch,
+				IssueKey: iss.Identifier,
+				Detail:   fmt.Sprintf("would dispatch %s (plain=%v, repo=%s, unlocks=%d)", iss.Kind, plain, repoPath, ci.UnlockCount),
+				Applied:  false,
+			})
+			res.Changed = true
+			activeWorkers++
+			continue
+		}
+
+		// Transition Linear to In Progress first (claim guard), then enqueue.
+		stID, ok := schema.FindStateID(linear.StateInProgress)
+		if !ok {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: missing In Progress state", iss.Identifier))
+			continue
+		}
+		if _, uErr := env.Linear.UpdateIssueState(ctx, iss.ID, stID); uErr != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim In Progress: %v", iss.Identifier, uErr))
+			continue
+		}
+		if env.Enqueue != nil {
+			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMode); qErr != nil {
+				// Roll back Linear claim to Ready so the next pass can retry cleanly.
+				if readyID, rOK := schema.FindStateID(linear.StateReady); rOK {
+					_, _ = env.Linear.UpdateIssueState(ctx, iss.ID, readyID)
+				}
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
+				continue
+			}
+		}
+
+		// Refresh queue snapshot briefly to stamp @rk_win_plan_issue on the newly opened tab.
+		var tabURL string
+		if env.QueueSnapshot != nil {
+			if freshQ, err := env.QueueSnapshot(ctx); err == nil {
+				for _, qit := range freshQ {
+					if qit.ID == itemID && qit.Pane != "" {
+						tabURL = stampAndResolveTab(ctx, env, qit.Pane, iss.Identifier, false)
+						break
+					}
+				}
+			}
+		}
+		if tabURL != "" {
+			_, _ = env.Linear.CreateComment(ctx, iss.ID, fmt.Sprintf("Dispatched in HexoKit workspace `%s`: %s", env.Workspace, tabURL))
+		}
+
+		g.Issues[idx].StateName = linear.StateInProgress
+		g.Issues[idx].CanonicalState = linear.StateInProgress
+		res.Actions = append(res.Actions, Action{
+			Kind:     ActionDispatch,
+			IssueKey: iss.Identifier,
+			Detail:   fmt.Sprintf("dispatched %s (plain=%v, unlocks=%d)", iss.Kind, plain, ci.UnlockCount),
+			Applied:  true,
+			TabURL:   tabURL,
+		})
+		res.Changed = true
+		newlyDispatched = true
+		activeWorkers++
+	}
+
+	// ── 6. QUIESCENCE & NOTIFICATIONS ────────────────────────────────────────
+	finalFrontier := linear.ComputeFrontier(g)
+	res.Frontier = finalFrontier
+	res.HITLQuiescent = finalFrontier.HITLQuiescent
+	res.PlanComplete = finalFrontier.PlanComplete
+
+	if finalFrontier.PlanComplete {
+		key := fmt.Sprintf("plan-complete:%s", g.Project.SlugID)
+		if env.Dedupe == nil || env.Dedupe.Mark(key) {
+			res.Actions = append(res.Actions, Action{
+				Kind:    ActionPlanComplete,
+				Detail:  fmt.Sprintf("all %d plan issues verified Done", len(finalFrontier.Done)),
+				Applied: !opts.DryRun,
+			})
+			if !opts.DryRun && env.Notify != nil {
+				env.Notify(ctx, "Plan Complete: "+g.Project.Name, fmt.Sprintf("All %d issues verified Done. Ready for goal-level check.", len(finalFrontier.Done)))
+			}
+		}
+	} else if len(finalFrontier.HumanFrontier) > 0 {
+		var newlySurfaced []linear.ClassifiedIssue
+		for _, ci := range finalFrontier.HumanFrontier {
+			k := hitlKey(g.Project.SlugID, ci.Issue.Identifier)
+			if env.Dedupe == nil || env.Dedupe.Mark(k) {
+				newlySurfaced = append(newlySurfaced, ci)
+			}
+		}
+		if len(newlySurfaced) > 0 {
+			top := newlySurfaced[0]
+			detail := fmt.Sprintf("%d human blocker(s); top: %s (unlocks %d)", len(finalFrontier.HumanFrontier), top.Issue.Identifier, top.UnlockCount)
+			if finalFrontier.HITLQuiescent {
+				detail += " — HITL Quiescent (0 AI running)"
+			}
+			res.Actions = append(res.Actions, Action{
+				Kind:     ActionNotifyHITL,
+				IssueKey: top.Issue.Identifier,
+				Detail:   detail,
+				Applied:  !opts.DryRun,
+			})
+			if !opts.DryRun && env.Notify != nil {
+				env.Notify(ctx, fmt.Sprintf("Needs You (%d): %s", len(finalFrontier.HumanFrontier), g.Project.Name), detail)
+			}
+		}
+	}
+
+	// If any issue moved to Done and newly unblocked work may need a follow-up
+	// pass (e.g. after auto-merge or dispatch), wake the operator loop cleanly.
+	if !opts.DryRun && res.Changed && env.Wake != nil && (newlyDispatched || len(finalFrontier.AIFrontier) > 0) {
+		env.Wake(ctx, "plan-tick:"+g.Project.SlugID)
+	}
+
+	return res, nil
+}
+
+func resolvePrimaryTeamID(g *linear.PlanGraph) string {
+	if len(g.Project.Teams) > 0 && g.Project.Teams[0].ID != "" {
+		return g.Project.Teams[0].ID
+	}
+	for _, iss := range g.Issues {
+		if iss.TeamID != "" {
+			return iss.TeamID
+		}
+	}
+	return ""
+}
+
+func effectiveIssueMode(iss linear.Issue, pol linear.ProjectPolicy) string {
+	if iss.Mode != "" && iss.Mode != linear.MergeModePlain {
+		return iss.Mode
+	}
+	if pol.MergeMode != "" && pol.MergeMode != linear.MergeModePlain {
+		return pol.MergeMode
+	}
+	return linear.MergeModeCherryPickLadder
+}
+
+func workerIdleOrGone(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInfo) bool {
+	if ap.Pane == "" {
+		return true
+	}
+	p, ok := panes[ap.Pane]
+	if !ok {
+		return true
+	}
+	st := strings.ToLower(strings.TrimSpace(p.AgentState))
+	return st == "idle" || st == "stopped" || st == "exited"
+}
+
+func stampAndResolveTab(ctx context.Context, env Env, paneID, issueKey string, dryRun bool) string {
+	if paneID == "" {
+		return ""
+	}
+	if !dryRun && env.StampTab != nil {
+		_ = env.StampTab(ctx, paneID, issueKey)
+	}
+	if env.TabURL != nil {
+		return env.TabURL(ctx, paneID)
+	}
+	return ""
+}
+
+func hitlKey(slug, issueKey string) string {
+	return "hitl:" + slug + ":" + issueKey
+}

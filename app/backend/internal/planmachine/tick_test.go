@@ -1,0 +1,375 @@
+package planmachine
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"hexokit/internal/autopilot"
+	"hexokit/internal/linear"
+	"hexokit/internal/operator"
+)
+
+// fakeLinear is an in-memory LinearClient for deterministic multi-pass loop tests.
+type fakeLinear struct {
+	graph      *linear.PlanGraph
+	schema     linear.TeamSchema
+	comments   map[string][]string
+	stateCalls int
+}
+
+func newFakeLinear(pol linear.ProjectPolicy, issues ...linear.Issue) *fakeLinear {
+	return &fakeLinear{
+		graph: &linear.PlanGraph{
+			Project: linear.Project{
+				ID:      "proj-1",
+				Name:    "Test Plan",
+				SlugID:  "abc123def456",
+				URL:     "https://linear.app/shllai/project/test-abc123def456",
+				Content: "## Goal\nShip Plan Machine reliably.\n",
+				Teams:   []linear.TeamRef{{ID: "team-1", Key: "SHL", Name: "Shll"}},
+				Policy:  pol,
+			},
+			Issues: issues,
+		},
+		schema: linear.TeamSchema{
+			TeamID:  "team-1",
+			TeamKey: "SHL",
+			States: []linear.WorkflowState{
+				{ID: "st-backlog", Name: linear.StateBacklog, Type: "backlog"},
+				{ID: "st-ready", Name: linear.StateReady, Type: "unstarted"},
+				{ID: "st-needs", Name: linear.StateNeedsInput, Type: "unstarted"},
+				{ID: "st-prog", Name: linear.StateInProgress, Type: "started"},
+				{ID: "st-rev", Name: linear.StateInReview, Type: "started"},
+				{ID: "st-done", Name: linear.StateDone, Type: "completed"},
+				{ID: "st-cancel", Name: linear.StateCanceled, Type: "canceled"},
+			},
+		},
+		comments: map[string][]string{},
+	}
+}
+
+func (f *fakeLinear) GetProjectGraph(_ context.Context, _ string) (*linear.PlanGraph, error) {
+	cp := *f.graph
+	cp.Issues = make([]linear.Issue, len(f.graph.Issues))
+	copy(cp.Issues, f.graph.Issues)
+	return &cp, nil
+}
+
+func (f *fakeLinear) GetTeamSchema(_ context.Context, _ string) (linear.TeamSchema, error) {
+	return f.schema, nil
+}
+
+func (f *fakeLinear) GetIssue(_ context.Context, keyOrID string) (linear.Issue, error) {
+	for _, iss := range f.graph.Issues {
+		if iss.ID == keyOrID || iss.Identifier == keyOrID {
+			return iss, nil
+		}
+	}
+	return linear.Issue{}, context.DeadlineExceeded
+}
+
+func (f *fakeLinear) UpdateIssueState(_ context.Context, issueID, stateID string) (linear.Issue, error) {
+	f.stateCalls++
+	var stName, stType string
+	for _, st := range f.schema.States {
+		if st.ID == stateID {
+			stName, stType = st.Name, st.Type
+			break
+		}
+	}
+	for i := range f.graph.Issues {
+		if f.graph.Issues[i].ID == issueID {
+			f.graph.Issues[i].StateID = stateID
+			f.graph.Issues[i].StateName = stName
+			f.graph.Issues[i].StateType = stType
+			f.graph.Issues[i].CanonicalState = linear.CanonicalState(stName, stType)
+			return f.graph.Issues[i], nil
+		}
+	}
+	return linear.Issue{}, nil
+}
+
+func (f *fakeLinear) CreateComment(_ context.Context, issueID, body string) (linear.Comment, error) {
+	f.comments[issueID] = append(f.comments[issueID], body)
+	cm := linear.Comment{ID: "cm-new", Body: body, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	for i := range f.graph.Issues {
+		if f.graph.Issues[i].ID == issueID {
+			f.graph.Issues[i].Comments = append(f.graph.Issues[i].Comments, cm)
+			f.graph.Issues[i].Result = linear.ExtractResult(f.graph.Issues[i].Comments)
+		}
+	}
+	return cm, nil
+}
+
+type fakePRProbe struct {
+	prs    map[string]PRInfo
+	merged []int
+}
+
+func (p *fakePRProbe) FindIssuePR(_ context.Context, _, _, key string) (PRInfo, error) {
+	if pr, ok := p.prs[key]; ok {
+		return pr, nil
+	}
+	return PRInfo{State: PRNone}, nil
+}
+
+func (p *fakePRProbe) MergePR(_ context.Context, _ string, num int) error {
+	p.merged = append(p.merged, num)
+	return nil
+}
+
+func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
+	fl := newFakeLinear(
+		linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "hexokit"},
+		linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Benchmark renderer", Kind: linear.KindResearch, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, Blocks: []string{"SHL-2"}},
+		linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Build viewport", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1"}, Blocks: []string{"SHL-3"}},
+		linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Pick ship target", Kind: linear.KindDecision, Actor: linear.ActorHuman, CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-2"}},
+	)
+
+	var queue []autopilot.QueueSnapshotItem
+	var enqueued []autopilot.Entry
+	var stamped []string
+	var notifications []string
+	panes := map[string]operator.PaneInfo{}
+	prProbe := &fakePRProbe{prs: map[string]PRInfo{}}
+	dedupe := NewNotifyDedupe()
+
+	env := Env{
+		Linear:      fl,
+		Workspace:   "plan-ws",
+		ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+		HasFab:      func(string) bool { return true },
+		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return append([]autopilot.QueueSnapshotItem(nil), queue...), nil
+		},
+		Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+			for _, e := range entries {
+				enqueued = append(enqueued, e)
+				paneID := "%10"
+				if e.ID == "plan-shl-2" {
+					paneID = "%11"
+				}
+				queue = append(queue, autopilot.QueueSnapshotItem{ID: e.ID, Repo: e.Repo, Pane: paneID, Plain: e.Plain})
+				panes[paneID] = operator.PaneInfo{PaneID: paneID, AgentState: "working"}
+			}
+			return nil
+		},
+		LivePanes: func(_ context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
+		StampTab: func(_ context.Context, paneID, key string) error {
+			stamped = append(stamped, paneID+"="+key)
+			return nil
+		},
+		TabURL: func(_ context.Context, paneID string) string { return "https://host/plan-ws/#" + paneID },
+		PR:     prProbe,
+		Dedupe: dedupe,
+		Notify: func(_ context.Context, title, body string) { notifications = append(notifications, title+": "+body) },
+	}
+
+	// Pass 1: Dispatches SHL-1 (research -> plain=true, depends_on=[]).
+	r1, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 1: %v", err)
+	}
+	if len(enqueued) != 1 || enqueued[0].ID != "plan-shl-1" || !enqueued[0].Plain || len(*enqueued[0].DependsOn) != 0 {
+		t.Fatalf("unexpected Pass 1 enqueue: %+v", enqueued)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+		t.Fatalf("expected SHL-1 In Progress, got %s", fl.graph.Issues[0].CanonicalState)
+	}
+	if len(stamped) == 0 || stamped[0] != "%10=SHL-1" {
+		t.Fatalf("expected tab stamped with SHL-1, got %v", stamped)
+	}
+	if r1.HITLQuiescent {
+		t.Fatalf("should not be HITLQuiescent while SHL-1 is running")
+	}
+
+	// Simulate SHL-1 posting ## Result and going idle -> Pass 2 marks SHL-1 Done AND dispatches SHL-2 with SHL-1's Result!
+	_, _ = fl.CreateComment(context.Background(), "i1", "## Result\n\nWebGL is 3.4x faster.")
+	panes["%10"] = operator.PaneInfo{PaneID: "%10", AgentState: "idle"}
+
+	r2, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 2: %v", err)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateDone {
+		t.Fatalf("expected SHL-1 Done, got %s", fl.graph.Issues[0].CanonicalState)
+	}
+	if len(enqueued) != 2 || enqueued[1].ID != "plan-shl-2" || enqueued[1].Plain {
+		t.Fatalf("expected SHL-2 dispatched as fab build (plain=false), got %+v", enqueued)
+	}
+	if !strings.Contains(enqueued[1].Task, "WebGL is 3.4x faster.") {
+		t.Fatalf("expected SHL-1 ## Result injected into SHL-2 prompt:\n%s", enqueued[1].Task)
+	}
+	if !r2.Changed {
+		t.Fatalf("expected Pass 2 Changed=true")
+	}
+
+	// Simulate SHL-2 opening PR #42 -> Pass 3 moves SHL-2 to In Review.
+	prProbe.prs["SHL-2"] = PRInfo{Number: 42, URL: "https://github.com/org/repo/pull/42", Title: "Build viewport (SHL-2)", State: PROpen}
+	_, err = Tick(context.Background(), env, "abc123def456", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 3: %v", err)
+	}
+	if fl.graph.Issues[1].CanonicalState != linear.StateInReview {
+		t.Fatalf("expected SHL-2 In Review, got %s", fl.graph.Issues[1].CanonicalState)
+	}
+
+	// Simulate PR #42 merging on GitHub -> Pass 4 marks SHL-2 Done (with fallback ## Result), promotes SHL-3 to Needs Input, notifies ONCE, and enters HITL Quiescence!
+	prProbe.prs["SHL-2"] = PRInfo{Number: 42, URL: "https://github.com/org/repo/pull/42", Title: "Build viewport (SHL-2)", State: PRMerged}
+	r4, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 4: %v", err)
+	}
+	if fl.graph.Issues[1].CanonicalState != linear.StateDone || fl.graph.Issues[1].Result == nil {
+		t.Fatalf("expected SHL-2 Done with fallback ## Result, got state=%s result=%v", fl.graph.Issues[1].CanonicalState, fl.graph.Issues[1].Result)
+	}
+	if fl.graph.Issues[2].CanonicalState != linear.StateNeedsInput {
+		t.Fatalf("expected SHL-3 auto-promoted to Needs Input, got %s", fl.graph.Issues[2].CanonicalState)
+	}
+	if !r4.HITLQuiescent {
+		t.Fatalf("expected HITLQuiescent=true after all AI finished and SHL-3 Needs Input")
+	}
+	if len(notifications) != 1 {
+		t.Fatalf("expected 1 HITL notification, got %d (%v)", len(notifications), notifications)
+	}
+
+	// Pass 5 (unchanged): dedupe prevents repeat notifications.
+	r5, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+	if err != nil {
+		t.Fatalf("Pass 5: %v", err)
+	}
+	if r5.Changed || len(notifications) != 1 {
+		t.Fatalf("expected unchanged Pass 5 with no duplicate notify, got changed=%v notifies=%d", r5.Changed, len(notifications))
+	}
+}
+
+func TestTick_CrashRecoveryRepairsWithoutDuplicateSpawn(t *testing.T) {
+	fl := newFakeLinear(
+		linear.DefaultPolicy(),
+		linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Build X", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateReady},
+	)
+	enqueueCalls := 0
+	env := Env{
+		Linear: fl,
+		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			// Pretend a previous pass wrote plan-shl-1 before crashing prior to updating Linear!
+			return []autopilot.QueueSnapshotItem{{ID: "plan-shl-1", Repo: "/src/app", Pane: "%5"}}, nil
+		},
+		Enqueue: func(_ context.Context, _ []autopilot.Entry, _ string) error {
+			enqueueCalls++
+			return nil
+		},
+	}
+
+	res, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if enqueueCalls != 0 {
+		t.Fatalf("expected 0 duplicate enqueues, got %d", enqueueCalls)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+		t.Fatalf("expected SHL-1 repaired to In Progress, got %s", fl.graph.Issues[0].CanonicalState)
+	}
+	if len(res.Actions) != 1 || res.Actions[0].Kind != ActionRepairClaim {
+		t.Fatalf("expected ActionRepairClaim, got %+v", res.Actions)
+	}
+}
+
+func TestTick_FailClosedCanceledAndEscalatedWorkerAndClosedPR(t *testing.T) {
+	fl := newFakeLinear(
+		linear.DefaultPolicy(),
+		linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Dropped", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateCanceled, Blocks: []string{"SHL-2"}},
+		linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Depends on dropped", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1"}},
+		linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Stuck worker", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+		linear.Issue{ID: "i4", Identifier: "SHL-4", Title: "Closed PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+	)
+	enqueueCalls := 0
+	env := Env{
+		Linear: fl,
+		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return []autopilot.QueueSnapshotItem{
+				{ID: "plan-shl-3", EscalatedKeys: []string{"respawn-failed"}},
+			}, nil
+		},
+		PR: &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-4": {Number: 99, URL: "https://github.com/org/repo/pull/99", State: PRClosed},
+		}},
+		Enqueue: func(_ context.Context, _ []autopilot.Entry, _ string) error {
+			enqueueCalls++
+			return nil
+		},
+	}
+
+	_, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if enqueueCalls != 0 {
+		t.Fatalf("fail-closed must never dispatch canceled-edge dependent")
+	}
+	for _, idx := range []int{1, 2, 3} {
+		if fl.graph.Issues[idx].CanonicalState != linear.StateNeedsInput {
+			t.Errorf("expected %s -> Needs Input, got %s", fl.graph.Issues[idx].Identifier, fl.graph.Issues[idx].CanonicalState)
+		}
+	}
+}
+
+func TestTick_ReviewCapAndDeliverAutoMergeAndDryRun(t *testing.T) {
+	// 1. Review cap holds new build while allowing research through; non-fab build gets plain=true.
+	fl := newFakeLinear(
+		linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 1, DefaultRepo: "plain-repo"},
+		linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Open PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+		linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Held build", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateReady},
+		linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Uncapped research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateReady},
+	)
+	var enqueued []autopilot.Entry
+	env := Env{
+		Linear:      fl,
+		ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/plain-repo", nil },
+		HasFab:      func(string) bool { return false },
+		Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+			enqueued = append(enqueued, entries...)
+			return nil
+		},
+	}
+
+	// DryRun first -> zero writes!
+	dry, err := Tick(context.Background(), env, "abc", TickOptions{DryRun: true})
+	if err != nil {
+		t.Fatalf("DryRun: %v", err)
+	}
+	if fl.stateCalls != 0 || len(enqueued) != 0 || len(dry.WaitingCapacity) != 1 {
+		t.Fatalf("DryRun violated read-only or review_cap: stateCalls=%d enq=%d cap=%v", fl.stateCalls, len(enqueued), dry.WaitingCapacity)
+	}
+
+	// Live run -> research dispatches, build held by review_cap=1.
+	live, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Live: %v", err)
+	}
+	if len(enqueued) != 1 || enqueued[0].ID != "plan-shl-3" || !enqueued[0].Plain {
+		t.Fatalf("expected only research SHL-3 dispatched plain=true, got %+v", enqueued)
+	}
+	if len(live.WaitingCapacity) != 1 || !strings.Contains(live.WaitingCapacity[0], "SHL-2") {
+		t.Fatalf("expected SHL-2 in WaitingCapacity, got %v", live.WaitingCapacity)
+	}
+
+	// 2. Deliver + merge-auto auto-merges green non-draft PR and marks Done.
+	flDeliver := newFakeLinear(
+		linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3},
+		linear.Issue{ID: "i1", Identifier: "SHL-10", Title: "Green PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+	)
+	prp := &fakePRProbe{prs: map[string]PRInfo{
+		"SHL-10": {Number: 77, URL: "https://github.com/org/repo/pull/77", Title: "Green PR", State: PROpen, ChecksGreen: true, IsDraft: false},
+	}}
+	resDel, err := Tick(context.Background(), Env{Linear: flDeliver, PR: prp}, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Deliver tick: %v", err)
+	}
+	if len(prp.merged) != 1 || prp.merged[0] != 77 || flDeliver.graph.Issues[0].CanonicalState != linear.StateDone || !resDel.PlanComplete {
+		t.Fatalf("expected PR #77 auto-merged and PlanComplete, got merged=%v state=%s complete=%v", prp.merged, flDeliver.graph.Issues[0].CanonicalState, resDel.PlanComplete)
+	}
+}
