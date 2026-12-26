@@ -144,49 +144,57 @@ Backend Go unit tests (`plans_test.go`, `plans_artifacts_test.go`), frontend Vit
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `GET /api/plans/{id}` populates `pane_tail` (≤ 16 trimmed plain lines via bounded `CapturePanePlainCtx`) and `idle_duration` on live tabs of `stuck_agent` cards only, degrading gracefully on capture error
-- [ ] A-002 R2: `GET /api/plans/{id}/artifacts/*` resolves the repo root via `planmachine.ResolveRepoRoot` (bound or unbound `hop` repo) and serves contained `.html` and `.md` (viewer shell) files via `servePresentFile`
-- [ ] A-003 R3: `Discuss with Operator` opens the Operator compose draft without auto-sending on both bound and unbound plans (closing Clear Queue first when launched from Clear Queue), and unbound plans render an explicit inline explanation beside disabled `Chart in Tab`
-- [ ] A-004 R4: Upstream `## Result` references to local `.html`/`.md` paths, `/present/...`, and `/files/...` render a `↗ Preview Artifact` button on both `IssueInspector` and `ClearQueueDrawer` opening a focus-trapped `<ArtifactPreviewModal>` (`useOccludes("modal", true)`, `z-50`)
-- [ ] A-005 R5: `stuck_agent` cards with a live tab `pane_tail` render the collapsible/inline `<StuckPaneTail>` snippet alongside the clickable focus-tab button in both `IssueInspector` and `ClearQueueDrawer`
-- [ ] A-006 R6: `IssueInspector` opens Decide-now inline by default for `HITL_ACTIONABLE` `decision`/`gate` issues without any duplicate `✓ Answer` / `✓ Approve` button, provides an explicit `Custom answer` chip + `✓ Finalize Decision → Done` / `✓ Approve Gate → Done` / `✕ Reject → Canceled`, separates `DISCUSS FIRST · DOES NOT CLOSE ISSUE`, and groups secondary/destructive controls into the footer + `⋯ More actions` popover (`useOccludes("transient")`)
-- [ ] A-007 R7: `ClearQueueDrawer` and `CardView` share the Decide-now vs Discuss-first vocabulary and controls while preserving `1`–`9`, `Cmd/Ctrl+Enter`, `S`, `C`, `Esc`, and `ARM_MS` double-tap protection
-- [ ] A-008 R8: `Plan: Discuss with Operator` and `Plan: Preview artifact` are registered in the command palette when applicable, and all new controls fit 375×812 mobile with `coarse:min-h-[36px]` touch targets and zero horizontal overflow
+- [x] A-001 R1: `GET /api/plans/{id}` populates `pane_tail` (≤ 16 trimmed plain lines via bounded `CapturePanePlainCtx`) and `idle_duration` on live tabs of `stuck_agent` cards only, degrading gracefully on capture error
+- [x] A-002 R2: `GET /api/plans/{id}/artifacts/*` resolves the repo root via `planmachine.ResolveRepoRoot` (bound or unbound `hop` repo) and serves contained `.html` and `.md` (viewer shell) files via `servePresentFile`
+- [x] A-003 R3: `Discuss with Operator` opens the Operator compose draft without auto-sending on both bound and unbound plans (closing Clear Queue first when launched from Clear Queue), and unbound plans render an explicit inline explanation beside disabled `Chart in Tab`
+- [x] A-004 R4: Upstream `## Result` references to local `.html`/`.md` paths, `/present/...`, and `/files/...` render a `↗ Preview Artifact` button on both `IssueInspector` and `ClearQueueDrawer` opening a focus-trapped `<ArtifactPreviewModal>` (`useOccludes("modal", true)`, `z-50`)
+- [x] A-005 R5: `stuck_agent` cards with a live tab `pane_tail` render the collapsible/inline `<StuckPaneTail>` snippet alongside the clickable focus-tab button in both `IssueInspector` and `ClearQueueDrawer`
+- [x] A-006 R6: `IssueInspector` opens Decide-now inline by default for `HITL_ACTIONABLE` `decision`/`gate` issues without any duplicate `✓ Answer` / `✓ Approve` button, provides an explicit `Custom answer` chip + `✓ Finalize Decision → Done` / `✓ Approve Gate → Done` / `✕ Reject → Canceled`, separates `DISCUSS FIRST · DOES NOT CLOSE ISSUE`, and groups secondary/destructive controls into the footer + `⋯ More actions` popover (`useOccludes("transient")`)
+- [x] A-007 R7: `ClearQueueDrawer` and `CardView` share the Decide-now vs Discuss-first vocabulary and controls while preserving `1`–`9`, `Cmd/Ctrl+Enter`, `S`, `C`, `Esc`, and `ARM_MS` double-tap protection
+- [x] A-008 R8: `Plan: Discuss with Operator` and `Plan: Preview artifact` are registered in the command palette when applicable, and all new controls fit 375×812 mobile with `coarse:min-h-[36px]` touch targets and zero horizontal overflow
 
 ### Behavioral Correctness
 
-- [ ] A-009 R6: Selecting a `BLOCKED` or `BACKLOG` `decision`/`gate` issue in `IssueInspector` shows a single Decide trigger that hides itself once clicked to open the composer and reappears on `Cancel`
-- [ ] A-010 R4: Pressing `Escape` while `<ArtifactPreviewModal>` is open over `ClearQueueDrawer` closes only the preview modal and leaves the drawer open on the same card
+- [x] A-009 R6: Selecting a `BLOCKED` or `BACKLOG` `decision`/`gate` issue in `IssueInspector` shows a single Decide trigger that hides itself once clicked to open the composer and reappears on `Cancel`
+- [x] A-010 R4: Pressing `Escape` while `<ArtifactPreviewModal>` is open over `ClearQueueDrawer` closes only the preview modal and leaves the drawer open on the same card
 
 ### Scenario Coverage
 
-- [ ] A-011 R9: Go unit tests in `plans_test.go` and `plans_artifacts_test.go` pass (`just test-backend`)
-- [ ] A-012 R9: Vitest unit tests (`plan-artifacts.test.ts`, `plan-page.test.tsx`, `drawer.test.tsx`, `quake-terminal.test.*`, palette tests) pass (`just test-frontend`)
-- [ ] A-013 R9: Playwright E2E specs (`plan-dag.spec.ts`, `plan-clear-queue.spec.ts`, with Constitution Test Intent Comments) pass on desktop and mobile (`just test-e2e`)
-- [ ] A-014 R9: `app/frontend/tests/demo/plan-inspector-clear-queue.demo.ts` runs cleanly via `just demo plan-inspector-clear-queue`
+- [x] A-011 R9: Go unit tests in `plans_test.go` and `plans_artifacts_test.go` pass (`just test-backend`)
+- [x] A-012 R9: Vitest unit tests (`plan-artifacts.test.ts`, `plan-page.test.tsx`, `drawer.test.tsx`, `quake-terminal.test.*`, palette tests) pass (`just test-frontend`)
+- [x] A-013 R9: Playwright E2E specs (`plan-dag.spec.ts`, `plan-clear-queue.spec.ts`, with Constitution Test Intent Comments) pass on desktop and mobile (`just test-e2e`)
+- [x] A-014 R9: `app/frontend/tests/demo/plan-inspector-clear-queue.demo.ts` runs cleanly via `just demo plan-inspector-clear-queue`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R1: A failing or timed-out `capturePane` call on a `stuck_agent` tab never fails `GET /api/plans/{id}` and cleanly omits `pane_tail`
-- [ ] A-016 R2: Invalid `{id}`, invalid `?repo=` (containing `/` or `..`), unresolved repo roots, missing files, and symlink/`..` escape attempts return `400` or `404` without leaking files outside the repo root
-- [ ] A-017 R4: `extractPlanArtifacts` ignores `..` traversal paths, non-doc code tokens, and duplicate URLs across multiple upstream results
+- [x] A-015 R1: A failing or timed-out `capturePane` call on a `stuck_agent` tab never fails `GET /api/plans/{id}` and cleanly omits `pane_tail`
+- [x] A-016 R2: Invalid `{id}`, invalid `?repo=` (containing `/` or `..`), unresolved repo roots, missing files, and symlink/`..` escape attempts return `400` or `404` without leaking files outside the repo root
+- [x] A-017 R4: `extractPlanArtifacts` ignores `..` traversal paths, non-doc code tokens, and duplicate URLs across multiple upstream results
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: Go code uses `exec.CommandContext` with bounded timeouts via `internal/tmux` and `servePresentFile`; frontend uses TypeScript narrowing (no unsafe `as` casts) and `rk-*` / `controlClass` primitives
-- [ ] A-019 No unnecessary duplication: Artifact extraction, `<StuckPaneTail>`, `<ArtifactPreviewModal>`, `tailLines`, `ResolveRepoRoot`, and `servePresentFile` are shared rather than duplicated
-- [ ] A-020 Overlay presence & lint: Click-opened `⋯ More actions` popover registers `useOccludes("transient", moreOpen)`, `<ArtifactPreviewModal>` registers `useOccludes("modal", true)`, and `just lint` passes with zero warnings/errors
+- [x] A-018 Pattern consistency: Go code uses `exec.CommandContext` with bounded timeouts via `internal/tmux` and `servePresentFile`; frontend uses TypeScript narrowing (no unsafe `as` casts) and `rk-*` / `controlClass` primitives
+- [x] A-019 No unnecessary duplication: Artifact extraction, `<StuckPaneTail>`, `<ArtifactPreviewModal>`, `tailLines`, `ResolveRepoRoot`, and `servePresentFile` are shared rather than duplicated
+- [x] A-020 Overlay presence & lint: Click-opened `⋯ More actions` popover registers `useOccludes("transient", moreOpen)`, `<ArtifactPreviewModal>` registers `useOccludes("modal", true)`, and `just lint` passes with zero warnings/errors
 
 ### Security
 
-- [ ] A-021 R2: `GET /api/plans/{id}/artifacts/*` enforces symlink-resolved containment via `servePresentFile` (`resolvePresentFile`) and validates all user-supplied path/query inputs before touching the filesystem or tmux
-- [ ] A-022 R4: `<ArtifactPreviewModal>` applies `sandbox` to its `<iframe>` (dropping `allow-same-origin` for cross-origin URLs) and uses `safeHttpUrl` / relative-path allowlisting so `javascript:` or `data:` URIs can never be framed
+- [x] A-021 R2: `GET /api/plans/{id}/artifacts/*` enforces symlink-resolved containment via `servePresentFile` (`resolvePresentFile`) and validates all user-supplied path/query inputs before touching the filesystem or tmux
+- [x] A-022 R4: `<ArtifactPreviewModal>` applies `sandbox` to its `<iframe>` (dropping `allow-same-origin` for cross-origin URLs) and uses `safeHttpUrl` / relative-path allowlisting so `javascript:` or `data:` URIs can never be framed
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
+
+## Deferred Findings
+
+- should-fix — `app/frontend/vite.config.ts:44-47` — Vite's `/api` dev proxy does not forward `X-Rk-Dev-Proxy: 1` (unlike `/present` at lines 88–91); when `app/frontend/dist/viewer.html` exists on disk after `just build`, previewing a `.md` artifact via `GET /api/plans/{id}/artifacts/*.md` under `just dev` serves the built viewer shell referencing hashed `/assets/*` chunks that Vite answers with its SPA fallback (blank frame). Forward `X-Rk-Dev-Proxy: 1` on `/api` (or a dedicated `/api/plans` proxy entry).
 
 ## Assumptions
 
