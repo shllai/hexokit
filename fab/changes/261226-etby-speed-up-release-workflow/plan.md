@@ -82,26 +82,26 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `.github/workflows/release.yml` defines `prepare` with `outputs.tag` and `outputs.version`, builds frontend and code-bridge, uploads `embed-assets` (including hidden files), and idempotently creates a draft GitHub Release after builds succeed
-- [ ] A-002 R2: `build-binary` runs a 4-target matrix (`darwin/arm64`, `darwin/amd64`, `linux/arm64`, `linux/amd64`) with `needs: prepare`, shallow checkout at `needs.prepare.outputs.tag`, `setup-go` `cache: false`, `-ldflags "-s -w -X main.version=... -X main.telemetryRelease=true"`, `pigz` with `tar -czf` fallback, and `compression-level: 0` artifact upload
-- [ ] A-003 R3: `publish` depends on `[prepare, build-binary]`, downloads all 4 tarballs, writes `dist/checksums.txt` with relative basenames, uploads tarballs and checksums with `--repo "${{ github.repository }}" --clobber`, and publishes via `gh release edit --draft=false`
-- [ ] A-004 R4: `desktop-macos`, `desktop-linux`, and `desktop-windows` depend on `needs: prepare`, reference `needs.prepare.outputs.tag`/`version`, and retain all existing packaging, macOS `codesign --verify --deep --strict`, and upload steps
-- [ ] A-005 R5: `.github/workflows/ci.yml` sets `concurrency.cancel-in-progress: true` for all refs including `main`
+- [x] A-001 R1: `.github/workflows/release.yml` defines `prepare` with `outputs.tag` and `outputs.version`, builds frontend and code-bridge, uploads `embed-assets` (including hidden files), and idempotently creates a draft GitHub Release after builds succeed
+- [x] A-002 R2: `build-binary` runs a 4-target matrix (`darwin/arm64`, `darwin/amd64`, `linux/arm64`, `linux/amd64`) with `needs: prepare`, shallow checkout at `needs.prepare.outputs.tag`, `setup-go` `cache: false`, `-ldflags "-s -w -X main.version=... -X main.telemetryRelease=true"`, `pigz` with `tar -czf` fallback, and `compression-level: 0` artifact upload
+- [x] A-003 R3: `publish` depends on `[prepare, build-binary]`, downloads all 4 tarballs, writes `dist/checksums.txt` with relative basenames, uploads tarballs and checksums with `--repo "${{ github.repository }}" --clobber`, and publishes via `gh release edit --draft=false`
+- [x] A-004 R4: `desktop-macos`, `desktop-linux`, and `desktop-windows` depend on `needs: prepare`, reference `needs.prepare.outputs.tag`/`version`, and retain all existing packaging, macOS `codesign --verify --deep --strict`, and upload steps
+- [x] A-005 R5: `.github/workflows/ci.yml` sets `concurrency.cancel-in-progress: true` for all refs including `main`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: Both `push.tags: ["v*"]` and `workflow_dispatch` (guarded to `refs/heads/main`) paths resolve `tag`, `version`, and `base_tag` identically to the prior workflow, and minor-release notes still set `previous_tag`
-- [ ] A-007 R2: `app/backend/build/embed.go` is preserved when `embed-assets` downloads into `app/backend/build` and embeds `frontend/`, `codebridge/rk-code-bridge.vsix`, `codebridge/VERSION`, and `tmux.conf`
+- [x] A-006 R1: Both `push.tags: ["v*"]` and `workflow_dispatch` (guarded to `refs/heads/main`) paths resolve `tag`, `version`, and `base_tag` identically to the prior workflow, and minor-release notes still set `previous_tag`
+- [x] A-007 R2: `app/backend/build/embed.go` is preserved when `embed-assets` downloads into `app/backend/build` and embeds `frontend/`, `codebridge/rk-code-bridge.vsix`, `codebridge/VERSION`, and `tmux.conf`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-008 R1: Re-running a failed release workflow does not fail on duplicate release creation because `prepare` checks `gh release view` before creating the draft release
-- [ ] A-009 R2: Missing `pigz` on a runner falls back cleanly to `tar -czf`
+- [x] A-008 R1: Re-running a failed release workflow does not fail on duplicate release creation because `prepare` checks `gh release view` before creating the draft release
+- [x] A-009 R2: Missing `pigz` on a runner falls back cleanly to `tar -czf`
 
 ### Code Quality
 
-- [ ] A-010 Pattern consistency: All GitHub Actions in `.github/workflows/release.yml` and `.github/workflows/ci.yml` are pinned to full commit SHAs with trailing version comments matching existing workflow style
-- [ ] A-011 Validation: Both workflow YAML files parse cleanly and `just test-release` passes
+- [x] A-010 Pattern consistency: All GitHub Actions in `.github/workflows/release.yml` and `.github/workflows/ci.yml` are pinned to full commit SHAs with trailing version comments matching existing workflow style
+- [x] A-011 Validation: Both workflow YAML files parse cleanly and `just test-release` passes
 
 ## Notes
 
