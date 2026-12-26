@@ -160,7 +160,7 @@ func TestCronTargetServerHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--target-server home", "{server} is the target's tmux server", "tmux server the target lives on at fire time"} {
+	for _, want := range []string{"--target-server rk-daemon", "{server} is the target's tmux server", "tmux server the target lives on at fire time"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("add help missing %q", want)
 		}
