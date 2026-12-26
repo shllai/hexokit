@@ -89,39 +89,43 @@ Unit tests (`dag-layout.test.ts`, `plan-page.test.tsx`, `lib/palette/plan.test.t
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `filterVisiblePlanIssues` and `computeDagLayout(..., { showCanceled: false })` exclude unlinked and terminal-only `CANCELED` issues, retain `CANCELED` issues blocking open non-terminal issues (`blocked_by` or `canceled_blockers`), prune canceled-only `CONTAINER` frames, and compact waves with no empty gaps or dangling edges
-- [ ] A-002 R2: `/plan/$id` defaults `showCanceled` to `false` (ephemeral React state), renders `Show canceled (N)` (`aria-pressed`, `controlClass`) in `[data-testid="frontier-strip"]` strictly when `counts.CANCELED > 0`, displays `visibleIssues.length` on `All`, fits single-row at `1280x800`, and shows an all-canceled empty message in `DagCanvas` when all issues are hidden
-- [ ] A-003 R3: Clicking `bucket-chip-CANCELED` or any hidden canceled reference in `IssueInspector` (`Blocked By`, `Blocks`, `Sub-Issues`, `parent`) auto-enables `showCanceled`; toggling `showCanceled` off resets `filterBucket === "CANCELED"` to `"ALL"` and falls back `selectedIssue` to the next visible issue
-- [ ] A-004 R4: `MobilePlanView` mirrors `Show canceled (N)` (`aria-pressed`, `controlClass`) when `canceledCount > 0` with zero horizontal overflow at `375px`, and filters `Frontier` and `Graph` via `visibleIssues`/`layout`
-- [ ] A-005 R5: `buildPlanPageActions` in `app/frontend/src/lib/palette/plan.ts` registers `Plan: Toggle canceled issues` (`id: "plan-toggle-canceled"`) and `PlanPage` wires it when `counts.CANCELED > 0`
+- [x] A-001 R1: `filterVisiblePlanIssues` and `computeDagLayout(..., { showCanceled: false })` exclude unlinked and terminal-only `CANCELED` issues, retain `CANCELED` issues blocking open non-terminal issues (`blocked_by` or `canceled_blockers`), prune canceled-only `CONTAINER` frames, and compact waves with no empty gaps or dangling edges
+- [x] A-002 R2: `/plan/$id` defaults `showCanceled` to `false` (ephemeral React state), renders `Show canceled (N)` (`aria-pressed`, `controlClass`) in `[data-testid="frontier-strip"]` strictly when `counts.CANCELED > 0`, displays `visibleIssues.length` on `All`, fits single-row at `1280x800`, and shows an all-canceled empty message in `DagCanvas` when all issues are hidden
+- [x] A-003 R3: Clicking `bucket-chip-CANCELED` or any hidden canceled reference in `IssueInspector` (`Blocked By`, `Blocks`, `Sub-Issues`, `parent`) auto-enables `showCanceled`; toggling `showCanceled` off resets `filterBucket === "CANCELED"` to `"ALL"` and falls back `selectedIssue` to the next visible issue
+- [x] A-004 R4: `MobilePlanView` mirrors `Show canceled (N)` (`aria-pressed`, `controlClass`) when `canceledCount > 0` with zero horizontal overflow at `375px`, and filters `Frontier` and `Graph` via `visibleIssues`/`layout`
+- [x] A-005 R5: `buildPlanPageActions` in `app/frontend/src/lib/palette/plan.ts` registers `Plan: Toggle canceled issues` (`id: "plan-toggle-canceled"`) and `PlanPage` wires it when `counts.CANCELED > 0`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: `computeDagLayout(issues, policy)` with omitted options retains default `showCanceled: true` so existing direct layout callers and tests remain backward-compatible
-- [ ] A-007 R3: Rejecting gate `SHL-18` (which blocks open `SHL-17`) keeps `dag-node-SHL-18` visible fail-closed with its `canceled` edge even while `showCanceled` is `false`
+- [x] A-006 R1: `computeDagLayout(issues, policy)` with omitted options retains default `showCanceled: true` so existing direct layout callers and tests remain backward-compatible
+- [x] A-007 R3: Rejecting gate `SHL-18` (which blocks open `SHL-17`) keeps `dag-node-SHL-18` visible fail-closed with its `canceled` edge even while `showCanceled` is `false`
 
 ### Scenario Coverage
 
-- [ ] A-008 R6: Unit tests in `dag-layout.test.ts`, `plan-page.test.tsx`, and `lib/palette/plan.test.ts` pass via `just test-frontend`
-- [ ] A-009 R6: Playwright E2E tests in `app/frontend/tests/e2e/plan-dag.spec.ts` (including new `Show canceled` desktop + mobile coverage with Constitution JSDoc intent comments) pass via `just test-e2e`
-- [ ] A-010 R6: Demo spec `app/frontend/tests/demo/plan-hide-canceled.demo.ts` exists and passes desktop + mobile capture
+- [x] A-008 R6: Unit tests in `dag-layout.test.ts`, `plan-page.test.tsx`, and `lib/palette/plan.test.ts` pass via `just test-frontend`
+- [x] A-009 R6: Playwright E2E tests in `app/frontend/tests/e2e/plan-dag.spec.ts` (including new `Show canceled` desktop + mobile coverage with Constitution JSDoc intent comments) pass via `just test-e2e`
+- [x] A-010 R6: Demo spec `app/frontend/tests/demo/plan-hide-canceled.demo.ts` exists and passes desktop + mobile capture
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R1: A `CONTAINER` with 0 children in `detail.issues` (no canceled children) is not wrongly pruned, while a `CONTAINER` with 1 visible child and 1 hidden canceled child displays accurate `doneCount`/`totalCount` for its visible child
-- [ ] A-012 R2: A plan whose only issues are unlinked `CANCELED` issues renders cleanly without throwing and recovers immediately when `Show canceled` is toggled on
+- [x] A-011 R1: A `CONTAINER` with 0 children in `detail.issues` (no canceled children) is not wrongly pruned, while a `CONTAINER` with 1 visible child and 1 hidden canceled child displays accurate `doneCount`/`totalCount` for its visible child
+- [x] A-012 R2: A plan whose only issues are unlinked `CANCELED` issues renders cleanly without throwing and recovers immediately when `Show canceled` is toggled on
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: New code follows existing TypeScript/React naming, `controlClass` toggle vocabulary, and test patterns of surrounding `components/plan/` and `lib/palette/` modules
-- [ ] A-014 No unnecessary duplication: Visibility filtering lives in one shared pure helper (`filterVisiblePlanIssues`) consumed by `computeDagLayout`, `PlanPageContent`, and `MobilePlanView`
-- [ ] A-015 Type narrowing & comment hygiene: Prefers type narrowing over `as` casts and avoids comment narration or history citations (`fab/project/code-quality.md`)
+- [x] A-013 Pattern consistency: New code follows existing TypeScript/React naming, `controlClass` toggle vocabulary, and test patterns of surrounding `components/plan/` and `lib/palette/` modules
+- [x] A-014 No unnecessary duplication: Visibility filtering lives in one shared pure helper (`filterVisiblePlanIssues`) consumed by `computeDagLayout`, `PlanPageContent`, and `MobilePlanView`
+- [x] A-015 Type narrowing & comment hygiene: Prefers type narrowing over `as` casts and avoids comment narration or history citations (`fab/project/code-quality.md`)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 
