@@ -323,6 +323,24 @@ The strip is a group of Tab-reachable buttons with `aria-pressed`. Click, Enter 
 
 **Instance display name has THREE display consumers, delivered via a root context** — see § Instance Display Name below.
 
+## Clear Queue Drawer
+
+`components/plan-clear-queue/` steps through a plan's [blocker cards](/hexokit/plan-machine.md#requirement-blocker-cards): a 480px right side drawer, and a full-screen sheet on mobile. `?plan=queue` opens it over the current route (`lib/plan-address.ts`) and survives app-layout navigations, as `?settings=` does. Opening it closes the mobile navigation drawer.
+
+`PlanProvider` (`contexts/plan-context.tsx`) holds one read of the workspace's plan for the pill, drawer and palette. `usePlan` refetches on `event: plans` and on reconnect, never on a timer, and reads the detail only while the drawer is open.
+
+The sweep state (`sweep.ts`, `use-sweep.ts`) lives in the provider, so closing the drawer neither cancels a save nor loses typed text:
+
+- **Save & Next** advances at once and sends in the background. A failed save brings its card back with the error and the text, or raises a toast when the drawer is closed or shows another plan.
+- A card takes actions 400 ms after it appears (`ARM_MS`); the second click of a double click and repeated keys are ignored. One gesture answers at most one card.
+- A refetch keeps the card on screen and its draft, drops cards cleared elsewhere and appends new ones. Only a different plan resets the sweep; a list that briefly lacks the plan does not.
+- **Skip** moves the card to the end, **Chart in Tab** opens the returned tab and closes the drawer, and **Cancel issue** asks for confirmation.
+- **Released** lists issues that started since the drawer opened. A wake with `loop: false` shows one notice.
+
+Issue text renders as Markdown with raw HTML disabled, and links carry `rel="noopener noreferrer"`. Keys: [keyboard-and-palette](/hexokit/ui/keyboard-and-palette.md#clear-queue-keys-and-actions).
+
+Known gap: a failed save returns to the screen when the human has picked an option on the next card but typed nothing.
+
 ## Host Form Dialog
 
 `app/frontend/src/components/host-form-dialog.tsx` — the ONE Add/Edit host form of the desktop-shell titlebar strip: a mode-discriminated props union (`mode: "add" | "edit"` — narrowed by check, no `as` casts) on the shared `Dialog` shell inside a `z-[60]` wrapper (the strip's menu-stacking treatment — [top-bar](/hexokit/ui/top-bar.md) § Desktop-Shell Titlebar Strip). Both modes render the same field contract: Name (optional) above URL, same labels, same validation copy (the exported `INVALID_HOST_URL_MESSAGE` — `Enter a full http(s) URL, e.g. http://host:6123`), same inline error slot, same Cancel/primary button row; Enter in either field submits. The exported `reduceOrigin(raw): string | null` (full http(s) URL → origin, `null` when malformed) backs BOTH add mode's local validation and the strip's edit-mode save — one check paired with one copy constant.

@@ -467,6 +467,12 @@ The entries are folded into `paletteActions` in AppShell only. The **board route
   - **Browser remote** (`!isShell()`): lazily fetches `getHosts()` when the palette opens and opens matched remote hosts (`canonicalUrl || url`) or unregistered remote URLs (preserving `paneId`, `surface`, and `index` fragments) in a new tab via `window.open`.
   - **Unrecognized `host-short` / remote `%N`**: renders a disabled guidance row (`Unknown host "<name>" — add in Settings → Hosts`, or `Pane target requires a window ID (@N) for remote jump`). (`261214-fp5s-canonical-tab-ui-shell-links`, 6r4d)
 
+### Clear Queue keys and actions
+
+While the [Clear Queue drawer](/hexokit/ui/dialogs-and-state.md#clear-queue-drawer) is open and no modal covers it, `1`–`9` pick an option, `Cmd/Ctrl+Enter` saves, `S` skips, `C` charts and `Esc` closes. The digits and letters are ignored in text fields. These keys belong to the drawer and are not registry chords.
+
+`lib/palette/plan.ts` adds `Plan: Clear queue` when the workspace has a plan. With the drawer open it adds `Plan: Save and next`, `Plan: Skip blocker` and `Plan: Chart in tab`, plus `Plan: Retry agent` and `Plan: Cancel issue` for a card that allows them. Cancel asks for the drawer's confirmation.
+
 ### Palette search ranking
 
 Palette results are filtered AND ranked by the pure module `lib/palette/rank.ts` (dependency-free, structurally typed over `{ id, label, description? }`, colocated `rank.test.ts` — the `palette/shell.ts`/`palette/zen.ts` pure-builder convention); `command-palette.tsx` consumes `rankActions(actions, query, mru)` in a `useMemo` keyed on `[actions, query, mru]` for the plain results arm only — the `confirming` and `picking?.optionPicker` sub-step branches are caller-ordered display lists and are never filtered or re-sorted (§ Palette option-picker sub-step). `rankActions` returns a new array and never mutates its input. (260903-s91a-palette-search-ranking)
