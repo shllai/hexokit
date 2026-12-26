@@ -20,7 +20,7 @@ func TestBuildChartPacketContent(t *testing.T) {
 		"## Project Map", "* SHL-0: yes",
 		"## Issue Brief: SHL-3 — Pick renderer", "Which one?",
 		"## Direct Upstream Results", "WebGL wins.", "Canvas is too slow.",
-		"## Chart Rule", "Record nothing until the human explicitly confirms",
+		"## Chart Rule", "Run `xk skill plan`", "Record nothing until the human explicitly confirms",
 		"xk plan result SHL-3", "xk plan map update --decision SHL-3 --gist", "xk plan issue state SHL-3 Done",
 	} {
 		at := strings.Index(got, part)

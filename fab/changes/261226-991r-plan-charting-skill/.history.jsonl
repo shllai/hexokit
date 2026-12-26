@@ -1,0 +1,8 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-26T10:13:31Z"}
+{"args":"SHL-7: Phase 3: Charting skill (xk skill plan) for plan drafting, Chart in Tab \u0026 fog graduation","cmd":"fab-new","event":"command","ts":"2026-12-26T10:13:31Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-26T10:15:19Z"}
+{"action":"exit","duration_s":116,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-26T10:15:27Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-26T10:19:52Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-26T10:20:02Z"}
+{"action":"exit","driver":"fab-fff","duration_s":224,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-26T10:23:46Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-26T10:23:46Z"}

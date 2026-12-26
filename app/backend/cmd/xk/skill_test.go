@@ -51,8 +51,9 @@ func TestSkillTopicsPrintByteIdentical(t *testing.T) {
 		{name: "conductor", topic: "conductor", want: skillConductorTopic},
 		{name: "messaging", topic: "messaging", want: skillMessagingTopic},
 		{name: "mux", topic: "mux", want: skillMuxTopic},
-		{name: "restore", topic: "restore", want: skillRestoreTopic},
 		{name: "operator", topic: "operator", want: skillOperatorTopic},
+		{name: "plan", topic: "plan", want: skillPlanTopic},
+		{name: "restore", topic: "restore", want: skillRestoreTopic},
 		{name: tutorialTopicName, topic: tutorialTopicName, want: skillTutorialTopic},
 	}
 
@@ -100,8 +101,9 @@ func TestSkillTopicsMatchCanonical(t *testing.T) {
 		{name: "conductor", embedded: skillConductorTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "conductor.md")},
 		{name: "messaging", embedded: skillMessagingTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "messaging.md")},
 		{name: "mux", embedded: skillMuxTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "mux.md")},
-		{name: "restore", embedded: skillRestoreTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "restore.md")},
 		{name: "operator", embedded: skillOperatorTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "operator.md")},
+		{name: "plan", embedded: skillPlanTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "plan.md")},
+		{name: "restore", embedded: skillRestoreTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "restore.md")},
 		{name: tutorialTopicName, embedded: skillTutorialTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", tutorialTopicName+".md")},
 	}
 
@@ -146,8 +148,9 @@ func TestSkillTopicsWithinLineBudget(t *testing.T) {
 		{name: "conductor", content: skillConductorTopic, budget: skillTopicLineBudget},
 		{name: "messaging", content: skillMessagingTopic, budget: skillTopicLineBudget},
 		{name: "mux", content: skillMuxTopic, budget: skillTopicLineBudget},
-		{name: "restore", content: skillRestoreTopic, budget: skillTopicLineBudget},
 		{name: "operator", content: skillOperatorTopic, budget: skillTopicLineBudget},
+		{name: "plan", content: skillPlanTopic, budget: skillTopicLineBudget},
+		{name: "restore", content: skillRestoreTopic, budget: skillTopicLineBudget},
 		{name: tutorialTopicName, content: skillTutorialTopic, budget: skillTopicLineBudget},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,7 +280,7 @@ func TestSkillUnknownTopicFailsFast(t *testing.T) {
 	if exitCode(err) != exitUsage {
 		t.Errorf("skill bogus exit code = %d, want %d (usage)", exitCode(err), exitUsage)
 	}
-	for _, want := range []string{"unknown topic", "address, change, code, conductor, context, cron, display, gui, messaging, mux, operator, restore, " + tutorialTopicName} {
+	for _, want := range []string{"unknown topic", "address, change, code, conductor, context, cron, display, gui, messaging, mux, operator, plan, restore, " + tutorialTopicName} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("skill bogus error %q missing %q", err.Error(), want)
 		}
@@ -395,7 +398,7 @@ var skillTopicSeparators = []string{" #", " |", "&&", ";", ")", " >", " <"}
 
 // Fenced examples must name commands and flags from the live tree.
 func TestSkillTopicCommandsResolve(t *testing.T) {
-	for _, topic := range []string{"address", "restore", "context", "code", "conductor", "messaging", "display"} {
+	for _, topic := range []string{"address", "restore", "context", "code", "conductor", "messaging", "display", "plan"} {
 		t.Run(topic, func(t *testing.T) {
 			assertSkillTopicExamples(t, skillTopics[topic])
 		})
@@ -640,6 +643,57 @@ func TestConductorTopicRules(t *testing.T) {
 	for _, banned := range []string{"--every", "--backoff", "--idle-every", "--cron", "xk mux send", "rk mux send"} {
 		if strings.Contains(topic, banned) {
 			t.Errorf("conductor topic carries %q", banned)
+		}
+	}
+}
+
+// TestPlanTopicRules pins the Plan Machine contracts documented by
+// `xk skill plan`: project policy keys, single-owner kinds and the 1-PR leaf
+// rule, Chart in Tab confirmation and never-mark-AI-Done guardrails, fog
+// graduation via `xk plan propose` (Backlog-only), the full CLI verb set, and
+// `/plan/$id` + `?plan=queue` UI URLs.
+func TestPlanTopicRules(t *testing.T) {
+	topic := string(skillTopics["plan"])
+	for _, want := range []string{
+		"@rk_srv_plan_project",
+		"@rk_win_plan_issue",
+		"## Goal",
+		"## Policy",
+		"**authority:**",
+		"**merge_mode:**",
+		"**review_cap:**",
+		"**default_repo:**",
+		"1 build leaf = 1 repo = 1 PR",
+		"--parent",
+		"xk plan issue block",
+		"Never write before confirmation",
+		"NEVER mark `Done`",
+		"xk plan propose",
+		"no `--state` flag",
+		"Backlog",
+		"xk plan auth",
+		"xk plan init",
+		"xk plan list",
+		"xk plan bind",
+		"xk plan unbind",
+		"xk plan show",
+		"xk plan frontier",
+		"xk plan tick",
+		"xk plan inbox",
+		"xk plan clear",
+		"xk plan answer",
+		"xk plan reject",
+		"xk plan retry",
+		"xk plan result",
+		"xk plan chart",
+		"xk plan policy",
+		"xk plan map update",
+		"/plan/$id",
+		"?plan=queue",
+		`skill_topic(topic: "plan")`,
+	} {
+		if !strings.Contains(topic, want) {
+			t.Errorf("plan topic missing %q", want)
 		}
 	}
 }

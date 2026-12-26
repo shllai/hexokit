@@ -132,6 +132,7 @@ func chartRule(iss linear.Issue) string {
 	var b strings.Builder
 	key := iss.Identifier
 	fmt.Fprintf(&b, "\n## Chart Rule\n")
+	fmt.Fprintf(&b, "- Run `xk skill plan` for the full Plan Machine workflow (options format, fog graduation via `xk plan propose`, and CLI reference).\n")
 	fmt.Fprintf(&b, "- Explore the options with the human, recommend one, and draft the `## Result`.\n")
 	fmt.Fprintf(&b, "- Record nothing until the human explicitly confirms: no `xk plan` write and no Linear edit.\n")
 	fmt.Fprintf(&b, "- After confirmation run:\n")
