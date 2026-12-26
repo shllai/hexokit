@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -315,6 +316,7 @@ type planRig struct {
 	riff    *planSpawner
 	fetcher *mockSessionFetcher
 	cronDir string
+	wakePath string
 	// key is the stored Linear key; "" means none.
 	key  string
 	logs *syncBuffer
@@ -340,14 +342,16 @@ func (s *syncBuffer) String() string {
 
 func newPlanRig(t *testing.T) *planRig {
 	t.Helper()
+	cronDir := t.TempDir()
 	rig := &planRig{
-		linear:  newFakeLinearAPI(),
-		tmux:    &planTmux{bindings: map[string]string{"work": planSlug}, windows: map[string][]tmux.PlanIssueWindow{}, listErr: map[string]error{}},
-		ops:     &mockTmuxOps{listServersResult: []string{"work", "spare"}},
-		fetcher: &mockSessionFetcher{},
-		cronDir: t.TempDir(),
-		key:     planKey,
-		logs:    &syncBuffer{},
+		linear:   newFakeLinearAPI(),
+		tmux:     &planTmux{bindings: map[string]string{"work": planSlug}, windows: map[string][]tmux.PlanIssueWindow{}, listErr: map[string]error{}},
+		ops:      &mockTmuxOps{listServersResult: []string{"work", "spare"}},
+		fetcher:  &mockSessionFetcher{},
+		cronDir:  cronDir,
+		wakePath: filepath.Join(cronDir, "host.wake"),
+		key:      planKey,
+		logs:     &syncBuffer{},
 	}
 	t.Cleanup(func() {
 		if logs := rig.logs.String(); strings.Contains(logs, planKey) {
@@ -361,6 +365,8 @@ func newPlanRig(t *testing.T) *planRig {
 	router, srv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(rig.logs, nil)), rig.fetcher, rig.ops, rig.riff, "test-host")
 	rig.router, rig.srv = router, srv
 	srv.cronDirFn = func() (string, error) { return rig.cronDir, nil }
+	srv.hostWakePathFn = func() (string, error) { return rig.wakePath, nil }
+	srv.plans.cronTicker = func() bool { return true }
 	srv.hop = planHop{}
 	srv.SetPlanLinear(func() (PlanLinear, error) {
 		if rig.key == "" {

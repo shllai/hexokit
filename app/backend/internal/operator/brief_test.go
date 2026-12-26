@@ -165,10 +165,12 @@ func TestRenderBrief_MemoRendersOnItsOwnLine(t *testing.T) {
 func TestRenderBrief_OtherItemsAreOneLiners(t *testing.T) {
 	out := renderFixture(t, ChangedItem{ID: "pr-1"})
 	others := sectionBody(t, out, "## Other tracked items")
-	for _, want := range []string{"- w-2 · attempt · pending\n", "- remember · note · watching\n"} {
-		if strings.Count(others, want) != 1 {
-			t.Errorf("Other tracked items missing %q once:\n%s", want, others)
-		}
+	if strings.Count(others, "- w-2 · attempt · pending\n") != 1 {
+		t.Errorf("Other tracked items missing w-2 once:\n%s", others)
+	}
+	// Host-wide watches (workspace: "") must be excluded from workspace briefs.
+	if strings.Contains(others, "remember") {
+		t.Errorf("host-wide watch must not appear in workspace brief Other tracked items:\n%s", others)
 	}
 	if strings.Contains(others, "pr-1") {
 		t.Errorf("affected items must not repeat under Other tracked items:\n%s", others)
@@ -289,8 +291,8 @@ func TestRenderBrief_WritesNothing(t *testing.T) {
 
 func TestRenderBrief_NilStateIsEmptyLedger(t *testing.T) {
 	out := RenderBrief(BriefInput{Now: briefTestNow, Changed: []ChangedItem{{ID: "a"}}})
-	if !strings.Contains(out, "- a · gone\n") || !strings.Contains(out, "- server: default") {
-		t.Errorf("nil state should render an empty ledger:\n%s", out[:200])
+	if !strings.Contains(out, "- a · gone\n") || !strings.Contains(out, "- server: host") || !strings.Contains(out, "-L default") {
+		t.Errorf("nil state should render a host-scoped empty ledger:\n%s", out[:240])
 	}
 }
 
@@ -335,7 +337,7 @@ func TestRenderBrief_PaneTabURL(t *testing.T) {
 	prWatch.Scope = map[string]interface{}{"repo": "/src/app", "pr": 1}
 
 	st := &State{Attempts: []Attempt{liveAttempt}, Watches: []Watch{scopeWin, badWin, prWatch}}
-	changed := []ChangedItem{{ID: "a-live"}, {ID: "w-scope"}, {ID: "w-bad"}, {ID: "pr-1"}}
+	changed := []ChangedItem{{ID: "a-live", Reasons: []string{"agent_state active→waiting"}}, {ID: "w-scope"}, {ID: "w-bad"}, {ID: "pr-1"}}
 
 	out := RenderBrief(BriefInput{
 		State:           st,
@@ -345,6 +347,15 @@ func TestRenderBrief_PaneTabURL(t *testing.T) {
 		CanonicalOrigin: "https://hk-loom2.tail1234.ts.net/",
 		PaneWindows:     map[string]string{"%7": "@12"},
 	})
+	whatChanged := sectionBody(t, out, "## What changed")
+	for _, want := range []string{
+		"- a-live · attempt · agent_state active→waiting · https://hk-loom2.tail1234.ts.net/work/12\n",
+		"- w-scope · pane · no reason given · https://hk-loom2.tail1234.ts.net/work/21\n",
+	} {
+		if !strings.Contains(whatChanged, want) {
+			t.Errorf("What changed missing inline tab_url %q:\n%s", want, whatChanged)
+		}
+	}
 	for _, want := range []string{
 		"- tab_url: https://hk-loom2.tail1234.ts.net/work/12",
 		"- tab_url: https://hk-loom2.tail1234.ts.net/work/21",
@@ -352,5 +363,37 @@ func TestRenderBrief_PaneTabURL(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief missing %q", want)
 		}
+	}
+}
+
+func TestRenderBrief_NarrowWorkspaceAndHostScope(t *testing.T) {
+	hostWatch := briefTestWatch("pr-host", WatchKindGitHubPR)
+	hostWatch.Workspace = ""
+	ws2Watch := briefTestWatch("pr-ws2", WatchKindGitHubPR)
+	ws2Watch.Workspace = "ws2"
+	ws1Attempt := Attempt{ID: "a-ws1", Workspace: "ws1", Escalated: map[string]interface{}{}}
+	ws2Attempt := Attempt{ID: "a-ws2", Workspace: "ws2", Escalated: map[string]interface{}{}}
+	st := &State{
+		Attempts: []Attempt{ws1Attempt, ws2Attempt},
+		Watches:  []Watch{hostWatch, ws2Watch},
+	}
+
+	ws1Brief := RenderBrief(BriefInput{
+		State: st, Server: "ws1", Now: briefTestNow, Changed: []ChangedItem{{ID: "a-ws1"}},
+	})
+	if strings.Contains(ws1Brief, "a-ws2") || strings.Contains(ws1Brief, "pr-ws2") || strings.Contains(ws1Brief, "pr-host") {
+		t.Errorf("ws1 brief leaked other workspace or host-wide items:\n%s", ws1Brief)
+	}
+
+	hostBrief := RenderBrief(BriefInput{
+		State: st, Server: HostScope, Now: briefTestNow, Changed: []ChangedItem{{ID: "pr-host"}},
+	})
+	for _, want := range []string{"- server: host", "-L default", "### pr-host (github-pr)"} {
+		if !strings.Contains(hostBrief, want) {
+			t.Errorf("host brief missing %q", want)
+		}
+	}
+	if strings.Contains(hostBrief, "a-ws1") || strings.Contains(hostBrief, "a-ws2") || strings.Contains(hostBrief, "pr-ws2") {
+		t.Errorf("host brief leaked workspace items:\n%s", hostBrief)
 	}
 }

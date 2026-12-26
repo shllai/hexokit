@@ -19,11 +19,13 @@ import (
 	"unicode/utf8"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/daemon"
 	"hexokit/internal/gigfacts"
 	"hexokit/internal/operator"
 	"hexokit/internal/riff"
 	"hexokit/internal/shellq"
 	"hexokit/internal/tmux"
+	"hexokit/internal/validate"
 )
 
 // exec.go — the body of the hidden `rk operator run-exec` wrapper: it runs
@@ -104,6 +106,10 @@ type ExecOptions struct {
 	// SetupError is an environment-construction failure discovered before the
 	// wrapper could build its mechanical pass. Exec still records start and end.
 	SetupError error
+	// TriageOnly skips opts.Pass (because HostLoop already ran the
+	// deterministic step and precomputed rec.Judgment) and renders the brief
+	// directly from rec.Judgment (falling back to rec.Changes).
+	TriageOnly bool
 }
 
 // ExecResult is what the wrapper recorded.
@@ -146,6 +152,14 @@ func Exec(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 	launch := true
 	if opts.SetupError != nil {
 		exit, launch = exitStartFailed, false
+	} else if opts.TriageOnly {
+		var actions int
+		launch, actions, err = triageOnlyPhase(ctx, opts, recPath, briefPath)
+		if err != nil {
+			exit, launch = exitStartFailed, false
+		} else if !launch {
+			outcome = fmt.Sprintf("mechanical · %d actions", actions)
+		}
 	} else if opts.Pass != nil {
 		var actions int
 		launch, actions, err = mechanicalPhase(ctx, opts, recPath, briefPath)
@@ -245,6 +259,63 @@ func mechanicalPhase(ctx context.Context, opts ExecOptions, recPath, briefPath s
 		return false, 0, fmt.Errorf("writing judgment brief: %w", err)
 	}
 	return true, actions, nil
+}
+
+func triageOnlyPhase(ctx context.Context, opts ExecOptions, recPath, briefPath string) (launch bool, actions int, err error) {
+	rec, err := ReadRecord(recPath)
+	if err != nil {
+		return false, 0, err
+	}
+	if rec.Pass != nil {
+		actions = rec.Pass.Actions
+	}
+	changed := triageChangedItems(rec)
+	if len(changed) == 0 {
+		return false, actions, nil
+	}
+	statePath, err := statePathFn(ctx, opts.Server)
+	if err != nil {
+		return false, 0, err
+	}
+	state, err := loadStateFn(statePath)
+	if err != nil {
+		return false, 0, err
+	}
+	var canonicalOrigin string
+	if opts.CanonicalOrigin != nil {
+		canonicalOrigin = opts.CanonicalOrigin(ctx)
+	}
+	var paneWindows map[string]string
+	if opts.Server != operator.HostScope && opts.PaneWindows != nil {
+		paneWindows = opts.PaneWindows(ctx)
+	}
+	brief := operator.RenderBrief(operator.BriefInput{
+		State: state, Server: opts.Server, Now: nowTime(), Changed: changed,
+		CanonicalOrigin: canonicalOrigin, PaneWindows: paneWindows,
+	})
+	if err := writeFile(briefPath, []byte(brief)); err != nil {
+		return false, 0, fmt.Errorf("writing triage brief: %w", err)
+	}
+	return true, actions, nil
+}
+
+func triageChangedItems(rec Record) []operator.ChangedItem {
+	src := rec.Judgment
+	if len(src) == 0 {
+		src = rec.Changes
+	}
+	if len(src) > 0 {
+		out := make([]operator.ChangedItem, len(src))
+		for i, c := range src {
+			out[i] = operator.ChangedItem{ID: c.ID, Reasons: c.Reasons}
+		}
+		return out
+	}
+	out := make([]operator.ChangedItem, len(rec.Changed))
+	for i, id := range rec.Changed {
+		out[i] = operator.ChangedItem{ID: id}
+	}
+	return out
 }
 
 // runLauncher executes the launcher and returns its exit status and the last
@@ -519,12 +590,33 @@ func streamExecHeader(opts ExecOptions, originalTMUX, cwd string) string {
 	return formatExecHeader(opts, originalTMUX, cwd, tail)
 }
 
+func isDaemonHostTMUX(originalTMUX, server string) bool {
+	sock := tmuxSocket(originalTMUX)
+	if sock == "" {
+		return false
+	}
+	return filepath.Base(sock) == daemon.ServerSocket && operator.ServerLabel(server) != daemon.ServerSocket
+}
+
 // launcherEnv is the launcher's environment: the wrapper's, with $TMUX
 // restored so a bare tmux/rk/fab call in the run reaches the run's own server,
+// EXCEPT when running inside rk-daemon targeting a workspace (where TMUX and
+// TMUX_PANE are stripped so the headless agent never addresses rk-daemon),
 // plus the run-log path for rk's self-log and the run's identity, which
 // scopes `rk notify`'s in-run dedupe.
 func launcherEnv(originalTMUX, logPath, runID, server string) []string {
-	return append(tmux.ChildEnv(originalTMUX),
+	var base []string
+	if isDaemonHostTMUX(originalTMUX, server) {
+		for _, kv := range tmux.ChildEnv("") {
+			if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") {
+				continue
+			}
+			base = append(base, kv)
+		}
+	} else {
+		base = tmux.ChildEnv(originalTMUX)
+	}
+	return append(base,
 		RunLogEnv+"="+logPath,
 		RunEnv+"="+runID,
 		ServerEnv+"="+operator.ServerLabel(server))
@@ -542,10 +634,16 @@ func formatExecHeader(opts ExecOptions, originalTMUX, cwd, tail string) string {
 	if shown == "" {
 		shown = tmuxSocketUnset
 	}
-	line := fmt.Sprintf("%s server=%s run=%s tmux=%s cwd=%s %s",
-		headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, shown, cwd, tail)
-	if socket != "" && filepath.Base(socket) != operator.ServerLabel(opts.Server) {
-		line += headerSocketWarn
+	var line string
+	if isDaemonHostTMUX(originalTMUX, opts.Server) {
+		line = fmt.Sprintf("%s server=%s run=%s host=%s tmux=%s cwd=%s %s",
+			headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, daemon.ServerSocket, shown, cwd, tail)
+	} else {
+		line = fmt.Sprintf("%s server=%s run=%s tmux=%s cwd=%s %s",
+			headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, shown, cwd, tail)
+		if socket != "" && filepath.Base(socket) != operator.ServerLabel(opts.Server) {
+			line += headerSocketWarn
+		}
 	}
 	return line + "\n"
 }
@@ -610,6 +708,14 @@ func inFailureStreak(server, entry string) bool {
 }
 
 func lastLoopOutcome(server, entry string) (string, bool) {
+	if msg := validate.ValidateServerName(server); msg != "" {
+		return "", false
+	}
+	if hostPath, err := HostLogPath(); err == nil {
+		if own := HostLogForServer(ReadHostLog(hostPath), server); len(own) > 0 {
+			return own[len(own)-1].Outcome, true
+		}
+	}
 	dir, err := cron.DefaultDir()
 	if err != nil {
 		return "", false

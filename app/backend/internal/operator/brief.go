@@ -110,7 +110,7 @@ func RenderBrief(in BriefInput) string {
 
 func maxUserNotes(in BriefInput) int {
 	most := 0
-	attempts, watches := scopedItems(in.State, in.Server)
+	attempts, watches := scopedItems(in.State, in.Server, in.Changed)
 	countUser := func(notes []Note) {
 		count := 0
 		for _, n := range notes {
@@ -129,19 +129,50 @@ func maxUserNotes(in BriefInput) int {
 	return most
 }
 
-func scopedItems(st *State, server string) ([]Attempt, []Watch) {
+func isHostBriefScope(server string) bool {
+	return server == "" || server == HostScope
+}
+
+func briefHeaderServer(server string) string {
+	if isHostBriefScope(server) {
+		return "host"
+	}
+	return ServerLabel(server)
+}
+
+func briefFlagServer(server string) string {
+	if isHostBriefScope(server) {
+		return DefaultServer
+	}
+	return ServerLabel(server)
+}
+
+func scopedItems(st *State, server string, changed []ChangedItem) ([]Attempt, []Watch) {
 	if st == nil {
 		return nil, nil
 	}
+	changedSet := make(map[string]bool, len(changed))
+	for _, c := range changed {
+		if c.ID != "" {
+			changedSet[c.ID] = true
+		}
+	}
+	hostScope := isHostBriefScope(server)
 	var attempts []Attempt
 	for _, a := range st.Attempts {
-		if server == "" || a.Workspace == server {
+		if (!hostScope && a.Workspace == server) || changedSet[a.ID] {
 			attempts = append(attempts, a)
 		}
 	}
 	var watches []Watch
 	for _, w := range st.Watches {
-		if server == "" || w.Workspace == "" || w.Workspace == server {
+		if hostScope {
+			if w.Workspace == "" || changedSet[w.ID] {
+				watches = append(watches, w)
+			}
+			continue
+		}
+		if w.Workspace == server || changedSet[w.ID] {
 			watches = append(watches, w)
 		}
 	}
@@ -149,16 +180,16 @@ func scopedItems(st *State, server string) ([]Attempt, []Watch) {
 }
 
 func renderBriefLayout(in BriefInput, layout briefLayout) string {
-	attempts, watches := scopedItems(in.State, in.Server)
+	attempts, watches := scopedItems(in.State, in.Server, in.Changed)
 	now := in.Now.UTC()
 	affected := affectedSet(attempts, watches, in.Changed)
 
 	var b strings.Builder
 	writeBriefHeader(&b, in)
-	writeWhatChanged(&b, attempts, watches, in.Changed)
+	writeWhatChanged(&b, in, attempts, watches, in.Changed)
 	writeAffected(&b, in, attempts, watches, affected, now, layout)
 	writeOthers(&b, attempts, watches, affected, layout.showOthers)
-	flag := "-L " + ServerLabel(in.Server)
+	flag := "-L " + briefFlagServer(in.Server)
 	writeSection(&b, "Rules", withServerFlag(briefRules, flag))
 	writeSection(&b, "Exit contract", withServerFlag(briefExitContract, flag))
 	return b.String()
@@ -170,14 +201,14 @@ func withServerFlag(text, flag string) string {
 
 func writeBriefHeader(b *strings.Builder, in BriefInput) {
 	fmt.Fprintf(b, "# Operator run brief\n\n- server: %s\n- rendered: %s\n\n%s\n\n",
-		ServerLabel(in.Server), in.Now.UTC().Format(time.RFC3339), briefRoleLine)
+		briefHeaderServer(in.Server), in.Now.UTC().Format(time.RFC3339), briefRoleLine)
 }
 
 func writeSection(b *strings.Builder, title, body string) {
 	fmt.Fprintf(b, "## %s\n\n%s\n\n", title, strings.TrimRight(body, "\n"))
 }
 
-func writeWhatChanged(b *strings.Builder, attempts []Attempt, watches []Watch, changed []ChangedItem) {
+func writeWhatChanged(b *strings.Builder, in BriefInput, attempts []Attempt, watches []Watch, changed []ChangedItem) {
 	b.WriteString("## What changed\n\n")
 	if len(changed) == 0 {
 		b.WriteString(briefNoChangedLine + "\n\n")
@@ -185,10 +216,13 @@ func writeWhatChanged(b *strings.Builder, attempts []Attempt, watches []Watch, c
 	}
 	for _, c := range changed {
 		kind := briefGoneState
-		if indexOfAttempt(attempts, c.ID) >= 0 {
+		tabURL := ""
+		if i := indexOfAttempt(attempts, c.ID); i >= 0 {
 			kind = "attempt"
+			tabURL = attemptTabURL(in, attempts[i])
 		} else if i := indexOfWatch(watches, c.ID); i >= 0 {
 			kind = string(watches[i].Kind)
+			tabURL = watchTabURL(in, watches[i])
 		}
 		row := []string{c.ID, kind}
 		if len(c.Reasons) > 0 {
@@ -196,9 +230,35 @@ func writeWhatChanged(b *strings.Builder, attempts []Attempt, watches []Watch, c
 		} else if kind != briefGoneState {
 			row = append(row, briefNoReasons)
 		}
+		if tabURL != "" {
+			row = append(row, tabURL)
+		}
 		b.WriteString("- " + strings.Join(row, briefSep) + "\n")
 	}
 	b.WriteString("\n")
+}
+
+func attemptTabURL(in BriefInput, a Attempt) string {
+	srv := a.Workspace
+	if srv == "" {
+		srv = in.Server
+	}
+	return briefTabURL(srv, in.CanonicalOrigin, in.PaneWindows, a.Pane, "")
+}
+
+func watchTabURL(in BriefInput, w Watch) string {
+	if w.Kind != WatchKindPane {
+		return ""
+	}
+	srv := w.Workspace
+	if srv == "" {
+		srv = in.Server
+	}
+	win := strings.TrimSpace(scopeString(w.Scope, "window"))
+	if win == "" {
+		win = strings.TrimSpace(scopeString(w.Scope, "window_id"))
+	}
+	return briefTabURL(srv, in.CanonicalOrigin, in.PaneWindows, scopeString(w.Scope, "pane"), win)
 }
 
 func affectedSet(attempts []Attempt, watches []Watch, changed []ChangedItem) map[string]bool {
@@ -218,23 +278,14 @@ func writeAffected(b *strings.Builder, in BriefInput, attempts []Attempt, watche
 		if !affected[a.ID] {
 			continue
 		}
-		tabURL := briefTabURL(in.Server, in.CanonicalOrigin, in.PaneWindows, a.Pane, "")
-		writeAttemptBlock(b, a, tabURL, layout)
+		writeAttemptBlock(b, a, attemptTabURL(in, a), layout)
 		wrote = true
 	}
 	for _, w := range watches {
 		if !affected[w.ID] {
 			continue
 		}
-		tabURL := ""
-		if w.Kind == WatchKindPane {
-			win := strings.TrimSpace(scopeString(w.Scope, "window"))
-			if win == "" {
-				win = strings.TrimSpace(scopeString(w.Scope, "window_id"))
-			}
-			tabURL = briefTabURL(in.Server, in.CanonicalOrigin, in.PaneWindows, scopeString(w.Scope, "pane"), win)
-		}
-		writeWatchBlock(b, w, tabURL, layout)
+		writeWatchBlock(b, w, watchTabURL(in, w), layout)
 		wrote = true
 	}
 	if !wrote {
@@ -243,6 +294,9 @@ func writeAffected(b *strings.Builder, in BriefInput, attempts []Attempt, watche
 }
 
 func briefTabURL(server, canonicalOrigin string, paneWindows map[string]string, paneID, fallbackWindow string) string {
+	if isHostBriefScope(server) {
+		return ""
+	}
 	var windowID string
 	if paneID != "" && len(paneWindows) > 0 {
 		windowID = strings.TrimSpace(paneWindows[paneID])

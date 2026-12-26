@@ -3,9 +3,11 @@ package operatorloop
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"hexokit/internal/operator"
 	"hexokit/internal/tmux"
 )
 
@@ -191,5 +193,54 @@ func TestTranscribeCarriesFireReason(t *testing.T) {
 	lines := Transcribe(context.Background(), testServer)
 	if len(lines) != 2 || lines[0].Reason != "trigger:note" || lines[1].Reason != "schedule" {
 		t.Fatalf("lines = %+v, want reasons trigger:note then schedule", lines)
+	}
+}
+
+func TestTranscribeSkipsQueuedAndTranscribeAllListsHostOnce(t *testing.T) {
+	r := newRig(t)
+	// Seed a queued record on testServer and an ended record on HostScope.
+	r.writeRun(Record{ID: runA, Server: testServer, Entry: "host", FiredAt: "2026-11-12T10:15:00Z", Queued: true})
+
+	hostDir, err := Dir(context.Background(), operator.HostScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureDir(hostDir); err != nil {
+		t.Fatal(err)
+	}
+	hostRecPath, _ := RecordPath(hostDir, runB)
+	if err := WriteRecord(hostRecPath, ended(runB, intp(0), "host acted")); err != nil {
+		t.Fatal(err)
+	}
+	// Also seed a running non-queued record on ws2 whose window is live on rk-daemon.
+	ws2Dir := filepath.Join(filepath.Dir(r.statePath), "runs", "ws2")
+	if err := EnsureDir(ws2Dir); err != nil {
+		t.Fatal(err)
+	}
+	ws2Path, _ := RecordPath(ws2Dir, runC)
+	if err := WriteRecord(ws2Path, Record{ID: runC, Server: "ws2", Entry: "host", FiredAt: "2026-11-12T10:20:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var queriedServers []string
+	listRunWindowsFn = func(_ context.Context, srv string) ([]tmux.RunWindow, error) {
+		queriedServers = append(queriedServers, srv)
+		return []tmux.RunWindow{{WindowID: "@1", RunID: runC, Workspace: "ws2"}}, nil
+	}
+
+	if lines := Transcribe(context.Background(), testServer); len(lines) != 0 {
+		t.Fatalf("Transcribe must skip Queued record, got %+v", lines)
+	}
+	queuedRec, _ := ReadRecord(mustRecordPath(t, r, runA))
+	if queuedRec.Ended() || queuedRec.Lost != "" {
+		t.Fatalf("queued record was marked ended/lost: %+v", queuedRec)
+	}
+
+	all := TranscribeAll(context.Background(), "rk-daemon", nil)
+	if len(all) != 1 || all[0].Scope != operator.HostScope || all[0].Line.Run != runB {
+		t.Fatalf("TranscribeAll = %+v, want only runB on _rk-host", all)
+	}
+	if len(queriedServers) != 1 || queriedServers[0] != "rk-daemon" {
+		t.Errorf("queriedServers = %v, want single query to rk-daemon", queriedServers)
 	}
 }

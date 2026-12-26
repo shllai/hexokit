@@ -18,8 +18,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"hexokit/internal/cron"
 	"hexokit/internal/linear"
+	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
 	"hexokit/internal/tmux"
@@ -418,52 +418,33 @@ type planWakes struct {
 	Unreadable []string   `json:"unreadable"`
 }
 
-// wakePlanWorkspaces writes each workspace's cron wake marker. The Linear write
-// it follows is already durable, so a failure here is only logged. muted names
-// the workspaces whose loop the user muted.
+// wakePlanWorkspaces writes each workspace's trigger into operator/host.wake
+// and notifies HostLoop. The Linear write it follows is already durable, so a
+// failure here is only logged. muted reflects !s.planCronTicker().
 func (s *Server) wakePlanWorkspaces(servers []string, reason string) (out []planWake, muted map[string]bool) {
 	out, muted = []planWake{}, map[string]bool{}
-	dir, err := s.cronDir()
-	if err == nil {
-		err = cron.EnsureDir(dir)
-	}
+	wakePath, err := s.hostWakePath()
+	tickerOn := s.planCronTicker()
+	wroteAny := false
 	for _, server := range servers {
 		wake := planWake{Workspace: server}
 		werr := err
 		if werr == nil {
-			werr = cron.WriteWakeMarker(dir, server, reason, s.now())
+			werr = operator.WriteHostWake(wakePath, server, reason, s.now())
 		}
-		running, stopped := operatorLoop(dir, server, s.now())
 		if werr != nil {
 			s.logger.Warn("plan wake marker not written", "server", server, "err", werr)
 		} else {
-			wake.Loop = running
+			wake.Loop = tickerOn
+			wroteAny = true
 		}
-		muted[server] = stopped
+		muted[server] = !tickerOn
 		out = append(out, wake)
 	}
+	if wroteAny {
+		s.notifyHostWake()
+	}
 	return out, muted
-}
-
-// operatorLoop reports a loop entry the cron evaluator would run, and whether
-// there is none only because every loop entry is muted. A workspace without a
-// loop entry is neither.
-func operatorLoop(dir, server string, now time.Time) (running, muted bool) {
-	path, err := cron.EntriesPath(dir, server)
-	if err != nil {
-		return false, false
-	}
-	entries, _ := cron.LoadEntries(path)
-	for _, e := range entries {
-		if !e.IsLoop() {
-			continue
-		}
-		if !e.EffectivelyMuted(now) {
-			return true, false
-		}
-		muted = true
-	}
-	return false, muted
 }
 
 type planBindBody struct {

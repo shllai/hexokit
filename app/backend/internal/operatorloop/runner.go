@@ -52,6 +52,7 @@ var (
 	checkFn                 = operator.Check
 	loadStateFn             = operator.Load
 	launchWindowFn          = tmux.LaunchOperatorRunWindow
+	launchHostWindowFn      = tmux.LaunchHostOperatorRunWindow
 	operatorRootFn          = tmux.GetOperatorRoot
 	resolveHeadlessLaunchFn = resolveStreamLaunch
 	// resolvePresetFn runs the agent-preset ladder for the run window.
@@ -59,11 +60,6 @@ var (
 	selfPathFn      = selfpath.Stable
 	homeDirFn       = os.UserHomeDir
 	newRunIDFn      = func() (string, error) { return NewRunID(nowTime()) }
-	// PlanTickHook, when wired by the daemon, runs one deterministic Plan
-	// Machine pass (`xk plan tick`) for workspaces bound to a Linear Project
-	// (@rk_srv_plan_project) ahead of the normal operator check. Unbound
-	// workspaces return (false, nil) with zero Linear traffic.
-	PlanTickHook func(ctx context.Context, server, reason string) (bool, error)
 )
 
 // Run handles one due loop fire for fire.Server, in order: a live run window
@@ -90,12 +86,6 @@ func Run(ctx context.Context, fire cron.Fire) cron.Outcome {
 			id = "unknown"
 		}
 		return outcome(cron.OutcomeSkippedBusy(id))
-	}
-
-	if PlanTickHook != nil {
-		if _, pErr := PlanTickHook(ctx, server, string(fire.Reason)); pErr != nil {
-			slog.Warn("operator loop: plan tick failed", "server", server, "err", pErr)
-		}
 	}
 
 	res, err := checkFn(ctx, server, operator.CheckOptions{IgnoreIdleFloor: manualTrigger(fire)})
@@ -232,22 +222,40 @@ func persistRun(ctx context.Context, fire cron.Fire, id string, firedAt time.Tim
 // openRunWindow resolves the headless launcher and opens the run window
 // running the hidden wrapper verb, which feeds the brief to the launcher.
 func openRunWindow(ctx context.Context, server, dir string, rec Record) error {
+	return openHostRunWindow(ctx, server, server, dir, rec, false, launchWindowFn, launchHostWindowFn)
+}
+
+func openHostRunWindow(
+	ctx context.Context,
+	hostServer, workspace, dir string,
+	rec Record,
+	triageOnly bool,
+	legacyLaunch func(context.Context, string, string, string, string, string) (tmux.WindowBirth, error),
+	hostLaunch func(context.Context, string, string, string, string, string, string) (tmux.WindowBirth, error),
+) error {
 	self, err := selfPathFn()
 	if err != nil {
 		return fmt.Errorf("resolving rk binary: %w", err)
 	}
-	cwd := runWindowDir(ctx, server)
-	// The hidden _rk-operator session never carries its own option, so in
-	// practice the workspace's preset applies; the name reaches the headless
-	// resolver as gig's --preset. The run window carries no environment: gig's
-	// context hook answers for any lookup inside it.
-	preset := resolvePresetFn(ctx, "", server, tmux.OperatorSessionName, "")
+	var cwd, preset string
+	if workspace == operator.HostScope {
+		if home, herr := homeDirFn(); herr == nil {
+			cwd = home
+		}
+		preset = resolvePresetFn(ctx, "", "", tmux.OperatorSessionName, "")
+	} else {
+		cwd = runWindowDir(ctx, workspace)
+		preset = resolvePresetFn(ctx, "", workspace, tmux.OperatorSessionName, "")
+	}
 	launch, err := resolveHeadlessLaunchFn(ctx, cwd, launcherRole, preset)
 	if err != nil {
 		return fmt.Errorf("resolve the run window's headless launcher: %w", err)
 	}
 	argv := append(append([]string{self}, wrapperVerb...),
-		"--server", server, "--run", rec.ID)
+		"--server", workspace, "--run", rec.ID)
+	if triageOnly {
+		argv = append(argv, "--triage-only")
+	}
 	if launch.Stream {
 		role := launch.Role
 		if role == "" {
@@ -261,7 +269,16 @@ func openRunWindow(ctx context.Context, server, dir string, rec Record) error {
 		argv = append(argv, "--")
 		argv = append(argv, launch.Argv...)
 	}
-	if _, err := launchWindowFn(ctx, server, rec.Window, cwd, shellq.QuoteArgv(argv), rec.ID); err != nil {
+	if !triageOnly && hostServer == workspace && legacyLaunch != nil {
+		if _, err := legacyLaunch(ctx, workspace, rec.Window, cwd, shellq.QuoteArgv(argv), rec.ID); err != nil {
+			return err
+		}
+		return nil
+	}
+	if hostLaunch == nil {
+		hostLaunch = launchHostWindowFn
+	}
+	if _, err := hostLaunch(ctx, hostServer, workspace, rec.Window, cwd, shellq.QuoteArgv(argv), rec.ID); err != nil {
 		return err
 	}
 	return nil

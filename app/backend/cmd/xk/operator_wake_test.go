@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"hexokit/internal/cron"
+	"hexokit/internal/operator"
 )
 
 // wakeEnv points the state home at a temp dir, pins the marker clock and the
-// ambient server, and returns the cron dir.
+// ambient server, and returns the host.wake path.
 func wakeEnv(t *testing.T) string {
 	t.Helper()
 	state := t.TempDir()
@@ -25,11 +25,11 @@ func wakeEnv(t *testing.T) string {
 	prevTmux := operatorOriginalTMUXFn
 	operatorOriginalTMUXFn = func() string { return "" }
 	t.Cleanup(func() { operatorOriginalTMUXFn = prevTmux })
-	dir, err := cron.DefaultDir()
+	path, err := operator.HostWakePath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dir
+	return path
 }
 
 func wake(t *testing.T, args ...string) (string, string, error) {
@@ -61,7 +61,7 @@ func TestOperatorWakeRegisteredAndDocumented(t *testing.T) {
 }
 
 func TestOperatorWakeWritesMarkerWithDefaultReason(t *testing.T) {
-	dir := wakeEnv(t)
+	path := wakeEnv(t)
 	out, errOut, err := wake(t, "-L", "work")
 	if err != nil {
 		t.Fatalf("wake: %v", err)
@@ -69,10 +69,9 @@ func TestOperatorWakeWritesMarkerWithDefaultReason(t *testing.T) {
 	if errOut != "" || out != "wake queued for work: manual\n" {
 		t.Errorf("out = %q, err = %q", out, errOut)
 	}
-	path := filepath.Join(dir, "work.wake")
-	data, rerr := os.ReadFile(path)
-	if rerr != nil || string(data) != "1700000000 manual\n" {
-		t.Fatalf("marker = %q, %v", data, rerr)
+	triggers, rerr := operator.ReadHostWake(path)
+	if rerr != nil || triggers["work"].Reason != "manual" || triggers["work"].At != 1_700_000_000 {
+		t.Fatalf("host.wake = %+v, %v", triggers, rerr)
 	}
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Errorf("marker mode = %v, want 0600", fi.Mode().Perm())
@@ -80,18 +79,18 @@ func TestOperatorWakeWritesMarkerWithDefaultReason(t *testing.T) {
 }
 
 func TestOperatorWakeReasonAndAmbientServer(t *testing.T) {
-	dir := wakeEnv(t)
+	path := wakeEnv(t)
 	if _, _, err := wake(t, "--reason", "  new note on pr-41  "); err != nil {
 		t.Fatal(err)
 	}
-	m, ok, err := cron.ReadWakeMarker(dir, "default")
-	if err != nil || !ok || m.Reason != "new note on pr-41" {
-		t.Fatalf("marker = %+v ok=%v err=%v", m, ok, err)
+	triggers, err := operator.ReadHostWake(path)
+	if err != nil || triggers["default"].Reason != "new note on pr-41" {
+		t.Fatalf("host.wake = %+v err=%v", triggers, err)
 	}
 }
 
 func TestOperatorWakeJSONEnvelope(t *testing.T) {
-	dir := wakeEnv(t)
+	path := wakeEnv(t)
 	out, _, err := wake(t, "-L", "work", "--reason", "note", "--json")
 	if err != nil {
 		t.Fatal(err)
@@ -106,19 +105,19 @@ func TestOperatorWakeJSONEnvelope(t *testing.T) {
 	if !env.OK || env.Result.Server != "work" || env.Result.Reason != "note" {
 		t.Errorf("envelope = %+v", env)
 	}
-	if _, ok, _ := cron.ReadWakeMarker(dir, "work"); !ok {
-		t.Error("marker missing after a --json wake")
+	if triggers, _ := operator.ReadHostWake(path); triggers["work"].Reason != "note" {
+		t.Error("host.wake missing work trigger after --json wake")
 	}
 }
 
 func TestOperatorWakeUsageErrorsWriteNothing(t *testing.T) {
-	dir := wakeEnv(t)
+	path := wakeEnv(t)
 	cases := []struct {
 		name string
 		args []string
 	}{
 		{"newline in reason", []string{"-L", "work", "--reason", "a\nb"}},
-		{"over-long reason", []string{"-L", "work", "--reason", strings.Repeat("x", cron.MaxWakeReasonRunes+1)}},
+		{"over-long reason", []string{"-L", "work", "--reason", strings.Repeat("x", operator.MaxWakeReasonRunes+1)}},
 		{"bad server name", []string{"-L", "bad name!"}},
 		{"extra argument", []string{"-L", "work", "stray"}},
 	}
@@ -126,8 +125,8 @@ func TestOperatorWakeUsageErrorsWriteNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := wake(t, tc.args...)
 			wantExit(t, err, 2, "")
-			if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-				t.Errorf("a usage error left files behind: %v", entries)
+			if _, serr := os.Stat(path); !os.IsNotExist(serr) {
+				t.Errorf("a usage error created host.wake")
 			}
 		})
 	}
@@ -148,10 +147,11 @@ func TestOperatorWakeJSONUsageError(t *testing.T) {
 	}
 }
 
-// TestOperatorWakeWriteFailureIsOperational: a cron dir that cannot be created
+// TestOperatorWakeWriteFailureIsOperational: an operator dir that cannot be created
 // exits 1.
 func TestOperatorWakeWriteFailureIsOperational(t *testing.T) {
-	dir := wakeEnv(t)
+	path := wakeEnv(t)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		t.Fatal(err)
 	}

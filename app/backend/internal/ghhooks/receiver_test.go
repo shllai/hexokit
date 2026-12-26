@@ -2,6 +2,7 @@ package ghhooks
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -84,6 +85,28 @@ func TestReceiverIgnoresUntrackedAndUnknownDeliveries(t *testing.T) {
 				t.Errorf("wakes = %v, want none", log.calls)
 			}
 		})
+	}
+}
+
+func TestReceiverWakesHostWideWatchOnce(t *testing.T) {
+	hostState := &operator.State{
+		Watches: []operator.Watch{prWatch("pr-host", "", "o/r", 12, "")},
+	}
+	log := &wakeLog{}
+	r := &Receiver{
+		Source: Source{
+			Servers:   func(context.Context) ([]string, error) { return []string{"work", "play"}, nil },
+			HostState: func(context.Context) (*operator.State, error) { return hostState, nil },
+		},
+		Wake: log.wake,
+	}
+	resp := post(t, r, http.MethodPost, HookPath, "check_suite", checkSuiteBody)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("status = %d, want 2xx", resp.StatusCode)
+	}
+	want := [][2]string{{operator.HostScope, "pr:o/r#12:check_suite"}}
+	if len(log.calls) != 1 || log.calls[0] != want[0] {
+		t.Errorf("wakes = %v, want %v", log.calls, want)
 	}
 }
 

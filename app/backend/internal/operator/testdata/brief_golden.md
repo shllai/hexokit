@@ -29,7 +29,6 @@ You are a one-shot operator run. Act on what changed, note what you did, exit.
 ## Other tracked items
 
 - w-2 · attempt · pending
-- remember · note · watching
 
 ## Rules
 

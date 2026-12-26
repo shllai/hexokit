@@ -92,21 +92,34 @@ func TestMatchGitHubPRWatchesAndAttempts(t *testing.T) {
 			"261226-shl-23": {Branch: "real-shl-23", Repo: "/code/r", Workspace: "work"},
 		},
 	}
-	ledgers := map[string]*operator.State{
-		"work": hostState,
-		"play": hostState,
-		"byb":  hostState,
-		"othr": hostState,
-	}
 	origins := map[string]string{"/code/r": "o/r"}
 	calls := map[string]int{}
-	src := source([]string{"work", "play", "byb", "othr"}, ledgers, origins, calls)
+	hostStateLoads := 0
+	src := Source{
+		Servers: func(context.Context) ([]string, error) { return []string{"work", "play", "byb", "othr"}, nil },
+		HostState: func(context.Context) (*operator.State, error) {
+			hostStateLoads++
+			return hostState, nil
+		},
+		OriginNWO: func(_ context.Context, dir string) (string, error) {
+			calls[dir]++
+			nwo, ok := origins[dir]
+			if !ok {
+				return "", errors.New("not a git checkout")
+			}
+			return nwo, nil
+		},
+	}
 
 	t.Run("attempt inline PR match", func(t *testing.T) {
+		before := hostStateLoads
 		hits := Match(context.Background(), src, Event{Name: "pull_request", NWO: "o/r", PRs: []int{1540}, Branch: "plan-shl-22"}, nil)
 		want := []Hit{{Server: "work", PR: 1540, Branch: "plan-shl-22"}}
 		if !reflect.DeepEqual(hits, want) {
 			t.Errorf("hits = %+v, want %+v", hits, want)
+		}
+		if hostStateLoads-before != 1 {
+			t.Errorf("HostState loads = %d, want 1 per delivery", hostStateLoads-before)
 		}
 	})
 	t.Run("attempt branch_map match", func(t *testing.T) {
@@ -130,10 +143,11 @@ func TestMatchGitHubPRWatchesAndAttempts(t *testing.T) {
 			t.Errorf("hits = %+v, want %+v", hits, want)
 		}
 	})
-	t.Run("host-wide watch matches live servers", func(t *testing.T) {
+	t.Run("host-wide watch emits single HostScope hit without duplicating across servers", func(t *testing.T) {
 		hits := Match(context.Background(), src, Event{Name: "pull_request", NWO: "o/host", PRs: []int{77}}, nil)
-		if len(hits) != 4 {
-			t.Errorf("hits = %+v, want all 4 live servers", hits)
+		want := []Hit{{Server: operator.HostScope, PR: 77}}
+		if !reflect.DeepEqual(hits, want) {
+			t.Errorf("hits = %+v, want %+v", hits, want)
 		}
 	})
 	t.Run("untracked PR matches nothing", func(t *testing.T) {

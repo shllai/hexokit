@@ -549,11 +549,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 			apiServer.SetSnapshotStore(snapStore)
 		}
 
-		// Cron ticker: the cron evaluator's daemon invoker — an isolated
-		// goroutine sharing no locks with the serving path, gated per
-		// iteration by the cron_ticker setting. Best-effort like the
-		// snapshotter: a state-dir resolution failure disables ticking with a
-		// warning — it must never block serving.
+		// Cron ticker: the cron evaluator's daemon invoker for user/agent cron
+		// entries — an isolated goroutine sharing no locks with the serving
+		// path, gated per iteration by the cron_ticker setting. Best-effort
+		// like the snapshotter: a state-dir resolution failure disables
+		// ticking with a warning — it must never block serving.
 		if cronDir, err := cron.DefaultDir(); err != nil {
 			slog.Warn("cron ticker disabled: state dir unresolvable", "err", err)
 		} else {
@@ -564,8 +564,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 				// degrade stands byte-identical.
 				deps.SessionRespawner = rkCronRespawnSession(snapStore)
 			}
-			wireOperatorLoop(&deps, selfpath.Stable)
 			cron.NewTicker(deps).Start(ctx)
+		}
+
+		// Host operator loop: decoupled deterministic PlanTick + unbound
+		// autopilot step + single CheckHost sweep + bounded-parallel triage
+		// runs on rk-daemon/_rk-operator.
+		if hostLoop, ok := buildHostOperatorLoop(selfpath.Stable); ok {
+			apiServer.SetHostWakeNotify(hostLoop.NotifyWake)
+			hostLoop.Start(ctx)
 		}
 
 		// The ChatGPT connector's settings watch: stops a tunnel-client a hand

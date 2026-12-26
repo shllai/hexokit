@@ -370,10 +370,21 @@ type Server struct {
 	// plans holds the /api/plans dependencies (see api/plans.go).
 	plans planDeps
 
-	// cronDirFn resolves the cron state dir POST /api/operator/wake writes its
-	// trigger marker under. Nil selects cron.DefaultDir; tests point it at a
-	// temp dir.
+	// cronDirFn resolves the cron state dir for legacy cron routes. Nil selects
+	// cron.DefaultDir; tests point it at a temp dir.
 	cronDirFn func() (string, error)
+
+	// hostWakePathFn resolves operator/host.wake for POST /api/operator/wake
+	// and plan wakes. Nil selects operator.HostWakePath.
+	hostWakePathFn func() (string, error)
+
+	// hostLoopLogPathFn resolves operator/loop.log for GET /api/operator/activity.
+	// Nil selects operatorloop.HostLogPath.
+	hostLoopLogPathFn func() (string, error)
+
+	// hostWakeNotify, when wired by `xk serve`, signals the HostLoop
+	// goroutine immediately after an HTTP wake write lands on disk.
+	hostWakeNotify func()
 
 	// listRunWindowsFn lists a server's live operator run windows for GET
 	// /api/operator/activity's in-flight run. Nil falls back to
@@ -1262,6 +1273,17 @@ func (s *Server) hasStateClients() bool {
 func (s *Server) NotifyPlansChanged(slugs ...string) {
 	if h := s.sseHubRef.Load(); h != nil && len(slugs) > 0 {
 		h.notifyPlansChanged(slugs)
+	}
+}
+
+// SetHostWakeNotify wires the HostLoop's immediate-wake callback onto Server.
+func (s *Server) SetHostWakeNotify(fn func()) {
+	s.hostWakeNotify = fn
+}
+
+func (s *Server) notifyHostWake() {
+	if s.hostWakeNotify != nil {
+		s.hostWakeNotify()
 	}
 }
 

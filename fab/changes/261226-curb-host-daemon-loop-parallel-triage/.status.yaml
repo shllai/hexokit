@@ -1,0 +1,54 @@
+id: curb
+name: 261226-curb-host-daemon-loop-parallel-triage
+created: 2026-12-26T14:20:40Z
+created_by: sahil87
+change_type: refactor
+issues:
+    - SHL-23
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 14
+    acceptance_count: 26
+    acceptance_completed: 0
+confidence:
+    certain: 7
+    confident: 4
+    tentative: 0
+    unresolved: 0
+    score: 4.8
+    fuzzy: true
+    dimensions:
+        signal: 82.7
+        reversibility: 84.5
+        competence: 87.3
+        disambiguation: 79.5
+stage_metrics:
+    intake: {started_at: "2026-12-26T14:20:40Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T14:27:42Z", first_started_at: "2026-12-26T14:20:40Z", active_s: 117}
+    apply: {started_at: "2026-12-26T14:27:42Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T15:09:49Z", first_started_at: "2026-12-26T14:27:42Z", active_s: 2527}
+    review: {started_at: "2026-12-26T15:09:49Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T15:09:49Z"}
+prs: []
+base_branch: main
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-26T15:09:49Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T15:09:49Z

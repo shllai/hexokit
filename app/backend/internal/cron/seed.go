@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"sort"
 	"time"
 )
@@ -102,6 +103,37 @@ func SweepLegacyOperatorTicks(dir, slug string) ([]string, error) {
 	kept := make([]Entry, 0, len(entries))
 	for _, e := range entries {
 		if isLegacyOperatorTick(e, slug) && e.Muted {
+			removed = append(removed, e.ID)
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	return removed, saveEntries(tx.path, kept)
+}
+
+// SweepOperatorLoopEntries removes legacy per-workspace `run: operator-loop`
+// entries from cron/<slug>.yaml in one atomic locked transaction, leaving all
+// user/agent cron entries and any unmuted fab `operator tick` entries untouched.
+func SweepOperatorLoopEntries(dir, slug string) ([]string, error) {
+	path, err := EntriesPath(dir, slug)
+	if err != nil {
+		return nil, err
+	}
+	if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+		return nil, nil
+	}
+	tx, err := openEntries(dir, slug, tickEntryLockWait)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.lock.Close()
+	var removed []string
+	kept := make([]Entry, 0, len(tx.entries))
+	for _, e := range tx.entries {
+		if e.IsLoop() {
 			removed = append(removed, e.ID)
 			continue
 		}

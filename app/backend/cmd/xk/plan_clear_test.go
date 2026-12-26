@@ -6,14 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
-	"hexokit/internal/cron"
 	"hexokit/internal/linear"
+	"hexokit/internal/operator"
 )
 
 const clearSlug = "573761b6c268"
@@ -172,9 +172,9 @@ func clearRig(t *testing.T) (fake *clearLinear, cronDir string) {
 	_, bindings := setupPlanTestSeams(t, fake.ServeHTTP)
 	bindings["work-ws"], bindings["other-ws"] = clearSlug, clearSlug
 	cronDir = t.TempDir()
-	origCron, origOrigin := cronDirFn, planDaemonOriginFn
-	t.Cleanup(func() { cronDirFn, planDaemonOriginFn = origCron, origOrigin })
-	cronDirFn = func() (string, error) { return cronDir, nil }
+	origWake, origOrigin := hostWakePathFn, planDaemonOriginFn
+	t.Cleanup(func() { hostWakePathFn, planDaemonOriginFn = origWake, origOrigin })
+	hostWakePathFn = func() (string, error) { return filepath.Join(cronDir, "host.wake"), nil }
 	useDaemon(t, nil)
 	return fake, cronDir
 }
@@ -193,13 +193,13 @@ func useDaemon(t *testing.T, handler http.HandlerFunc) {
 
 func woken(t *testing.T, cronDir string) []string {
 	t.Helper()
+	triggers, err := operator.ReadHostWake(filepath.Join(cronDir, "host.wake"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	out := []string{}
 	for _, ws := range []string{"other-ws", "work-ws"} {
-		path, err := cron.WakePath(cronDir, ws)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(path); err == nil {
+		if _, ok := triggers[ws]; ok {
 			out = append(out, ws)
 		}
 	}

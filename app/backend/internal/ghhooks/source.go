@@ -40,11 +40,11 @@ func GitOriginNWO(ctx context.Context, dir string) (string, error) {
 }
 
 // DefaultSource reads the real world: live tmux servers, the single host-level
-// state.yaml, and git for origins.
+// state.yaml (loaded once per delivery), and git for origins.
 func DefaultSource() Source {
 	return Source{
 		Servers: tmux.ListServers,
-		State: func(context.Context, string) (*operator.State, error) {
+		HostState: func(context.Context) (*operator.State, error) {
 			path, err := operator.HostStatePath()
 			if err != nil {
 				return nil, err

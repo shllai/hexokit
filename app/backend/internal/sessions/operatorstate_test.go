@@ -11,6 +11,7 @@ import (
 
 	"hexokit/internal/cron"
 	"hexokit/internal/operator"
+	"hexokit/internal/operatorloop"
 	"hexokit/internal/tmux"
 )
 
@@ -402,6 +403,49 @@ func TestOperatorLoopLiveness(t *testing.T) {
 		}
 		if _, stale, ok := operatorLoopLiveness(context.Background(), server, now); !ok || stale {
 			t.Errorf("stale = %v ok = %v, want a muted loop reported but not stale", stale, ok)
+		}
+	})
+
+	t.Run("host loop.log drives liveness with cron_ticker and rk-daemon in-flight", func(t *testing.T) {
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		hostLogPath, err := operatorloop.HostLogPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fired := now.Add(-2 * time.Minute).Unix()
+		if err := operatorloop.AppendHostLog(hostLogPath, operatorloop.HostLogLine{
+			TS: fired, Server: server, Reason: "schedule", Outcome: cron.OutcomeNoChange,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		last, stale, ok := operatorLoopLiveness(context.Background(), server, now)
+		if !ok || stale || last != fired {
+			t.Errorf("recent host log = (%d, %v, %v), want (%d, false, true)", last, stale, ok, fired)
+		}
+
+		// Overdue host log becomes stale unless cron_ticker is off or a run is in flight.
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		hostLogPath, _ = operatorloop.HostLogPath()
+		oldFired := now.Add(-2 * time.Hour).Unix()
+		if err := operatorloop.AppendHostLog(hostLogPath, operatorloop.HostLogLine{
+			TS: oldFired, Server: server, Reason: "schedule", Outcome: cron.OutcomeNoChange,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, stale, ok := operatorLoopLiveness(context.Background(), server, now); !ok || !stale {
+			t.Errorf("overdue host log = (stale=%v, ok=%v), want stale=true ok=true", stale, ok)
+		}
+		origTicker := cronTickerEnabledFn
+		cronTickerEnabledFn = func() bool { return false }
+		if _, stale, ok := operatorLoopLiveness(context.Background(), server, now); !ok || stale {
+			t.Errorf("cron_ticker off = (stale=%v, ok=%v), want stale=false ok=true", stale, ok)
+		}
+		cronTickerEnabledFn = origTicker
+
+		inFlight = true
+		t.Cleanup(func() { inFlight = false })
+		if _, stale, ok := operatorLoopLiveness(context.Background(), server, now); !ok || stale {
+			t.Errorf("host run in flight = (stale=%v, ok=%v), want stale=false ok=true", stale, ok)
 		}
 	})
 }

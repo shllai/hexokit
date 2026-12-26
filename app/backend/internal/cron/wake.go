@@ -153,6 +153,11 @@ func fingerprintExcluding(states map[string]string, pane string) string {
 	return Fingerprint(view)
 }
 
+// FingerprintExcludingSet renders states without any pane in exclude.
+func FingerprintExcludingSet(states map[string]string, exclude map[string]bool) string {
+	return fingerprintExcludingSet(states, exclude)
+}
+
 // fingerprintExcludingSet renders states without any pane in exclude — the
 // loop entry's view, which drops every run-window pane. The shared map is
 // never mutated.
@@ -169,6 +174,12 @@ func fingerprintExcludingSet(states map[string]string, exclude map[string]bool) 
 	return Fingerprint(view)
 }
 
+// ActionableTransition reports whether a pane moving from prev to cur (cur ""
+// = the pane vanished) needs the wake target's attention.
+func ActionableTransition(prev, cur string) bool {
+	return actionableTransition(prev, cur)
+}
+
 // actionableTransition reports whether a pane moving from prev to cur (cur ""
 // = the pane vanished) needs the wake target's attention. `active` is the one
 // state an agent enters on its own without needing anyone; every other value
@@ -178,6 +189,12 @@ func actionableTransition(prev, cur string) bool {
 		return false
 	}
 	return cur != tmux.AgentStateActive.String()
+}
+
+// ClassifyDiff reports whether any pane in the union of two fingerprints
+// underwent an actionable transition.
+func ClassifyDiff(prevFP, curFP string) bool {
+	return classifyDiff(prevFP, curFP)
 }
 
 // classifyDiff reports whether any pane in the union of two fingerprints
@@ -196,6 +213,12 @@ func classifyDiff(prevFP, curFP string) bool {
 		}
 	}
 	return false
+}
+
+// WakeEdge applies the delta-vs-cursor rule for one wake_on entry.
+func WakeEdge(debounce time.Duration, fp string, obs WakeObservation, hasObs bool,
+	lastDelivery time.Time, hasDelivery bool, now time.Time) (edge bool, next WakeObservation, diag string) {
+	return wakeEdge(debounce, fp, obs, hasObs, lastDelivery, hasDelivery, now)
 }
 
 // wakeEdge applies the delta-vs-cursor rule for one wake_on entry.

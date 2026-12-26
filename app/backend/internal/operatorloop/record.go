@@ -135,6 +135,7 @@ type Record struct {
 	Lost       string         `json:"lost,omitempty"`
 	Transcript string         `json:"transcript,omitempty"`
 	Stream     *RunStreamMeta `json:"stream,omitempty"`
+	Queued     bool           `json:"queued,omitempty"`
 	Logged     bool           `json:"logged,omitempty"`
 }
 
@@ -170,6 +171,19 @@ var statePathFn = func(context.Context, string) (string, error) {
 	return operator.HostStatePath()
 }
 
+// DirForStatePath resolves <state dir>/runs/<server> for an explicit
+// statePath without consulting the global statePathFn seam.
+func DirForStatePath(statePath, server string) (string, error) {
+	if msg := validate.ValidateServerName(server); msg != "" {
+		return "", errors.New(msg)
+	}
+	stem := strings.TrimSuffix(filepath.Base(statePath), ".yaml")
+	if !cron.ValidSlug(stem) {
+		return "", fmt.Errorf("operator state slug %q is not a valid path component", stem)
+	}
+	return filepath.Join(filepath.Dir(statePath), runsSubdir, server), nil
+}
+
 // Dir is one server's runs directory: <state home>/operator/runs/<server>.
 // Both the server name and the state file stem are validated before any path
 // is built, so neither can traverse.
@@ -181,14 +195,36 @@ func Dir(ctx context.Context, server string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	stem := strings.TrimSuffix(filepath.Base(statePath), ".yaml")
-	if !cron.ValidSlug(stem) {
-		return "", fmt.Errorf("operator state slug %q is not a valid path component", stem)
+	return DirForStatePath(statePath, server)
+}
+
+// RunsRootDir returns <state dir>/runs for the given operator state.yaml path.
+func RunsRootDir(statePath string) string {
+	return filepath.Join(filepath.Dir(statePath), runsSubdir)
+}
+
+// ListRunScopes returns sorted valid scope directory names under runsRoot.
+// An absent runsRoot returns (nil, nil).
+func ListRunScopes(runsRoot string) ([]string, error) {
+	entries, err := os.ReadDir(runsRoot)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
 	}
-	if !cron.ValidSlug(server) {
-		return "", fmt.Errorf("server %q is not a valid path component", server)
+	var scopes []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if validate.ValidateServerName(name) == "" && cron.ValidSlug(name) {
+			scopes = append(scopes, name)
+		}
 	}
-	return filepath.Join(filepath.Dir(statePath), runsSubdir, server), nil
+	sort.Strings(scopes)
+	return scopes, nil
 }
 
 // FilePath joins a run's file name inside dir. id must be a valid run id.
@@ -290,7 +326,7 @@ func pruneRuns(dir string) error {
 	var firstErr error
 	for _, id := range ids[:len(ids)-RunRetention] {
 		recPath, _ := RecordPath(dir, id)
-		if rec, rerr := ReadRecord(recPath); rerr == nil && !rec.Logged {
+		if rec, rerr := ReadRecord(recPath); rerr == nil && (!rec.Logged || rec.Queued) {
 			continue
 		}
 		for _, suffix := range []string{recordSuffix, briefSuffix, logSuffix} {

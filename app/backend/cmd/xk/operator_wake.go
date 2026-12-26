@@ -4,16 +4,15 @@ import (
 	"fmt"
 	"time"
 
-	"hexokit/internal/cron"
+	"hexokit/internal/operator"
 
 	"github.com/spf13/cobra"
 )
 
-// rk operator wake — the door that makes the operator look. It drops the
-// server's trigger marker (cron/<slug>.wake); the cron tick consumes it and
-// fires the operator loop with `trigger:<reason>`. Writing the marker needs no
-// daemon and no tmux, and the marker survives a daemon restart, so a wake sent
-// while the daemon is down fires on its next tick.
+// rk operator wake — the door that makes the operator look. It writes to the
+// single host wake file ($XDG_STATE_HOME/hexokit/operator/host.wake); the host
+// operator loop consumes it and fires with `trigger:<reason>`. Writing the
+// marker needs no daemon and no tmux, and survives a daemon restart.
 
 // wakeNowFn is the marker timestamp source; a seam for tests.
 var wakeNowFn = time.Now
@@ -84,18 +83,15 @@ func runOperatorWake(cmd *cobra.Command, args []string) error {
 		return fail(err)
 	}
 	rawReason, _ := cmd.Flags().GetString("reason")
-	reason, err := cron.NormalizeWakeReason(rawReason)
+	reason, err := operator.NormalizeWakeReason(rawReason)
 	if err != nil {
 		return fail(usageError(err))
 	}
-	dir, err := cron.DefaultDir()
+	wakePath, err := operator.HostWakePath()
 	if err != nil {
 		return fail(err)
 	}
-	if err := cron.EnsureDir(dir); err != nil {
-		return fail(fmt.Errorf("creating cron dir: %w", err))
-	}
-	if err := cron.WriteWakeMarker(dir, server, reason, wakeNowFn()); err != nil {
+	if err := operator.WriteHostWake(wakePath, server, reason, wakeNowFn()); err != nil {
 		return fail(fmt.Errorf("writing wake marker: %w", err))
 	}
 	if asJSON {

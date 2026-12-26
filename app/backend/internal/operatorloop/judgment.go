@@ -49,9 +49,10 @@ func judgmentSet(changes []ChangeRecord, pass *PassRecord, state *operator.State
 
 	items := map[string]judgmentItem{}
 	var ordered []judgmentItem
+	hostScope := server == operator.HostScope
 	if state != nil {
 		for _, a := range state.Attempts {
-			if server != "" && a.Workspace != server {
+			if hostScope || (server != "" && a.Workspace != server) {
 				continue
 			}
 			then := ""
@@ -76,7 +77,11 @@ func judgmentSet(changes []ChangeRecord, pass *PassRecord, state *operator.State
 			ordered = append(ordered, ji)
 		}
 		for _, w := range state.Watches {
-			if server != "" && w.Workspace != "" && w.Workspace != server {
+			if hostScope {
+				if w.Workspace != "" {
+					continue
+				}
+			} else if server != "" && w.Workspace != server {
 				continue
 			}
 			then := ""

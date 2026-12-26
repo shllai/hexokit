@@ -16,10 +16,11 @@ import (
 // RunWindow is one live operator-loop run window: stamped with RoleOperatorRun
 // and a valid run id, and holding at least one live pane.
 type RunWindow struct {
-	WindowID string
-	Session  string
-	Name     string
-	RunID    string
+	WindowID  string
+	Session   string
+	Name      string
+	RunID     string
+	Workspace string
 	// PaneIDs are the window's live (not pane_dead) panes.
 	PaneIDs []string
 }
@@ -29,35 +30,49 @@ type RunWindow struct {
 var runWindowsFormat = strings.Join([]string{
 	"#{window_id}", "#{session_name}", "#{window_name}",
 	"#{" + RoleOption + "}", "#{" + OperatorRunOption + "}",
-	"#{pane_id}", "#{pane_dead}",
+	"#{pane_id}", "#{pane_dead}", "#{" + OperatorWorkspaceOption + "}",
 }, listDelim)
 
 // runWindowsFields is the field count of one runWindowsFormat line.
-const runWindowsFields = 7
+const (
+	runWindowsFields    = 8
+	minRunWindowsFields = 7
+)
 
 // parseRunWindows folds the pane lines into the run windows: role
 // RoleOperatorRun, a valid run id, and at least one live pane. A role-only
 // window (no run id) or one whose panes are all dead (a user's
 // `remain-on-exit on` keeping a finished run's husk) is not a run in flight.
-// Pure so the filter is unit-testable without a live server.
+// Tolerates 7-field legacy lines (empty Workspace). Pure so the filter is
+// unit-testable without a live server.
 func parseRunWindows(lines []string) []RunWindow {
 	var out []RunWindow
 	byWindow := map[string]int{}
 	for _, line := range lines {
 		parts := strings.Split(line, listDelim)
-		if len(parts) < runWindowsFields || strings.TrimSpace(parts[3]) != RoleOperatorRun.String() {
+		if len(parts) < minRunWindowsFields || strings.TrimSpace(parts[3]) != RoleOperatorRun.String() {
 			continue
 		}
 		runID := strings.TrimSpace(parts[4])
 		if !validate.ValidRunID(runID) || strings.TrimSpace(parts[6]) != "0" {
 			continue
 		}
+		workspace := ""
+		if len(parts) >= runWindowsFields {
+			workspace = strings.TrimSpace(parts[7])
+		}
 		id := strings.TrimSpace(parts[0])
 		i, seen := byWindow[id]
 		if !seen {
 			i = len(out)
 			byWindow[id] = i
-			out = append(out, RunWindow{WindowID: id, Session: parts[1], Name: parts[2], RunID: runID})
+			out = append(out, RunWindow{
+				WindowID:  id,
+				Session:   parts[1],
+				Name:      parts[2],
+				RunID:     runID,
+				Workspace: workspace,
+			})
 		}
 		out[i].PaneIDs = append(out[i].PaneIDs, strings.TrimSpace(parts[5]))
 	}
@@ -76,23 +91,34 @@ func ListOperatorRunWindows(ctx context.Context, server string) ([]RunWindow, er
 	return parseRunWindows(lines), nil
 }
 
-// LaunchOperatorRunWindow creates the run window in _rk-operator (creating the
-// session detached when absent), named name, rooted at cwd, running shellCmd
-// directly — no shell-fallback tail, so the window dies when the command
-// exits — and stamps it with RoleOperatorRun and runID in the same tmux
+// LaunchOperatorRunWindow creates the run window in _rk-operator on server,
+// stamping RoleOperatorRun, runID, and workspace=server (or "default" when
+// empty) in the same tmux invocation.
+func LaunchOperatorRunWindow(ctx context.Context, server, name, cwd, shellCmd, runID string) (WindowBirth, error) {
+	ws := server
+	if ws == "" {
+		ws = "default"
+	}
+	return LaunchHostOperatorRunWindow(ctx, server, ws, name, cwd, shellCmd, runID)
+}
+
+// LaunchHostOperatorRunWindow creates the run window in _rk-operator on
+// hostServer (creating the session detached when absent), named name, rooted
+// at cwd, running shellCmd directly — no shell-fallback tail, so the window
+// dies when the command exits — and stamps it with RoleOperatorRun, runID,
+// OperatorWorkspaceOption=workspace, and remain-on-exit off in the same tmux
 // invocation, so a daemon crash between creation and stamping cannot leave an
 // unstamped running wrapper. The window is created detached (-d): a client
 // attached to _rk-operator (viewing the chat window) is never switched to
 // background work; a detached creation is not the invocation's current
-// window, so the stamps target it by its unique name. It also sets
-// remain-on-exit off, so a user's global `remain-on-exit on` cannot leave a
-// dead run window behind. A failed invocation kills any window of that name,
-// so no unstamped run window survives. When this call created the session,
-// tmux's placeholder default-shell window is killed once the run window
-// exists, so the session holds only run windows and stays hidden. shellCmd is
-// one opaque argv element the caller composes from quoted tokens.
-func LaunchOperatorRunWindow(ctx context.Context, server, name, cwd, shellCmd, runID string) (WindowBirth, error) {
-	prefix := serverArgs(server)
+// window, so the stamps target it by its unique name. A failed invocation
+// kills any window of that name, so no unstamped run window survives. When
+// this call created the session, tmux's placeholder default-shell window is
+// killed once the run window exists, so the session holds only run windows and
+// stays hidden. shellCmd is one opaque argv element the caller composes from
+// quoted tokens.
+func LaunchHostOperatorRunWindow(ctx context.Context, hostServer, workspace, name, cwd, shellCmd, runID string) (WindowBirth, error) {
+	prefix := serverArgs(hostServer)
 	ensureCtx, ensureCancel := context.WithTimeout(ctx, TmuxTimeout)
 	placeholder, err := ensureSessionCapturingPlaceholder(ensureCtx, prefix, OperatorSessionName)
 	ensureCancel()
@@ -101,7 +127,7 @@ func LaunchOperatorRunWindow(ctx context.Context, server, name, cwd, shellCmd, r
 	}
 	createCtx, cancel := context.WithTimeout(ctx, TmuxTimeout)
 	defer cancel()
-	lines, err := tmuxExecServer(createCtx, server, buildRunWindowArgs(name, cwd, shellCmd, runID)...)
+	lines, err := tmuxExecServer(createCtx, hostServer, buildRunWindowArgs(name, cwd, shellCmd, runID, workspace)...)
 	if err == nil && len(lines) == 0 {
 		err = fmt.Errorf("new-window -P returned no output, want session, window id, pane id")
 	}
@@ -113,13 +139,13 @@ func LaunchOperatorRunWindow(ctx context.Context, server, name, cwd, shellCmd, r
 		// A fresh bound: createCtx may be the very deadline that failed, and
 		// tmux can still finish the create server-side after the client gives up.
 		killCtx, killCancel := context.WithTimeout(context.WithoutCancel(ctx), TmuxTimeout)
-		_, _ = tmuxExecServer(killCtx, server, "kill-window", "-t", runWindowTarget(name))
+		_, _ = tmuxExecServer(killCtx, hostServer, "kill-window", "-t", runWindowTarget(name))
 		killCancel()
 		return WindowBirth{}, fmt.Errorf("creating run window %s: %w", name, err)
 	}
 	if placeholder != "" && placeholder != birth.WindowID {
 		// Best-effort: a stray placeholder is cosmetic and never fails a launch.
-		_, _ = tmuxExecServer(createCtx, server, "kill-window", "-t", placeholder)
+		_, _ = tmuxExecServer(createCtx, hostServer, "kill-window", "-t", placeholder)
 	}
 	return birth, nil
 }
@@ -134,15 +160,20 @@ func runWindowTarget(name string) string {
 // with -d added (the window is created without becoming the session's current
 // window), chained with the set-options that stamp it and pin remain-on-exit
 // off, each aimed at the window by name. Pure.
-func buildRunWindowArgs(name, cwd, shellCmd, runID string) []string {
+func buildRunWindowArgs(name, cwd, shellCmd, runID, workspace string) []string {
 	args := buildCreateWindowWithCommandArgs(OperatorSessionName, name, cwd, shellCmd, nil)
 	args = append([]string{args[0], "-d"}, args[1:]...)
 	run, off := runID, "off"
-	return appendOptionOps(args, runWindowTarget(name), []WindowOptionOp{
+	ops := []WindowOptionOp{
 		RoleOp(RoleOperatorRun),
 		{Key: OperatorRunOption, Value: &run},
-		{Key: remainOnExitOption, Value: &off},
-	})
+	}
+	if workspace != "" {
+		ws := workspace
+		ops = append(ops, WindowOptionOp{Key: OperatorWorkspaceOption, Value: &ws})
+	}
+	ops = append(ops, WindowOptionOp{Key: remainOnExitOption, Value: &off})
+	return appendOptionOps(args, runWindowTarget(name), ops)
 }
 
 // remainOnExitOption is the tmux window option that keeps a dead pane's

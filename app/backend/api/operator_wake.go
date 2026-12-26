@@ -3,17 +3,18 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/operator"
+	"hexokit/internal/operatorloop"
 	"hexokit/internal/validate"
 )
 
 // operator_wake.go — POST /api/operator/wake {"server": "<name>", "reason":
-// "<text>"}: the HTTP half of the trigger door (`rk operator wake` is the CLI
-// half). It writes the server's cron/<slug>.wake marker through the same cron
-// helpers before answering, so a 200 means the trigger is durable and the next
-// cron tick fires the operator loop with `trigger:<reason>`. The daemon keeps
-// no state of its own for it.
+// "<text>"}: the HTTP half of the trigger door (`xk operator wake` is the CLI
+// half). It writes to the single host wake file ($XDG_STATE_HOME/hexokit/operator/host.wake)
+// before answering and signals HostLoop, so a 200 means the trigger is durable.
 
 // maxWakeBodyBytes bounds the request body (a server name and a one-line
 // reason).
@@ -37,8 +38,23 @@ func (s *Server) cronDir() (string, error) {
 	return cron.DefaultDir()
 }
 
+func (s *Server) hostWakePath() (string, error) {
+	if s.hostWakePathFn != nil {
+		return s.hostWakePathFn()
+	}
+	return operator.HostWakePath()
+}
+
+func (s *Server) hostLoopLogPath() (string, error) {
+	if s.hostLoopLogPathFn != nil {
+		return s.hostLoopLogPathFn()
+	}
+	return operatorloop.HostLogPath()
+}
+
 // handleOperatorWake serves POST /api/operator/wake. 400 for a malformed body,
 // a bad server name or a bad reason; 500 when the marker cannot be written.
+// An empty server targets host-wide watches (operator.HostScope).
 func (s *Server) handleOperatorWake(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxWakeBodyBytes)
 	var body operatorWakeBody
@@ -46,26 +62,29 @@ func (s *Server) handleOperatorWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	if msg := validate.ValidateServerName(body.Server); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
-		return
+	server := strings.TrimSpace(body.Server)
+	if server != "" {
+		if msg := validate.ValidateServerName(server); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+	} else {
+		server = operator.HostScope
 	}
-	reason, err := cron.NormalizeWakeReason(body.Reason)
+	reason, err := operator.NormalizeWakeReason(body.Reason)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	dir, err := s.cronDir()
+	wakePath, err := s.hostWakePath()
 	if err == nil {
-		err = cron.EnsureDir(dir)
-	}
-	if err == nil {
-		err = cron.WriteWakeMarker(dir, body.Server, reason, s.now())
+		err = operator.WriteHostWake(wakePath, server, reason, s.now())
 	}
 	if err != nil {
-		s.logger.Error("failed to write operator wake marker", "server", body.Server, "error", err)
+		s.logger.Error("failed to write operator wake marker", "server", server, "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to write wake marker")
 		return
 	}
-	writeJSON(w, http.StatusOK, operatorWakeReceipt{Server: body.Server, Reason: reason})
+	s.notifyHostWake()
+	writeJSON(w, http.StatusOK, operatorWakeReceipt{Server: server, Reason: reason})
 }

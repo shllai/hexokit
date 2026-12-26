@@ -3,8 +3,10 @@ package operatorloop
 import (
 	"context"
 	"log/slog"
+	"sort"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/operator"
 	"hexokit/internal/tmux"
 )
 
@@ -71,7 +73,7 @@ func Transcribe(ctx context.Context, server string) []cron.LogLine {
 			slog.Warn("operator loop: skipping unreadable run record", "server", server, "run", id, "err", err)
 			continue
 		}
-		if rec.Logged {
+		if rec.Logged || rec.Queued {
 			continue
 		}
 		if !rec.Ended() {
@@ -95,6 +97,139 @@ func Transcribe(ctx context.Context, server string) []cron.LogLine {
 		slog.Warn("operator loop: pruning run records failed", "server", server, "err", err)
 	}
 	return lines
+}
+
+// TranscribedRun pairs a scope (workspace or operator.HostScope) with one
+// transcribed cron.LogLine ready to be appended to host loop.log.
+type TranscribedRun struct {
+	Scope string
+	Line  cron.LogLine
+}
+
+// TranscribeAll inspects every scope under <state>/operator/runs/ (plus any
+// extraScopes), checks live run windows on hostServer (rk-daemon) once, marks
+// vanished non-queued runs lost, emits one TranscribedRun per ended unlogged
+// record, and prunes old records per scope. Queued records are skipped.
+func TranscribeAll(ctx context.Context, hostServer string, extraScopes []string) []TranscribedRun {
+	statePath, err := statePathFn(ctx, operator.HostScope)
+	if err != nil {
+		slog.Debug("operator loop transcribeAll: no state path", "err", err)
+		return nil
+	}
+	return TranscribeAllAt(ctx, statePath, hostServer, extraScopes, listRunWindowsFn)
+}
+
+// TranscribeAllAt is TranscribeAll with explicit statePath and window lister.
+func TranscribeAllAt(
+	ctx context.Context,
+	statePath, hostServer string,
+	extraScopes []string,
+	listWindows func(context.Context, string) ([]tmux.RunWindow, error),
+) []TranscribedRun {
+	if listWindows == nil {
+		listWindows = listRunWindowsFn
+	}
+	runsRoot := RunsRootDir(statePath)
+	scopes, err := ListRunScopes(runsRoot)
+	if err != nil {
+		slog.Warn("operator loop transcribeAll: listing scopes failed", "err", err)
+		return nil
+	}
+	seen := make(map[string]bool, len(scopes)+len(extraScopes))
+	for _, s := range scopes {
+		seen[s] = true
+	}
+	for _, s := range extraScopes {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			scopes = append(scopes, s)
+		}
+	}
+	sort.Strings(scopes)
+	if len(scopes) == 0 {
+		return nil
+	}
+
+	var live map[string]bool
+	listed := false
+	liveRuns := func() map[string]bool {
+		if listed {
+			return live
+		}
+		listed = true
+		wins, werr := listWindows(ctx, hostServer)
+		if werr != nil {
+			slog.Debug("operator loop transcribeAll: listing run windows failed", "host", hostServer, "err", werr)
+			return nil
+		}
+		live = make(map[string]bool, len(wins))
+		for _, w := range wins {
+			live[w.RunID] = true
+		}
+		return live
+	}
+
+	var out []TranscribedRun
+	for _, scope := range scopes {
+		dir, derr := DirForStatePath(statePath, scope)
+		if derr != nil {
+			continue
+		}
+		ids, lerr := listRunIDs(dir)
+		if lerr != nil {
+			slog.Warn("operator loop transcribeAll: listing runs failed", "scope", scope, "err", lerr)
+			continue
+		}
+		for _, id := range ids {
+			path, _ := RecordPath(dir, id)
+			rec, rerr := ReadRecord(path)
+			if rerr != nil {
+				slog.Warn("operator loop: skipping unreadable run record", "scope", scope, "run", id, "err", rerr)
+				continue
+			}
+			if rec.Logged || rec.Queued {
+				continue
+			}
+			if !rec.Ended() {
+				if running := liveRuns(); running == nil || running[id] {
+					continue
+				}
+				rec = markLost(path, rec, lostWindowGone)
+			}
+			reason := rec.Reason
+			if reason == "" {
+				reason = string(cron.FireSchedule)
+			}
+			out = append(out, TranscribedRun{
+				Scope: scope,
+				Line: cron.LogLine{
+					Entry:   rec.Entry,
+					Reason:  reason,
+					Outcome: outcomeFor(rec),
+					Run:     rec.ID,
+				},
+			})
+		}
+		if err := Prune(dir); err != nil {
+			slog.Warn("operator loop: pruning run records failed", "scope", scope, "err", err)
+		}
+	}
+	return out
+}
+
+// MarkLoggedAt marks runID as logged inside statePath's runs directory.
+func MarkLoggedAt(statePath, scope, runID string) {
+	dir, err := DirForStatePath(statePath, scope)
+	if err != nil {
+		return
+	}
+	path, err := RecordPath(dir, runID)
+	if err != nil {
+		return
+	}
+	if err := UpdateRecord(path, func(r *Record) { r.Logged = true }); err != nil {
+		slog.Warn("operator loop: marking run logged failed", "scope", scope, "run", runID, "err", err)
+	}
 }
 
 // markLost records that a run ended without an exit status.

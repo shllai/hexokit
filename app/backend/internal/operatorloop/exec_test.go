@@ -476,3 +476,107 @@ func TestLastLoopOutcomeReadsCronLog(t *testing.T) {
 		t.Error("an invalid server slug must read as no history")
 	}
 }
+
+func TestLastLoopOutcomePrefersHostLoopLog(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	hostLogPath, err := HostLogPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendHostLog(hostLogPath, HostLogLine{
+		TS: 10, Server: testServer, Reason: "schedule", Outcome: cron.OutcomeRunFailed(2, time.Second), Run: runA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendHostLog(hostLogPath, HostLogLine{
+		TS: 11, Server: "other", Reason: "schedule", Outcome: cron.OutcomeNoChange,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := lastLoopOutcome(testServer, "host")
+	if !ok || !cron.IsLoopFailureOutcome(got) {
+		t.Fatalf("lastLoopOutcome = (%q, %v), want run-failed from loop.log", got, ok)
+	}
+}
+
+func TestExecDaemonHostStripsTMUXAndSuppressesWarning(t *testing.T) {
+	r := newRig(t)
+	execRig(t, r, "pr-41")
+	stubTMUX(t, "/tmp/tmux-1000/rk-daemon,123,0")
+	t.Setenv("TMUX", "/tmp/tmux-1000/rk-daemon,123,0")
+	t.Setenv("TMUX_PANE", "%9")
+
+	var stdout, stderr bytes.Buffer
+	res, err := Exec(context.Background(), ExecOptions{
+		Server: testServer,
+		RunID:  runA,
+		Argv:   []string{"sh", "-c", `echo "TMUX=${TMUX-unset}"; echo "PANE=${TMUX_PANE-unset}"; echo "outcome: ok"`},
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Failed || res.Outcome != "ok" {
+		t.Fatalf("res = %+v", res)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "TMUX=unset\n") || !strings.Contains(out, "PANE=unset\n") {
+		t.Errorf("rk-daemon TMUX/TMUX_PANE leaked into launcher:\n%s", out)
+	}
+	head := firstLine(out)
+	if !strings.Contains(head, "host=rk-daemon") {
+		t.Errorf("header missing host=rk-daemon: %q", head)
+	}
+	if strings.Contains(head, "WARNING") {
+		t.Errorf("header emitted spurious socket-mismatch warning: %q", head)
+	}
+}
+
+func TestExecTriageOnlySkipsPassAndRendersJudgmentBrief(t *testing.T) {
+	r := newRig(t)
+	r.addNoteItem("pr-41")
+	// Seed a live pane attempt on testServer so CanonicalOrigin + PaneWindows populate tab_url.
+	if err := operator.Mutate(r.statePath, func(st *operator.State) error {
+		st.Attempts = append(st.Attempts, operator.Attempt{
+			ID: "a-1", Workspace: testServer, Pane: "%7", Repo: "/src/app", Escalated: map[string]interface{}{},
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.writeRun(Record{
+		ID: runA, Server: testServer, Entry: "host", FiredAt: "2026-11-12T10:15:00Z",
+		Changed:  []string{"a-1"},
+		Judgment: []ChangeRecord{{ID: "a-1", Reasons: []string{"agent_state active→waiting"}}},
+	})
+	passCalled := false
+	var stdout, stderr bytes.Buffer
+	res, err := Exec(context.Background(), ExecOptions{
+		Server:          testServer,
+		RunID:           runA,
+		TriageOnly:      true,
+		Argv:            []string{"sh", "-c", `cat; echo "outcome: triaged"`},
+		Stdout:          &stdout,
+		Stderr:          &stderr,
+		CanonicalOrigin: func(context.Context) string { return "https://box.ts.net" },
+		PaneWindows:     func(context.Context) map[string]string { return map[string]string{"%7": "@12"} },
+		Pass: func(context.Context) (*PassRecord, error) {
+			passCalled = true
+			return &PassRecord{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if passCalled {
+		t.Fatal("TriageOnly must not call opts.Pass")
+	}
+	if res.Failed || res.Outcome != "triaged" {
+		t.Fatalf("res = %+v", res)
+	}
+	if !strings.Contains(stdout.String(), "https://box.ts.net/dev/12") {
+		t.Errorf("rendered brief missing canonical tab_url:\n%s", stdout.String())
+	}
+}

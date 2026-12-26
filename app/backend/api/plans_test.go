@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hexokit/internal/cron"
+	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
 	"hexokit/internal/riff"
@@ -280,25 +280,23 @@ func TestPlanBindAndRefresh(t *testing.T) {
 
 func assertWake(t *testing.T, rig *planRig, server, reason string) {
 	t.Helper()
-	marker, ok, err := cron.ReadWakeMarker(rig.cronDir, server)
+	triggers, err := operator.ReadHostWake(rig.wakePath)
+	marker, ok := triggers[server]
 	if err != nil || !ok || marker.Reason != reason {
-		t.Errorf("wake marker for %s = %+v ok=%v err=%v, want reason %q", server, marker, ok, err, reason)
+		t.Errorf("host.wake for %s = %+v ok=%v err=%v, want reason %q", server, marker, ok, err, reason)
 	}
 }
 
 func TestPlanAnswer(t *testing.T) {
 	rig := newPlanRig(t)
 	rig.tmux.bindings["spare"] = planSlug
-	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
-		t.Fatal(err)
-	}
 	rig.do(t, "GET", planPath, "")
 
 	code, out := rig.do(t, "POST", answerPath, `{"result":"- WebGL wins.\nDetail."}`)
 	if code != http.StatusOK || out["state"] != "Done" || out["issue"] != "SHL-1" {
 		t.Fatalf("answer: %d %v", code, out)
 	}
-	if got := asJSON(t, out["woke"]); got != `[{"loop":false,"workspace":"spare"},{"loop":true,"workspace":"work"}]` {
+	if got := asJSON(t, out["woke"]); got != `[{"loop":true,"workspace":"spare"},{"loop":true,"workspace":"work"}]` {
 		t.Errorf("woke = %s", got)
 	}
 	assertWake(t, rig, "work", "plan-answer:SHL-1")
@@ -473,35 +471,13 @@ func TestPlanChartRemovesTheWindowOfAFailedSpawn(t *testing.T) {
 	}
 }
 
-// The cron evaluator skips a muted loop, so its wake marker is never consumed.
-func TestPlanAnswerReportsAMutedLoop(t *testing.T) {
+// When cron_ticker is off, wakePlanWorkspaces reports loop: false.
+func TestPlanAnswerReportsDisabledLoop(t *testing.T) {
 	rig := newPlanRig(t)
-	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
-		t.Fatal(err)
-	}
-	path, err := cron.EntriesPath(rig.cronDir, "work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, _ := cron.LoadEntries(path)
-	i := slices.IndexFunc(entries, cron.Entry.IsLoop)
-	if i < 0 {
-		t.Fatal("no loop entry seeded")
-	}
-	mutes := map[string]func() (bool, error){
-		"muted": func() (bool, error) { return cron.SetMuted(rig.cronDir, "work", entries[i].ID, true) },
-		"leased": func() (bool, error) {
-			return cron.SetMuteLease(rig.cronDir, "work", entries[i].ID, rig.srv.now().Add(time.Hour).Unix())
-		},
-	}
-	for name, mute := range mutes {
-		if ok, err := mute(); !ok || err != nil {
-			t.Fatalf("%s: %v %v", name, ok, err)
-		}
-		_, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Ready"}`)
-		if got := asJSON(t, out["woke"]); got != `[{"loop":false,"workspace":"work"}]` {
-			t.Errorf("%s: woke = %s", name, got)
-		}
+	rig.srv.plans.cronTicker = func() bool { return false }
+	_, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Ready"}`)
+	if got := asJSON(t, out["woke"]); got != `[{"loop":false,"workspace":"work"}]` {
+		t.Errorf("woke = %s", got)
 	}
 }
 
@@ -575,7 +551,7 @@ func TestPlanWritesNameUnreadableWorkspaces(t *testing.T) {
 		if code != http.StatusOK || asJSON(t, out["unreadable"]) != `["spare"]` {
 			t.Fatalf("%s: %d %v", path, code, out)
 		}
-		if got := asJSON(t, out["woke"]); got != `[{"loop":false,"workspace":"work"}]` {
+		if got := asJSON(t, out["woke"]); got != `[{"loop":true,"workspace":"work"}]` {
 			t.Errorf("%s: woke = %s", path, got)
 		}
 	}
@@ -665,9 +641,6 @@ func TestPlanDetailClearQueue(t *testing.T) {
 
 func TestPlanPolicy(t *testing.T) {
 	rig := newPlanRig(t)
-	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
-		t.Fatal(err)
-	}
 	sock := dialPlanSocket(t, rig)
 	// Warm the graph cache so we prove policy invalidates it.
 	rig.do(t, http.MethodGet, planPath, "")
@@ -768,9 +741,6 @@ func TestPlanGetHierarchyAndMode(t *testing.T) {
 
 func TestPlanReject(t *testing.T) {
 	rig := newPlanRig(t)
-	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
-		t.Fatal(err)
-	}
 	code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/reject", `{"reason":"Scope exceeds Q1 budget"}`)
 	if code != http.StatusOK || out["state"] != "Canceled" || out["issue"] != "SHL-4" {
 		t.Fatalf("reject: %d %v", code, out)

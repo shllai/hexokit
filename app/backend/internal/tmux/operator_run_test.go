@@ -11,21 +11,24 @@ import (
 
 func TestParseRunWindows(t *testing.T) {
 	d := listDelim
-	line := func(win, sess, name, role, run, pane, dead string) string {
+	line := func(win, sess, name, role, run, pane, dead, ws string) string {
+		return strings.Join([]string{win, sess, name, role, run, pane, dead, ws}, d)
+	}
+	legacyLine := func(win, sess, name, role, run, pane, dead string) string {
 		return strings.Join([]string{win, sess, name, role, run, pane, dead}, d)
 	}
 	lines := []string{
-		line("@1", OperatorSessionName, "chat", "operator", "", "%1", "0"),
-		line("@2", OperatorSessionName, "run-ab12", RoleOperatorRun.String(), "20261112T101500-ab12", "%2", "0"),
-		line("@2", OperatorSessionName, "run-ab12", RoleOperatorRun.String(), "20261112T101500-ab12", "%5", "1"),
-		line("@3", "work", "main", "", "", "%3", "0"),
-		line("@4", OperatorSessionName, "run-cd34", RoleOperatorRun.String(), "20261112T102000-cd34", "%4", "0"),
+		line("@1", OperatorSessionName, "chat", "operator", "", "%1", "0", ""),
+		line("@2", OperatorSessionName, "run-work-ab12", RoleOperatorRun.String(), "20261112T101500-ab12", "%2", "0", "work"),
+		line("@2", OperatorSessionName, "run-work-ab12", RoleOperatorRun.String(), "20261112T101500-ab12", "%5", "1", "work"),
+		line("@3", "work", "main", "", "", "%3", "0", ""),
+		legacyLine("@4", OperatorSessionName, "run-cd34", RoleOperatorRun.String(), "20261112T102000-cd34", "%4", "0"),
 		"malformed",
 	}
 	got := parseRunWindows(lines)
 	want := []RunWindow{
-		{WindowID: "@2", Session: OperatorSessionName, Name: "run-ab12", RunID: "20261112T101500-ab12", PaneIDs: []string{"%2"}},
-		{WindowID: "@4", Session: OperatorSessionName, Name: "run-cd34", RunID: "20261112T102000-cd34", PaneIDs: []string{"%4"}},
+		{WindowID: "@2", Session: OperatorSessionName, Name: "run-work-ab12", RunID: "20261112T101500-ab12", Workspace: "work", PaneIDs: []string{"%2"}},
+		{WindowID: "@4", Session: OperatorSessionName, Name: "run-cd34", RunID: "20261112T102000-cd34", Workspace: "", PaneIDs: []string{"%4"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseRunWindows = %+v, want %+v", got, want)
@@ -40,7 +43,7 @@ func TestParseRunWindows(t *testing.T) {
 func TestParseRunWindowsCountsOnlyLiveStampedWindows(t *testing.T) {
 	d := listDelim
 	line := func(win, run, pane, dead string) string {
-		return strings.Join([]string{win, OperatorSessionName, "run-x", RoleOperatorRun.String(), run, pane, dead}, d)
+		return strings.Join([]string{win, OperatorSessionName, "run-x", RoleOperatorRun.String(), run, pane, dead, "work"}, d)
 	}
 	const id = "20261112T101500-ab12"
 	for name, lines := range map[string][]string{
@@ -60,7 +63,7 @@ func TestParseRunWindowsCountsOnlyLiveStampedWindows(t *testing.T) {
 }
 
 func TestRunWindowsFormatCarriesStamps(t *testing.T) {
-	for _, want := range []string{"#{" + RoleOption + "}", "#{" + OperatorRunOption + "}", "#{window_id}", "#{pane_id}", "#{pane_dead}"} {
+	for _, want := range []string{"#{" + RoleOption + "}", "#{" + OperatorRunOption + "}", "#{" + OperatorWorkspaceOption + "}", "#{window_id}", "#{pane_id}", "#{pane_dead}"} {
 		if !strings.Contains(runWindowsFormat, want) {
 			t.Errorf("format %q missing %q", runWindowsFormat, want)
 		}
@@ -74,16 +77,17 @@ func TestRunWindowsFormatCarriesStamps(t *testing.T) {
 // stamps it, targeting the new window by its unique exact name (a detached
 // window is not the invocation's current window).
 func TestBuildRunWindowArgs(t *testing.T) {
-	args := buildRunWindowArgs("run-ab12", "/home/u", "'rk' 'operator' 'run-exec'", "20261112T101500-ab12")
+	args := buildRunWindowArgs("run-work-ab12", "/home/u", "'rk' 'operator' 'run-exec'", "20261112T101500-ab12", "work")
 	if len(args) < 2 || args[0] != "new-window" || args[1] != "-d" {
 		t.Fatalf("argv = %v, want new-window -d first", args)
 	}
 	joined := strings.Join(args, " ")
-	target := "=" + OperatorSessionName + ":=run-ab12"
+	target := "=" + OperatorSessionName + ":=run-work-ab12"
 	for _, want := range []string{
-		"-n run-ab12", "-c /home/u", "=" + OperatorSessionName + ":",
+		"-n run-work-ab12", "-c /home/u", "=" + OperatorSessionName + ":",
 		"set-option -w -t " + target + " " + RoleOption + " " + RoleOperatorRun.String(),
 		"set-option -w -t " + target + " " + OperatorRunOption + " 20261112T101500-ab12",
+		"set-option -w -t " + target + " " + OperatorWorkspaceOption + " work",
 		"set-option -w -t " + target + " remain-on-exit off",
 	} {
 		if !strings.Contains(joined, want) {
@@ -93,8 +97,8 @@ func TestBuildRunWindowArgs(t *testing.T) {
 	if strings.Contains(joined, "exec \"${SHELL") {
 		t.Errorf("argv %q: no shell-fallback tail", joined)
 	}
-	if n := strings.Count(joined, " ; "); n != 3 {
-		t.Errorf("argv has %d chained commands after new-window, want 3 set-options", n)
+	if n := strings.Count(joined, " ; "); n != 4 {
+		t.Errorf("argv has %d chained commands after new-window, want 4 set-options", n)
 	}
 }
 
@@ -103,7 +107,7 @@ func TestBuildRunWindowArgs(t *testing.T) {
 // byte-identical to the plain builder's.
 func TestBuildRunWindowArgsCarriesNoEnv(t *testing.T) {
 	const shell = "'rk' 'operator' 'run-exec'"
-	got := buildRunWindowArgs("run-ab12", "/home/u", shell, "20261112T101500-ab12")
+	got := buildRunWindowArgs("run-ab12", "/home/u", shell, "20261112T101500-ab12", "work")
 	base := buildCreateWindowWithCommandArgs(OperatorSessionName, "run-ab12", "/home/u", shell, nil)
 	if got := got[2 : 2+len(base)-1]; !reflect.DeepEqual(got, base[1:]) {
 		t.Errorf("run window argv = %v, want the shared builder's %v", got, base[1:])
@@ -224,6 +228,25 @@ func TestLaunchOperatorRunWindowStampsAtomicallyAndPinsRemainOnExit(t *testing.T
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("run window still listed after its command exited: %+v", wins)
+}
+
+// TestLaunchHostOperatorRunWindowStampsWorkspace: launching on hostServer
+// stamps OperatorWorkspaceOption and ListOperatorRunWindows returns Workspace.
+func TestLaunchHostOperatorRunWindowStampsWorkspace(t *testing.T) {
+	server := withSessionOrderTmux(t)
+	ctx := context.Background()
+
+	birth, err := LaunchHostOperatorRunWindow(ctx, server, "work", "run-work-ab12", t.TempDir(), "sleep 30", "20261112T101500-ab12")
+	if err != nil {
+		t.Fatalf("LaunchHostOperatorRunWindow: %v", err)
+	}
+	wins, err := ListOperatorRunWindows(ctx, server)
+	if err != nil || len(wins) != 1 {
+		t.Fatalf("run windows = %+v, err %v", wins, err)
+	}
+	if wins[0].WindowID != birth.WindowID || wins[0].Workspace != "work" || wins[0].Name != "run-work-ab12" {
+		t.Fatalf("got window = %+v, want Workspace=work Name=run-work-ab12", wins[0])
+	}
 }
 
 // TestListOperatorRunWindowsIgnoresRoleOnlyAndDeadWindows: against real tmux,

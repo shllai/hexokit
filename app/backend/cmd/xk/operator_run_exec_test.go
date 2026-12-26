@@ -9,6 +9,7 @@ import (
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/mcp"
+	"hexokit/internal/operator"
 	"hexokit/internal/operatorloop"
 	"hexokit/internal/riff"
 
@@ -159,5 +160,25 @@ func TestOperatorRunExecEnvironmentErrorReachesWrapper(t *testing.T) {
 	}
 	if got.SetupError == nil || got.SetupError.Error() != "environment failed" || got.Pass != nil {
 		t.Fatalf("options = %+v", got)
+	}
+}
+
+func TestOperatorRunExecTriageOnlyAndHostScope(t *testing.T) {
+	var got operatorloop.ExecOptions
+	stub := func(_ context.Context, o operatorloop.ExecOptions) (operatorloop.ExecResult, error) {
+		got = o
+		return operatorloop.ExecResult{ExitCode: 0, Outcome: "ok"}, nil
+	}
+	if _, _, err := runExecCmd(t, stub, "--server", operator.HostScope, "--run", execTestRun, "--triage-only", "--stream", "--role", "fast"); err != nil {
+		t.Fatal(err)
+	}
+	if !got.TriageOnly || got.Server != operator.HostScope {
+		t.Fatalf("options = %+v, want TriageOnly=true Server=_rk-host", got)
+	}
+	if got.Pass != nil {
+		t.Error("TriageOnly must leave opts.Pass nil")
+	}
+	if got.PaneWindows != nil {
+		t.Error("_rk-host must leave opts.PaneWindows nil")
 	}
 }

@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"hexokit/internal/cron"
 	"hexokit/internal/daemon"
 	"hexokit/internal/ghhooks"
+	"hexokit/internal/operator"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
 	"hexokit/internal/validate"
@@ -194,19 +194,17 @@ func hooksStopContext(cmd *cobra.Command) (context.Context, context.CancelFunc) 
 	return signal.NotifyContext(operatorTrackContext(cmd), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
-// newHooksReceiver wires the receiver to the real source and the trigger door.
+// newHooksReceiver wires the receiver to the real source and the single host
+// trigger door (operator/host.wake).
 func newHooksReceiver() (*ghhooks.Receiver, error) {
-	dir, err := cron.DefaultDir()
+	wakePath, err := operator.HostWakePath()
 	if err != nil {
 		return nil, err
-	}
-	if err := cron.EnsureDir(dir); err != nil {
-		return nil, fmt.Errorf("creating cron dir: %w", err)
 	}
 	return &ghhooks.Receiver{
 		Source: hooksSourceFn(),
 		Wake: func(server, reason string) error {
-			return cron.WriteWakeMarker(dir, server, reason, hooksNowFn())
+			return operator.WriteHostWake(wakePath, server, reason, hooksNowFn())
 		},
 	}, nil
 }

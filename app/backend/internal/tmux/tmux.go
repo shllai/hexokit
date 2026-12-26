@@ -130,6 +130,11 @@ const RoleOperatorRun = validate.RoleOperatorRun
 // RoleOption=RoleOperatorRun at window creation.
 const OperatorRunOption = "@rk_win_operator_run"
 
+// OperatorWorkspaceOption is the window-scoped user option carrying the target
+// workspace server name (or "_rk-host" for host-wide watch runs) for an
+// operator-loop run window hosted on rk-daemon/_rk-operator.
+const OperatorWorkspaceOption = "@rk_win_operator_workspace"
+
 // NoteOption is the tmux window user option carrying a free-text one-line
 // status note — user/agent-authored annotation (the MarkerOption/FlairOption
 // user-preference class, not derived state). The value schema is

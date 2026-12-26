@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
+	"hexokit/internal/operatorloop"
+	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 )
 
@@ -65,14 +68,37 @@ func ReadOperatorStateForServer(ctx context.Context, server string) (cron.Operat
 // operatorLoopLivenessFn is the FetchSessions seam over operatorLoopLiveness.
 var operatorLoopLivenessFn = operatorLoopLiveness
 
-// runInFlightFn reports whether an operator-loop run window is alive on the
-// server — the evaluator's own busy signal (cron facts' RunInFlight).
+// runInFlightFn reports whether an operator-loop run window is alive for
+// server on rk-daemon/_rk-operator (falling back to legacy per-server
+// _rk-operator during rollout).
 var runInFlightFn = func(ctx context.Context, server string) (bool, error) {
-	runs, err := tmux.ListOperatorRunWindows(ctx, server)
-	return len(runs) > 0, err
+	runs, err := tmux.ListOperatorRunWindows(ctx, daemon.ServerSocket)
+	if err == nil {
+		for _, r := range runs {
+			if r.Workspace == server {
+				return true, nil
+			}
+		}
+	}
+	legacy, lerr := tmux.ListOperatorRunWindows(ctx, server)
+	if lerr == nil && len(legacy) > 0 {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
+var cronTickerEnabledFn = func() bool { return settings.Load().CronTicker }
+
 func operatorLoopLiveness(ctx context.Context, server string, now time.Time) (lastFired int64, stale, ok bool) {
+	if hostLogPath, err := operatorloop.HostLogPath(); err == nil {
+		hostLines := operatorloop.HostLogForServer(operatorloop.ReadHostLog(hostLogPath), server)
+		if len(hostLines) > 0 {
+			return hostLoopLiveness(ctx, server, hostLines, now)
+		}
+	}
 	loop, log, ok := readLoopFiles(server)
 	if !ok {
 		return 0, false, false
@@ -85,6 +111,28 @@ func operatorLoopLiveness(ctx context.Context, server string, now time.Time) (la
 		}
 	}
 	return d.LastFired, stale, true
+}
+
+func hostLoopLiveness(ctx context.Context, server string, hostLines []operatorloop.HostLogLine, now time.Time) (lastFired int64, stale, ok bool) {
+	lastFired = hostLines[len(hostLines)-1].TS
+	if hostPath, err := operator.HostStatePath(); err == nil {
+		if st, lerr := operator.Load(hostPath); lerr == nil {
+			if tsStr := st.WorkspaceLastCheckAt[server]; tsStr != "" {
+				if ts, perr := time.Parse(time.RFC3339, tsStr); perr == nil && ts.Unix() > lastFired {
+					lastFired = ts.Unix()
+				}
+			}
+		}
+	}
+	ladder := operatorloop.HostLoopLadder(hostLines, operatorloop.HostLoopMin, operatorloop.HostLoopMax, time.Unix(lastFired, 0))
+	nextFire := ladder.NextFire(operatorloop.HostLoopMin, operatorloop.HostLoopMax)
+	stale = cronTickerEnabledFn() && now.Sub(nextFire) > cron.DefaultWatchlistStaleThreshold
+	if stale {
+		if inFlight, err := runInFlightFn(ctx, server); err == nil && inFlight {
+			stale = false
+		}
+	}
+	return lastFired, stale, true
 }
 
 type loopFilesStamp struct {

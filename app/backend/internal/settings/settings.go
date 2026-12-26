@@ -168,10 +168,23 @@ type Settings struct {
 	// Empty (the default) turns the feature off. Entries are validated on
 	// parse and apply and duplicates collapse, first order kept.
 	OperatorPRHooks []string
+	// OperatorMaxConcurrentRuns bounds how many headless operator triage runs
+	// can execute concurrently across all workspaces on this host (1..16,
+	// default 3).
+	OperatorMaxConcurrentRuns int
 	// LogLevel is the daemon log verbosity: "info" or "debug". Read at serve
 	// startup (the LOG_LEVEL env escape wins when set), so a change applies on
 	// the next daemon restart.
 	LogLevel string
+}
+
+// EffectiveOperatorMaxConcurrentRuns returns the configured host triage
+// concurrency cap, clamping invalid/zero values to DefaultOperatorMaxConcurrentRuns.
+func (s Settings) EffectiveOperatorMaxConcurrentRuns() int {
+	if s.OperatorMaxConcurrentRuns >= MinOperatorMaxConcurrentRuns && s.OperatorMaxConcurrentRuns <= MaxOperatorMaxConcurrentRuns {
+		return s.OperatorMaxConcurrentRuns
+	}
+	return DefaultOperatorMaxConcurrentRuns
 }
 
 // TailscaleConfig projects the tailscale.* settings into the leaf tailnet
@@ -195,7 +208,8 @@ func Default() Settings {
 		GUIGeometry:      gui.GeometryDefault,
 		LogLevel:         "info",
 
-		OperatorMergeMode: DefaultOperatorMergeMode,
+		OperatorMergeMode:         DefaultOperatorMergeMode,
+		OperatorMaxConcurrentRuns: DefaultOperatorMaxConcurrentRuns,
 	}
 }
 
@@ -211,6 +225,13 @@ const DaemonAutorestoreKey = "daemon.autorestore"
 // DefaultOperatorMergeMode is the merge mode a queue gets when neither a flag
 // nor the setting names one.
 const DefaultOperatorMergeMode = "cherry-pick-ladder"
+
+// Host-level operator triage concurrency bounds.
+const (
+	DefaultOperatorMaxConcurrentRuns = 3
+	MinOperatorMaxConcurrentRuns     = 1
+	MaxOperatorMaxConcurrentRuns     = 16
+)
 
 // OperatorMergeModes is the closed set of operator.merge_mode values. It
 // mirrors operator.MergeModes (settings cannot import operator: tmux imports
@@ -777,6 +798,40 @@ var registry = []registryEntry{
 		serialize: quotedScalarOmittingDefault("operator.merge_mode", DefaultOperatorMergeMode, func(s *Settings) *string { return &s.OperatorMergeMode }),
 		read:      func(s *Settings) any { v := s.OperatorMergeMode; return &v },
 		apply:     validatedScalar(func(s *Settings) *string { return &s.OperatorMergeMode }, validateOperatorMergeMode, DefaultOperatorMergeMode),
+	},
+	{
+		key: "operator.max_concurrent_runs", kind: "int", def: strconv.Itoa(DefaultOperatorMaxConcurrentRuns),
+		desc:     "Maximum concurrent headless operator triage runs across all workspaces on this host (1-16).",
+		category: "behavior", ui: false, live: true,
+		parse: func(s *Settings, value string) {
+			if n, err := strconv.Atoi(strings.TrimSpace(strings.Trim(value, "\""))); err == nil && n >= MinOperatorMaxConcurrentRuns && n <= MaxOperatorMaxConcurrentRuns {
+				s.OperatorMaxConcurrentRuns = n
+			}
+		},
+		serialize: func(s *Settings) string {
+			if s.OperatorMaxConcurrentRuns != 0 && s.OperatorMaxConcurrentRuns != DefaultOperatorMaxConcurrentRuns {
+				return "operator.max_concurrent_runs: " + strconv.Itoa(s.OperatorMaxConcurrentRuns) + "\n"
+			}
+			return ""
+		},
+		read: func(s *Settings) any {
+			return s.EffectiveOperatorMaxConcurrentRuns()
+		},
+		apply: func(s *Settings, raw json.RawMessage) error {
+			if jsonNull(raw) {
+				s.OperatorMaxConcurrentRuns = DefaultOperatorMaxConcurrentRuns
+				return nil
+			}
+			var n int
+			if err := json.Unmarshal(raw, &n); err != nil {
+				return fmt.Errorf("operator.max_concurrent_runs must be an integer %d-%d or null: %w", MinOperatorMaxConcurrentRuns, MaxOperatorMaxConcurrentRuns, err)
+			}
+			if n < MinOperatorMaxConcurrentRuns || n > MaxOperatorMaxConcurrentRuns {
+				return fmt.Errorf("operator.max_concurrent_runs must be an integer %d-%d, got %d", MinOperatorMaxConcurrentRuns, MaxOperatorMaxConcurrentRuns, n)
+			}
+			s.OperatorMaxConcurrentRuns = n
+			return nil
+		},
 	},
 	{
 		key: "tmux_conf", kind: "path", def: "",

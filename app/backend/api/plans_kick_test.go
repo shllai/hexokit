@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/cron"
+	"hexokit/internal/operator"
 )
 
 const statePath = planPath + "/issues/SHL-4/state"
@@ -39,7 +39,8 @@ func newKickRecorder(t *testing.T, rig *planRig) *kickRecorder {
 
 func (k *kickRecorder) tick(ctx context.Context, server string) {
 	_, writes, _ := k.rig.linear.snapshot()
-	_, marked, _ := cron.ReadWakeMarker(k.rig.cronDir, server)
+	triggers, _ := operator.ReadHostWake(k.rig.wakePath)
+	_, marked := triggers[server]
 	k.mu.Lock()
 	k.starts = append(k.starts, len(writes))
 	k.marked = append(k.marked, marked)
@@ -102,29 +103,18 @@ func TestPlanKickCoalescesAndDoesNotBlockTheResponse(t *testing.T) {
 
 func TestPlanKickHonorsTheLoopSwitches(t *testing.T) {
 	tests := []struct {
-		name         string
-		ticker, seed bool
-		mute         bool
-		want         int
+		name   string
+		ticker bool
+		want   int
 	}{
-		{name: "no loop entry", ticker: true, want: 1},
-		{name: "running loop", ticker: true, seed: true, want: 1},
-		{name: "muted loop", ticker: true, seed: true, mute: true},
-		{name: "cron ticker off", seed: true},
+		{name: "cron ticker on", ticker: true, want: 1},
+		{name: "cron ticker off", ticker: false, want: 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newPlanRig(t)
 			k := newKickRecorder(t, rig)
 			rig.srv.plans.cronTicker = func() bool { return tc.ticker }
-			if tc.seed {
-				if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc.mute {
-				muteLoop(t, rig, "work")
-			}
 			if code, out := rig.do(t, http.MethodPost, statePath, `{"state":"Ready"}`); code != http.StatusOK {
 				t.Fatalf("%d %v", code, out)
 			}
@@ -132,22 +122,6 @@ func TestPlanKickHonorsTheLoopSwitches(t *testing.T) {
 				t.Fatalf("ticks = %d, want %d", got, tc.want)
 			}
 		})
-	}
-}
-
-func muteLoop(t *testing.T, rig *planRig, server string) {
-	t.Helper()
-	path, err := cron.EntriesPath(rig.cronDir, server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, _ := cron.LoadEntries(path)
-	i := slices.IndexFunc(entries, cron.Entry.IsLoop)
-	if i < 0 {
-		t.Fatal("no loop entry seeded")
-	}
-	if ok, err := cron.SetMuted(rig.cronDir, server, entries[i].ID, true); !ok || err != nil {
-		t.Fatalf("mute: %v %v", ok, err)
 	}
 }
 

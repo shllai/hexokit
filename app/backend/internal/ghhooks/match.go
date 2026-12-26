@@ -22,15 +22,16 @@ type Hit struct {
 // server, state home or git checkout.
 type Source struct {
 	Servers   func(ctx context.Context) ([]string, error)
+	HostState func(ctx context.Context) (*operator.State, error)
 	State     func(ctx context.Context, server string) (*operator.State, error)
 	OriginNWO func(ctx context.Context, dir string) (string, error)
 }
 
 const argvRepoFlag = "--repo"
 
-// Match returns the live servers whose operator state tracks the event's PR,
-// matching both Attempts (inline PR + repo/branch) and Watches (github-pr +
-// pane) per live server.
+// Match returns the live servers (plus at most one Hit{Server: operator.HostScope}
+// for host-wide watches) whose operator state tracks the event's PR. When
+// Source.HostState is provided, state.yaml is loaded once per delivery.
 func Match(ctx context.Context, src Source, ev Event, onErr func(server string, err error)) []Hit {
 	servers, err := src.Servers(ctx)
 	if err != nil {
@@ -51,7 +52,36 @@ func Match(ctx context.Context, src Source, ev Event, onErr func(server string, 
 		origins[dir] = nwo
 		return nwo
 	}
+
 	var hits []Hit
+	if src.HostState != nil {
+		st, err := src.HostState(ctx)
+		if err != nil {
+			if onErr != nil {
+				onErr("", err)
+			}
+			return nil
+		}
+		for _, server := range servers {
+			if server == "" || server == operator.HostScope {
+				continue
+			}
+			if hit, ok := matchWorkspace(server, st, ev, resolve); ok {
+				hit.Server = server
+				hits = append(hits, hit)
+			}
+		}
+		if hit, ok := matchHostWideWatches(st, ev, resolve); ok {
+			hit.Server = operator.HostScope
+			hits = append(hits, hit)
+		}
+		return hits
+	}
+
+	if src.State == nil {
+		return nil
+	}
+	hostMatched := false
 	for _, server := range servers {
 		st, err := src.State(ctx, server)
 		if err != nil {
@@ -60,22 +90,29 @@ func Match(ctx context.Context, src Source, ev Event, onErr func(server string, 
 			}
 			continue
 		}
-		if hit, ok := matchServer(server, st, ev, resolve); ok {
+		if hit, ok := matchWorkspace(server, st, ev, resolve); ok {
 			hit.Server = server
 			hits = append(hits, hit)
+		}
+		if !hostMatched {
+			if hit, ok := matchHostWideWatches(st, ev, resolve); ok {
+				hit.Server = operator.HostScope
+				hits = append(hits, hit)
+				hostMatched = true
+			}
 		}
 	}
 	return hits
 }
 
-func matchServer(server string, st *operator.State, ev Event, resolve func(dir string) string) (Hit, bool) {
+func matchWorkspace(server string, st *operator.State, ev Event, resolve func(dir string) string) (Hit, bool) {
 	if st == nil {
 		return Hit{}, false
 	}
 	var byBranch *Hit
 	for i := range st.Attempts {
 		a := &st.Attempts[i]
-		if a.Workspace != "" && a.Workspace != server {
+		if a.Workspace != server {
 			continue
 		}
 		if a.PR != nil && a.PR.Number > 0 && strings.EqualFold(a.PR.RepoNWO, ev.NWO) && slices.Contains(ev.PRs, a.PR.Number) {
@@ -90,36 +127,67 @@ func matchServer(server string, st *operator.State, ev Event, resolve func(dir s
 	}
 	for i := range st.Watches {
 		w := &st.Watches[i]
-		if w.Workspace != "" && w.Workspace != server {
+		if w.Workspace != server {
 			continue
 		}
-		if w.Kind == operator.WatchKindGitHubPR {
-			if !strings.EqualFold(pinnedRepo(w.Probe.Argv), ev.NWO) {
-				continue
-			}
-			if pr, err := strconv.Atoi(operator.ScopePRNumber(w.Scope)); err == nil && slices.Contains(ev.PRs, pr) {
-				return Hit{PR: pr, Branch: ev.Branch}, true
-			}
-			if byBranch == nil && ev.Branch != "" && operator.ScopeString(w.Scope, "branch") == ev.Branch {
-				byBranch = &Hit{Branch: ev.Branch}
-			}
-			continue
-		}
-		if byBranch != nil || ev.Branch == "" {
-			continue
-		}
-		dir := operator.ScopeString(w.Scope, "repo")
-		if !filepath.IsAbs(dir) || watchBranch(st, w) != ev.Branch {
-			continue
-		}
-		if strings.EqualFold(resolve(dir), ev.NWO) {
-			byBranch = &Hit{Branch: ev.Branch}
+		if hit, branchHit, ok := matchWatch(st, w, ev, resolve); ok {
+			return hit, true
+		} else if byBranch == nil && branchHit != nil {
+			byBranch = branchHit
 		}
 	}
 	if byBranch != nil {
 		return *byBranch, true
 	}
 	return Hit{}, false
+}
+
+func matchHostWideWatches(st *operator.State, ev Event, resolve func(dir string) string) (Hit, bool) {
+	if st == nil {
+		return Hit{}, false
+	}
+	var byBranch *Hit
+	for i := range st.Watches {
+		w := &st.Watches[i]
+		if w.Workspace != "" {
+			continue
+		}
+		if hit, branchHit, ok := matchWatch(st, w, ev, resolve); ok {
+			return hit, true
+		} else if byBranch == nil && branchHit != nil {
+			byBranch = branchHit
+		}
+	}
+	if byBranch != nil {
+		return *byBranch, true
+	}
+	return Hit{}, false
+}
+
+func matchWatch(st *operator.State, w *operator.Watch, ev Event, resolve func(dir string) string) (hit Hit, byBranch *Hit, matched bool) {
+	if w.Kind == operator.WatchKindGitHubPR {
+		if !strings.EqualFold(pinnedRepo(w.Probe.Argv), ev.NWO) {
+			return Hit{}, nil, false
+		}
+		if pr, err := strconv.Atoi(operator.ScopePRNumber(w.Scope)); err == nil && slices.Contains(ev.PRs, pr) {
+			return Hit{PR: pr, Branch: ev.Branch}, nil, true
+		}
+		if ev.Branch != "" && operator.ScopeString(w.Scope, "branch") == ev.Branch {
+			return Hit{}, &Hit{Branch: ev.Branch}, false
+		}
+		return Hit{}, nil, false
+	}
+	if ev.Branch == "" {
+		return Hit{}, nil, false
+	}
+	dir := operator.ScopeString(w.Scope, "repo")
+	if !filepath.IsAbs(dir) || watchBranch(st, w) != ev.Branch {
+		return Hit{}, nil, false
+	}
+	if strings.EqualFold(resolve(dir), ev.NWO) {
+		return Hit{}, &Hit{Branch: ev.Branch}, false
+	}
+	return Hit{}, nil, false
 }
 
 func attemptBranch(st *operator.State, a *operator.Attempt) string {

@@ -528,7 +528,8 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 		"tailscale.hostname":              registryValueFixture(`"hk-loom2"`, ptr("hk-loom2"), `"hk-dev"`, ptr("hk-dev"), (*string)(nil)),
 		"tailscale.allow_tailnet_members": registryValueFixture(`true`, true, `false`, false, false),
 		"tailscale.control_url":           registryValueFixture(`"https://hs.example.com"`, ptr("https://hs.example.com"), `"https://hs2.example.com"`, ptr("https://hs2.example.com"), (*string)(nil)),
-		"operator.merge_mode":     registryValueFixture(`"merge-auto"`, ptr("merge-auto"), `"stacked-prs"`, ptr("stacked-prs"), ptr("cherry-pick-ladder")),
+		"operator.merge_mode":           registryValueFixture(`"merge-auto"`, ptr("merge-auto"), `"stacked-prs"`, ptr("stacked-prs"), ptr("cherry-pick-ladder")),
+		"operator.max_concurrent_runs": registryValueFixture(`5`, 5, `1`, 1, DefaultOperatorMaxConcurrentRuns),
 		"tmux_conf":               registryValueFixture(`"/my/tmux.conf"`, ptr("/my/tmux.conf"), `"/other/tmux.conf"`, ptr("/other/tmux.conf"), (*string)(nil)),
 		"log_level":               registryValueFixture(`"debug"`, ptr("debug"), `"info"`, ptr("info"), ptr("info")),
 		"server_colors": stringValueFixture("6", "1+3", func(v *string) error {
@@ -1757,6 +1758,49 @@ func TestOperatorMergeMode(t *testing.T) {
 		}
 		if s.OperatorMergeMode != DefaultOperatorMergeMode {
 			t.Fatalf("a rejected value mutated the settings: %q", s.OperatorMergeMode)
+		}
+	})
+}
+
+func TestOperatorMaxConcurrentRuns(t *testing.T) {
+	t.Run("absent key defaults to 3 and serializes to nothing", func(t *testing.T) {
+		s := parse("")
+		if s.OperatorMaxConcurrentRuns != DefaultOperatorMaxConcurrentRuns {
+			t.Fatalf("default = %d, want %d", s.OperatorMaxConcurrentRuns, DefaultOperatorMaxConcurrentRuns)
+		}
+		if got := serialize(s); strings.Contains(got, "operator.max_concurrent_runs") {
+			t.Fatalf("default serialized: %q", got)
+		}
+	})
+	t.Run("out-of-range or invalid parse keeps default", func(t *testing.T) {
+		for _, raw := range []string{"operator.max_concurrent_runs: 0\n", "operator.max_concurrent_runs: 17\n", "operator.max_concurrent_runs: abc\n"} {
+			if got := parse(raw).OperatorMaxConcurrentRuns; got != DefaultOperatorMaxConcurrentRuns {
+				t.Errorf("parse(%q) = %d, want %d", raw, got, DefaultOperatorMaxConcurrentRuns)
+			}
+		}
+	})
+	t.Run("non-default value round-trips", func(t *testing.T) {
+		s := Default()
+		s.OperatorMaxConcurrentRuns = 6
+		if got := parse(serialize(s)).OperatorMaxConcurrentRuns; got != 6 {
+			t.Fatalf("round trip = %d, want 6", got)
+		}
+	})
+	t.Run("apply validates 1..16 and null resets to 3", func(t *testing.T) {
+		s := Default()
+		if err := ApplyValue(&s, "operator.max_concurrent_runs", json.RawMessage(`16`)); err != nil || s.OperatorMaxConcurrentRuns != 16 {
+			t.Fatalf("apply 16: err=%v val=%d", err, s.OperatorMaxConcurrentRuns)
+		}
+		for _, bad := range []string{`0`, `17`, `-1`, `"3"`, `3.5`} {
+			if err := ApplyValue(&s, "operator.max_concurrent_runs", json.RawMessage(bad)); err == nil {
+				t.Errorf("apply %s succeeded, want error", bad)
+			}
+		}
+		if s.OperatorMaxConcurrentRuns != 16 {
+			t.Fatalf("rejected apply mutated value to %d", s.OperatorMaxConcurrentRuns)
+		}
+		if err := ApplyValue(&s, "operator.max_concurrent_runs", json.RawMessage(`null`)); err != nil || s.OperatorMaxConcurrentRuns != 3 {
+			t.Fatalf("apply null: err=%v val=%d", err, s.OperatorMaxConcurrentRuns)
 		}
 	})
 }

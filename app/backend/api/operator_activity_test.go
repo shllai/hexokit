@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
 	"hexokit/internal/operatorloop"
 	"hexokit/internal/riff"
@@ -31,11 +32,14 @@ const (
 )
 
 type activityRig struct {
-	s       *Server
-	cronDir string
-	runsDir string
-	windows []tmux.RunWindow
-	winErr  error
+	s          *Server
+	cronDir    string
+	runsDir    string
+	hostLog    string
+	windows    []tmux.RunWindow
+	winBySrv   map[string][]tmux.RunWindow
+	winErr     error
+	lastWinSrv string
 }
 
 // newActivityRig builds a bare Server over temp cron and runs dirs with one
@@ -43,15 +47,25 @@ type activityRig struct {
 func newActivityRig(t *testing.T) *activityRig {
 	t.Helper()
 	base := t.TempDir()
-	rig := &activityRig{cronDir: filepath.Join(base, "cron"), runsDir: filepath.Join(base, "runs")}
+	rig := &activityRig{
+		cronDir:  filepath.Join(base, "cron"),
+		runsDir:  filepath.Join(base, "runs"),
+		hostLog:  filepath.Join(base, "operator", "loop.log"),
+		winBySrv: map[string][]tmux.RunWindow{},
+	}
 	if err := os.MkdirAll(rig.cronDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	rig.s = &Server{
-		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		cronDirFn:     func() (string, error) { return rig.cronDir, nil },
-		cronRunsDirFn: func(context.Context, string) (string, error) { return rig.runsDir, nil },
-		listRunWindowsFn: func(context.Context, string) ([]tmux.RunWindow, error) {
+		logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		cronDirFn:         func() (string, error) { return rig.cronDir, nil },
+		hostLoopLogPathFn: func() (string, error) { return rig.hostLog, nil },
+		cronRunsDirFn:     func(context.Context, string) (string, error) { return rig.runsDir, nil },
+		listRunWindowsFn: func(_ context.Context, srv string) ([]tmux.RunWindow, error) {
+			rig.lastWinSrv = srv
+			if w, ok := rig.winBySrv[srv]; ok {
+				return w, rig.winErr
+			}
 			return rig.windows, rig.winErr
 		},
 	}
@@ -134,6 +148,7 @@ type activityBody struct {
 		Rung    int    `json:"rung"`
 		Fire    string `json:"fire"`
 		Running bool   `json:"running"`
+		Queued  bool   `json:"queued"`
 		Check   *struct {
 			CheckedAt string                `json:"checked_at"`
 			Changed   bool                  `json:"changed"`
@@ -151,6 +166,7 @@ type activityBody struct {
 			Outcome    string                      `json:"outcome"`
 			DurationS  int64                       `json:"duration_s"`
 			Stream     *operatorloop.RunStreamMeta `json:"stream"`
+			Queued     bool                        `json:"queued"`
 			HasBrief   bool                        `json:"has_brief"`
 			HasLog     bool                        `json:"has_log"`
 		} `json:"run"`
@@ -571,5 +587,73 @@ func TestOperatorActivity_PassesStreamMetaAdditively(t *testing.T) {
 	}
 	if _, ok := raw.Rows[1].Run["stream"]; ok {
 		t.Errorf("legacy row JSON unexpectedly carries 'stream' key: %+v", raw.Rows[1].Run)
+	}
+}
+
+func TestOperatorActivity_HostLoopLogDaemonWindowsQueuedAndHostScope(t *testing.T) {
+	r := newActivityRig(t)
+	// Seed host loop.log with lines for "work", "other", and "_rk-host".
+	for _, l := range []operatorloop.HostLogLine{
+		{TS: 100, Server: actServer, Reason: "schedule", Outcome: cron.OutcomeNoChange, Fire: actFireA},
+		{TS: 150, Server: "other", Reason: "schedule", Outcome: cron.OutcomeNoChange, Fire: actFireB},
+		{TS: 200, Server: actServer, Reason: "trigger:manual", Outcome: cron.OutcomeRan("triaged", 10*time.Second), Run: actRunC},
+		{TS: 250, Server: operator.HostScope, Reason: "schedule", Outcome: cron.OutcomeNoChange, Fire: actFireB},
+	} {
+		if err := operatorloop.AppendHostLog(r.hostLog, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// rk-daemon holds an active run for "other" (should NOT mark "work" in_flight)
+	// and an active run for "_rk-host".
+	r.winBySrv[daemon.ServerSocket] = []tmux.RunWindow{
+		{RunID: actFireB, Workspace: "other"},
+	}
+
+	// Also seed a Queued: true record for "work".
+	const queuedID = "20261112T102500-dddd"
+	r.writeRun(t, operatorloop.Record{
+		ID: queuedID, Server: actServer, Entry: "host", Reason: "wake",
+		FiredAt: "2026-11-12T10:25:00Z", Queued: true,
+	})
+
+	body := decodeActivity(t, r.get(activityURL()))
+	if body.InFlight != nil {
+		t.Fatalf("work InFlight = %+v, want nil (rk-daemon window belongs to other)", body.InFlight)
+	}
+	if len(body.Rows) != 3 {
+		t.Fatalf("rows = %d, want queued + 2 host log rows: %+v", len(body.Rows), body.Rows)
+	}
+	if body.Rows[0].Outcome != "queued" || body.Rows[0].Fire != queuedID || body.Rows[0].Run == nil || !body.Rows[0].Run.Queued {
+		t.Errorf("queued lead row = %+v", body.Rows[0])
+	}
+	if body.Rows[1].Fire != actRunC || body.Rows[1].Rung != 1 {
+		t.Errorf("work ran row = %+v", body.Rows[1])
+	}
+	if body.Rows[2].Fire != actFireA || body.Rows[2].Rung != 0 {
+		t.Errorf("work first row = %+v", body.Rows[2])
+	}
+
+	// Host-wide activity and run files for _rk-host.
+	hostRunsDir := filepath.Join(filepath.Dir(r.runsDir), "runs-"+operator.HostScope)
+	r.s.cronRunsDirFn = func(_ context.Context, srv string) (string, error) {
+		if srv == operator.HostScope {
+			return hostRunsDir, nil
+		}
+		return r.runsDir, nil
+	}
+	if err := operatorloop.EnsureDir(hostRunsDir); err != nil {
+		t.Fatal(err)
+	}
+	briefPath, _ := operatorloop.BriefPath(hostRunsDir, actFireB)
+	if err := os.WriteFile(briefPath, []byte("# host brief\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hostBody := decodeActivity(t, r.get("/api/operator/activity?server="+operator.HostScope))
+	if len(hostBody.Rows) != 1 || hostBody.Rows[0].Fire != actFireB {
+		t.Errorf("_rk-host rows = %+v", hostBody.Rows)
+	}
+	briefRec := r.get(runFileURL(operator.HostScope, actFireB, "brief"))
+	if briefRec.Code != http.StatusOK || briefRec.Body.String() != "# host brief\n" {
+		t.Errorf("_rk-host brief = %d %q", briefRec.Code, briefRec.Body.String())
 	}
 }

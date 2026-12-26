@@ -67,7 +67,7 @@ func CheckHost(ctx context.Context, path string, servers []string, opts CheckOpt
 	obs := observeHost(ctx, servers, loaded, opts)
 	var out HostCheckResult
 	err = Mutate(path, func(st *State) error {
-		out = applyCheckHost(st, servers, obs)
+		out = applyCheckHost(st, servers, obs, opts)
 		return nil
 	})
 	if err != nil {
@@ -84,6 +84,12 @@ type CheckOptions struct {
 	// IgnoreIdleFloor reports an idle agent regardless of how long it has
 	// been idle (manual trigger). The active-sibling rule still holds.
 	IgnoreIdleFloor bool
+	// SkipHostWide omits host-wide watches (workspace == "") from CheckHost
+	// sweeps so their edges stay unconsumed while a host-wide run is active.
+	SkipHostWide bool
+	// IgnoreIdleFloorServers waives the 3-minute idle floor strictly for the
+	// named workspaces during a host-wide CheckHost sweep.
+	IgnoreIdleFloorServers map[string]bool
 }
 
 const defaultCheckBudget = 60 * time.Second
@@ -302,7 +308,8 @@ func observeHost(ctx context.Context, servers []string, st *State, opts CheckOpt
 		}
 		targetServers[srv] = true
 		if anyPaneItemsForServer(st, srv) {
-			so, err := observeServerPanes(ctx, srv, st, opts.IgnoreIdleFloor)
+			ignoreIdle := opts.IgnoreIdleFloor || opts.IgnoreIdleFloorServers[srv]
+			so, err := observeServerPanes(ctx, srv, st, ignoreIdle)
 			if err != nil {
 				obs.serverErrors[srv] = err.Error()
 				continue
@@ -314,7 +321,7 @@ func observeHost(ctx context.Context, servers []string, st *State, opts CheckOpt
 	if budget <= 0 {
 		budget = defaultCheckBudget
 	}
-	runDueProbes(ctx, st, targetServers, true, &obs, budget)
+	runDueProbes(ctx, st, targetServers, !opts.SkipHostWide, &obs, budget)
 	return obs
 }
 
@@ -348,13 +355,19 @@ func applyCheckServer(st *State, server string, obs observation) CheckResult {
 	return res
 }
 
-func applyCheckHost(st *State, servers []string, obs observation) HostCheckResult {
+func applyCheckHost(st *State, servers []string, obs observation, opts CheckOptions) HostCheckResult {
 	now := clock().UTC()
 	nowStr := now.Format(time.RFC3339)
 	out := HostCheckResult{
 		CheckedAt:    nowStr,
 		ByServer:     make(map[string]CheckResult, len(servers)),
 		ServerErrors: obs.serverErrors,
+		HostWide: CheckResult{
+			CheckedAt: nowStr,
+			Changes:   []CheckDelta{},
+			Open:      []CheckDelta{},
+			Notices:   []CheckNotice{},
+		},
 	}
 	if st.WorkspaceLastCheckAt == nil {
 		st.WorkspaceLastCheckAt = map[string]string{}
@@ -372,9 +385,11 @@ func applyCheckHost(st *State, servers []string, obs observation) HostCheckResul
 			st.WorkspaceLastCheckAt[srv] = nowStr
 		}
 	}
-	out.HostWide = applyForWorkspace(st, "", obs, now, nowStr)
-	if out.HostWide.Changed {
-		out.Changed = true
+	if !opts.SkipHostWide {
+		out.HostWide = applyForWorkspace(st, "", obs, now, nowStr)
+		if out.HostWide.Changed {
+			out.Changed = true
+		}
 	}
 	st.LastCheckAt = nowStr
 	return out

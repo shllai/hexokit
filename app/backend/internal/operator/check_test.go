@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"hexokit/internal/tmux"
 )
 
 const (
@@ -332,5 +334,54 @@ func TestCheckHost_SweepsMultipleWorkspacesAndHostWideWatches(t *testing.T) {
 	st := mustLoad(t, e.path)
 	if st.WorkspaceLastCheckAt["ws-a"] == "" || st.WorkspaceLastCheckAt["ws-b"] == "" {
 		t.Errorf("WorkspaceLastCheckAt = %+v", st.WorkspaceLastCheckAt)
+	}
+}
+
+func TestCheckHost_SkipHostWideAndIgnoreIdleFloorServers(t *testing.T) {
+	e := newCheckEnv(t)
+	idleEpoch := e.now.Add(-30 * time.Second) // below 3m idle floor
+	e.seedAttempts(
+		Attempt{
+			ID: AttemptID("ws2", "SHL-2"), Workspace: "ws2", IssueKey: "SHL-2",
+			Pane: "%2", Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
+		},
+		Attempt{
+			ID: AttemptID("ws3", "SHL-3"), Workspace: "ws3", IssueKey: "SHL-3",
+			Pane: "%3", Escalated: map[string]interface{}{}, AddedAt: checkAdded, UpdatedAt: checkAdded,
+		},
+	)
+	hostWatch := ghWatch("pr-host")
+	hostWatch.Workspace = ""
+	hostWatch.Notes = []Note{{At: checkAdded, By: ByUser, Text: "check this"}}
+	e.seedWatches(hostWatch)
+
+	e.panesByServer["ws2"] = map[string]paneRow{
+		"%2": {PaneID: "%2", WindowID: "@1", Command: "claude", PanePID: 20, AgentState: tmux.AgentStateIdle, AgentEpoch: idleEpoch.Unix()},
+	}
+	e.panesByServer["ws3"] = map[string]paneRow{
+		"%3": {PaneID: "%3", WindowID: "@1", Command: "claude", PanePID: 30, AgentState: tmux.AgentStateIdle, AgentEpoch: idleEpoch.Unix()},
+	}
+	e.probeFn = func([]string) (string, error) {
+		t.Fatal("host-wide probe should not run when SkipHostWide is true")
+		return "", nil
+	}
+
+	res, err := CheckHost(context.Background(), e.path, []string{"ws2", "ws3"}, CheckOptions{
+		SkipHostWide:           true,
+		IgnoreIdleFloorServers: map[string]bool{"ws2": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantKinds(t, "ws2", res.ByServer["ws2"].Changes, "plan:ws2:SHL-2:agent_state")
+	wantKinds(t, "ws3", res.ByServer["ws3"].Changes)
+	wantKinds(t, "host-wide", res.HostWide.Changes)
+	if atomic.LoadInt32(&e.probeCalls) != 0 {
+		t.Errorf("probeCalls = %d, want 0", e.probeCalls)
+	}
+	// Host-wide watch's reported and checked_at must stay untouched.
+	hw := e.watch("pr-host")
+	if hw.CheckedAt != nil || len(hw.Reported) != 0 {
+		t.Errorf("host-wide watch mutated under SkipHostWide: checked_at=%v reported=%v", hw.CheckedAt, hw.Reported)
 	}
 }

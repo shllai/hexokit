@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
 	"hexokit/internal/operatorloop"
 	"hexokit/internal/tmux"
@@ -65,6 +66,7 @@ type activityRun struct {
 	EndedAt    string                      `json:"ended_at,omitempty"`
 	DurationS  int64                       `json:"duration_s"`
 	Stream     *operatorloop.RunStreamMeta `json:"stream,omitempty"`
+	Queued     bool                        `json:"queued,omitempty"`
 	HasBrief   bool                        `json:"has_brief"`
 	HasLog     bool                        `json:"has_log"`
 }
@@ -79,6 +81,7 @@ type activityRow struct {
 	Rung    int            `json:"rung"`
 	Fire    string         `json:"fire,omitempty"`
 	Running bool           `json:"running,omitempty"`
+	Queued  bool           `json:"queued,omitempty"`
 	Check   *activityCheck `json:"check,omitempty"`
 	Run     *activityRun   `json:"run,omitempty"`
 }
@@ -114,8 +117,9 @@ func (s *Server) operatorRunsDir(ctx context.Context, server string) (string, er
 
 // handleOperatorActivity serves GET /api/operator/activity. 400 for a bad
 // server name; an absent log, entries file or runs dir is 200 with no rows.
-// A tmux listing failure reports no run in flight rather than failing the
-// response, and a missing or corrupt record drops only its sub-object.
+// Reads host operator/loop.log filtered to server (falling back to legacy
+// cron/<server>.log when loop.log has no rows for server), and queries
+// rk-daemon run windows filtered by Workspace (falling back to legacy server).
 func (s *Server) handleOperatorActivity(w http.ResponseWriter, r *http.Request) {
 	server := r.URL.Query().Get("server")
 	if msg := validate.ValidateServerName(server); msg != "" {
@@ -123,26 +127,38 @@ func (s *Server) handleOperatorActivity(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out := activityResponse{Server: server, Rows: []activityRow{}}
-	dir, err := s.cronDir()
-	if err != nil {
-		s.logger.Error("failed to resolve cron dir for operator activity", "server", server, "error", err)
-		writeError(w, http.StatusInternalServerError, "failed to resolve cron dir")
-		return
-	}
-	var entries []cron.Entry
-	var lines []cron.LogLine
-	if path, err := cron.EntriesPath(dir, server); err == nil {
-		entries, _ = cron.LoadEntries(path)
-	}
-	if path, err := cron.LogPath(dir, server); err == nil {
-		lines = cron.ReadLog(path)
-	}
 	runsDir, err := s.operatorRunsDir(r.Context(), server)
 	if err != nil {
 		runsDir = ""
 	}
 
-	rows := loopActivityRows(entries, lines)
+	var (
+		rows        []activityRow
+		entries     []cron.Entry
+		legacyLines []cron.LogLine
+		hostLines   []operatorloop.HostLogLine
+	)
+	if hostLogPath, err := s.hostLoopLogPath(); err == nil {
+		hostLines = operatorloop.HostLogForServer(operatorloop.ReadHostLog(hostLogPath), server)
+	}
+	if len(hostLines) > 0 {
+		rows = hostLoopActivityRows(hostLines)
+	} else {
+		dir, err := s.cronDir()
+		if err != nil {
+			s.logger.Error("failed to resolve cron dir for operator activity", "server", server, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to resolve cron dir")
+			return
+		}
+		if path, err := cron.EntriesPath(dir, server); err == nil {
+			entries, _ = cron.LoadEntries(path)
+		}
+		if path, err := cron.LogPath(dir, server); err == nil {
+			legacyLines = cron.ReadLog(path)
+		}
+		rows = loopActivityRows(entries, legacyLines)
+	}
+
 	if len(rows) > maxActivityRows {
 		rows = rows[:maxActivityRows]
 	}
@@ -150,16 +166,67 @@ func (s *Server) handleOperatorActivity(w http.ResponseWriter, r *http.Request) 
 		joinActivityRecords(runsDir, &rows[i])
 	}
 
-	if wins, err := s.listRunWindows(r.Context(), server); err == nil && len(wins) > 0 {
+	if wins := s.activityRunWindows(r.Context(), server, runsDir); len(wins) > 0 {
 		id := wins[0].RunID
-		running, started := runningActivityRow(runsDir, id, entries, lines)
+		running, started := runningActivityRow(runsDir, id, entries, legacyLines, hostLines)
 		out.InFlight = &activityInFlight{ID: id, StartedAt: started}
 		if !hasFire(rows, id) {
 			rows = append([]activityRow{running}, rows...)
 		}
+	} else if qRow, ok := queuedActivityRow(server, runsDir, hostLines, entries, legacyLines); ok && !hasFire(rows, qRow.Fire) {
+		rows = append([]activityRow{qRow}, rows...)
 	}
 	out.Rows = rows
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) activityRunWindows(ctx context.Context, server, runsDir string) []tmux.RunWindow {
+	if wins, err := s.listRunWindows(ctx, daemon.ServerSocket); err == nil {
+		if matched := filterRunWindowsForServer(wins, server, runsDir); len(matched) > 0 {
+			return matched
+		}
+	}
+	if server != daemon.ServerSocket {
+		if wins, err := s.listRunWindows(ctx, server); err == nil {
+			if matched := filterRunWindowsForServer(wins, server, runsDir); len(matched) > 0 {
+				return matched
+			}
+		}
+	}
+	return nil
+}
+
+func filterRunWindowsForServer(wins []tmux.RunWindow, server, runsDir string) []tmux.RunWindow {
+	var out []tmux.RunWindow
+	for _, w := range wins {
+		if w.Workspace == server {
+			out = append(out, w)
+			continue
+		}
+		if w.Workspace == "" && runsDir != "" && runFileExists(operatorloop.RecordPath, runsDir, w.RunID) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func hostLoopActivityRows(lines []operatorloop.HostLogLine) []activityRow {
+	rows := make([]activityRow, 0, len(lines))
+	rungs := operatorloop.HostLoopRungs(lines)
+	for i, l := range lines {
+		fire := l.Fire
+		if fire == "" {
+			fire = l.Run
+		}
+		rows = append(rows, activityRow{
+			TS: l.TS, Entry: "host", Reason: l.Reason, Outcome: l.Outcome, Rung: rungs[i], Fire: fire,
+		})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].TS < rows[j].TS })
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	return rows
 }
 
 // loopActivityRows turns every operator-loop entry's own log lines into rows,
@@ -250,6 +317,7 @@ func readActivityRun(runsDir, id string) (*activityRun, operatorloop.Record) {
 		ID: rec.ID, Pass: rec.Pass, Suppressed: rec.Suppressed, Outcome: rec.Outcome, Lost: rec.Lost, ExitCode: rec.ExitCode,
 		StartedAt: rec.StartedAt, EndedAt: rec.EndedAt, DurationS: int64(rec.Duration() / time.Second),
 		Stream:   rec.Stream,
+		Queued:   rec.Queued,
 		HasBrief: runFileExists(operatorloop.BriefPath, runsDir, id),
 		HasLog:   runFileExists(operatorloop.LogPath, runsDir, id),
 	}, rec
@@ -267,7 +335,7 @@ func runFileExists(pathFn func(dir, id string) (string, error), dir, id string) 
 // runningActivityRow builds the synthetic newest row for a run in flight: it
 // has no log line until transcription, so its row comes from its records. The
 // second return is the run's start time for the in_flight header.
-func runningActivityRow(runsDir, id string, entries []cron.Entry, lines []cron.LogLine) (activityRow, string) {
+func runningActivityRow(runsDir, id string, entries []cron.Entry, lines []cron.LogLine, hostLines []operatorloop.HostLogLine) (activityRow, string) {
 	row := activityRow{Running: true, Fire: id, TS: time.Now().Unix()}
 	started := ""
 	if runsDir == "" || !operatorloop.ValidRunID(id) {
@@ -291,12 +359,67 @@ func runningActivityRow(runsDir, id string, entries []cron.Entry, lines []cron.L
 	if t, err := time.Parse(time.RFC3339, rec.FiredAt); err == nil {
 		row.TS = t.Unix()
 	}
+	if len(hostLines) > 0 {
+		row.Rung = operatorloop.HostLoopLadder(hostLines, operatorloop.HostLoopMin, operatorloop.HostLoopMax, time.Unix(row.TS, 0)).Rung
+		return row, started
+	}
 	for _, e := range entries {
 		if e.ID == rec.Entry && e.IsLoop() {
 			row.Rung = cron.LoopLadder(e, lines).Rung
 		}
 	}
 	return row, started
+}
+
+func queuedActivityRow(server, runsDir string, hostLines []operatorloop.HostLogLine, entries []cron.Entry, lines []cron.LogLine) (activityRow, bool) {
+	if runsDir == "" {
+		return activityRow{}, false
+	}
+	dirEntries, err := os.ReadDir(runsDir)
+	if err != nil {
+		return activityRow{}, false
+	}
+	for i := len(dirEntries) - 1; i >= 0; i-- {
+		name := dirEntries[i].Name()
+		if dirEntries[i].IsDir() || len(name) <= 5 || name[len(name)-5:] != ".json" || (len(name) > 11 && name[len(name)-11:] == ".check.json") {
+			continue
+		}
+		id := name[:len(name)-5]
+		if !operatorloop.ValidRunID(id) {
+			continue
+		}
+		run, rec := readActivityRun(runsDir, id)
+		if run == nil || !rec.Queued || rec.Ended() || rec.Logged || (rec.Server != "" && rec.Server != server) {
+			continue
+		}
+		row := activityRow{
+			Queued:  true,
+			Fire:    id,
+			Entry:   rec.Entry,
+			Reason:  rec.Reason,
+			Outcome: "queued",
+			TS:      time.Now().Unix(),
+			Check:   readActivityCheck(runsDir, id),
+			Run:     run,
+		}
+		if row.Reason == "" {
+			row.Reason = string(cron.FireSchedule)
+		}
+		if t, err := time.Parse(time.RFC3339, rec.FiredAt); err == nil {
+			row.TS = t.Unix()
+		}
+		if len(hostLines) > 0 {
+			row.Rung = operatorloop.HostLoopLadder(hostLines, operatorloop.HostLoopMin, operatorloop.HostLoopMax, time.Unix(row.TS, 0)).Rung
+		} else {
+			for _, e := range entries {
+				if e.ID == rec.Entry && e.IsLoop() {
+					row.Rung = cron.LoopLadder(e, lines).Rung
+				}
+			}
+		}
+		return row, true
+	}
+	return activityRow{}, false
 }
 
 func hasFire(rows []activityRow, id string) bool {

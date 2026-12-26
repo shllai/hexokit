@@ -44,6 +44,7 @@ Flags:
   -L, --server    tmux server of the run (required)
   --run           run id, YYYYMMDDTHHMMSS-xxxx (required)
   --stream        run via 'gig run --stream' NDJSON (mutually exclusive with -- <argv...>)
+  --triage-only   skip mechanical pass; render brief from precomputed judgment
   --role          gig role for --stream mode (default: fast)
   --preset        gig preset override for --stream mode
   --cli           agent CLI override for --stream mode
@@ -68,6 +69,7 @@ Exit codes:
 	f.StringP("server", "L", "", "tmux server of the run")
 	f.String("run", "", "run id")
 	f.Bool("stream", false, "run headless agent via gig run --stream NDJSON")
+	f.Bool("triage-only", false, "skip mechanical pass; render brief from precomputed judgment")
 	f.String("role", riff.RoleFast, "gig role for --stream mode")
 	f.String("preset", "", "gig preset override for --stream mode")
 	f.String("cli", "", "agent CLI override for --stream mode")
@@ -124,26 +126,33 @@ func runOperatorRunExec(cmd *cobra.Command, args []string) error {
 		streamOpts = &so
 	}
 
-	env, setupErr := autopilotEnvFn(cmd, operator.ByRun, false)
+	triageOnly, _ := cmd.Flags().GetBool("triage-only")
 	opts := operatorloop.ExecOptions{
 		Server: server, RunID: runID, Argv: args, Stream: streamOpts,
-		Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(), SetupError: setupErr,
+		TriageOnly: triageOnly,
+		Stdout:     cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 		Notify:          func(ctx context.Context, title, body string) { sendNotify(ctx, title, body) },
 		CanonicalOrigin: resolveCanonicalOrigin,
-		PaneWindows:     func(ctx context.Context) map[string]string { return bestEffortPaneWindows(ctx, server) },
 	}
-	if setupErr == nil {
-		opts.Pass = func(ctx context.Context) (*operatorloop.PassRecord, error) {
-			step, stepErr := autopilot.Step(ctx, env)
-			pass := &operatorloop.PassRecord{Escalations: []string{}}
-			if step != nil {
-				pass.Busy = step.Busy
-				pass.Actions = len(step.Actions)
-				for _, escalation := range step.Escalations {
-					pass.Escalations = append(pass.Escalations, escalation.Item)
+	if server != operator.HostScope {
+		opts.PaneWindows = func(ctx context.Context) map[string]string { return bestEffortPaneWindows(ctx, server) }
+	}
+	if !triageOnly && server != operator.HostScope {
+		env, setupErr := autopilotEnvFn(cmd, operator.ByRun, false)
+		opts.SetupError = setupErr
+		if setupErr == nil {
+			opts.Pass = func(ctx context.Context) (*operatorloop.PassRecord, error) {
+				step, stepErr := autopilot.Step(ctx, env)
+				pass := &operatorloop.PassRecord{Escalations: []string{}}
+				if step != nil {
+					pass.Busy = step.Busy
+					pass.Actions = len(step.Actions)
+					for _, escalation := range step.Escalations {
+						pass.Escalations = append(pass.Escalations, escalation.Item)
+					}
 				}
+				return pass, stepErr
 			}
-			return pass, stepErr
 		}
 	}
 	res, err := operatorRunExecFn(operatorTrackContext(cmd), opts)

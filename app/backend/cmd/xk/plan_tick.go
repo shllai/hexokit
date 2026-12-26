@@ -11,7 +11,6 @@ import (
 
 	"hexokit/api"
 	"hexokit/internal/autopilot"
-	"hexokit/internal/cron"
 	"hexokit/internal/fabconfig"
 	"hexokit/internal/hop"
 	"hexokit/internal/operator"
@@ -27,8 +26,9 @@ var hostPlanNotifyDedupe = planmachine.NewNotifyDedupe()
 
 // Test seams for `xk plan tick`.
 var (
-	planTickFn = planmachine.Tick
-	planEnvFn  = defaultPlanMachineEnv
+	planTickFn     = planmachine.Tick
+	planEnvFn      = defaultPlanMachineEnv
+	hostWakePathFn = operator.HostWakePath
 )
 
 func newPlanTickCmd() *cobra.Command {
@@ -221,25 +221,22 @@ func planRepoGroup(repo string) string {
 	return ""
 }
 
-// wakeWorkspacePlanLoop writes an operator wake marker so the daemon's next
-// cron tick runs the bound workspace's Plan Machine pass. Fail-silent on disk
-// errors so CLI write commands never stall.
+// wakeWorkspacePlanLoop writes a trigger into operator/host.wake so the
+// host operator loop runs the bound workspace's Plan Machine pass. Fail-silent
+// on disk errors so CLI write commands never stall.
 func wakeWorkspacePlanLoop(server, reason string) {
 	if strings.TrimSpace(server) == "" {
 		return
 	}
-	norm, err := cron.NormalizeWakeReason(reason)
+	norm, err := operator.NormalizeWakeReason(reason)
 	if err != nil {
 		norm = "plan"
 	}
-	dir, err := cronDirFn()
+	wakePath, err := hostWakePathFn()
 	if err != nil {
 		return
 	}
-	if err := cron.EnsureDir(dir); err != nil {
-		return
-	}
-	_ = cron.WriteWakeMarker(dir, server, norm, time.Now().UTC())
+	_ = operator.WriteHostWake(wakePath, server, norm, time.Now().UTC())
 }
 
 // planTickChangedFn, set by `xk serve`, drops the daemon's cached plan and
@@ -278,7 +275,7 @@ func kickBoundWorkspacePlanTick(ctx context.Context, server string) {
 	_, _ = runBoundWorkspacePlanTick(ctx, server, "")
 }
 
-// runBoundWorkspacePlanTick is wired as operatorloop.PlanTickHook on the
+// runBoundWorkspacePlanTick is wired into operatorloop.HostLoop on the
 // daemon. Unbound workspaces (no @rk_srv_plan_project) return immediately with
 // zero Linear API calls.
 func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, error) {
