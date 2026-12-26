@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/autopilot"
 	"hexokit/internal/operator"
 	"hexokit/internal/tmux"
 
@@ -105,50 +104,57 @@ func runOperatorBrief(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Queue entries come from the engine file beside the state file. A missing
-	// or unreadable engine file only drops the queue lines; the brief is still
-	// worth printing.
-	queue, _ := autopilot.QueueEntries(path)
 	ctx := operatorTrackContext(cmd)
 	var canonicalOrigin string
 	var paneWindows map[string]string
-	if hasLivePaneItems(st) {
+	if hasLivePaneItems(st, server) {
 		paneWindows = operatorBriefPaneWindowsFn(ctx, server)
 	}
-	if hasResolvablePaneItems(st) {
+	if hasResolvablePaneItems(st, server) {
 		canonicalOrigin = operatorBriefOriginFn(ctx)
 	}
 	brief := operator.RenderBrief(operator.BriefInput{
-		State: st, Server: server, Now: operatorBriefNowFn(), Changed: changed, Queue: queue,
+		State: st, Server: server, Now: operatorBriefNowFn(), Changed: changed,
 		CanonicalOrigin: canonicalOrigin, PaneWindows: paneWindows,
 	})
 	newSink(cmd).Dataf("%s", brief)
 	return nil
 }
 
-func hasLivePaneItems(st *operator.State) bool {
+func hasLivePaneItems(st *operator.State, server string) bool {
 	if st == nil {
 		return false
 	}
-	for _, it := range st.Tracked {
-		if it.Kind == operator.KindPane && operator.ScopeString(it.Scope, "pane") != "" {
+	for _, a := range st.Attempts {
+		if (server == "" || a.Workspace == server) && a.Pane != "" {
+			return true
+		}
+	}
+	for _, w := range st.Watches {
+		if (server == "" || w.Workspace == "" || w.Workspace == server) &&
+			w.Kind == operator.WatchKindPane && operator.ScopeString(w.Scope, "pane") != "" {
 			return true
 		}
 	}
 	return false
 }
 
-func hasResolvablePaneItems(st *operator.State) bool {
+func hasResolvablePaneItems(st *operator.State, server string) bool {
 	if st == nil {
 		return false
 	}
-	for _, it := range st.Tracked {
-		if it.Kind != operator.KindPane {
+	for _, a := range st.Attempts {
+		if (server == "" || a.Workspace == server) && a.Pane != "" {
+			return true
+		}
+	}
+	for _, w := range st.Watches {
+		if (server != "" && w.Workspace != "" && w.Workspace != server) || w.Kind != operator.WatchKindPane {
 			continue
 		}
-		if operator.ScopeString(it.Scope, "pane") != "" ||
-			operator.ScopeString(it.Scope, "window") != "" ||
-			operator.ScopeString(it.Scope, "window_id") != "" {
+		if operator.ScopeString(w.Scope, "pane") != "" ||
+			operator.ScopeString(w.Scope, "window") != "" ||
+			operator.ScopeString(w.Scope, "window_id") != "" {
 			return true
 		}
 	}

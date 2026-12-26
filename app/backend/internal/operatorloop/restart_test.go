@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"hexokit/internal/cron"
-	"hexokit/internal/fsatomic"
 	"hexokit/internal/operator"
 	"hexokit/internal/shellq"
 	"hexokit/internal/tmux"
@@ -33,8 +32,8 @@ func isolatedTmux(t *testing.T) string {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	// A short path: unix socket paths are length-limited.
-	root, err := os.MkdirTemp("", "rkol")
+	// A short path under /tmp: unix socket paths are length-limited (~104 bytes on macOS).
+	root, err := os.MkdirTemp("/tmp", "rkol")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +85,7 @@ func TestRestartSurvival(t *testing.T) {
 	}
 	doneWhen := "n == 99"
 	if err := operator.Add(ctx, statePath, operator.AddSpec{
-		ID: "pr-1", Kind: operator.KindShell, Argv: []string{"sh", "-c", `printf '{"n":1}'`},
+		ID: "pr-1", Workspace: server, Kind: operator.WatchKindShell, Argv: []string{"sh", "-c", `printf '{"n":1}'`},
 		Fields: []string{"n"}, DoneWhen: &doneWhen,
 	}); err != nil {
 		t.Fatal(err)
@@ -207,9 +206,9 @@ func TestRestartSurvival(t *testing.T) {
 		t.Fatal(err)
 	}
 	var notes []operator.Note
-	for _, it := range st.Tracked {
-		if it.ID == "pr-1" {
-			notes = it.Notes
+	for _, w := range st.Watches {
+		if w.ID == "pr-1" {
+			notes = w.Notes
 		}
 	}
 	if len(notes) != 2 || notes[1].By != "run" || notes[1].Text != "stub acted" {
@@ -236,7 +235,7 @@ func TestIsolatedSocketMechanicalOnlyRun(t *testing.T) {
 	}
 	a1Pane, a1Repo := newIsolatedFabPane(t, server, "a1", "ship", "done")
 	a2Pane, a2Repo := newIsolatedFabPane(t, server, "a2", "review", "done")
-	seedIsolatedMechanicalEngine(t, statePath, a1Pane, a1Repo, a2Pane, a2Repo)
+	seedIsolatedMechanicalEngine(t, statePath, server, a1Pane, a1Repo, a2Pane, a2Repo)
 	cronDir := t.TempDir()
 	if _, err := cron.Add(cronDir, server, cron.Entry{
 		Name: cron.LoopSeedName, Run: cron.RunOperatorLoop, Pinned: true,
@@ -279,9 +278,9 @@ func TestIsolatedSocketMechanicalOnlyRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Outcome != "mechanical · 2 actions" || rec.Pass == nil || rec.Pass.Actions != 2 {
+	if rec.Outcome != "mechanical · 1 actions" || rec.Pass == nil || rec.Pass.Actions != 1 {
 		ledger, _ := operator.Load(statePath)
-		t.Fatalf("record = %+v, pass = %+v, ledger = %+v", rec, rec.Pass, ledger.Tracked)
+		t.Fatalf("record = %+v, pass = %+v, attempts = %+v", rec, rec.Pass, ledger.Attempts)
 	}
 	foundStageAdvance := false
 	for _, change := range rec.Changes {
@@ -300,7 +299,7 @@ func TestIsolatedSocketMechanicalOnlyRun(t *testing.T) {
 	tick()
 	logPath, _ := cron.LogPath(cronDir, server)
 	lines := cron.ReadLog(logPath)
-	if len(lines) != 1 || !regexp.MustCompile(`^ran · mechanical · 2 actions · \d+s$`).MatchString(lines[0].Outcome) {
+	if len(lines) != 1 || !regexp.MustCompile(`^ran · mechanical · 1 actions · \d+s$`).MatchString(lines[0].Outcome) {
 		t.Fatalf("mechanical log = %+v", lines)
 	}
 }
@@ -328,64 +327,47 @@ func newIsolatedFabPane(t *testing.T, server, change, stage, display string) (st
 	return strings.TrimSpace(string(out)), repo
 }
 
-func seedIsolatedMechanicalEngine(t *testing.T, statePath, a1Pane, a1Repo, a2Pane, a2Repo string) {
+func seedIsolatedMechanicalEngine(t *testing.T, statePath, server, a1Pane, a1Repo, a2Pane, a2Repo string) {
 	t.Helper()
-	enginePath := strings.TrimSuffix(statePath, filepath.Ext(statePath)) + ".autopilot.yaml"
-	if err := os.MkdirAll(filepath.Dir(enginePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	contents := fmt.Sprintf(`version: 1
-queue:
-  - id: a1
-    queue: q1
-    repo: %q
-    change: a1
-    branch: a1-branch
-    merge_mode: merge-auto
-    depends_on: []
-    pane: %q
-    session: work
-    projected: true
-    done_at: null
-    escalated: {}
-    added_at: %q
-    updated_at: %q
-  - id: a2
-    queue: q1
-    repo: %q
-    change: a2
-    merge_mode: cherry-pick-ladder
-    depends_on: [a1]
-    paused: true
-    pane: %q
-    session: work
-    projected: true
-    done_at: null
-    escalated: {}
-    added_at: %q
-    updated_at: %q
-prs: []
-`, a1Repo, a1Pane, now, now, a2Repo, a2Pane, now, now)
-	if err := fsatomic.WriteFile(enginePath, []byte(contents), 0o600); err != nil {
+	if err := operator.Mutate(statePath, func(st *operator.State) error {
+		st.Attempts = append(st.Attempts,
+			operator.Attempt{
+				ID:        "a1",
+				Workspace: server,
+				Queue:     "q1",
+				Repo:      a1Repo,
+				Change:    "a1",
+				Branch:    "a1-branch",
+				MergeMode: operator.MergeModeMergeAuto,
+				Pane:      a1Pane,
+				Session:   "work",
+				Stage:     "apply",
+				SpawnedBy: "run",
+				Escalated: map[string]interface{}{},
+				AddedAt:   now,
+				UpdatedAt: now,
+			},
+			operator.Attempt{
+				ID:        "a2",
+				Workspace: server,
+				Queue:     "q1",
+				Repo:      a2Repo,
+				Change:    "a2",
+				MergeMode: operator.MergeModeCherryPickLadder,
+				Paused:    true,
+				Pane:      a2Pane,
+				Session:   "work",
+				Stage:     "apply",
+				SpawnedBy: "run",
+				Escalated: map[string]interface{}{},
+				AddedAt:   now,
+				UpdatedAt: now,
+			},
+		)
+		return nil
+	}); err != nil {
 		t.Fatal(err)
-	}
-	for _, item := range []struct {
-		id, pane, repo string
-		paused         bool
-	}{{"a1", a1Pane, a1Repo, false}, {"a2", a2Pane, a2Repo, true}} {
-		if err := operator.Add(context.Background(), statePath, operator.AddSpec{
-			ID: item.id, Kind: operator.KindPane,
-			Scope: map[string]interface{}{"pane": item.pane, "session": "work", "repo": item.repo,
-				"change": item.id, "stage": "apply", "stop_stage": nil, "spawned_by": "run"},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if item.paused {
-			if err := operator.Pause(statePath, item.id); err != nil {
-				t.Fatal(err)
-			}
-		}
 	}
 }
 

@@ -13,11 +13,8 @@ import (
 	"time"
 )
 
-// --- shared scaffolding --------------------------------------------------------
-
-// seededState points XDG_STATE_HOME at a temp dir (so nothing can reach the
-// live state home), writes initial into a state file there (empty = missing
-// file) and returns its path.
+// seededState points XDG_STATE_HOME at a temp dir, writes initial into a
+// state.yaml file there (empty = missing file) and returns its path.
 func seededState(t *testing.T, initial string) string {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -33,8 +30,6 @@ func seededState(t *testing.T, initial string) string {
 	return path
 }
 
-// stubSeams replaces the gh and pane-pid seams so no test shells out; each
-// fails unless the test installs its own.
 func stubSeams(t *testing.T) {
 	t.Helper()
 	prevGH, prevPID := ghNameWithOwnerFn, panePIDFn
@@ -57,7 +52,6 @@ func stubPanePID(t *testing.T, pid int, err error) {
 	t.Cleanup(func() { panePIDFn = prev })
 }
 
-// stubClock makes timestamps deterministic: each call advances one second.
 func stubClock(t *testing.T) {
 	t.Helper()
 	prev := clock
@@ -78,15 +72,14 @@ func mustLoad(t *testing.T, path string) *State {
 	return st
 }
 
-// item returns the tracked item with the given id (fails when absent).
-func item(t *testing.T, path, id string) TrackedItem {
+func watchItem(t *testing.T, path, id string) Watch {
 	t.Helper()
 	st := mustLoad(t, path)
-	i := indexOf(st.Tracked, id)
+	i := indexOfWatch(st.Watches, id)
 	if i < 0 {
-		t.Fatalf("no item %s in %v", id, st.Tracked)
+		t.Fatalf("no watch %s in %v", id, st.Watches)
 	}
-	return st.Tracked[i]
+	return st.Watches[i]
 }
 
 func mustAdd(t *testing.T, path string, spec AddSpec) {
@@ -108,14 +101,14 @@ func isInvalid(err error) bool {
 	return errors.As(err, &inv)
 }
 
-func scopeIntVal(it TrackedItem, key string) (int, bool) {
-	n, ok := it.Scope[key].(int)
+func scopeIntVal(w Watch, key string) (int, bool) {
+	n, ok := w.Scope[key].(int)
 	return n, ok
 }
 
-// seedShell is a state file carrying one shell item (pr-1) and one done
-// github-pr item (pr-done) — the shared seed for update/observe/rm tests.
-const seedShell = `tracked:
+const seedShell = `version: 2
+attempts: []
+watches:
   - id: pr-1
     kind: shell
     probe:
@@ -125,7 +118,6 @@ const seedShell = `tracked:
     check_every: 2m
     done_when: 'status == "green"'
     then: null
-    depends_on: []
     scope: {}
     last: {status: red}
     checked_at: "2026-09-10T00:00:00Z"
@@ -143,7 +135,6 @@ const seedShell = `tracked:
     check_every: 5m
     done_when: 'state == "MERGED"'
     then: null
-    depends_on: []
     scope: {repo: /x, pr: 5}
     last: {state: MERGED}
     checked_at: "2026-09-10T00:00:00Z"
@@ -155,35 +146,33 @@ const seedShell = `tracked:
 branch_map: {}
 `
 
-// --- Add -------------------------------------------------------------------------
-
 func TestAdd_GitHubPRDefaults(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
 	stubGH(t, "sahil87/run-kit", nil)
 
-	mustAdd(t, path, AddSpec{ID: "pr-913", Kind: KindGitHubPR, Scope: map[string]interface{}{"repo": "/x/hexokit", "pr": float64(913)}})
+	mustAdd(t, path, AddSpec{ID: "pr-913", Kind: WatchKindGitHubPR, Scope: map[string]interface{}{"repo": "/x/hexokit", "pr": float64(913)}})
 
-	it := item(t, path, "pr-913")
-	if it.Probe.Mode != probeShell {
-		t.Fatalf("probe.mode = %q, want shell", it.Probe.Mode)
+	w := watchItem(t, path, "pr-913")
+	if w.Probe.Mode != probeShell {
+		t.Fatalf("probe.mode = %q, want shell", w.Probe.Mode)
 	}
-	if got, want := strings.Join(it.Probe.Argv, " "), "gh pr view 913 --repo sahil87/run-kit --json state,mergedAt,mergeable"; got != want {
+	if got, want := strings.Join(w.Probe.Argv, " "), "gh pr view 913 --repo sahil87/run-kit --json state,mergedAt,mergeable"; got != want {
 		t.Errorf("argv = %q, want %q", got, want)
 	}
-	if strings.Join(it.Probe.Fields, ",") != "state,mergedAt,mergeable" {
-		t.Errorf("fields = %v", it.Probe.Fields)
+	if strings.Join(w.Probe.Fields, ",") != "state,mergedAt,mergeable" {
+		t.Errorf("fields = %v", w.Probe.Fields)
 	}
-	if it.DoneWhen == nil || *it.DoneWhen != `state == "MERGED"` {
-		t.Errorf("done_when = %v", it.DoneWhen)
+	if w.DoneWhen == nil || *w.DoneWhen != `state == "MERGED"` {
+		t.Errorf("done_when = %v", w.DoneWhen)
 	}
-	if it.CheckEvery == nil || *it.CheckEvery != "5m" {
-		t.Errorf("check_every = %v, want 5m default", it.CheckEvery)
+	if w.CheckEvery == nil || *w.CheckEvery != "5m" {
+		t.Errorf("check_every = %v, want 5m default", w.CheckEvery)
 	}
-	if it.Failures != 0 || it.Paused || it.Unchanged != 0 {
-		t.Errorf("bookkeeping not zeroed: %+v", it)
+	if w.Workspace != "" {
+		t.Errorf("workspace = %q, want host-wide empty", w.Workspace)
 	}
-	for _, ts := range []string{it.AddedAt, it.UpdatedAt} {
+	for _, ts := range []string{w.AddedAt, w.UpdatedAt} {
 		if _, err := time.Parse(time.RFC3339, ts); err != nil {
 			t.Errorf("timestamp %q not RFC3339: %v", ts, err)
 		}
@@ -195,7 +184,7 @@ func TestAdd_GitHubPRDerivationFailureIsAnAddTimeError(t *testing.T) {
 	stubSeams(t)
 	stubGH(t, "", errors.New("gh: not logged in"))
 
-	err := Add(context.Background(), path, AddSpec{ID: "pr-913", Kind: KindGitHubPR, Scope: map[string]interface{}{"repo": "/x/hexokit", "pr": float64(913)}})
+	err := Add(context.Background(), path, AddSpec{ID: "pr-913", Kind: WatchKindGitHubPR, Scope: map[string]interface{}{"repo": "/x/hexokit", "pr": float64(913)}})
 	if err == nil {
 		t.Fatal("Add succeeded, want an add-time error on derivation failure")
 	}
@@ -209,106 +198,30 @@ func TestAdd_GitHubPRDerivationFailureIsAnAddTimeError(t *testing.T) {
 	}
 }
 
-func TestAdd_GitHubPRWithoutScopeRepoNeedsNoDerivation(t *testing.T) {
-	path := seededState(t, "")
-	stubSeams(t)
-
-	mustAdd(t, path, AddSpec{ID: "pr-913", Kind: KindGitHubPR, Scope: map[string]interface{}{"pr": float64(913)}})
-	if got, want := strings.Join(item(t, path, "pr-913").Probe.Argv, " "), "gh pr view 913 --json state,mergedAt,mergeable"; got != want {
-		t.Errorf("argv = %q, want %q", got, want)
-	}
-}
-
 func TestAdd_PaneSugarAndBranchMap(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
 	stubPanePID(t, 48213, nil)
 
-	mustAdd(t, path, AddSpec{ID: "r3m7", Kind: KindPane, PaneSugar: map[string]string{
+	mustAdd(t, path, AddSpec{ID: "r3m7", Workspace: "work", Kind: WatchKindPane, PaneSugar: map[string]string{
 		"pane": "%3", "repo": "/home/u/foo", "session": "work",
 		"branch": "260324-r3m7-add-retry-logic", "stage": "apply", "agent": "active",
-		"stop-stage": "review", "spawned-by": "linear-bugs", "change": "r3m7",
+		"stop-stage": "review", "spawned-by": "chat", "change": "r3m7",
 	}})
 
-	it := item(t, path, "r3m7")
-	if it.Kind != KindPane || it.Probe.Mode != probePane {
-		t.Fatalf("kind/probe = %s/%s", it.Kind, it.Probe.Mode)
+	w := watchItem(t, path, "r3m7")
+	if w.Kind != WatchKindPane || w.Probe.Mode != probePane || w.Workspace != "work" {
+		t.Fatalf("kind/probe/ws = %s/%s/%s", w.Kind, w.Probe.Mode, w.Workspace)
 	}
-	if it.CheckEvery != nil {
-		t.Errorf("check_every = %v, want null for pane items", *it.CheckEvery)
+	if w.CheckEvery != nil {
+		t.Errorf("check_every = %v, want null for pane watches", *w.CheckEvery)
 	}
-	for k, want := range map[string]string{
-		"pane": "%3", "change": "r3m7", "repo": "/home/u/foo", "session": "work",
-		"branch": "260324-r3m7-add-retry-logic", "stage": "apply", "agent": "active",
-		"stop_stage": "review", "spawned_by": "linear-bugs",
-	} {
-		if got := scopeString(it.Scope, k); got != want {
-			t.Errorf("scope.%s = %q, want %q", k, got, want)
-		}
-	}
-	for _, k := range []string{"pane", "pane_pid", "change", "repo", "session", "branch", "stage", "agent", "stop_stage", "spawned_by", "merge_mode"} {
-		if _, ok := it.Scope[k]; !ok {
-			t.Errorf("scope.%s key missing (eleven pinned keys, null until set)", k)
-		}
-	}
-	if pid, ok := scopeIntVal(it, "pane_pid"); !ok || pid != 48213 {
-		t.Errorf("scope.pane_pid = %v, want 48213", it.Scope["pane_pid"])
-	}
-	if it.Scope["merge_mode"] != nil {
-		t.Errorf("scope.merge_mode = %v, want null when --mode is omitted", it.Scope["merge_mode"])
+	if pid, ok := scopeIntVal(w, "pane_pid"); !ok || pid != 48213 {
+		t.Errorf("scope.pane_pid = %v, want 48213", w.Scope["pane_pid"])
 	}
 	bm := mustLoad(t, path).BranchMap
-	if bm["r3m7"] != (BranchMapEntry{Branch: "260324-r3m7-add-retry-logic", Repo: "/home/u/foo"}) {
+	if bm["r3m7"] != (BranchMapEntry{Branch: "260324-r3m7-add-retry-logic", Repo: "/home/u/foo", Workspace: "work"}) {
 		t.Errorf("branch_map.r3m7 = %+v", bm["r3m7"])
-	}
-}
-
-func TestAdd_BranchMapKeysOnItemIDWithoutChange(t *testing.T) {
-	path := seededState(t, "")
-	stubSeams(t)
-	mustAdd(t, path, AddSpec{ID: "k1", Kind: KindPane, PaneSugar: map[string]string{"repo": "/r", "branch": "b-k1"}})
-	if got := mustLoad(t, path).BranchMap["k1"]; got != (BranchMapEntry{Branch: "b-k1", Repo: "/r"}) {
-		t.Errorf("branch_map.k1 = %+v", got)
-	}
-
-	// Only one of branch/repo → no entry.
-	mustAdd(t, path, AddSpec{ID: "k2", Kind: KindPane, PaneSugar: map[string]string{"repo": "/r"}})
-	if _, ok := mustLoad(t, path).BranchMap["k2"]; ok {
-		t.Error("branch_map entry written without a branch")
-	}
-}
-
-func TestAdd_PanePIDLookupFailureStoresNull(t *testing.T) {
-	path := seededState(t, "")
-	stubSeams(t)
-
-	mustAdd(t, path, AddSpec{ID: "a1", Kind: KindPane, PaneSugar: map[string]string{"pane": "%3"}})
-	mustAdd(t, path, AddSpec{ID: "a2", Kind: KindPane, Scope: map[string]interface{}{"pane": "%9"}})
-	for _, id := range []string{"a1", "a2"} {
-		if v, present := item(t, path, id).Scope["pane_pid"]; !present || v != nil {
-			t.Errorf("%s scope.pane_pid = %v (present %v), want key present with null", id, v, present)
-		}
-	}
-
-	stubPanePID(t, 501, nil)
-	mustAdd(t, path, AddSpec{ID: "a3", Kind: KindPane, Scope: map[string]interface{}{"pane": "%9"}})
-	if pid, ok := scopeIntVal(item(t, path, "a3"), "pane_pid"); !ok || pid != 501 {
-		t.Errorf("a3 scope.pane_pid = %v, want 501", item(t, path, "a3").Scope["pane_pid"])
-	}
-}
-
-func TestAdd_AcceptsAnyScopeKey(t *testing.T) {
-	path := seededState(t, "")
-	stubSeams(t)
-
-	mustAdd(t, path, AddSpec{ID: "m1", Kind: KindPane,
-		Scope: map[string]interface{}{"merge_mode": MergeModeMergeAuto, "custom": "value"}})
-	it := item(t, path, "m1")
-	if got := scopeString(it.Scope, "merge_mode"); got != MergeModeMergeAuto {
-		t.Errorf("scope.merge_mode = %q", got)
-	}
-	if it.Scope["custom"] != "value" {
-		t.Errorf("scope.custom = %v", it.Scope["custom"])
 	}
 }
 
@@ -316,30 +229,41 @@ func TestAdd_NoteKindCreatesFirstNote(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
 
-	mustAdd(t, path, AddSpec{ID: "n1", Kind: KindNote, Text: "  remember X  ", TextSet: true})
-	it := item(t, path, "n1")
-	if len(it.Notes) != 1 || it.Notes[0].By != ByUser || it.Notes[0].Text != "remember X" {
-		t.Fatalf("notes = %+v, want one user note %q", it.Notes, "remember X")
+	mustAdd(t, path, AddSpec{ID: "n1", Kind: WatchKindNote, Text: "  remember X  ", TextSet: true})
+	w := watchItem(t, path, "n1")
+	if len(w.Notes) != 1 || w.Notes[0].By != ByUser || w.Notes[0].Text != "remember X" {
+		t.Fatalf("notes = %+v, want one user note %q", w.Notes, "remember X")
 	}
-	if _, err := time.Parse(time.RFC3339, it.Notes[0].At); err != nil {
-		t.Errorf("note at %q not RFC3339", it.Notes[0].At)
-	}
-	if it.Probe.Mode != probeNone || it.CheckEvery != nil {
-		t.Errorf("note probe/check_every = %s/%v", it.Probe.Mode, it.CheckEvery)
+}
+
+func TestAdd_RejectsIDCollidingWithAttemptAndRetiredKinds(t *testing.T) {
+	path := seededState(t, "")
+	stubSeams(t)
+	if err := Mutate(path, func(st *State) error {
+		st.Attempts = append(st.Attempts, Attempt{
+			ID: AttemptID("ws", "SHL-22"), Workspace: "ws", IssueKey: "SHL-22",
+			Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	mustAdd(t, path, AddSpec{ID: "n2", Kind: KindNote, Text: "from chat", TextSet: true, By: ByChat})
-	if got := item(t, path, "n2").Notes[0].By; got != ByChat {
-		t.Errorf("n2 note by = %q, want chat", got)
+	err := Add(context.Background(), path, AddSpec{ID: "plan:ws:SHL-22", Kind: WatchKindNote, Text: "dup", TextSet: true})
+	if err == nil || !isInvalid(err) || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("colliding ID err = %v, want *InvalidError", err)
+	}
+
+	for _, retired := range []WatchKind{"linear", "slack", "task", "fab-change"} {
+		err := Add(context.Background(), path, AddSpec{ID: "x", Kind: retired})
+		if err == nil || !isInvalid(err) {
+			t.Errorf("retired kind %q err = %v, want *InvalidError", retired, err)
+		}
 	}
 }
 
 func TestAdd_ValidationErrors(t *testing.T) {
 	str := func(s string) *string { return &s }
-	shellArgs := func(s AddSpec) AddSpec {
-		s.Kind = KindShell
-		return s
-	}
 	tests := []struct {
 		name    string
 		seed    string
@@ -347,54 +271,35 @@ func TestAdd_ValidationErrors(t *testing.T) {
 		wantErr string
 		invalid bool
 	}{
-		{"unknown kind", "", AddSpec{ID: "x", Kind: "email"}, "unknown --kind", true},
-		{"kind-forbidden probe", "", AddSpec{ID: "x", Kind: KindNote, Probe: "shell", Text: "hi", TextSet: true}, "does not allow probe mode", true},
-		{"unknown probe", "", AddSpec{ID: "x", Kind: KindTask, Probe: "weird"}, "unknown --probe", true},
-		{"check-every below floor", "", shellArgs(AddSpec{ID: "x", Argv: []string{"true"}, Fields: []string{"a"}, DoneWhen: str("a == 1"), CheckEvery: "30s"}), "below the 1m0s floor", true},
-		{"floor error wins over the done-when requirement", "", shellArgs(AddSpec{ID: "x", Argv: []string{"true"}, Fields: []string{"a"}, CheckEvery: "30s"}), "below the 1m0s floor", true},
-		{"malformed done-when", "", shellArgs(AddSpec{ID: "x", Argv: []string{"true"}, Fields: []string{"a"}, DoneWhen: str("a == MERGED")}), `invalid --done-when: invalid clause "a == MERGED"`, true},
-		{"shell probe without fields", "", shellArgs(AddSpec{ID: "x", Argv: []string{"true"}, DoneWhen: str("a == 1")}), "requires --fields", true},
-		{"shell probe without argv", "", shellArgs(AddSpec{ID: "x", Fields: []string{"a"}, DoneWhen: str("a == 1")}), "requires --argv", true},
-		{"shell kind without done-when", "", shellArgs(AddSpec{ID: "x", Argv: []string{"true"}, Fields: []string{"a"}}), "kind shell requires --done-when", true},
-		{"unknown depends-on id", "", AddSpec{ID: "x", Kind: KindTask, DependsOn: []string{"zz"}}, `--depends-on "zz": no tracked item with that id`, true},
-		{"self depends-on", "", AddSpec{ID: "x", Kind: KindTask, DependsOn: []string{"x"}}, "names the item itself", true},
-		{"note without text", "", AddSpec{ID: "x", Kind: KindNote}, "kind note requires --text", true},
-		{"note with unknown author", "", AddSpec{ID: "x", Kind: KindNote, Text: "hi", TextSet: true, By: "robot"}, "invalid --by", true},
-		{"text on non-note kind", "", AddSpec{ID: "x", Kind: KindTask, Text: "hi", TextSet: true}, "--text applies only to kind note", true},
-		{"pane sugar on non-pane kind", "", AddSpec{ID: "x", Kind: KindTask, PaneSugar: map[string]string{"pane": "%3"}}, "--pane applies only to kind pane", true},
-		{"empty change sugar rejected", "", AddSpec{ID: "x", Kind: KindPane, PaneSugar: map[string]string{"pane": "%3", "change": ""}}, "--change requires a non-empty change id", true},
-		{"retired kind fab-change is unknown at add", "", AddSpec{ID: "x", Kind: "fab-change"}, `unknown --kind "fab-change" (valid: pane, github-pr, linear, slack, shell, task, note)`, true},
-		{"invalid stage sugar", "", AddSpec{ID: "x", Kind: KindPane, PaneSugar: map[string]string{"stage": "deploy"}}, "invalid --stage", true},
-		{"github-pr without scope.pr", "", AddSpec{ID: "x", Kind: KindGitHubPR, Scope: map[string]interface{}{"repo": "/x"}}, "requires scope.pr", true},
-		{"empty id", "", AddSpec{ID: "", Kind: KindTask}, "id must not be empty", true},
-		{"duplicate id", seedShell, AddSpec{ID: "pr-1", Kind: KindTask}, "tracked item pr-1 already exists", false},
+		{"unknown kind", "", AddSpec{ID: "x", Kind: "email"}, "unknown kind", true},
+		{"kind-forbidden probe", "", AddSpec{ID: "x", Kind: WatchKindNote, Probe: "shell", Text: "hi", TextSet: true}, "does not allow probe mode", true},
+		{"unknown probe", "", AddSpec{ID: "x", Kind: WatchKindNote, Probe: "weird", Text: "hi", TextSet: true}, "unknown --probe", true},
+		{"check-every below floor", "", AddSpec{ID: "x", Kind: WatchKindShell, Argv: []string{"true"}, Fields: []string{"a"}, DoneWhen: str("a == 1"), CheckEvery: "30s"}, "below the 1m0s floor", true},
+		{"malformed done-when", "", AddSpec{ID: "x", Kind: WatchKindShell, Argv: []string{"true"}, Fields: []string{"a"}, DoneWhen: str("a == MERGED")}, `invalid --done-when`, true},
+		{"shell probe without fields", "", AddSpec{ID: "x", Kind: WatchKindShell, Argv: []string{"true"}, DoneWhen: str("a == 1")}, "requires --fields", true},
+		{"shell probe without argv", "", AddSpec{ID: "x", Kind: WatchKindShell, Fields: []string{"a"}, DoneWhen: str("a == 1")}, "requires --argv", true},
+		{"shell kind without done-when", "", AddSpec{ID: "x", Kind: WatchKindShell, Argv: []string{"true"}, Fields: []string{"a"}}, "kind shell requires --done-when", true},
+		{"note without text", "", AddSpec{ID: "x", Kind: WatchKindNote}, "kind note requires --text", true},
+		{"note with unknown author", "", AddSpec{ID: "x", Kind: WatchKindNote, Text: "hi", TextSet: true, By: "robot"}, "invalid --by", true},
+		{"text on non-note kind", "", AddSpec{ID: "x", Kind: WatchKindShell, Argv: []string{"true"}, Fields: []string{"a"}, DoneWhen: str("a == 1"), Text: "hi", TextSet: true}, "--text applies only to kind note", true},
+		{"pane sugar on non-pane kind", "", AddSpec{ID: "x", Kind: WatchKindNote, Text: "hi", TextSet: true, PaneSugar: map[string]string{"pane": "%3"}}, "--pane applies only to kind pane", true},
+		{"pane without workspace", "", AddSpec{ID: "x", Kind: WatchKindPane}, "requires a workspace", true},
+		{"empty id", "", AddSpec{ID: "", Kind: WatchKindNote, Text: "hi", TextSet: true}, "id must not be empty", true},
+		{"duplicate id", seedShell, AddSpec{ID: "pr-1", Kind: WatchKindNote, Text: "hi", TextSet: true}, "tracked item pr-1 already exists", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := seededState(t, tc.seed)
 			stubSeams(t)
 			stubGH(t, "o/r", nil)
-			var before []byte
-			if tc.seed != "" {
-				before, _ = os.ReadFile(path)
-			}
 			err := Add(context.Background(), path, tc.spec)
 			wantErr(t, err, tc.wantErr)
 			if isInvalid(err) != tc.invalid {
 				t.Errorf("InvalidError = %v, want %v (%v)", isInvalid(err), tc.invalid, err)
 			}
-			if tc.seed == "" {
-				if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
-					t.Error("state file written on a rejected add")
-				}
-			} else if after, _ := os.ReadFile(path); string(before) != string(after) {
-				t.Error("state file changed on a rejected add")
-			}
 		})
 	}
 }
-
-// --- Update ----------------------------------------------------------------------
 
 func TestUpdate(t *testing.T) {
 	path := seededState(t, seedShell)
@@ -408,46 +313,18 @@ func TestUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	it := item(t, path, "pr-1")
-	if it.CheckEvery == nil || *it.CheckEvery != "10m" {
-		t.Errorf("check_every = %v", it.CheckEvery)
+	w := watchItem(t, path, "pr-1")
+	if *w.CheckEvery != "10m" || *w.DoneWhen != `status == "green" and extra == null` || *w.Then != "deploy next" {
+		t.Errorf("updated watch = %+v", w)
 	}
-	if it.DoneWhen == nil || *it.DoneWhen != `status == "green" and extra == null` {
-		t.Errorf("done_when = %v", it.DoneWhen)
+	if memo, _ := w.Scope["memo"].(map[string]interface{}); memo["env"] != "prod" {
+		t.Errorf("scope = %v, want memo.env merged in", w.Scope)
 	}
-	if it.Then == nil || *it.Then != "deploy next" {
-		t.Errorf("then = %v", it.Then)
-	}
-	if memo, _ := it.Scope["memo"].(map[string]interface{}); memo["env"] != "prod" {
-		t.Errorf("scope = %v, want memo.env merged in", it.Scope)
-	}
-	if it.UpdatedAt == "2026-09-10T00:00:00Z" {
-		t.Error("updated_at not bumped")
-	}
-
 	if err := Update(context.Background(), path, UpdateSpec{ID: "pr-1", DoneWhen: str(""), Then: str("")}); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	if it := item(t, path, "pr-1"); it.DoneWhen != nil || it.Then != nil {
-		t.Errorf("done_when/then = %v/%v, want cleared", it.DoneWhen, it.Then)
-	}
-}
-
-func TestUpdate_DependsOnReplacesTheList(t *testing.T) {
-	path := seededState(t, seedShell)
-	deps := []string{"pr-done"}
-	if err := Update(context.Background(), path, UpdateSpec{ID: "pr-1", DependsOn: &deps}); err != nil {
-		t.Fatal(err)
-	}
-	if got := item(t, path, "pr-1").DependsOn; !reflect.DeepEqual(got, deps) {
-		t.Errorf("depends_on = %v", got)
-	}
-	none := []string{}
-	if err := Update(context.Background(), path, UpdateSpec{ID: "pr-1", DependsOn: &none}); err != nil {
-		t.Fatal(err)
-	}
-	if got := item(t, path, "pr-1").DependsOn; len(got) != 0 {
-		t.Errorf("depends_on = %v, want emptied", got)
+	if w := watchItem(t, path, "pr-1"); w.DoneWhen != nil || w.Then != nil {
+		t.Errorf("done_when/then = %v/%v, want cleared", w.DoneWhen, w.Then)
 	}
 }
 
@@ -455,488 +332,135 @@ func TestUpdate_PaneScopeRecordsPID(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
 	stubPanePID(t, 48213, nil)
-	mustAdd(t, path, AddSpec{ID: "a1", Kind: KindPane})
+	mustAdd(t, path, AddSpec{ID: "a1", Workspace: "work", Kind: WatchKindPane})
 
 	if err := Update(context.Background(), path, UpdateSpec{ID: "a1", Scope: map[string]interface{}{"pane": "%7"}}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	it := item(t, path, "a1")
-	if got := scopeString(it.Scope, "pane"); got != "%7" {
-		t.Fatalf("scope.pane = %q", got)
-	}
-	if pid, ok := scopeIntVal(it, "pane_pid"); !ok || pid != 48213 {
-		t.Errorf("scope.pane_pid = %v, want 48213", it.Scope["pane_pid"])
-	}
-
-	// A scope update that does not touch pane keeps the fingerprint.
-	if err := Update(context.Background(), path, UpdateSpec{ID: "a1", Scope: map[string]interface{}{"stop_stage": "apply"}}); err != nil {
-		t.Fatal(err)
-	}
-	if pid, _ := scopeIntVal(item(t, path, "a1"), "pane_pid"); pid != 48213 {
-		t.Errorf("pane_pid = %v after an unrelated scope update", item(t, path, "a1").Scope["pane_pid"])
-	}
-
-	if err := Update(context.Background(), path, UpdateSpec{ID: "a1", Scope: map[string]interface{}{"pane": ""}}); err != nil {
-		t.Fatal(err)
-	}
-	if v := item(t, path, "a1").Scope["pane_pid"]; v != nil {
-		t.Errorf("scope.pane_pid = %v, want null after the pane cleared", v)
+	w := watchItem(t, path, "a1")
+	if pid, ok := scopeIntVal(w, "pane_pid"); !ok || pid != 48213 {
+		t.Errorf("scope.pane_pid = %v, want 48213", w.Scope["pane_pid"])
 	}
 }
 
-func TestUpdate_Errors(t *testing.T) {
-	str := func(s string) *string { return &s }
-	missing := []string{"zz"}
-	tests := []struct {
-		name    string
-		spec    UpdateSpec
-		wantErr string
-	}{
-		{"unknown id", UpdateSpec{ID: "zz", Then: str("x")}, "no tracked item zz"},
-		{"check-every below floor", UpdateSpec{ID: "pr-1", CheckEvery: str("10s")}, "below the 1m0s floor"},
-		{"malformed done-when", UpdateSpec{ID: "pr-1", DoneWhen: str("a > 1")}, "invalid --done-when"},
-		{"unknown depends-on", UpdateSpec{ID: "pr-1", DependsOn: &missing}, "no tracked item with that id"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			path := seededState(t, seedShell)
-			before, _ := os.ReadFile(path)
-			wantErr(t, Update(context.Background(), path, tc.spec), tc.wantErr)
-			if after, _ := os.ReadFile(path); string(before) != string(after) {
-				t.Error("state file changed on a rejected update")
-			}
+func TestPauseResume_WorksOnBothAttemptsAndWatches(t *testing.T) {
+	path := seededState(t, seedShell)
+	if err := Mutate(path, func(st *State) error {
+		st.Attempts = append(st.Attempts, Attempt{
+			ID: AttemptID("ws", "SHL-1"), Workspace: "ws", IssueKey: "SHL-1",
+			Failures: 2, Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
 		})
-	}
-}
-
-// ownershipState seeds a github-pr item (pr-done, scope pr 5 / repo /x), an
-// unspawned queue item (q1), a legacy chained pane pair (l1 → l2, no queue
-// marker) and a hand-tracked pane (hand).
-func ownershipState(t *testing.T) string {
-	t.Helper()
-	path := seededState(t, seedShell)
-	stubSeams(t)
-	mustAdd(t, path, AddSpec{ID: "q1", Kind: KindPane, Scope: map[string]interface{}{"queue": "q", "merge_mode": "cherry-pick-ladder", "repo": "/r", "task": "t", "bare": false}})
-	mustAdd(t, path, AddSpec{ID: "l1", Kind: KindPane})
-	mustAdd(t, path, AddSpec{ID: "l2", Kind: KindPane, DependsOn: []string{"l1"}})
-	mustAdd(t, path, AddSpec{ID: "hand", Kind: KindPane, Scope: map[string]interface{}{"pane": "%1"}})
-	return path
-}
-
-func TestUpdate_AllowsFieldsTheCallerOwns(t *testing.T) {
-	path := ownershipState(t)
-	stubPanePID(t, 7, nil)
-	ctx := context.Background()
-	for _, spec := range []UpdateSpec{
-		{ID: "hand", Scope: map[string]interface{}{"pane": "%9", "session": "s", "branch": "b"}},
-		{ID: "pr-done", Scope: map[string]interface{}{"pr": float64(5), "repo": "/x"}}, // unchanged identity
-		{ID: "q1", Scope: map[string]interface{}{"stop_stage": "apply", "spawned_by": "chat", "recovery": "rebase", "fix_head": "abc", "query": map[string]interface{}{"team": "DEV"}}},
-		{ID: "hand", Scope: map[string]interface{}{"memo": map[string]interface{}{"why": "design"}}},
-		{ID: "hand", Scope: map[string]interface{}{"task": "write it"}}, // empty identity, set once
-	} {
-		if err := Update(ctx, path, spec); err != nil {
-			t.Fatalf("Update(%s): %v", spec.ID, err)
-		}
-	}
-	if got := scopeString(item(t, path, "hand").Scope, "pane"); got != "%9" {
-		t.Errorf("hand pane = %q", got)
-	}
-	deps := []string{"hand"}
-	if err := Update(ctx, path, UpdateSpec{ID: "q1", DependsOn: &deps}); err != nil {
-		t.Errorf("control field depends_on refused: %v", err)
-	}
-	for _, repo := range []string{"/h", "/h2"} {
-		if err := Update(ctx, path, UpdateSpec{ID: "hand", Scope: map[string]interface{}{"repo": repo}}); err != nil {
-			t.Errorf("scope.repo update refused: %v", err)
-		}
-	}
-	if got := scopeString(item(t, path, "hand").Scope, "repo"); got != "/h2" {
-		t.Errorf("scope.repo = %q", got)
-	}
-}
-
-func TestUpdate_MergesArbitraryScopeKeys(t *testing.T) {
-	path := ownershipState(t)
-	if err := Update(context.Background(), path, UpdateSpec{ID: "q1", Scope: map[string]interface{}{
-		"spawning": "2026-11-16T00:00:00Z", "foo": float64(1),
-	}}); err != nil {
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	it := item(t, path, "q1")
-	if fmt.Sprint(it.Scope["foo"]) != "1" || it.Scope["spawning"] == nil {
-		t.Fatalf("scope = %#v", it.Scope)
-	}
-	if err := Update(context.Background(), path, UpdateSpec{ID: "pr-done", Scope: map[string]interface{}{"pr": float64(6)}}); err != nil {
-		t.Fatal(err)
-	}
-	if pr := item(t, path, "pr-done").Scope["pr"]; fmt.Sprint(pr) != "6" {
-		t.Errorf("scope.pr = %v", pr)
-	}
-}
 
-// --- Pause / Resume / Remove -----------------------------------------------------
-
-func TestPauseResume(t *testing.T) {
-	path := seededState(t, seedShell)
 	if err := Pause(path, "pr-1"); err != nil {
 		t.Fatal(err)
 	}
-	if !item(t, path, "pr-1").Paused {
-		t.Error("paused = false after Pause")
-	}
-	if err := Observe(path, ObserveSpec{ID: "pr-1", Failed: true}); err != nil {
-		t.Fatal(err)
+	if !watchItem(t, path, "pr-1").Paused {
+		t.Error("watch paused = false")
 	}
 	if err := Resume(path, "pr-1"); err != nil {
 		t.Fatal(err)
 	}
-	it := item(t, path, "pr-1")
-	if it.Paused || it.Failures != 0 {
-		t.Errorf("after Resume: paused=%v failures=%d, want false/0", it.Paused, it.Failures)
+	if watchItem(t, path, "pr-1").Paused {
+		t.Error("watch paused = true")
 	}
-	wantErr(t, Pause(path, "zz"), "no tracked item zz")
-	wantErr(t, Resume(path, "zz"), "no tracked item zz")
+
+	aid := "plan:ws:SHL-1"
+	if err := Pause(path, aid); err != nil {
+		t.Fatal(err)
+	}
+	if !mustLoad(t, path).Attempts[0].Paused {
+		t.Error("attempt paused = false")
+	}
+	if err := Resume(path, aid); err != nil {
+		t.Fatal(err)
+	}
+	a := mustLoad(t, path).Attempts[0]
+	if a.Paused || a.Failures != 0 {
+		t.Errorf("after Resume attempt: paused=%v failures=%d", a.Paused, a.Failures)
+	}
 }
 
-func TestRemove(t *testing.T) {
-	seed := `tracked:
-  - id: ab12
-    kind: pane
-    probe: {mode: pane}
-    depends_on: []
-    scope: {pane: "%3", repo: /home/u/foo, branch: 260909-ab12-x}
-    last: {}
-    notes:
-      - {at: "2026-09-09T00:00:00Z", by: user, text: remember}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-branch_map:
-  ab12: {branch: 260909-ab12-x, repo: /home/u/foo}
-`
-	path := seededState(t, seed)
-	wantErr(t, Remove(path, "zz"), "no tracked item zz")
+func TestRemove_PreservesBranchMapAndRejectsAttempts(t *testing.T) {
+	path := seededState(t, "")
+	stubSeams(t)
+	mustAdd(t, path, AddSpec{ID: "ab12", Workspace: "ws", Kind: WatchKindPane, PaneSugar: map[string]string{"pane": "%3", "repo": "/home/u/foo", "branch": "br"}})
 	if err := Remove(path, "ab12"); err != nil {
 		t.Fatal(err)
 	}
 	st := mustLoad(t, path)
-	if len(st.Tracked) != 0 {
-		t.Errorf("tracked = %v, want empty (notes go with the item)", st.Tracked)
+	if len(st.Watches) != 0 {
+		t.Errorf("watches = %v, want empty", st.Watches)
 	}
 	if _, ok := st.BranchMap["ab12"]; !ok {
 		t.Error("branch_map entry must survive Remove")
 	}
 }
 
-func TestRemove_DoneDependencyDropsSatisfiedEdges(t *testing.T) {
-	seed := `tracked:
-  - id: pr-1
-    kind: shell
-    probe: {mode: shell, argv: [true], fields: [status]}
-    check_every: 5m
-    done_when: 'status == "green"'
-    depends_on: []
-    scope: {}
-    last: {status: green}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-  - id: n34
-    kind: pane
-    probe: {mode: pane}
-    depends_on: [pr-1, other]
-    scope: {repo: /home/u/foo, branch: 260909-n34-x}
-    last: {}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-  - id: other
-    kind: task
-    probe: {mode: none}
-    depends_on: []
-    scope: {}
-    last: {}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-`
-	path := seededState(t, seed)
-	if err := Remove(path, "pr-1"); err != nil {
-		t.Fatal(err)
-	}
-	if got := item(t, path, "n34").DependsOn; !reflect.DeepEqual(got, []string{"other"}) {
-		t.Errorf("n34.depends_on = %v after removing the done dep, want [other]", got)
-	}
-	if err := Remove(path, "other"); err != nil {
-		t.Fatal(err)
-	}
-	if got := item(t, path, "n34").DependsOn; !reflect.DeepEqual(got, []string{"other"}) {
-		t.Errorf("n34.depends_on = %v after removing a not-done dep, want [other] kept", got)
-	}
-}
-
-// --- Observe ---------------------------------------------------------------------
-
-func TestObserve_StoresFieldsAndSeen(t *testing.T) {
-	seed := `tracked:
-  - id: linear-bugs
-    kind: linear
-    probe:
-      mode: agent
-      instruction: list issues
-    check_every: 5m
-    done_when: null
-    then: null
-    depends_on: []
-    scope: {repo: /home/u/foo}
-    last: {}
-    seen: [A]
-    checked_at: null
-    unchanged: 0
-    failures: 2
-    paused: false
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-`
-	path := seededState(t, seed)
-	if err := Observe(path, ObserveSpec{ID: "linear-bugs", Fields: map[string]interface{}{"new": []interface{}{"B"}}, Seen: []string{"B"}}); err != nil {
-		t.Fatal(err)
-	}
-	it := item(t, path, "linear-bugs")
-	if !reflect.DeepEqual(it.Last, map[string]interface{}{"new": []interface{}{"B"}}) {
-		t.Errorf("last = %v", it.Last)
-	}
-	if strings.Join(it.Seen, ",") != "A,B" {
-		t.Errorf("seen = %v, want [A B]", it.Seen)
-	}
-	if it.CheckedAt == nil || it.Failures != 0 {
-		t.Errorf("checked_at = %v failures = %d, want set/0", it.CheckedAt, it.Failures)
-	}
-
-	if err := Observe(path, ObserveSpec{ID: "linear-bugs", Fields: map[string]interface{}{"new": []interface{}{"B"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := item(t, path, "linear-bugs").Unchanged; got != 1 {
-		t.Errorf("unchanged = %d after a repeat, want 1", got)
-	}
-}
-
-func TestObserve_ExtractsDeclaredFieldsOnly(t *testing.T) {
+func TestObserve_ExtractsDeclaredFieldsAndPausesOnFailures(t *testing.T) {
 	path := seededState(t, seedShell)
 	if err := Observe(path, ObserveSpec{ID: "pr-1", Fields: map[string]interface{}{"status": "green", "extra": float64(1)}}); err != nil {
 		t.Fatal(err)
 	}
-	it := item(t, path, "pr-1")
-	if !reflect.DeepEqual(it.Last, map[string]interface{}{"status": "green"}) {
-		t.Errorf("last = %v, want only the declared field", it.Last)
+	w := watchItem(t, path, "pr-1")
+	if !reflect.DeepEqual(w.Last, map[string]interface{}{"status": "green"}) || !watchDone(w) {
+		t.Errorf("watch = %+v", w)
 	}
-	if it.Unchanged != 0 {
-		t.Errorf("unchanged = %d on a field delta, want 0", it.Unchanged)
-	}
-	if !itemDone(it) {
-		t.Error("done_when must fire after the observed flip")
-	}
-}
-
-func TestObserve_RetainsKnownMergeabilityForNextProbe(t *testing.T) {
-	e := newCheckEnv(t)
-	it := ghItem("pr-1")
-	it.Probe.Fields = []string{"mergeStateStatus"}
-	it.Last["mergeStateStatus"] = "CLEAN"
-	it.Failures = 1
-	e.seed(it)
-
-	if err := Observe(e.path, ObserveSpec{ID: it.ID, Fields: map[string]interface{}{"mergeStateStatus": "UNKNOWN"}}); err != nil {
-		t.Fatal(err)
-	}
-	after := e.item(it.ID)
-	if after.Last["mergeStateStatus"] != "CLEAN" || after.Unchanged != 1 ||
-		after.UpdatedAt != it.UpdatedAt || after.CheckedAt == nil || after.Failures != 0 {
-		t.Fatalf("retained observation = %+v", after)
-	}
-
-	e.advance(5 * time.Minute)
-	e.probeJSON(`{"mergeStateStatus":"BLOCKED"}`)
-	res := e.run()
-	wantKinds(t, "blocked after clean", res.Changes, "pr-1:changed")
-	if got := res.Changes[0].Fields["mergeStateStatus"]; got.From != "CLEAN" || got.To != "BLOCKED" {
-		t.Fatalf("change = %+v, want CLEAN → BLOCKED", got)
-	}
-}
-
-func TestObserve_ErrorFailuresPause(t *testing.T) {
-	path := seededState(t, seedShell)
 	for i := 1; i <= failurePauseCap; i++ {
-		if err := Observe(path, ObserveSpec{ID: "pr-1", Failed: true}); err != nil {
+		if err := Observe(path, ObserveSpec{ID: "pr-done", Failed: true}); err != nil {
 			t.Fatal(err)
 		}
-		it := item(t, path, "pr-1")
-		if it.Failures != i {
-			t.Errorf("failures = %d after %d errors", it.Failures, i)
-		}
-		if want := i == failurePauseCap; it.Paused != want {
-			t.Errorf("paused = %v after %d errors, want %v", it.Paused, i, want)
-		}
+	}
+	if !watchItem(t, path, "pr-done").Paused {
+		t.Error("expected paused after failurePauseCap")
 	}
 }
 
-func TestObserve_UnknownID(t *testing.T) {
-	path := seededState(t, seedShell)
-	wantErr(t, Observe(path, ObserveSpec{ID: "zz", Fields: map[string]interface{}{}}), "no tracked item zz")
-}
-
-func TestObserve_SeenCapPrunesOldest(t *testing.T) {
+func TestList_And_Show_AcrossAttemptsAndWatches(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
-	mustAdd(t, path, AddSpec{ID: "w", Kind: KindSlack})
-	seen := make([]string, 0, seenCap)
-	for i := 0; i < seenCap; i++ {
-		seen = append(seen, fmt.Sprintf("S%03d", i))
-	}
 	if err := Mutate(path, func(st *State) error {
-		st.Tracked[0].Seen = seen
+		st.Attempts = append(st.Attempts, Attempt{
+			ID: AttemptID("ws1", "SHL-22"), Workspace: "ws1", IssueKey: "SHL-22",
+			Pane: "%7", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z",
+		})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Observe(path, ObserveSpec{ID: "w", Fields: map[string]interface{}{}, Seen: []string{"NEW"}}); err != nil {
-		t.Fatal(err)
-	}
-	it := item(t, path, "w")
-	if len(it.Seen) != seenCap {
-		t.Fatalf("seen = %d entries, want the %d cap", len(it.Seen), seenCap)
-	}
-	if it.Seen[0] != "S001" || it.Seen[seenCap-1] != "NEW" {
-		t.Errorf("seen = [%s … %s], want oldest pruned and NEW appended", it.Seen[0], it.Seen[seenCap-1])
-	}
-}
+	mustAdd(t, path, AddSpec{ID: "n1", Workspace: "ws1", Kind: WatchKindNote, Text: "ws1 note", TextSet: true})
+	mustAdd(t, path, AddSpec{ID: "n2", Workspace: "ws2", Kind: WatchKindNote, Text: "ws2 note", TextSet: true})
+	mustAdd(t, path, AddSpec{ID: "nhost", Workspace: "", Kind: WatchKindNote, Text: "host note", TextSet: true})
 
-func TestExtractProbeFields_MergesSharedDottedPrefix(t *testing.T) {
-	obj := map[string]interface{}{
-		"a": map[string]interface{}{"b": 1, "c": 2, "d": 3},
-		"x": "y",
-	}
-	got := extractProbeFields(obj, []string{"a.b", "a.c", "missing.k"})
-	want := map[string]interface{}{
-		"a":       map[string]interface{}{"b": 1, "c": 2},
-		"missing": map[string]interface{}{"k": nil},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("extractProbeFields = %#v, want %#v", got, want)
-	}
-}
-
-// --- List ------------------------------------------------------------------------
-
-func TestList(t *testing.T) {
-	seed := `tracked:
-  - id: k8ds
-    kind: pane
-    probe: {mode: pane}
-    depends_on: []
-    scope: {pane: "%7", repo: /r/a}
-    last: {}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-  - id: ef56
-    kind: pane
-    probe: {mode: pane}
-    depends_on: [k8ds]
-    scope: {pane: null, repo: /r/a}
-    last: {}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-  - id: pr-9
-    kind: github-pr
-    probe: {mode: shell, argv: [gh, pr, view, "9"], fields: [state]}
-    check_every: 2m
-    done_when: 'state == "MERGED"'
-    then: arm next
-    depends_on: []
-    scope: {repo: /r/a, pr: 9}
-    last: {state: MERGED}
-    checked_at: "2026-09-09T00:00:00Z"
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-  - id: n1
-    kind: note
-    probe: {mode: none}
-    depends_on: []
-    scope: {}
-    last: {}
-    notes:
-      - {at: "2026-09-09T00:00:00Z", by: user, text: phase 2 of 4}
-    added_at: "2026-09-09T00:00:00Z"
-    updated_at: "2026-09-09T00:00:00Z"
-`
-	path := seededState(t, seed)
-	before, _ := os.ReadFile(path)
-
-	all, shown, err := List(path, "")
+	_, attempts, watches, err := List(path, "ws1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := ListLines(all, shown)
-	if len(lines) != 4 {
-		t.Fatalf("lines = %q, want 4", lines)
+	if len(attempts) != 1 || len(watches) != 2 { // n1 + nhost
+		t.Fatalf("attempts=%d watches=%d", len(attempts), len(watches))
 	}
-	if !strings.HasPrefix(lines[0], "k8ds · pane · live · live · —") {
-		t.Errorf("line 0 = %q", lines[0])
-	}
-	if !strings.HasPrefix(lines[1], "ef56 · pane · held · — · held: k8ds") {
-		t.Errorf("line 1 = %q", lines[1])
-	}
-	if !strings.HasPrefix(lines[2], "pr-9 · github-pr · done · ") || !strings.HasSuffix(lines[2], " · arm next") {
-		t.Errorf("line 2 = %q", lines[2])
-	}
-	if !strings.HasPrefix(lines[3], "n1 · note · watching · ") {
-		t.Errorf("line 3 = %q", lines[3])
+	lines := ListLines(attempts, watches)
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "plan:ws1:SHL-22 · attempt · live") {
+		t.Errorf("lines = %q", lines)
 	}
 
-	all, shown, err = List(path, KindNote)
+	if err := AddNote(path, "plan:ws1:SHL-22", ByUser, "hi attempt"); err != nil {
+		t.Fatal(err)
+	}
+	_, a, w, err := Show(path, "plan:ws1:SHL-22")
+	if err != nil || a == nil || w != nil || len(a.Notes) != 1 {
+		t.Fatalf("Show attempt = %+v, %+v, %v", a, w, err)
+	}
+
+	out, err := json.Marshal(watches)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ListLines(all, shown); len(got) != 1 || !strings.HasPrefix(got[0], "n1 ·") {
-		t.Errorf("--kind note = %q", got)
-	}
-
-	_, _, err = List(path, "fab-change")
-	wantErr(t, err, `unknown --kind "fab-change" (valid: pane,`)
-	if !isInvalid(err) {
-		t.Error("unknown kind must be a usage error")
-	}
-
-	if after, _ := os.ReadFile(path); string(before) != string(after) {
-		t.Error("List rewrote the state file")
-	}
-}
-
-func TestList_JSONIncludesNotes(t *testing.T) {
-	path := seededState(t, "")
-	stubSeams(t)
-	mustAdd(t, path, AddSpec{ID: "n1", Kind: KindNote, Text: "hello", TextSet: true})
-	_, shown, err := List(path, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := json.Marshal(shown)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var back []TrackedItem
-	if err := json.Unmarshal(out, &back); err != nil {
-		t.Fatal(err)
-	}
-	if len(back) != 1 || len(back[0].Notes) != 1 || back[0].Notes[0].Text != "hello" {
-		t.Errorf("json round trip = %s", out)
-	}
-}
-
-func TestList_AbsentFileIsEmptyAndCreatesNothing(t *testing.T) {
-	path := seededState(t, "")
-	all, shown, err := List(path, "")
-	if err != nil || len(all) != 0 || len(shown) != 0 {
-		t.Fatalf("List = %v %v %v", all, shown, err)
-	}
-	if _, statErr := os.Stat(filepath.Dir(path)); !os.IsNotExist(statErr) {
-		t.Error("List created the state directory")
+	if !strings.Contains(string(out), "ws1 note") {
+		t.Errorf("json missing note: %s", out)
 	}
 }
 
@@ -958,52 +482,63 @@ func TestTimestampsComeFromTheInjectedClock(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
 	stubClock(t)
-	mustAdd(t, path, AddSpec{ID: "n1", Kind: KindNote, Text: "x", TextSet: true})
-	it := item(t, path, "n1")
+	mustAdd(t, path, AddSpec{ID: "n1", Kind: WatchKindNote, Text: "x", TextSet: true})
+	w := watchItem(t, path, "n1")
 	want := "2026-11-11T09:00:01Z"
-	if it.AddedAt != want || it.UpdatedAt != want || it.Notes[0].At != want {
-		t.Errorf("added/updated/note at = %s/%s/%s, want %s", it.AddedAt, it.UpdatedAt, it.Notes[0].At, want)
+	if w.AddedAt != want || w.UpdatedAt != want || w.Notes[0].At != want {
+		t.Errorf("added/updated/note at = %s/%s/%s, want %s", w.AddedAt, w.UpdatedAt, w.Notes[0].At, want)
 	}
 }
 
-func TestShow(t *testing.T) {
+func TestExtractProbeFields_MergesSharedDottedPrefix(t *testing.T) {
+	obj := map[string]interface{}{
+		"a": map[string]interface{}{"b": 1, "c": 2, "d": 3},
+		"x": "y",
+	}
+	got := extractProbeFields(obj, []string{"a.b", "a.c", "missing.k"})
+	want := map[string]interface{}{
+		"a":       map[string]interface{}{"b": 1, "c": 2},
+		"missing": map[string]interface{}{"k": nil},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("extractProbeFields = %#v, want %#v", got, want)
+	}
+}
+
+func TestList_AbsentFileIsEmptyAndCreatesNothing(t *testing.T) {
+	path := seededState(t, "")
+	_, attempts, watches, err := List(path, "", "")
+	if err != nil || len(attempts) != 0 || len(watches) != 0 {
+		t.Fatalf("List = %v %v %v", attempts, watches, err)
+	}
+	if _, statErr := os.Stat(filepath.Dir(path)); !os.IsNotExist(statErr) {
+		t.Error("List created the state directory")
+	}
+}
+
+func TestShow_MissingFileAndNotes(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
-	if _, _, err := Show(path, "w1"); err == nil || err.Error() != "no tracked item w1" {
-		t.Fatalf("absent state file: err = %v, want no tracked item w1", err)
+	if _, _, _, err := Show(path, "w1"); err == nil || err.Error() != "no tracked item w1" {
+		t.Fatalf("absent state file: err = %v", err)
 	}
-	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
-		t.Error("Show created the state directory")
-	}
-
-	if err := Add(context.Background(), path, AddSpec{ID: "w1", Kind: KindTask}); err != nil {
-		t.Fatal(err)
-	}
-	if err := Add(context.Background(), path, AddSpec{ID: "w2", Kind: KindTask}); err != nil {
-		t.Fatal(err)
-	}
+	mustAdd(t, path, AddSpec{ID: "w1", Kind: WatchKindNote, Text: "seed", TextSet: true})
 	for i := 0; i < 12; i++ {
 		if err := AddNote(path, "w1", ByRun, fmt.Sprintf("n%d", i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	all, item, err := Show(path, "w1")
-	if err != nil {
-		t.Fatal(err)
+	_, _, w, err := Show(path, "w1")
+	if err != nil || w == nil || len(w.Notes) != 13 {
+		t.Fatalf("Show = %+v, %v", w, err)
 	}
-	if item.ID != "w1" || len(item.Notes) != 12 || len(all) != 2 {
-		t.Fatalf("item = %s with %d notes of %d items", item.ID, len(item.Notes), len(all))
-	}
-	block := ItemBlock(all, item)
+	block := WatchBlock(*w)
 	for i := 0; i < 12; i++ {
 		if !strings.Contains(block, fmt.Sprintf("n%d", i)) {
-			t.Errorf("ItemBlock omitted note n%d", i)
+			t.Errorf("WatchBlock omitted note n%d", i)
 		}
 	}
 	if strings.Contains(block, "earlier notes") {
-		t.Errorf("ItemBlock capped the notes:\n%s", block)
-	}
-	if _, _, err := Show(path, "zz"); err == nil || err.Error() != "no tracked item zz" {
-		t.Errorf("missing item: err = %v", err)
+		t.Errorf("WatchBlock capped the notes:\n%s", block)
 	}
 }

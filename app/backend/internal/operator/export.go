@@ -2,32 +2,23 @@ package operator
 
 import (
 	"context"
-	"slices"
-	"strings"
-
-	"hexokit/internal/validate"
 )
 
-// The helpers below are the ledger primitives the autopilot engine builds on:
-// it reads and writes the same tracked items through the same locked store, so
-// it must agree with `rk operator track` on what done, held and a pane item are.
+// Helpers exported for internal/autopilot, internal/operatorloop, and cmd/xk.
 
 // ErrNoWrite, returned from a Mutate callback, releases the lock without
 // writing the file.
 var ErrNoWrite = errNoWrite
 
-// ItemDone reports whether the item is done: a persisted done_at, or its
+// WatchDone reports whether the watch is done: a persisted done_at, or its
 // done_when holding against the last observed fields.
-func ItemDone(it TrackedItem) bool { return itemDone(it) }
+func WatchDone(w Watch) bool { return watchDone(w) }
 
 // ScopeString reads a string scope value ("" for absent, null or non-string).
 func ScopeString(scope map[string]interface{}, key string) string { return scopeString(scope, key) }
 
 // ScopePRNumber renders scope.pr as the PR-number argv token ("" when unset).
 func ScopePRNumber(scope map[string]interface{}) string { return scopePRNumber(scope) }
-
-// IndexOf returns the position of the item with id, or -1.
-func IndexOf(items []TrackedItem, id string) int { return indexOf(items, id) }
 
 // NowRFC3339 is the store's timestamp source.
 func NowRFC3339() string { return nowRFC3339() }
@@ -41,100 +32,17 @@ func BuiltInCompleted(stopStage, stage, displayState string) bool {
 	return builtInCompleted(stopStage, stage, displayState)
 }
 
-// NewPaneItem builds a pending pane item (no pane yet) for the given scope and
-// dependencies, with the pane-kind defaults. The scope is merged over the
-// pinned null keys.
-func NewPaneItem(id string, deps []string, scope map[string]interface{}) (TrackedItem, error) {
-	if id == "" {
-		return TrackedItem{}, invalidf("tracked item id must not be empty")
-	}
-	full := paneScope()
-	for k, v := range scope {
-		full[k] = v
-	}
-	if deps == nil {
-		deps = []string{}
-	}
-	now := nowRFC3339()
-	it := TrackedItem{
-		ID:        id,
-		Kind:      KindPane,
-		Probe:     ProbeSpec{Mode: probePane},
-		DependsOn: deps,
-		Scope:     full,
-		Last:      map[string]interface{}{},
-		AddedAt:   now,
-		UpdatedAt: now,
-	}
-	if err := validateItem(it); err != nil {
-		return TrackedItem{}, err
-	}
-	return it, nil
-}
-
-// NewGitHubPRItem builds a github-pr item probing `gh pr view <n> --repo
-// <nwo>` with the kind defaults. nwo is the repo's owner/name.
-func NewGitHubPRItem(id string, deps []string, scope map[string]interface{}, nwo string) (TrackedItem, error) {
-	return NewGitHubPRItemWithExtraFields(id, deps, scope, nwo)
-}
-
-// NewGitHubPRItemWithExtraFields appends the requested fields to the kind's
-// default probe fields.
-func NewGitHubPRItemWithExtraFields(id string, deps []string, scope map[string]interface{}, nwo string, extraFields ...string) (TrackedItem, error) {
-	if id == "" {
-		return TrackedItem{}, invalidf("tracked item id must not be empty")
-	}
-	if validate.ValidateGitHubRepo(nwo) != "" {
-		return TrackedItem{}, invalidf("kind github-pr requires an explicit owner/name repository")
-	}
-	pr := scopePRNumber(scope)
-	if pr == "" {
-		return TrackedItem{}, invalidf("kind github-pr requires scope.pr")
-	}
-	every := "2m"
-	done := kinds[KindGitHubPR].doneWhen
-	if deps == nil {
-		deps = []string{}
-	}
-	fields := slices.Concat(githubPRProbeFields, extraFields)
-	argv := []string{"gh", "pr", "view", pr, "--repo", nwo, "--json", strings.Join(fields, ",")}
-	now := nowRFC3339()
-	it := TrackedItem{
-		ID:         id,
-		Kind:       KindGitHubPR,
-		Probe:      ProbeSpec{Mode: probeShell, Argv: argv, Fields: fields},
-		CheckEvery: &every,
-		DoneWhen:   &done,
-		DependsOn:  deps,
-		Scope:      scope,
-		Last:       map[string]interface{}{},
-		AddedAt:    now,
-		UpdatedAt:  now,
-	}
-	if err := validateItem(it); err != nil {
-		return TrackedItem{}, err
-	}
-	return it, nil
-}
-
-// ValidateDeps checks the item's depends_on against the list: every id exists
-// and no item depends on itself.
-func ValidateDeps(it TrackedItem, existing []TrackedItem) error { return validateDeps(it, existing) }
-
-// AppendNote adds a note to the item in a loaded state, pruning past NoteCap.
-// It is the in-Mutate form of AddNote, for callers batching several changes
-// into one write.
-func AppendNote(it *TrackedItem, by, text string) error {
-	text, err := validateNote(by, text)
+// AppendNoteSlice validates and appends a note to notes, pruning past NoteCap.
+// Callers batching multiple changes in one Mutate use this directly.
+func AppendNoteSlice(notes *[]Note, by, text string) error {
+	trimmed, err := validateNote(by, text)
 	if err != nil {
 		return err
 	}
-	now := nowRFC3339()
-	it.Notes = append(it.Notes, Note{At: now, By: by, Text: text})
-	if len(it.Notes) > NoteCap {
-		it.Notes = append([]Note(nil), it.Notes[len(it.Notes)-NoteCap:]...)
+	*notes = append(*notes, Note{At: nowRFC3339(), By: by, Text: trimmed})
+	if len(*notes) > NoteCap {
+		*notes = append([]Note(nil), (*notes)[len(*notes)-NoteCap:]...)
 	}
-	it.UpdatedAt = now
 	return nil
 }
 

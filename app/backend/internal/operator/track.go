@@ -58,32 +58,33 @@ var panePIDFn = tmux.PanePIDCtx
 // Then are pointers because an explicitly empty value clears to null while an
 // unset one takes the kind default.
 type AddSpec struct {
-	ID          string
-	Kind        string
-	Server      string // tmux server for the pane_pid lookup
-	Probe       string
-	Argv        []string
-	Fields      []string
-	Instruction string
-	CheckEvery  string
-	DoneWhen    *string
-	Then        *string
-	DependsOn   []string
-	Scope       map[string]interface{}
-	PaneSugar   map[string]string // changed pane sugar flags, by flag name
-	Text        string            // first note (note kind only)
-	TextSet     bool
-	By          string // first note's author, default user
+	ID         string
+	Workspace  string
+	Kind       WatchKind
+	Server     string // tmux server for pane_pid lookup (and fallback workspace for pane watches)
+	Probe      string
+	Argv       []string
+	Fields     []string
+	CheckEvery string
+	DoneWhen   *string
+	Then       *string
+	Scope      map[string]interface{}
+	PaneSugar  map[string]string // changed pane sugar flags, by flag name
+	Text       string            // first note (note kind only)
+	TextSet    bool
+	By         string // first note's author, default user
 }
 
-// Add appends a validated item (and, for a pane item carrying branch and
-// repo, a branch_map entry). External lookups run before the lock is taken.
+// Add appends a validated Watch (and, for a pane watch carrying branch and
+// repo, a branch_map entry) into state.yaml. External lookups run before the
+// lock is taken.
 func Add(ctx context.Context, path string, spec AddSpec) error {
-	kd, ok := kinds[spec.Kind]
-	if !ok {
-		return invalidf("unknown --kind %q (valid: %s)", spec.Kind, KindNames)
+	wk, err := ParseWatchKind(string(spec.Kind))
+	if err != nil {
+		return err
 	}
-	mode, err := probeMode(spec.Kind, kd, spec.Probe)
+	kd := watchKinds[wk]
+	mode, err := probeMode(wk, kd, spec.Probe)
 	if err != nil {
 		return err
 	}
@@ -95,7 +96,11 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 	if _, hasMemo := scope[ScopeMemo]; hasMemo {
 		scope = mergeScope(nil, scope)
 	}
-	if spec.Kind == KindPane {
+	workspace := spec.Workspace
+	if wk == WatchKindPane {
+		if workspace == "" {
+			workspace = spec.Server
+		}
 		base := paneScope()
 		for k, v := range scope {
 			base[k] = v
@@ -104,7 +109,11 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 		if err := applyPaneSugar(spec.PaneSugar, scope); err != nil {
 			return err
 		}
-		recordPanePID(ctx, spec.Server, scope)
+		pidServer := spec.Server
+		if pidServer == "" {
+			pidServer = workspace
+		}
+		recordPanePID(ctx, pidServer, scope)
 	} else if len(spec.PaneSugar) > 0 {
 		for _, name := range paneSugarFlags {
 			if _, set := spec.PaneSugar[name]; set {
@@ -117,10 +126,9 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 	}
 
 	probe := ProbeSpec{Mode: mode}
-	switch mode {
-	case probeShell:
+	if mode == probeShell {
 		probe.Argv, probe.Fields = spec.Argv, spec.Fields
-		if spec.Kind == KindGitHubPR {
+		if wk == WatchKindGitHubPR {
 			if len(probe.Argv) == 0 {
 				probe.Argv, err = defaultGitHubPRArgv(ctx, scope)
 				if err != nil {
@@ -131,8 +139,6 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 				probe.Fields = githubPRProbeFields
 			}
 		}
-	case probeAgent:
-		probe.Instruction = spec.Instruction
 	}
 
 	checkEvery, err := normalizeCheckEvery(mode, spec.CheckEvery)
@@ -140,10 +146,10 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 		return err
 	}
 	doneWhen := doneWhenOrDefault(spec.DoneWhen, kd.doneWhen)
-	if spec.Kind == KindShell && doneWhen == nil {
+	if wk == WatchKindShell && doneWhen == nil {
 		return invalidf("kind shell requires --done-when")
 	}
-	if spec.TextSet && spec.Kind != KindNote {
+	if spec.TextSet && wk != WatchKindNote {
 		return invalidf("--text applies only to kind note")
 	}
 	var then *string
@@ -152,23 +158,20 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 	}
 
 	now := nowRFC3339()
-	item := TrackedItem{
+	w := Watch{
 		ID:         spec.ID,
-		Kind:       spec.Kind,
+		Workspace:  workspace,
+		Kind:       wk,
 		Probe:      probe,
 		CheckEvery: checkEvery,
 		DoneWhen:   doneWhen,
 		Then:       then,
-		DependsOn:  spec.DependsOn,
 		Scope:      scope,
 		Last:       map[string]interface{}{},
 		AddedAt:    now,
 		UpdatedAt:  now,
 	}
-	if item.DependsOn == nil {
-		item.DependsOn = []string{}
-	}
-	if spec.Kind == KindNote {
+	if wk == WatchKindNote {
 		by := spec.By
 		if by == "" {
 			by = ByUser
@@ -177,49 +180,41 @@ func Add(ctx context.Context, path string, spec AddSpec) error {
 		if err != nil {
 			return invalidf("kind note requires --text: %v", err)
 		}
-		item.Notes = []Note{{At: now, By: by, Text: text}}
+		w.Notes = []Note{{At: now, By: by, Text: text}}
 	}
-	if err := validateItem(item); err != nil {
+	if err := validateWatch(w); err != nil {
 		return err
-	}
-	if spec.ID == "" {
-		return invalidf("tracked item id must not be empty")
 	}
 
 	return Mutate(path, func(st *State) error {
-		if indexOf(st.Tracked, item.ID) >= 0 {
-			return fmt.Errorf("tracked item %s already exists", item.ID)
+		if st.HasID(w.ID) {
+			return invalidf("tracked item %s already exists", w.ID)
 		}
-		if err := validateDeps(item, st.Tracked); err != nil {
-			return err
-		}
-		st.Tracked = append(st.Tracked, item)
-		if spec.Kind == KindPane {
+		st.Watches = append(st.Watches, w)
+		if wk == WatchKindPane {
 			branch, repo := scopeString(scope, "branch"), scopeString(scope, "repo")
 			if branch != "" && repo != "" {
-				// Keyed by the change id when given, else the item id (a
-				// known-change spawn's id is the change).
 				key := scopeString(scope, "change")
 				if key == "" {
-					key = item.ID
+					key = w.ID
 				}
-				st.BranchMap[key] = BranchMapEntry{Branch: branch, Repo: repo}
+				st.BranchMap[key] = BranchMapEntry{Branch: branch, Repo: repo, Workspace: w.Workspace}
 			}
 		}
 		return nil
 	})
 }
 
-// probeMode resolves the item's probe mode: the kind default, or the override
+// probeMode resolves the watch's probe mode: the kind default, or the override
 // when the kind allows it.
-func probeMode(kind string, kd kindSpec, given string) (string, error) {
+func probeMode(kind WatchKind, kd kindSpec, given string) (string, error) {
 	if given == "" {
 		return kd.defaultProbe, nil
 	}
 	switch given {
-	case probePane, probeShell, probeAgent, probeNone:
+	case probePane, probeShell, probeNone:
 	default:
-		return "", invalidf("unknown --probe %q (valid: pane, shell, agent, none)", given)
+		return "", invalidf("unknown --probe %q (valid: pane, shell, none)", given)
 	}
 	if given != kd.defaultProbe {
 		return "", invalidf("kind %s does not allow probe mode %q", kind, given)
@@ -258,9 +253,7 @@ func validStage(s string) bool {
 	return false
 }
 
-// applyPaneSugar writes the pane flag sugar into scope. --change pre-declares
-// the expected change (validated non-empty only — the change may not exist
-// yet); only the stage-valued flags are name-checked.
+// applyPaneSugar writes the pane flag sugar into scope.
 func applyPaneSugar(sugar map[string]string, scope map[string]interface{}) error {
 	for _, name := range paneSugarFlags {
 		v, set := sugar[name]
@@ -283,9 +276,7 @@ func applyPaneSugar(sugar map[string]string, scope map[string]interface{}) error
 	return nil
 }
 
-// recordPanePID maintains the scope.pane_pid fingerprint beside scope.pane: a
-// non-empty pane records the pane's current shell pid; any lookup failure
-// stores null and proceeds. A cleared pane nulls pane_pid.
+// recordPanePID maintains the scope.pane_pid fingerprint beside scope.pane.
 func recordPanePID(ctx context.Context, server string, scope map[string]interface{}) {
 	paneID := scopeString(scope, "pane")
 	if paneID == "" {
@@ -303,8 +294,7 @@ func recordPanePID(ctx context.Context, server string, scope map[string]interfac
 }
 
 // defaultGitHubPRArgv builds the github-pr kind's default probe argv:
-// gh pr view <n> [--repo <owner/repo>] --json state,mergedAt,mergeable. The PR
-// number comes from scope.pr; --repo is derived from scope.repo.
+// gh pr view <n> [--repo <owner/repo>] --json state,mergedAt,mergeable.
 func defaultGitHubPRArgv(ctx context.Context, scope map[string]interface{}) ([]string, error) {
 	pr := scopePRNumber(scope)
 	if pr == "" {
@@ -313,8 +303,6 @@ func defaultGitHubPRArgv(ctx context.Context, scope map[string]interface{}) ([]s
 	argv := []string{"gh", "pr", "view", pr}
 	fields := strings.Join(githubPRProbeFields, ",")
 	if repoDir := scopeString(scope, "repo"); repoDir != "" {
-		// Without --repo the probe would run from the caller's cwd and query
-		// the wrong PR number, so a failed derivation must not drop it.
 		nwo, err := ghNameWithOwnerFn(ctx, repoDir)
 		if err != nil {
 			return nil, fmt.Errorf("cannot resolve the GitHub repo for scope.repo %s (%v) — pass --argv explicitly (gh pr view %s --repo <owner/repo> --json %s) or fix gh auth", repoDir, err, pr, fields)
@@ -332,13 +320,12 @@ type UpdateSpec struct {
 	CheckEvery *string
 	DoneWhen   *string
 	Then       *string
-	DependsOn  *[]string
 	Scope      map[string]interface{} // merged per key
 }
 
-// Update changes an item's cadence, predicate, then, depends_on, or scope. A
-// scope.pane change re-records the pane_pid fingerprint in the same mutation.
-// scope.memo merges per key.
+// Update changes a watch's cadence, predicate, then, or scope. A scope.pane
+// change re-records the pane_pid fingerprint in the same mutation. scope.memo
+// merges per key.
 func Update(ctx context.Context, path string, spec UpdateSpec) error {
 	if spec.DoneWhen != nil && *spec.DoneWhen != "" {
 		if _, err := Parse(*spec.DoneWhen); err != nil {
@@ -346,52 +333,49 @@ func Update(ctx context.Context, path string, spec UpdateSpec) error {
 		}
 	}
 	return Mutate(path, func(st *State) error {
-		idx := indexOf(st.Tracked, spec.ID)
+		if indexOfAttempt(st.Attempts, spec.ID) >= 0 {
+			return invalidf("cannot update autopilot attempt %s via track update", spec.ID)
+		}
+		idx := indexOfWatch(st.Watches, spec.ID)
 		if idx < 0 {
 			return fmt.Errorf("no tracked item %s", spec.ID)
 		}
-		it := st.Tracked[idx]
+		w := st.Watches[idx]
 		if spec.CheckEvery != nil {
-			ce, err := normalizeCheckEvery(it.Probe.Mode, *spec.CheckEvery)
+			ce, err := normalizeCheckEvery(w.Probe.Mode, *spec.CheckEvery)
 			if err != nil {
 				return err
 			}
-			it.CheckEvery = ce
+			w.CheckEvery = ce
 		}
 		if spec.DoneWhen != nil {
-			it.DoneWhen = nil
+			w.DoneWhen = nil
 			if *spec.DoneWhen != "" {
-				it.DoneWhen = spec.DoneWhen
+				w.DoneWhen = spec.DoneWhen
 			}
 		}
 		if spec.Then != nil {
-			it.Then = nil
+			w.Then = nil
 			if *spec.Then != "" {
-				it.Then = spec.Then
-			}
-		}
-		if spec.DependsOn != nil {
-			deps := *spec.DependsOn
-			if deps == nil {
-				deps = []string{}
-			}
-			it.DependsOn = deps
-			if err := validateDeps(it, st.Tracked); err != nil {
-				return err
+				w.Then = spec.Then
 			}
 		}
 		if spec.Scope != nil {
 			if err := validateMemo(spec.Scope); err != nil {
 				return err
 			}
-			scope := mergeScope(it.Scope, spec.Scope)
+			scope := mergeScope(w.Scope, spec.Scope)
 			if _, touched := spec.Scope["pane"]; touched {
-				recordPanePID(ctx, spec.Server, scope)
+				pidServer := spec.Server
+				if pidServer == "" {
+					pidServer = w.Workspace
+				}
+				recordPanePID(ctx, pidServer, scope)
 			}
-			it.Scope = scope
+			w.Scope = scope
 		}
-		it.UpdatedAt = nowRFC3339()
-		st.Tracked[idx] = it
+		w.UpdatedAt = nowRFC3339()
+		st.Watches[idx] = w
 		return nil
 	})
 }
@@ -403,77 +387,71 @@ type ObserveSpec struct {
 	Fields map[string]interface{}
 	Failed bool
 	Seen   []string
-	// Guard, when set, runs on the item under the lock before anything is
-	// written; an error aborts the write.
-	Guard func(TrackedItem) error
+	Guard  func(Watch) error
 }
 
-// Observe stores a probe outcome: last per probe.fields (dotted paths, absent
-// → null), unchanged bumped or reset, failures counted (the third consecutive
-// one pauses the item), seen pruned to its cap.
+// Observe stores a probe outcome on a Watch: last per probe.fields (dotted
+// paths, absent → null), unchanged bumped or reset, failures counted (the
+// third consecutive one pauses the watch), seen pruned to its cap.
 func Observe(path string, spec ObserveSpec) error {
 	return Mutate(path, func(st *State) error {
-		idx := indexOf(st.Tracked, spec.ID)
+		idx := indexOfWatch(st.Watches, spec.ID)
 		if idx < 0 {
 			return fmt.Errorf("no tracked item %s", spec.ID)
 		}
-		it := st.Tracked[idx]
+		w := st.Watches[idx]
 		if spec.Guard != nil {
-			if err := spec.Guard(it); err != nil {
+			if err := spec.Guard(w); err != nil {
 				return err
 			}
 		}
 		now := nowRFC3339()
-		it.CheckedAt = &now
+		w.CheckedAt = &now
 		if spec.Failed {
-			it.UpdatedAt = now
-			it.Failures++
-			if it.Failures >= failurePauseCap {
-				it.Paused = true
+			w.UpdatedAt = now
+			w.Failures++
+			if w.Failures >= failurePauseCap {
+				w.Paused = true
 			}
 		} else {
-			observeSuccess(&it, spec, now)
+			observeSuccess(&w, spec, now)
 		}
-		st.Tracked[idx] = it
+		st.Watches[idx] = w
 		return nil
 	})
 }
 
-func observeSuccess(it *TrackedItem, spec ObserveSpec, now string) {
+func observeSuccess(w *Watch, spec ObserveSpec, now string) {
 	var newLast map[string]interface{}
-	if len(it.Probe.Fields) > 0 {
-		newLast = extractProbeFields(spec.Fields, it.Probe.Fields)
+	if len(w.Probe.Fields) > 0 {
+		newLast = extractProbeFields(spec.Fields, w.Probe.Fields)
 	} else {
 		newLast = maps.Clone(spec.Fields)
 	}
 	normalizeJSONNumbers(newLast)
-	retained := retainUnknownMergeability(it.Last, newLast)
-	unchanged := reflect.DeepEqual(newLast, it.Last)
+	retained := retainUnknownMergeability(w.Last, newLast)
+	unchanged := reflect.DeepEqual(newLast, w.Last)
 	if unchanged {
-		it.Unchanged++
+		w.Unchanged++
 	} else {
-		it.Unchanged = 0
-		it.Last = newLast
+		w.Unchanged = 0
+		w.Last = newLast
 	}
-	it.Failures = 0
-	seenCount := len(it.Seen)
+	w.Failures = 0
+	seenCount := len(w.Seen)
 	for _, s := range spec.Seen {
-		if !containsString(it.Seen, s) {
-			it.Seen = append(it.Seen, s)
+		if !containsString(w.Seen, s) {
+			w.Seen = append(w.Seen, s)
 		}
 	}
-	if !retained || !unchanged || len(it.Seen) != seenCount {
-		it.UpdatedAt = now
+	if !retained || !unchanged || len(w.Seen) != seenCount {
+		w.UpdatedAt = now
 	}
-	if len(it.Seen) > seenCap {
-		it.Seen = it.Seen[len(it.Seen)-seenCap:]
+	if len(w.Seen) > seenCap {
+		w.Seen = w.Seen[len(w.Seen)-seenCap:]
 	}
 }
 
-// extractProbeFields pulls the declared fields (top-level keys, or dotted
-// paths a.b into nested objects) out of an observed object. An absent field
-// stores null so a value→absent transition stays visible and `field == null`
-// predicates work.
 func extractProbeFields(obj map[string]interface{}, fields []string) map[string]interface{} {
 	out := map[string]interface{}{}
 	for _, f := range fields {
@@ -495,10 +473,6 @@ func getPathValue(obj map[string]interface{}, segs []string) interface{} {
 	return cur
 }
 
-// setPathValue writes v at a dotted path, merging into nested objects that
-// earlier fields already created — fields a.b and a.c both land under a. A
-// non-object value at an intermediate segment is replaced by an object so the
-// declared field always lands.
 func setPathValue(out map[string]interface{}, segs []string, v interface{}) {
 	cur := out
 	for _, s := range segs[:len(segs)-1] {
@@ -512,9 +486,6 @@ func setPathValue(out map[string]interface{}, segs []string, v interface{}) {
 	cur[segs[len(segs)-1]] = v
 }
 
-// normalizeJSONNumbers rewrites integral float64 values (JSON's number
-// decoding) to ints so a stored last compares DeepEqual-stable across a YAML
-// save/load roundtrip (YAML decodes "1" as int).
 func normalizeJSONNumbers(v interface{}) {
 	switch m := v.(type) {
 	case map[string]interface{}:
@@ -545,66 +516,59 @@ func containsString(ss []string, s string) bool {
 	return false
 }
 
-// dropString returns list without every occurrence of s (never nil — an
-// emptied depends_on stays []).
-func dropString(list []string, s string) []string {
-	out := make([]string, 0, len(list))
-	for _, v := range list {
-		if v != s {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
-// Remove deletes an item and its notes. A done item is also dropped from every
-// dependent's depends_on so the chain advances after the ack; a not-done
-// removal keeps the edges. branch_map is untouched.
+// Remove deletes a watch and its notes. branch_map is untouched.
 func Remove(path, id string) error {
 	return Mutate(path, func(st *State) error {
-		idx := indexOf(st.Tracked, id)
+		if indexOfAttempt(st.Attempts, id) >= 0 {
+			return invalidf("%s is an autopilot attempt; use xk operator autopilot rm", id)
+		}
+		idx := indexOfWatch(st.Watches, id)
 		if idx < 0 {
 			return fmt.Errorf("no tracked item %s", id)
 		}
-		removed := st.Tracked[idx]
-		st.Tracked = append(st.Tracked[:idx], st.Tracked[idx+1:]...)
-		if itemDone(removed) {
-			for i := range st.Tracked {
-				st.Tracked[i].DependsOn = dropString(st.Tracked[i].DependsOn, removed.ID)
-			}
-		}
+		st.Watches = append(st.Watches[:idx], st.Watches[idx+1:]...)
 		return nil
 	})
 }
 
-// Pause sets paused on an item.
+// Pause sets paused on an attempt or watch.
 func Pause(path, id string) error {
-	return setPaused(path, id, true)
+	return SetPaused(path, id, true)
 }
 
-// Resume clears paused on an item and zeroes its failure count.
+// Resume clears paused on an attempt or watch and zeroes its failure count.
 func Resume(path, id string) error {
-	return setPaused(path, id, false)
+	return SetPaused(path, id, false)
 }
 
-func setPaused(path, id string, paused bool) error {
+// SetPaused sets or clears paused uniformly on either an Attempt or a Watch.
+func SetPaused(path, id string, paused bool) error {
 	return Mutate(path, func(st *State) error {
-		idx := indexOf(st.Tracked, id)
-		if idx < 0 {
-			return fmt.Errorf("no tracked item %s", id)
+		if idx := indexOfAttempt(st.Attempts, id); idx >= 0 {
+			a := &st.Attempts[idx]
+			a.Paused = paused
+			if !paused {
+				a.Failures = 0
+				if a.PR != nil {
+					a.PR.Failures = 0
+				}
+			}
+			a.UpdatedAt = nowRFC3339()
+			return nil
 		}
-		it := &st.Tracked[idx]
-		it.Paused = paused
-		if !paused {
-			it.Failures = 0
+		if idx := indexOfWatch(st.Watches, id); idx >= 0 {
+			w := &st.Watches[idx]
+			w.Paused = paused
+			if !paused {
+				w.Failures = 0
+			}
+			w.UpdatedAt = nowRFC3339()
+			return nil
 		}
-		it.UpdatedAt = nowRFC3339()
-		return nil
+		return fmt.Errorf("no tracked item %s", id)
 	})
 }
 
-// validateNote checks the author and text of a note and returns the trimmed
-// text. Over-length text is an error, never truncated.
 func validateNote(by, text string) (string, error) {
 	switch by {
 	case ByUser, ByRun, ByChat:
@@ -621,117 +585,170 @@ func validateNote(by, text string) (string, error) {
 	return text, nil
 }
 
-// AddNote appends a note to an item, pruning the oldest past NoteCap, and
-// touches updated_at. There is no per-note delete: notes leave only by cap
-// pruning or with their item.
+// AddNote appends a note to either an Attempt or a Watch, pruning oldest past
+// NoteCap and touching updated_at.
 func AddNote(path, id, by, text string) error {
-	text, err := validateNote(by, text)
+	trimmed, err := validateNote(by, text)
 	if err != nil {
 		return err
 	}
 	return Mutate(path, func(st *State) error {
-		idx := indexOf(st.Tracked, id)
-		if idx < 0 {
-			return fmt.Errorf("no tracked item %s", id)
-		}
-		it := &st.Tracked[idx]
 		now := nowRFC3339()
-		it.Notes = append(it.Notes, Note{At: now, By: by, Text: text})
-		if len(it.Notes) > NoteCap {
-			it.Notes = append([]Note(nil), it.Notes[len(it.Notes)-NoteCap:]...)
+		if idx := indexOfAttempt(st.Attempts, id); idx >= 0 {
+			a := &st.Attempts[idx]
+			a.Notes = append(a.Notes, Note{At: now, By: by, Text: trimmed})
+			if len(a.Notes) > NoteCap {
+				a.Notes = append([]Note(nil), a.Notes[len(a.Notes)-NoteCap:]...)
+			}
+			a.UpdatedAt = now
+			return nil
 		}
-		it.UpdatedAt = now
-		return nil
+		if idx := indexOfWatch(st.Watches, id); idx >= 0 {
+			w := &st.Watches[idx]
+			w.Notes = append(w.Notes, Note{At: now, By: by, Text: trimmed})
+			if len(w.Notes) > NoteCap {
+				w.Notes = append([]Note(nil), w.Notes[len(w.Notes)-NoteCap:]...)
+			}
+			w.UpdatedAt = now
+			return nil
+		}
+		return fmt.Errorf("no tracked item %s", id)
 	})
 }
 
-// List is a pure read: it never locks, writes, or converts. kind filters to
-// one kind when non-empty.
-func List(path, kind string) (all, shown []TrackedItem, err error) {
+// List is a pure read: it never locks, writes, or converts. workspace filters
+// attempts to Workspace == workspace and watches to Workspace == workspace or
+// host-wide (Workspace == ""). kind filters to one WatchKind when non-empty.
+func List(path, workspace string, kind WatchKind) (st *State, attempts []Attempt, watches []Watch, err error) {
 	if kind != "" {
-		if _, ok := kinds[kind]; !ok {
-			return nil, nil, invalidf("unknown --kind %q (valid: %s)", kind, KindNames)
+		if _, err := ParseWatchKind(string(kind)); err != nil {
+			return nil, nil, nil, err
 		}
 	}
-	st, err := Load(path)
+	st, err = Load(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	shown = st.Tracked
-	if kind != "" {
-		shown = []TrackedItem{}
-		for _, it := range st.Tracked {
-			if it.Kind == kind {
-				shown = append(shown, it)
+	attempts = []Attempt{}
+	if kind == "" || kind == WatchKindPane {
+		for _, a := range st.Attempts {
+			if workspace == "" || a.Workspace == workspace {
+				attempts = append(attempts, a)
 			}
 		}
 	}
-	return st.Tracked, shown, nil
+	watches = []Watch{}
+	for _, w := range st.Watches {
+		if workspace != "" && w.Workspace != "" && w.Workspace != workspace {
+			continue
+		}
+		if kind != "" && w.Kind != kind {
+			continue
+		}
+		watches = append(watches, w)
+	}
+	return st, attempts, watches, nil
 }
 
-// Show is a pure read of one item: it never locks, writes, or converts. all is
-// the whole ledger (the state derivation of one item reads its dependencies).
-func Show(path, id string) (all []TrackedItem, item TrackedItem, err error) {
+// Show is a pure read of one Attempt or Watch by id: it never locks, writes, or
+// converts.
+func Show(path, id string) (*State, *Attempt, *Watch, error) {
 	st, err := Load(path)
 	if err != nil {
-		return nil, TrackedItem{}, err
+		return nil, nil, nil, err
 	}
-	i := indexOf(st.Tracked, id)
-	if i < 0 {
-		return nil, TrackedItem{}, fmt.Errorf("no tracked item %s", id)
+	if i := indexOfAttempt(st.Attempts, id); i >= 0 {
+		a := st.Attempts[i]
+		return st, &a, nil, nil
 	}
-	return st.Tracked, st.Tracked[i], nil
+	if i := indexOfWatch(st.Watches, id); i >= 0 {
+		w := st.Watches[i]
+		return st, nil, &w, nil
+	}
+	return nil, nil, nil, fmt.Errorf("no tracked item %s", id)
 }
 
-// ListLines renders one line per shown item: id · kind · state · checked-age ·
-// next.
-func ListLines(all, shown []TrackedItem) []string {
+// ListLines renders one line per shown attempt and watch: id · kind · state ·
+// checked-age · next.
+func ListLines(attempts []Attempt, watches []Watch) []string {
 	now := clock().UTC()
-	lines := make([]string, 0, len(shown))
-	for _, it := range shown {
+	lines := make([]string, 0, len(attempts)+len(watches))
+	for _, a := range attempts {
 		lines = append(lines, fmt.Sprintf("%s · %s · %s · %s · %s",
-			it.ID, it.Kind, listState(all, it, now), listCheckedAge(all, it, now), listNext(all, it)))
+			a.ID, "attempt", attemptListState(a), attemptCheckedAge(a, now), attemptListNext(a)))
+	}
+	for _, w := range watches {
+		lines = append(lines, fmt.Sprintf("%s · %s · %s · %s · %s",
+			w.ID, w.Kind, watchListState(w), watchCheckedAge(w, now), watchListNext(w)))
 	}
 	return lines
 }
 
-// listState derives the item's lifecycle state without a pane snapshot — pane
-// items with a pane read live.
-func listState(items []TrackedItem, it TrackedItem, now time.Time) string {
+func attemptListState(a Attempt) string {
 	switch {
-	case itemDone(it):
+	case a.IsDone():
+		if a.PR != nil && a.PR.Terminal == "" && a.PR.Number > 0 {
+			if a.Paused {
+				return "paused"
+			}
+			return "watching-pr"
+		}
 		return "done"
-	case it.Paused:
+	case a.Paused:
 		return "paused"
-	}
-	if heldDep(items, it) != "" {
-		return "held"
-	}
-	if it.Kind == KindPane && scopeString(it.Scope, "pane") == "" {
+	case a.Skipped:
+		return "skipped"
+	case a.Pane == "":
 		return "pending"
-	}
-	if itemStale(it, now) {
-		return "stale"
-	}
-	if it.Probe.Mode == probePane {
+	default:
 		return "live"
 	}
-	return "watching"
 }
 
-// listCheckedAge renders the Checked column: — for held items, live for pane
-// items, the age since checked_at for probed items, and the age since
-// updated_at for notes.
-func listCheckedAge(items []TrackedItem, it TrackedItem, now time.Time) string {
-	if !itemDone(it) && !it.Paused && heldDep(items, it) != "" {
-		return "—"
+func attemptCheckedAge(a Attempt, now time.Time) string {
+	if a.PR != nil && a.PR.Terminal == "" && a.PR.CheckedAt != nil && *a.PR.CheckedAt != "" {
+		if t, err := time.Parse(time.RFC3339, *a.PR.CheckedAt); err == nil {
+			return formatAge(now.Sub(t))
+		}
 	}
-	if it.Probe.Mode == probePane {
+	if a.Pane != "" && !a.IsDone() {
 		return "live"
 	}
-	base := it.CheckedAt
-	if it.Kind == KindNote {
-		base = &it.UpdatedAt
+	return "—"
+}
+
+func attemptListNext(a Attempt) string {
+	if a.PR != nil && a.PR.Terminal == "" && a.PR.Then != "" {
+		return a.PR.Then
+	}
+	if a.Pane == "" && !a.IsDone() && !a.Paused && !a.Skipped {
+		return "spawn"
+	}
+	return "—"
+}
+
+func watchListState(w Watch) string {
+	switch {
+	case watchDone(w):
+		return "done"
+	case w.Paused:
+		return "paused"
+	case w.Kind == WatchKindPane && scopeString(w.Scope, "pane") == "":
+		return "pending"
+	case w.Probe.Mode == probePane:
+		return "live"
+	default:
+		return "watching"
+	}
+}
+
+func watchCheckedAge(w Watch, now time.Time) string {
+	if w.Probe.Mode == probePane {
+		return "live"
+	}
+	base := w.CheckedAt
+	if w.Kind == WatchKindNote {
+		base = &w.UpdatedAt
 	}
 	if base == nil || *base == "" {
 		return "—"
@@ -743,22 +760,16 @@ func listCheckedAge(items []TrackedItem, it TrackedItem, now time.Time) string {
 	return formatAge(now.Sub(t))
 }
 
-// listNext renders the Next column: the item's then, "spawn" for a pending
-// pane item, "held: <dep-id>" for a held item.
-func listNext(items []TrackedItem, it TrackedItem) string {
-	if it.Then != nil && *it.Then != "" {
-		return *it.Then
+func watchListNext(w Watch) string {
+	if w.Then != nil && *w.Then != "" {
+		return *w.Then
 	}
-	if dep := heldDep(items, it); dep != "" && !itemDone(it) {
-		return "held: " + dep
-	}
-	if it.Kind == KindPane && scopeString(it.Scope, "pane") == "" && !itemDone(it) && !it.Paused {
+	if w.Kind == WatchKindPane && scopeString(w.Scope, "pane") == "" && !watchDone(w) && !w.Paused {
 		return "spawn"
 	}
 	return "—"
 }
 
-// formatAge renders an item age with day capability (note ages span weeks).
 func formatAge(d time.Duration) string {
 	secs := int64(d.Seconds())
 	if secs < 0 {

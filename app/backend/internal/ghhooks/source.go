@@ -11,11 +11,8 @@ import (
 	"hexokit/internal/tmux"
 )
 
-// gitTimeout bounds the `git remote get-url` lookup of one checkout.
 const gitTimeout = 5 * time.Second
 
-// gitOriginURL is the git subprocess seam: the origin URL of the checkout at
-// dir. Argv only, never a shell string.
 var gitOriginURL = func(ctx context.Context, dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -42,14 +39,13 @@ func GitOriginNWO(ctx context.Context, dir string) (string, error) {
 	return nwo, nil
 }
 
-// DefaultSource reads the real world: live tmux servers, each server's
-// operator ledger from the state home (a missing ledger is an empty one, an
-// unparsable one an error the mapping logs and skips), and git for origins.
+// DefaultSource reads the real world: live tmux servers, the single host-level
+// state.yaml, and git for origins.
 func DefaultSource() Source {
 	return Source{
 		Servers: tmux.ListServers,
-		State: func(ctx context.Context, server string) (*operator.State, error) {
-			path, err := operator.StatePathForServer(ctx, server)
+		State: func(context.Context, string) (*operator.State, error) {
+			path, err := operator.HostStatePath()
 			if err != nil {
 				return nil, err
 			}

@@ -8,13 +8,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"hexokit/internal/validate"
+
 	"gopkg.in/yaml.v3"
 )
 
-// Adopt imports fab's operator state file into rk's. The source is opened
-// read-only and never written, locked, renamed, or converted on disk — legacy
-// shapes convert in memory. Nothing else calls Adopt: there is no automatic
-// import on read.
+// Adopt imports fab's operator state file into HexoKit's host state.yaml as
+// Watch entries for the target workspace. The source is opened read-only and
+// never written, locked, renamed, or converted on disk.
 
 // ErrNoSource is returned (wrapped with the path) when the fab state file does
 // not exist; the caller reports it and exits cleanly.
@@ -27,7 +28,7 @@ const LegacyRunningRefusal = "operator state file has a running autopilot queue 
 
 const (
 	kindLegacyFabChange = "fab-change"
-	defaultMergeMode    = MergeModeCherryPickLadder
+	keyLegacyTracked    = "tracked"
 )
 
 // AdoptInvalid names one source item that was skipped and why.
@@ -48,18 +49,41 @@ type AdoptResult struct {
 	Warnings []string       `json:"-"`
 }
 
-// fabItem is a source item: the rk schema plus fab's text field (a note item's
-// prose, which becomes its first note).
 type fabItem struct {
-	TrackedItem `yaml:",inline"`
-	Text        string `yaml:"text,omitempty"`
+	ID             string                 `yaml:"id"`
+	Kind           string                 `yaml:"kind"`
+	Probe          ProbeSpec              `yaml:"probe"`
+	CheckEvery     *string                `yaml:"check_every"`
+	DoneWhen       *string                `yaml:"done_when"`
+	Then           *string                `yaml:"then"`
+	Scope          map[string]interface{} `yaml:"scope"`
+	Last           map[string]interface{} `yaml:"last"`
+	Seen           []string               `yaml:"seen,omitempty"`
+	Notes          []Note                 `yaml:"notes,omitempty"`
+	Reported       []string               `yaml:"reported,omitempty"`
+	AnsweredNoteAt string                 `yaml:"answered_note_at,omitempty"`
+	Quiet          *QuietStreak           `yaml:"quiet,omitempty"`
+	CheckedAt      *string                `yaml:"checked_at"`
+	Unchanged      int                    `yaml:"unchanged"`
+	Failures       int                    `yaml:"failures"`
+	Paused         bool                   `yaml:"paused"`
+	DoneAt         *string                `yaml:"done_at"`
+	AddedAt        string                 `yaml:"added_at"`
+	UpdatedAt      string                 `yaml:"updated_at"`
+	Text           string                 `yaml:"text,omitempty"`
 }
 
-// Adopt merges the items and branch_map of the fab state file at source into
-// the rk state file at target, matching items by id and leaving ids already
-// present untouched. dryRun computes the result and writes nothing (no
-// directory, no lock).
-func Adopt(source, target string, dryRun bool) (AdoptResult, error) {
+// Adopt merges the supported items (pane, github-pr, shell, note) and
+// branch_map of the fab state file at source into target state.yaml for
+// workspace, matching items by id across both attempts and watches and leaving
+// ids already present untouched. Retired kinds (linear, slack, task) and
+// depends_on edges are dropped per decision D2. dryRun writes nothing.
+func Adopt(source, target, workspace string, dryRun bool) (AdoptResult, error) {
+	if workspace != "" {
+		if msg := validate.ValidateServerName(workspace); msg != "" {
+			return AdoptResult{}, invalidf("invalid workspace %q: %s", workspace, msg)
+		}
+	}
 	res := AdoptResult{
 		Source: source, Target: target, DryRun: dryRun,
 		Adopted: []string{}, Skipped: []string{}, Invalid: []AdoptInvalid{},
@@ -82,36 +106,40 @@ func Adopt(source, target string, dryRun bool) (AdoptResult, error) {
 	if err != nil {
 		return res, err
 	}
-	candidates := make([]TrackedItem, 0, len(src))
+	candidates := make([]Watch, 0, len(src))
 	seenIDs := map[string]bool{}
 	for _, fi := range src {
-		it, reason := convertItem(fi, &res)
-		if reason == "" && seenIDs[it.ID] {
+		w, reason := convertAdoptItem(fi, workspace, &res)
+		if reason == "" && seenIDs[w.ID] {
 			reason = "duplicate id in source"
 		}
 		if reason != "" {
 			res.Invalid = append(res.Invalid, AdoptInvalid{ID: fi.ID, Reason: reason})
 			continue
 		}
-		seenIDs[it.ID] = true
-		candidates = append(candidates, it)
+		seenIDs[w.ID] = true
+		candidates = append(candidates, w)
 	}
 
 	merge := func(st *State) error {
 		res.Adopted, res.Skipped = []string{}, []string{}
 		changed := false
-		for _, it := range candidates {
-			if indexOf(st.Tracked, it.ID) >= 0 {
-				res.Skipped = append(res.Skipped, it.ID)
+		for _, w := range candidates {
+			if st.HasID(w.ID) {
+				res.Skipped = append(res.Skipped, w.ID)
 				continue
 			}
-			st.Tracked = append(st.Tracked, it)
-			res.Adopted = append(res.Adopted, it.ID)
+			st.Watches = append(st.Watches, w)
+			res.Adopted = append(res.Adopted, w.ID)
 			changed = true
 		}
 		for _, key := range sortedKeys(bm) {
 			if _, present := st.BranchMap[key]; !present {
-				st.BranchMap[key] = bm[key]
+				entry := bm[key]
+				if entry.Workspace == "" {
+					entry.Workspace = workspace
+				}
+				st.BranchMap[key] = entry
 				changed = true
 			}
 		}
@@ -135,9 +163,6 @@ func Adopt(source, target string, dryRun bool) (AdoptResult, error) {
 	return res, nil
 }
 
-// sourceItems decodes the source map into its item list and branch_map,
-// converting legacy shapes in memory. A malformed item is reported invalid,
-// not fatal: the live file may be hand-drifted.
 func sourceItems(source string, data map[string]interface{}, res *AdoptResult) ([]fabItem, map[string]BranchMapEntry, error) {
 	bm := map[string]BranchMapEntry{}
 	if err := decodeSection(data, keyBranchMap, &bm); err != nil {
@@ -149,7 +174,7 @@ func sourceItems(source string, data map[string]interface{}, res *AdoptResult) (
 		if items, err = convertLegacy(data, bm); err != nil {
 			return nil, nil, err
 		}
-	} else if list, ok := data[keyTracked].([]interface{}); ok {
+	} else if list, ok := data[keyLegacyTracked].([]interface{}); ok {
 		for i, elem := range list {
 			var fi fabItem
 			b, err := yaml.Marshal(elem)
@@ -175,15 +200,11 @@ func sourceItems(source string, data map[string]interface{}, res *AdoptResult) (
 	return items, bm, nil
 }
 
-// convertFabChange rewrites a retired kind: fab-change item to kind: pane,
-// seeding scope.change = the item's id (a fab-change item's id was the change
-// id by construction — without it the item would never complete) and
-// scope.pane_pid = null.
 func convertFabChange(fi *fabItem) {
 	if fi.Kind != kindLegacyFabChange {
 		return
 	}
-	fi.Kind = KindPane
+	fi.Kind = string(WatchKindPane)
 	if fi.Scope == nil {
 		fi.Scope = map[string]interface{}{}
 	}
@@ -191,39 +212,62 @@ func convertFabChange(fi *fabItem) {
 	fi.Scope["pane_pid"] = nil
 }
 
-// convertItem turns a source item into an rk item: normalize, seed the first
-// note from a note item's text, enforce the note caps (trimming with a
-// warning rather than failing), and validate. A non-empty reason means the
-// item is invalid.
-func convertItem(fi fabItem, res *AdoptResult) (TrackedItem, string) {
-	it := fi.TrackedItem
-	if it.ID == "" {
-		return it, "missing id"
+func convertAdoptItem(fi fabItem, workspace string, res *AdoptResult) (Watch, string) {
+	if fi.ID == "" {
+		return Watch{}, "missing id"
 	}
-	normalizeItem(&it)
-	if it.Kind == KindNote && strings.TrimSpace(fi.Text) != "" {
-		at := it.UpdatedAt
+	wk, err := ParseWatchKind(fi.Kind)
+	if err != nil {
+		return Watch{}, err.Error()
+	}
+	ws := workspace
+	if ws == "" && wk == WatchKindPane {
+		ws = DefaultServer
+	}
+	w := Watch{
+		ID:             fi.ID,
+		Workspace:      ws,
+		Kind:           wk,
+		Probe:          fi.Probe,
+		CheckEvery:     fi.CheckEvery,
+		DoneWhen:       fi.DoneWhen,
+		Then:           fi.Then,
+		Scope:          fi.Scope,
+		Last:           fi.Last,
+		Seen:           fi.Seen,
+		Notes:          fi.Notes,
+		Reported:       fi.Reported,
+		AnsweredNoteAt: fi.AnsweredNoteAt,
+		Quiet:          fi.Quiet,
+		CheckedAt:      fi.CheckedAt,
+		Unchanged:      fi.Unchanged,
+		Failures:       fi.Failures,
+		Paused:         fi.Paused,
+		DoneAt:         fi.DoneAt,
+		AddedAt:        fi.AddedAt,
+		UpdatedAt:      fi.UpdatedAt,
+	}
+	normalizeWatch(&w)
+	if w.Kind == WatchKindNote && strings.TrimSpace(fi.Text) != "" {
+		at := w.UpdatedAt
 		if at == "" {
-			at = it.AddedAt
+			at = w.AddedAt
 		}
 		if at == "" {
 			at = nowRFC3339()
 		}
-		it.Notes = append([]Note{{At: at, By: ByUser, Text: fi.Text}}, it.Notes...)
+		w.Notes = append([]Note{{At: at, By: ByUser, Text: fi.Text}}, w.Notes...)
 	}
-	it.Notes = capNotes(it.ID, it.Notes, res)
-	if it.Kind == KindNote && len(it.Notes) == 0 {
-		return it, "note item has no text"
+	w.Notes = capNotes(w.ID, w.Notes, res)
+	if w.Kind == WatchKindNote && len(w.Notes) == 0 {
+		return w, "note item has no text"
 	}
-	if err := validateItem(it); err != nil {
-		return it, err.Error()
+	if err := validateWatch(w); err != nil {
+		return w, err.Error()
 	}
-	return it, ""
+	return w, ""
 }
 
-// capNotes applies the note caps to imported prose: each text trimmed to
-// NoteTextCap runes, the newest NoteCap notes kept, empty notes dropped —
-// each recorded as a warning.
 func capNotes(id string, notes []Note, res *AdoptResult) []Note {
 	out := make([]Note, 0, len(notes))
 	for _, n := range notes {
@@ -252,20 +296,19 @@ func capNotes(id string, notes []Note, res *AdoptResult) []Note {
 	return out
 }
 
-// --- legacy shapes (conversion only — nothing else carries the old schemas) --
+// --- legacy shapes (conversion only) ---
 
 type monitoredEntry struct {
-	Pane           string   `yaml:"pane"`
-	Repo           string   `yaml:"repo"`
-	Session        string   `yaml:"session"`
-	Stage          string   `yaml:"stage,omitempty"`
-	Agent          string   `yaml:"agent,omitempty"`
-	StopStage      *string  `yaml:"stop_stage"`
-	SpawnedBy      *string  `yaml:"spawned_by"`
-	DependsOn      []string `yaml:"depends_on"`
-	Branch         string   `yaml:"branch"`
-	EnrolledAt     string   `yaml:"enrolled_at"`
-	LastTransition string   `yaml:"last_transition"`
+	Pane           string  `yaml:"pane"`
+	Repo           string  `yaml:"repo"`
+	Session        string  `yaml:"session"`
+	Stage          string  `yaml:"stage,omitempty"`
+	Agent          string  `yaml:"agent,omitempty"`
+	StopStage      *string `yaml:"stop_stage"`
+	SpawnedBy      *string `yaml:"spawned_by"`
+	Branch         string  `yaml:"branch"`
+	EnrolledAt     string  `yaml:"enrolled_at"`
+	LastTransition string  `yaml:"last_transition"`
 }
 
 type autopilotState struct {
@@ -274,19 +317,6 @@ type autopilotState struct {
 	Completed []string `yaml:"completed"`
 	State     *string  `yaml:"state"`
 	Mode      string   `yaml:"mode"`
-}
-
-type watchEntry struct {
-	Enabled      bool                   `yaml:"enabled"`
-	Source       string                 `yaml:"source"`
-	Query        map[string]interface{} `yaml:"query,omitempty"`
-	TargetRepo   string                 `yaml:"target_repo"`
-	StopStage    *string                `yaml:"stop_stage"`
-	Known        []string               `yaml:"known"`
-	Completed    []string               `yaml:"completed"`
-	LastChecked  *string                `yaml:"last_checked"`
-	LastError    *string                `yaml:"last_error"`
-	Instructions string                 `yaml:"instructions,omitempty"`
 }
 
 type legacyNote struct {
@@ -300,10 +330,8 @@ type legacyNote struct {
 
 var legacyKeys = []string{"monitored", "watches", "autopilot", "notes"}
 
-// legacyShape reports whether data is a pre-`tracked` file: any of the four
-// old sections present (non-null) with `tracked` absent.
 func legacyShape(data map[string]interface{}) bool {
-	if t, ok := data[keyTracked]; ok && t != nil {
+	if t, ok := data[keyLegacyTracked]; ok && t != nil {
 		return false
 	}
 	for _, k := range legacyKeys {
@@ -314,8 +342,6 @@ func legacyShape(data map[string]interface{}) bool {
 	return false
 }
 
-// convertLegacy converts a legacy-shaped file's sections to items. A running
-// autopilot queue refuses.
 func convertLegacy(data map[string]interface{}, bm map[string]BranchMapEntry) ([]fabItem, error) {
 	ap := autopilotState{}
 	if err := decodeSection(data, "autopilot", &ap); err != nil {
@@ -328,8 +354,6 @@ func convertLegacy(data map[string]interface{}, bm map[string]BranchMapEntry) ([
 	now := nowRFC3339()
 	items := []fabItem{}
 
-	// monitored.<id> → pane items (scope from the entry fields, scope.change
-	// seeded from the id, checked_at = last_transition).
 	monitored := map[string]monitoredEntry{}
 	if err := decodeSection(data, "monitored", &monitored); err != nil {
 		return nil, err
@@ -338,19 +362,8 @@ func convertLegacy(data map[string]interface{}, bm map[string]BranchMapEntry) ([
 		items = append(items, convertMonitored(id, monitored[id]))
 	}
 
-	// watches.<name> → linear/slack agent items (seen = known ∪ completed,
-	// then = instructions, a disabled watch converts paused).
-	watches := map[string]watchEntry{}
-	if err := decodeSection(data, "watches", &watches); err != nil {
-		return nil, err
-	}
-	for _, name := range sortedKeys(watches) {
-		items = append(items, convertWatch(name, watches[name], now))
-	}
-
 	items = convertAutopilotQueue(items, ap, bm, now)
 
-	// Open notes → kind: note items keeping their ids; resolved dropped.
 	notes := []legacyNote{}
 	if err := decodeSection(data, "notes", &notes); err != nil {
 		return nil, err
@@ -364,17 +377,14 @@ func convertLegacy(data map[string]interface{}, bm map[string]BranchMapEntry) ([
 			scope["refs"] = n.Refs
 		}
 		items = append(items, fabItem{
-			TrackedItem: TrackedItem{
-				ID:        n.ID,
-				Kind:      KindNote,
-				Probe:     ProbeSpec{Mode: probeNone},
-				DependsOn: []string{},
-				Scope:     scope,
-				Last:      map[string]interface{}{},
-				AddedAt:   n.CreatedAt,
-				UpdatedAt: n.UpdatedAt,
-			},
-			Text: n.Text,
+			ID:        n.ID,
+			Kind:      string(WatchKindNote),
+			Probe:     ProbeSpec{Mode: probeNone},
+			Scope:     scope,
+			Last:      map[string]interface{}{},
+			AddedAt:   n.CreatedAt,
+			UpdatedAt: n.UpdatedAt,
+			Text:      n.Text,
 		})
 	}
 	return items, nil
@@ -388,7 +398,7 @@ func setScopeString(scope map[string]interface{}, key, s string) {
 
 func convertMonitored(id string, e monitoredEntry) fabItem {
 	scope := paneScope()
-	scope["change"] = id // a monitored entry's id is its change id
+	scope["change"] = id
 	setScopeString(scope, "pane", e.Pane)
 	setScopeString(scope, "repo", e.Repo)
 	setScopeString(scope, "session", e.Session)
@@ -405,69 +415,18 @@ func convertMonitored(id string, e monitoredEntry) fabItem {
 	if e.LastTransition != "" {
 		checkedAt = &e.LastTransition
 	}
-	dependsOn := e.DependsOn
-	if dependsOn == nil {
-		dependsOn = []string{}
-	}
-	return fabItem{TrackedItem: TrackedItem{
+	return fabItem{
 		ID:        id,
-		Kind:      KindPane,
+		Kind:      string(WatchKindPane),
 		Probe:     ProbeSpec{Mode: probePane},
-		DependsOn: dependsOn,
 		Scope:     scope,
 		Last:      map[string]interface{}{},
 		CheckedAt: checkedAt,
 		AddedAt:   e.EnrolledAt,
 		UpdatedAt: e.LastTransition,
-	}}
+	}
 }
 
-func convertWatch(name string, w watchEntry, now string) fabItem {
-	instruction := fmt.Sprintf("check %s for new items; report new ids not in seen", w.Source)
-	if len(w.Query) > 0 {
-		instruction = fmt.Sprintf("check %s for new items matching query %v; report new ids not in seen", w.Source, w.Query)
-	}
-	scope := map[string]interface{}{
-		"repo":       w.TargetRepo,
-		"stop_stage": nil,
-		"query":      nil,
-	}
-	if w.StopStage != nil {
-		scope["stop_stage"] = *w.StopStage
-	}
-	if len(w.Query) > 0 {
-		scope["query"] = w.Query
-	}
-	seen := unionStrings(w.Known, w.Completed)
-	if len(seen) > seenCap {
-		seen = seen[len(seen)-seenCap:]
-	}
-	checkEvery := checkEveryDefaultText
-	item := TrackedItem{
-		ID:         name,
-		Kind:       w.Source,
-		Probe:      ProbeSpec{Mode: probeAgent, Instruction: instruction},
-		CheckEvery: &checkEvery,
-		DependsOn:  []string{},
-		Scope:      scope,
-		Last:       map[string]interface{}{},
-		Seen:       seen,
-		CheckedAt:  w.LastChecked,
-		Paused:     !w.Enabled,
-		AddedAt:    now,
-		UpdatedAt:  now,
-	}
-	if w.Instructions != "" {
-		item.Then = &w.Instructions
-	}
-	return fabItem{TrackedItem: item}
-}
-
-// convertAutopilotQueue folds the not-yet-completed queue entries into items:
-// an entry already converted from monitored gains merge_mode (and a chain dep
-// when it has none); a queue-only entry becomes a pane-less pane item
-// (pending/held). Chaining follows the nearest same-repo predecessor rule,
-// with a cross-repo entry chained to its immediate predecessor.
 func convertAutopilotQueue(items []fabItem, ap autopilotState, bm map[string]BranchMapEntry, now string) []fabItem {
 	if len(ap.Queue) == 0 {
 		return items
@@ -476,34 +435,9 @@ func convertAutopilotQueue(items []fabItem, ap autopilotState, bm map[string]Bra
 	for _, id := range ap.Completed {
 		completed[id] = true
 	}
-	mode := ap.Mode
-	if mode == "" {
-		mode = defaultMergeMode
-	}
-	repoOf := func(id string) string {
-		for _, it := range items {
-			if it.ID == id {
-				return scopeString(it.Scope, "repo")
-			}
-		}
-		return bm[id].Repo
-	}
-	var pending []string // not-completed queue entries seen so far, in order
 	for _, id := range ap.Queue {
 		if completed[id] {
 			continue
-		}
-		pred := ""
-		if repo := repoOf(id); repo != "" {
-			for i := len(pending) - 1; i >= 0; i-- {
-				if repoOf(pending[i]) == repo {
-					pred = pending[i]
-					break
-				}
-			}
-		}
-		if pred == "" && len(pending) > 0 {
-			pred = pending[len(pending)-1]
 		}
 		idx := -1
 		for i := range items {
@@ -513,47 +447,23 @@ func convertAutopilotQueue(items []fabItem, ap autopilotState, bm map[string]Bra
 			}
 		}
 		if idx >= 0 {
-			items[idx].Scope["merge_mode"] = mode
-			if len(items[idx].DependsOn) == 0 && pred != "" {
-				items[idx].DependsOn = []string{pred}
-			}
-		} else {
-			scope := paneScope()
-			scope["change"] = id // a queue entry's id is its change id
-			setScopeString(scope, "repo", repoOf(id))
-			setScopeString(scope, "branch", bm[id].Branch)
-			scope["merge_mode"] = mode
-			deps := []string{}
-			if pred != "" {
-				deps = []string{pred}
-			}
-			items = append(items, fabItem{TrackedItem: TrackedItem{
-				ID:        id,
-				Kind:      KindPane,
-				Probe:     ProbeSpec{Mode: probePane},
-				DependsOn: deps,
-				Scope:     scope,
-				Last:      map[string]interface{}{},
-				AddedAt:   now,
-				UpdatedAt: now,
-			}})
+			continue
 		}
-		pending = append(pending, id)
+		scope := paneScope()
+		scope["change"] = id
+		setScopeString(scope, "repo", bm[id].Repo)
+		setScopeString(scope, "branch", bm[id].Branch)
+		items = append(items, fabItem{
+			ID:        id,
+			Kind:      string(WatchKindPane),
+			Probe:     ProbeSpec{Mode: probePane},
+			Scope:     scope,
+			Last:      map[string]interface{}{},
+			AddedAt:   now,
+			UpdatedAt: now,
+		})
 	}
 	return items
-}
-
-// unionStrings concatenates the lists deduped, first occurrence winning.
-func unionStrings(a, b []string) []string {
-	out := []string{}
-	seen := map[string]bool{}
-	for _, s := range append(append([]string{}, a...), b...) {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -23,15 +23,15 @@ const (
 
 // seedItem stores a note-kind item with explicit notes (the operator package's
 // own clock would stamp real time) and applies mutate.
-func (r *rig) seedItem(id string, notes []operator.Note, mutate func(*operator.TrackedItem)) {
+func (r *rig) seedItem(id string, notes []operator.Note, mutate func(*operator.Watch)) {
 	r.t.Helper()
 	r.addNoteItem(id)
 	err := operator.Mutate(r.statePath, func(st *operator.State) error {
-		for i := range st.Tracked {
-			if st.Tracked[i].ID == id {
-				st.Tracked[i].Notes = notes
+		for i := range st.Watches {
+			if st.Watches[i].ID == id {
+				st.Watches[i].Notes = notes
 				if mutate != nil {
-					mutate(&st.Tracked[i])
+					mutate(&st.Watches[i])
 				}
 			}
 		}
@@ -42,19 +42,19 @@ func (r *rig) seedItem(id string, notes []operator.Note, mutate func(*operator.T
 	}
 }
 
-func (r *rig) item(id string) operator.TrackedItem {
+func (r *rig) item(id string) operator.Watch {
 	r.t.Helper()
 	st, err := operator.Load(r.statePath)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	for _, it := range st.Tracked {
-		if it.ID == id {
-			return it
+	for _, w := range st.Watches {
+		if w.ID == id {
+			return w
 		}
 	}
-	r.t.Fatalf("no item %s", id)
-	return operator.TrackedItem{}
+	r.t.Fatalf("no watch %s", id)
+	return operator.Watch{}
 }
 
 func userAt(at string) []operator.Note {
@@ -134,7 +134,7 @@ func TestExecFailedRunsAnswerNothing(t *testing.T) {
 			}
 			// The failure note leaves the instruction pending and still a judgment reason.
 			state, _ := operator.Load(r.statePath)
-			set, _ := judgmentSet(nil, nil, state, nil, nil)
+			set, _ := judgmentSet(nil, nil, state, testServer)
 			if _, ok := reasonsOf(set, "a"); !ok {
 				t.Error("the instruction stopped being a judgment reason after a failed run")
 			}
@@ -155,14 +155,14 @@ func TestExecInstructionWrittenDuringTheRunStaysPending(t *testing.T) {
 		t.Errorf("pending = %q %v, want the mid-run note pending", at, ok)
 	}
 	state, _ := operator.Load(r.statePath)
-	if set, _ := judgmentSet(nil, nil, state, nil, nil); len(set) != 1 {
+	if set, _ := judgmentSet(nil, nil, state, testServer); len(set) != 1 {
 		t.Errorf("judgment = %+v, want the mid-run note to bring the item back", set)
 	}
 }
 
 func TestExecNeverMovesAnsweredNoteAtBackwards(t *testing.T) {
 	r := newRig(t)
-	r.seedItem("a", userAt(lifeBefore), func(it *operator.TrackedItem) { it.AnsweredNoteAt = "2026-11-12T10:10:00Z" })
+	r.seedItem("a", userAt(lifeBefore), func(w *operator.Watch) { w.AnsweredNoteAt = "2026-11-12T10:10:00Z" })
 	lifecycleExec(t, r, []ChangeRecord{{ID: "a", Reasons: []string{"due 5m"}}}, cleanScript)
 	if got := r.item("a").AnsweredNoteAt; got != "2026-11-12T10:10:00Z" {
 		t.Errorf("answered_note_at = %q, want it unchanged", got)
@@ -171,12 +171,12 @@ func TestExecNeverMovesAnsweredNoteAtBackwards(t *testing.T) {
 
 func TestExecMechanicalOnlyEndWritesNothing(t *testing.T) {
 	r := newRig(t)
-	r.seedItem("a", userAt(lifeBefore), func(it *operator.TrackedItem) {
-		it.AnsweredNoteAt = lifeBefore
-		it.Quiet = &operator.QuietStreak{Kinds: map[string]int{"due": 2}, At: lifeBefore}
+	r.seedItem("a", userAt(lifeBefore), func(w *operator.Watch) {
+		w.AnsweredNoteAt = lifeBefore
+		w.Quiet = &operator.QuietStreak{Kinds: map[string]int{"due": 2}, At: lifeBefore}
 	})
 	// The only change is mechanical and every instruction is already answered.
-	r.seedItem("b", userAt(lifeBefore), func(it *operator.TrackedItem) { it.AnsweredNoteAt = lifeBefore })
+	r.seedItem("b", userAt(lifeBefore), func(w *operator.Watch) { w.AnsweredNoteAt = lifeBefore })
 	res, rec, _ := lifecycleExec(t, r, []ChangeRecord{{ID: "b", Reasons: []string{"stage_advance apply→review"}}}, "touch "+filepath.Join(t.TempDir(), "x"))
 	if res.Outcome != "mechanical · 0 actions" || rec.Judgment != nil {
 		t.Fatalf("result = %+v record judgment = %+v, want a mechanical end", res, rec.Judgment)
@@ -300,7 +300,7 @@ func TestReplayStandingInstructionsReachAtMostOneRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		set, suppressed := judgmentSet([]ChangeRecord{{ID: "gig-pane", Reasons: []string{"due 5m"}}}, nil, state, nil, nil)
+		set, suppressed := judgmentSet([]ChangeRecord{{ID: "gig-pane", Reasons: []string{"due 5m"}}}, nil, state, "")
 		suppressedFires += len(suppressed)
 		if len(set) == 0 {
 			continue

@@ -53,18 +53,16 @@ Every user utterance maps to one `xk operator track` verb; compose flags, never 
 xk operator track add w1 --kind pane --pane %222 --repo /src/app --session work     # track an agent pane
 xk operator track add pr-913 --kind github-pr --scope '{"repo":"/src/app","pr":913}' --check-every 2m --then 'spawn n34 via /fab-fff'
 xk operator track add deploy --kind shell --argv ./probe.sh --fields status --check-every 2m --done-when 'status == "green"'
-xk operator track add watch-bugs --kind linear --instruction 'list new DEV bugs' --scope '{"repo":"/src/app","query":{"team":"DEV"}}' --then 'spawn into /src/app'
 xk operator track add remember --kind note --text "prefer squash merges on this repo"
-xk operator track update pr-913 --check-every 10m --depends-on pr-900
-xk operator track pause watch-bugs     # and: resume watch-bugs
+xk operator track update pr-913 --check-every 10m
+xk operator track pause pr-913     # and: resume pr-913
 xk operator track note w1 "user wants tests green before the PR" --by chat
 xk operator track list [--kind pane] [--json]
 xk operator track show w1 [--json]     # one item, every note
 xk operator track rm pr-913
-xk operator track observe watch-bugs --json '{"new":["DEV-9"]}' --seen DEV-9   # an agent probe's result
 ```
 
-Kinds: `pane`, `github-pr`, `linear`, `slack`, `shell`, `task`, `note`. Each kind has one probe mode; `done_when` is `<path> == <json>` clauses joined by ` and `. "Track %222" is one `add`, no questions: the id is the change id the pane already has, else its window or worktree name. `list` shows `id · kind · state · checked · next` with states `done, paused, held, pending, stale, live, watching`.
+Kinds: `pane`, `github-pr`, `shell`, `note`. Each kind has one probe mode; `done_when` is `<path> == <json>` clauses joined by ` and `. Standalone `depends_on` queues and retired kinds (`linear`, `slack`, `task`) are removed per decision D2 (use Linear Plan Machine for multi-step DAGs). "Track %222" is one `add`, no questions: the id is the change id the pane already has, else its window or worktree name. `list` shows `id · kind · state · checked · next` with states `done, paused, pending, live, watching, watching-pr`.
 
 ## Notes are the memory
 

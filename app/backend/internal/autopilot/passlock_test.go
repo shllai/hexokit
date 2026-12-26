@@ -13,20 +13,16 @@ import (
 )
 
 const (
-	lockHelperEnv = "AUTOPILOT_PASS_LOCK_HELPER"
-	// lockHelperTimeout bounds the child: the context kills it, which also
-	// ends the read of its stdout if it never announces the lock.
+	lockHelperEnv     = "AUTOPILOT_PASS_LOCK_HELPER"
 	lockHelperTimeout = 30 * time.Second
 )
 
-// TestPassLockHolderProcess is the child of TestPassLockIsReleasedOnProcessDeath:
-// it takes the lock, announces it, and waits to be killed.
 func TestPassLockHolderProcess(t *testing.T) {
 	path := os.Getenv(lockHelperEnv)
 	if path == "" {
 		t.Skip("helper process only")
 	}
-	if _, busy, err := acquirePassLock(path); err != nil || busy {
+	if _, busy, err := acquirePassLock(path, "ws"); err != nil || busy {
 		os.Exit(3)
 	}
 	os.Stdout.WriteString("locked\n")
@@ -35,16 +31,24 @@ func TestPassLockHolderProcess(t *testing.T) {
 
 func holdPassLock(t *testing.T, h *harness) {
 	t.Helper()
-	release, busy, err := acquirePassLock(h.env.StatePath)
+	release, busy, err := acquirePassLock(h.env.StatePath, h.env.Server)
 	if err != nil || busy {
 		t.Fatalf("fixture lock: busy=%v err=%v", busy, err)
 	}
 	t.Cleanup(release)
 }
 
-func TestPassLockPathSitsBesideTheStateFile(t *testing.T) {
-	if got := passLockPath("/state/operator/work.yaml"); got != "/state/operator/work.autopilot.lock" {
+func TestPassLockPathIsPerWorkspaceBesideStateYAML(t *testing.T) {
+	got, err := passLockPath("/state/operator/state.yaml", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/state/operator/pass-work.lock" {
 		t.Fatalf("lock path = %q", got)
+	}
+	gotDef, err := passLockPath("/state/operator/state.yaml", "")
+	if err != nil || gotDef != "/state/operator/pass-default.lock" {
+		t.Fatalf("default lock path = %q, %v", gotDef, err)
 	}
 }
 
@@ -61,11 +65,10 @@ func TestBusyPassDoesNothing(t *testing.T) {
 	h.run.reset()
 	h.panes.panes = nil
 
-	verbs := map[string]func() (*StepResult, error){
+	for name, verb := range map[string]func() (*StepResult, error){
 		"step": func() (*StepResult, error) { return Step(context.Background(), h.env) },
 		"stop": func() (*StepResult, error) { return Stop(context.Background(), h.env) },
-	}
-	for name, verb := range verbs {
+	} {
 		res, err := verb()
 		if err != nil || res == nil || !res.Busy || len(res.Actions) != 0 || len(res.Escalations) != 0 {
 			t.Fatalf("%s: res=%+v err=%v", name, res, err)
@@ -73,10 +76,10 @@ func TestBusyPassDoesNothing(t *testing.T) {
 	}
 	after, err := os.ReadFile(h.env.StatePath)
 	if err != nil || string(after) != string(before) {
-		t.Fatalf("a busy pass wrote the state file (err %v)", err)
+		t.Fatalf("busy pass wrote state file (err %v)", err)
 	}
 	if len(h.run.calls) != 0 || len(h.spawn.reqs) != 0 {
-		t.Fatalf("a busy pass ran subprocesses: %q %+v", h.run.calls, h.spawn.reqs)
+		t.Fatalf("busy pass ran subprocesses: %q %+v", h.run.calls, h.spawn.reqs)
 	}
 }
 
@@ -86,28 +89,27 @@ func TestPassLockIsReleasedWhenThePassReturns(t *testing.T) {
 		t.Fatal("first pass busy")
 	}
 	if res := h.step(); res.Busy {
-		t.Fatal("the lock outlived the pass")
+		t.Fatal("lock outlived pass")
 	}
-	// An erroring pass releases it too.
-	write(t, h.env.StatePath, "tracked: [broken")
+	write(t, h.env.StatePath, "attempts: [broken")
 	if _, err := Step(context.Background(), h.env); err == nil {
-		t.Fatal("fixture: expected the pass to fail")
+		t.Fatal("expected pass to fail")
 	}
-	release, busy, err := acquirePassLock(h.env.StatePath)
+	release, busy, err := acquirePassLock(h.env.StatePath, h.env.Server)
 	if err != nil || busy {
-		t.Fatalf("lock held after a failed pass: busy=%v err=%v", busy, err)
+		t.Fatalf("lock held after failed pass: busy=%v err=%v", busy, err)
 	}
 	release()
 }
 
-func TestPassLockIsPerServer(t *testing.T) {
+func TestPassLockIsPerWorkspaceOnSameStateYAML(t *testing.T) {
 	h := newHarness(t)
 	holdPassLock(t, h)
 	other := h.env
-	other.StatePath = filepath.Join(t.TempDir(), "operator", "other.yaml")
+	other.Server = "other-ws"
 	res, err := Step(context.Background(), other)
 	if err != nil || res.Busy {
-		t.Fatalf("another server's pass was busy: res=%+v err=%v", res, err)
+		t.Fatalf("distinct workspace on same state.yaml was blocked: res=%+v err=%v", res, err)
 	}
 }
 
@@ -128,7 +130,7 @@ func TestDryRunAndReadsTakeNoPassLockQueueReportsBusy(t *testing.T) {
 		t.Fatalf("queue error = %v, want busy", err)
 	}
 	if h.has("b") {
-		t.Fatal("queue wrote while the pass lock was held")
+		t.Fatal("queue wrote while pass lock held")
 	}
 }
 
@@ -148,16 +150,16 @@ func TestPassLockIsReleasedOnProcessDeath(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil || !strings.HasPrefix(line, "locked") {
-		t.Fatalf("helper did not take the lock: %q %v", line, err)
+		t.Fatalf("helper did not take lock: %q %v", line, err)
 	}
-	if _, busy, err := acquirePassLock(statePath); err != nil || !busy {
-		t.Fatalf("a held lock was acquirable: busy=%v err=%v", busy, err)
+	if _, busy, err := acquirePassLock(statePath, "ws"); err != nil || !busy {
+		t.Fatalf("held lock was acquirable: busy=%v err=%v", busy, err)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	release, busy, err := acquirePassLock(statePath)
+	release, busy, err := acquirePassLock(statePath, "ws")
 	if err != nil || busy {
-		t.Fatalf("the OS did not release the lock of a dead process: busy=%v err=%v", busy, err)
+		t.Fatalf("OS did not release lock of dead process: busy=%v err=%v", busy, err)
 	}
 	release()
 }

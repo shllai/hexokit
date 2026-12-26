@@ -1,18 +1,13 @@
-// Package autopilot is the operator's deterministic queue engine: the git, gh
-// and wt choreography behind `rk operator autopilot`. Durable intent lives in
-// the per-server engine file; the tracked ledger carries projections and check
-// facts only. Every lock-holding verb runs under one pass lock and writes the
-// engine file atomically before returning.
+// Package autopilot is the operator's deterministic attempt engine: the git,
+// gh and wt choreography behind `xk operator autopilot`. Durable state lives
+// directly in the host-level operator state.yaml (`attempts` section) with zero
+// projection sync. Every lock-holding verb runs under a per-workspace pass lock
+// and mutates state.yaml atomically before returning.
 //
-// A pass is observe → derive → decide → execute. Observe reads engine state,
-// projections, and external facts; derive computes a status per item; decide
-// picks at most one rule-table action per item; executors apply those actions
-// in engine order. Statuses are derived each pass rather than stored. PR
-// readying, arming, merging and recovery are the operator run's work, not the
-// engine's.
-//
-// Escalations are reported in the result, written as by: run notes on ledger
-// projections, and sent through Env.Notify once per engine-file dedupe key.
+// A pass is observe → derive → decide → execute. Observe reads attempts from
+// state.yaml, pane snapshots, and external facts; derive computes a status per
+// attempt; decide picks at most one rule-table action per attempt (Q1–Q5);
+// executors apply those actions in order.
 package autopilot
 
 import (
@@ -28,8 +23,7 @@ import (
 	"hexokit/internal/stdioexec"
 )
 
-// Subprocess bounds by class (Constitution I): the engine's calls are local or
-// single API calls; wt does the fetching.
+// Subprocess bounds by class (Constitution I).
 const (
 	gitTimeout     = 30 * time.Second
 	ghTimeout      = 30 * time.Second
@@ -39,8 +33,7 @@ const (
 )
 
 // Runner executes one argv in dir and returns stdout. A non-zero exit is an
-// *ExecError, and stdout is still returned: `gh pr checks` reports failing
-// checks through its exit status while printing the JSON.
+// *ExecError, and stdout is still returned.
 type Runner interface {
 	Run(ctx context.Context, dir string, argv ...string) (string, error)
 }
@@ -121,36 +114,18 @@ type Panes interface {
 
 // SpawnRequest is one agent window: a worktree of Repo, prepared, then a tab.
 type SpawnRequest struct {
-	Repo    string
-	Session string
-	// EnsureSession asks the spawner to create Session when it is absent and
-	// join it when present; unset, Session is a landing session that already
-	// exists.
-	EnsureSession bool
-	WorktreeName  string
-	// BaseRef is the new branch's start point, `origin/<base>`: the spawner has
-	// wt fetch and resolve it, and the SHA wt pinned comes back as
-	// SpawnResult.BaseSHA. wt sets upstream tracking on a branch cut from a
-	// remote-tracking ref, so the spawner suppresses it — fab's /git-pr pushes
-	// a branch without an upstream with `push -u origin <branch>`, where a
-	// tracking branch would take a bare `git push` to its base. NewBranch names
-	// the branch when it differs from the worktree name.
-	BaseRef   string
-	NewBranch string
-	// CheckoutBranch puts the worktree on an existing branch (respawn).
-	// ExistingWorktree opens the window in a worktree that already holds the
-	// branch instead, since git refuses a second checkout.
+	Repo             string
+	Session          string
+	EnsureSession    bool
+	WorktreeName     string
+	BaseRef          string
+	NewBranch        string
 	CheckoutBranch   string
 	ExistingWorktree string
-	// Prompt is the canonical `/skill args` form or plain text; "" is a bare
-	// agent. Prepare runs in the new worktree before any window opens, and an
-	// error rolls the worktree back.
-	Prompt  string
-	Prepare func(ctx context.Context, worktree string) error
-	// Note marks the window: `@rk_win_marker` auto plus this note.
-	Note string
-	// Opened persists the pane before any further spawn work.
-	Opened func(SpawnResult) error
+	Prompt           string
+	Prepare          func(ctx context.Context, worktree string) error
+	Note             string
+	Opened           func(SpawnResult) error
 }
 
 // SpawnResult identifies the opened window.
@@ -160,9 +135,7 @@ type SpawnResult struct {
 	WindowID     string
 	WorktreePath string
 	Branch       string
-	// BaseSHA is the commit wt cut the new branch from, as its receipt states
-	// it ("" for a respawn, which cuts nothing).
-	BaseSHA string
+	BaseSHA      string
 }
 
 // Spawner opens agent windows. The production implementation is RiffSpawner
@@ -171,8 +144,7 @@ type Spawner interface {
 	Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error)
 }
 
-// Env is everything a verb needs. Run, Spawn, Panes and Session are seams;
-// tests inject fakes, and cmd/xk wires the production ones.
+// Env is everything a verb needs.
 type Env struct {
 	Server    string
 	StatePath string
@@ -181,10 +153,8 @@ type Env struct {
 	Panes     Panes
 	// HostPaneCwds lists the working directory of every pane on the host, which
 	// guards a worktree against being entered under another workspace's agent.
-	// Nil limits the look to Panes.
 	HostPaneCwds func(ctx context.Context) ([]string, error)
-	// Session resolves the tmux session a repo's windows land in (the
-	// role-aware default `rk tab new` uses).
+	// Session resolves the tmux session a repo's windows land in.
 	Session func(ctx context.Context, repo string) (string, error)
 	DryRun  bool
 	Now     func() time.Time
@@ -199,6 +169,10 @@ func (e Env) now() time.Time {
 		return e.Now()
 	}
 	return time.Now()
+}
+
+func (e Env) workspace() string {
+	return operator.ServerLabel(e.Server)
 }
 
 // Action kinds reported by the verbs.
@@ -229,9 +203,7 @@ type Escalation struct {
 
 // StepResult is what one verb pass did.
 type StepResult struct {
-	DryRun bool `json:"dry_run,omitempty"`
-	// Busy: another pass holds the server's pass lock, so this call did
-	// nothing.
+	DryRun      bool         `json:"dry_run,omitempty"`
 	Busy        bool         `json:"busy,omitempty"`
 	Actions     []Action     `json:"actions"`
 	Escalations []Escalation `json:"escalations"`
@@ -241,13 +213,10 @@ func newResult(dry bool) *StepResult {
 	return &StepResult{DryRun: dry, Actions: []Action{}, Escalations: []Escalation{}}
 }
 
-// engine is one verb's working context.
 type engine struct {
-	env  Env
-	res  *StepResult
-	meta map[string]*repoMeta
-	// readOnly is the status view: failures are collected in warnings, never
-	// reported as escalations and never written as notes.
+	env      Env
+	res      *StepResult
+	meta     map[string]*repoMeta
 	readOnly bool
 	warnings []string
 }
@@ -256,15 +225,14 @@ func newEngine(env Env) *engine {
 	return &engine{env: env, res: newResult(env.DryRun), meta: map[string]*repoMeta{}}
 }
 
+func (e *engine) workspace() string { return e.env.workspace() }
+
 func (e *engine) act(kind, item, detail string) {
 	e.res.Actions = append(e.res.Actions, Action{Kind: kind, Item: item, Detail: detail})
 }
 
-// escalate records an escalation and, once per distinct reason, a note on the
-// item, so a retried step does not repeat itself in the ledger.
 func (e *engine) escalate(id, reason string) { e.escalateAs(id, escalationKey(reason), reason) }
 
-// escalateAs is escalate with an explicit dedupe key supplied by the row.
 func (e *engine) escalateAs(id, key, reason string) {
 	if e.readOnly {
 		e.warnings = append(e.warnings, id+": "+reason)
@@ -276,32 +244,43 @@ func (e *engine) escalateAs(id, key, reason string) {
 	}
 }
 
-// patch applies fn to the item with id, re-read under the lock. An item
-// removed since the load is an error: no advancing action may be acknowledged.
-func (e *engine) patch(id string, fn func(*operator.TrackedItem)) error {
-	return e.mutateEngine(func(st *engineState) error {
-		item, ok := st.find(id)
-		if !ok {
+// load reads state.yaml, escalating on failure when associated with ids.
+func (e *engine) load(ids ...string) (*operator.State, error) {
+	st, err := operator.Load(e.env.StatePath)
+	if err != nil {
+		id := ""
+		if len(ids) > 0 {
+			id = ids[0]
+		}
+		e.escalate(id, "state load failed: "+err.Error())
+		return nil, err
+	}
+	return st, nil
+}
+
+// patch applies fn directly to the Attempt with id inside state.yaml under
+// state.yaml.lock.
+func (e *engine) patch(id string, fn func(*operator.Attempt)) error {
+	if e.env.DryRun {
+		return nil
+	}
+	return operator.Mutate(e.env.StatePath, func(st *operator.State) error {
+		idx := operator.IndexOfAttempt(st.Attempts, id)
+		if idx < 0 {
 			return fmt.Errorf("item %s is no longer tracked", id)
 		}
-		it := item.tracked()
-		fn(&it)
-		it.UpdatedAt = operator.NowRFC3339()
-		applyEngineItem(item, it, item.Projected)
+		a := &st.Attempts[idx]
+		fn(a)
+		a.UpdatedAt = operator.NowRFC3339()
 		return nil
 	})
 }
 
-// escalatedSeen reports whether the item's structured escalation record already
-// holds key. Decisions read this map, never note text.
-func escalatedSeen(it operator.TrackedItem, key string) bool {
-	seen, _ := it.Scope[scopeEscalated].(map[string]interface{})
-	_, ok := seen[key]
+func escalatedSeen(a operator.Attempt, key string) bool {
+	_, ok := a.Escalated[key]
 	return ok
 }
 
-// escalationKey bounds a reason to the note cap so the record and the note
-// carry the same text.
 func escalationKey(reason string) string {
 	if r := []rune(reason); len(r) > operator.NoteTextCap {
 		return string(r[:operator.NoteTextCap])
@@ -309,63 +288,48 @@ func escalationKey(reason string) string {
 	return reason
 }
 
-// recordEscalation stores the engine-file dedupe key first. Only that first
-// sighting writes a run note and sends a notification; a missing projection
-// after a successful earlier projection is deliberately not recreated.
+// recordEscalation stores the dedupe key in attempt.Escalated and appends the
+// by: run note into attempt.Notes in one atomic Mutate, then sends Env.Notify
+// on first sighting.
 func (e *engine) recordEscalation(id, key, reason, fp string) error {
 	if id == "" {
 		e.notifyEscalation(id, reason)
 		return nil
 	}
-	if fp != "" {
-		st, err := e.load(id)
-		if err != nil {
-			return err
-		}
-		i := operator.IndexOf(st.Tracked, id)
-		if i < 0 || fingerprint(st.Tracked[i]) != fp {
-			return errItemChanged
-		}
+	if e.env.DryRun {
+		return nil
 	}
 	first := false
-	var tracked operator.TrackedItem
-	if err := e.mutateEngine(func(st *engineState) error {
-		item, ok := st.find(id)
-		if !ok {
-			return fmt.Errorf("item %s is no longer in the engine state", id)
+	err := operator.Mutate(e.env.StatePath, func(st *operator.State) error {
+		idx := operator.IndexOfAttempt(st.Attempts, id)
+		if idx < 0 {
+			return fmt.Errorf("item %s is no longer in state", id)
 		}
-		tracked = item.tracked()
-		if escalatedSeen(tracked, key) {
-			return nil
+		a := &st.Attempts[idx]
+		if fp != "" && fingerprint(*a) != fp {
+			return errItemChanged
 		}
-		if item.Escalated == nil {
-			item.Escalated = map[string]interface{}{}
+		if escalatedSeen(*a, key) {
+			return operator.ErrNoWrite
 		}
-		item.Escalated[key] = operator.NowRFC3339()
+		if a.Escalated == nil {
+			a.Escalated = map[string]interface{}{}
+		}
+		a.Escalated[key] = operator.NowRFC3339()
+		if err := operator.AppendNoteSlice(&a.Notes, operator.ByRun, escalationKey("escalated: "+reason)); err != nil {
+			return err
+		}
+		a.UpdatedAt = operator.NowRFC3339()
 		first = true
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	if !first {
-		return nil
+	if first {
+		e.notifyEscalation(id, reason)
 	}
-	var noteErr error
-	_, present, err := e.projection(id)
-	if err != nil {
-		noteErr = err
-	} else if !present && scopeBool(tracked, scopeProjected) {
-		// A user removed the projection: notify only and keep managing the engine item.
-	} else {
-		if !present {
-			noteErr = e.upsertProjection(tracked)
-		}
-		if noteErr == nil {
-			noteErr = operator.AddNote(e.env.StatePath, id, operator.ByRun, escalationKey("escalated: "+reason))
-		}
-	}
-	e.notifyEscalation(id, reason)
-	return noteErr
+	return nil
 }
 
 func (e *engine) notifyEscalation(id, reason string) {
@@ -392,7 +356,6 @@ func (e *engine) gh(ctx context.Context, dir string, args ...string) (string, er
 	return e.run(ctx, dir, append([]string{"gh"}, args...)...)
 }
 
-// stderrOf returns the process's own message for an error ("" when none).
 func stderrOf(err error) string {
 	var ee *ExecError
 	if errors.As(err, &ee) && strings.TrimSpace(ee.Stderr) != "" {
@@ -404,9 +367,6 @@ func stderrOf(err error) string {
 	return ""
 }
 
-// errItemChanged marks a write refused because the item no longer carries what
-// the pass observed: external writes win.
 var errItemChanged = errors.New("item changed externally")
 
-// nowUnix is the window-note clock.
 func nowUnix() int64 { return time.Now().Unix() }

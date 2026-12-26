@@ -26,6 +26,7 @@ import (
 	"hexokit/internal/daemon"
 	"hexokit/internal/homemigrate"
 	"hexokit/internal/mcp"
+	"hexokit/internal/operator"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/selfpath"
 	"hexokit/internal/sessions"
@@ -333,6 +334,17 @@ To run HexoKit as a background daemon, see 'xk daemon start' (and the rest of th
 
 func runServe(cmd *cobra.Command, args []string) error {
 		migrateHomesUnlessDev()
+		if !daemonPortBusyFn() {
+			if hostStatePath, err := operator.HostStatePath(); err != nil {
+				slog.Warn("operator state migration skipped: state path unresolvable", "err", err)
+			} else if res, err := operator.MigrateLegacy(hostStatePath); err != nil {
+				slog.Warn("operator legacy state migration failed", "path", hostStatePath, "err", err)
+			} else {
+				for _, w := range res.Warnings {
+					slog.Warn("operator legacy migration warning", "detail", w)
+				}
+			}
+		}
 		cfg := config.Load()
 
 		// Three-state managed tmux.conf refresh before starting (daemon start is

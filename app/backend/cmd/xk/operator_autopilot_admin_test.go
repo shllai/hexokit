@@ -1,9 +1,12 @@
 package main
 
 import (
-	"github.com/spf13/cobra"
 	"strings"
 	"testing"
+
+	"hexokit/internal/operator"
+
+	"github.com/spf13/cobra"
 )
 
 func TestAutopilotRemoveAndResumeCommands(t *testing.T) {
@@ -16,8 +19,8 @@ func TestAutopilotRemoveAndResumeCommands(t *testing.T) {
 		if err != nil || !strings.Contains(out, `"removed"`) || !strings.Contains(out, `"q1"`) {
 			t.Fatalf("rm = %q, err=%v", out, err)
 		}
-		if engine := readCLIEngine(t, path); len(engine.Queue) != 0 {
-			t.Fatalf("queue = %+v", engine.Queue)
+		if st, err := operator.Load(path); err != nil || len(st.Attempts) != 0 {
+			t.Fatalf("attempts = %+v, %v", st, err)
 		}
 	})
 
@@ -33,8 +36,8 @@ func TestAutopilotRemoveAndResumeCommands(t *testing.T) {
 		if err != nil || !strings.Contains(out, "resumed q1") {
 			t.Fatalf("resume = %q, err=%v", out, err)
 		}
-		if engine := readCLIEngine(t, path); len(engine.Queue) != 1 || engine.Queue[0].Paused {
-			t.Fatalf("queue = %+v", engine.Queue)
+		if st, err := operator.Load(path); err != nil || len(st.Attempts) != 1 || st.Attempts[0].Paused {
+			t.Fatalf("attempts = %+v, %v", st, err)
 		}
 	})
 

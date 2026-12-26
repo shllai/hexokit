@@ -157,7 +157,7 @@ func TestOperatorRunExecEnvironmentErrorReachesWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SetupError == nil || got.SetupError.Error() != "environment failed" || got.Pass != nil || got.OwnedIDs != nil {
+	if got.SetupError == nil || got.SetupError.Error() != "environment failed" || got.Pass != nil {
 		t.Fatalf("options = %+v", got)
 	}
 }

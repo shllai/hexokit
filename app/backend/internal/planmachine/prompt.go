@@ -2,30 +2,19 @@ package planmachine
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	"hexokit/internal/linear"
+	"hexokit/internal/operator"
 )
 
-var nonIDChars = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-// AutopilotItemID returns the deterministic Autopilot queue item id for a
-// Linear issue identifier (e.g. "SHL-10" -> "plan-shl-10"). A deterministic id
-// lets Autopilot's duplicate-id check act as a crash-safe claim guard across
-// retries.
-func AutopilotItemID(issueKey string) string {
-	clean := nonIDChars.ReplaceAllString(strings.ToLower(strings.TrimSpace(issueKey)), "-")
-	clean = strings.Trim(clean, "-")
-	if clean == "" {
-		clean = "issue"
-	}
-	id := "plan-" + clean
-	if len(id) > 64 {
-		id = id[:64]
-	}
-	return id
+// AutopilotItemID returns the canonical host-level Attempt id for a workspace
+// and Linear issue identifier (e.g. "host-operator", "SHL-10" ->
+// "plan:host-operator:SHL-10"). A deterministic id lets Autopilot's
+// duplicate-id check act as a crash-safe claim guard across retries.
+func AutopilotItemID(workspace, issueKey string) string {
+	return operator.AttemptID(operator.ServerLabel(workspace), issueKey)
 }
 
 // IsPlainIssue reports whether iss should be enqueued with `plain: true`

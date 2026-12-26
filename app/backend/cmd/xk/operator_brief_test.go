@@ -9,21 +9,22 @@ import (
 	"time"
 )
 
-const operatorBriefStateYAML = `tracked:
+const operatorBriefStateYAML = `version: 2
+attempts: []
+watches:
   - id: a
     kind: github-pr
     probe: {mode: shell, argv: [gh, pr, view, "1"], fields: [state]}
     check_every: 5m
     done_when: state == "MERGED"
-    depends_on: []
     scope: {pr: 1}
     last: {state: OPEN}
     added_at: "2026-11-10T08:00:00Z"
     updated_at: "2026-11-10T08:00:00Z"
   - id: b
+    workspace: default
     kind: pane
     probe: {mode: pane}
-    depends_on: [a]
     scope: {pane: null}
     added_at: "2026-11-10T08:05:00Z"
     updated_at: "2026-11-10T08:05:00Z"
@@ -67,8 +68,7 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 		"- rendered: 2026-11-11T12:00:00Z",
 		"- a · github-pr · merged; ci-green\n",
 		"### a (github-pr)",
-		"### b (pane)",
-		"- state: held",
+		"- b · pane · pending",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("brief missing %q", want)
@@ -203,11 +203,13 @@ func TestOperatorBriefIsRegisteredAndInHelpDump(t *testing.T) {
 }
 
 func TestOperatorBriefCanonicalTabURLAndOfflineFallback(t *testing.T) {
-	const livePaneYAML = `tracked:
+	const livePaneYAML = `version: 2
+attempts: []
+watches:
   - id: w1
+    workspace: work
     kind: pane
     probe: {mode: pane}
-    depends_on: []
     scope: {pane: "%7", repo: "/src/app"}
     added_at: "2026-11-10T08:05:00Z"
     updated_at: "2026-11-10T08:05:00Z"

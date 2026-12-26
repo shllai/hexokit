@@ -79,12 +79,12 @@ type operatorNoteReceipt struct {
 	Note sessions.OperatorNote `json:"note"`
 }
 
-// operatorStatePath resolves rk's state file for a server through the test seam.
-func (s *Server) operatorStatePath(ctx context.Context, server string) (string, error) {
+// operatorStatePath resolves rk's host state.yaml through the test seam.
+func (s *Server) operatorStatePath(_ context.Context, _ string) (string, error) {
 	if s.operatorStatePathFn != nil {
-		return s.operatorStatePathFn(ctx, server)
+		return s.operatorStatePathFn(context.Background(), "")
 	}
-	return operator.StatePathForServer(ctx, server)
+	return operator.HostStatePath()
 }
 
 // handleOperatorNoteAdd serves POST /api/operator/notes. 400 for a malformed
@@ -129,7 +129,7 @@ func (s *Server) handleOperatorNoteAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read operator state")
 		return
 	}
-	if !hasTrackedItem(st.Tracked, body.ID) {
+	if !st.HasID(body.ID) {
 		writeError(w, http.StatusNotFound, "no tracked item with that id")
 		return
 	}
@@ -148,13 +148,4 @@ func (s *Server) handleOperatorNoteAdd(w http.ResponseWriter, r *http.Request) {
 		ID:   body.ID,
 		Note: sessions.OperatorNote{At: at, By: operator.ByUser, Text: strings.TrimSpace(body.Text)},
 	})
-}
-
-func hasTrackedItem(items []operator.TrackedItem, id string) bool {
-	for _, it := range items {
-		if it.ID == id {
-			return true
-		}
-	}
-	return false
 }

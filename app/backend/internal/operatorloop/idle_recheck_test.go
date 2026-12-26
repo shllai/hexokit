@@ -21,9 +21,9 @@ func TestIdleRecheckReadsCurrentLedger(t *testing.T) {
 		t.Fatalf("missing ledger gives deadline %v", got)
 	}
 	if err := operator.Mutate(r.statePath, func(st *operator.State) error {
-		st.LastCheckAt = r.now.Format(time.RFC3339)
-		st.Tracked = []operator.TrackedItem{{
-			ID: "pane-1", Kind: operator.KindPane, Probe: operator.ProbeSpec{Mode: "pane"},
+		st.WorkspaceLastCheckAt[testServer] = r.now.Format(time.RFC3339)
+		st.Watches = []operator.Watch{{
+			ID: "pane-1", Workspace: testServer, Kind: operator.WatchKindPane, Probe: operator.ProbeSpec{Mode: "pane"},
 			Scope: map[string]interface{}{"pane": "%1"},
 		}}
 		return nil
@@ -34,7 +34,7 @@ func TestIdleRecheckReadsCurrentLedger(t *testing.T) {
 		t.Fatalf("deadline = %v, want %v", got, crossing)
 	}
 	if err := operator.Mutate(r.statePath, func(st *operator.State) error {
-		st.LastCheckAt = crossing.Format(time.RFC3339)
+		st.WorkspaceLastCheckAt[testServer] = crossing.Format(time.RFC3339)
 		return nil
 	}); err != nil {
 		t.Fatal(err)

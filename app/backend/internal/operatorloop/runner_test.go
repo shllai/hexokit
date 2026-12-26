@@ -274,9 +274,9 @@ func TestRunLaunchFailureIsRecordedLostWithNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var notes []operator.Note
-	for _, it := range st.Tracked {
-		if it.ID == "pr-41" {
-			notes = it.Notes
+	for _, w := range st.Watches {
+		if w.ID == "pr-41" {
+			notes = w.Notes
 		}
 	}
 	if len(notes) != 2 || notes[1].By != "run" || notes[1].Text != "run failed: launch: boom" {
@@ -306,7 +306,6 @@ func TestChangeRecordsFirstSeenOrderAndReasons(t *testing.T) {
 		{Kind: operator.DeltaChanged, ID: "b", Fields: map[string]operator.FieldChange{"state": {}, "mergeable": {}}},
 		{Kind: operator.DeltaStale, ID: "c", Age: "2h"},
 		{Kind: operator.DeltaPaused, ID: "d", Error: "exit 1"},
-		{Kind: operator.DeltaUnknownDep, ID: "e", Dep: "x"},
 		{Kind: operator.DeltaPaneDeath, ID: "f", Pane: "%2"},
 	}
 	got := changeRecords(changes)
@@ -315,7 +314,6 @@ func TestChangeRecordsFirstSeenOrderAndReasons(t *testing.T) {
 		{ID: "a", Reasons: []string{"done"}},
 		{ID: "c", Reasons: []string{"stale 2h"}},
 		{ID: "d", Reasons: []string{"paused exit 1"}},
-		{ID: "e", Reasons: []string{"unknown_dep x"}},
 		{ID: "f", Reasons: []string{"pane_death"}},
 	}
 	if len(got) != len(want) {
@@ -326,7 +324,7 @@ func TestChangeRecordsFirstSeenOrderAndReasons(t *testing.T) {
 			t.Errorf("item %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
-	if ids := changedIDs(got); strings.Join(ids, ",") != "b,a,c,d,e,f" {
+	if ids := changedIDs(got); strings.Join(ids, ",") != "b,a,c,d,f" {
 		t.Errorf("ids = %v", ids)
 	}
 }
@@ -334,11 +332,20 @@ func TestChangeRecordsFirstSeenOrderAndReasons(t *testing.T) {
 func TestStateFileExists(t *testing.T) {
 	r := newRig(t)
 	if StateFileExists(context.Background(), testServer) {
-		t.Fatal("no rk state file yet")
+		t.Fatal("no state.yaml yet")
+	}
+	if err := operator.Mutate(r.statePath, func(st *operator.State) error {
+		st.Watches = append(st.Watches, operator.Watch{ID: "other-w", Workspace: "other-ws", Kind: operator.WatchKindNote, Probe: operator.ProbeSpec{Mode: "none"}, Notes: []operator.Note{{At: "2026-11-12T10:00:00Z", By: operator.ByUser, Text: "x"}}, AddedAt: "2026-11-12T10:00:00Z", UpdatedAt: "2026-11-12T10:00:00Z"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if StateFileExists(context.Background(), testServer) {
+		t.Fatal("unrelated workspace must not seed testServer")
 	}
 	r.addNoteItem("a")
 	if !StateFileExists(context.Background(), testServer) {
-		t.Fatal("rk state file exists")
+		t.Fatal("workspace watch exists in state.yaml")
 	}
 	statePathFn = func(context.Context, string) (string, error) { return "", errBoom }
 	if StateFileExists(context.Background(), testServer) {

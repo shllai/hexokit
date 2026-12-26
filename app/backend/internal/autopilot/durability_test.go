@@ -13,7 +13,7 @@ func TestStopIntentWriteFailureDoesNotAct(t *testing.T) {
 	h.queue("", Entry{ID: "pending", Repo: repo.Dir, Task: "work"})
 	readOnlyState(t, h)
 	res, err := Stop(context.Background(), h.env)
-	if err == nil || len(res.Actions) != 0 || h.item("pending").Paused {
+	if err == nil || len(res.Actions) != 0 || h.attempt("pending").Paused {
 		t.Fatalf("result = %+v, err = %v", res, err)
 	}
 }

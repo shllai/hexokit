@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"hexokit/internal/operator"
 	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 )
@@ -535,6 +536,48 @@ func TestHandleServerKill_NotifiesAuditedKill(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("unwired notifier: status = %d, want 200", rec.Code)
+	}
+}
+
+func TestHandleServerKill_GCsOperatorWorkspace(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	statePath, err := operator.HostStatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := operator.Mutate(statePath, func(st *operator.State) error {
+		st.Attempts = append(st.Attempts,
+			operator.Attempt{ID: operator.AttemptID("kit", "SHL-1"), Workspace: "kit", IssueKey: "SHL-1", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z"},
+			operator.Attempt{ID: operator.AttemptID("other", "SHL-2"), Workspace: "other", IssueKey: "SHL-2", Escalated: map[string]interface{}{}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z"},
+		)
+		st.Watches = append(st.Watches,
+			operator.Watch{ID: "w-kit", Workspace: "kit", Kind: operator.WatchKindNote, Probe: operator.ProbeSpec{Mode: "none"}, Notes: []operator.Note{{At: "2026-12-26T00:00:00Z", By: operator.ByUser, Text: "x"}}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z"},
+			operator.Watch{ID: "w-host", Workspace: "", Kind: operator.WatchKindNote, Probe: operator.ProbeSpec{Mode: "none"}, Notes: []operator.Note{{At: "2026-12-26T00:00:00Z", By: operator.ByUser, Text: "y"}}, AddedAt: "2026-12-26T00:00:00Z", UpdatedAt: "2026-12-26T00:00:00Z"},
+		)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Server{logger: logger, tmux: &serversTmuxMock{}, hostname: "test-host"}
+	router := s.buildRouter()
+	req := httptest.NewRequest("POST", "/api/servers/kill", strings.NewReader(`{"name":"kit"}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+
+	st, err := operator.Load(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Attempts) != 1 || st.Attempts[0].Workspace != "other" {
+		t.Errorf("Attempts after kill GC = %+v", st.Attempts)
+	}
+	if len(st.Watches) != 1 || st.Watches[0].ID != "w-host" {
+		t.Errorf("Watches after kill GC = %+v", st.Watches)
 	}
 }
 

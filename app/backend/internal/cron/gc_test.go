@@ -372,3 +372,36 @@ func TestTickOrphanGCDeferredWhileLogUnreadable(t *testing.T) {
 		t.Fatal("tick expired an entry as an orphan while its history could not be read")
 	}
 }
+
+func TestTick_LoopGCFailClosedOnListServersError(t *testing.T) {
+	dir := t.TempDir()
+	var gcCalls [][]string
+	_, err := Tick(context.Background(), Deps{
+		Dir: dir,
+		ListServers: func(context.Context) ([]string, error) {
+			return nil, fmt.Errorf("tmux down")
+		},
+		LoopGC: func(_ context.Context, live []string) {
+			gcCalls = append(gcCalls, live)
+		},
+	})
+	if err == nil {
+		t.Fatal("expected ListServers error")
+	}
+	if len(gcCalls) != 0 {
+		t.Fatalf("LoopGC called on ListServers error: %v", gcCalls)
+	}
+
+	if _, err := Tick(context.Background(), Deps{
+		Dir:         dir,
+		ListServers: func(context.Context) ([]string, error) { return []string{"ws1", "ws2"}, nil },
+		Tmux:        newFakeTmux(),
+		Deliverer:   &fakeDeliverer{},
+		LoopGC:      func(_ context.Context, live []string) { gcCalls = append(gcCalls, live) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(gcCalls) != 1 || !slices.Equal(gcCalls[0], []string{"ws1", "ws2"}) {
+		t.Fatalf("LoopGC calls = %v, want [[ws1 ws2]]", gcCalls)
+	}
+}

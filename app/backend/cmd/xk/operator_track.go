@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 
-	"hexokit/internal/autopilot"
 	"hexokit/internal/operator"
 	"hexokit/internal/validate"
 
@@ -44,13 +43,13 @@ func newOperatorTrackCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "track",
 		Short: "Manage the operator's tracked items",
-		Long: `Manage the operator's tracked items — the ledger the operator watches,
-chains, and annotates. State lives in one plain YAML file per tmux server under
-the hexokit state home; every verb writes it atomically under a lock, so the
-operator chat, scheduled runs, and the daemon can write concurrently.
+		Long: `Manage the operator's tracked items — the unified host-level state.yaml
+holding attempts and ad-hoc watches under the hexokit state home; every verb
+writes atomically under a lock, so the operator chat, scheduled runs, and the
+daemon can write concurrently.
 
 Verbs: add, update, observe, rm, list, show, note, pause, resume. list and show
-are pure reads. All verbs take -L/--server (default: the caller's own server from $TMUX).`,
+are pure reads. All verbs take -L/--server to scope workspace items.`,
 		Example: `  xk operator track add pr-1234 --kind github-pr --scope '{"pr":1234}' --argv gh --argv pr --argv view --argv 1234 --fields state
   xk operator track note pr-1234 "waiting on the design review" --by chat
   xk operator track list --json`,
@@ -61,14 +60,14 @@ are pure reads. All verbs take -L/--server (default: the caller's own server fro
 	addCmd := &cobra.Command{
 		Use:   "add <id> --kind <kind> [flags]",
 		Short: "Add a tracked item (the kind fills its defaults; flags override)",
-		Long: `Add a tracked item. The kind fills its defaults; flags override them.
+		Long: `Add a tracked watch item. The kind fills its defaults; flags override them.
 
-Kinds: pane, github-pr, linear, slack, shell, task, note. Each kind allows
-exactly its default probe mode. A shell item needs --argv, --fields, and
---done-when. A github-pr item builds its probe from scope.pr (and the repo
-named by scope.repo). A pane item seeds the pinned scope keys, accepts the
-pane flags, and records the pane's shell pid. A note item takes --text (and
---by) and starts with that one note.
+Kinds: pane, github-pr, shell, note. Each kind allows exactly its default probe
+mode. A shell item needs --argv, --fields, and --done-when. A github-pr item
+builds its probe from scope.pr (and the repo named by scope.repo). A pane item
+seeds the pinned scope keys, accepts the pane flags, requires a workspace (-L),
+and records the pane's shell pid. A note item takes --text (and --by) and starts
+with that one note. Retired kinds (linear, slack, task) are rejected per D2.
 
 --mode is removed. Queue merge modes belong to xk operator autopilot queue;
 passing --mode here is a usage error pointing at that verb.
@@ -76,23 +75,21 @@ passing --mode here is a usage error pointing at that verb.
 --scope accepts any JSON object and merges its keys. scope.memo remains a
 free-form object for your own facts, merged per member when supplied on update;
 a null member deletes it and null clears the map. Nothing in rk reads memo for a
-decision. Autopilot engine intent is not stored in ledger scope.
+decision. Autopilot engine intent is not stored in watch scope.
 
 Flags:
-  --kind          item kind (required)
+  --kind          item kind: pane, github-pr, shell, note (required)
   --probe         probe mode (each kind allows only its default)
   --argv          shell probe argv token (repeatable; never a shell string)
   --fields        comma-separated probe fields compared against and stored into last
-  --instruction   agent probe instruction
-  --check-every   probe cadence (floor 1m; default 5m for shell/agent; null for pane/none)
+  --check-every   probe cadence (floor 1m; default 5m for shell; null for pane/none)
   --done-when     done predicate: path ==|!= json-scalar clauses joined by ' and '
   --then          prose the run executes when done or changed fires
-  --depends-on    comma-separated item ids this item depends on
   --scope         scope metadata as a JSON object (merged on update)
   --text, --by    note kind only: the first note's text and author (user, run, chat)
   --mode          removed; use xk operator autopilot queue
   pane flags      --pane --repo --session --branch --stage --agent --stop-stage --spawned-by --change
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    tmux workspace (required for kind pane; optional for host-wide watches)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -103,8 +100,8 @@ Examples:
 
 Exit codes:
   0  added
-  1  operational failure (duplicate id, state file busy or unreadable)
-  2  usage error (unknown kind or flag, invalid value, a scope key the caller may not set)`,
+  1  operational failure (state file busy or unreadable)
+  2  usage error (unknown kind or flag, duplicate id, invalid value)`,
 		Args:         usageArgs(cobra.ExactArgs(1)),
 		SilenceUsage: true,
 		RunE:         runOperatorTrackAdd,
@@ -112,21 +109,19 @@ Exit codes:
 
 	updateCmd := &cobra.Command{
 		Use:   "update <id> [flags]",
-		Short: "Change a tracked item's cadence, predicate, then, deps, or scope",
-		Long: `Change a tracked item. Only the flags given change; --scope merges per key and a
+		Short: "Change a tracked watch's cadence, predicate, then, or scope",
+		Long: `Change a tracked watch. Only the flags given change; --scope merges per key and a
 changed scope.pane re-records the pane's shell pid. Notes are append-only: use
 xk operator track note. Use pause and resume to flip paused.
 
 --scope accepts any JSON object. Keys merge into the item's scope; a null value
 stores null. scope.memo must be a JSON object (or null to clear it), merges per
-member, and deletes a member set to null. Autopilot does not read ledger memo
-values for decisions.
+member, and deletes a member set to null.
 
 Flags:
   --check-every   probe cadence (floor 1m; null for pane/none items)
   --done-when     done predicate (empty string clears it)
   --then          prose to run when done or changed fires (empty string clears it)
-  --depends-on    comma-separated item ids (replaces the list)
   --scope         scope as a JSON object (merged per key)
   -L, --server    tmux server (default: the caller's own server from $TMUX)
   --json          machine-readable envelope on stdout
@@ -176,12 +171,9 @@ Exit codes:
 	rmCmd := &cobra.Command{
 		Use:   "rm <id> [--json]",
 		Short: "Remove a tracked item and its notes",
-		Long: `Remove a tracked item. Its notes go with it. Removing a done item also drops it
-from every dependent's depends_on so the chain advances; a not-done removal
-keeps the edges. The branch_map is untouched.
+		Long: `Remove a tracked watch. Its notes go with it. The branch_map is untouched.
 
-Removing a projection never changes autopilot engine intent; use xk operator
-autopilot rm for an unspawned queue item.
+Use xk operator autopilot rm to remove an unspawned autopilot attempt.
 
 Flags:
   -L, --server    tmux server (default: the caller's own server from $TMUX)
@@ -202,9 +194,10 @@ Exit codes:
 	listCmd := &cobra.Command{
 		Use:   "list [--kind <kind>] [--json]",
 		Short: "List tracked items (id · kind · state · checked age · next)",
-		Long: `List tracked items, one line each: id · kind · state · checked age · next. A pure
-read: it never writes and never converts. States: done, paused, held, pending,
-stale, live, watching. --json prints the full items, including notes.
+		Long: `List tracked items (attempts and watches), one line each: id · kind · state ·
+checked age · next. A pure read: it never writes and never converts. States:
+done, paused, pending, live, watching, watching-pr. --json prints the full
+items, including notes.
 
 Flags:
   --kind          filter to one kind
@@ -322,15 +315,13 @@ Exit codes:
 	cmd.PersistentFlags().StringP("server", "L", "", "tmux server whose operator state to use (default: the caller's own server from $TMUX, else default)")
 
 	f := addCmd.Flags()
-	f.String("kind", "", "item kind: pane, github-pr, linear, slack, shell, task, note (required)")
+	f.String("kind", "", "item kind: pane, github-pr, shell, note (required)")
 	f.String("probe", "", "probe mode (each kind allows only its default)")
 	f.StringArray("argv", nil, "shell probe argv token (repeatable; never a shell string)")
 	f.StringSlice("fields", nil, "comma-separated probe fields compared against and stored into last")
-	f.String("instruction", "", "agent probe instruction")
-	f.String("check-every", "", "probe cadence (floor 1m; default 5m for shell/agent; null for pane/none)")
+	f.String("check-every", "", "probe cadence (floor 1m; default 5m for shell; null for pane/none)")
 	f.String("done-when", "", "done predicate: path ==|!= json-scalar clauses joined by ' and '")
 	f.String("then", "", "prose the run executes when done or changed fires")
-	f.StringSlice("depends-on", nil, "comma-separated item ids this item depends on")
 	f.String("scope", "", "scope metadata as a JSON object")
 	f.String("text", "", "note kind only: the first note's text")
 	f.String("by", "", "note kind only: the first note's author (user, run, chat; default user)")
@@ -344,7 +335,6 @@ Exit codes:
 	f.String("check-every", "", "probe cadence (floor 1m; null for pane/none items)")
 	f.String("done-when", "", "done predicate (empty string clears it)")
 	f.String("then", "", "prose to run when done or changed fires (empty string clears it)")
-	f.StringSlice("depends-on", nil, "comma-separated item ids (replaces the list)")
 	f.String("scope", "", "scope as a JSON object (merged per key)")
 	f.Bool("json", false, "emit the machine-readable envelope (exactly one JSON document on stdout)")
 
@@ -385,13 +375,13 @@ func operatorServer(cmd *cobra.Command) (string, error) {
 	return server, nil
 }
 
-// operatorStateTarget resolves the tmux server label and its state file path.
+// operatorStateTarget resolves the tmux server label and host state.yaml path.
 func operatorStateTarget(cmd *cobra.Command) (server, path string, err error) {
 	server, err = operatorServer(cmd)
 	if err != nil {
 		return "", "", err
 	}
-	path, err = operator.StatePathFor(server, operatorSocketPathFn(operatorTrackContext(cmd), server))
+	path, err = operator.HostStatePath()
 	if err != nil {
 		return "", "", err
 	}
@@ -468,11 +458,15 @@ func runOperatorTrackAdd(cmd *cobra.Command, args []string) error {
 	if f.Changed("mode") {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, usageError(errors.New("--mode was removed from track add; use xk operator autopilot queue")))
 	}
-	kind, _ := f.GetString("kind")
-	if kind == "" {
-		return operatorTrackDone(cmd, operatorTrackReceipt{}, usageError(fmt.Errorf("--kind is required (valid: %s)", operator.KindNames)))
+	kindStr, _ := f.GetString("kind")
+	if kindStr == "" {
+		return operatorTrackDone(cmd, operatorTrackReceipt{}, usageError(fmt.Errorf("--kind is required (valid: %s)", operator.WatchKindNames)))
 	}
-	if f.Changed("by") && kind != operator.KindNote {
+	wk, err := operator.ParseWatchKind(kindStr)
+	if err != nil {
+		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+	}
+	if f.Changed("by") && wk != operator.WatchKindNote {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, usageError(errors.New("--by applies only to kind note")))
 	}
 	scope, err := scopeFlag(cmd)
@@ -484,23 +478,18 @@ func runOperatorTrackAdd(cmd *cobra.Command, args []string) error {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
 
-	owned, err := autopilot.OwnedIDs(path)
-	if err != nil {
-		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
-	}
-	if owned[args[0]] {
-		return operatorTrackDone(cmd, operatorTrackReceipt{}, usageError(fmt.Errorf("%s already exists in the autopilot engine state", args[0])))
+	workspace := ""
+	if f.Changed("server") || wk == operator.WatchKindPane {
+		workspace = server
 	}
 
-	spec := operator.AddSpec{ID: args[0], Kind: kind, Server: server, Scope: scope}
+	spec := operator.AddSpec{ID: args[0], Workspace: workspace, Kind: wk, Server: server, Scope: scope}
 	spec.Probe, _ = f.GetString("probe")
 	spec.Argv, _ = f.GetStringArray("argv")
 	spec.Fields, _ = f.GetStringSlice("fields")
-	spec.Instruction, _ = f.GetString("instruction")
 	spec.CheckEvery, _ = f.GetString("check-every")
 	spec.DoneWhen = optionalString(cmd, "done-when")
 	spec.Then = optionalString(cmd, "then")
-	spec.DependsOn, _ = f.GetStringSlice("depends-on")
 	spec.Text, _ = f.GetString("text")
 	spec.TextSet = f.Changed("text")
 	spec.By, _ = f.GetString("by")
@@ -520,8 +509,8 @@ func runOperatorTrackAdd(cmd *cobra.Command, args []string) error {
 func runOperatorTrackUpdate(cmd *cobra.Command, args []string) error {
 	f := cmd.Flags()
 	receipt := operatorTrackReceipt{ID: args[0], Action: "updated"}
-	if !f.Changed("check-every") && !f.Changed("done-when") && !f.Changed("then") && !f.Changed("depends-on") && !f.Changed("scope") {
-		return operatorTrackDone(cmd, receipt, usageError(errors.New("nothing to update: pass at least one of --check-every, --done-when, --then, --depends-on, --scope")))
+	if !f.Changed("check-every") && !f.Changed("done-when") && !f.Changed("then") && !f.Changed("scope") {
+		return operatorTrackDone(cmd, receipt, usageError(errors.New("nothing to update: pass at least one of --check-every, --done-when, --then, --scope")))
 	}
 	scope, err := scopeFlag(cmd)
 	if err != nil {
@@ -538,10 +527,6 @@ func runOperatorTrackUpdate(cmd *cobra.Command, args []string) error {
 		DoneWhen:   optionalString(cmd, "done-when"),
 		Then:       optionalString(cmd, "then"),
 		Scope:      scope,
-	}
-	if f.Changed("depends-on") {
-		deps, _ := f.GetStringSlice("depends-on")
-		spec.DependsOn = &deps
 	}
 	return operatorTrackDone(cmd, receipt, operator.Update(operatorTrackContext(cmd), path, spec))
 }
@@ -619,21 +604,29 @@ func runOperatorTrackNote(cmd *cobra.Command, args []string) error {
 }
 
 func runOperatorTrackList(cmd *cobra.Command, args []string) error {
-	kind, _ := cmd.Flags().GetString("kind")
+	kindStr, _ := cmd.Flags().GetString("kind")
 	asJSON, _ := cmd.Flags().GetBool("json")
 	sink := newSink(cmd)
-	_, path, err := operatorStateTarget(cmd)
+	var wk operator.WatchKind
+	if kindStr != "" {
+		parsed, err := operator.ParseWatchKind(kindStr)
+		if err != nil {
+			return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
+		}
+		wk = parsed
+	}
+	server, path, err := operatorStateTarget(cmd)
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
-	all, shown, err := operator.List(path, kind)
+	_, attempts, watches, err := operator.List(path, server, wk)
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
 	if asJSON {
-		return sink.Envelope(shown, nil)
+		return sink.Envelope(watches, nil)
 	}
-	for _, line := range operator.ListLines(all, shown) {
+	for _, line := range operator.ListLines(attempts, watches) {
 		sink.Dataf("%s\n", line)
 	}
 	return nil
@@ -646,13 +639,20 @@ func runOperatorTrackShow(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
-	all, item, err := operator.Show(path, args[0])
+	_, attempt, watch, err := operator.Show(path, args[0])
 	if err != nil {
 		return operatorTrackDone(cmd, operatorTrackReceipt{}, err)
 	}
 	if asJSON {
-		return sink.Envelope(item, nil)
+		if attempt != nil {
+			return sink.Envelope(attempt, nil)
+		}
+		return sink.Envelope(watch, nil)
 	}
-	sink.Dataf("%s\n\n%s", operator.ListLines(all, []operator.TrackedItem{item})[0], operator.ItemBlock(all, item))
+	if attempt != nil {
+		sink.Dataf("%s\n\n%s", operator.ListLines([]operator.Attempt{*attempt}, nil)[0], operator.AttemptBlock(*attempt))
+		return nil
+	}
+	sink.Dataf("%s\n\n%s", operator.ListLines(nil, []operator.Watch{*watch})[0], operator.WatchBlock(*watch))
 	return nil
 }

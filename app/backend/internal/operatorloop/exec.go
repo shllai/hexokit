@@ -95,11 +95,6 @@ type ExecOptions struct {
 	Notify func(ctx context.Context, title, body string)
 	// Pass runs the deterministic engine before any launcher.
 	Pass func(ctx context.Context) (*PassRecord, error)
-	// OwnedIDs identifies ledger ids whose pane conditions the engine handles.
-	OwnedIDs func(ctx context.Context) (map[string]bool, error)
-	// QueueEntries returns the autopilot queue entries the brief marks queue
-	// items with.
-	QueueEntries func(ctx context.Context) (map[string]operator.QueueEntry, error)
 	// CanonicalOrigin returns the host's canonical origin for pane tab_url
 	// lines in the brief; nil or empty degrades to short `{server}/@N`.
 	CanonicalOrigin func(ctx context.Context) string
@@ -215,24 +210,6 @@ func mechanicalPhase(ctx context.Context, opts ExecOptions, recPath, briefPath s
 			changes = append(changes, ChangeRecord{ID: id})
 		}
 	}
-	owned := map[string]bool{}
-	if opts.OwnedIDs != nil {
-		ids, err := opts.OwnedIDs(ctx)
-		if err != nil {
-			pass.Error = strings.TrimSpace(pass.Error + "; " + err.Error())
-		} else {
-			owned = ids
-		}
-	}
-	var queue map[string]operator.QueueEntry
-	if opts.QueueEntries != nil {
-		entries, err := opts.QueueEntries(ctx)
-		if err != nil {
-			pass.Error = strings.TrimSpace(pass.Error + "; " + err.Error())
-		} else {
-			queue = entries
-		}
-	}
 	statePath, err := statePathFn(ctx, opts.Server)
 	if err != nil {
 		return false, 0, err
@@ -241,7 +218,7 @@ func mechanicalPhase(ctx context.Context, opts ExecOptions, recPath, briefPath s
 	if err != nil {
 		return false, 0, err
 	}
-	judgment, suppressed := judgmentSet(changes, pass, state, owned, queue)
+	judgment, suppressed := judgmentSet(changes, pass, state, opts.Server)
 	if err := UpdateRecord(recPath, func(r *Record) {
 		r.Pass = pass
 		r.Judgment = judgmentRecords(judgment)
@@ -261,7 +238,7 @@ func mechanicalPhase(ctx context.Context, opts ExecOptions, recPath, briefPath s
 		paneWindows = opts.PaneWindows(ctx)
 	}
 	brief := operator.RenderBrief(operator.BriefInput{
-		State: state, Server: opts.Server, Now: nowTime(), Changed: judgment, Queue: queue,
+		State: state, Server: opts.Server, Now: nowTime(), Changed: judgment,
 		CanonicalOrigin: canonicalOrigin, PaneWindows: paneWindows,
 	})
 	if err := writeFile(briefPath, []byte(brief)); err != nil {

@@ -183,19 +183,37 @@ func refsField(m map[string]any, key string) []string {
 	return refs
 }
 
-// ParseOperatorState distills the file bytes. ok is false only when the YAML
-// itself fails to parse (corrupt). Items come back in the file's own order
-// (the tracked: list's order is the operator's ledger, top-down; the legacy
-// monitored: map is sorted by key for determinism). The tracked: list is the
-// primary shape; the monitored: map is read only when the tracked key is
-// absent — see the file header for the both-present rule.
+// ParseOperatorState distills the file bytes (legacy tracked:/monitored:
+// shape or host-wide state.yaml without workspace filtering).
 func ParseOperatorState(data []byte) (state OperatorState, ok bool) {
+	return ParseOperatorStateForWorkspace(data, "")
+}
+
+// ParseOperatorStateForWorkspace distills unified state.yaml bytes filtered
+// to workspace (or legacy fab tracked:/monitored: bytes when attempts/watches
+// are absent). ok is false only when the YAML itself fails to parse.
+func ParseOperatorStateForWorkspace(data []byte, workspace string) (state OperatorState, ok bool) {
 	var raw map[string]any
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return OperatorState{}, false
 	}
 	if raw == nil {
 		raw = map[string]any{}
+	}
+	_, hasAttempts := raw["attempts"]
+	_, hasWatches := raw["watches"]
+	if hasAttempts || hasWatches {
+		state.Items = append(state.Items, parseAttemptItems(raw["attempts"], workspace)...)
+		state.Items = append(state.Items, parseWatchItems(raw["watches"], workspace)...)
+		if workspace != "" {
+			if wsTicks, _ := raw["workspace_last_check_at"].(map[string]any); wsTicks != nil {
+				state.LastTickAt = parseTickAt(wsTicks[workspace])
+			}
+		}
+		if state.LastTickAt == 0 {
+			state.LastTickAt = parseTickAt(raw["last_check_at"])
+		}
+		return state, true
 	}
 	if tracked, present := raw["tracked"]; present {
 		state.Items = parseTrackedItems(tracked)
@@ -204,6 +222,61 @@ func ParseOperatorState(data []byte) (state OperatorState, ok bool) {
 	}
 	state.LastTickAt = parseTickAt(raw["last_tick_at"])
 	return state, true
+}
+
+func parseAttemptItems(v any, workspace string) []TrackedItem {
+	items, _ := v.([]any)
+	var out []TrackedItem
+	for _, el := range items {
+		item, _ := el.(map[string]any)
+		if item == nil {
+			continue
+		}
+		id := strField(item, "id")
+		if id == "" {
+			continue
+		}
+		ws := strField(item, "workspace")
+		if workspace != "" && ws != workspace {
+			continue
+		}
+		out = append(out, TrackedItem{
+			ID:        id,
+			Kind:      "pane",
+			Notes:     parseNotes(item["notes"]),
+			Pane:      strField(item, "pane"),
+			Repo:      strField(item, "repo"),
+			Session:   strField(item, "session"),
+			Stage:     strField(item, "stage"),
+			Agent:     strField(item, "agent"),
+			Branch:    strField(item, "branch"),
+			Paused:    item["paused"] == true,
+			DoneAt:    parseTickAt(item["done_at"]),
+			AddedAt:   parseTickAt(item["added_at"]),
+			UpdatedAt: parseTickAt(item["updated_at"]),
+		})
+	}
+	return out
+}
+
+func parseWatchItems(v any, workspace string) []TrackedItem {
+	items, _ := v.([]any)
+	var out []TrackedItem
+	for _, el := range items {
+		item, _ := el.(map[string]any)
+		if item == nil {
+			continue
+		}
+		if workspace != "" {
+			ws := strField(item, "workspace")
+			if ws != "" && ws != workspace {
+				continue
+			}
+		}
+		parsed := parseTrackedItems([]any{item})
+		out = append(out, parsed...)
+	}
+	return out
 }
 
 // parseTrackedItems is the fab-kit ≥ 2.25 arm: a non-list value yields no
@@ -306,14 +379,20 @@ func parseMonitoredMap(v any) []TrackedItem {
 	return out
 }
 
-// ReadOperatorState reads an operator state file (rk's or fab's) tolerantly: absent or
+// ReadOperatorState reads an operator state file tolerantly: absent or
 // corrupt ⇒ (zero, false), never an error.
 func ReadOperatorState(path string) (state OperatorState, present bool) {
+	return ReadOperatorStateForWorkspace(path, "")
+}
+
+// ReadOperatorStateForWorkspace reads a host state.yaml (or legacy fab state
+// file) tolerantly for workspace.
+func ReadOperatorStateForWorkspace(path, workspace string) (state OperatorState, present bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return OperatorState{}, false
 	}
-	state, ok := ParseOperatorState(data)
+	state, ok := ParseOperatorStateForWorkspace(data, workspace)
 	if !ok {
 		return OperatorState{}, false
 	}

@@ -5,24 +5,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
+
+	"hexokit/internal/operator"
+	"hexokit/internal/validate"
 )
 
-const passLockSuffix = ".autopilot.lock"
+const (
+	passLockPrefix = "pass-"
+	passLockSuffix = ".lock"
+)
 
-// passLockPath sits beside the operator state file as <slug>.autopilot.lock,
-// so one server has one pass lock.
-func passLockPath(statePath string) string {
-	return strings.TrimSuffix(statePath, filepath.Ext(statePath)) + passLockSuffix
+// passLockPath resolves <dir>/pass-<ws>.lock beside state.yaml so distinct
+// workspaces execute passes concurrently without blocking each other.
+func passLockPath(statePath, server string) (string, error) {
+	ws := operator.ServerLabel(server)
+	if msg := validate.ValidateServerName(ws); msg != "" {
+		return "", operatorInvalid("invalid server name %q: %s", ws, msg)
+	}
+	return filepath.Join(filepath.Dir(statePath), passLockPrefix+ws+passLockSuffix), nil
 }
 
-// acquirePassLock takes the server's exclusive, non-blocking pass lock. A held
-// lock is busy, not an error. The OS drops the flock when the process dies, so
-// a crash never leaves it held. The state file's own sidecar lock is separate
-// and unchanged.
-func acquirePassLock(statePath string) (release func(), busy bool, err error) {
-	path := passLockPath(statePath)
+// acquirePassLock takes the workspace's exclusive, non-blocking pass lock.
+func acquirePassLock(statePath, server string) (release func(), busy bool, err error) {
+	path, err := passLockPath(statePath, server)
+	if err != nil {
+		return nil, false, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, false, fmt.Errorf("cannot create %s: %w", filepath.Dir(path), err)
 	}
@@ -43,17 +52,13 @@ func acquirePassLock(statePath string) (release func(), busy bool, err error) {
 	}, false, nil
 }
 
-// passLocked runs fn under the pass lock and returns a busy result without
-// running it when another pass holds the lock. A dry run takes no lock: it
-// changes nothing.
 func passLocked(env Env, fn func() (*StepResult, error)) (*StepResult, error) {
 	if env.DryRun {
 		return fn()
 	}
-	release, busy, err := acquirePassLock(env.StatePath)
+	release, busy, err := acquirePassLock(env.StatePath, env.Server)
 	if err != nil {
-		res := newResult(false)
-		return res, err
+		return newResult(false), err
 	}
 	if busy {
 		res := newResult(false)
@@ -61,8 +66,5 @@ func passLocked(env Env, fn func() (*StepResult, error)) (*StepResult, error) {
 		return res, nil
 	}
 	defer release()
-	if err := migrateEngineState(env.StatePath); err != nil {
-		return newResult(false), err
-	}
 	return fn()
 }

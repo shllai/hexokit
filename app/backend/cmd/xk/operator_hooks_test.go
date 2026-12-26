@@ -70,11 +70,15 @@ func TestOperatorHooksSurface(t *testing.T) {
 // hooksSource is a fake world: one live server "work" tracking o/r#12.
 func hooksSource(t *testing.T) ghhooks.Source {
 	t.Helper()
-	it, err := operator.NewGitHubPRItem("pr-12", nil, map[string]interface{}{"pr": float64(12)}, "o/r")
-	if err != nil {
-		t.Fatal(err)
+	w := operator.Watch{
+		ID:        "pr-12",
+		Workspace: "work",
+		Kind:      operator.WatchKindGitHubPR,
+		Probe:     operator.ProbeSpec{Mode: "shell", Argv: []string{"gh", "pr", "view", "12", "--repo", "o/r", "--json", "state"}},
+		Scope:     map[string]interface{}{"pr": float64(12)},
+		Last:      map[string]interface{}{},
 	}
-	st := &operator.State{Tracked: []operator.TrackedItem{it}, BranchMap: map[string]operator.BranchMapEntry{}}
+	st := &operator.State{Watches: []operator.Watch{w}, BranchMap: map[string]operator.BranchMapEntry{}}
 	return ghhooks.Source{
 		Servers: func(context.Context) ([]string, error) { return []string{"work", "play"}, nil },
 		State: func(_ context.Context, server string) (*operator.State, error) {

@@ -339,8 +339,6 @@ func reasonFor(d operator.CheckDelta) string {
 		detail = d.Age
 	case operator.DeltaPaused:
 		detail = d.Error
-	case operator.DeltaUnknownDep:
-		detail = d.Dep
 	case operator.DeltaNote, operator.DeltaFailed:
 		detail = d.At
 	}

@@ -17,8 +17,6 @@ import (
 	"hexokit/internal/riff"
 )
 
-// ---- real git ---------------------------------------------------------------
-
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
@@ -34,10 +32,15 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func gitOK(dir string, args ...string) bool {
+func gitTry(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Run() == nil
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
 }
 
 func write(t *testing.T, path, content string) {
@@ -58,7 +61,6 @@ func commitFile(t *testing.T, dir, file, content, msg string) string {
 	return runGit(t, dir, "rev-parse", "HEAD")
 }
 
-// testRepo is a clone of a bare origin, both on `main`, with one commit.
 type testRepo struct {
 	Dir    string
 	Origin string
@@ -81,18 +83,6 @@ func newRepo(t *testing.T, name string) *testRepo {
 	return &testRepo{Dir: dir, Origin: origin, t: t}
 }
 
-// advanceOrigin commits a file on origin/main through a second clone, so the
-// main checkout's local HEAD lags the remote.
-func (r *testRepo) advanceOrigin(file, content string) string {
-	r.t.Helper()
-	other := filepath.Join(r.t.TempDir(), "other")
-	runGit(r.t, filepath.Dir(other), "clone", r.Origin, other)
-	sha := commitFile(r.t, other, file, content, "advance "+file)
-	runGit(r.t, other, "push", "origin", "main")
-	return sha
-}
-
-// branch creates a local branch at `from` with one commit and returns its tip.
 func (r *testRepo) branch(name, from, file, content string) string {
 	r.t.Helper()
 	runGit(r.t, r.Dir, "branch", name, from)
@@ -105,10 +95,6 @@ func (r *testRepo) branch(name, from, file, content string) string {
 
 func (r *testRepo) pushBranch(name string) { runGit(r.t, r.Dir, "push", "origin", name) }
 
-// ---- scripted runner ----------------------------------------------------------
-
-// scriptRunner runs git for real and routes gh, fab and wt to scripted
-// handlers. Every call is recorded.
 type scriptRunner struct {
 	mu       sync.Mutex
 	calls    []string
@@ -173,8 +159,6 @@ func (s *scriptRunner) reset() {
 	s.mu.Unlock()
 }
 
-// ---- gh simulator -------------------------------------------------------------
-
 type simPR struct {
 	Number int
 	Branch string
@@ -187,7 +171,6 @@ type ghSim struct {
 	t   *testing.T
 	prs map[int]*simPR
 	run *scriptRunner
-	// nwo answers `gh repo view --json nameWithOwner`.
 	nwo string
 }
 
@@ -219,7 +202,7 @@ func ghErr(argv []string, msg string) error {
 	return &ExecError{Argv: argv, Stderr: msg, Err: fmt.Errorf("exit status 1")}
 }
 
-func (g *ghSim) handle(dir string, argv []string) (string, error) {
+func (g *ghSim) handle(_ string, argv []string) (string, error) {
 	args := argv[1:]
 	switch {
 	case len(args) >= 2 && args[0] == "repo" && args[1] == "view":
@@ -255,14 +238,12 @@ func (g *ghSim) handle(dir string, argv []string) (string, error) {
 	return "", ghErr(argv, "unscripted gh call")
 }
 
-// ---- fakes --------------------------------------------------------------------
-
 type fakePanes struct {
 	mu    sync.Mutex
 	panes map[string]operator.PaneInfo
 }
 
-func (f *fakePanes) Snapshot(ctx context.Context) (map[string]operator.PaneInfo, error) {
+func (f *fakePanes) Snapshot(context.Context) (map[string]operator.PaneInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[string]operator.PaneInfo{}
@@ -272,35 +253,14 @@ func (f *fakePanes) Snapshot(ctx context.Context) (map[string]operator.PaneInfo,
 	return out, nil
 }
 
-// gitTry runs git without failing the test, for the fake's wt-modelled steps
-// whose failure is an outcome (a failed fetch, an unresolvable base).
-func gitTry(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
-}
+func (f *fakePanes) PID(context.Context, string) (int, error) { return 123, nil }
 
-// fakeSpawner stands in for RiffSpawner and the wt it drives: for a new
-// worktree it does what `wt create --base <ref> --fetch` does (fetch origin,
-// resolve the ref to a SHA, add a worktree on a new branch cut from it, no
-// upstream) and reports the receipt's branch and base SHA; a failed fetch or
-// an unresolvable base fails as wt's exit 3 / exit 2 do. The git calls are the
-// fake's own, not the engine runner's, so argv assertions on the runner see
-// only what the engine itself ran. The engine's Prepare hook runs the way riff
-// runs it: a failed hook deletes the worktree.
 type fakeSpawner struct {
-	t        *testing.T
-	root     string
-	reqs     []SpawnRequest
-	n        int
-	failWith error
-	// initFails makes wt's init script fail after the worktree exists (exit 7):
-	// the worktree is kept and no window opens.
+	t         *testing.T
+	root      string
+	reqs      []SpawnRequest
+	n         int
+	failWith  error
 	initFails bool
 	during    func()
 }
@@ -376,8 +336,6 @@ func (f *fakeSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult,
 	return res, nil
 }
 
-// ---- environment -----------------------------------------------------------
-
 type harness struct {
 	t     *testing.T
 	env   Env
@@ -406,8 +364,6 @@ func newHarness(t *testing.T) *harness {
 	run.reply("fab status set-base-branch", "")
 	run.reply("fab change switch", "")
 	h.env = Env{
-		// A server label no tmux server answers to: the pane-pid lookup fails
-		// soft instead of touching a live server.
 		Server:    "autopilot-test-none",
 		StatePath: filepath.Join(t.TempDir(), "operator", "state.yaml"),
 		Run:       run, Spawn: h.spawn, Panes: h.panes,
@@ -419,28 +375,28 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) state() *operator.State {
 	h.t.Helper()
-	st, _, err := engineView(h.env.StatePath)
+	st, err := operator.Load(h.env.StatePath)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	return st
 }
 
-func (h *harness) item(id string) operator.TrackedItem {
+func (h *harness) attempt(id string) operator.Attempt {
 	h.t.Helper()
 	st := h.state()
-	i := operator.IndexOf(st.Tracked, id)
+	i := operator.IndexOfAttempt(st.Attempts, id)
 	if i < 0 {
-		h.t.Fatalf("no item %s in %v", id, ids(st.Tracked))
+		h.t.Fatalf("no attempt %s in %v", id, attemptIDs(st.Attempts))
 	}
-	return st.Tracked[i]
+	return st.Attempts[i]
 }
 
 func (h *harness) has(id string) bool {
-	return operator.IndexOf(h.state().Tracked, id) >= 0
+	return operator.IndexOfAttempt(h.state().Attempts, id) >= 0
 }
 
-func ids(items []operator.TrackedItem) []string {
+func attemptIDs(items []operator.Attempt) []string {
 	var out []string
 	for _, it := range items {
 		out = append(out, it.ID)
@@ -466,39 +422,42 @@ func (h *harness) step() *StepResult {
 	return res
 }
 
-// livePanes puts every pane an engine item recorded into the pane snapshot, as
-// a running agent would be.
 func (h *harness) livePanes() {
 	h.t.Helper()
-	for _, it := range h.state().Tracked {
-		if pane := operator.ScopeString(it.Scope, "pane"); pane != "" {
-			h.panes.panes[pane] = operator.PaneInfo{PaneID: pane}
+	for _, a := range h.state().Attempts {
+		if a.Pane != "" {
+			h.panes.panes[a.Pane] = operator.PaneInfo{PaneID: a.Pane}
 		}
 	}
 }
 
-// setDone marks an item done with the evidence a finished pane leaves.
 func (h *harness) setDone(id string) {
 	h.t.Helper()
 	e := newEngine(h.env)
 	now := time.Now().UTC().Format(time.RFC3339)
-	if err := e.patch(id, func(it *operator.TrackedItem) { it.DoneAt = &now }); err != nil {
+	if err := e.patch(id, func(a *operator.Attempt) { a.DoneAt = &now }); err != nil {
 		h.t.Fatal(err)
 	}
 }
 
-// attachBranch records a spawned item's branch and a pane, as a spawn does.
 func (h *harness) attachBranch(id, branch string) {
 	h.t.Helper()
 	h.panes.panes["%900"] = operator.PaneInfo{PaneID: "%900"}
-	e := newEngine(h.env)
-	if err := e.patch(id, func(it *operator.TrackedItem) {
-		it.Scope["branch"] = branch
-		it.Scope["pane"] = "%900"
+	if err := operator.Mutate(h.env.StatePath, func(st *operator.State) error {
+		idx := operator.IndexOfAttempt(st.Attempts, id)
+		if idx < 0 {
+			return operator.ErrNoWrite
+		}
+		a := &st.Attempts[idx]
+		a.Branch = branch
+		a.Pane = "%900"
+		if a.Change != "" {
+			st.BranchMap[a.Change] = operator.BranchMapEntry{
+				Branch: branch, Repo: a.Repo, Workspace: a.Workspace,
+			}
+		}
+		return nil
 	}); err != nil {
-		h.t.Fatal(err)
-	}
-	if err := e.upsertProjection(h.item(id)); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -521,8 +480,6 @@ func hasAction(res *StepResult, kind, item string) bool {
 	return false
 }
 
-// shipped marks the named queue items done with a branch `<name>-branch` and an
-// open PR numbered from first, and returns the PRs in order.
 func (h *harness) shipped(first int, names ...string) []*simPR {
 	h.t.Helper()
 	var prs []*simPR
@@ -534,10 +491,7 @@ func (h *harness) shipped(first int, names ...string) []*simPR {
 	return prs
 }
 
-func (f *fakePanes) PID(context.Context, string) (int, error) { return 123, nil }
-
-// stateOf is the engine's derived queue status for the item, read-only.
-func (h *harness) stateOf(it operator.TrackedItem) QueueStatus {
+func (h *harness) stateOf(a operator.Attempt) QueueStatus {
 	h.t.Helper()
 	e := newEngine(h.env)
 	e.readOnly = true
@@ -545,11 +499,9 @@ func (h *harness) stateOf(it operator.TrackedItem) QueueStatus {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return deriveQueue(st, f, st.Tracked[operator.IndexOf(st.Tracked, it.ID)])
+	return deriveQueue(f, st.Attempts[operator.IndexOfAttempt(st.Attempts, a.ID)])
 }
 
-// decideFor runs observe and decide against the harness state and returns the
-// engine and the item's decision.
 func (h *harness) decideFor(id string) (*engine, Decision) {
 	h.t.Helper()
 	e := newEngine(h.env)
@@ -557,33 +509,11 @@ func (h *harness) decideFor(id string) (*engine, Decision) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	for _, d := range decide(st, f) {
+	for _, d := range decide(st, f, h.env.workspace()) {
 		if d.Item == id {
 			return e, d
 		}
 	}
 	h.t.Fatalf("no decision for %s", id)
 	return nil, Decision{}
-}
-
-// decisions observes and decides against the harness state with e.
-func (h *harness) decisions(e *engine) []Decision {
-	h.t.Helper()
-	st, f, err := e.observe(context.Background())
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return decide(st, f)
-}
-
-// setScope merges keys into the item's scope; a nil value stores null.
-func (e *engine) setScope(id string, kv map[string]interface{}) error {
-	return e.patch(id, func(it *operator.TrackedItem) {
-		if it.Scope == nil {
-			it.Scope = map[string]interface{}{}
-		}
-		for k, v := range kv {
-			it.Scope[k] = v
-		}
-	})
 }

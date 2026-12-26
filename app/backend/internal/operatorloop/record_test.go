@@ -34,7 +34,7 @@ func TestDirValidatesServerAndSlug(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(filepath.Dir(r.statePath), "runs", "test"); got != want {
+	if want := filepath.Join(filepath.Dir(r.statePath), "runs", testServer); got != want {
 		t.Errorf("Dir = %q, want %q", got, want)
 	}
 	for _, bad := range []string{"", "../x", "a/b", "a b"} {

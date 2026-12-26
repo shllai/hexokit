@@ -12,11 +12,23 @@ import (
 // stops being judgment for an item until something new reaches it.
 const quietSuppressAfter = 3
 
+type judgmentItem struct {
+	id             string
+	isAttempt      bool
+	isGitHubPR     bool
+	hasInlinePR    bool
+	hasTerminalPR  bool
+	then           string
+	mergeMode      string
+	notes          []operator.Note
+	reported       []string
+	answeredNoteAt string
+	quiet          *operator.QuietStreak
+}
+
 // judgmentSet is the pure selection of items that need a model run after the
-// mechanical pass. Input order is preserved and each id appears once. A
-// reason whose kind has gone quiet on its item is dropped and returned as a
-// Suppression instead; an item left with no reason is absent from the set.
-func judgmentSet(changes []ChangeRecord, pass *PassRecord, state *operator.State, engineOwned map[string]bool, queue map[string]operator.QueueEntry) ([]operator.ChangedItem, []Suppression) {
+// mechanical pass, reading Attempt and Watch records directly from *operator.State.
+func judgmentSet(changes []ChangeRecord, pass *PassRecord, state *operator.State, server string) ([]operator.ChangedItem, []Suppression) {
 	var out []operator.ChangedItem
 	var suppressed []Suppression
 	pos := map[string]int{}
@@ -34,52 +46,86 @@ func judgmentSet(changes []ChangeRecord, pass *PassRecord, state *operator.State
 			out[i].Reasons = append(out[i].Reasons, reason)
 		}
 	}
-	items := map[string]operator.TrackedItem{}
+
+	items := map[string]judgmentItem{}
+	var ordered []judgmentItem
 	if state != nil {
-		for _, it := range state.Tracked {
-			items[it.ID] = it
-		}
-	}
-	for _, change := range changes {
-		item, owned := items[change.ID], engineOwned[change.ID]
-		source := queue[operator.ScopeString(item.Scope, operator.ScopeSourceItem)]
-		for _, reason := range change.Reasons {
-			if !reasonNeedsJudgment(reason, item, owned, change, source.MergeMode) {
+		for _, a := range state.Attempts {
+			if server != "" && a.Workspace != server {
 				continue
 			}
-			if quiet, ok := quietSuppressed(reason, item, owned); ok {
+			then := ""
+			hasTerminalPR := false
+			if a.PR != nil {
+				then = a.PR.Then
+				hasTerminalPR = a.PR.Terminal != ""
+			}
+			ji := judgmentItem{
+				id:             a.ID,
+				isAttempt:      true,
+				hasInlinePR:    a.PR != nil,
+				hasTerminalPR:  hasTerminalPR,
+				then:           then,
+				mergeMode:      a.EffectiveMergeMode(),
+				notes:          a.Notes,
+				reported:       a.Reported,
+				answeredNoteAt: a.AnsweredNoteAt,
+				quiet:          a.Quiet,
+			}
+			items[a.ID] = ji
+			ordered = append(ordered, ji)
+		}
+		for _, w := range state.Watches {
+			if server != "" && w.Workspace != "" && w.Workspace != server {
+				continue
+			}
+			then := ""
+			if w.Then != nil {
+				then = *w.Then
+			}
+			ji := judgmentItem{
+				id:             w.ID,
+				isGitHubPR:     w.Kind == operator.WatchKindGitHubPR,
+				then:           then,
+				notes:          w.Notes,
+				reported:       w.Reported,
+				answeredNoteAt: w.AnsweredNoteAt,
+				quiet:          w.Quiet,
+			}
+			items[w.ID] = ji
+			ordered = append(ordered, ji)
+		}
+	}
+
+	for _, change := range changes {
+		item := items[change.ID]
+		for _, reason := range change.Reasons {
+			if !reasonNeedsJudgment(reason, item, change) {
+				continue
+			}
+			if quiet, ok := quietSuppressed(reason, item); ok {
 				suppressed = append(suppressed, Suppression{ID: change.ID, Kind: reasonKind(reason), Reason: reason, Quiet: quiet})
 				continue
 			}
 			add(change.ID, reason)
 		}
 	}
-	// Pass escalations are never quiet-suppressed: the engine escalates a row
-	// once, so each one is already a new fact handed to the user.
 	if pass != nil {
 		for _, id := range pass.Escalations {
 			add(id, "mechanical pass escalation")
 		}
 	}
-	if state != nil {
-		for _, it := range state.Tracked {
-			at, pending := operator.PendingInstruction(it.Notes)
-			if pending && newerThanAnswered(at, it.AnsweredNoteAt) && !hasReasonKind(out, pos, it.ID, operator.DeltaNote) {
-				add(it.ID, pendingNoteReason)
-			}
+	for _, item := range ordered {
+		at, pending := operator.PendingInstruction(item.notes)
+		if pending && newerThanAnswered(at, item.answeredNoteAt) && !hasReasonKind(out, pos, item.id, operator.DeltaNote) {
+			add(item.id, pendingNoteReason)
 		}
 	}
 	return out, suppressed
 }
 
-// pendingNoteReason covers an instruction newer than the last one a clean run
-// answered whose `note` condition an earlier fire already reported, so this
-// run's change records do not carry it. An answered instruction stays in the
-// brief's notes; it is just no longer a reason to run.
 const pendingNoteReason = "new user or chat note"
 
-// newerThanAnswered reports that the instruction at is strictly newer than the
-// answered_note_at; an empty or unparseable answered_note_at answers nothing.
 func newerThanAnswered(at, answered string) bool {
 	answeredAt, err := time.Parse(time.RFC3339, answered)
 	if err != nil {
@@ -89,39 +135,37 @@ func newerThanAnswered(at, answered string) bool {
 	return err != nil || t.After(answeredAt)
 }
 
-// quietSuppressed reports whether the reason's kind has gone quiet on the item
-// — its streak reached quietSuppressAfter and nothing new has arrived — and
-// the streak count. The reasons the user must see are never suppressed.
-func quietSuppressed(reason string, item operator.TrackedItem, owned bool) (int, bool) {
-	q := item.Quiet
-	if q == nil || neverSuppressed(reason, item, owned) {
+func quietSuppressed(reason string, item judgmentItem) (int, bool) {
+	q := item.quiet
+	if q == nil || neverSuppressed(reason, item) {
 		return 0, false
 	}
 	count := q.Kinds[reasonKind(reason)]
-	if count < quietSuppressAfter || operator.QuietReset(item) {
+	if count < quietSuppressAfter || operator.QuietReset(item.notes, item.reported, q) {
 		return 0, false
 	}
 	return count, true
 }
 
-// neverSuppressed protects failed runs, new prompts, finished PRs, PR changes
-// that reached judgment, and pane or agent deaths outside the engine queue.
-// Each actionable PR change is a new fact even when earlier changes went quiet.
-func neverSuppressed(reason string, item operator.TrackedItem, owned bool) bool {
+func neverSuppressed(reason string, item judgmentItem) bool {
 	switch reasonKind(reason) {
 	case operator.DeltaFailed:
 		return true
 	case operator.DeltaAgentState:
 		return strings.HasSuffix(reason, "→waiting")
-	case operator.DeltaDone, operator.DeltaChanged:
-		return item.Kind == operator.KindGitHubPR
+	case operator.DeltaDone:
+		if item.isAttempt {
+			return item.hasTerminalPR && strings.TrimSpace(item.then) != ""
+		}
+		return item.isGitHubPR
+	case operator.DeltaChanged:
+		return item.isGitHubPR || (item.isAttempt && item.hasInlinePR)
 	case operator.DeltaPaneDeath, operator.DeltaAgentExited:
-		return !owned
+		return !item.isAttempt
 	}
 	return false
 }
 
-// hasReasonKind reports whether the item already carries a reason of the kind.
 func hasReasonKind(out []operator.ChangedItem, pos map[string]int, id, kind string) bool {
 	i, ok := pos[id]
 	if !ok {
@@ -135,7 +179,6 @@ func hasReasonKind(out []operator.ChangedItem, pos map[string]int, id, kind stri
 	return false
 }
 
-// reasonKind is the delta kind a rendered reason (`<kind>[ <detail>]`) opens with.
 func reasonKind(reason string) string {
 	if fields := strings.Fields(reason); len(fields) > 0 {
 		return fields[0]
@@ -143,18 +186,33 @@ func reasonKind(reason string) string {
 	return reason
 }
 
-func reasonNeedsJudgment(reason string, item operator.TrackedItem, owned bool, change ChangeRecord, sourceMode string) bool {
+func reasonNeedsJudgment(reason string, item judgmentItem, change ChangeRecord) bool {
 	switch reasonKind(reason) {
 	case operator.DeltaAgentState:
 		return strings.HasSuffix(reason, "→waiting") || strings.HasSuffix(reason, "→idle")
-	case operator.DeltaAgentAged, operator.DeltaDue, operator.DeltaStale, operator.DeltaPaused, operator.DeltaUnknownDep, operator.DeltaNote, operator.DeltaFailed:
+	case operator.DeltaAgentAged, operator.DeltaDue, operator.DeltaStale, operator.DeltaPaused, operator.DeltaNote, operator.DeltaFailed:
 		return true
 	case operator.DeltaChanged:
-		return item.Kind == operator.KindGitHubPR && prChangeNeedsJudgment(change, sourceMode)
+		if item.isGitHubPR {
+			return prChangeNeedsJudgment(change, "")
+		}
+		if item.isAttempt && item.hasInlinePR {
+			// Ignore pane-level `change` field transitions; judge PR deltas.
+			if len(change.Fields) == 1 {
+				if _, isPaneChange := change.Fields["change"]; isPaneChange {
+					return false
+				}
+			}
+			return prChangeNeedsJudgment(change, item.mergeMode)
+		}
+		return false
 	case operator.DeltaDone:
-		return item.Kind == operator.KindGitHubPR || (item.Then != nil && strings.TrimSpace(*item.Then) != "")
+		if item.isAttempt {
+			return item.hasTerminalPR && strings.TrimSpace(item.then) != ""
+		}
+		return item.isGitHubPR || strings.TrimSpace(item.then) != ""
 	case operator.DeltaPaneDeath, operator.DeltaPaneMismatch, operator.DeltaAgentExited:
-		return !owned
+		return !item.isAttempt
 	}
 	return false
 }
@@ -177,8 +235,6 @@ type prTransition struct {
 
 var prMergeableStatuses = []string{prClean, prUnstable, prHasHooks}
 
-// An empty from or to matches any value. A listed field with no rules
-// contributes only on the first probe. Unlisted fields are explicit watches.
 var prTransitions = map[string][]prTransition{
 	operator.PRFieldState:     {{}},
 	operator.PRFieldIsDraft:   {{}},
@@ -193,7 +249,6 @@ var prTransitions = map[string][]prTransition{
 }
 
 func prChangeNeedsJudgment(change ChangeRecord, sourceMode string) bool {
-	// Older run records may carry only reason strings.
 	if len(change.Fields) == 0 || isFirstPRProbe(change) {
 		return true
 	}
@@ -219,7 +274,6 @@ func isFirstPRProbe(change ChangeRecord) bool {
 	if change.First != nil {
 		return *change.First
 	}
-	// Records written without the flag inferred a first probe from null prior values.
 	for _, delta := range change.Fields {
 		if delta.From != nil {
 			return false

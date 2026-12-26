@@ -8,8 +8,7 @@ import (
 	"hexokit/internal/operator"
 )
 
-// ActionKind is one typed action of the fixed vocabulary. The empty kind is a
-// wait.
+// ActionKind is one typed action of the fixed Q1-Q5 vocabulary.
 type ActionKind string
 
 const (
@@ -19,149 +18,73 @@ const (
 	ActionRespawn    ActionKind = "respawn"
 	ActionSkip       ActionKind = "skip"
 	ActionEscalate   ActionKind = "escalate"
-	ActionReProject  ActionKind = "re-project"
 )
 
-// rowUnmatched marks a reachable combination that has neither a row nor an
-// explicit wait. Nothing acts on it; the table test fails on it.
 const rowUnmatched = "unmatched"
 
-// Decision is what one item does this pass: the row that fired and its typed
-// action, or a wait (Action == ActionWait).
+// Decision is what one attempt does this pass: Q1-Q5 action or Wait.
 type Decision struct {
 	Item   string
 	Row    string
 	Action ActionKind
-	// Status is the item's derived queue status.
 	Status string
-	// Reason is the escalation text of the row.
 	Reason string
-	// Key is the scope.escalated dedupe key of an escalate-once row.
-	Key string
-	// fp fingerprints the item's decision inputs at observe time; an executor
-	// skips the item when it no longer matches.
-	fp string
+	Key    string
+	fp     string
 }
 
-// ruleCtx is one item's view for the guards: the snapshot, the facts and the
-// item.
 type ruleCtx struct {
 	st *operator.State
 	f  *facts
-	it operator.TrackedItem
+	a  operator.Attempt
 }
 
-// rule is one row of the table. queue "" on a row matches every status but
-// done. guard nil is always true. text, when set, builds the escalation reason
-// and dedupe key of an escalate row.
 type rule struct {
 	id     string
 	queue  QueueStatus
-	all    bool
 	guard  func(c *ruleCtx) bool
 	action ActionKind
 	text   func(c *ruleCtx) (key, reason string)
 }
 
 func (r rule) matches(c *ruleCtx, queue QueueStatus) bool {
-	if r.all {
-		return r.guard == nil || r.guard(c)
-	}
-	if r.queue == "" && queue == QueueDone {
-		return false
-	}
 	if r.queue != "" && r.queue != queue {
 		return false
 	}
 	return r.guard == nil || r.guard(c)
 }
 
-func doneAtUnset(c *ruleCtx) bool {
-	marker, present := c.it.Scope[scopeEngineDone]
-	if !present {
-		return !operator.ItemDone(c.it)
-	}
-	switch value := marker.(type) {
-	case nil:
-		return true
-	case string:
-		return value == ""
-	case *string:
-		return value == nil || *value == ""
-	}
-	return false
-}
-
-// needsPRTrack leaves an item eligible for lookup until its PR is recorded.
-// Items with deliverable=result never produce a PR.
-func needsPRTrack(c *ruleCtx) bool {
-	if deliverableOf(c.it) == DeliverableResult {
+func needsPRTrack(a operator.Attempt) bool {
+	if a.EffectiveDeliverable() == DeliverableResult {
 		return false
 	}
-	return operator.ScopeString(c.it.Scope, scopePRTracked) == ""
-}
-
-func escalatedAlready(c *ruleCtx, key string) bool { return escalatedSeen(c.it, key) }
-
-func projectionRemoved(c *ruleCtx) bool {
-	return scopeBool(c.it, scopeProjected) && !c.f.projection[c.it.ID]
-}
-
-func needsProjection(c *ruleCtx) bool {
-	projected, recorded := c.it.Scope[scopeProjected]
-	if !recorded || scopeBool(c.it, scopeProjected) || projected == nil || c.f.projection[c.it.ID] {
-		return false
-	}
-	return operator.ScopeString(c.it.Scope, "pane") != ""
-}
-
-func projectionRemovedText(c *ruleCtx) (string, string) {
-	reason := "projection removed: " + c.it.ID
-	return escalationKey(reason), reason
-}
-
-func removedProjectionGuard(c *ruleCtx) bool {
-	key, _ := projectionRemovedText(c)
-	done := deriveQueue(c.st, c.f, c.it) == QueueDone
-	return !done && projectionRemoved(c) && !escalatedAlready(c, key)
+	return a.PR == nil
 }
 
 func spawnInterruptedText(c *ruleCtx) (string, string) {
-	reason := fmt.Sprintf("spawn interrupted: %s — check for an orphaned window before resuming or removing the queue item", c.it.ID)
+	reason := fmt.Sprintf("spawn interrupted: %s — check for an orphaned window before resuming or removing the queue item", c.a.ID)
 	return escalationKey(reason), reason
 }
 
-// ruleTable is the whole of autopilot behaviour. Rows are tried in order and
-// the first match wins, at most one per item. Rows act only on the status
-// they name; every other (item, status) is a wait (waitTable). Q5's escalation
-// is part of its skip executor. Q1 matches a done item until its done_at is
-// written and its PR is tracked.
+// ruleTable is strictly Q1–Q5 (no projection-sync X0/X1 rows).
 var ruleTable = []rule{
-	{id: "X0", all: true, guard: removedProjectionGuard, action: ActionEscalate, text: projectionRemovedText},
-	{id: "X1", all: true, guard: needsProjection, action: ActionReProject},
-	{id: "Q1", queue: QueueDone, guard: func(c *ruleCtx) bool { return doneAtUnset(c) || needsPRTrack(c) }, action: ActionRecordDone},
+	{id: "Q1", queue: QueueDone, guard: func(c *ruleCtx) bool { return !c.a.IsDone() || needsPRTrack(c.a) }, action: ActionRecordDone},
 	{id: "Q2", queue: QueuePending, action: ActionSpawn},
 	{id: "Q3", queue: QueueSpawnUnknown, action: ActionEscalate, text: spawnInterruptedText,
-		guard: func(c *ruleCtx) bool { key, _ := spawnInterruptedText(c); return !escalatedAlready(c, key) }},
-	{id: "Q4", queue: QueueDead, guard: func(c *ruleCtx) bool { return !scopeBool(c.it, scopeRespawned) }, action: ActionRespawn},
-	{id: "Q5", queue: QueueDead, guard: func(c *ruleCtx) bool { return scopeBool(c.it, scopeRespawned) }, action: ActionSkip},
+		guard: func(c *ruleCtx) bool { key, _ := spawnInterruptedText(c); return !escalatedSeen(c.a, key) }},
+	{id: "Q4", queue: QueueDead, guard: func(c *ruleCtx) bool { return !c.a.Respawned }, action: ActionRespawn},
+	{id: "Q5", queue: QueueDead, guard: func(c *ruleCtx) bool { return c.a.Respawned }, action: ActionSkip},
 }
 
-// wait is an explicit non-action: the queue status the table leaves to a later
-// pass, and why.
 type wait struct {
 	queue  QueueStatus
 	reason string
 }
 
-// waitTable names every status whose rows can all be guarded out, so the
-// outcome of an unmatched combination is a declared wait and not an accident. A
-// status absent here must have an unconditional row.
 var waitTable = []wait{
 	{queue: QueueDone, reason: "completion recorded and PR tracking handled"},
 	{queue: QueuePaused, reason: "paused by the user or by stop"},
-	{queue: QueueSkipped, reason: "skipped after its one respawn; dependents stay held"},
-	{queue: QueueHeld, reason: "a dependency is not satisfied"},
+	{queue: QueueSkipped, reason: "skipped after its one respawn"},
 	{queue: QueueSpawnUnknown, reason: "spawn interrupted, already escalated"},
 	{queue: QueueSpawned, reason: "the agent is working"},
 }
@@ -175,23 +98,21 @@ func waitDeclared(queue QueueStatus) bool {
 	return false
 }
 
-// decide is the rule table applied to one snapshot: at most one decision per
-// engine item, in engine order. It is a pure function of (state, facts).
-func decide(st *operator.State, f *facts) []Decision {
+func decide(st *operator.State, f *facts, workspace string) []Decision {
 	c := &ruleCtx{st: st, f: f}
 	var out []Decision
-	for _, it := range st.Tracked {
-		if !legacyQueueItem(st, it) {
+	for _, a := range st.Attempts {
+		if workspace != "" && a.Workspace != workspace {
 			continue
 		}
-		c.it = it
-		out = append(out, decideItem(c, deriveQueue(st, f, it)))
+		c.a = a
+		out = append(out, decideAttempt(c, deriveQueue(f, a)))
 	}
 	return out
 }
 
-func decideItem(c *ruleCtx, queue QueueStatus) Decision {
-	d := Decision{Item: c.it.ID, Status: string(queue), fp: fingerprint(c.it)}
+func decideAttempt(c *ruleCtx, queue QueueStatus) Decision {
+	d := Decision{Item: c.a.ID, Status: string(queue), fp: fingerprint(c.a)}
 	for _, r := range ruleTable {
 		if !r.matches(c, queue) {
 			continue
@@ -208,32 +129,58 @@ func decideItem(c *ruleCtx, queue QueueStatus) Decision {
 	return d
 }
 
-// volatileScope are the check-owned keys an external writer rewrites without
-// changing what an action would do.
-var volatileScope = map[string]bool{"stage": true, "agent": true, "pane_pid": true, scopeEscalated: true}
-
-// fingerprint serialises an item's decision inputs: identity, probe, edges,
-// stops and every scope key an executor reads. It leaves out the clocks and
-// counters an observation or a check rewrites (updated_at, last, unchanged,
-// checked_at, failures, seen, notes), so observe's own writes never invalidate
-// a decision.
-func fingerprint(it operator.TrackedItem) string {
-	scope := make(map[string]interface{}, len(it.Scope))
-	for k, v := range it.Scope {
-		if !volatileScope[k] {
-			scope[k] = v
-		}
+// fingerprint serialises an Attempt's durable decision inputs, omitting volatile
+// check-owned fields (Stage, Agent, PanePID, Escalated, Notes, Reported, Quiet,
+// CheckedAt, Unchanged, Failures, UpdatedAt, and PR probe counters).
+func fingerprint(a operator.Attempt) string {
+	prNum := 0
+	prTerminal := ""
+	hasPR := a.PR != nil
+	if a.PR != nil {
+		prNum = a.PR.Number
+		prTerminal = a.PR.Terminal
 	}
 	b, err := json.Marshal(struct {
-		ID, Kind  string
-		Probe     operator.ProbeSpec
-		DependsOn []string
-		Scope     map[string]interface{}
-		Paused    bool
-		DoneAt    string
-	}{it.ID, it.Kind, it.Probe, it.DependsOn, scope, it.Paused, strings.TrimSpace(derefString(it.DoneAt))})
+		ID             string
+		Workspace      string
+		Repo           string
+		Change         string
+		Task           string
+		Plain          bool
+		Bare           bool
+		Runner         RunnerKind
+		Deliverable    DeliverableKind
+		NeedsCodeFrom  []string
+		StackStrategy  StackStrategy
+		AutoMerge      *bool
+		MergeMode      string
+		Base           string
+		StopStage      string
+		Group          string
+		Worktree       string
+		Branch         string
+		Pane           string
+		Spawning       string
+		Respawned      bool
+		Skipped        bool
+		ReuseWorktree  string
+		ReuseBranch    string
+		FailedWorktree string
+		Paused         bool
+		DoneAt         string
+		HasPR          bool
+		PRNum          int
+		PRTerminal     string
+	}{
+		a.ID, a.Workspace, a.Repo, a.Change, a.Task, a.Plain, a.Bare,
+		a.Runner, a.Deliverable, a.NeedsCodeFrom, a.StackStrategy, a.AutoMerge,
+		a.MergeMode, a.Base, a.StopStage, a.Group, a.Worktree, a.Branch, a.Pane,
+		a.Spawning, a.Respawned, a.Skipped, a.ReuseWorktree, a.ReuseBranch,
+		a.FailedWorktree, a.Paused, strings.TrimSpace(derefString(a.DoneAt)),
+		hasPR, prNum, prTerminal,
+	})
 	if err != nil {
-		return fmt.Sprintf("%#v", scope)
+		return a.ID
 	}
 	return string(b)
 }

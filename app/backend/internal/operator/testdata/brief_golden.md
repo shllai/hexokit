@@ -15,33 +15,20 @@ You are a one-shot operator run. Act on what changed, note what you did, exit.
 ### pr-1 (github-pr)
 
 - state: watching
+- workspace: work
 - probe: shell
 - check_every: 5m
 - done_when: state == "MERGED"
 - then: arm next
-- depends_on: —
 - scope: pr: 1, repo: "/src/app"
 - last: mergeable: "MERGEABLE", mergedAt: null, state: "OPEN"
 - unchanged: 2
 - notes:
   - 2026-11-10T09:00:00Z · chat · hold this until the design review lands
 
-### w-2 (pane)
-
-- state: held
-- probe: pane
-- check_every: —
-- done_when: —
-- then: —
-- depends_on: pr-1
-- scope: change: "261111-ab12-thing", merge_mode: "cherry-pick-ladder", repo: "/src/app"
-- last: —
-- unchanged: 0
-- notes: none
-
 ## Other tracked items
 
-- linear-bugs · linear · watching
+- w-2 · attempt · pending
 - remember · note · watching
 
 ## Rules

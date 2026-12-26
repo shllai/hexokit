@@ -11,8 +11,6 @@ import (
 	"hexokit/internal/operator"
 )
 
-// readOnlyState makes the state directory unwritable until the test ends, so
-// every durable write of the pass fails.
 func readOnlyState(t *testing.T, h *harness) {
 	t.Helper()
 	dir := filepath.Dir(h.env.StatePath)
@@ -22,7 +20,6 @@ func readOnlyState(t *testing.T, h *harness) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 }
 
-// restoreStateWrites makes the state directory writable again mid-test.
 func restoreStateWrites(t *testing.T, h *harness) {
 	t.Helper()
 	if err := os.Chmod(filepath.Dir(h.env.StatePath), 0o700); err != nil {
@@ -42,6 +39,7 @@ func (p faultPanes) Snapshot(ctx context.Context) (map[string]operator.PaneInfo,
 	}
 	return p.Panes.Snapshot(ctx)
 }
+
 func (p faultPanes) PID(ctx context.Context, pane string) (int, error) {
 	if p.pidErr != nil {
 		return 0, p.pidErr
@@ -53,7 +51,7 @@ func TestStateReloadFailuresEscalate(t *testing.T) {
 	h := newHarness(t)
 	repo := newRepo(t, "repo")
 	h.queue("", Entry{ID: "a", Repo: repo.Dir, Task: "work"})
-	write(t, h.env.StatePath, "tracked: [broken")
+	write(t, h.env.StatePath, "attempts: [broken")
 	e := newEngine(h.env)
 	if _, _, err := e.observe(context.Background()); err == nil || !hasEscalation(e.res, "state load failed") {
 		t.Fatalf("reload hidden: err=%v %+v", err, e.res)
@@ -67,7 +65,7 @@ func TestPaneFingerprintFailureIsReportedWithAttachedPane(t *testing.T) {
 	h.env.Panes = faultPanes{Panes: h.panes, pidErr: errors.New("PID unavailable")}
 	res := h.step()
 	assertEscalationNote(t, h, res, "a", "PID unavailable")
-	if operator.ScopeString(h.item("a").Scope, "pane") == "" {
+	if h.attempt("a").Pane == "" {
 		t.Fatal("fingerprint failure lost pane ownership")
 	}
 }

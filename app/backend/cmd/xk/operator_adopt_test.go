@@ -13,8 +13,10 @@ const adoptFabFile = `clock_override:
   schedule: {kind: every, every: 10m}
 tracked:
   - id: a
-    kind: task
-    probe: {mode: none}
+    kind: shell
+    probe: {mode: shell, argv: [true], fields: [ok]}
+    check_every: 5m
+    done_when: 'ok == true'
     depends_on: []
     scope: {}
     last: {}

@@ -582,3 +582,55 @@ func TestParseOperatorStateNotes(t *testing.T) {
 		}
 	})
 }
+
+func TestParseOperatorStateForWorkspace_UnifiedStateYAML(t *testing.T) {
+	body := `version: 2
+last_check_at: "2026-12-26T10:00:00Z"
+workspace_last_check_at:
+  ws1: "2026-12-26T10:05:00Z"
+attempts:
+  - id: "plan:ws1:SHL-22"
+    workspace: ws1
+    pane: "%5"
+    repo: /r1
+    session: hexokit
+    stage: apply
+    agent: active
+    branch: plan-shl-22
+    notes:
+      - {at: "2026-12-26T10:01:00Z", by: user, text: "keep going"}
+  - id: "plan:ws2:SHL-99"
+    workspace: ws2
+    pane: "%9"
+watches:
+  - id: w-ws1
+    workspace: ws1
+    kind: note
+    notes:
+      - {at: "2026-12-26T10:02:00Z", by: chat, text: "ws1 watch"}
+  - id: w-host
+    workspace: ""
+    kind: github-pr
+    scope: {pr: 42}
+  - id: w-ws2
+    workspace: ws2
+    kind: note
+`
+	st, ok := ParseOperatorStateForWorkspace([]byte(body), "ws1")
+	if !ok {
+		t.Fatal("ParseOperatorStateForWorkspace returned ok=false")
+	}
+	if len(st.Items) != 3 {
+		t.Fatalf("Items = %+v, want 3 (ws1 attempt + w-ws1 + w-host)", st.Items)
+	}
+	if st.Items[0].ID != "plan:ws1:SHL-22" || st.Items[0].Pane != "%5" || len(st.Items[0].Notes) != 1 {
+		t.Errorf("attempt projection = %+v", st.Items[0])
+	}
+	if st.Items[1].ID != "w-ws1" || st.Items[2].ID != "w-host" {
+		t.Errorf("watch projections = %+v", st.Items[1:])
+	}
+	wantTick := time.Date(2026, 12, 26, 10, 5, 0, 0, time.UTC).Unix()
+	if st.LastTickAt != wantTick {
+		t.Errorf("LastTickAt = %d, want %d", st.LastTickAt, wantTick)
+	}
+}

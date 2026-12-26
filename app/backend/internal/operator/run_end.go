@@ -7,8 +7,7 @@ import (
 
 // run_end.go — the run wrapper's post-run ledger write. A clean run answers
 // the instructions its brief showed and updates each briefed item's quiet
-// streak; both land in one Mutate, so Check and the track verbs (which write
-// through Mutate too) never interleave with a half-applied end state.
+// streak across both Attempts and Watches in one atomic Mutate.
 
 // RunItemResult is one judgment-set item as the finished run saw it.
 type RunItemResult struct {
@@ -21,12 +20,10 @@ type RunItemResult struct {
 	Active bool
 }
 
-// RecordRunEnd applies a clean run's end state to the listed items of the
-// ledger at statePath: answered_note_at advances to the newest instruction at
-// or before startedAt (never backwards), and the quiet streak either clears
-// (the run acted on the item) or counts the item's reason kinds. An item
-// removed since the run began is skipped. startedAt is the run record's
-// started_at; an unparseable one writes nothing.
+// RecordRunEnd applies a clean run's end state to the listed Attempts or
+// Watches of state.yaml at statePath. An item removed since the run began is
+// skipped. startedAt is the run record's started_at; an unparseable one writes
+// nothing.
 func RecordRunEnd(statePath, startedAt string, results []RunItemResult) error {
 	start, err := time.Parse(time.RFC3339, startedAt)
 	if err != nil {
@@ -35,16 +32,24 @@ func RecordRunEnd(statePath, startedAt string, results []RunItemResult) error {
 	return Mutate(statePath, func(st *State) error {
 		changed := false
 		for _, res := range results {
-			idx := indexOf(st.Tracked, res.ID)
-			if idx < 0 {
+			if idx := indexOfAttempt(st.Attempts, res.ID); idx >= 0 {
+				a := &st.Attempts[idx]
+				if answerInstruction(a.Notes, &a.AnsweredNoteAt, start) {
+					changed = true
+				}
+				if updateQuiet(a.Notes, a.Reported, &a.Quiet, res, start, startedAt) {
+					changed = true
+				}
 				continue
 			}
-			it := &st.Tracked[idx]
-			if answerInstruction(it, start) {
-				changed = true
-			}
-			if updateQuiet(it, res, start, startedAt) {
-				changed = true
+			if idx := indexOfWatch(st.Watches, res.ID); idx >= 0 {
+				w := &st.Watches[idx]
+				if answerInstruction(w.Notes, &w.AnsweredNoteAt, start) {
+					changed = true
+				}
+				if updateQuiet(w.Notes, w.Reported, &w.Quiet, res, start, startedAt) {
+					changed = true
+				}
 			}
 		}
 		if !changed {
@@ -54,44 +59,39 @@ func RecordRunEnd(statePath, startedAt string, results []RunItemResult) error {
 	})
 }
 
-// answerInstruction moves AnsweredNoteAt to the newest instruction written at
-// or before start that no earlier run note answered. An instruction written
-// during the run is newer than start and stays pending.
-func answerInstruction(it *TrackedItem, start time.Time) bool {
+func answerInstruction(notes []Note, answeredNoteAt *string, start time.Time) bool {
 	var shown []Note
-	for _, n := range it.Notes {
+	for _, n := range notes {
 		if t, err := time.Parse(time.RFC3339, n.At); err == nil && !t.After(start) {
 			shown = append(shown, n)
 		}
 	}
 	at, ok := PendingInstruction(shown)
-	if !ok || at == it.AnsweredNoteAt {
+	if !ok || at == *answeredNoteAt {
 		return false
 	}
-	if answered, err := time.Parse(time.RFC3339, it.AnsweredNoteAt); err == nil {
+	if answered, err := time.Parse(time.RFC3339, *answeredNoteAt); err == nil {
 		if t, _ := time.Parse(time.RFC3339, at); !t.After(answered) {
 			return false
 		}
 	}
-	it.AnsweredNoteAt = at
+	*answeredNoteAt = at
 	return true
 }
 
-// updateQuiet clears the streak when the run acted on the item, else counts
-// one quiet run for each distinct reason kind the item carried.
-func updateQuiet(it *TrackedItem, res RunItemResult, start time.Time, startedAt string) bool {
-	if res.Active || runNotedItem(it, start) {
-		if it.Quiet == nil {
+func updateQuiet(notes []Note, reported []string, quiet **QuietStreak, res RunItemResult, start time.Time, startedAt string) bool {
+	if res.Active || runNotedItem(notes, start) {
+		if *quiet == nil {
 			return false
 		}
-		it.Quiet = nil
+		*quiet = nil
 		return true
 	}
 	if len(res.Kinds) == 0 {
 		return false
 	}
-	q := it.Quiet
-	if q == nil || QuietReset(*it) {
+	q := *quiet
+	if q == nil || QuietReset(notes, reported, q) {
 		q = &QuietStreak{Kinds: map[string]int{}}
 	}
 	if q.Kinds == nil {
@@ -100,16 +100,14 @@ func updateQuiet(it *TrackedItem, res RunItemResult, start time.Time, startedAt 
 	for _, kind := range res.Kinds {
 		q.Kinds[kind]++
 	}
-	q.Keys = append([]string(nil), it.Reported...)
+	q.Keys = append([]string(nil), reported...)
 	q.At = startedAt
-	it.Quiet = q
+	*quiet = q
 	return true
 }
 
-// runNotedItem reports a `by: run` note written during the run (at or after
-// start) that is not a failure note.
-func runNotedItem(it *TrackedItem, start time.Time) bool {
-	for _, n := range it.Notes {
+func runNotedItem(notes []Note, start time.Time) bool {
+	for _, n := range notes {
 		if n.By != ByRun || strings.HasPrefix(n.Text, FailureNotePrefix) {
 			continue
 		}
@@ -120,12 +118,10 @@ func runNotedItem(it *TrackedItem, start time.Time) bool {
 	return false
 }
 
-// QuietReset reports that something new has reached the item since its last
-// quiet run, so its streak no longer applies: a Reported condition key the
-// streak did not have, or a user/chat note newer than the streak's At. An
-// item with no streak has nothing to reset.
-func QuietReset(it TrackedItem) bool {
-	q := it.Quiet
+// QuietReset reports that something new has reached an Attempt or Watch since
+// its last quiet run: a Reported condition key the streak did not have, or a
+// user/chat note newer than the streak's At.
+func QuietReset(notes []Note, reported []string, q *QuietStreak) bool {
 	if q == nil {
 		return false
 	}
@@ -133,7 +129,7 @@ func QuietReset(it TrackedItem) bool {
 	for _, k := range q.Keys {
 		had[k] = true
 	}
-	for _, k := range it.Reported {
+	for _, k := range reported {
 		if !had[k] {
 			return true
 		}
@@ -142,7 +138,7 @@ func QuietReset(it TrackedItem) bool {
 	if err != nil {
 		return true
 	}
-	for _, n := range it.Notes {
+	for _, n := range notes {
 		if n.By != ByUser && n.By != ByChat {
 			continue
 		}

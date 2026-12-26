@@ -158,7 +158,6 @@ func TestOperatorCheckDetailPerKind(t *testing.T) {
 		{operator.CheckDelta{Kind: operator.DeltaPaused, Error: "paused after 3 consecutive probe failures"}, "paused after 3 consecutive probe failures"},
 		{operator.CheckDelta{Kind: operator.DeltaStale, Age: "20m"}, "20m"},
 		{operator.CheckDelta{Kind: operator.DeltaDue, Age: "6m"}, "6m"},
-		{operator.CheckDelta{Kind: operator.DeltaUnknownDep, Dep: "ghost"}, "ghost"},
 		{operator.CheckDelta{Kind: operator.DeltaNote, At: "2026-11-20T10:00:00Z"}, "2026-11-20T10:00:00Z"},
 		{operator.CheckDelta{Kind: operator.DeltaFailed, At: "2026-11-23T19:19:00Z"}, "2026-11-23T19:19:00Z"},
 		{operator.CheckDelta{Kind: operator.DeltaChanged, Fields: map[string]operator.FieldChange{

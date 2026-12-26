@@ -1,10 +1,10 @@
 package operator
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,53 +14,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestStatePath(t *testing.T) {
+func TestHostStatePath(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "/x")
-	got, err := StatePath("/tmp/tmux-1000/runKit")
+	got, err := HostStatePath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "/x/hexokit/operator/tmp-tmux--1000-runKit.yaml"; got != want {
-		t.Errorf("StatePath = %q, want %q", got, want)
-	}
-	// An unqueryable socket path slugs to "default".
-	got, err = StatePath("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "/x/hexokit/operator/default.yaml"; got != want {
-		t.Errorf("StatePath(\"\") = %q, want %q", got, want)
-	}
-}
-
-func TestStatePathForServerWhenSocketPathFails(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", "/x")
-	prev := socketPathFn
-	socketPathFn = func(context.Context, string) (string, error) { return "", errors.New("no server") }
-	t.Cleanup(func() { socketPathFn = prev })
-
-	got, err := StatePathForServer(context.Background(), DefaultServer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "/x/hexokit/operator/default.yaml"; got != want {
-		t.Errorf("default path = %q, want %q", got, want)
-	}
-
-	_, err = StatePathForServer(context.Background(), "ghost")
-	if err == nil || !strings.Contains(err.Error(), `"ghost"`) {
-		t.Errorf("named server error = %v, want one naming ghost", err)
-	}
-
-	socketPathFn = func(_ context.Context, server string) (string, error) {
-		if server != "work" {
-			t.Errorf("server = %q, want work", server)
-		}
-		return "/tmp/tmux-1000/work", nil
-	}
-	got, _ = StatePathForServer(context.Background(), "work")
-	if want := "/x/hexokit/operator/tmp-tmux--1000-work.yaml"; got != want {
-		t.Errorf("path = %q, want %q", got, want)
+	if want := "/x/hexokit/operator/state.yaml"; got != want {
+		t.Errorf("HostStatePath = %q, want %q", got, want)
 	}
 }
 
@@ -70,8 +31,8 @@ func TestLoad_MissingFileIsEmptyAndWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(st.Tracked) != 0 || len(st.BranchMap) != 0 {
-		t.Errorf("state = %+v, want empty", st)
+	if st.Version != StateVersion || len(st.Attempts) != 0 || len(st.Watches) != 0 || len(st.BranchMap) != 0 {
+		t.Errorf("state = %+v, want empty version 2", st)
 	}
 	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 		t.Error("Load created the file")
@@ -82,11 +43,10 @@ func TestLoad_MissingFileIsEmptyAndWritesNothing(t *testing.T) {
 }
 
 func TestLoad_UnparsableFileErrorsNamingThePath(t *testing.T) {
-	path := seededState(t, "tracked: [unclosed\n")
+	path := seededState(t, "watches: [unclosed\n")
 	_, err := Load(path)
 	wantErr(t, err, path)
 	wantErr(t, err, "cannot parse")
-	// A mutation refuses too, and leaves the bytes alone.
 	before, _ := os.ReadFile(path)
 	wantErr(t, Pause(path, "x"), path)
 	if after, _ := os.ReadFile(path); string(before) != string(after) {
@@ -97,20 +57,21 @@ func TestLoad_UnparsableFileErrorsNamingThePath(t *testing.T) {
 func TestLoad_EmptyFileIsEmptyState(t *testing.T) {
 	path := seededState(t, "\n")
 	st, err := Load(path)
-	if err != nil || len(st.Tracked) != 0 {
+	if err != nil || len(st.Watches) != 0 || len(st.Attempts) != 0 {
 		t.Fatalf("Load = %+v, %v", st, err)
 	}
 }
 
 func TestMutate_UnknownTopLevelKeysSurviveAndInSectionDriftIsDropped(t *testing.T) {
-	seed := `tick_count: 9
+	seed := `version: 2
+tick_count: 9
 operator_hint: keep me
-tracked:
+attempts: []
+watches:
   - id: a
-    kind: task
+    kind: note
     probe: {mode: none}
     invented_field: gone
-    depends_on: []
     scope: {}
     last: {}
     added_at: "2026-09-09T00:00:00Z"
@@ -133,15 +94,79 @@ branch_map:
 	if strings.Contains(string(raw), "invented") {
 		t.Errorf("in-section drift survived the rewrite:\n%s", raw)
 	}
-	if !item(t, path, "a").Paused {
+	if !watchItem(t, path, "a").Paused {
 		t.Error("the mutation itself was lost")
+	}
+}
+
+func TestMutate_RoundTripsAttemptsAndWatches(t *testing.T) {
+	path := seededState(t, "")
+	am := true
+	attempt := Attempt{
+		ID:            AttemptID("host-operator", "SHL-22"),
+		Workspace:     "host-operator",
+		IssueKey:      "SHL-22",
+		Group:         "hexokit",
+		Repo:          "/src/hexokit",
+		Runner:        RunnerFab,
+		Deliverable:   DeliverablePR,
+		StackStrategy: StackStrategyNone,
+		AutoMerge:     &am,
+		MergeMode:     MergeModeMergeAuto,
+		Worktree:      "/src/hexokit.worktrees/plan-shl-22",
+		Branch:        "plan-shl-22",
+		BaseSHA:       "415b8a182",
+		Pane:          "%42",
+		PanePID:       12345,
+		Session:       "hexokit",
+		UpstreamResults: map[string]UpstreamResultSnapshot{
+			"SHL-17": {Hash: "abc123", Summary: "D2"},
+		},
+		PR: &AttemptPR{
+			Number:     1540,
+			RepoNWO:    "shllai/hexokit",
+			CheckEvery: "5m",
+			DoneWhen:   `state == "MERGED"`,
+			Then:       "merge-auto",
+			Last:       map[string]interface{}{"state": "OPEN"},
+		},
+		Escalated: map[string]interface{}{},
+		AddedAt:   "2026-12-26T17:20:00Z",
+		UpdatedAt: "2026-12-26T17:25:00Z",
+	}
+	if err := Mutate(path, func(st *State) error {
+		st.Attempts = append(st.Attempts, attempt)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Add(t.Context(), path, AddSpec{
+		ID:     "pr-99",
+		Kind:   WatchKindGitHubPR,
+		Scope:  map[string]interface{}{"pr": 99},
+		Argv:   []string{"gh", "pr", "view", "99", "--repo", "shllai/hexokit", "--json", "state"},
+		Fields: []string{"state"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := mustLoad(t, path)
+	if len(got.Attempts) != 1 || len(got.Watches) != 1 {
+		t.Fatalf("attempts=%d watches=%d", len(got.Attempts), len(got.Watches))
+	}
+	a := got.Attempts[0]
+	if a.ID != "plan:host-operator:SHL-22" || a.PR == nil || a.PR.Number != 1540 || !reflect.DeepEqual(a.UpstreamResults, attempt.UpstreamResults) {
+		t.Fatalf("roundtrip attempt = %+v", a)
+	}
+	if got.Watches[0].Workspace != "" {
+		t.Errorf("host-wide watch workspace = %q, want empty", got.Watches[0].Workspace)
 	}
 }
 
 func TestMutate_ModesAndSidecarLock(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
-	mustAdd(t, path, AddSpec{ID: "a", Kind: KindTask})
+	mustAdd(t, path, AddSpec{ID: "a", Kind: WatchKindNote, Text: "hi", TextSet: true})
 
 	dirInfo, err := os.Stat(filepath.Dir(path))
 	if err != nil {
@@ -181,7 +206,7 @@ func TestMutate_FnErrorWritesNothing(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	boom := errors.New("boom")
 	err := Mutate(path, func(st *State) error {
-		st.Tracked = nil
+		st.Watches = nil
 		return boom
 	})
 	if !errors.Is(err, boom) {
@@ -190,7 +215,6 @@ func TestMutate_FnErrorWritesNothing(t *testing.T) {
 	if after, _ := os.ReadFile(path); string(before) != string(after) {
 		t.Error("an fn error still wrote")
 	}
-	// The lock was released: the next mutation goes through.
 	if err := Pause(path, "pr-1"); err != nil {
 		t.Errorf("lock leaked after an fn error: %v", err)
 	}
@@ -198,21 +222,19 @@ func TestMutate_FnErrorWritesNothing(t *testing.T) {
 
 func TestMutate_RereadsInsideTheLock(t *testing.T) {
 	path := seededState(t, seedShell)
-	// An external writer lands a change between a caller's earlier Load and
-	// its Mutate: the mutation must start from the file as it is now.
 	stale := mustLoad(t, path)
 	if err := Pause(path, "pr-1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := Mutate(path, func(st *State) error {
-		if !st.Tracked[indexOf(st.Tracked, "pr-1")].Paused {
+		if !st.Watches[indexOfWatch(st.Watches, "pr-1")].Paused {
 			t.Error("Mutate saw a stale state")
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if stale.Tracked[0].Paused {
+	if stale.Watches[0].Paused {
 		t.Fatal("test setup: the stale copy changed")
 	}
 }
@@ -223,7 +245,6 @@ func TestMutate_LockTimeoutErrorsAndWritesNothing(t *testing.T) {
 	lockTimeout = 150 * time.Millisecond
 	t.Cleanup(func() { lockTimeout = prev })
 
-	// Hold the sidecar lock on a separate open file description.
 	lf, err := os.OpenFile(path+lockSuffix, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +268,6 @@ func TestMutate_LockTimeoutErrorsAndWritesNothing(t *testing.T) {
 		t.Error("a busy lock still wrote")
 	}
 
-	// Releasing the lock lets the next writer through.
 	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_UN); err != nil {
 		t.Fatal(err)
 	}
@@ -257,9 +277,6 @@ func TestMutate_LockTimeoutErrorsAndWritesNothing(t *testing.T) {
 }
 
 func TestMutate_DoesNotLockTheDataFile(t *testing.T) {
-	// A reader (or a stray flock holder) on the data file never blocks a
-	// writer: the lock lives on the sidecar because the data file is replaced
-	// by rename.
 	path := seededState(t, seedShell)
 	df, err := os.Open(path)
 	if err != nil {
@@ -277,7 +294,7 @@ func TestMutate_DoesNotLockTheDataFile(t *testing.T) {
 func TestMutate_ConcurrentWritersLoseNothing(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
-	mustAdd(t, path, AddSpec{ID: "n1", Kind: KindNote, Text: "first", TextSet: true})
+	mustAdd(t, path, AddSpec{ID: "n1", Kind: WatchKindNote, Text: "first", TextSet: true})
 
 	const writers = 8
 	var wg sync.WaitGroup
@@ -296,17 +313,18 @@ func TestMutate_ConcurrentWritersLoseNothing(t *testing.T) {
 			t.Fatalf("AddNote: %v", err)
 		}
 	}
-	if got := len(item(t, path, "n1").Notes); got != writers+1 {
+	if got := len(watchItem(t, path, "n1").Notes); got != writers+1 {
 		t.Errorf("notes = %d, want %d (a concurrent write was lost)", got, writers+1)
 	}
 }
 
-const lastCheckSeed = `last_check_at: "2026-11-11T08:00:00Z"
-tracked:
+const lastCheckSeed = `version: 2
+last_check_at: "2026-11-11T08:00:00Z"
+attempts: []
+watches:
   - id: a
-    kind: task
+    kind: note
     probe: {mode: none}
-    depends_on: []
     scope: {}
     last: {}
     reported: [done, pane_death]
@@ -339,7 +357,7 @@ func TestLastCheckAt_TypedAndPreservedByOtherVerbs(t *testing.T) {
 func TestLastCheckAt_OmittedWhenEmptyAndRoundTrips(t *testing.T) {
 	path := seededState(t, "")
 	if err := Mutate(path, func(st *State) error {
-		st.Tracked = append(st.Tracked, TrackedItem{ID: "n", Kind: KindTask, Probe: ProbeSpec{Mode: probeNone}})
+		st.Watches = append(st.Watches, Watch{ID: "n", Kind: WatchKindNote, Probe: ProbeSpec{Mode: probeNone}})
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -361,7 +379,7 @@ func TestReported_SurvivesTypedRewrite(t *testing.T) {
 	if err := Pause(path, "a"); err != nil {
 		t.Fatal(err)
 	}
-	got := item(t, path, "a").Reported
+	got := watchItem(t, path, "a").Reported
 	if len(got) != 2 || got[0] != "done" || got[1] != "pane_death" {
 		t.Errorf("Reported = %v, want [done pane_death]", got)
 	}

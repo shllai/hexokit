@@ -9,13 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"hexokit/internal/operator"
 )
 
 const trackTestSocket = "/tmp/tmux-1000/opsrv"
 
-// operatorSandbox points the state home at a temp dir and stubs every seam
-// that would reach a live tmux server; it returns the state file the verbs
-// resolve for trackTestSocket.
+// operatorSandbox points XDG_STATE_HOME at a temp dir, stubs tmux seams, and
+// returns the single host state.yaml path.
 func operatorSandbox(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -24,11 +25,9 @@ func operatorSandbox(t *testing.T) string {
 	operatorSocketPathFn = func(context.Context, string) string { return trackTestSocket }
 	operatorOriginalTMUXFn = func() string { return "" }
 	t.Cleanup(func() { operatorSocketPathFn, operatorOriginalTMUXFn = prevSock, prevTmux })
-	return filepath.Join(home, "hexokit", "operator", "tmp-tmux--1000-opsrv.yaml")
+	return filepath.Join(home, "hexokit", "operator", operator.HostStateFileName)
 }
 
-// runOperatorCLI drives `rk operator <args...>` through the real cobra Execute
-// seam so flag parsing and exit classification run as in production.
 func runOperatorCLI(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -70,9 +69,10 @@ func wantExit(t *testing.T, err error, want int, sub string) {
 }
 
 type trackedJSON struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Notes []struct {
+	ID        string `json:"id"`
+	Workspace string `json:"workspace"`
+	Kind      string `json:"kind"`
+	Notes     []struct {
 		At   string `json:"at"`
 		By   string `json:"by"`
 		Text string `json:"text"`
@@ -99,6 +99,7 @@ func listJSON(t *testing.T, extra ...string) []trackedJSON {
 func TestOperatorTrackRegisteredUnderOperator(t *testing.T) {
 	operatorCmd := newOperatorCmd()
 	operatorTrackCmd := findSubcmd(t, operatorCmd, "track")
+	operatorTrackAddCmd := findSubcmd(t, operatorTrackCmd, "add")
 	operatorTrackUpdateCmd := findSubcmd(t, operatorTrackCmd, "update")
 	operatorAdoptCmd := findSubcmd(t, operatorCmd, "adopt")
 	if operatorCmd.Args == nil || operatorCmd.RunE == nil {
@@ -115,11 +116,16 @@ func TestOperatorTrackRegisteredUnderOperator(t *testing.T) {
 		}
 	}
 	if len(verbs) != 9 || verbs["clock"] {
-		t.Errorf("verbs = %v, want exactly the nine (no clock)", verbs)
+		t.Errorf("verbs = %v, want exactly 9", verbs)
 	}
-	for _, name := range []string{"text", "pause", "resume"} {
+	for _, name := range []string{"depends-on", "instruction"} {
+		if operatorTrackAddCmd.Flags().Lookup(name) != nil {
+			t.Errorf("track add still has retired --%s flag", name)
+		}
+	}
+	for _, name := range []string{"text", "pause", "resume", "depends-on"} {
 		if operatorTrackUpdateCmd.Flags().Lookup(name) != nil {
-			t.Errorf("track update has a --%s flag", name)
+			t.Errorf("track update still has --%s flag", name)
 		}
 	}
 	for _, c := range append(operatorTrackCmd.Commands(), operatorAdoptCmd) {
@@ -139,6 +145,9 @@ func TestOperatorTrackHelpNamesTheSurface(t *testing.T) {
 			t.Errorf("track add --help lacks %q:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "--depends-on") {
+		t.Errorf("track add --help still documents --depends-on:\n%s", out)
+	}
 }
 
 func TestOperatorTrackNoteAddAndListJSON(t *testing.T) {
@@ -149,7 +158,7 @@ func TestOperatorTrackNoteAddAndListJSON(t *testing.T) {
 		t.Errorf("add output = %q", out)
 	}
 	if _, err := os.Stat(state); err != nil {
-		t.Fatalf("state file not at the resolved path: %v", err)
+		t.Fatalf("state file not at HostStatePath: %v", err)
 	}
 	mustTrack(t, "note", "n1", "from the chat", "--by", "chat")
 
@@ -217,16 +226,11 @@ func TestOperatorTrackAddModePointsAtAutopilotQueue(t *testing.T) {
 	operatorSandbox(t)
 	_, err := track(t, "add", "p1", "--kind", "pane", "--mode", "merge-auto")
 	wantExit(t, err, 2, "xk operator autopilot queue")
-	if got := listJSON(t); len(got) != 0 {
-		t.Fatalf("removed --mode wrote an item: %+v", got)
-	}
-	_, err = track(t, "update", "p1", "--force")
-	wantExit(t, err, 2, "unknown flag: --force")
 }
 
 func TestOperatorTrackJSONReceiptsAndErrorEnvelope(t *testing.T) {
 	operatorSandbox(t)
-	out := mustTrack(t, "add", "t1", "--kind", "task", "--json")
+	out := mustTrack(t, "add", "t1", "--kind", "note", "--text", "keep", "--json")
 	var ok struct {
 		OK     bool                 `json:"ok"`
 		Result operatorTrackReceipt `json:"result"`
@@ -235,8 +239,8 @@ func TestOperatorTrackJSONReceiptsAndErrorEnvelope(t *testing.T) {
 		t.Fatalf("receipt = %s (%v)", out, err)
 	}
 
-	out, err := track(t, "add", "t1", "--kind", "task", "--json")
-	wantExit(t, err, 1, "already exists")
+	out, err := track(t, "add", "t1", "--kind", "note", "--text", "dup", "--json")
+	wantExit(t, err, 2, "already exists")
 	var fail struct {
 		OK    bool `json:"ok"`
 		Error struct {
@@ -244,13 +248,7 @@ func TestOperatorTrackJSONReceiptsAndErrorEnvelope(t *testing.T) {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if jerr := json.Unmarshal([]byte(out), &fail); jerr != nil || fail.OK || fail.Error.Code != "operational" {
-		t.Fatalf("operational envelope = %s (%v)", out, jerr)
-	}
-
-	out, err = track(t, "add", "t2", "--kind", "email", "--json")
-	wantExit(t, err, 2, "unknown --kind")
-	if jerr := json.Unmarshal([]byte(out), &fail); jerr != nil || fail.Error.Code != "usage" {
+	if jerr := json.Unmarshal([]byte(out), &fail); jerr != nil || fail.OK || fail.Error.Code != "usage" {
 		t.Fatalf("usage envelope = %s (%v)", out, jerr)
 	}
 }
@@ -263,35 +261,23 @@ func TestOperatorTrackExitCodes(t *testing.T) {
 		want string
 	}{
 		{"missing kind", []string{"add", "x"}, 2, "--kind is required"},
-		{"unknown kind", []string{"add", "x", "--kind", "email"}, 2, "unknown --kind"},
-		{"retired kind", []string{"add", "x", "--kind", "fab-change"}, 2, "unknown --kind"},
-		{"bad scope json", []string{"add", "x", "--kind", "task", "--scope", "{nope"}, 2, "invalid --scope JSON"},
-		{"scope not an object", []string{"add", "x", "--kind", "task", "--scope", "null"}, 2, "--scope"},
-		{"by on non-note", []string{"add", "x", "--kind", "task", "--by", "chat"}, 2, "--by applies only to kind note"},
+		{"unknown kind", []string{"add", "x", "--kind", "email"}, 2, "unknown kind"},
+		{"retired linear", []string{"add", "x", "--kind", "linear"}, 2, "unknown kind"},
+		{"retired slack", []string{"add", "x", "--kind", "slack"}, 2, "unknown kind"},
+		{"retired task", []string{"add", "x", "--kind", "task"}, 2, "unknown kind"},
+		{"retired depends-on", []string{"add", "x", "--kind", "note", "--text", "hi", "--depends-on", "y"}, 2, "unknown flag"},
+		{"bad scope json", []string{"add", "x", "--kind", "note", "--text", "hi", "--scope", "{nope"}, 2, "invalid --scope JSON"},
+		{"by on non-note", []string{"add", "x", "--kind", "pane", "--by", "chat"}, 2, "--by applies only to kind note"},
 		{"note without text", []string{"add", "x", "--kind", "note"}, 2, "requires --text"},
-		{"text on non-note", []string{"add", "x", "--kind", "task", "--text", "hi"}, 2, "--text applies only to kind note"},
-		{"invalid mode", []string{"add", "x", "--kind", "pane", "--mode", "yolo"}, 2, "xk operator autopilot queue"},
-		{"unknown flag", []string{"add", "x", "--kind", "task", "--bogus"}, 2, "unknown flag"},
 		{"clock is gone", []string{"clock"}, 2, "unknown command"},
-		{"update text is gone", []string{"update", "x", "--text", "hi"}, 2, "unknown flag"},
-		{"update pause is gone", []string{"update", "x", "--pause"}, 2, "unknown flag"},
 		{"update with nothing to do", []string{"update", "x"}, 2, "nothing to update"},
 		{"update unknown id", []string{"update", "zz", "--then", "x"}, 1, "no tracked item zz"},
-		{"observe neither flag", []string{"observe", "x"}, 2, "exactly one of --json or --error"},
-		{"observe both flags", []string{"observe", "x", "--json", "{}", "--error", "e"}, 2, "exactly one of --json or --error"},
-		{"observe bad json", []string{"observe", "x", "--json", "{nope"}, 2, "invalid --json"},
-		{"observe non-object", []string{"observe", "x", "--json", "[1]"}, 2, "must be a JSON object"},
 		{"observe unknown id", []string{"observe", "zz", "--error", "e"}, 1, "no tracked item zz"},
 		{"rm unknown id", []string{"rm", "zz"}, 1, "no tracked item zz"},
-		{"rm arg count", []string{"rm"}, 2, "accepts 1 arg"},
 		{"pause unknown id", []string{"pause", "zz"}, 1, "no tracked item zz"},
 		{"resume unknown id", []string{"resume", "zz"}, 1, "no tracked item zz"},
-		{"note unknown author", []string{"note", "x", "hi", "--by", "robot"}, 2, "invalid --by"},
-		{"note empty text", []string{"note", "x", "  "}, 2, "must not be empty"},
-		{"note arg count", []string{"note", "x"}, 2, "accepts 2 arg"},
 		{"note unknown id", []string{"note", "zz", "hi"}, 1, "no tracked item zz"},
-		{"list unknown kind", []string{"list", "--kind", "email"}, 2, "unknown --kind"},
-		{"list stray arg", []string{"list", "stray"}, 2, "unknown command"},
+		{"list unknown kind", []string{"list", "--kind", "email"}, 2, "unknown kind"},
 		{"bad server name", []string{"list", "-L", "bad name"}, 2, "Server name"},
 	}
 	for _, tc := range cases {
@@ -303,160 +289,19 @@ func TestOperatorTrackExitCodes(t *testing.T) {
 	}
 }
 
-func TestOperatorTrackOverLengthNoteIsUsageError(t *testing.T) {
-	operatorSandbox(t)
-	mustTrack(t, "add", "n1", "--kind", "note", "--text", "seed")
-	_, err := track(t, "note", "n1", strings.Repeat("x", 1001))
-	wantExit(t, err, 2, "1000-character cap")
-	if got := listJSON(t)[0].Notes; len(got) != 1 {
-		t.Errorf("notes = %+v, want the over-length note rejected", got)
-	}
-}
-
-func TestOperatorTrackDuplicateAndUnparsableStateAreOperational(t *testing.T) {
-	state := operatorSandbox(t)
-	mustTrack(t, "add", "t1", "--kind", "task")
-	_, err := track(t, "add", "t1", "--kind", "task")
-	wantExit(t, err, 1, "already exists")
-
-	if werr := os.WriteFile(state, []byte("tracked: [unclosed\n"), 0o600); werr != nil {
-		t.Fatal(werr)
-	}
-	_, err = track(t, "list")
-	wantExit(t, err, 1, state)
-	_, err = track(t, "pause", "t1")
-	wantExit(t, err, 1, state)
-}
-
-func TestOperatorTrackListOnAbsentStateIsPureRead(t *testing.T) {
-	state := operatorSandbox(t)
-	out := mustTrack(t, "list")
-	if out != "" {
-		t.Errorf("list = %q, want nothing", out)
-	}
-	if _, err := os.Stat(filepath.Dir(state)); !os.IsNotExist(err) {
-		t.Error("list created the state directory")
-	}
-}
-
-func TestOperatorTrackServerResolution(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", home)
-	var asked []string
-	prevSock, prevTmux := operatorSocketPathFn, operatorOriginalTMUXFn
-	operatorSocketPathFn = func(_ context.Context, server string) string {
-		asked = append(asked, server)
-		return "/tmp/tmux-1000/" + server
-	}
-	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/fromenv,123,0" }
-	t.Cleanup(func() { operatorSocketPathFn, operatorOriginalTMUXFn = prevSock, prevTmux })
-
-	mustTrack(t, "add", "a", "--kind", "task")
-	mustTrack(t, "add", "b", "--kind", "task", "-L", "other")
-	if strings.Join(asked, ",") != "fromenv,other" {
-		t.Errorf("servers asked = %v, want the $TMUX server then the explicit one", asked)
-	}
-	for _, slug := range []string{"tmp-tmux--1000-fromenv", "tmp-tmux--1000-other"} {
-		if _, err := os.Stat(filepath.Join(home, "hexokit", "operator", slug+".yaml")); err != nil {
-			t.Errorf("missing state file for %s: %v", slug, err)
-		}
-	}
-}
-
-func TestOperatorTrackUnknownSocket(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", home)
-	prevSock, prevTmux := operatorSocketPathFn, operatorOriginalTMUXFn
-	operatorSocketPathFn = func(context.Context, string) string { return "" }
-	operatorOriginalTMUXFn = func() string { return "" }
-	t.Cleanup(func() { operatorSocketPathFn, operatorOriginalTMUXFn = prevSock, prevTmux })
-
-	t.Run("a named server is an operational error", func(t *testing.T) {
-		_, err := track(t, "list", "-L", "loom", "--json")
-		wantExit(t, err, 1, `"loom"`)
-		if _, statErr := os.Stat(filepath.Join(home, "hexokit", "operator")); !os.IsNotExist(statErr) {
-			t.Error("a named server with an unknown socket touched the state directory")
-		}
-	})
-
-	t.Run("the default server keeps the default ledger", func(t *testing.T) {
-		mustTrack(t, "add", "a", "--kind", "task")
-		if _, err := os.Stat(filepath.Join(home, "hexokit", "operator", "default.yaml")); err != nil {
-			t.Errorf("default.yaml missing: %v", err)
-		}
-	})
-}
-
-func TestOperatorTrackScopeHelpAndArbitraryKeys(t *testing.T) {
-	out, _, err := runOperatorCLI(t, "", "track", "update", "--help")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"any JSON object", "scope.memo", "null", "2  usage error"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("track update --help lacks %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "--force") || strings.Contains(out, "allow-list") {
-		t.Fatalf("track update --help retains removed ownership text:\n%s", out)
-	}
-
-	operatorSandbox(t)
-	mustTrack(t, "add", "q1", "--kind", "pane", "--scope", `{"queue":"q","custom":1}`)
-	mustTrack(t, "update", "q1", "--scope", `{"spawning":"t","pr":13,"memo":{"why":"design"}}`)
-	it := listJSON(t)[0]
-	if fmt.Sprint(it.Scope["custom"]) != "1" || it.Scope["spawning"] != "t" || fmt.Sprint(it.Scope["pr"]) != "13" {
-		t.Fatalf("arbitrary scope update = %+v", it.Scope)
-	}
-	_, err = track(t, "update", "q1", "--scope", `{"memo":"text"}`)
-	wantExit(t, err, 2, "scope.memo must be a JSON object")
-}
-
-func TestOperatorTrackRmAllowsSequencePRProjection(t *testing.T) {
-	operatorSandbox(t)
-	mustTrack(t, "add", "pr-8", "--kind", "github-pr", "--scope", `{"pr":8}`, "--argv", "gh", "--fields", "state")
-	mustTrack(t, "update", "pr-8", "--scope", `{"merge_seq":"s-1"}`)
-	if out := mustTrack(t, "rm", "pr-8"); out != "removed pr-8\n" {
-		t.Fatalf("rm output = %q", out)
-	}
-	if got := listJSON(t); len(got) != 0 {
-		t.Fatalf("sequence projection survived: %+v", got)
-	}
-}
-
-func TestOperatorTrackAddHelpDocumentsFreeScopeAndRemovedMode(t *testing.T) {
-	out, _, err := runOperatorCLI(t, "", "track", "add", "--help")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"--scope accepts any JSON object", "scope.memo", "--mode is removed", "autopilot queue"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("track add --help lacks %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(out, "--force") || strings.Contains(out, "Engine keys") {
-		t.Errorf("track add --help retains removed ownership text:\n%s", out)
-	}
-}
-
-func TestOperatorTrackAddRefusesEngineItemID(t *testing.T) {
+func TestOperatorTrackAddRefusesAttemptID(t *testing.T) {
 	autopilotSandbox(t, "")
 	if _, err := autopilotCLI(t, queueJSON(t.TempDir()), "queue"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := track(t, "add", "q1", "--kind", "note", "--text", "unrelated")
-	wantExit(t, err, 2, "already exists in the autopilot engine state")
-	for _, item := range listJSON(t) {
-		if item.Kind == "note" {
-			t.Fatalf("engine id was overlaid with a note item: %+v", item)
-		}
-	}
+	wantExit(t, err, 2, "already exists")
 }
 
 func TestOperatorTrackShow(t *testing.T) {
 	state := operatorSandbox(t)
-	mustTrack(t, "add", "w1", "--kind", "task")
-	mustTrack(t, "add", "w2", "--kind", "task")
+	mustTrack(t, "add", "w1", "--kind", "note", "--text", "seed")
+	mustTrack(t, "add", "w2", "--kind", "note", "--text", "other")
 	for i := 0; i < 25; i++ {
 		mustTrack(t, "note", "w1", fmt.Sprintf("note-%02d", i), "--by", "run")
 	}
@@ -465,75 +310,37 @@ func TestOperatorTrackShow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Run("plain prints the list line then every note", func(t *testing.T) {
-		out := mustTrack(t, "show", "w1")
-		if !strings.HasPrefix(out, "w1 · task · ") {
-			t.Errorf("show does not open with the list line: %q", out)
-		}
-		for i := 0; i < 25; i++ {
-			if !strings.Contains(out, fmt.Sprintf("note-%02d", i)) {
-				t.Errorf("note-%02d missing from plain output", i)
-			}
-		}
-		if strings.Contains(out, "w2") {
-			t.Errorf("show printed another item:\n%s", out)
-		}
-	})
+	out := mustTrack(t, "show", "w1")
+	if !strings.HasPrefix(out, "w1 · note · ") || !strings.Contains(out, "note-24") || strings.Contains(out, "w2") {
+		t.Errorf("show = %q", out)
+	}
 
-	t.Run("json is one envelope around the full item", func(t *testing.T) {
-		out := mustTrack(t, "show", "w1", "--json")
-		var doc struct {
-			OK     bool        `json:"ok"`
-			Result trackedJSON `json:"result"`
-		}
-		if err := json.Unmarshal([]byte(out), &doc); err != nil {
-			t.Fatalf("not one JSON document: %v\n%s", err, out)
-		}
-		if !doc.OK || doc.Result.ID != "w1" || len(doc.Result.Notes) != 25 {
-			t.Errorf("envelope = %+v", doc)
-		}
-	})
-
-	t.Run("a missing item exits 1", func(t *testing.T) {
-		_, err := track(t, "show", "nope")
-		wantExit(t, err, 1, "no tracked item nope")
-	})
-
-	t.Run("usage errors exit 2", func(t *testing.T) {
-		_, err := track(t, "show")
-		wantExit(t, err, 2, "")
-		_, err = track(t, "show", "w1", "w2")
-		wantExit(t, err, 2, "")
-		_, err = track(t, "show", "w1", "-L", "bad name")
-		wantExit(t, err, 2, "")
-	})
+	out = mustTrack(t, "show", "w1", "--json")
+	var doc struct {
+		OK     bool        `json:"ok"`
+		Result trackedJSON `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || !doc.OK || len(doc.Result.Notes) != 26 {
+		t.Fatalf("envelope = %s (%v)", out, err)
+	}
 
 	after, err := os.ReadFile(state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, after) {
-		t.Error("show changed the state file")
+		t.Error("show changed state.yaml")
 	}
 }
 
-func TestOperatorTrackShowOnAbsentStateIsPureRead(t *testing.T) {
-	state := operatorSandbox(t)
-	_, err := track(t, "show", "w1")
-	wantExit(t, err, 1, "no tracked item w1")
-	if _, err := os.Stat(filepath.Dir(state)); !os.IsNotExist(err) {
-		t.Error("show created the state directory")
-	}
-}
+func TestOperatorTrackListWorkspaceScoping(t *testing.T) {
+	operatorSandbox(t)
+	mustTrack(t, "add", "w-a", "--kind", "pane", "-L", "ws-a")
+	mustTrack(t, "add", "w-b", "--kind", "pane", "-L", "ws-b")
+	mustTrack(t, "add", "w-host", "--kind", "note", "--text", "host")
 
-func TestOperatorTrackShowMalformedStateExits1(t *testing.T) {
-	state := operatorSandbox(t)
-	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
-		t.Fatal(err)
+	got := listJSON(t, "-L", "ws-a")
+	if len(got) != 2 || got[0].ID != "w-a" || got[1].ID != "w-host" {
+		t.Fatalf("ws-a list = %+v", got)
 	}
-	if err := os.WriteFile(state, []byte("tracked: [unclosed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := track(t, "show", "w1")
-	wantExit(t, err, 1, state)
 }

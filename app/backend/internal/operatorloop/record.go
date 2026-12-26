@@ -164,22 +164,15 @@ func (r Record) Duration() time.Duration {
 // FormatTime renders a record timestamp.
 func FormatTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// statePathFn resolves rk's operator state file for a server with ONE tmux
-// socket query, failing when the socket path is unknown: operator.StatePath
-// would fall back to the `default` slug, and run files, notes and seeding must
-// not follow a transient query failure onto another server's files. A seam so
-// tests run without tmux.
-var statePathFn = func(ctx context.Context, server string) (string, error) {
-	sock := operator.ServerSocketPath(ctx, server)
-	if sock == "" {
-		return "", fmt.Errorf("tmux socket path for server %q unavailable", server)
-	}
-	return operator.StatePath(sock)
+// statePathFn resolves the host-level operator state file (state.yaml).
+// A seam so tests run hermetically under t.TempDir().
+var statePathFn = func(context.Context, string) (string, error) {
+	return operator.HostStatePath()
 }
 
-// Dir is one server's runs directory: <state home>/operator/runs/<slug>, the
-// slug being the operator state file's. The server name and slug are validated
-// before any path is built, so neither can traverse.
+// Dir is one server's runs directory: <state home>/operator/runs/<server>.
+// Both the server name and the state file stem are validated before any path
+// is built, so neither can traverse.
 func Dir(ctx context.Context, server string) (string, error) {
 	if msg := validate.ValidateServerName(server); msg != "" {
 		return "", errors.New(msg)
@@ -188,11 +181,14 @@ func Dir(ctx context.Context, server string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	slug := strings.TrimSuffix(filepath.Base(statePath), ".yaml")
-	if !cron.ValidSlug(slug) {
-		return "", fmt.Errorf("operator state slug %q is not a valid path component", slug)
+	stem := strings.TrimSuffix(filepath.Base(statePath), ".yaml")
+	if !cron.ValidSlug(stem) {
+		return "", fmt.Errorf("operator state slug %q is not a valid path component", stem)
 	}
-	return filepath.Join(filepath.Dir(statePath), runsSubdir, slug), nil
+	if !cron.ValidSlug(server) {
+		return "", fmt.Errorf("server %q is not a valid path component", server)
+	}
+	return filepath.Join(filepath.Dir(statePath), runsSubdir, server), nil
 }
 
 // FilePath joins a run's file name inside dir. id must be a valid run id.

@@ -32,8 +32,8 @@ type notifyReceipt struct {
 // seams; tests replace them.
 var (
 	notifyNowFn        = time.Now
-	notifyDedupePathFn = func(ctx context.Context, server string) (string, error) {
-		ledger, err := operator.StatePathForServer(ctx, server)
+	notifyDedupePathFn = func(_ context.Context, _ string) (string, error) {
+		ledger, err := operator.HostStatePath()
 		if err != nil {
 			return "", err
 		}

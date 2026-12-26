@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 
+	"hexokit/internal/operator"
 	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -361,6 +362,12 @@ func (s *Server) handleServerKill(w http.ResponseWriter, r *http.Request) {
 	if err := s.tmux.KillServer(body.Name); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if path, pErr := s.operatorStatePath(r.Context(), body.Name); pErr == nil && path != "" {
+		if _, gcErr := operator.GCWorkspace(path, body.Name); gcErr != nil {
+			s.logger.Warn("servers: operator workspace GC failed", "server", body.Name, "err", gcErr)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

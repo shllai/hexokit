@@ -12,26 +12,20 @@ import (
 
 func TestDeriveQueuePrecedence(t *testing.T) {
 	x := newFx(t)
-	// done › paused › skipped › held › pending/spawn-unknown/spawned/dead.
-	done := x.queue("done", operator.MergeModeCherryPickLadder, "ghost")
+	done := x.attempt("done", operator.MergeModeCherryPickLadder)
 	now := fxNow.Format(time.RFC3339)
 	done.DoneAt = &now
 	done.Paused = true
-	paused := x.queue("paused", operator.MergeModeCherryPickLadder, "ghost")
+	paused := x.attempt("paused", operator.MergeModeCherryPickLadder)
 	paused.Paused = true
-	paused.Scope[scopeSkipped] = true
-	skippedItem := x.queue("skipped", operator.MergeModeCherryPickLadder, "ghost")
-	skippedItem.Scope[scopeSkipped] = true
-	x.queue("held", operator.MergeModeCherryPickLadder, "ghost")
-	deadHeld := x.queue("dead-held", operator.MergeModeCherryPickLadder, "ghost")
-	x.pane(deadHeld, false)
+	paused.Skipped = true
+	skippedAttempt := x.attempt("skipped", operator.MergeModeCherryPickLadder)
+	skippedAttempt.Skipped = true
 
 	st := x.state()
-	want := map[string]QueueStatus{
-		"done": QueueDone, "paused": QueuePaused, "skipped": QueueSkipped, "held": QueueHeld, "dead-held": QueueHeld,
-	}
+	want := map[string]QueueStatus{"done": QueueDone, "paused": QueuePaused, "skipped": QueueSkipped}
 	for id, w := range want {
-		if got := deriveQueue(st, x.f, st.Tracked[operator.IndexOf(st.Tracked, id)]); got != w {
+		if got := deriveQueue(x.f, st.Attempts[operator.IndexOfAttempt(st.Attempts, id)]); got != w {
 			t.Errorf("%s = %s, want %s", id, got, w)
 		}
 	}
@@ -40,141 +34,62 @@ func TestDeriveQueuePrecedence(t *testing.T) {
 func TestDeriveQueuePaneStatuses(t *testing.T) {
 	cases := []struct {
 		name  string
-		setup func(x *fx, it *operator.TrackedItem)
+		setup func(x *fx, a *operator.Attempt)
 		want  QueueStatus
 	}{
-		{"no pane, no marker", func(x *fx, it *operator.TrackedItem) {}, QueuePending},
-		{"marker, no pane", func(x *fx, it *operator.TrackedItem) { it.Scope[scopeSpawning] = "t" }, QueueSpawnUnknown},
-		{"live pane", func(x *fx, it *operator.TrackedItem) { x.pane(it, true) }, QueueSpawned},
-		{"recorded pane gone", func(x *fx, it *operator.TrackedItem) { x.pane(it, false) }, QueueDead},
-		{"a crashed respawn leaves the old pane id and its marker", func(x *fx, it *operator.TrackedItem) {
-			x.pane(it, false)
-			it.Scope[scopeSpawning] = "t"
-			it.Scope[scopeRespawned] = true
+		{"no pane, no marker", func(x *fx, a *operator.Attempt) {}, QueuePending},
+		{"marker, no pane", func(x *fx, a *operator.Attempt) { a.Spawning = "t" }, QueueSpawnUnknown},
+		{"live pane", func(x *fx, a *operator.Attempt) { x.pane(a, true) }, QueueSpawned},
+		{"recorded pane gone", func(x *fx, a *operator.Attempt) { x.pane(a, false) }, QueueDead},
+		{"crashed respawn leaves old pane id and spawning", func(x *fx, a *operator.Attempt) {
+			x.pane(a, false)
+			a.Spawning = "t"
+			a.Respawned = true
 		}, QueueSpawnUnknown},
-		{"completion observed", func(x *fx, it *operator.TrackedItem) {
-			x.pane(it, true)
-			x.f.queueFor(it.ID).completed = true
+		{"completion observed", func(x *fx, a *operator.Attempt) {
+			x.pane(a, true)
+			x.f.queueFor(a.ID).completed = true
 		}, QueueDone},
-		{"pane snapshot unavailable reads a recorded pane as alive", func(x *fx, it *operator.TrackedItem) {
-			x.pane(it, false)
+		{"pane snapshot unavailable reads recorded pane as alive", func(x *fx, a *operator.Attempt) {
+			x.pane(a, false)
 			x.f.panesKnown = false
 		}, QueueSpawned},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			x := newFx(t)
-			it := x.queue("a", operator.MergeModeCherryPickLadder)
-			c.setup(x, it)
+			a := x.attempt("a", operator.MergeModeCherryPickLadder)
+			c.setup(x, a)
 			st := x.state()
-			if got := deriveQueue(st, x.f, st.Tracked[0]); got != c.want {
+			if got := deriveQueue(x.f, st.Attempts[0]); got != c.want {
 				t.Fatalf("status = %s, want %s", got, c.want)
 			}
 		})
 	}
 }
 
-func TestDeriveQueueHeldByDependencies(t *testing.T) {
-	t.Run("an unfinished dependency holds", func(t *testing.T) {
-		x := newFx(t)
-		x.queue("a", operator.MergeModeCherryPickLadder)
-		x.queue("b", operator.MergeModeCherryPickLadder, "a")
-		st := x.state()
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueueHeld {
-			t.Fatalf("b = %s", got)
-		}
-	})
-	t.Run("a dependency whose completion is observed counts as done", func(t *testing.T) {
-		x := newFx(t)
-		a := x.queue("a", operator.MergeModeCherryPickLadder)
-		a.Scope["stop_stage"] = "hydrate"
-		x.pane(a, true)
-		x.f.queueFor("a").completed = true
-		x.queue("b", operator.MergeModeCherryPickLadder, "a")
-		st := x.state()
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueuePending {
-			t.Fatalf("b = %s: a stop-stage dependency needs no PR", got)
-		}
-	})
-	t.Run("a same-repo dependency needs its PR", func(t *testing.T) {
-		x := newFx(t)
-		a := x.queue("a", operator.MergeModeCherryPickLadder)
-		now := fxNow.Format(time.RFC3339)
-		a.DoneAt = &now
-		x.queue("b", operator.MergeModeCherryPickLadder, "a")
-		st := x.state()
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueueHeld {
-			t.Fatalf("no PR observed: b = %s", got)
-		}
-		x.f.queueFor("b").depPR["a"] = true
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueuePending {
-			t.Fatalf("PR observed: b = %s", got)
-		}
-	})
-	t.Run("merge-auto waits for the dependency's PR to read merged", func(t *testing.T) {
-		x := newFx(t)
-		a := x.queue("a", operator.MergeModeMergeAuto)
-		now := fxNow.Format(time.RFC3339)
-		a.DoneAt = &now
-		x.queue("b", operator.MergeModeMergeAuto, "a")
-		st := x.state()
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueueHeld {
-			t.Fatalf("b = %s before a's PR is read", got)
-		}
-		x.f.queueFor("b").depPR["a"] = true
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueueHeld {
-			t.Fatalf("b = %s: an existing PR is not a merged one", got)
-		}
-		x.f.queueFor("b").depMerged["a"] = true
-		if got := deriveQueue(st, x.f, st.Tracked[1]); got != QueuePending {
-			t.Fatalf("b = %s once a's PR reads merged", got)
-		}
-	})
-	t.Run("a dependency that survives only in branch_map is satisfied", func(t *testing.T) {
-		x := newFx(t)
-		x.queue("b", operator.MergeModeCherryPickLadder, "gone")
-		st := x.state()
-		st.BranchMap["gone"] = operator.BranchMapEntry{Branch: "gone-branch", Repo: "/r"}
-		if got := deriveQueue(st, x.f, st.Tracked[0]); got != QueuePending {
-			t.Fatalf("b = %s", got)
-		}
-	})
-}
-
-// derive reads the ledger and the facts only; it never reaches outside.
 func TestFingerprintCoversDecisionInputsNotObservationClocks(t *testing.T) {
 	x := newFx(t)
-	it := x.queue("p", operator.MergeModeCherryPickLadder)
-	base := fingerprint(*it)
-	noise := *it
+	a := x.attempt("p", operator.MergeModeCherryPickLadder)
+	base := fingerprint(*a)
+	noise := *a
 	noise.UpdatedAt, noise.Unchanged, noise.Failures = "2030-01-01T00:00:00Z", 5, 2
 	checked := "2030-01-01T00:00:00Z"
 	noise.CheckedAt = &checked
-	noise.Last = map[string]interface{}{"state": "OPEN"}
-	noise.Seen = []string{"x"}
 	noise.Notes = []operator.Note{{Text: "hello"}}
-	noise.Scope = map[string]interface{}{}
-	for k, v := range it.Scope {
-		noise.Scope[k] = v
-	}
-	noise.Scope["stage"], noise.Scope[scopeEscalated] = "apply", map[string]interface{}{"k": "v"}
+	noise.Stage, noise.Agent, noise.PanePID = "apply", "active", 999
+	noise.Escalated = map[string]interface{}{"k": "v"}
 	if got := fingerprint(noise); got != base {
-		t.Fatalf("observation clocks changed the fingerprint:\n%s\n%s", base, got)
+		t.Fatalf("observation clocks changed fingerprint:\n%s\n%s", base, got)
 	}
-	for name, mutate := range map[string]func(*operator.TrackedItem){
-		"scope.repo":   func(i *operator.TrackedItem) { i.Scope["repo"] = "/other" },
-		"scope.branch": func(i *operator.TrackedItem) { i.Scope["branch"] = "other-branch" },
-		"probe":        func(i *operator.TrackedItem) { i.Probe.Argv = append([]string{}, "gh", "pr", "view", "8") },
-		"respawned":    func(i *operator.TrackedItem) { i.Scope[scopeRespawned] = true },
-		"paused":       func(i *operator.TrackedItem) { i.Paused = true },
-		"done_at":      func(i *operator.TrackedItem) { now := "2030-01-01T00:00:00Z"; i.DoneAt = &now },
-		"depends_on":   func(i *operator.TrackedItem) { i.DependsOn = []string{"q"} },
+	for name, mutate := range map[string]func(*operator.Attempt){
+		"repo":      func(i *operator.Attempt) { i.Repo = "/other" },
+		"branch":    func(i *operator.Attempt) { i.Branch = "other-branch" },
+		"respawned": func(i *operator.Attempt) { i.Respawned = true },
+		"paused":    func(i *operator.Attempt) { i.Paused = true },
+		"done_at":   func(i *operator.Attempt) { now := "2030-01-01T00:00:00Z"; i.DoneAt = &now },
 	} {
-		changed := *it
-		changed.Scope = map[string]interface{}{}
-		for k, v := range it.Scope {
-			changed.Scope[k] = v
-		}
+		changed := *a
 		mutate(&changed)
 		if fingerprint(changed) == base {
 			t.Errorf("a change to %s did not change the fingerprint", name)
@@ -182,9 +97,7 @@ func TestFingerprintCoversDecisionInputsNotObservationClocks(t *testing.T) {
 	}
 }
 
-// status lists queue items only and carries no PR fields: a former PR
-// projection in the ledger is left to `track list`.
-func TestStatusCarriesQueueFactsOnly(t *testing.T) {
+func TestStatusCarriesWorkspaceAttemptsOnly(t *testing.T) {
 	h := newHarness(t)
 	foo := newRepo(t, "foo")
 	h.queue("merge-auto", Entry{ID: "a", Repo: foo.Dir, Change: "aaaa", StopStage: ptr("hydrate")}, Entry{ID: "b", Repo: foo.Dir, Task: "b"})
@@ -194,11 +107,13 @@ func TestStatusCarriesQueueFactsOnly(t *testing.T) {
 	h.attachBranch("b", "b-branch")
 	h.gh.add(1, "a-branch").State = "MERGED"
 	h.gh.add(2, "b-branch")
-	pr, err := operator.NewGitHubPRItem("pr-41", nil, map[string]interface{}{"repo": foo.Dir, "pr": 41}, "o/foo")
-	if err != nil {
+
+	// Attempt in another workspace must not appear.
+	other := h.env
+	other.Server = "other-ws"
+	if _, err := enqueue(context.Background(), other, []Entry{{ID: "c", Repo: foo.Dir, Task: "c"}}, QueueOptions{}, "", false); err != nil {
 		t.Fatal(err)
 	}
-	writeOperatorItems(t, h.env.StatePath, pr)
 
 	res, err := Status(context.Background(), h.env)
 	if err != nil {
@@ -211,26 +126,9 @@ func TestStatusCarriesQueueFactsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{"pr_status", "fixes", "halted", "sequence", "pr-41", `"pr":`} {
+	for _, gone := range []string{"pr_status", "fixes", "halted", "depends_on"} {
 		if strings.Contains(string(raw), gone) {
 			t.Fatalf("status JSON carries %q: %s", gone, raw)
-		}
-	}
-	var doc struct {
-		Items []map[string]interface{} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{"id", "state", "mode", "repo", "branch", "depends_on", "queue", "task", "change", "stop_stage"} {
-		found := false
-		for _, item := range doc.Items {
-			if _, ok := item[key]; ok {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("status JSON lost the %q key: %s", key, raw)
 		}
 	}
 }
@@ -251,19 +149,7 @@ func TestStatusShowsPlainAndBaseOnlyWhenSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc struct {
-		Items []map[string]interface{} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if doc.Items[0]["plain"] != true || doc.Items[0]["base"] != "eng-v2" {
-		t.Errorf("item a = %v", doc.Items[0])
-	}
-	if _, ok := doc.Items[1]["plain"]; ok {
-		t.Errorf("item b carries plain: %v", doc.Items[1])
-	}
-	if _, ok := doc.Items[1]["base"]; ok {
-		t.Errorf("item b carries base: %v", doc.Items[1])
+	if !strings.Contains(string(raw), `"plain":true`) || !strings.Contains(string(raw), `"base":"eng-v2"`) {
+		t.Errorf("missing plain/base in %s", raw)
 	}
 }

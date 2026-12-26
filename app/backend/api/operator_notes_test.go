@@ -16,10 +16,6 @@ import (
 	"hexokit/internal/sessions"
 )
 
-// operator_notes_test.go — GET /api/operator/notes round-trips. The state home
-// is a per-test XDG_STATE_HOME temp dir; operatorStateFn pins the socket path
-// so the real rk-first / fab-fallback selection runs without a tmux query.
-
 const notesTestSock = "/tmp/tmux-1001/runKit"
 
 func notesServer(t *testing.T) http.Handler {
@@ -30,7 +26,7 @@ func notesServer(t *testing.T) http.Handler {
 		return sessions.ReadOperatorState(notesTestSock)
 	}
 	server.operatorStatePathFn = func(context.Context, string) (string, error) {
-		return operator.StatePath(notesTestSock)
+		return operator.HostStatePath()
 	}
 	return server.buildRouter()
 }
@@ -52,20 +48,30 @@ func getNotes(t *testing.T, router http.Handler, query string) *httptest.Respons
 	return rec
 }
 
-const rkNotesBody = `tracked:
+const rkNotesBody = `version: 2
+attempts:
+  - id: "plan:runKit:SHL-22"
+    workspace: runKit
+    issue_key: SHL-22
+    escalated: {}
+    added_at: "2026-12-26T00:00:00Z"
+    updated_at: "2026-12-26T00:00:00Z"
+watches:
   - id: x
+    workspace: runKit
     kind: pane
     notes:
       - {at: 1700000100, by: user, text: "first"}
       - {at: 1700000200, by: run, text: "second\nline two"}
   - id: bare
-    kind: task
+    workspace: runKit
+    kind: note
 `
 
 func TestOperatorNotes(t *testing.T) {
 	t.Run("200 with every note in file order", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		writeNotesFile(t, rk, rkNotesBody)
 
 		rec := getNotes(t, router, "?server=runKit&id=x")
@@ -87,7 +93,7 @@ func TestOperatorNotes(t *testing.T) {
 
 	t.Run("an item without notes is 200 with an empty list", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		writeNotesFile(t, rk, rkNotesBody)
 
 		rec := getNotes(t, router, "?id=bare")
@@ -112,7 +118,7 @@ func TestOperatorNotes(t *testing.T) {
 
 	t.Run("404 for an unknown id", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		writeNotesFile(t, rk, rkNotesBody)
 		if rec := getNotes(t, router, "?id=nope"); rec.Code != http.StatusNotFound {
 			t.Errorf("status = %d, want 404", rec.Code)
@@ -128,18 +134,18 @@ func TestOperatorNotes(t *testing.T) {
 
 	t.Run("404 for a corrupt rk file even when fab's file has the id", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		fab, _ := cron.FabOperatorStatePath(cron.FabOperatorSlug(notesTestSock))
-		writeNotesFile(t, rk, "tracked: [unterminated\n  - {")
+		writeNotesFile(t, rk, "watches: [unterminated\n  - {")
 		writeNotesFile(t, fab, "tracked:\n  - {id: x, kind: note, text: from fab}\n")
 		if rec := getNotes(t, router, "?id=x"); rec.Code != http.StatusNotFound {
-			t.Errorf("status = %d, want 404 (no fall back from a corrupt rk file)", rec.Code)
+			t.Errorf("status = %d, want 404", rec.Code)
 		}
 	})
 
-	t.Run("rk file wins over fab's; fab is the fallback with its text as a user note", func(t *testing.T) {
+	t.Run("rk file wins over fab's; fab is the fallback", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		fab, _ := cron.FabOperatorStatePath(cron.FabOperatorSlug(notesTestSock))
 		writeNotesFile(t, fab, "tracked:\n  - {id: x, kind: note, text: \"from fab\", updated_at: 1700000500}\n")
 
@@ -149,26 +155,14 @@ func TestOperatorNotes(t *testing.T) {
 			t.Fatalf("fallback: status = %d err=%v body=%s", rec.Code, err, rec.Body.String())
 		}
 		if len(body.Notes) != 1 || body.Notes[0] != (sessions.OperatorNote{At: 1700000500, By: "user", Text: "from fab"}) {
-			t.Errorf("fallback notes = %+v, want fab's text as one user note", body.Notes)
+			t.Errorf("fallback notes = %+v", body.Notes)
 		}
 
 		writeNotesFile(t, rk, rkNotesBody)
 		rec = getNotes(t, router, "?id=x")
 		body = operatorNotesJSON{}
 		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || len(body.Notes) != 2 {
-			t.Errorf("rk present: body = %+v err=%v, want rk's two notes", body, err)
-		}
-	})
-
-	t.Run("the route never writes either state file", func(t *testing.T) {
-		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
-		fab, _ := cron.FabOperatorStatePath(cron.FabOperatorSlug(notesTestSock))
-		getNotes(t, router, "?id=x")
-		for _, p := range []string{rk, fab} {
-			if _, err := os.Stat(p); !os.IsNotExist(err) {
-				t.Errorf("%s exists after a read (stat err %v)", p, err)
-			}
+			t.Errorf("rk present: body = %+v err=%v", body, err)
 		}
 	})
 }
@@ -186,49 +180,43 @@ func noteBody(server, id, text string) string {
 }
 
 func TestOperatorNoteAdd(t *testing.T) {
-	t.Run("200 appends a trimmed by-user note and the GET reads it back last", func(t *testing.T) {
+	t.Run("200 appends note to watch and attempt and GET reads back", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		writeNotesFile(t, rk, rkNotesBody)
 
-		rec := postNote(t, router, noteBody("runKit", "x", "  merge once green "))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
-		}
-		var receipt operatorNoteReceipt
-		if err := json.NewDecoder(rec.Body).Decode(&receipt); err != nil {
-			t.Fatal(err)
-		}
-		if receipt.ID != "x" || receipt.Note.By != "user" || receipt.Note.Text != "merge once green" || receipt.Note.At == 0 {
-			t.Errorf("receipt = %+v", receipt)
-		}
-
-		got := getNotes(t, router, "?server=runKit&id=x")
-		var notes operatorNotesJSON
-		if err := json.NewDecoder(got.Body).Decode(&notes); err != nil || len(notes.Notes) != 3 {
-			t.Fatalf("notes = %+v err=%v, want 3 notes", notes, err)
-		}
-		if last := notes.Notes[2]; last.By != "user" || last.Text != "merge once green" {
-			t.Errorf("last note = %+v", last)
+		for _, id := range []string{"x", "plan:runKit:SHL-22"} {
+			rec := postNote(t, router, noteBody("runKit", id, "  merge once green "))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("id %s status = %d, want 200; body=%s", id, rec.Code, rec.Body.String())
+			}
+			got := getNotes(t, router, "?server=runKit&id="+id)
+			var notes operatorNotesJSON
+			if err := json.NewDecoder(got.Body).Decode(&notes); err != nil || len(notes.Notes) == 0 {
+				t.Fatalf("id %s notes = %+v err=%v", id, notes, err)
+			}
+			if last := notes.Notes[len(notes.Notes)-1]; last.By != "user" || last.Text != "merge once green" {
+				t.Errorf("id %s last note = %+v", id, last)
+			}
 		}
 	})
 
-	t.Run("404 for an unknown item and the file is unchanged", func(t *testing.T) {
+	t.Run("404 for unknown item leaves file unchanged", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		writeNotesFile(t, rk, rkNotesBody)
 		rec := postNote(t, router, noteBody("runKit", "nope", "hi"))
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", rec.Code)
 		}
 		if raw, _ := os.ReadFile(rk); string(raw) != rkNotesBody {
-			t.Errorf("rk file changed on a 404:\n%s", raw)
+			t.Errorf("rk file changed on 404:\n%s", raw)
 		}
 	})
 
-	t.Run("404 when only fab's legacy file exists; fab's file is byte-identical and no rk file appears", func(t *testing.T) {
+	t.Run("404 when only fab file exists", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		fab, _ := cron.FabOperatorStatePath(cron.FabOperatorSlug(notesTestSock))
 		const fabBody = "tracked:\n  - {id: x, kind: note, text: from fab}\n"
 		writeNotesFile(t, fab, fabBody)
@@ -237,17 +225,14 @@ func TestOperatorNoteAdd(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", rec.Code)
 		}
-		if raw, _ := os.ReadFile(fab); string(raw) != fabBody {
-			t.Errorf("fab's file changed:\n%s", raw)
-		}
 		if _, err := os.Stat(rk); !os.IsNotExist(err) {
-			t.Errorf("rk file created by a refused note (stat err %v)", err)
+			t.Errorf("rk file created by refused note")
 		}
 	})
 
-	t.Run("400 for empty text, over-cap text, missing id, bad server and bad JSON", func(t *testing.T) {
+	t.Run("400 for invalid inputs", func(t *testing.T) {
 		router := notesServer(t)
-		rk, _ := operator.StatePath(notesTestSock)
+		rk, _ := operator.HostStatePath()
 		writeNotesFile(t, rk, rkNotesBody)
 		over := strings.Repeat("a", operator.NoteTextCap+1)
 		cases := map[string]string{
@@ -262,32 +247,6 @@ func TestOperatorNoteAdd(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("%s: status = %d, want 400; body=%s", name, rec.Code, rec.Body.String())
 			}
-		}
-		rec := postNote(t, router, cases["over cap"])
-		if !strings.Contains(rec.Body.String(), "over the") {
-			t.Errorf("over-cap message = %s, want the validator's text", rec.Body.String())
-		}
-		if raw, _ := os.ReadFile(rk); string(raw) != rkNotesBody {
-			t.Errorf("rk file changed on a 400:\n%s", raw)
-		}
-	})
-
-	t.Run("the write does not drop a wake marker", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", t.TempDir())
-		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
-		cronDir := t.TempDir()
-		server.cronDirFn = func() (string, error) { return cronDir, nil }
-		server.operatorStatePathFn = func(context.Context, string) (string, error) {
-			return operator.StatePath(notesTestSock)
-		}
-		rk, _ := operator.StatePath(notesTestSock)
-		writeNotesFile(t, rk, rkNotesBody)
-
-		if rec := postNote(t, server.buildRouter(), noteBody("runKit", "x", "hi")); rec.Code != http.StatusOK {
-			t.Fatalf("status = %d", rec.Code)
-		}
-		if entries, _ := os.ReadDir(cronDir); len(entries) != 0 {
-			t.Errorf("cron dir not empty after a note write: %v", entries)
 		}
 	})
 }

@@ -119,7 +119,7 @@ func TestRunBoundWorkspacePlanTick_SkipsUnboundWorkspace(t *testing.T) {
 
 func TestResolvePlanQueueGroup_FallsBackToRepoBasename(t *testing.T) {
 	got := resolvePlanQueueGroup(context.Background(), "nonexistent-test-server-xyz", []autopilot.Entry{
-		{ID: "plan-shl-8", Repo: "/Users/sahil/code/shllai/hexokit"},
+		{ID: "plan:nonexistent-test-server-xyz:SHL-8", Repo: "/Users/sahil/code/shllai/hexokit"},
 	})
 	if got != "hexokit" {
 		t.Fatalf("expected group \"hexokit\", got %q", got)

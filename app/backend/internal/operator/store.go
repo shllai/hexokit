@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"hexokit/internal/apphome"
-	"hexokit/internal/cron"
 	"hexokit/internal/filelock"
 	"hexokit/internal/fsatomic"
 	"hexokit/internal/tmux"
@@ -23,16 +22,24 @@ const (
 	dirMode  = 0o700
 	fileMode = 0o600
 
-	// DefaultServer is the label of tmux's default server; it is the only one
-	// whose state file may be resolved without a known socket path.
+	// DefaultServer is the label of tmux's default server.
 	DefaultServer = "default"
+
+	// HostStateFileName is the single host-level operator state file name.
+	HostStateFileName = "state.yaml"
 
 	stateSubdir = "operator"
 	lockSuffix  = ".lock"
 
-	keyTracked   = "tracked"
-	keyBranchMap = "branch_map"
-	keyLastCheck = "last_check_at"
+	keyVersion               = "version"
+	keyMigratedLegacy        = "migrated_legacy"
+	keyAttempts              = "attempts"
+	keyWatches               = "watches"
+	keyBranchMap             = "branch_map"
+	keyLastCheck             = "last_check_at"
+	keyWorkspaceLastCheck    = "workspace_last_check_at"
+	keyWorkspaceMissingSince = "workspace_missing_since"
+	keyPlanDone              = "plan_done"
 )
 
 // lockTimeout bounds how long a writer waits for the sidecar lock before
@@ -50,7 +57,7 @@ var errNoWrite = errors.New("operator: no change to write")
 // replace it.
 var clock = time.Now
 
-// socketPathFn is the tmux socket-path query seam.
+// socketPathFn is the tmux socket-path query seam (retained for legacy adopt).
 var socketPathFn = tmux.SocketPath
 
 func nowRFC3339() string {
@@ -65,41 +72,24 @@ func ServerLabel(server string) string {
 	return server
 }
 
-// StatePath resolves <state home>/operator/<slug>.yaml for a tmux socket path.
-// The slug uses the same injective rule as the fab operator file's name, so
-// one server maps to one file and adopt is a 1:1 mapping.
-func StatePath(socketPath string) (string, error) {
+// HostStatePath resolves <state home>/operator/state.yaml — the single
+// host-level durable store for all operator attempts and watches.
+func HostStatePath() (string, error) {
 	root, err := apphome.StateDir()
 	if err != nil {
 		return "", fmt.Errorf("resolving operator state path: %w", err)
 	}
-	return filepath.Join(root, stateSubdir, cron.FabOperatorSlug(socketPath)+".yaml"), nil
+	return filepath.Join(root, stateSubdir, HostStateFileName), nil
 }
 
 // ServerSocketPath returns the named tmux server's socket path, or "" when it
-// cannot be queried.
+// cannot be queried (retained for `xk operator adopt`).
 func ServerSocketPath(ctx context.Context, server string) string {
 	p, err := socketPathFn(ctx, server)
 	if err != nil {
 		return ""
 	}
 	return p
-}
-
-// StatePathFor resolves the state file of a server from its socket path. The
-// `default` label keeps the `default` slug fallback for an unknown socket; any
-// other server with an unknown socket is an error, since the fallback would
-// read and write another server's ledger.
-func StatePathFor(server, socketPath string) (string, error) {
-	if socketPath == "" && server != "" && server != DefaultServer {
-		return "", fmt.Errorf("tmux socket path for server %q unavailable (is the server running?)", server)
-	}
-	return StatePath(socketPath)
-}
-
-// StatePathForServer resolves the state file of the named tmux server.
-func StatePathForServer(ctx context.Context, server string) (string, error) {
-	return StatePathFor(server, ServerSocketPath(ctx, server))
 }
 
 // Load reads the state file tolerantly and without locking: a missing file is
@@ -124,20 +114,46 @@ func Load(path string) (*State, error) {
 
 func newState() *State {
 	return &State{
-		Tracked:   []TrackedItem{},
-		BranchMap: map[string]BranchMapEntry{},
-		extra:     map[string]interface{}{},
+		Version:               StateVersion,
+		Attempts:              []Attempt{},
+		Watches:               []Watch{},
+		BranchMap:             map[string]BranchMapEntry{},
+		WorkspaceLastCheckAt:  map[string]string{},
+		WorkspaceMissingSince: map[string]string{},
+		PlanDone:              map[string]string{},
+		extra:                 map[string]interface{}{},
 	}
+}
+
+func isOwnedTopKey(k string) bool {
+	switch k {
+	case keyVersion, keyMigratedLegacy, keyAttempts, keyWatches, keyBranchMap,
+		keyLastCheck, keyWorkspaceLastCheck, keyWorkspaceMissingSince, keyPlanDone:
+		return true
+	}
+	return false
 }
 
 func stateFromMap(path string, data map[string]interface{}) (*State, error) {
 	st := newState()
 	for k, v := range data {
-		if k != keyTracked && k != keyBranchMap && k != keyLastCheck {
+		if !isOwnedTopKey(k) {
 			st.extra[k] = v
 		}
 	}
-	if err := decodeSection(data, keyTracked, &st.Tracked); err != nil {
+	if err := decodeSection(data, keyVersion, &st.Version); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if st.Version == 0 {
+		st.Version = StateVersion
+	}
+	if err := decodeSection(data, keyMigratedLegacy, &st.MigratedLegacy); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := decodeSection(data, keyAttempts, &st.Attempts); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := decodeSection(data, keyWatches, &st.Watches); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := decodeSection(data, keyBranchMap, &st.BranchMap); err != nil {
@@ -146,16 +162,47 @@ func stateFromMap(path string, data map[string]interface{}) (*State, error) {
 	if err := decodeSection(data, keyLastCheck, &st.LastCheckAt); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if st.Tracked == nil {
-		st.Tracked = []TrackedItem{}
+	if err := decodeSection(data, keyWorkspaceLastCheck, &st.WorkspaceLastCheckAt); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := decodeSection(data, keyWorkspaceMissingSince, &st.WorkspaceMissingSince); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := decodeSection(data, keyPlanDone, &st.PlanDone); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	normalizeState(st)
+	return st, nil
+}
+
+func normalizeState(st *State) {
+	if st.Version == 0 {
+		st.Version = StateVersion
+	}
+	if st.Attempts == nil {
+		st.Attempts = []Attempt{}
+	}
+	if st.Watches == nil {
+		st.Watches = []Watch{}
 	}
 	if st.BranchMap == nil {
 		st.BranchMap = map[string]BranchMapEntry{}
 	}
-	for i := range st.Tracked {
-		normalizeItem(&st.Tracked[i])
+	if st.WorkspaceLastCheckAt == nil {
+		st.WorkspaceLastCheckAt = map[string]string{}
 	}
-	return st, nil
+	if st.WorkspaceMissingSince == nil {
+		st.WorkspaceMissingSince = map[string]string{}
+	}
+	if st.PlanDone == nil {
+		st.PlanDone = map[string]string{}
+	}
+	for i := range st.Attempts {
+		normalizeAttempt(&st.Attempts[i])
+	}
+	for i := range st.Watches {
+		normalizeWatch(&st.Watches[i])
+	}
 }
 
 // decodeSection re-decodes an owned top-level section into its typed form,
@@ -175,39 +222,72 @@ func decodeSection(data map[string]interface{}, key string, out interface{}) err
 	return nil
 }
 
-// normalizeItem replaces null collections so JSON and YAML render [] / {}.
-func normalizeItem(it *TrackedItem) {
-	if it.DependsOn == nil {
-		it.DependsOn = []string{}
+func normalizeAttempt(a *Attempt) {
+	if a.Escalated == nil {
+		a.Escalated = map[string]interface{}{}
 	}
-	if it.Scope == nil {
-		it.Scope = map[string]interface{}{}
+	if a.PR != nil && a.PR.Last == nil {
+		a.PR.Last = map[string]interface{}{}
 	}
-	if it.Last == nil {
-		it.Last = map[string]interface{}{}
+}
+
+func normalizeWatch(w *Watch) {
+	if w.Scope == nil {
+		w.Scope = map[string]interface{}{}
+	}
+	if w.Last == nil {
+		w.Last = map[string]interface{}{}
 	}
 }
 
 // marshal renders the state: unknown top-level keys verbatim, the owned
-// sections and last_check_at from the typed fields.
+// sections from the typed fields.
 func (s *State) marshal() ([]byte, error) {
-	out := make(map[string]interface{}, len(s.extra)+2)
+	out := make(map[string]interface{}, len(s.extra)+9)
 	for k, v := range s.extra {
 		out[k] = v
 	}
-	out[keyTracked] = s.Tracked
-	out[keyBranchMap] = s.BranchMap
+	out[keyVersion] = StateVersion
+	if s.MigratedLegacy {
+		out[keyMigratedLegacy] = true
+	}
+	attempts := s.Attempts
+	if attempts == nil {
+		attempts = []Attempt{}
+	}
+	watches := s.Watches
+	if watches == nil {
+		watches = []Watch{}
+	}
+	bm := s.BranchMap
+	if bm == nil {
+		bm = map[string]BranchMapEntry{}
+	}
+	out[keyAttempts] = attempts
+	out[keyWatches] = watches
+	out[keyBranchMap] = bm
 	if s.LastCheckAt != "" {
 		out[keyLastCheck] = s.LastCheckAt
+	}
+	if len(s.WorkspaceLastCheckAt) > 0 {
+		out[keyWorkspaceLastCheck] = s.WorkspaceLastCheckAt
+	}
+	if len(s.WorkspaceMissingSince) > 0 {
+		out[keyWorkspaceMissingSince] = s.WorkspaceMissingSince
+	}
+	if len(s.PlanDone) > 0 {
+		out[keyPlanDone] = s.PlanDone
 	}
 	return yaml.Marshal(out)
 }
 
 // Mutate is the read-modify-write skeleton every writer runs: take the
-// sidecar lock, re-read the file (external writes win), apply fn to the typed
-// state, write atomically, release. An fn error writes nothing; success is
-// returned only after the rename. The lock is held on the sidecar, never the
-// data file, because fsatomic replaces the data file by rename.
+// sidecar lock, re-read the file (external writes win), run one-time legacy
+// migration when targeting state.yaml before migrated_legacy is set, apply fn
+// to the typed state, write atomically, release. An fn error or errNoWrite
+// writes nothing; success is returned only after the rename. The lock is held
+// on the sidecar, never the data file, because fsatomic replaces the data file
+// by rename.
 func Mutate(path string, fn func(*State) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return fmt.Errorf("cannot create %s: %w", filepath.Dir(path), err)
@@ -221,6 +301,12 @@ func Mutate(path string, fn func(*State) error) error {
 	st, err := Load(path)
 	if err != nil {
 		return err
+	}
+	if filepath.Base(path) == HostStateFileName && !st.MigratedLegacy {
+		if _, _, mErr := migrateLegacyIfPresentLocked(path, st); mErr != nil {
+			return mErr
+		}
+		st.MigratedLegacy = true
 	}
 	if err := fn(st); err != nil {
 		if errors.Is(err, errNoWrite) {

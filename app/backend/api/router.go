@@ -385,9 +385,9 @@ type Server struct {
 	// (a live tmux socket-path query); tests inject a fixed state.
 	operatorStateFn func(ctx context.Context, server string) (cron.OperatorState, bool)
 
-	// operatorStatePathFn resolves rk's operator state file for POST
-	// /api/operator/notes. Nil falls back to operator.StatePathForServer (a
-	// live tmux socket-path query); tests point it at a temp file.
+	// operatorStatePathFn resolves rk's host operator state file for POST
+	// /api/operator/notes and workspace GC on server kill. Nil falls back to
+	// operator.HostStatePath; tests point it at a temp file.
 	operatorStatePathFn func(ctx context.Context, server string) (string, error)
 
 	// The gui*Fn group is the injectable seam layer behind GET /api/gui/{id},

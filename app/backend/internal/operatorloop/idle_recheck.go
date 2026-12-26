@@ -22,5 +22,5 @@ func IdleRecheck(ctx context.Context, server string, windows []tmux.WindowInfo) 
 	if err != nil {
 		return time.Time{}
 	}
-	return operator.PendingIdleRecheck(st, windows)
+	return operator.PendingIdleRecheck(st, server, windows)
 }

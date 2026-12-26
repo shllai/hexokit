@@ -4,27 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strconv"
 	"strings"
 
 	"hexokit/internal/operator"
 	"hexokit/internal/validate"
 )
 
-// The engine projects PRs as ordinary github-pr ledger items. The source
-// queue item's effective auto_merge flag governs merge authority.
 const (
 	prTrackCheckEvery = "5m"
 	prTrackThen       = "merge-auto: ready and merge this PR when its required checks are green"
 	prWatchThen       = "watch: route conflicts and red checks to the authoring agent; merge only on the user's word"
-	// pr_tracked values when the PR needed no ledger item.
-	prTrackedMerged = "merged"
-	prTrackedClosed = "closed"
+	prTrackedMerged   = "merged"
+	prTrackedClosed   = "closed"
 )
 
-// nameWithOwner resolves the repo's owner/name through the engine runner,
-// once per repo.
 func (e *engine) nameWithOwner(ctx context.Context, repo string) (string, error) {
 	if m := e.meta[repo]; m != nil && m.nwo != "" {
 		return m.nwo, nil
@@ -41,185 +34,94 @@ func (e *engine) nameWithOwner(ctx context.Context, repo string) (string, error)
 	return nwo, nil
 }
 
-// trackPR handles the PR of a done queue item: nothing while it has no PR
-// (the next pass retries), a marker alone for a PR that already ended, and a
-// github-pr ledger item for an open one. Every failure leaves the marker unset
-// so a later pass retries.
+// trackPR looks up the finished attempt's branch PR and populates inline
+// Attempt.PR directly in state.yaml (zero separate pr-<n> watch projection).
 func (e *engine) trackPR(ctx context.Context, d Decision) error {
 	st, err := e.load(d.Item)
 	if err != nil {
 		return nil
 	}
-	i := operator.IndexOf(st.Tracked, d.Item)
+	i := operator.IndexOfAttempt(st.Attempts, d.Item)
 	if i < 0 {
 		e.escalate(d.Item, changedText(d.Item))
 		return nil
 	}
-	it := st.Tracked[i]
-	repo, branch := cleanRepo(operator.ScopeString(it.Scope, "repo")), itemBranch(st, it)
+	a := st.Attempts[i]
+	repo, branch := cleanRepo(a.Repo), itemBranch(st, a)
 	switch {
 	case repo == "":
-		e.escalatePRTracking(it, "cannot track PR: no repo recorded")
+		e.escalatePRTracking(a, "cannot track PR: no repo recorded")
 		return nil
 	case branch == "":
-		e.escalatePRTracking(it, "cannot track PR: no branch recorded")
+		e.escalatePRTracking(a, "cannot track PR: no branch recorded")
 		return nil
 	}
 	v, err := e.viewPR(ctx, repo, branch, "number,url,state,headRefName")
 	if err != nil {
 		if !noPRFound(err) {
-			e.escalatePRTracking(it, "PR lookup failed: "+stderrOf(err))
+			e.escalatePRTracking(a, "PR lookup failed: "+stderrOf(err))
 		}
 		return nil
 	}
-	// gh treats an all-digit ref as a PR number, which can resolve another branch.
 	if v.HeadRefName != branch {
-		e.escalatePRTracking(it, fmt.Sprintf("PR lookup failed: PR #%d has head branch %q, expected %q", v.Number, v.HeadRefName, branch))
+		e.escalatePRTracking(a, fmt.Sprintf("PR lookup failed: PR #%d has head branch %q, expected %q", v.Number, v.HeadRefName, branch))
 		return nil
 	}
 	switch strings.ToUpper(v.State) {
 	case "MERGED":
-		return e.markPRTracked(d.Item, prTrackedMerged)
+		return e.writeInlinePR(a.ID, &operator.AttemptPR{Number: v.Number, Terminal: prTrackedMerged})
 	case "CLOSED":
-		return e.markPRTracked(d.Item, prTrackedClosed)
+		return e.writeInlinePR(a.ID, &operator.AttemptPR{Number: v.Number, Terminal: prTrackedClosed})
 	case "OPEN":
-		return e.projectPR(ctx, it, v)
-	}
-	return nil
-}
-
-// The pass lock protects the freshly loaded item's dedupe keys through
-// escalation. Repeated lookup failures would otherwise wake judgment again.
-func (e *engine) escalatePRTracking(it operator.TrackedItem, reason string) {
-	key := escalationKey(reason)
-	if !escalatedSeen(it, key) {
-		e.escalateAs(it.ID, key, reason)
-	}
-}
-
-// projectPR adds the open PR as a ledger item, then marks the queue item. The
-// marker is written only after the ledger write succeeded.
-func (e *engine) projectPR(ctx context.Context, it operator.TrackedItem, v prView) error {
-	repo := operator.ScopeString(it.Scope, "repo")
-	if v.Number <= 0 {
-		e.escalatePRTracking(it, "PR lookup failed: no PR number")
-		return nil
-	}
-	nwo, err := e.nameWithOwner(ctx, cleanRepo(repo))
-	if err != nil {
-		e.escalatePRTracking(it, "PR repo lookup failed: "+err.Error())
-		return nil
-	}
-	id, err := e.addPRProjection(it, v.Number, nwo)
-	if err != nil {
-		e.writeFailed(it.ID, "PR item not written", err)
-		if errors.Is(err, errItemChanged) {
+		if v.Number <= 0 {
+			e.escalatePRTracking(a, "PR lookup failed: no PR number")
 			return nil
 		}
-		return err
+		nwo, err := e.nameWithOwner(ctx, repo)
+		if err != nil {
+			e.escalatePRTracking(a, "PR repo lookup failed: "+err.Error())
+			return nil
+		}
+		then := prWatchThen
+		if a.EffectiveAutoMerge() {
+			then = prTrackThen
+		}
+		pr := &operator.AttemptPR{
+			Number:     v.Number,
+			RepoNWO:    nwo,
+			CheckEvery: prTrackCheckEvery,
+			DoneWhen:   `state == "MERGED"`,
+			Then:       then,
+			Last:       map[string]interface{}{},
+		}
+		if err := e.writeInlinePR(a.ID, pr); err != nil {
+			e.writeFailed(a.ID, "PR state not written", err)
+			return err
+		}
+		e.act(ActPRTracked, a.ID, fmt.Sprintf("pr-%d", v.Number))
+		return nil
 	}
-	if err := e.markPRTracked(it.ID, id); err != nil {
-		return err
-	}
-	e.act(ActPRTracked, it.ID, id)
 	return nil
 }
 
-// addPRProjection writes the github-pr item in one locked ledger write and
-// returns its id. A github-pr item already tracking the same repo and PR is
-// reused. The write is refused when the source queue item left the engine file.
-func (e *engine) addPRProjection(src operator.TrackedItem, number int, nwo string) (string, error) {
-	repo := operator.ScopeString(src.Scope, "repo")
-	var id string
-	err := operator.Mutate(e.env.StatePath, func(st *operator.State) error {
-		es, err := loadEngineFile(e.env.StatePath)
-		if err != nil {
-			return err
-		}
-		if !es.has(src.ID) {
-			return errItemChanged
-		}
-		if existing := trackedPRItem(st, repo, number); existing != "" {
-			id = existing
-			return operator.ErrNoWrite
-		}
-		id = freePRItemID(st, es, repo, number)
-		it, err := newPRTrackItem(id, src, number, nwo)
-		if err != nil {
-			return err
-		}
-		st.Tracked = append(st.Tracked, it)
+func (e *engine) escalatePRTracking(a operator.Attempt, reason string) {
+	key := escalationKey(reason)
+	if !escalatedSeen(a, key) {
+		e.escalateAs(a.ID, key, reason)
+	}
+}
+
+func (e *engine) writeInlinePR(id string, pr *operator.AttemptPR) error {
+	if e.env.DryRun {
 		return nil
-	})
-	return id, err
-}
-
-// newPRTrackItem builds the tracked item for a queue item's open PR.
-func newPRTrackItem(id string, src operator.TrackedItem, number int, nwo string) (operator.TrackedItem, error) {
-	scope := map[string]interface{}{
-		"repo": operator.ScopeString(src.Scope, "repo"), "pr": number,
-		"change": operator.ScopeString(src.Scope, "change"), operator.ScopeSourceItem: src.ID,
 	}
-	// mergeStateStatus can change when required checks turn green.
-	it, err := operator.NewGitHubPRItemWithExtraFields(id, nil, scope, nwo,
-		operator.PRFieldIsDraft, operator.PRFieldMergeStateStatus)
-	if err != nil {
-		return it, err
-	}
-	every, then := prTrackCheckEvery, prWatchThen
-	if effectiveAutoMerge(src) {
-		then = prTrackThen
-	}
-	it.CheckEvery = &every
-	it.Then = &then
-	return it, nil
-}
-
-// trackedPRItem returns the id of a github-pr item already tracking the PR
-// ("" when none).
-func trackedPRItem(st *operator.State, repo string, number int) string {
-	want := strconv.Itoa(number)
-	for _, it := range st.Tracked {
-		if it.Kind != operator.KindGitHubPR || operator.ScopePRNumber(it.Scope) != want {
-			continue
+	return operator.Mutate(e.env.StatePath, func(st *operator.State) error {
+		idx := operator.IndexOfAttempt(st.Attempts, id)
+		if idx < 0 {
+			return fmt.Errorf("item %s is no longer in state", id)
 		}
-		if other := operator.ScopeString(it.Scope, "repo"); other != "" && repo != "" && samePath(other, repo) {
-			return it.ID
-		}
-	}
-	return ""
-}
-
-// freePRItemID is pr-<n>, else pr-<repo base>-<n>, else that with -2, -3, …
-// until no ledger item and no queue item carries it: a ledger item with a
-// queue item's id would overlay its facts onto the queue item.
-func freePRItemID(st *operator.State, es *engineState, repo string, number int) string {
-	taken := func(id string) bool { return operator.IndexOf(st.Tracked, id) >= 0 || es.has(id) }
-	id := fmt.Sprintf("pr-%d", number)
-	if !taken(id) {
-		return id
-	}
-	base := fmt.Sprintf("pr-%s-%d", filepath.Base(repo), number)
-	id = base
-	for n := 2; taken(id); n++ {
-		id = fmt.Sprintf("%s-%d", base, n)
-	}
-	return id
-}
-
-// markPRTracked records what handled the item's PR. It is an engine-file
-// write with no fingerprint, so it holds even when the item changed after
-// the pass observed it.
-func (e *engine) markPRTracked(id, value string) error {
-	return e.mutateEngine(func(st *engineState) error {
-		item, ok := st.find(id)
-		if !ok {
-			return fmt.Errorf("item %s is no longer in the engine state", id)
-		}
-		if item.PRTracked == value {
-			return operator.ErrNoWrite
-		}
-		item.PRTracked = value
+		st.Attempts[idx].PR = pr
+		st.Attempts[idx].UpdatedAt = operator.NowRFC3339()
 		return nil
 	})
 }

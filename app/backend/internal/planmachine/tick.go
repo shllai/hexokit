@@ -200,7 +200,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		apItem, hasAP := queueByID[AutopilotItemID(iss.Identifier)]
+		apItem, hasAP := queueByID[AutopilotItemID(env.Workspace, iss.Identifier)]
 
 		// Crash recovery: if a Ready AI issue already has an active or unspawned
 		// Autopilot entry (daemon died between Enqueue and Linear UpdateIssueState),
@@ -375,7 +375,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			queueSnapshotKnown && !hasAP &&
 			tabsKnown && len(tabsByKey[iss.Identifier]) == 0 &&
 			(iss.Kind != linear.KindBuild || (prCheckKnown && prState == PRNone)) {
-			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(iss.Identifier))
+			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(env.Workspace, iss.Identifier))
 			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "orphaned In Progress (no autopilot item, tab, or PR)", "", "")
 			continue
 		}
@@ -411,7 +411,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	var newlyDispatched bool
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
-		itemID := AutopilotItemID(iss.Identifier)
+		itemID := AutopilotItemID(env.Workspace, iss.Identifier)
 		rk := retries[iss.Identifier]
 		if _, exists := queueByID[itemID]; exists && rk == retryNone {
 			continue
@@ -447,11 +447,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 		}
 
-		// Enqueue into Autopilot with depends_on: [] (Plan Machine owns DAG readiness)
-		// and orthogonal execution fields.
+		// Enqueue into Autopilot with orthogonal execution fields (Plan Machine owns DAG readiness).
 		packet := BuildContextPacket(g, iss)
 		plain := IsPlainIssue(iss, repoPath, env.HasFab)
-		emptyDeps := []string{}
 		effMode := effectiveIssueMode(iss, policy)
 		runner := autopilot.RunnerFab
 		if plain {
@@ -488,7 +486,6 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			NeedsCodeFrom:   needsCodeFrom,
 			StackStrategy:   stackStrategy,
 			AutoMerge:       &autoMerge,
-			DependsOn:       &emptyDeps,
 			UpstreamResults: captureUpstreamResults(g, iss),
 		}
 
@@ -545,7 +542,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		}
 
 		// Crash-safe Autopilot-first dispatch: persist locally into
-		// <ws>.autopilot.yaml BEFORE moving Linear to In Progress. If Enqueue
+		// state.yaml BEFORE moving Linear to In Progress. If Enqueue
 		// fails (including ErrQueueBusy), Linear is untouched; if Linear fails
 		// after Enqueue succeeds, the next tick's ActionRepairClaim heals it
 		// with zero duplicate spawns.
@@ -780,7 +777,7 @@ func resolveNeedsCodeFrom(
 			continue
 		}
 		branch := ""
-		if ap, hasAP := queueByID[AutopilotItemID(bKey)]; hasAP && strings.TrimSpace(ap.Branch) != "" {
+		if ap, hasAP := queueByID[AutopilotItemID(env.Workspace, bKey)]; hasAP && strings.TrimSpace(ap.Branch) != "" {
 			branch = strings.TrimSpace(ap.Branch)
 		} else if env.PR != nil {
 			if pr, err := env.PR.FindIssuePR(ctx, repoPath, "", bKey); err == nil && strings.TrimSpace(pr.HeadRef) != "" {

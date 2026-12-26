@@ -11,11 +11,7 @@ import (
 	"hexokit/internal/operator"
 )
 
-// Step runs one idempotent pass over the server's ledger: observe the facts
-// of the items that can act, derive their statuses, decide one rule row per
-// item, and execute the chosen actions in ledger order. No call waits for CI:
-// the next step picks up where this one stopped. It runs under the pass lock;
-// under DryRun it reads but never writes or acts, and takes no lock.
+// Step runs one idempotent pass over the workspace's attempts in state.yaml.
 func Step(ctx context.Context, env Env) (*StepResult, error) {
 	return passLocked(env, func() (*StepResult, error) { return step(ctx, env) })
 }
@@ -30,14 +26,12 @@ func step(ctx context.Context, env Env) (result *StepResult, resultErr error) {
 	return e.pass(ctx)
 }
 
-// pass is the one pass every writing verb runs: observe → derive → decide →
-// execute → report completed plans. Under DryRun it renders the decisions instead of executing them.
 func (e *engine) pass(ctx context.Context) (*StepResult, error) {
 	st, f, err := e.observe(ctx)
 	if err != nil {
 		return e.res, err
 	}
-	ds := decide(st, f)
+	ds := decide(st, f, e.workspace())
 	if e.env.DryRun {
 		e.renderDecisions(ds)
 		return e.res, nil
@@ -46,23 +40,25 @@ func (e *engine) pass(ctx context.Context) (*StepResult, error) {
 	return e.res, errors.Join(executeErr, e.reportCompletedPlans(ctx))
 }
 
-// Stop is the global user stop: it pauses every unspawned, unfinished queue
-// item so a later step does not spawn it, and runs one pass. Live panes are left
-// untouched. It runs under the pass lock.
+// Stop pauses every unspawned, unfinished attempt for the workspace, then runs one pass.
 func Stop(ctx context.Context, env Env) (*StepResult, error) {
 	return passLocked(env, func() (*StepResult, error) { return stop(ctx, env) })
 }
 
 func stop(ctx context.Context, env Env) (*StepResult, error) {
 	e := newEngine(env)
+	ws := e.workspace()
 	var paused []string
-	if err := e.mutateEngine(func(st *engineState) error {
-		for i := range st.Queue {
-			it := &st.Queue[i]
-			if it.Pane == "" && it.DoneAt == nil && !it.Paused {
-				it.Paused = true
-				it.UpdatedAt = operator.NowRFC3339()
-				paused = append(paused, it.ID)
+	if err := operator.Mutate(env.StatePath, func(st *operator.State) error {
+		for i := range st.Attempts {
+			a := &st.Attempts[i]
+			if a.Workspace != ws {
+				continue
+			}
+			if a.Pane == "" && !a.IsDone() && !a.Paused {
+				a.Paused = true
+				a.UpdatedAt = operator.NowRFC3339()
+				paused = append(paused, a.ID)
 			}
 		}
 		if len(paused) == 0 {
@@ -80,23 +76,19 @@ func stop(ctx context.Context, env Env) (*StepResult, error) {
 	return e.res, err
 }
 
-// StatusItem is one queue item in the status view.
+// StatusItem is one Attempt in the status view.
 type StatusItem struct {
-	ID        string      `json:"id"`
-	State     QueueStatus `json:"state"`
-	Mode      string      `json:"mode"`
-	Repo      string      `json:"repo"`
-	Branch    string      `json:"branch"`
-	DependsOn []string    `json:"depends_on"`
-	// Queue is the id stamped by `autopilot queue` ("" for a legacy item).
-	Queue string `json:"queue"`
-	// Task, Change and StopStage are the item's entry, so a judgment run can
-	// compare an intake with what was asked; each is omitted when unset.
-	Task      string `json:"task,omitempty"`
-	Change    string `json:"change,omitempty"`
-	StopStage string `json:"stop_stage,omitempty"`
-	// Plain marks a task run as a plain agent in a fab repo; Base is the branch
-	// the item starts from and its PR targets. Each is omitted when unset.
+	ID            string          `json:"id"`
+	Workspace     string          `json:"workspace,omitempty"`
+	IssueKey      string          `json:"issue_key,omitempty"`
+	State         QueueStatus     `json:"state"`
+	Mode          string          `json:"mode"`
+	Repo          string          `json:"repo"`
+	Branch        string          `json:"branch"`
+	Queue         string          `json:"queue"`
+	Task          string          `json:"task,omitempty"`
+	Change        string          `json:"change,omitempty"`
+	StopStage     string          `json:"stop_stage,omitempty"`
 	Plain         bool            `json:"plain,omitempty"`
 	Runner        RunnerKind      `json:"runner,omitempty"`
 	Deliverable   DeliverableKind `json:"deliverable,omitempty"`
@@ -104,28 +96,20 @@ type StatusItem struct {
 	StackStrategy StackStrategy   `json:"stack_strategy,omitempty"`
 	AutoMerge     *bool           `json:"auto_merge,omitempty"`
 	Base          string          `json:"base,omitempty"`
-	// Group is the tmux session the item's agent window lands in; omitted
-	// when the queue named none.
-	Group string `json:"group,omitempty"`
+	Group         string          `json:"group,omitempty"`
 }
 
-// StatusResult is the read-only queue view. Summary is the Queue Completion
-// Summary, present when every queue item is done.
+// StatusResult is the read-only attempt status view.
 type StatusResult struct {
-	Items    []StatusItem `json:"items"`
-	Complete bool         `json:"complete"`
-	Summary  string       `json:"summary"`
-	// Structured human-rendering inputs share the full JSON summary source.
-	SummaryItems []string `json:"-"`
-	MergeOrder   []string `json:"-"`
+	Items        []StatusItem `json:"items"`
+	Complete     bool         `json:"complete"`
+	Summary      string       `json:"summary"`
+	SummaryItems []string     `json:"-"`
+	MergeOrder   []string     `json:"-"`
 }
 
-// Status derives the queue view with the same observe and derive stages as
-// step, so it shows the statuses step acts on. It makes read-only gh calls,
-// takes no pass lock, writes nothing and reports no escalations: a failed
-// lookup is returned as plain error text.
+// Status derives the attempt view read-only for the workspace.
 func Status(ctx context.Context, env Env) (StatusResult, error) {
-	// Status reports failures without writing notes to the ledger.
 	env.DryRun = true
 	e := newEngine(env)
 	e.readOnly = true
@@ -133,41 +117,48 @@ func Status(ctx context.Context, env Env) (StatusResult, error) {
 	if err != nil {
 		return StatusResult{Items: []StatusItem{}}, err
 	}
+	ws := e.workspace()
 	res := StatusResult{Items: []StatusItem{}}
-	var queue []operator.TrackedItem
-	for _, it := range st.Tracked {
-		if legacyQueueItem(st, it) {
-			queue = append(queue, it)
+	var attempts []operator.Attempt
+	for _, a := range st.Attempts {
+		if a.Workspace == ws {
+			attempts = append(attempts, a)
 		}
 	}
-	allDone := len(queue) > 0
-	for _, it := range queue {
-		state := deriveQueue(st, f, it)
+	allDone := len(attempts) > 0
+	for _, a := range attempts {
+		state := deriveQueue(f, a)
 		if state != QueueDone {
 			allDone = false
 		}
-		am := effectiveAutoMerge(it)
+		am := a.EffectiveAutoMerge()
 		row := StatusItem{
-			ID: it.ID, State: state, Mode: modeOf(it), Repo: operator.ScopeString(it.Scope, "repo"),
-			Branch: itemBranch(st, it), DependsOn: append([]string{}, it.DependsOn...),
-			Queue: operator.ScopeString(it.Scope, scopeQueue),
-			Task:  operator.ScopeString(it.Scope, scopeTask), Change: operator.ScopeString(it.Scope, "change"),
-			StopStage:     operator.ScopeString(it.Scope, "stop_stage"),
-			Plain:         scopeBool(it, scopePlain),
-			Runner:        runnerOf(it),
-			Deliverable:   deliverableOf(it),
-			NeedsCodeFrom: scopeStringSlice(it.Scope, scopeNeedsCodeFrom),
-			StackStrategy: stackStrategyOf(it),
+			ID:            a.ID,
+			Workspace:     a.Workspace,
+			IssueKey:      a.IssueKey,
+			State:         state,
+			Mode:          a.EffectiveMergeMode(),
+			Repo:          a.Repo,
+			Branch:        itemBranch(st, a),
+			Queue:         a.Queue,
+			Task:          a.Task,
+			Change:        a.Change,
+			StopStage:     a.StopStage,
+			Plain:         a.Plain,
+			Runner:        a.Runner,
+			Deliverable:   a.EffectiveDeliverable(),
+			NeedsCodeFrom: append([]string(nil), a.NeedsCodeFrom...),
+			StackStrategy: a.EffectiveStackStrategy(),
 			AutoMerge:     &am,
-			Base:          operator.ScopeString(it.Scope, scopeBase),
-			Group:         operator.ScopeString(it.Scope, scopeGroup),
+			Base:          a.Base,
+			Group:         a.Group,
 		}
 		res.Items = append(res.Items, row)
 	}
 	res.Complete = allDone
 	if allDone {
-		res.SummaryItems, res.MergeOrder = e.completionSummary(ctx, st, queue)
-		res.Summary = fmt.Sprintf("Queue complete. %d PRs ready for review:\n%s\nMerge per-repo: %s. Or ask me to merge all.", len(queue), strings.Join(res.SummaryItems, "\n"), strings.Join(res.MergeOrder, ", "))
+		res.SummaryItems, res.MergeOrder = e.completionSummary(ctx, st, attempts)
+		res.Summary = fmt.Sprintf("Queue complete. %d PRs ready for review:\n%s\nMerge per-repo: %s. Or ask me to merge all.", len(attempts), strings.Join(res.SummaryItems, "\n"), strings.Join(res.MergeOrder, ", "))
 	}
 	var lookupErr error
 	for _, w := range e.warnings {
@@ -176,32 +167,23 @@ func Status(ctx context.Context, env Env) (StatusResult, error) {
 	return res, lookupErr
 }
 
-// completionSummary renders the Queue Completion Summary: every PR with its
-// role, and the per-repo merge order.
-func (e *engine) completionSummary(ctx context.Context, st *operator.State, queue []operator.TrackedItem) ([]string, []string) {
-	pos := map[string]int{}
-	for i, it := range queue {
-		pos[it.ID] = i + 1
-	}
+func (e *engine) completionSummary(ctx context.Context, st *operator.State, attempts []operator.Attempt) ([]string, []string) {
 	var rows []string
-	repoOrder := []string{}
+	var repoOrder []string
 	repoPos := map[string][]int{}
-	repoBarrier := map[string]string{}
-	for i, it := range queue {
-		repo := cleanRepo(operator.ScopeString(it.Scope, "repo"))
+	for i, a := range attempts {
+		repo := cleanRepo(a.Repo)
 		url := "(no PR found)"
-		if br := itemBranch(st, it); br != "" {
+		if br := itemBranch(st, a); br != "" {
 			if v, err := e.viewPR(ctx, repo, br, "url"); err != nil {
-				e.escalate(it.ID, "completion summary PR lookup failed: "+stderrOf(err))
+				e.escalate(a.ID, "completion summary PR lookup failed: "+stderrOf(err))
 			} else if v.URL != "" {
 				url = v.URL
 			}
 		}
-		role, barrier := e.roleOf(st, it, repo, pos)
-		rows = append(rows, fmt.Sprintf("%d. %s: %s (%s, %s)", i+1, it.ID, url, tildePath(repo), role))
+		rows = append(rows, fmt.Sprintf("%d. %s: %s (%s, base)", i+1, a.ID, url, tildePath(repo)))
 		if _, seen := repoPos[repo]; !seen {
 			repoOrder = append(repoOrder, repo)
-			repoBarrier[repo] = barrier
 		}
 		repoPos[repo] = append(repoPos[repo], i+1)
 	}
@@ -212,38 +194,9 @@ func (e *engine) completionSummary(ctx context.Context, st *operator.State, queu
 		if len(ps) > 1 {
 			seg = fmt.Sprintf("%s %d→%d", filepath.Base(repo), ps[0], ps[len(ps)-1])
 		}
-		if bar := repoBarrier[repo]; bar != "" {
-			seg += " (after " + bar + " reaches main)"
-		}
 		parts = append(parts, seg)
 	}
 	return rows, parts
-}
-
-// roleOf describes how an item relates to its dependencies and, for the
-// per-repo line, the cross-repo barrier its repo waits behind.
-func (e *engine) roleOf(st *operator.State, it operator.TrackedItem, repo string, pos map[string]int) (role, barrier string) {
-	var cross string
-	for _, d := range it.DependsOn {
-		di := operator.IndexOf(st.Tracked, d)
-		if di < 0 {
-			continue
-		}
-		dRepo := cleanRepo(depRepo(st, st.Tracked[di]))
-		if dRepo == repo {
-			return "depends on " + d, ""
-		}
-		if cross == "" {
-			cross = d
-			if p, ok := pos[d]; ok {
-				barrier = fmt.Sprintf("%s:%d", filepath.Base(dRepo), p)
-			}
-		}
-	}
-	if cross != "" {
-		return "ordering-only after " + cross, barrier
-	}
-	return "base", ""
 }
 
 func tildePath(p string) string {

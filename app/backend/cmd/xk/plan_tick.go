@@ -116,7 +116,7 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 	if err != nil {
 		return planmachine.Env{}, err
 	}
-	statePath, err := operator.StatePathFor(server, operatorSocketPathFn(ctx, server))
+	statePath, err := operator.HostStatePath()
 	if err != nil {
 		return planmachine.Env{}, fmt.Errorf("resolve operator state path: %w", err)
 	}
@@ -149,7 +149,7 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		},
 		HasFab: fabconfig.IsFabProject,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
-			return autopilot.SnapshotQueue(statePath)
+			return autopilot.SnapshotQueue(statePath, server)
 		},
 		Enqueue: func(eCtx context.Context, entries []autopilot.Entry, mode string) error {
 			qOpts := autopilot.QueueOptions{

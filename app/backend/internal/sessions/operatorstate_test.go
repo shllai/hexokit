@@ -36,7 +36,7 @@ func writeOperatorFile(t *testing.T, path, body string) {
 func stateFiles(t *testing.T) (rkPath, fabPath string) {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	rk, err := operator.StatePath(testSock)
+	rk, err := operator.HostStatePath()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,37 +62,32 @@ func TestResolveOperatorStatePath(t *testing.T) {
 		rk, fab := stateFiles(t)
 		writeOperatorFile(t, rk, body)
 		writeOperatorFile(t, fab, body)
-		got, ok := resolveOperatorStatePath(testSock)
-		if !ok || got != rk {
-			t.Errorf("resolve = (%q, %v), want rk path %q", got, ok, rk)
+		got, isHost, ok := resolveOperatorStatePath(testSock)
+		if !ok || !isHost || got != rk {
+			t.Errorf("resolve = (%q, %v, %v), want host path %q", got, isHost, ok, rk)
 		}
 	})
 
 	t.Run("rk absent falls back to fab's path, present or not", func(t *testing.T) {
 		rk, fab := stateFiles(t)
-		got, ok := resolveOperatorStatePath(testSock)
-		if !ok || got != fab {
-			t.Errorf("resolve with both absent = (%q, %v), want fab path %q", got, ok, fab)
+		got, isHost, ok := resolveOperatorStatePath(testSock)
+		if !ok || isHost || got != fab {
+			t.Errorf("resolve with both absent = (%q, %v, %v), want fab path %q", got, isHost, ok, fab)
 		}
 		writeOperatorFile(t, fab, body)
-		got, _ = resolveOperatorStatePath(testSock)
-		if got != fab {
-			t.Errorf("resolve with only fab present = %q, want %q (rk %q absent)", got, fab, rk)
+		got, isHost, _ = resolveOperatorStatePath(testSock)
+		if isHost || got != fab {
+			t.Errorf("resolve with only fab present = (%q, %v), want %q (rk %q absent)", got, isHost, fab, rk)
 		}
 	})
 
-	t.Run("the rk candidate is operator.StatePath", func(t *testing.T) {
+	t.Run("the rk candidate is operator.HostStatePath", func(t *testing.T) {
 		rk, _ := stateFiles(t)
 		writeOperatorFile(t, rk, "")
 		for _, sock := range []string{testSock, ""} {
-			want, err := operator.StatePath(sock)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeOperatorFile(t, want, "")
-			got, ok := resolveOperatorStatePath(sock)
-			if !ok || got != want {
-				t.Errorf("resolve(%q) = (%q, %v), want %q", sock, got, ok, want)
+			got, isHost, ok := resolveOperatorStatePath(sock)
+			if !ok || !isHost || got != rk {
+				t.Errorf("resolve(%q) = (%q, %v, %v), want %q", sock, got, isHost, ok, rk)
 			}
 		}
 	})
@@ -101,7 +96,7 @@ func TestResolveOperatorStatePath(t *testing.T) {
 func TestReadOperatorStateSource(t *testing.T) {
 	t.Run("rk present: only rk's file is read", func(t *testing.T) {
 		rk, fab := stateFiles(t)
-		writeOperatorFile(t, rk, "tracked:\n  - {id: from-rk, kind: pane}\n")
+		writeOperatorFile(t, rk, "version: 2\nattempts: []\nwatches:\n  - {id: from-rk, workspace: runKit, kind: pane}\n")
 		writeOperatorFile(t, fab, "tracked:\n  - {id: from-fab, kind: fab-change}\n")
 		state, present := ReadOperatorState(testSock)
 		if !present || !reflect.DeepEqual(itemIDs(state), []string{"from-rk"}) {
@@ -162,15 +157,15 @@ func TestReadOperatorStateForServerSocketFallback(t *testing.T) {
 	t.Cleanup(func() { socketPathFn = orig })
 	socketPathFn = func(context.Context, string) (string, error) { return "", fmt.Errorf("no server running") }
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	rk, err := operator.StatePath("")
+	rk, err := operator.HostStatePath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeOperatorFile(t, rk, "tracked:\n  - {id: dflt, kind: pane}\n")
+	writeOperatorFile(t, rk, "version: 2\nattempts: []\nwatches:\n  - {id: dflt, workspace: ghost, kind: pane}\n")
 
 	state, present := ReadOperatorStateForServer(context.Background(), "ghost")
 	if !present || !reflect.DeepEqual(itemIDs(state), []string{"dflt"}) {
-		t.Errorf("state = %+v present=%v, want the default-slug rk file", state, present)
+		t.Errorf("state = %+v present=%v, want ghost watch from host state.yaml", state, present)
 	}
 }
 
@@ -203,7 +198,7 @@ func TestFetchSessionsOperatorSource(t *testing.T) {
 		}
 		return got[0]
 	}
-	rkBody := fmt.Sprintf("last_tick_at: 1700000000\ntracked:\n  - id: x\n    kind: pane\n    scope: {pane: %q, repo: /r}\n    done_at: null\n    notes:\n      - {at: 1700000100, by: user, text: one}\n      - {at: 1700000200, by: run, text: two}\n", paneID)
+	rkBody := fmt.Sprintf("version: 2\nlast_check_at: 1700000000\nattempts: []\nwatches:\n  - id: x\n    workspace: runKit\n    kind: pane\n    scope: {pane: %q, repo: /r}\n    done_at: null\n    notes:\n      - {at: 1700000100, by: user, text: one}\n      - {at: 1700000200, by: run, text: two}\n", paneID)
 
 	t.Run("rk file feeds the payload, join and tick; fab's is ignored", func(t *testing.T) {
 		rk, fab := stateFiles(t)

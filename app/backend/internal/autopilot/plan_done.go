@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"hexokit/internal/operator"
@@ -18,69 +19,76 @@ type PlanDone struct {
 	PRs   []string
 }
 
-// reportCompletedPlans runs under the pass lock after the executors. The
-// fresh file excludes any completion whose guarded write did not reach disk.
 func (e *engine) reportCompletedPlans(ctx context.Context) error {
 	if e.env.ReportPlanDone == nil {
 		return nil
 	}
-	st, err := loadEngineFile(e.env.StatePath)
+	st, err := operator.Load(e.env.StatePath)
 	if err != nil {
 		return err
 	}
-	groups := make(map[string][]engineItem)
+	ws := e.workspace()
+	groups := make(map[string][]operator.Attempt)
 	var order []string
-	for _, item := range st.Queue {
-		if item.Group == "" {
+	for _, a := range st.Attempts {
+		if a.Workspace != ws || a.Group == "" {
 			continue
 		}
-		if _, exists := groups[item.Group]; !exists {
-			order = append(order, item.Group)
+		if _, exists := groups[a.Group]; !exists {
+			order = append(order, a.Group)
 		}
-		groups[item.Group] = append(groups[item.Group], item)
+		groups[a.Group] = append(groups[a.Group], a)
 	}
 
+	prefix := ws + ":"
 	reported := make(map[string]string, len(st.PlanDone))
-	for group, at := range st.PlanDone {
-		if len(groups[group]) > 0 {
-			reported[group] = at
+	for k, at := range st.PlanDone {
+		if group, ok := strings.CutPrefix(k, prefix); ok {
+			if len(groups[group]) > 0 {
+				reported[k] = at
+			}
+			continue
 		}
+		reported[k] = at
 	}
+
 	var reportErr error
-	var view *operator.State
 	for _, group := range order {
 		items := groups[group]
 		at, newest := planCompletion(items)
-		if at == "" || at == reported[group] {
+		key := prefix + group
+		if at == "" || at == reported[key] {
 			continue
-		}
-		if view == nil {
-			ledger, err := operator.Load(e.env.StatePath)
-			if err != nil {
-				return fmt.Errorf("load the operator ledger for plan-done: %w", err)
-			}
-			view, _ = st.view(ledger)
 		}
 		ev := PlanDone{
 			ID:    fmt.Sprintf("plan-done:%s:%d", group, newest.Unix()),
 			Group: group,
 			Items: len(items),
-			PRs:   e.planPRs(ctx, view, items),
+			PRs:   e.planPRs(ctx, st, items),
 		}
 		if err := e.env.ReportPlanDone(ctx, ev); err != nil {
 			reportErr = errors.Join(reportErr, fmt.Errorf("report plan-done for %q: %w", group, err))
 			continue
 		}
 		e.act(ActPlanDone, group, fmt.Sprintf("%d items", len(items)))
-		reported[group] = at
+		reported[key] = at
 	}
+
 	if maps.Equal(st.PlanDone, reported) {
 		return reportErr
 	}
-	// A retry after this write fails publishes the same ID. The events
-	// file deduplicates it before acknowledging the retry.
-	err = e.mutateEngine(func(current *engineState) error {
-		current.PlanDone = reported
+	err = operator.Mutate(e.env.StatePath, func(current *operator.State) error {
+		// Preserve other workspaces' entries while updating this workspace's keys.
+		for k := range current.PlanDone {
+			if strings.HasPrefix(k, prefix) {
+				delete(current.PlanDone, k)
+			}
+		}
+		for k, v := range reported {
+			if strings.HasPrefix(k, prefix) {
+				current.PlanDone[k] = v
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -89,11 +97,11 @@ func (e *engine) reportCompletedPlans(ctx context.Context) error {
 	return reportErr
 }
 
-func planCompletion(items []engineItem) (string, time.Time) {
+func planCompletion(items []operator.Attempt) (string, time.Time) {
 	var at string
 	var newest time.Time
 	for _, item := range items {
-		if item.DoneAt == nil || item.Paused || item.Skipped {
+		if !item.IsDone() || item.Paused || item.Skipped {
 			return "", time.Time{}
 		}
 		parsed, err := time.Parse(time.RFC3339, *item.DoneAt)
@@ -107,15 +115,10 @@ func planCompletion(items []engineItem) (string, time.Time) {
 	return at, newest
 }
 
-func (e *engine) planPRs(ctx context.Context, view *operator.State, items []engineItem) []string {
+func (e *engine) planPRs(ctx context.Context, st *operator.State, items []operator.Attempt) []string {
 	urls := []string{}
-	for _, item := range items {
-		i := operator.IndexOf(view.Tracked, item.ID)
-		if i < 0 {
-			continue
-		}
-		it := view.Tracked[i]
-		repo, branch := cleanRepo(operator.ScopeString(it.Scope, "repo")), itemBranch(view, it)
+	for _, a := range items {
+		repo, branch := cleanRepo(a.Repo), itemBranch(st, a)
 		if repo == "" || branch == "" {
 			continue
 		}

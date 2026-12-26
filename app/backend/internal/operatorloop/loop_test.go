@@ -25,7 +25,7 @@ const testServer = "dev"
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{t: t, statePath: filepath.Join(t.TempDir(), "operator", "test.yaml"), now: time.Date(2026, 11, 12, 10, 15, 0, 0, time.UTC)}
+	r := &rig{t: t, statePath: filepath.Join(t.TempDir(), "operator", operator.HostStateFileName), now: time.Date(2026, 11, 12, 10, 15, 0, 0, time.UTC)}
 	saved := struct {
 		statePath func(context.Context, string) (string, error)
 		now       func() time.Time
@@ -69,7 +69,7 @@ func shellStubLaunch(cmd string) func(context.Context, string, string, string) (
 // addNoteItem seeds the ledger with a note-kind item.
 func (r *rig) addNoteItem(id string) {
 	r.t.Helper()
-	if err := operator.Add(context.Background(), r.statePath, operator.AddSpec{ID: id, Kind: operator.KindNote, Text: "hello", TextSet: true}); err != nil {
+	if err := operator.Add(context.Background(), r.statePath, operator.AddSpec{ID: id, Workspace: testServer, Kind: operator.WatchKindNote, Text: "hello", TextSet: true}); err != nil {
 		r.t.Fatal(err)
 	}
 }

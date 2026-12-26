@@ -102,6 +102,10 @@ type Deps struct {
 	// LoopIdleRecheck joins the live pane snapshot with the operator ledger to
 	// find a pending crossing. A nil seam leaves scheduling to the ladder.
 	LoopIdleRecheck func(ctx context.Context, server string, windows []tmux.WindowInfo) time.Time
+	// LoopGC runs background stale-workspace GC against the live tmux server
+	// list right after ListServers succeeds (fail-closed: never called when
+	// ListServers errors).
+	LoopGC func(ctx context.Context, liveServers []string)
 }
 
 // loopSeams groups the operator-loop seams handed to tickServer.
@@ -266,6 +270,9 @@ func Tick(ctx context.Context, deps Deps) (TickResult, error) {
 	liveServers, err := listServers(ctx)
 	if err != nil {
 		return res, err
+	}
+	if deps.LoopGC != nil {
+		deps.LoopGC(ctx, liveServers)
 	}
 	live := make(map[string]bool, len(liveServers))
 	for _, s := range liveServers {

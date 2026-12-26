@@ -14,13 +14,11 @@ import (
 	"hexokit/internal/operator"
 )
 
-// repoMeta is what the engine learns once per repo per verb.
 type repoMeta struct {
 	defaultBranch string
 	nwo           string
 }
 
-// cleanRepo normalizes a repo path for comparison.
 func cleanRepo(p string) string {
 	if p == "" {
 		return ""
@@ -28,8 +26,6 @@ func cleanRepo(p string) string {
 	return filepath.Clean(p)
 }
 
-// validateRepo checks a repo path before any subprocess runs against it: an
-// absolute path that is the top level of a git working tree.
 func (e *engine) validateRepo(ctx context.Context, repo string) error {
 	if repo == "" {
 		return fmt.Errorf("repo is empty")
@@ -55,10 +51,6 @@ func (e *engine) validateRepo(ctx context.Context, repo string) error {
 
 func samePath(a, b string) bool { return realPath(a) == realPath(b) }
 
-// defaultBranch resolves the repo's default branch: origin/HEAD when it
-// verifies, else the GitHub default, else main or master by which exists on
-// origin. It reads the refs the main checkout last fetched: the engine fetches
-// nothing, and the spawn's own fetch happens inside wt.
 func (e *engine) defaultBranch(ctx context.Context, repo, id string) string {
 	if m := e.meta[repo]; m != nil && m.defaultBranch != "" {
 		return m.defaultBranch
@@ -104,11 +96,6 @@ func (e *engine) metaFor(repo string) *repoMeta {
 	return m
 }
 
-// safeBranch returns name when it is a valid branch name, else "": the rules of
-// `git check-ref-format --branch`, which also keeps a leading '-' (an option)
-// and every ref-syntax or whitespace character out of the argv of git, gh and
-// wt. The state file is shared with other writers, so a branch read from it is
-// validated like user input. A test pins this to the real git.
 func safeBranch(name string) string {
 	if !validBranchName(name) {
 		return ""
@@ -135,31 +122,26 @@ func validBranchName(name string) bool {
 	return true
 }
 
-// changeIDRe is the shape of a fab change reference (an id or a folder name).
 var changeIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// depBranch resolves a dependency's branch: its own scope.branch, else the
-// branch_map entry keyed by its id or change.
-func depBranch(st *operator.State, dep operator.TrackedItem) string {
-	if raw := dep.Scope["branch"]; raw != nil && raw != "" {
-		return safeBranch(operator.ScopeString(dep.Scope, "branch"))
-	}
-	for _, key := range []string{operator.ScopeString(dep.Scope, "change"), dep.ID} {
-		if key == "" {
-			continue
-		}
-		if be, ok := st.BranchMap[key]; ok && be.Branch != "" {
+// itemBranch resolves an attempt's live git branch: branch_map[change] (updated
+// by Check after /fab-new renames the branch), else attempt.Branch, else
+// branch_map[id].
+func itemBranch(st *operator.State, a operator.Attempt) string {
+	if a.Change != "" {
+		if be, ok := st.BranchMap[a.Change]; ok && be.Branch != "" {
 			return safeBranch(be.Branch)
 		}
+	}
+	if a.Branch != "" {
+		return safeBranch(a.Branch)
+	}
+	if be, ok := st.BranchMap[a.ID]; ok && be.Branch != "" {
+		return safeBranch(be.Branch)
 	}
 	return ""
 }
 
-// itemBranch is depBranch for the item itself.
-func itemBranch(st *operator.State, it operator.TrackedItem) string { return depBranch(st, it) }
-
-// worktreeForBranch returns the path of the worktree that has branch checked
-// out ("" when none). NUL delimiters preserve quotes, spaces and newlines.
 func (e *engine) worktreeForBranch(ctx context.Context, repo, branch string) (string, error) {
 	if safeBranch(branch) == "" {
 		return "", fmt.Errorf("invalid or empty worktree branch %q", branch)
@@ -176,10 +158,6 @@ func (e *engine) worktreeForBranch(ctx context.Context, repo, branch string) (st
 	return "", nil
 }
 
-// reuseLeftover points req at what the dropped attempt left: its worktree, else
-// its branch. Neither is prepared again, so the earlier work and its dependency
-// commits stay as they are. With no leftover req is unchanged. A worktree some
-// pane is working in is an error.
 func (e *engine) reuseLeftover(ctx context.Context, req *SpawnRequest, left Leftover) error {
 	if left.Worktree != "" {
 		path, err := e.listedWorktree(ctx, req.Repo, left.Worktree)
@@ -219,8 +197,6 @@ func (e *engine) reuseLeftover(ctx context.Context, req *SpawnRequest, left Left
 	return nil
 }
 
-// listedWorktree is git's own path for the worktree of repo at path, or "" when
-// there is none with a branch checked out.
 func (e *engine) listedWorktree(ctx context.Context, repo, path string) (string, error) {
 	out, err := e.run(ctx, repo, "git", "worktree", "list", "--porcelain", "-z")
 	if err != nil {
@@ -238,7 +214,6 @@ func (e *engine) listedWorktree(ctx context.Context, repo, path string) (string,
 	return "", nil
 }
 
-// realPath resolves symlinks, leaving a path that cannot be resolved as it is.
 func realPath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return resolved
@@ -246,8 +221,6 @@ func realPath(path string) string {
 	return filepath.Clean(path)
 }
 
-// checkUnoccupied fails when a pane works in the worktree at path, or when that
-// cannot be known.
 func (e *engine) checkUnoccupied(ctx context.Context, path string) error {
 	cwds, err := e.paneCwds(ctx)
 	if err != nil {
@@ -281,23 +254,6 @@ func (e *engine) paneCwds(ctx context.Context) ([]string, error) {
 	return cwds, nil
 }
 
-// resolveRef returns the commit-ish for a branch: the local head, else the
-// remote-tracking one.
-func (e *engine) resolveRef(ctx context.Context, dir, branch string) (string, error) {
-	if safeBranch(branch) == "" {
-		return "", fmt.Errorf("invalid or empty branch %q", branch)
-	}
-	for _, ref := range []string{"refs/heads/" + branch, "refs/remotes/origin/" + branch} {
-		if _, err := e.git(ctx, dir, "rev-parse", "--verify", "-q", ref); err == nil {
-			return ref, nil
-		} else if !exitCode(err, 1) {
-			return "", fmt.Errorf("git ref lookup for %s failed: %w", branch, err)
-		}
-	}
-	return "", fmt.Errorf("branch %s not found in %s", branch, dir)
-}
-
-// isAncestor reports whether a is an ancestor of b (equal counts).
 func (e *engine) isAncestor(ctx context.Context, dir, a, b string) (bool, error) {
 	_, err := e.git(ctx, dir, "merge-base", "--is-ancestor", a, b)
 	if err != nil && !exitCode(err, 1) {
@@ -306,7 +262,6 @@ func (e *engine) isAncestor(ctx context.Context, dir, a, b string) (bool, error)
 	return err == nil, nil
 }
 
-// Exit 1 is a normal negative result for quiet ref, ancestry and diff probes.
 func exitCode(err error, code int) bool {
 	var ex *exec.ExitError
 	return errors.As(err, &ex) && ex.ExitCode() == code
@@ -320,39 +275,27 @@ func (e *engine) checkedBranch(id, branch, role string) (string, bool) {
 	return branch, true
 }
 
-// New spawns need not have an existing branch. If shared state does supply one,
-// it must be valid; dependency code always needs a resolvable branch name.
-func (e *engine) validateSpawnBranches(st *operator.State, it operator.TrackedItem) bool {
-	if it.Scope["branch"] != nil && it.Scope["branch"] != "" {
-		if _, ok := e.checkedBranch(it.ID, operator.ScopeString(it.Scope, "branch"), "item"); !ok {
+func (e *engine) validateSpawnBranches(st *operator.State, a operator.Attempt) bool {
+	if a.Branch != "" {
+		if _, ok := e.checkedBranch(a.ID, a.Branch, "item"); !ok {
 			return false
 		}
 	}
-	for _, key := range []string{it.ID, operator.ScopeString(it.Scope, "change")} {
+	for _, key := range []string{a.ID, a.Change} {
 		if entry, ok := st.BranchMap[key]; key != "" && ok {
-			if _, ok := e.checkedBranch(it.ID, entry.Branch, "branch_map"); !ok {
+			if _, ok := e.checkedBranch(a.ID, entry.Branch, "branch_map"); !ok {
 				return false
 			}
 		}
 	}
-	if ss := stackStrategyOf(it); ss == StackStrategyCherryPick || ss == StackStrategyStacked {
-		for _, dep := range sameRepoDeps(st, it) {
-			if _, ok := e.checkedBranch(it.ID, depBranch(st, dep), "dependency "+dep.ID); !ok {
-				return false
-			}
-		}
-	}
-	for _, ref := range scopeStringSlice(it.Scope, scopeNeedsCodeFrom) {
-		if _, ok := e.checkedBranch(it.ID, ref, "needs_code_from"); !ok {
+	for _, ref := range a.NeedsCodeFrom {
+		if _, ok := e.checkedBranch(a.ID, ref, "needs_code_from"); !ok {
 			return false
 		}
 	}
 	return true
 }
 
-// filterUnmergedRefs fetches origin in repo and returns the subset of refs
-// whose origin/<ref> is not yet an ancestor of origin/<base>. Any missing ref
-// or git failure returns an error so the caller escalates cleanly.
 func (e *engine) filterUnmergedRefs(ctx context.Context, repo, base string, refs []string) ([]string, error) {
 	if _, err := e.git(ctx, repo, "fetch", "origin"); err != nil {
 		return nil, fmt.Errorf("git fetch origin failed: %s", stderrOf(err))

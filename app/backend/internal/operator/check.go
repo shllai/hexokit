@@ -9,37 +9,36 @@ import (
 	"time"
 )
 
-// Check implements the operator's deterministic gate: probe every due item,
-// diff against the stored baselines, write the new baselines, and report what
-// changed — no model involved. It runs in two phases so the state-file lock is
-// never held across a subprocess:
+// Check implements the operator's deterministic gate against the host-level
+// state.yaml for the named workspace server ("" = host-wide watches only).
+// It runs in two phases so state.yaml.lock is never held across a subprocess:
 //
-//  1. observe, lock-free: load the file, take one pane snapshot of the server
-//     (only when a pane item needs it) and run the due shell probes. Nothing is
-//     written.
-//  2. apply, under one Mutate: re-read the file (external writes win), apply
-//     the observations to the items still present, derive conditions and edge
-//     verdicts, and write once.
-//
-// Standing conditions are edge-triggered through TrackedItem.Reported: a
-// condition is a change the first time its key appears in an item's set and an
-// open condition while it stays there.
+//  1. observe, lock-free: load state.yaml, take one pane snapshot per live
+//     server that has pane items, and run due shell probes sequentially.
+//  2. apply, under one Mutate: re-read state.yaml (external writes win), apply
+//     observations to items still present, derive conditions and edge verdicts,
+//     record WorkspaceLastCheckAt, and write atomically.
 func Check(ctx context.Context, server string, opts CheckOptions) (CheckResult, error) {
-	path, err := StatePathForServer(ctx, server)
+	path, err := HostStatePath()
 	if err != nil {
 		return CheckResult{}, err
 	}
+	return CheckAt(ctx, path, server, opts)
+}
+
+// CheckAt runs Check against an explicit state.yaml path (used by hermetic tests).
+func CheckAt(ctx context.Context, path, server string, opts CheckOptions) (CheckResult, error) {
 	loaded, err := Load(path)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	obs, err := observe(ctx, server, loaded, opts)
+	obs, err := observeServer(ctx, server, loaded, opts)
 	if err != nil {
 		return CheckResult{}, err
 	}
 	var res CheckResult
 	err = Mutate(path, func(st *State) error {
-		res = applyCheck(st, obs)
+		res = applyCheckServer(st, server, obs)
 		return nil
 	})
 	if err != nil {
@@ -48,15 +47,42 @@ func Check(ctx context.Context, server string, opts CheckOptions) (CheckResult, 
 	return res, nil
 }
 
-// CheckOptions tunes one Check call.
+// HostCheckResult summarizes one CheckHost sweep across all live workspaces
+// plus host-wide watches.
+type HostCheckResult struct {
+	CheckedAt    string                 `json:"checked_at"`
+	Changed      bool                   `json:"changed"`
+	ByServer     map[string]CheckResult `json:"by_server"`
+	HostWide     CheckResult            `json:"host_wide"`
+	ServerErrors map[string]string      `json:"server_errors,omitempty"`
+}
+
+// CheckHost sweeps all supplied live workspace servers plus host-wide watches
+// (workspace: "") in a single two-phase pass over state.yaml.
+func CheckHost(ctx context.Context, path string, servers []string, opts CheckOptions) (HostCheckResult, error) {
+	loaded, err := Load(path)
+	if err != nil {
+		return HostCheckResult{}, err
+	}
+	obs := observeHost(ctx, servers, loaded, opts)
+	var out HostCheckResult
+	err = Mutate(path, func(st *State) error {
+		out = applyCheckHost(st, servers, obs)
+		return nil
+	})
+	if err != nil {
+		return HostCheckResult{}, err
+	}
+	return out, nil
+}
+
+// CheckOptions tunes one Check / CheckAt / CheckHost call.
 type CheckOptions struct {
 	// Budget bounds the wall clock spent starting shell probes; zero means
 	// defaultCheckBudget.
 	Budget time.Duration
 	// IgnoreIdleFloor reports an idle agent regardless of how long it has
-	// been idle. The loop sets it for a trigger:manual fire: the floor filters
-	// automatic edges (a /fab-fff parent idles between stages), while Check
-	// now is the user saying "look now". The active-sibling rule still holds.
+	// been idle (manual trigger). The active-sibling rule still holds.
 	IgnoreIdleFloor bool
 }
 
@@ -76,7 +102,6 @@ const (
 	DeltaPaused         = "paused"
 	DeltaStale          = "stale"
 	DeltaDue            = "due"
-	DeltaUnknownDep     = "unknown_dep"
 	DeltaNote           = "note"
 	DeltaFailed         = "failed"
 	NoticeProbeError    = "probe_error"
@@ -97,10 +122,7 @@ type FieldChange struct {
 	To   interface{} `json:"to"`
 }
 
-// CheckDelta is one reported condition or event, keyed by item id. Which
-// fields are meaningful depends on Kind; MarshalJSON emits exactly that set in
-// a pinned order (including the load-bearing nulls: done's then, pane_mismatch's
-// found, agent_exited's command).
+// CheckDelta is one reported condition or event, keyed by item id.
 type CheckDelta struct {
 	Kind   string
 	ID     string
@@ -119,7 +141,6 @@ type CheckDelta struct {
 	From        *string
 	To          *string
 	Duration    *string
-	Dep         string
 	// At is a note delta's instruction note time, or a failed delta's failure
 	// note time.
 	At string
@@ -191,8 +212,6 @@ func (d CheckDelta) MarshalJSON() ([]byte, error) {
 		add("pane", d.Pane)
 		add("to", d.To)
 		add("duration", d.Duration)
-	case DeltaUnknownDep:
-		add("dep", d.Dep)
 	case DeltaNote, DeltaFailed:
 		add("at", d.At)
 	}
@@ -224,104 +243,217 @@ var (
 	gitBranchFn    = defaultGitBranch
 )
 
-// observation is everything phase 1 learned; phase 2 applies it to whichever
-// items are still present.
-type observation struct {
-	// now anchors the phase-1 due rule.
-	now time.Time
-	// panes is the server's pane snapshot by pane id; nil when no pane item
-	// needed one.
-	panes map[string]paneRow
-	// paneFor records, per pane item id, the scope.pane the snapshot was
-	// taken for. An item added or re-pointed while phase 1 ran is absent
-	// here, so the snapshot says nothing about it.
-	paneFor map[string]string
-	// exited marks snapshot panes whose foreground is a bare shell with no
-	// live agent anywhere under it.
-	exited map[string]bool
-	// ignoreIdleFloor is CheckOptions.IgnoreIdleFloor for this observation.
+type serverObservation struct {
+	panes           map[string]paneRow
+	attemptPaneFor  map[string]string
+	watchPaneFor    map[string]string
+	exited          map[string]bool
+	branches        map[string]string
 	ignoreIdleFloor bool
-	// branches is the current git branch by pane cwd, resolved only for
-	// panes whose change still lacks a branch_map entry.
-	branches map[string]string
-	probes   map[string]probeOutcome
-	skips    map[string]CheckNotice
 }
 
-func observe(ctx context.Context, server string, st *State, opts CheckOptions) (observation, error) {
+type observation struct {
+	now          time.Time
+	byServer     map[string]serverObservation
+	serverErrors map[string]string
+	probes       map[string]probeOutcome
+	skips        map[string]CheckNotice
+}
+
+func observeServer(ctx context.Context, server string, st *State, opts CheckOptions) (observation, error) {
 	obs := observation{
-		now:    clock().UTC(),
-		probes: map[string]probeOutcome{},
-		skips:  map[string]CheckNotice{},
+		now:          clock().UTC(),
+		byServer:     map[string]serverObservation{},
+		serverErrors: map[string]string{},
+		probes:       map[string]probeOutcome{},
+		skips:        map[string]CheckNotice{},
 	}
-	obs.ignoreIdleFloor = opts.IgnoreIdleFloor
-	if anyPaneItems(st.Tracked) {
-		panes, err := paneSnapshotFn(ctx, server)
+	if server != "" && anyPaneItemsForServer(st, server) {
+		so, err := observeServerPanes(ctx, server, st, opts.IgnoreIdleFloor)
 		if err != nil {
 			return obs, err
 		}
-		obs.panes = panes
-		obs.paneFor = snapshotTargets(st.Tracked)
-		obs.exited = resolveExited(ctx, st.Tracked, panes)
-		obs.branches = resolveBranches(ctx, st, panes)
+		obs.byServer[server] = so
 	}
 	budget := opts.Budget
 	if budget <= 0 {
 		budget = defaultCheckBudget
 	}
-	runDueProbes(ctx, st.Tracked, &obs, budget)
+	targetServers := map[string]bool{}
+	if server != "" {
+		targetServers[server] = true
+	}
+	runDueProbes(ctx, st, targetServers, server == "", &obs, budget)
 	return obs, nil
 }
 
-// applyCheck is phase 2: it runs inside Mutate against the re-read state.
-func applyCheck(st *State, obs observation) CheckResult {
+func observeHost(ctx context.Context, servers []string, st *State, opts CheckOptions) observation {
+	obs := observation{
+		now:          clock().UTC(),
+		byServer:     map[string]serverObservation{},
+		serverErrors: map[string]string{},
+		probes:       map[string]probeOutcome{},
+		skips:        map[string]CheckNotice{},
+	}
+	targetServers := make(map[string]bool, len(servers))
+	for _, srv := range servers {
+		if srv == "" {
+			continue
+		}
+		targetServers[srv] = true
+		if anyPaneItemsForServer(st, srv) {
+			so, err := observeServerPanes(ctx, srv, st, opts.IgnoreIdleFloor)
+			if err != nil {
+				obs.serverErrors[srv] = err.Error()
+				continue
+			}
+			obs.byServer[srv] = so
+		}
+	}
+	budget := opts.Budget
+	if budget <= 0 {
+		budget = defaultCheckBudget
+	}
+	runDueProbes(ctx, st, targetServers, true, &obs, budget)
+	return obs
+}
+
+func observeServerPanes(ctx context.Context, server string, st *State, ignoreIdleFloor bool) (serverObservation, error) {
+	panes, err := paneSnapshotFn(ctx, server)
+	if err != nil {
+		return serverObservation{}, err
+	}
+	aTargets, wTargets := snapshotTargetsForServer(st, server)
+	return serverObservation{
+		panes:           panes,
+		attemptPaneFor:  aTargets,
+		watchPaneFor:    wTargets,
+		exited:          resolveExitedForServer(ctx, st, server, panes),
+		branches:        resolveBranchesForServer(ctx, st, server, panes),
+		ignoreIdleFloor: ignoreIdleFloor,
+	}, nil
+}
+
+func applyCheckServer(st *State, server string, obs observation) CheckResult {
 	now := clock().UTC()
 	nowStr := now.Format(time.RFC3339)
+	res := applyForWorkspace(st, server, obs, now, nowStr)
+	st.LastCheckAt = nowStr
+	if server != "" {
+		if st.WorkspaceLastCheckAt == nil {
+			st.WorkspaceLastCheckAt = map[string]string{}
+		}
+		st.WorkspaceLastCheckAt[server] = nowStr
+	}
+	return res
+}
+
+func applyCheckHost(st *State, servers []string, obs observation) HostCheckResult {
+	now := clock().UTC()
+	nowStr := now.Format(time.RFC3339)
+	out := HostCheckResult{
+		CheckedAt:    nowStr,
+		ByServer:     make(map[string]CheckResult, len(servers)),
+		ServerErrors: obs.serverErrors,
+	}
+	if st.WorkspaceLastCheckAt == nil {
+		st.WorkspaceLastCheckAt = map[string]string{}
+	}
+	for _, srv := range servers {
+		if srv == "" {
+			continue
+		}
+		r := applyForWorkspace(st, srv, obs, now, nowStr)
+		out.ByServer[srv] = r
+		if r.Changed {
+			out.Changed = true
+		}
+		if _, failed := obs.serverErrors[srv]; !failed {
+			st.WorkspaceLastCheckAt[srv] = nowStr
+		}
+	}
+	out.HostWide = applyForWorkspace(st, "", obs, now, nowStr)
+	if out.HostWide.Changed {
+		out.Changed = true
+	}
+	st.LastCheckAt = nowStr
+	return out
+}
+
+func applyForWorkspace(st *State, workspace string, obs observation, now time.Time, nowStr string) CheckResult {
 	res := CheckResult{
 		CheckedAt: nowStr,
 		Changes:   []CheckDelta{},
 		Open:      []CheckDelta{},
 		Notices:   []CheckNotice{},
 	}
-	for i := range st.Tracked {
-		it := &st.Tracked[i]
-		if n, ok := obs.skips[it.ID]; ok {
+	so := obs.byServer[workspace]
+
+	if workspace != "" {
+		for i := range st.Attempts {
+			a := &st.Attempts[i]
+			if a.Workspace != workspace {
+				continue
+			}
+			if n, ok := obs.skips[a.ID]; ok {
+				res.Notices = append(res.Notices, n)
+			}
+			events, notice := applyAttemptPRProbe(a, obs)
+			if notice != nil {
+				res.Notices = append(res.Notices, *notice)
+			}
+			pane := diffAttemptPane(a, st, so, now)
+			events = append(events, pane.events...)
+			conds := attemptConditions(*a, pane.conds)
+			recordReported(a.ID, &a.Reported, conds, events, pane.unobserved && !a.IsDone(), &res)
+		}
+	}
+
+	for i := range st.Watches {
+		w := &st.Watches[i]
+		if w.Workspace != workspace {
+			continue
+		}
+		if n, ok := obs.skips[w.ID]; ok {
 			res.Notices = append(res.Notices, n)
 		}
-		events, notice := applyProbeOutcome(it, obs)
+		events, notice := applyWatchProbeOutcome(w, obs)
 		if notice != nil {
 			res.Notices = append(res.Notices, *notice)
 		}
-		pane := diffPane(it, st, obs, now)
+		pane := diffWatchPane(w, st, so, now)
 		events = append(events, pane.events...)
-		conds := itemConditions(st.Tracked, *it, pane.conds, now)
-
-		res.Changes = append(res.Changes, events...)
-		reported := map[string]bool{}
-		for _, k := range it.Reported {
-			reported[k] = true
-		}
-		keys := make([]string, 0, len(conds))
-		for _, c := range conds {
-			keys = append(keys, c.key)
-			if reported[c.key] {
-				res.Open = append(res.Open, c.openDelta())
-			} else {
-				res.Changes = append(res.Changes, c.delta)
-			}
-		}
-		if pane.unobserved && !itemDone(*it) {
-			keys = append(keys, paneConditionKeys(it.Reported)...)
-		}
-		sort.Strings(keys)
-		it.Reported = nil
-		if len(keys) > 0 {
-			it.Reported = keys
-		}
+		conds := watchConditions(*w, pane.conds)
+		recordReported(w.ID, &w.Reported, conds, events, pane.unobserved && !watchDone(*w), &res)
 	}
-	st.LastCheckAt = nowStr
+
 	res.Changed = len(res.Changes) > 0
 	return res
+}
+
+func recordReported(_ string, reportedSlice *[]string, conds []condDelta, events []CheckDelta, preserveUnobservedPane bool, res *CheckResult) {
+	res.Changes = append(res.Changes, events...)
+	reported := map[string]bool{}
+	for _, k := range *reportedSlice {
+		reported[k] = true
+	}
+	keys := make([]string, 0, len(conds))
+	for _, c := range conds {
+		keys = append(keys, c.key)
+		if reported[c.key] {
+			res.Open = append(res.Open, c.openDelta())
+		} else {
+			res.Changes = append(res.Changes, c.delta)
+		}
+	}
+	if preserveUnobservedPane {
+		keys = append(keys, paneConditionKeys(*reportedSlice)...)
+	}
+	sort.Strings(keys)
+	*reportedSlice = nil
+	if len(keys) > 0 {
+		*reportedSlice = keys
+	}
 }
 
 func nullable(s string) *string {

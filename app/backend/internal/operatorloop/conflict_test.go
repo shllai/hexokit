@@ -18,7 +18,7 @@ import (
 	"hexokit/internal/tmux"
 )
 
-const conflictPR = "pr-41"
+const conflictAttemptID = "a"
 
 func TestLadderPRConflictReachesJudgment(t *testing.T) {
 	probePath := filepath.Join(t.TempDir(), "probe.json")
@@ -35,7 +35,7 @@ func TestLadderPRConflictReachesJudgment(t *testing.T) {
 	if _, err := operator.Check(ctx, server, operator.CheckOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := loadConflictPR(t, statePath).Last["mergeable"]; got != "MERGEABLE" {
+	if got := loadConflictAttempt(t, statePath).PR.Last["mergeable"]; got != "MERGEABLE" {
 		t.Fatalf("baseline mergeable = %v", got)
 	}
 
@@ -50,7 +50,7 @@ func TestLadderPRConflictReachesJudgment(t *testing.T) {
 
 	setConflictProbe(t, statePath, probePath, "CONFLICTING", "BLOCKED")
 	conflict := runConflictFire(t, fire, dir, runID)
-	want := []ChangeRecord{{ID: conflictPR, Reasons: []string{"changed mergeable"}}}
+	want := []ChangeRecord{{ID: conflictAttemptID, Reasons: []string{"changed mergeable"}}}
 	if !reflect.DeepEqual(conflict.Judgment, want) || conflict.Outcome != "conflict seen" {
 		t.Fatalf("conflict judgment = %+v, outcome = %q", conflict.Judgment, conflict.Outcome)
 	}
@@ -60,9 +60,9 @@ func TestLadderPRConflictReachesJudgment(t *testing.T) {
 	if got := Run(ctx, fire); got.Status != cron.OutcomeNoChange || got.Held || got.Fire != runID {
 		t.Fatalf("unknown reading = %+v, want no change", got)
 	}
-	pr := loadConflictPR(t, statePath)
-	if pr.Unchanged != 1 || pr.Last["mergeable"] != "CONFLICTING" || pr.Last["mergeStateStatus"] != "BLOCKED" {
-		t.Fatalf("after UNKNOWN: unchanged = %d, last = %+v", pr.Unchanged, pr.Last)
+	a := loadConflictAttempt(t, statePath)
+	if a.PR.Unchanged != 1 || a.PR.Last["mergeable"] != "CONFLICTING" || a.PR.Last["mergeStateStatus"] != "BLOCKED" {
+		t.Fatalf("after UNKNOWN: unchanged = %d, last = %+v", a.PR.Unchanged, a.PR.Last)
 	}
 	path, _ := RecordPath(dir, runID)
 	if exists(t, path) {
@@ -98,21 +98,21 @@ esac
 
 func projectShippedLadderPR(t *testing.T, server, statePath string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(statePath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	enginePath := strings.TrimSuffix(statePath, ".yaml") + ".autopilot.yaml"
-	fixture := fmt.Sprintf(`version: 1
-migrated: true
-queue:
-  - id: a
-    repo: %q
-    branch: a-branch
-    merge_mode: cherry-pick-ladder
-    depends_on: []
-    done_at: "2026-11-12T10:00:00Z"
-`, t.TempDir())
-	if err := os.WriteFile(enginePath, []byte(fixture), 0o600); err != nil {
+	done := "2026-11-12T10:00:00Z"
+	if err := operator.Mutate(statePath, func(st *operator.State) error {
+		st.Attempts = append(st.Attempts, operator.Attempt{
+			ID:        conflictAttemptID,
+			Workspace: server,
+			Repo:      t.TempDir(),
+			Branch:    "a-branch",
+			MergeMode: operator.MergeModeCherryPickLadder,
+			DoneAt:    &done,
+			Escalated: map[string]interface{}{},
+			AddedAt:   done,
+			UpdatedAt: done,
+		})
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	env := autopilot.Env{Server: server, StatePath: statePath, Run: autopilot.ExecRunner{}, Panes: helperPanes{server: server}}
@@ -120,23 +120,23 @@ queue:
 	if err != nil || len(pass.Actions) != 1 || pass.Actions[0].Kind != autopilot.ActPRTracked || len(pass.Escalations) != 0 {
 		t.Fatalf("projection pass = %+v, err = %v", pass, err)
 	}
-	pr := loadConflictPR(t, statePath)
-	if pr.Then == nil || !strings.HasPrefix(*pr.Then, "watch: ") || operator.ScopeString(pr.Scope, operator.ScopeSourceItem) != "a" {
-		t.Fatalf("projected PR = %+v", pr)
+	a := loadConflictAttempt(t, statePath)
+	if a.PR == nil || !strings.HasPrefix(a.PR.Then, "watch: ") {
+		t.Fatalf("inline PR = %+v", a.PR)
 	}
 }
 
-func loadConflictPR(t *testing.T, statePath string) operator.TrackedItem {
+func loadConflictAttempt(t *testing.T, statePath string) operator.Attempt {
 	t.Helper()
 	st, err := operator.Load(statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx := operator.IndexOf(st.Tracked, conflictPR)
-	if idx == -1 {
-		t.Fatal("ladder PR was not projected")
+	idx := operator.IndexOfAttempt(st.Attempts, conflictAttemptID)
+	if idx == -1 || st.Attempts[idx].PR == nil {
+		t.Fatal("ladder PR was not recorded on Attempt")
 	}
-	return st.Tracked[idx]
+	return st.Attempts[idx]
 }
 
 func setConflictProbe(t *testing.T, statePath, probePath, mergeable, mergeStateStatus string) {
@@ -145,9 +145,8 @@ func setConflictProbe(t *testing.T, statePath, probePath, mergeable, mergeStateS
 	if err := os.WriteFile(probePath, []byte(output), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Make the probe due without waiting for its five-minute cadence.
 	if err := operator.Mutate(statePath, func(st *operator.State) error {
-		st.Tracked[operator.IndexOf(st.Tracked, conflictPR)].CheckedAt = nil
+		st.Attempts[operator.IndexOfAttempt(st.Attempts, conflictAttemptID)].PR.CheckedAt = nil
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -171,14 +170,14 @@ func runConflictFire(t *testing.T, fire cron.Fire, dir, runID string) Record {
 	t.Helper()
 	ctx := context.Background()
 	if got := Run(ctx, fire); !got.Held {
-		t.Fatalf("fire = %+v, want a launched run", got)
+		t.Fatalf("fire = %+v, want launched run", got)
 	}
 	path, err := RecordPath(dir, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var rec Record
-	waitFor(t, "the run record and window to finish", 10*time.Second, func() bool {
+	waitFor(t, "run record and window to finish", 10*time.Second, func() bool {
 		var err error
 		rec, err = ReadRecord(path)
 		if err != nil || !rec.Ended() {

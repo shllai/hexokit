@@ -47,10 +47,9 @@ const checkSuiteBody = `{"repository":{"full_name":"o/r"},"check_suite":{"head_b
 
 func TestReceiverWakesEachMatchingServerOnce(t *testing.T) {
 	ledgers := map[string]*operator.State{
-		// Two items on the same event: one marker, not two.
-		"work": state(nil, prItem(t, "pr-12", "o/r", 12, ""), prItem(t, "pr-12b", "o/r", 12, "feat-x")),
-		"also": state(nil, prItem(t, "pr-12c", "o/r", 12, "")),
-		"play": state(nil),
+		"work": stateWithWatches(nil, prWatch("pr-12", "work", "o/r", 12, ""), prWatch("pr-12b", "work", "o/r", 12, "feat-x")),
+		"also": stateWithWatches(nil, prWatch("pr-12c", "also", "o/r", 12, "")),
+		"play": stateWithWatches(nil),
 	}
 	r, log := newTestReceiver(t, []string{"work", "also", "play"}, ledgers)
 
@@ -65,7 +64,7 @@ func TestReceiverWakesEachMatchingServerOnce(t *testing.T) {
 }
 
 func TestReceiverIgnoresUntrackedAndUnknownDeliveries(t *testing.T) {
-	ledgers := map[string]*operator.State{"work": state(nil, prItem(t, "pr-12", "o/r", 12, ""))}
+	ledgers := map[string]*operator.State{"work": stateWithWatches(nil, prWatch("pr-12", "work", "o/r", 12, ""))}
 	cases := []struct{ name, event, body string }{
 		{"untracked PR", "pull_request", `{"repository":{"full_name":"o/r"},"pull_request":{"number":99,"head":{"ref":"zzz"}}}`},
 		{"unsubscribed event", "issues", `{"repository":{"full_name":"o/r"}}`},
@@ -79,7 +78,7 @@ func TestReceiverIgnoresUntrackedAndUnknownDeliveries(t *testing.T) {
 			r, log := newTestReceiver(t, []string{"work"}, ledgers)
 			resp := post(t, r, http.MethodPost, HookPath, tc.event, tc.body)
 			if resp.StatusCode/100 != 2 {
-				t.Errorf("status = %d, want 2xx so the forwarder never retries", resp.StatusCode)
+				t.Errorf("status = %d, want 2xx", resp.StatusCode)
 			}
 			if len(log.calls) != 0 {
 				t.Errorf("wakes = %v, want none", log.calls)
@@ -89,15 +88,14 @@ func TestReceiverIgnoresUntrackedAndUnknownDeliveries(t *testing.T) {
 }
 
 func TestReceiverSkipsDeadServers(t *testing.T) {
-	// "dead" tracks the PR but is not in the live list.
 	ledgers := map[string]*operator.State{
-		"live": state(nil, prItem(t, "pr-12", "o/r", 12, "")),
-		"dead": state(nil, prItem(t, "pr-12", "o/r", 12, "")),
+		"live": stateWithWatches(nil, prWatch("pr-12", "live", "o/r", 12, "")),
+		"dead": stateWithWatches(nil, prWatch("pr-12", "dead", "o/r", 12, "")),
 	}
 	r, log := newTestReceiver(t, []string{"live"}, ledgers)
 	post(t, r, http.MethodPost, HookPath, "check_suite", checkSuiteBody)
 	if len(log.calls) != 1 || log.calls[0][0] != "live" {
-		t.Errorf("wakes = %v, want only the live server", log.calls)
+		t.Errorf("wakes = %v, want only live", log.calls)
 	}
 }
 
@@ -119,27 +117,27 @@ func TestReceiverRoutesAndLimits(t *testing.T) {
 }
 
 func TestReceiverWakeFailureIsNotAnHTTPError(t *testing.T) {
-	ledgers := map[string]*operator.State{"work": state(nil, prItem(t, "pr-12", "o/r", 12, ""))}
+	ledgers := map[string]*operator.State{"work": stateWithWatches(nil, prWatch("pr-12", "work", "o/r", 12, ""))}
 	r, _ := newTestReceiver(t, []string{"work"}, ledgers)
 	r.Wake = func(string, string) error { return io.ErrClosedPipe }
 	if got := post(t, r, http.MethodPost, HookPath, "check_suite", checkSuiteBody).StatusCode; got/100 != 2 {
-		t.Errorf("status = %d, want 2xx even when the marker write fails", got)
+		t.Errorf("status = %d, want 2xx", got)
 	}
 }
 
 func TestReceiverLogsNoPayloadContent(t *testing.T) {
 	var buf bytes.Buffer
-	ledgers := map[string]*operator.State{"work": state(nil, prItem(t, "pr-12", "o/r", 12, ""))}
+	ledgers := map[string]*operator.State{"work": stateWithWatches(nil, prWatch("pr-12", "work", "o/r", 12, ""))}
 	r, _ := newTestReceiver(t, []string{"work"}, ledgers)
 	r.Logger = newBufLogger(&buf)
 	body := `{"repository":{"full_name":"o/r"},"sender":{"login":"SECRET-LOGIN"},"check_suite":{"head_branch":"feat","pull_requests":[{"number":12}],"head_commit":{"message":"SECRET-COMMIT-MESSAGE"}}}`
 	post(t, r, http.MethodPost, HookPath, "check_suite", body)
 	out := buf.String()
 	if strings.Contains(out, "SECRET") {
-		t.Errorf("payload content reached the log: %s", out)
+		t.Errorf("payload content reached log: %s", out)
 	}
 	if !strings.Contains(out, "check_suite") || !strings.Contains(out, "o/r#12") {
-		t.Errorf("log should carry the event name and nwo#n, got: %s", out)
+		t.Errorf("log missing event/nwo#n: %s", out)
 	}
 }
 

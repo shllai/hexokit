@@ -70,23 +70,19 @@ func runOperatorAdopt(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	_, target, err := operatorStateTarget(cmd)
+	server, target, err := operatorStateTarget(cmd)
 	if err != nil {
 		return fail(err)
 	}
 	source := from
 	if source == "" {
-		server, _ := cmd.Flags().GetString("server")
-		if server == "" {
-			server = cliServerLabel(operatorOriginalTMUXFor(operatorTrackContext(cmd)))
-		}
 		source, err = cron.FabOperatorStatePath(cron.FabOperatorSlug(operatorSocketPathFn(operatorTrackContext(cmd), server)))
 		if err != nil {
 			return fail(err)
 		}
 	}
 
-	res, err := operator.Adopt(source, target, dryRun)
+	res, err := operator.Adopt(source, target, server, dryRun)
 	switch {
 	case errors.Is(err, operator.ErrNoSource):
 		if asJSON {

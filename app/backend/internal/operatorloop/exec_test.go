@@ -51,9 +51,9 @@ func itemNotes(t *testing.T, r *rig, id string) []operator.Note {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, it := range st.Tracked {
-		if it.ID == id {
-			return it.Notes
+	for _, w := range st.Watches {
+		if w.ID == id {
+			return w.Notes
 		}
 	}
 	t.Fatalf("no item %s", id)

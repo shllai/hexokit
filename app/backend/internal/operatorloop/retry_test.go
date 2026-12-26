@@ -28,10 +28,7 @@ func TestFailedRunIsRetriedOnTheNextFire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := operator.Add(ctx, statePath, operator.AddSpec{ID: "n1", Kind: operator.KindTask}); err != nil {
-		t.Fatal(err)
-	}
-	if err := operator.AddNote(statePath, "n1", operator.ByUser, "look at this"); err != nil {
+	if err := operator.Add(ctx, statePath, operator.AddSpec{ID: "n1", Workspace: server, Kind: operator.WatchKindNote, Text: "look at this", TextSet: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -81,9 +78,9 @@ func TestFailedRunIsRetriedOnTheNextFire(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, it := range st.Tracked {
-			if it.ID == "n1" {
-				return it.Notes
+		for _, w := range st.Watches {
+			if w.ID == "n1" {
+				return w.Notes
 			}
 		}
 		t.Fatal("n1 not tracked")
