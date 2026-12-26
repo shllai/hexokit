@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-25T17:44:16Z", driver: fab-new, iterations: 1, completed_at: "2026-12-25T17:50:06Z", first_started_at: "2026-12-25T17:44:16Z", active_s: 101}
     apply: {started_at: "2026-12-25T20:09:01Z", driver: fab-fff, iterations: 5, completed_at: "2026-12-25T20:17:05Z", first_started_at: "2026-12-25T17:50:06Z", active_s: 6436}
     review: {started_at: "2026-12-26T00:13:48Z", driver: fab-fff, iterations: 6, completed_at: "2026-12-26T00:13:48Z", first_started_at: "2026-12-25T18:26:19Z", active_s: 2369}
-    hydrate: {started_at: "2026-12-26T00:13:48Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T00:13:48Z"}
+    hydrate: {started_at: "2026-12-26T00:13:48Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T00:20:27Z", first_started_at: "2026-12-26T00:13:48Z", active_s: 399}
+    ship: {started_at: "2026-12-26T00:20:27Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T00:20:27Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 4610
-    deleted: 118
-    net: 4492
+    added: 6311
+    deleted: 146
+    net: 6165
     excluding:
-        added: 3842
-        deleted: 118
-        net: 3724
+        added: 5440
+        deleted: 146
+        net: 5294
     tests:
-        added: 1691
-        deleted: 2
-        net: 1689
-    computed_at: "2026-12-25T20:17:05Z"
-    computed_at_stage: apply
+        added: 2897
+        deleted: 3
+        net: 2894
+    computed_at: "2026-12-26T00:20:27Z"
+    computed_at_stage: hydrate
+summary: Added the plan-machine memory file; recorded the seven /api/plans routes and the plans event, the two plan tmux options, and tmux deadline behavior against a hung server
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-26T00:13:48Z
+last_updated: 2026-12-26T00:20:27Z
