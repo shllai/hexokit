@@ -130,37 +130,41 @@ In `app/desktop/src/main.ts` (`guardNavigation` on `will-navigate` / `will-redir
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `isTransientLoadError` returns `true` for all eight connection-level transient Chromium error codes and `false` for `ERR_ABORTED`, `ERR_TIMED_OUT`, `ERR_NAME_NOT_RESOLVED`, TLS errors, and other codes
-- [ ] A-002 R2: `isSameLoopbackPort` matches loopback aliases on the same effective port and rejects different ports or non-loopback origins; `loadGracePlan` selects `LOCAL_BOOTING_GRACE_MS` (12 s), `LOCAL_HANDOFF_GRACE_MS` (3 s + promotion), `REMOTE_RECONNECT_GRACE_MS` (10 s), or `0` across every documented branch
-- [ ] A-003 R3: `createHostView` in `app/desktop/src/main.ts` holds the `"Connecting to <host>…"` overlay across transient `did-fail-load` events (preventing Chromium's error-page `did-stop-loading` from hiding it), polls `/api/health` at `GRACE_POLL_INTERVAL_MS`, reloads the failed same-origin URL immediately on `ping.ok`, and falls back to `showDeadHostRecover` on expiry or `graceMs === 0`
-- [ ] A-004 R4: `startRecoverHealthPoll` uses `setTimeout` stepped via `recoverPollDelayMs` (`500 → 1000 → 2000 → 3000 ms`) and `stopRecoverHealthPoll` cleanly prevents any in-flight tick from rescheduling
-- [ ] A-005 R5: `isSameUrlNavigation` identifies same-URL http(s) reloads accurately; `guardNavigation` skips `tryRouteCanonicalTabDeeplink` for same-URL reloads and disarms `loadWatchdog` + settles `loadPendingSince` whenever it calls `event.preventDefault()`
+- [x] A-001 R1: `isTransientLoadError` returns `true` for all eight connection-level transient Chromium error codes and `false` for `ERR_ABORTED`, `ERR_TIMED_OUT`, `ERR_NAME_NOT_RESOLVED`, TLS errors, and other codes
+- [x] A-002 R2: `isSameLoopbackPort` matches loopback aliases on the same effective port and rejects different ports or non-loopback origins; `loadGracePlan` selects `LOCAL_BOOTING_GRACE_MS` (12 s), `LOCAL_HANDOFF_GRACE_MS` (3 s + promotion), `REMOTE_RECONNECT_GRACE_MS` (10 s), or `0` across every documented branch
+- [x] A-003 R3: `createHostView` in `app/desktop/src/main.ts` holds the `"Connecting to <host>…"` overlay across transient `did-fail-load` events (preventing Chromium's error-page `did-stop-loading` from hiding it), polls `/api/health` at `GRACE_POLL_INTERVAL_MS`, reloads the failed same-origin URL immediately on `ping.ok`, and falls back to `showDeadHostRecover` on expiry or `graceMs === 0`
+- [x] A-004 R4: `startRecoverHealthPoll` uses `setTimeout` stepped via `recoverPollDelayMs` (`500 → 1000 → 2000 → 3000 ms`) and `stopRecoverHealthPoll` cleanly prevents any in-flight tick from rescheduling
+- [x] A-005 R5: `isSameUrlNavigation` identifies same-URL http(s) reloads accurately; `guardNavigation` skips `tryRouteCanonicalTabDeeplink` for same-URL reloads and disarms `loadWatchdog` + settles `loadPendingSince` whenever it calls `event.preventDefault()`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R3: Cold launch against a genuinely stopped local daemon (`rk-daemon` not running) or a stale local port bypasses the grace window (`0 ms`) and lands on `welcome.html?recover=1` immediately without delaying existing dead-host recovery flows
+- [x] A-006 R3: Cold launch against a genuinely stopped local daemon (`rk-daemon` not running) or a stale local port bypasses the grace window (`0 ms`) and lands on `welcome.html?recover=1` immediately without delaying existing dead-host recovery flows
 
 ### Scenario Coverage
 
-- [ ] A-007 R1: Unit tests in `app/desktop/src/views.test.ts`, `app/desktop/src/recover.test.ts`, and `app/desktop/src/window-open.test.ts` cover `isTransientLoadError`, `isSameLoopbackPort`, all `loadGracePlan` branches, `recoverPollDelayMs`, and `isSameUrlNavigation`, and pass under `node --test`
-- [ ] A-008 R3: Electron e2e test in `app/desktop/tests/e2e/dead-host-recovery.spec.ts` (with Proves/Steps JSDoc comment per Constitution § Test Intent Comments) proves a booting local daemon bridges through the connecting overlay onto the live host without ever navigating to `welcome.html?recover=1`
-- [ ] A-009 R5: Electron e2e test in `app/desktop/tests/e2e/tab-deeplink.spec.ts` (with Proves/Steps JSDoc comment per Constitution § Test Intent Comments) proves `window.location.reload()` on a canonical `/{server}/{N}` tab route actually reloads the document and never triggers `welcome.html?recover=1`
+- [x] A-007 R1: Unit tests in `app/desktop/src/views.test.ts`, `app/desktop/src/recover.test.ts`, and `app/desktop/src/window-open.test.ts` cover `isTransientLoadError`, `isSameLoopbackPort`, all `loadGracePlan` branches, `recoverPollDelayMs`, and `isSameUrlNavigation`, and pass under `node --test`
+- [x] A-008 R3: Electron e2e test in `app/desktop/tests/e2e/dead-host-recovery.spec.ts` (with Proves/Steps JSDoc comment per Constitution § Test Intent Comments) proves a booting local daemon bridges through the connecting overlay onto the live host without ever navigating to `welcome.html?recover=1`
+- [x] A-009 R5: Electron e2e test in `app/desktop/tests/e2e/tab-deeplink.spec.ts` (with Proves/Steps JSDoc comment per Constitution § Test Intent Comments) proves `window.location.reload()` on a canonical `/{server}/{N}` tab route actually reloads the document and never triggers `welcome.html?recover=1`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R3: Active grace retries cancel cleanly on view destruction, host removal, real `did-navigate`, or a new watched `did-start-navigation`, and never start a stopped daemon (read-only `xk daemon status --json` and `/api/health` probes only)
+- [x] A-010 R3: Active grace retries cancel cleanly on view destruction, host removal, real `did-navigate`, or a new watched `did-start-navigation`, and never start a stopped daemon (read-only `xk daemon status --json` and `/api/health` probes only)
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: Pure decision logic lives in electron-free modules (`views.ts`, `recover.ts`, `window-open.ts`) tested with `node --test`, while `main.ts` holds only impure glue, matching existing desktop-shell conventions
-- [ ] A-012 No unnecessary duplication: Reuses existing `pingServer`, `runRk`, `parseDaemonStatusRunning`, `localDaemonOrigin`, `isLoopbackOrigin`, and `syncConnectingOverlay` helpers without duplicating probe or overlay logic
-- [ ] A-013 Type safety & comments: TypeScript compiles cleanly (`tsc --noEmit`) with type narrowing over `as` casts and comments stating invariants/contracts without narrating history or change IDs
+- [x] A-011 Pattern consistency: Pure decision logic lives in electron-free modules (`views.ts`, `recover.ts`, `window-open.ts`) tested with `node --test`, while `main.ts` holds only impure glue, matching existing desktop-shell conventions
+- [x] A-012 No unnecessary duplication: Reuses existing `pingServer`, `runRk`, `parseDaemonStatusRunning`, `localDaemonOrigin`, `isLoopbackOrigin`, and `syncConnectingOverlay` helpers without duplicating probe or overlay logic
+- [x] A-013 Type safety & comments: TypeScript compiles cleanly (`tsc --noEmit`) with type narrowing over `as` casts and comments stating invariants/contracts without narrating history or change IDs
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant (the replaced `RECOVER_HEALTH_POLL_MS` constant in `app/desktop/src/main.ts` was removed in place).
 
 ## Assumptions
 
