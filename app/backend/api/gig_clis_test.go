@@ -73,6 +73,7 @@ func TestGigClisStatus_mergesFactsAuthFallbacksAndACPProbe(t *testing.T) {
 	testutil.WriteGigScript(t, dir, []testutil.GigRule{
 		{Match: "clis --json --full", Stdout: clisFull},
 		{Match: "auth status --json", Stdout: authPayload},
+		{Match: "who fast --json", Stdout: testutil.GigResult(map[string]any{"cli": "codex", "command": map[string]any{"start": []string{"codex"}, "run": []string{"codex", "exec"}}, "can": map[string]any{"run": true}})},
 	})
 	// Install fake claude-agent-acp on PATH; leave codex-acp absent.
 	if err := os.WriteFile(filepath.Join(dir, "claude-agent-acp"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -95,6 +96,10 @@ func TestGigClisStatus_mergesFactsAuthFallbacksAndACPProbe(t *testing.T) {
 	}
 	if !reflect.DeepEqual(doc.Warnings, []string{"auth probe note"}) {
 		t.Errorf("warnings = %v", doc.Warnings)
+	}
+
+	if doc.OperatorCLI != "codex" {
+		t.Errorf("operator_cli = %q, want codex", doc.OperatorCLI)
 	}
 
 	claude := doc.CLIs[0]

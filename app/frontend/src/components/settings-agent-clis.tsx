@@ -92,7 +92,44 @@ function actionButtonLabel(
   return action === "upgrade" ? "Upgrade" : "Install";
 }
 
-export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void> | void }) {
+/** Which agent operator runs use, and why a run would fail before it starts. */
+function OperatorAgentNote({ cli }: { cli: GigCliStatusRow }) {
+  const name = cli.display_name || cli.name;
+  const login = cli.auth.login?.join(" ");
+  const blocked = cli.auth.status === "unauthenticated" || cli.auth.status === "not_installed";
+  return (
+    <div
+      data-testid="operator-agent-note"
+      role="status"
+      className={`mb-2.5 text-[11px] leading-relaxed ${blocked ? "text-signal-yellow" : "text-text-secondary"}`}
+    >
+      Operator runs use {name} unless a workspace sets its own preset. Change it with Machine default above.
+      {cli.auth.status === "not_installed" && " It isn't installed, so runs will fail."}
+      {cli.auth.status === "unauthenticated" && (
+        <>
+          {" "}HexoKit found no sign-in for it, so runs will fail unless the workspace&apos;s environment has its API key.
+          {login && (
+            <>
+              {" "}Run <code>{login}</code> on this host.
+            </>
+          )}
+        </>
+      )}
+      {cli.auth.status === "unknown" && " Its sign-in state can't be checked from here."}
+      {cli.auth.status === "ready" &&
+        cli.auth.method === "env" &&
+        " It is ready through an API key in HexoKit's environment; the workspace's tmux server needs that key too."}
+    </div>
+  );
+}
+
+export function AgentClisSection({
+  machineDefault,
+  onChanged,
+}: {
+  machineDefault?: string;
+  onChanged?: () => Promise<void> | void;
+}) {
   const [state, setState] = useState<ClisState>({ status: "loading" });
   const [quotaByCli, setQuotaByCli] = useState<Record<string, GigQuotaRow>>({});
   const [refreshing, setRefreshing] = useState(false);
@@ -132,7 +169,7 @@ export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void
       mountedRef.current = false;
       if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
     };
-  }, [loadStatus]);
+  }, [loadStatus, machineDefault]);
 
   const handleCopyLogin = useCallback(async (cliName: string, command: string) => {
     const ok = await copyToClipboard(command);
@@ -204,6 +241,11 @@ export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void
     [loadStatus, onChanged, selectedMethods],
   );
 
+  const operatorCli =
+    state.status === "ready" && state.doc.installed
+      ? state.doc.clis.find((c) => state.doc.installed && c.name === state.doc.operator_cli)
+      : undefined;
+
   return (
     <SettingsSection
       title="Agent CLIs"
@@ -237,6 +279,7 @@ export function AgentClisSection({ onChanged }: { onChanged?: () => Promise<void
       {state.status === "ready" && state.doc.installed && state.doc.clis.length === 0 && (
         <p className="text-xs text-text-secondary">No agent CLIs reported by gig.</p>
       )}
+      {operatorCli && <OperatorAgentNote cli={operatorCli} />}
       {state.status === "ready" && state.doc.installed && state.doc.clis.length > 0 && (
         <div className="divide-y divide-border/40">
           {state.doc.clis.map((cli) => {

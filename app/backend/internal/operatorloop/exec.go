@@ -62,6 +62,15 @@ var originalTMUXFn = func() string { return tmux.OriginalTMUX }
 // none or cannot be read. A seam so tests feed the log.
 var lastLoopOutcomeFn = lastLoopOutcome
 
+// Seams for signInHint's gig reads.
+var (
+	resolveRoleCLIFn = riff.ResolveRoleCLI
+	readFactsFn      = gigfacts.Read
+)
+
+// acpAuthRequired is the message agents answer an ACP call with when signed out.
+const acpAuthRequired = "Authentication required"
+
 // Only the stream bullet can introduce an outcome after prose on the same line.
 var outcomeLine = regexp.MustCompile("(?:^|•)[\\s\\p{Z}•*>-]*?(\\*\\*|__|`)?[\\s\\p{Z}]*(?:(outcome:)(.*)|out$)")
 
@@ -371,6 +380,12 @@ func runStreamLauncher(parent context.Context, opts ExecOptions, briefPath, logP
 	ensureNL()
 
 	meta := streamMetaFromResult(res)
+	if err != nil && meta != nil {
+		if hint := signInHint(parent, streamOpts, meta); hint != "" {
+			meta.Error += "; " + hint
+			_, _ = io.WriteString(errW, "[stream] "+hint+"\n")
+		}
+	}
 	switch {
 	case err == nil:
 		return 0, capture.Outcome(), meta
@@ -467,6 +482,33 @@ func renderStreamEvent(ev riff.StreamEvent, outW, errW, textW io.Writer, needNL 
 			fmt.Fprintf(outW, "[stream] done exit=%d\n", code)
 		}
 	}
+}
+
+// signInHint names the login command of the CLI that refused a run for missing
+// authentication; "" for any other failure or when gig's error names it already.
+func signInHint(ctx context.Context, opts riff.StreamOptions, meta *RunStreamMeta) string {
+	if !strings.Contains(meta.Error, acpAuthRequired) {
+		return ""
+	}
+	name := meta.CLI
+	if name == "" {
+		name, _ = resolveRoleCLIFn(ctx, opts.Dir, opts.Role, opts.Preset)
+	}
+	facts, err := readFactsFn(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, cli := range facts.CLIs {
+		if cli.Name != name || len(cli.Auth.Login) == 0 {
+			continue
+		}
+		login := strings.Join(cli.Auth.Login, " ")
+		if strings.Contains(meta.Error, login) {
+			return ""
+		}
+		return fmt.Sprintf("%s is not signed in: run `%s`", name, login)
+	}
+	return ""
 }
 
 func streamMetaFromResult(res *riff.StreamResult) *RunStreamMeta {

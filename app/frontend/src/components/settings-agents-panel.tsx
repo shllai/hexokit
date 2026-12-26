@@ -645,7 +645,7 @@ function GigSections({
     <>
       <UsePresetSection doc={gig.doc} runOp={runOp} />
       <PresetsSection doc={gig.doc} runOp={runOp} {...context} address={address} onOpenAddress={onOpenAddress} />
-      <AgentClisSection onChanged={onClisChanged} />
+      <AgentClisSection machineDefault={gig.doc.machine_default} onChanged={onClisChanged} />
       <AgentMcpSection />
       {warnings.length > 0 && (
         <div data-testid="gig-warnings" role="status" className="text-[10px] text-signal-yellow space-y-0.5">

@@ -2197,6 +2197,8 @@ export type GigClisStatusDocument =
   | {
       installed: true;
       clis: GigCliStatusRow[];
+      /** CLI operator runs use unless a workspace preset overrides it. */
+      operator_cli?: string;
       warnings?: string[];
     };
 

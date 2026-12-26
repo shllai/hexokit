@@ -278,3 +278,26 @@ describe("AgentClisSection", () => {
     expect(screen.queryByTestId("agent-cli-quota-codex")).toBeNull();
   });
 });
+
+describe("operator agent note", () => {
+  beforeEach(() => {
+    vi.mocked(getGigQuota).mockResolvedValue({ installed: false });
+  });
+  afterEach(cleanup);
+
+  it("warns with the login command when the operator's agent is signed out, and refetches on a new machine default", async () => {
+    vi.mocked(getGigClisStatus).mockResolvedValue({ installed: true, clis: [CLAUDE_ROW, CODEX_ROW], operator_cli: "codex" });
+    const { rerender } = render(<AgentClisSection machineDefault="codex" />);
+    const note = await screen.findByTestId("operator-agent-note");
+    expect(note.textContent).toContain("Operator runs use OpenAI Codex CLI");
+    expect(note.textContent).toContain("Run codex login on this host");
+    expect(note.textContent).toContain("unless the workspace's environment has its API key");
+
+    vi.mocked(getGigClisStatus).mockResolvedValue({ installed: true, clis: [CLAUDE_ROW, CODEX_ROW], operator_cli: "claude" });
+    rerender(<AgentClisSection machineDefault="claude" />);
+    await waitFor(() =>
+      expect(screen.getByTestId("operator-agent-note").textContent).toContain("Operator runs use Claude Code"),
+    );
+    expect(screen.getByTestId("operator-agent-note").textContent).not.toContain("will fail");
+  });
+});

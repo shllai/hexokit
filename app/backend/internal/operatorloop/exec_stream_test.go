@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hexokit/internal/gigfacts"
 	"hexokit/internal/riff"
 )
 
@@ -267,5 +268,33 @@ sleep 30
 	}
 	if rec.ExitCode == nil || *rec.ExitCode == 0 || !rec.Ended() {
 		t.Fatalf("record = %+v, want ended non-zero record", rec)
+	}
+}
+
+func TestSignInHint(t *testing.T) {
+	savedCLI, savedFacts := resolveRoleCLIFn, readFactsFn
+	t.Cleanup(func() { resolveRoleCLIFn, readFactsFn = savedCLI, savedFacts })
+	resolveRoleCLIFn = func(context.Context, string, string, string) (string, error) { return "codex", nil }
+	readFactsFn = func(context.Context) (gigfacts.Facts, error) {
+		return gigfacts.Facts{CLIs: []gigfacts.CLI{
+			{Name: "claude", Auth: gigfacts.CLIAuth{Login: []string{"claude", "auth", "login"}}},
+			{Name: "codex", Auth: gigfacts.CLIAuth{Login: []string{"codex", "login"}}},
+		}}, nil
+	}
+	const refused = "rpc error -32000: Authentication required"
+	for name, tc := range map[string]struct {
+		meta RunStreamMeta
+		want string
+	}{
+		"refused after start":  {RunStreamMeta{CLI: "claude", Error: refused}, "claude is not signed in: run `claude auth login`"},
+		"refused before start": {RunStreamMeta{Error: refused}, "codex is not signed in: run `codex login`"},
+		"gig names the login":  {RunStreamMeta{CLI: "codex", Error: refused + "; run `codex login`"}, ""},
+		"other failure":        {RunStreamMeta{CLI: "codex", Error: "Internal error"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := signInHint(context.Background(), riff.StreamOptions{}, &tc.meta); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

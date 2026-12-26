@@ -695,6 +695,12 @@ func ResolveHeadlessPreset(parent context.Context, repoRoot, role, preset string
 	return usedPreset, nil
 }
 
+// ResolveRoleCLI returns the name of the agent CLI a gig role resolves to.
+func ResolveRoleCLI(parent context.Context, repoRoot, role, preset string) (string, error) {
+	res, _, err := resolveGig(parent, repoRoot, role, preset, "", "")
+	return res.CLI, err
+}
+
 // ResolveHeadlessAgent resolves the non-interactive launcher for a gig role,
 // meant to run as `sh -c '<launcher>'` with the prompt on stdin. When `gig who`
 // answers with a headless form it is `gig run <role> [--preset P]`, carrying
