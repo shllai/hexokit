@@ -346,18 +346,20 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
 
   // Sidebar section-visibility toggles (iha5 R6) + WORK filter toggle — the
   // keyboard recovery path for the section rail and WORK header (Constitution V).
+  const [plansVisible, setPlansVisible] = useSidebarSectionVisible("plans");
   const [boardsVisible, setBoardsVisible] = useSidebarSectionVisible("boards");
   const [workFilterOpen, setWorkFilterOpen] = useWorkFilterOpen();
   const [paneVisible, setPaneVisible] = useSidebarSectionVisible("pane");
   const [hostVisible, setHostVisible] = useSidebarSectionVisible("host");
   const panelActions: PaletteAction[] = useMemo(
     () => [
+      { id: "panel-toggle-plans", label: "Panel: Toggle Plans", onSelect: () => setPlansVisible(!plansVisible) },
       { id: "panel-toggle-boards", label: "Panel: Toggle Boards", onSelect: () => setBoardsVisible(!boardsVisible) },
       { id: "work-toggle-filter", label: "Work: Toggle workspace filter", onSelect: () => setWorkFilterOpen(!workFilterOpen) },
       { id: "panel-toggle-pane", label: "Panel: Toggle Pane", onSelect: () => setPaneVisible(!paneVisible) },
       { id: "panel-toggle-host", label: "Panel: Toggle Host", onSelect: () => setHostVisible(!hostVisible) },
     ],
-    [boardsVisible, setBoardsVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
+    [plansVisible, setPlansVisible, boardsVisible, setBoardsVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
   );
 
   // Cron entry actions (wuiu R14) — the keyboard-first mute/delete path for
@@ -994,7 +996,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const openQueue = planQueue?.openQueue;
   const closeQueue = planQueue?.closeQueue;
   const refreshDetail = planQueue?.refreshDetail;
-  const boundPlans = planQueue?.boundPlans ?? [];
+  const allPlans = planQueue?.plans ?? planQueue?.boundPlans ?? [];
   const planDetail = planQueue?.detail;
   const planRow = planQueue?.row;
   const planServer = planQueue?.server ?? null;
@@ -1060,7 +1062,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
             onPreviewArtifact,
           })
         : [];
-    const globalNav = buildPlanGlobalActions(boundPlans, (slug) => {
+    const globalNav = buildPlanGlobalActions(allPlans, (slug) => {
       void navigate({ to: "/plan/$id", params: { id: slug } });
     });
     return [...activeActions, ...globalNav];
@@ -1078,7 +1080,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     closeQueue,
     setPreviewArtifact,
     refreshDetail,
-    boundPlans,
+    allPlans,
     navigate,
     save,
     skip,

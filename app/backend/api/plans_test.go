@@ -913,3 +913,183 @@ func TestPlanGetStuckAgentPaneTailDegradesOnError(t *testing.T) {
 		t.Errorf("idle_duration = %v, want 4m", stuckTab["idle_duration"])
 	}
 }
+
+func TestPlanListIncludeUnbound(t *testing.T) {
+	rig := newPlanRig(t)
+	base := rig.linear.clock
+	rig.linear.projectState = "completed" // Bound completed plan must still be retained.
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id:        "proj-unbound-old",
+			slugID:    "9a4f12e01234",
+			name:      "Multi-Host Sync",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-9a4f12e01234",
+			updatedAt: base.Add(-10 * time.Minute),
+			issues: []*fakeIssue{
+				{key: "SHL-21", title: "Choose protocol", kind: "decision", state: "Ready"},
+			},
+		},
+		{
+			id:        "proj-unbound-new",
+			slugID:    "8b3e01f09876",
+			name:      "Newest Unbound",
+			state:     "planned",
+			url:       "https://linear.app/x/project/p-8b3e01f09876",
+			updatedAt: base.Add(10 * time.Minute),
+			issues: []*fakeIssue{
+				{key: "SHL-31", title: "Design spec", kind: "research", state: "Ready"},
+				{key: "SHL-32", title: "Gate launch", kind: "gate", state: "Ready"},
+			},
+		},
+		{
+			id:        "proj-done",
+			slugID:    "deadbeef0001",
+			name:      "Archived Completed",
+			state:     "completed",
+			url:       "https://linear.app/x/project/p-deadbeef0001",
+			updatedAt: base.Add(20 * time.Minute),
+		},
+		{
+			id:        "proj-canceled",
+			slugID:    "deadbeef0002",
+			name:      "Dropped Plan",
+			state:     "Canceled",
+			url:       "https://linear.app/x/project/p-deadbeef0002",
+			updatedAt: base.Add(30 * time.Minute),
+		},
+	}
+
+	// Default GET /api/plans and explicit falsy include_unbound remain bound-only.
+	for _, path := range []string{"/api/plans", "/api/plans?include_unbound=0", "/api/plans?include_unbound=false"} {
+		code, list := rig.do(t, http.MethodGet, path, "")
+		if code != http.StatusOK {
+			t.Fatalf("%s: status %d %v", path, code, list)
+		}
+		rows := list["plans"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["slug_id"] != planSlug {
+			t.Fatalf("%s: expected only bound plan %s, got %v", path, planSlug, rows)
+		}
+	}
+
+	// ?include_unbound=1 returns bound first, then active unbound ordered by UpdatedAt desc.
+	code, list := rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK || list["configured"] != true {
+		t.Fatalf("status %d: %v", code, list)
+	}
+	rows := list["plans"].([]any)
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 plans (1 bound + 2 active unbound), got %d: %v", len(rows), rows)
+	}
+	r0 := rows[0].(map[string]any)
+	r1 := rows[1].(map[string]any)
+	r2 := rows[2].(map[string]any)
+	if r0["slug_id"] != planSlug || asJSON(t, r0["workspaces"]) != `["work"]` {
+		t.Errorf("row[0] = %v, want bound %s", r0, planSlug)
+	}
+	if r1["slug_id"] != "8b3e01f09876" || r1["name"] != "Newest Unbound" || asJSON(t, r1["workspaces"]) != `[]` {
+		t.Errorf("row[1] = %v, want Newest Unbound with empty workspaces []", r1)
+	}
+	if c1 := r1["counts"].(map[string]any); c1["needs_you"] != 1.0 || c1["ai_ready"] != 1.0 {
+		t.Errorf("row[1] counts = %v", c1)
+	}
+	if r2["slug_id"] != "9a4f12e01234" || r2["name"] != "Multi-Host Sync" || asJSON(t, r2["workspaces"]) != `[]` {
+		t.Errorf("row[2] = %v, want Multi-Host Sync with empty workspaces []", r2)
+	}
+	if c2 := r2["counts"].(map[string]any); c2["needs_you"] != 1.0 {
+		t.Errorf("row[2] counts = %v", c2)
+	}
+
+	// Second request hits HostCache for ListProjects and graphs (zero new Linear requests).
+	_, _, reqsBefore := rig.linear.snapshot()
+	code, _ = rig.do(t, http.MethodGet, "/api/plans?include_unbound=true", "")
+	if code != http.StatusOK {
+		t.Fatalf("cached ?include_unbound=true failed: %d", code)
+	}
+	_, _, reqsAfter := rig.linear.snapshot()
+	if reqsAfter != reqsBefore {
+		t.Errorf("expected HostCache hit with 0 Linear requests, got %d -> %d", reqsBefore, reqsAfter)
+	}
+
+	// Binding an unbound plan invalidates the project list cache and moves it into bound rows.
+	code, _ = rig.do(t, http.MethodPost, "/api/plans/8b3e01f09876/bind", `{"server":"spare"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bind unbound plan: %d", code)
+	}
+	code, list = rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("after bind: %d", code)
+	}
+	rows = list["plans"].([]any)
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 plans after bind, got %d: %v", len(rows), rows)
+	}
+	// Bound plans are sorted by slug_id: 573761b6c268 then 8b3e01f09876, then unbound 9a4f12e01234.
+	if rows[0].(map[string]any)["slug_id"] != planSlug || rows[1].(map[string]any)["slug_id"] != "8b3e01f09876" || asJSON(t, rows[1].(map[string]any)["workspaces"]) != `["spare"]` {
+		t.Errorf("expected bound plans sorted first, got %v", rows)
+	}
+	if rows[2].(map[string]any)["slug_id"] != "9a4f12e01234" || asJSON(t, rows[2].(map[string]any)["workspaces"]) != `[]` {
+		t.Errorf("expected remaining unbound plan last, got %v", rows)
+	}
+}
+
+func TestPlanListIncludeUnbound_UUIDDedupAndDegradation(t *testing.T) {
+	// 1. Workspace bound by UUID deduplicates against ListProjects SlugID.
+	rig := newPlanRig(t)
+	rig.tmux.bindings["work"] = "proj-1"
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id:        "proj-ok",
+			slugID:    "111122223333",
+			name:      "Healthy Unbound",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-111122223333",
+			updatedAt: rig.linear.clock.Add(time.Minute),
+			issues:    []*fakeIssue{{key: "SHL-41", title: "Ready task", kind: "build", state: "Ready"}},
+		},
+		{
+			id:        "proj-bad",
+			slugID:    "444455556666",
+			name:      "Broken Unbound",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-444455556666",
+			updatedAt: rig.linear.clock,
+			failGraph: true,
+		},
+	}
+
+	code, list := rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %v", code, list)
+	}
+	rows := list["plans"].([]any)
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 deduplicated rows (1 bound + 2 unbound), got %d: %v", len(rows), rows)
+	}
+	if rows[0].(map[string]any)["slug_id"] != planSlug {
+		t.Errorf("bound UUID row should resolve to %s: %v", planSlug, rows[0])
+	}
+	okRow := rows[1].(map[string]any)
+	if okRow["slug_id"] != "111122223333" || okRow["error"] != nil || okRow["counts"] == nil {
+		t.Errorf("healthy unbound row = %v", okRow)
+	}
+	badRow := rows[2].(map[string]any)
+	if badRow["slug_id"] != "444455556666" || badRow["name"] != "Broken Unbound" || badRow["url"] != "https://linear.app/x/project/p-444455556666" || asJSON(t, badRow["workspaces"]) != `[]` {
+		t.Errorf("failing unbound row metadata = %v", badRow)
+	}
+	if badRow["error"] == nil || badRow["error"] == "" || badRow["counts"] != nil {
+		t.Errorf("failing unbound row should have error and omit counts: %v", badRow)
+	}
+
+	// 2. ListProjects failure gracefully degrades to returning bound plans with HTTP 200.
+	rig2 := newPlanRig(t)
+	rig2.linear.failNext("projects(first: 50)")
+	code, list = rig2.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("ListProjects failure must return 200 with bound plans: %d %v", code, list)
+	}
+	rows = list["plans"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["slug_id"] != planSlug {
+		t.Errorf("expected degraded bound-only list, got %v", rows)
+	}
+}

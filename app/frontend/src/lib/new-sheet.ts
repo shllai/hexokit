@@ -21,6 +21,7 @@ export type NewSheetRequest = {
   level: NewLevel;
   server?: string;
   group?: string;
+  bindPlanSlug?: string;
 };
 
 /** Step `current` through `available` (wrapping). Returns `current` unchanged

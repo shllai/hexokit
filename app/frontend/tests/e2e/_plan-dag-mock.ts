@@ -8,7 +8,7 @@
  * `event: plans` invalidations.
  */
 import type { Page } from "@playwright/test";
-import type { BlockerCard, PlanBucket, PlanIssue } from "../../src/api/client";
+import type { BlockerCard, PlanBucket, PlanIssue, PlanRow } from "../../src/api/client";
 import { emitPlans, mockStateSocket } from "./_state-socket-mock";
 
 export const PLAN_ID = "573761b6c268";
@@ -52,12 +52,18 @@ export type PlanDagStub = {
   answers: Array<{ key: string; result: string }>;
   rejects: Array<{ key: string; reason: string }>;
   moves: Array<{ key: string; state: string }>;
+  binds: Array<{ slug: string; server: string }>;
   refreshes: number;
 };
 
 export async function mockPlanDag(
   page: Page,
-  options?: { excludeBuckets?: readonly PlanBucket[]; unbound?: boolean },
+  options?: {
+    excludeBuckets?: readonly PlanBucket[];
+    unbound?: boolean;
+    extraServers?: readonly string[];
+    extraPlans?: readonly PlanRow[];
+  },
 ): Promise<PlanDagStub> {
   let gen = 7;
   const stub: PlanDagStub = {
@@ -65,6 +71,7 @@ export async function mockPlanDag(
     answers: [],
     rejects: [],
     moves: [],
+    binds: [],
     refreshes: 0,
   };
 
@@ -625,6 +632,12 @@ export async function mockPlanDag(
   });
 
   const workspaces = options?.unbound ? [] : [PLAN_SERVER];
+  const extraPlans: PlanRow[] = (options?.extraPlans ?? []).map((p) => ({
+    ...p,
+    workspaces: [...p.workspaces],
+    counts: p.counts ? { ...p.counts } : undefined,
+  }));
+  const serverNames = Array.from(new Set([PLAN_SERVER, ...(options?.extraServers ?? [])]));
 
   const buildDetail = () => {
     recomputeReactive();
@@ -651,26 +664,55 @@ export async function mockPlanDag(
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/servers", (route) =>
-    route.fulfill({ json: [{ name: PLAN_SERVER, sessionCount: 1 }] }),
+    route.fulfill({ json: serverNames.map((name) => ({ name, sessionCount: 1 })) }),
   );
-  await page.route("**/api/plans", (route) =>
-    route.fulfill({
+  await page.route(/\/api\/plans(\?.*)?$/, (route) => {
+    const url = new URL(route.request().url());
+    const inc = url.searchParams.get("include_unbound");
+    const includeUnbound = inc === "1" || inc?.toLowerCase() === "true";
+    const allRows: PlanRow[] = [
+      {
+        slug_id: PLAN_ID,
+        workspaces,
+        name: "Plan to Plan",
+        url: `https://linear.app/shllai/project/p-${PLAN_ID}`,
+        counts: buildCounts(),
+        hitl_quiescent: false,
+        plan_complete: false,
+      },
+      ...extraPlans,
+    ];
+    const plans = includeUnbound ? allRows : allRows.filter((p) => p.workspaces.length > 0);
+    return route.fulfill({
       json: {
         configured: true,
-        plans: [
-          {
-            slug_id: PLAN_ID,
-            workspaces,
-            name: "Plan to Plan",
-            url: `https://linear.app/shllai/project/p-${PLAN_ID}`,
-            counts: buildCounts(),
-            hitl_quiescent: false,
-            plan_complete: false,
-          },
-        ],
+        plans,
       },
-    }),
-  );
+    });
+  });
+  await page.route("**/api/plans/*/bind", async (route) => {
+    const slug = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    const body = route.request().postDataJSON() as { server?: string };
+    const server = body.server ?? "";
+    stub.binds.push({ slug, server });
+    if (slug === PLAN_ID) {
+      if (!workspaces.includes(server)) workspaces.push(server);
+    } else {
+      const target = extraPlans.find((p) => p.slug_id === slug);
+      if (target && !target.workspaces.includes(server)) {
+        target.workspaces = [...target.workspaces, server].sort();
+      }
+    }
+    await route.fulfill({
+      json: {
+        workspace: server,
+        slug_id: slug,
+        name: extraPlans.find((p) => p.slug_id === slug)?.name ?? "Plan to Plan",
+        previous: "",
+      },
+    });
+    emitPlans(++gen, [slug]);
+  });
   await page.route(`**/api/plans/${PLAN_ID}/artifacts/**`, (route) =>
     route.fulfill({
       status: 200,

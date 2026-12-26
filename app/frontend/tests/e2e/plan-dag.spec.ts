@@ -28,10 +28,11 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    * 1. Mock the Plan Machine APIs and open `/` (Host Overview).
    * 2. Verify the `Plans` section shows `Plan to Plan` and click its tile to
    *    navigate to `/plan/573761b6c268`.
-   * 3. Assert the TopBar renders `Plan: Plan to Plan`, the Sidebar shows the
-   *    active `Plan` link (`aria-current="page"`) and `Needs You (3)` badge,
-   *    and `plan-header` shows the clean workspace chip without `@rk_srv_plan_project`
-   *    or duplicate `Plan:` heading.
+   * 3. Assert the TopBar renders `Plan: Plan to Plan`, the top-level `PLANS`
+   *    sidebar section shows the active row (`aria-current="page"`) and yellow
+   *    `Needs You (3)` badge while the legacy boxed `sidebar-plan-row-*` is
+   *    absent, and `plan-header` shows the clean workspace chip without
+   *    `@rk_srv_plan_project` or duplicate `Plan:` heading.
    * 4. Assert the 9 status bucket filter chips render in 3 semantic tiers with
    *    2 dividers, `bucket-chip-CONTAINER` is absent, `plan-capacity-pill` shares
    *    the same row as `All`, `SHL-9` shows `1/2 sub-issues Done`, and `SHL-22`
@@ -51,12 +52,13 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
 
     await expect(page.getByRole("group", { name: "Plan Plan to Plan" })).toBeVisible();
-    const sbRow = page.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`);
+    await expect(page.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`)).toHaveCount(0);
+    const sbRow = page.getByTestId(`sidebar-plan-item-${PLAN_ID}`);
     await expect(sbRow.getByRole("link", { name: /Plan to Plan/ })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    await expect(page.getByTestId(`sidebar-plan-needs-${PLAN_SERVER}`)).toHaveText("Needs You (3)");
+    await expect(page.getByTestId(`sidebar-plan-needs-${PLAN_ID}`)).toHaveText("Needs You (3)");
 
     const header = page.getByTestId("plan-header");
     await expect(header).not.toContainText("@rk_srv_plan_project");
@@ -459,6 +461,139 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       { key: "SHL-14", result: "- **Outcome:** Ship Option A directly" },
     ]);
   });
+
+  /**
+   * Proves: Host Overview and the top-level collapsible `PLANS` sidebar section
+   * discover both bound and unbound plans with strict `Needs You > 0` yellow
+   * pills (zero `(0)` pills), inline `Bind / Create ▾` binds an existing
+   * workspace, `SectionRail` toggles `PLANS`, and `WORK` headers show only a
+   * subtle clickable sibling `◈` badge with boxed `sidebar-plan-row-*` gone.
+   *
+   * Steps:
+   * 1. Mock two workspaces (`default`, `sandbox`), one bound plan with
+   *    `needs_you: 3`, one bound zero-waiting plan (`needs_you: 0`), and one
+   *    unbound plan (`needs_you: 1`), with `ALL` workspace scope enabled.
+   * 2. Open `/` (Host Overview) and assert `host-plans-section` lists all 3
+   *    plans, showing dashed `Unbound` + `Needs You: 1` on the unbound tile
+   *    and omitting `Needs You: 0` on the zero-waiting bound tile.
+   * 3. Click into `/${PLAN_SERVER}` and verify `PLANS` renders above `BOARDS`,
+   *    `sidebar-plans-total-needs` reads `4`, `Quiet Plan` renders no `Needs
+   *    You` pill, and `Multi-Host Sync` shows dashed `Unbound` + `Bind / Create ▾`.
+   * 4. Assert `sidebar-plan-row-${PLAN_SERVER}` is absent, click
+   *    `workspace-plan-badge-${PLAN_SERVER}` to navigate to `/plan/${PLAN_ID}`,
+   *    and verify `sandbox` has no badge before binding.
+   * 5. Open `Bind / Create ▾` on `Multi-Host Sync`, verify `+ Create workspace`
+   *    is present, click `Bind existing: sandbox`, and assert `POST /bind` +
+   *    live update to bound (`→ sandbox`) + `workspace-plan-badge-sandbox`.
+   * 6. Toggle `Toggle Plans section` in `SectionRail` off and back on.
+   */
+  test("discovers bound and unbound plans in PLANS sidebar & Host Overview, binds via inline popover, and uses WORK header ◈ badge", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("hexokit-sidebar-open", "true");
+      window.localStorage.setItem("hexokit-panel-sessions-scope", "all");
+    });
+    const stub = await mockPlanDag(page, {
+      extraServers: ["sandbox"],
+      extraPlans: [
+        {
+          slug_id: "3c8d4e5f6a7b",
+          name: "Quiet Plan",
+          workspaces: ["sandbox"],
+          counts: {
+            needs_you: 0,
+            ai_ready: 1,
+            running: 0,
+            in_review: 0,
+            waiting_capacity: 0,
+            blocked: 0,
+            backlog: 0,
+            done: 2,
+          },
+          hitl_quiescent: true,
+          plan_complete: false,
+        },
+        {
+          slug_id: "9a4f12e01234",
+          name: "Multi-Host Sync",
+          workspaces: [],
+          counts: {
+            needs_you: 1,
+            ai_ready: 0,
+            running: 0,
+            in_review: 0,
+            waiting_capacity: 0,
+            blocked: 2,
+            backlog: 1,
+            done: 0,
+          },
+          hitl_quiescent: true,
+          plan_complete: false,
+        },
+      ],
+    });
+
+    await page.goto("/");
+    const hostPlans = page.getByTestId("host-plans-section");
+    await expect(hostPlans).toBeVisible({ timeout: 10_000 });
+    await expect(hostPlans.getByText("3 plans (2 bound, 1 unbound)")).toBeVisible();
+    await expect(hostPlans.getByTestId("host-plan-unbound-9a4f12e01234")).toHaveText("Unbound");
+    await expect(hostPlans.getByTestId("host-plan-tile-9a4f12e01234")).toContainText(
+      "Needs You: 1",
+    );
+    await expect(hostPlans.getByTestId("host-plan-tile-3c8d4e5f6a7b")).not.toContainText(
+      "Needs You:",
+    );
+
+    await page.goto(`/${PLAN_SERVER}`);
+    const sidebar = page.locator("nav[aria-label='Groups']");
+    await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(sidebar.getByTestId("sidebar-plans-total-needs")).toHaveText("4");
+    await expect(sidebar.getByTestId("sidebar-plan-needs-3c8d4e5f6a7b")).toHaveCount(0);
+    await expect(sidebar.getByText("Needs You (0)")).toHaveCount(0);
+    await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveText("Unbound");
+
+    // PLANS appears above BOARDS in DOM order.
+    const plansBeforeBoards = await sidebar.evaluate((nav) => {
+      const p = nav.querySelector(`[data-testid="sidebar-plan-item-${"573761b6c268"}"]`);
+      const b = Array.from(nav.querySelectorAll("button")).find((el) =>
+        el.textContent?.includes("Boards"),
+      );
+      if (!p || !b) return false;
+      return Boolean(p.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(plansBeforeBoards).toBe(true);
+
+    // Boxed card removed; subtle sibling ◈ badge navigates to bound plan.
+    await expect(sidebar.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`)).toHaveCount(0);
+    const headerBadge = sidebar.getByTestId(`workspace-plan-badge-${PLAN_SERVER}`);
+    await expect(headerBadge).toBeVisible();
+    await headerBadge.click();
+    await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
+
+    // Inline Bind / Create popover on unbound plan binds existing workspace.
+    await sidebar.getByTestId("sidebar-plan-bind-9a4f12e01234").click();
+    const pop = sidebar.getByTestId("sidebar-plan-bind-popover-9a4f12e01234");
+    await expect(pop).toBeVisible();
+    await expect(pop.getByTestId("sidebar-plan-create-ws-9a4f12e01234")).toBeVisible();
+    await pop.getByRole("button", { name: "Bind existing: sandbox" }).click();
+
+    await expect.poll(() => stub.binds).toEqual([{ slug: "9a4f12e01234", server: "sandbox" }]);
+    await expect(pop).toBeHidden();
+    await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveCount(0);
+
+    // SectionRail toggle unmounts and remounts PLANS cleanly.
+    const plansToggle = page.getByRole("button", { name: "Toggle Plans section" });
+    await plansToggle.click();
+    await expect(plansToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toHaveCount(0);
+    await plansToggle.click();
+    await expect(plansToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible();
+  });
 });
 
 test.describe("Plan DAG Mobile (375x812)", () => {
@@ -555,5 +690,86 @@ test.describe("Plan DAG Mobile (375x812)", () => {
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
     expect(overflow).toBe(false);
+  });
+
+  test.describe("Mobile PLANS drawer & WORK header badge (375px, coarse)", () => {
+    test.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
+
+    /**
+     * Proves: on 375px coarse-pointer viewports, the mobile drawer renders
+     * the top-level `PLANS` section (bound + unbound, strict `Needs You > 0`),
+     * opens the inline `Bind / Create ▾` disclosure without clipping or
+     * horizontal overflow, and places the `WORK` header `◈` badge clear of the
+     * 56px `status-rail`.
+     *
+     * Steps:
+     * 1. Enable `ALL` scope and mock two workspaces (`default`, `sandbox`), one
+     *    bound plan (`PLAN_ID`, `needs_you: 3`), and one unbound plan
+     *    (`9a4f12e01234`, `needs_you: 1`).
+     * 2. Open `/${PLAN_SERVER}` at `375x812` with touch enabled and open the
+     *    navigation drawer.
+     * 3. Assert `sidebar-plan-item-${PLAN_ID}`, `sidebar-plan-unbound-9a4f12e01234`,
+     *    and `workspace-plan-badge-${PLAN_SERVER}` are visible, while
+     *    `sidebar-plan-row-${PLAN_SERVER}` is absent.
+     * 4. Verify `workspace-plan-badge-${PLAN_SERVER}` sits to the left of the
+     *    56px `status-rail` without overlap, tap `Bind / Create ▾`, and verify
+     *    the inline popover is visible with zero horizontal page overflow.
+     */
+    test("renders PLANS, inline Bind/Create popover, and WORK header ◈ badge cleanly in 375px drawer", async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        window.localStorage.setItem("hexokit-panel-sessions-scope", "all");
+      });
+      await mockPlanDag(page, {
+        extraServers: ["sandbox"],
+        extraPlans: [
+          {
+            slug_id: "9a4f12e01234",
+            name: "Multi-Host Sync",
+            workspaces: [],
+            counts: {
+              needs_you: 1,
+              ai_ready: 0,
+              running: 0,
+              in_review: 0,
+              waiting_capacity: 0,
+              blocked: 1,
+              backlog: 0,
+              done: 0,
+            },
+            hitl_quiescent: true,
+            plan_complete: false,
+          },
+        ],
+      });
+
+      await page.goto(`/${PLAN_SERVER}`);
+      await page.getByRole("button", { name: "Toggle navigation" }).click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer).toBeVisible({ timeout: 10_000 });
+
+      await expect(drawer.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible();
+      await expect(drawer.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toBeVisible();
+      await expect(drawer.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`)).toHaveCount(0);
+
+      const badge = drawer.getByTestId(`workspace-plan-badge-${PLAN_SERVER}`);
+      await expect(badge).toBeVisible();
+      const badgeBox = await badge.boundingBox();
+      const railBox = await drawer
+        .locator(`[data-server="${PLAN_SERVER}"] [data-testid="status-rail"]`)
+        .boundingBox();
+      expect(badgeBox).not.toBeNull();
+      expect(railBox).not.toBeNull();
+      expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(railBox!.x + 1);
+
+      await drawer.getByTestId("sidebar-plan-bind-9a4f12e01234").click();
+      await expect(drawer.getByTestId("sidebar-plan-bind-popover-9a4f12e01234")).toBeVisible();
+
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(false);
+    });
   });
 });

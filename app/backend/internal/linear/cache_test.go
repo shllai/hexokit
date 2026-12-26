@@ -9,11 +9,24 @@ import (
 )
 
 type stubFetcher struct {
-	graphCalls   atomic.Int32
-	updatedCalls atomic.Int32
-	schemaCalls  atomic.Int32
-	delay        time.Duration
-	updatedAt    time.Time
+	projectsCalls atomic.Int32
+	graphCalls    atomic.Int32
+	updatedCalls  atomic.Int32
+	schemaCalls   atomic.Int32
+	delay         time.Duration
+	updatedAt     time.Time
+	projects      []ProjectSummary
+}
+
+func (s *stubFetcher) ListProjects(_ context.Context) ([]ProjectSummary, error) {
+	s.projectsCalls.Add(1)
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+	if s.projects != nil {
+		return s.projects, nil
+	}
+	return []ProjectSummary{{ID: "proj-1", SlugID: "573761b6c268", Name: "Test", State: "started"}}, nil
 }
 
 func (s *stubFetcher) GetProjectGraph(_ context.Context, slug string) (*PlanGraph, error) {
@@ -200,5 +213,118 @@ func TestHostCache_InvalidateDropsInFlightFetch(t *testing.T) {
 	g, err = hc.GetGraph(ctx, "573761b6c268")
 	if err != nil || g.Project.Name != "v2" {
 		t.Fatalf("cached graph = %+v, %v; want v2 to survive the late fetch", g, err)
+	}
+}
+
+func TestHostCache_ListProjectsDedupTTLAndInvalidate(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	f := &stubFetcher{
+		delay: 25 * time.Millisecond,
+		projects: []ProjectSummary{
+			{ID: "p1", SlugID: "aaaa1111aaaa", Name: "Plan A", State: "started"},
+		},
+	}
+	hc := NewHostCache(f,
+		WithProjectsTTL(30*time.Second),
+		WithClock(func() time.Time { return now }),
+	)
+
+	// 5 concurrent callers -> 1 singleflight fetch.
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			list, err := hc.ListProjects(context.Background())
+			if err != nil || len(list) != 1 || list[0].SlugID != "aaaa1111aaaa" {
+				t.Errorf("ListProjects failed: %v %v", list, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := f.projectsCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 deduplicated ListProjects call, got %d", got)
+	}
+
+	// Returned slice is cloned so caller mutations cannot corrupt cache.
+	gotList, err := hc.ListProjects(context.Background())
+	if err != nil {
+		t.Fatalf("cached ListProjects: %v", err)
+	}
+	gotList[0].Name = "Mutated"
+	gotAgain, _ := hc.ListProjects(context.Background())
+	if gotAgain[0].Name != "Plan A" {
+		t.Fatalf("cache was mutated via returned slice: %+v", gotAgain)
+	}
+	if f.projectsCalls.Load() != 1 {
+		t.Fatalf("expected cache hit within TTL, got %d calls", f.projectsCalls.Load())
+	}
+
+	// InvalidateProjects forces next call to hit upstream.
+	hc.InvalidateProjects()
+	f.projects = append(f.projects, ProjectSummary{ID: "p2", SlugID: "bbbb2222bbbb", Name: "Plan B", State: "planned"})
+	gotAfterInv, err := hc.ListProjects(context.Background())
+	if err != nil || len(gotAfterInv) != 2 {
+		t.Fatalf("ListProjects after invalidate: %+v, %v", gotAfterInv, err)
+	}
+	if f.projectsCalls.Load() != 2 {
+		t.Fatalf("expected 2 calls after invalidate, got %d", f.projectsCalls.Load())
+	}
+
+	// Advancing past TTL expires the cache.
+	now = now.Add(31 * time.Second)
+	if _, err := hc.ListProjects(context.Background()); err != nil {
+		t.Fatalf("ListProjects after TTL: %v", err)
+	}
+	if f.projectsCalls.Load() != 3 {
+		t.Fatalf("expected 3 calls after TTL expiry, got %d", f.projectsCalls.Load())
+	}
+}
+
+type gatedProjectsFetcher struct {
+	stubFetcher
+	started chan struct{}
+	release chan struct{}
+	version atomic.Int32
+}
+
+func (f *gatedProjectsFetcher) ListProjects(context.Context) ([]ProjectSummary, error) {
+	name := "v1"
+	if f.version.Load() > 0 {
+		name = "v2"
+	}
+	if f.projectsCalls.Add(1) == 1 {
+		close(f.started)
+		<-f.release
+	}
+	return []ProjectSummary{{ID: "p1", SlugID: "aaaa1111aaaa", Name: name}}, nil
+}
+
+func TestHostCache_InvalidateProjectsDropsInFlightFetch(t *testing.T) {
+	f := &gatedProjectsFetcher{started: make(chan struct{}), release: make(chan struct{})}
+	hc := NewHostCache(f)
+	ctx := context.Background()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := hc.ListProjects(ctx); err != nil {
+			t.Errorf("early ListProjects: %v", err)
+		}
+	}()
+	<-f.started
+	f.version.Store(1)
+	hc.InvalidateProjects()
+
+	got, err := hc.ListProjects(ctx)
+	if err != nil || len(got) != 1 || got[0].Name != "v2" {
+		t.Fatalf("ListProjects after invalidate = %+v, %v; want v2", got, err)
+	}
+	close(f.release)
+	<-done
+
+	got, err = hc.ListProjects(ctx)
+	if err != nil || len(got) != 1 || got[0].Name != "v2" {
+		t.Fatalf("cached projects = %+v, %v; want v2 to survive the late fetch", got, err)
 	}
 }

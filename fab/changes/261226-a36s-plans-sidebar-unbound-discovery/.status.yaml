@@ -1,0 +1,55 @@
+id: a36s
+name: 261226-a36s-plans-sidebar-unbound-discovery
+created: 2026-12-26T15:25:34Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-29
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 10
+    acceptance_count: 18
+    acceptance_completed: 0
+confidence:
+    certain: 4
+    confident: 4
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 83.8
+        reversibility: 88.1
+        competence: 88.1
+        disambiguation: 85.0
+stage_metrics:
+    intake: {started_at: "2026-12-26T15:25:34Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T15:32:57Z", first_started_at: "2026-12-26T15:25:34Z", active_s: 164}
+    apply: {started_at: "2026-12-26T15:32:57Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T15:58:36Z", first_started_at: "2026-12-26T15:32:57Z", active_s: 1539}
+    review: {started_at: "2026-12-26T15:58:36Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T15:58:36Z"}
+prs: []
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-26T15:58:36Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T15:58:36Z

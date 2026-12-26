@@ -38,3 +38,7 @@ export function useNewSheet(): NewSheetState {
   if (!ctx) throw new Error("useNewSheet must be used within NewSheetProvider");
   return ctx;
 }
+
+export function useOptionalNewSheet(): NewSheetState | null {
+  return useContext(NewSheetContext);
+}

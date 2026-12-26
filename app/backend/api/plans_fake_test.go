@@ -35,12 +35,25 @@ type fakeIssue struct {
 	comments                                       []string
 }
 
+type fakeExtraProject struct {
+	id        string
+	slugID    string
+	name      string
+	state     string
+	url       string
+	updatedAt time.Time
+	issues    []*fakeIssue
+	failGraph bool
+}
+
 // fakeLinearAPI is an in-memory Linear GraphQL endpoint holding one project.
 type fakeLinearAPI struct {
-	mu      sync.Mutex
-	content string
-	issues  []*fakeIssue
-	clock   time.Time
+	mu            sync.Mutex
+	content       string
+	projectState  string
+	issues        []*fakeIssue
+	extraProjects []fakeExtraProject
+	clock         time.Time
 	// fail makes the next request whose query contains the key fail once.
 	fail     map[string]bool
 	requests int
@@ -109,8 +122,12 @@ func (f *fakeLinearAPI) state(key string) string {
 var fakeStates = []string{"Backlog", "Ready", "Needs Input", "In Progress", "Done", "Canceled"}
 
 func (f *fakeLinearAPI) project() map[string]any {
+	state := f.projectState
+	if state == "" {
+		state = "started"
+	}
 	return map[string]any{
-		"id": "proj-1", "name": "Plan to Plan", "slugId": planSlug, "state": "started",
+		"id": "proj-1", "name": "Plan to Plan", "slugId": planSlug, "state": state,
 		"url": "https://linear.app/x/project/p-" + planSlug, "content": f.content,
 		"updatedAt": f.clock, "teams": map[string]any{"nodes": []any{}},
 	}
@@ -162,18 +179,66 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 	str := func(k string) string { v, _ := vars[k].(string); return v }
 	input, _ := vars["input"].(map[string]any)
 	switch {
-	case strings.Contains(query, "bySlug: projects"):
-		if str("ref") != planSlug {
-			return map[string]any{"bySlug": nodes()}, nil
+	case strings.Contains(query, "projects(first: 50)"):
+		list := []any{f.project()}
+		for _, ep := range f.extraProjects {
+			list = append(list, map[string]any{
+				"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
+				"url": ep.url, "updatedAt": ep.updatedAt,
+			})
 		}
-		return map[string]any{"bySlug": nodes(f.project())}, nil
+		return map[string]any{"projects": nodes(list...)}, nil
+	case strings.Contains(query, "bySlug: projects"):
+		ref := str("ref")
+		if ref == planSlug {
+			return map[string]any{"bySlug": nodes(f.project())}, nil
+		}
+		for _, ep := range f.extraProjects {
+			if ep.slugID == ref {
+				return map[string]any{"bySlug": nodes(map[string]any{
+					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
+					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "teams": nodes(),
+				})}, nil
+			}
+		}
+		return map[string]any{"bySlug": nodes()}, nil
 	case strings.Contains(query, "comments(filter:"):
 		return map[string]any{"project": map[string]any{"updatedAt": f.clock}, "issues": nodes(), "comments": nodes()}, nil
 	case strings.Contains(query, "project(id: $id)"):
+		id := str("id")
+		if id == "proj-1" {
+			return map[string]any{"project": f.project()}, nil
+		}
+		for _, ep := range f.extraProjects {
+			if ep.id == id {
+				return map[string]any{"project": map[string]any{
+					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
+					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "teams": nodes(),
+				}}, nil
+			}
+		}
 		return nil, errors.New("Entity not found: Project")
 	case strings.Contains(query, "issues(filter:"):
+		pid := str("pid")
+		src := f.issues
+		if pid != "" && pid != "proj-1" {
+			found := false
+			for _, ep := range f.extraProjects {
+				if ep.id == pid {
+					if ep.failGraph {
+						return nil, errors.New("upstream graph failure")
+					}
+					src = ep.issues
+					found = true
+					break
+				}
+			}
+			if !found {
+				src = nil
+			}
+		}
 		var all []any
-		for _, iss := range f.issues {
+		for _, iss := range src {
 			all = append(all, f.rawIssue(iss))
 		}
 		page := nodes(all...)

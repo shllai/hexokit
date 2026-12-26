@@ -269,8 +269,10 @@ export function HostOverviewPage() {
   const { boards, isLoading: boardsLoading } = useBoards();
   const builtins = useBuiltinBoardSummaries();
   const planQueue = usePlanQueue();
-  const standalonePlans = usePlanList(planQueue === null);
-  const boundPlans = (planQueue ? planQueue.boundPlans : standalonePlans.plans) ?? [];
+  const standalonePlans = usePlanList(planQueue === null, { includeUnbound: true });
+  const plans = (planQueue ? (planQueue.plans ?? planQueue.boundPlans) : standalonePlans.plans) ?? [];
+  const boundPlanCount = plans.filter((p) => p.workspaces.length > 0).length;
+  const unboundPlanCount = plans.length - boundPlanCount;
   const openingRef = useRef(false);
   const { orderedServers, getTileProps, isDragging, draggingName } = useServerReorder(servers, addToast);
   const {
@@ -584,79 +586,95 @@ export function HostOverviewPage() {
               </div>
             </section>
 
-            {/* PLANS zone — conditional, omitted when zero bound plans exist */}
-            {boundPlans.length > 0 && (
+            {/* PLANS zone — conditional, omitted when zero plans exist */}
+            {plans.length > 0 && (
               <section aria-label="Plans" data-testid="host-plans-section" className="mb-6">
                 <SectionHeading label="Plans" className="mb-2" />
                 <div className="mb-2 font-mono text-xs text-text-secondary">
-                  {`${boundPlans.length} bound plan${boundPlans.length !== 1 ? "s" : ""}`}
+                  {unboundPlanCount === 0
+                    ? `${boundPlanCount} bound plan${boundPlanCount !== 1 ? "s" : ""}`
+                    : `${plans.length} plan${plans.length !== 1 ? "s" : ""} (${boundPlanCount} bound, ${unboundPlanCount} unbound)`}
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {boundPlans.map((plan) => (
-                    <button
-                      key={plan.slug_id}
-                      type="button"
-                      data-testid={`host-plan-tile-${plan.slug_id}`}
-                      onClick={() =>
-                        void navigate({ to: "/plan/$id", params: { id: plan.slug_id } })
-                      }
-                      className="flex min-h-[60px] flex-col justify-between gap-2 rounded border border-border bg-bg-card p-3.5 text-left transition-colors hover:border-accent-green"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="truncate font-mono text-sm text-text-primary">
-                          ◈ {plan.name ?? plan.slug_id}
-                        </strong>
-                        <div className="flex shrink-0 flex-wrap gap-1">
-                          {plan.workspaces.map((ws) => (
-                            <span
-                              key={ws}
-                              className="rounded-full border border-accent-green/50 bg-accent-green/10 px-1.5 py-0.5 font-mono text-[10px] text-accent-green"
-                            >
-                              {ws}
-                            </span>
-                          ))}
+                  {plans.map((plan) => {
+                    const isBound = plan.workspaces.length > 0;
+                    return (
+                      <button
+                        key={plan.slug_id}
+                        type="button"
+                        data-testid={`host-plan-tile-${plan.slug_id}`}
+                        onClick={() =>
+                          void navigate({ to: "/plan/$id", params: { id: plan.slug_id } })
+                        }
+                        className="flex min-h-[60px] flex-col justify-between gap-2 rounded border border-border bg-bg-card p-3.5 text-left transition-colors hover:border-accent-green"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="truncate font-mono text-sm text-text-primary">
+                            {isBound ? "◈" : "◇"} {plan.name ?? plan.slug_id}
+                          </strong>
+                          <div className="flex shrink-0 flex-wrap gap-1">
+                            {isBound ? (
+                              plan.workspaces.map((ws) => (
+                                <span
+                                  key={ws}
+                                  className="rounded-full border border-accent-green/50 bg-accent-green/10 px-1.5 py-0.5 font-mono text-[10px] text-accent-green"
+                                >
+                                  {ws}
+                                </span>
+                              ))
+                            ) : (
+                              <span
+                                data-testid={`host-plan-unbound-${plan.slug_id}`}
+                                className="rounded border border-dashed border-border px-1.5 py-0.5 font-mono text-[10px] text-text-secondary"
+                              >
+                                Unbound
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      {plan.error ? (
-                        <div className="font-mono text-[11px] text-signal-red">{plan.error}</div>
-                      ) : plan.counts ? (
-                        <div className="flex flex-wrap gap-1 font-mono text-[10px]">
-                          <span className="rounded-full border border-signal-yellow/55 bg-signal-yellow/10 px-1.5 py-0.5 text-signal-yellow">
-                            Needs You: {plan.counts.needs_you}
-                          </span>
-                          <span className="rounded-full border border-cyan-400/55 bg-cyan-400/10 px-1.5 py-0.5 text-cyan-400">
-                            Running: {plan.counts.running}
-                          </span>
-                          <span className="rounded-full border border-accent-green/55 bg-accent-green/10 px-1.5 py-0.5 text-accent-green">
-                            In Review: {plan.counts.in_review}
-                          </span>
-                          <span className="rounded-full border border-marker-ink/55 bg-marker-ink/10 px-1.5 py-0.5 text-marker-ink">
-                            Waiting Cap: {plan.counts.waiting_capacity}
-                          </span>
-                          <span className="rounded-full border border-border bg-bg-inset px-1.5 py-0.5 text-text-secondary">
-                            Blocked: {plan.counts.blocked}
-                          </span>
-                          <span className="rounded-full border border-indigo-400/55 bg-indigo-400/10 px-1.5 py-0.5 text-indigo-400">
-                            Done: {plan.counts.done}
-                          </span>
-                          {plan.hitl_quiescent && (
-                            <span className="rounded-full border border-signal-yellow/60 px-1.5 py-0.5 text-signal-yellow">
-                              HITL Quiescent
+                        {plan.error ? (
+                          <div className="font-mono text-[11px] text-signal-red">{plan.error}</div>
+                        ) : plan.counts ? (
+                          <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                            {plan.counts.needs_you > 0 && (
+                              <span className="rounded-full border border-signal-yellow/55 bg-signal-yellow/10 px-1.5 py-0.5 text-signal-yellow">
+                                Needs You: {plan.counts.needs_you}
+                              </span>
+                            )}
+                            <span className="rounded-full border border-cyan-400/55 bg-cyan-400/10 px-1.5 py-0.5 text-cyan-400">
+                              Running: {plan.counts.running}
                             </span>
-                          )}
-                          {plan.plan_complete && (
-                            <span className="rounded-full border border-accent-green/60 px-1.5 py-0.5 text-accent-green">
-                              Plan Complete
+                            <span className="rounded-full border border-accent-green/55 bg-accent-green/10 px-1.5 py-0.5 text-accent-green">
+                              In Review: {plan.counts.in_review}
                             </span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="font-mono text-[11px] text-text-secondary">
-                          No Linear API key configured
-                        </div>
-                      )}
-                    </button>
-                  ))}
+                            <span className="rounded-full border border-marker-ink/55 bg-marker-ink/10 px-1.5 py-0.5 text-marker-ink">
+                              Waiting Cap: {plan.counts.waiting_capacity}
+                            </span>
+                            <span className="rounded-full border border-border bg-bg-inset px-1.5 py-0.5 text-text-secondary">
+                              Blocked: {plan.counts.blocked}
+                            </span>
+                            <span className="rounded-full border border-indigo-400/55 bg-indigo-400/10 px-1.5 py-0.5 text-indigo-400">
+                              Done: {plan.counts.done}
+                            </span>
+                            {plan.hitl_quiescent && (
+                              <span className="rounded-full border border-signal-yellow/60 px-1.5 py-0.5 text-signal-yellow">
+                                HITL Quiescent
+                              </span>
+                            )}
+                            {plan.plan_complete && (
+                              <span className="rounded-full border border-accent-green/60 px-1.5 py-0.5 text-accent-green">
+                                Plan Complete
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="font-mono text-[11px] text-text-secondary">
+                            No Linear API key configured
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             )}

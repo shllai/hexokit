@@ -56,6 +56,7 @@ import { countWaitingInSessions } from "@/lib/waiting";
 import { deriveEffectiveSessionOrder } from "@/lib/palette/move";
 import { readLastWindow, resolveServerLandingWindow } from "@/lib/last-window-per-server";
 import { BoardsSection, FleetStrip, WINDOW_DRAG_MIME } from "./boards-section";
+import { PlansSection } from "./plans-section";
 import { SectionRail } from "./section-rail";
 import { HostPanel } from "./host-panel";
 import { KillDialog } from "./kill-dialog";
@@ -274,7 +275,13 @@ export function Sidebar({
   const ctx = useSessionContext();
   const { servers, sessionsByServer, isConnectedByServer, refreshServers, attachServer } = ctx;
   const planQueue = usePlanQueue();
-  const boundPlans = planQueue?.boundPlans ?? [];
+  const boundPlans = useMemo(
+    () =>
+      planQueue?.plans
+        ? planQueue.plans.filter((p) => p.workspaces.length > 0)
+        : (planQueue?.boundPlans ?? []),
+    [planQueue?.plans, planQueue?.boundPlans],
+  );
   const activePlanId = planQueue?.planId ?? null;
   // Pre-compute row tints + contrast-adjusted borders from the active theme.
   // Tints blend into the chrome hex the sidebar rows render on, not the
@@ -1203,6 +1210,7 @@ export function Sidebar({
   // Section-visibility rail (iha5): the shared per-section booleans gate the
   // optional sections. Read locally here — nothing threads through the memoized
   // ServerGroup/SessionRow/WindowRow tree (R6a untouched).
+  const [plansSectionVisible] = useSidebarSectionVisible("plans");
   const [boardsSectionVisible] = useSidebarSectionVisible("boards");
   const [paneSectionVisible] = useSidebarSectionVisible("pane");
   const [hostSectionVisible] = useSidebarSectionVisible("host");
@@ -2008,6 +2016,16 @@ export function Sidebar({
           role boards — independent of BoardsSection visibility/collapse. */}
       <FleetStrip />
 
+      {/* Plans — top-level bound + unbound Linear plans, above Boards. */}
+      {plansSectionVisible && (
+        <PlansSection
+          activePlanId={activePlanId}
+          onOpenPlan={handleOpenPlan}
+          onOpenPlanQueue={handleOpenPlanQueue}
+          onSidebarResizeStart={onSidebarResizeStart}
+        />
+      )}
+
       {/* Boards — cross-server section, visibility-gated (default on; renders
           an empty-state hint when no boards exist). */}
       {boardsSectionVisible && <BoardsSection onSidebarResizeStart={onSidebarResizeStart} />}
@@ -2135,10 +2153,6 @@ export function Sidebar({
                 localOrder = null;
               }
               const boundPlan = boundPlans.find((p) => p.workspaces.includes(srvInfo.name)) ?? null;
-              const boundPlanNeedsYou =
-                boundPlan && planQueue?.plansConfigured !== false && !boundPlan.error
-                  ? (boundPlan.counts?.needs_you ?? null)
-                  : null;
               return (
               <ServerGroup
                 key={srvInfo.name}
@@ -2146,10 +2160,8 @@ export function Sidebar({
                 isCurrent={srvInfo.name === currentServer}
                 boundPlanSlug={boundPlan?.slug_id ?? null}
                 boundPlanName={boundPlan?.name ?? null}
-                boundPlanNeedsYou={boundPlanNeedsYou}
                 isPlanActive={boundPlan != null && boundPlan.slug_id === activePlanId}
                 onOpenPlan={handleOpenPlan}
-                onOpenPlanQueue={handleOpenPlanQueue}
                 serverColor={serverColors[srvInfo.name]}
                 serverFlair={serverFlairs[srvInfo.name]}
                 windowCount={srvInfo.windowCount ?? 0}
@@ -2604,10 +2616,8 @@ type ServerGroupProps = {
   isCurrent: boolean;
   boundPlanSlug: string | null;
   boundPlanName: string | null;
-  boundPlanNeedsYou: number | null;
   isPlanActive: boolean;
   onOpenPlan: (slug: string) => void;
-  onOpenPlanQueue: (slug: string) => void;
   serverColor: string | undefined;
   /** The server's flair token (universal set), or undefined when unset. Threads
    *  as a scalar like `serverColor` so the row-tree memoization is preserved. */
@@ -2780,10 +2790,8 @@ function ServerGroupInner(props: ServerGroupProps) {
     isCurrent,
     boundPlanSlug,
     boundPlanName,
-    boundPlanNeedsYou,
     isPlanActive,
     onOpenPlan,
-    onOpenPlanQueue,
     serverColor,
     serverFlair,
     windowCount,
@@ -3257,7 +3265,7 @@ function ServerGroupInner(props: ServerGroupProps) {
           type="button"
           onClick={() => onOpenOverview(server)}
           aria-label={`Open ${server} overview${serverInfo?.agent_preset ? `, agent preset: ${serverInfo.agent_preset}` : ""}`}
-          className={`flex-1 min-w-0 flex items-center gap-1.5 pl-1.5 pr-2 text-left text-[11px] font-semibold min-h-[24px] coarse:min-h-[28px] transition-colors ${
+          className={`flex-1 min-w-0 flex items-center gap-1.5 pl-1.5 pr-1 text-left text-[11px] font-semibold min-h-[24px] coarse:min-h-[28px] transition-colors ${
             isCurrent ? "text-text-primary" : "text-text-secondary hover:text-text-primary"
           }`}
         >
@@ -3285,16 +3293,47 @@ function ServerGroupInner(props: ServerGroupProps) {
               <ExternalGlyph />
             </span>
           )}
-          <span className="ml-auto flex items-center gap-1.5 shrink-0">
-            <WaitingBadge count={waitingCount} compact />
-            <span
-              data-testid="workspace-window-count"
-              className="text-[10px] font-normal text-text-secondary tabular-nums"
-            >
-              {windowCount}
-            </span>
-          </span>
         </button>
+        {boundPlanSlug && (
+          <Tip label={`Bound to ${boundPlanName || boundPlanSlug}`}>
+            <a
+              href={`/plan/${encodeURIComponent(boundPlanSlug)}`}
+              data-testid={`workspace-plan-badge-${server}`}
+              aria-label={`Open bound plan ${boundPlanName || boundPlanSlug}`}
+              aria-current={isPlanActive ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenPlan(boundPlanSlug);
+              }}
+              className={`shrink-0 self-center inline-flex items-center justify-center rounded border px-1 py-px mr-1 text-[10px] leading-none font-mono transition-colors min-h-[16px] coarse:min-h-[24px] coarse:min-w-[24px] ${
+                isPlanActive
+                  ? "border-accent-green bg-accent-green/15 text-accent-green"
+                  : "border-accent-green/40 bg-accent-green/10 text-accent-green hover:border-accent-green hover:bg-accent-green/20"
+              }`}
+              style={
+                !isPlanActive && headerAccent
+                  ? {
+                      borderColor: `color-mix(in srgb, ${headerAccent} 45%, transparent)`,
+                      color: headerAccent,
+                      backgroundColor: `color-mix(in srgb, ${headerAccent} 10%, transparent)`,
+                    }
+                  : undefined
+              }
+            >
+              ◈
+            </a>
+          </Tip>
+        )}
+        <span className="flex items-center gap-1.5 shrink-0 pr-2 self-center">
+          <WaitingBadge count={waitingCount} compact />
+          <span
+            data-testid="workspace-window-count"
+            className="text-[10px] font-normal text-text-secondary tabular-nums"
+          >
+            {windowCount}
+          </span>
+        </span>
         {groupCoarsePointer && (
           <span
             data-testid="status-rail"
@@ -3338,47 +3377,6 @@ function ServerGroupInner(props: ServerGroupProps) {
 
       {isOpen && (
         <>
-          {boundPlanSlug && (
-            <div
-              data-testid={`sidebar-plan-row-${server}`}
-              className={`mx-1.5 mb-1.5 mt-1 flex items-center justify-between gap-1.5 rounded border px-2 py-1 font-mono text-[11px] transition-colors ${
-                isPlanActive
-                  ? "border-accent-green bg-accent-green/10 text-text-primary"
-                  : "border-accent/55 bg-bg-inset text-text-primary hover:border-accent-green"
-              }`}
-            >
-              <a
-                href={`/plan/${encodeURIComponent(boundPlanSlug)}`}
-                aria-current={isPlanActive ? "page" : undefined}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onOpenPlan(boundPlanSlug);
-                }}
-                className="min-w-0 flex-1 truncate hover:text-accent-green"
-              >
-                ◈ Plan: {boundPlanName || boundPlanSlug}
-              </a>
-              {boundPlanNeedsYou !== null && (
-                <button
-                  type="button"
-                  data-testid={`sidebar-plan-needs-${server}`}
-                  aria-label={`Plan Needs You (${boundPlanNeedsYou})`}
-                  title="Open Clear Queue"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenPlanQueue(boundPlanSlug);
-                  }}
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold leading-none ${
-                    boundPlanNeedsYou > 0
-                      ? "border-signal-yellow/60 bg-signal-yellow/10 text-signal-yellow"
-                      : "border-accent-green/55 bg-accent-green/10 text-accent-green"
-                  }`}
-                >
-                  Needs You ({boundPlanNeedsYou})
-                </button>
-              )}
-            </div>
-          )}
           {/* Pinned operator row (260813-ifya): the ordinary WindowRow for this
               server's `role === "operator"` window, MOVED to the top of the
               group's session area (and excluded from its session group below).

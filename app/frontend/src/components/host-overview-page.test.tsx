@@ -1074,11 +1074,11 @@ describe("HostOverviewPage — REPOS (HOP) section", () => {
 });
 
 describe("HostOverviewPage — Plans section", () => {
-  it("omits the Plans section when zero bound plans exist and renders tiles when populated", async () => {
+  it("omits the Plans section when zero plans exist and renders bound + unbound tiles with strict Needs You > 0", async () => {
     const { listPlans } = await import("@/api/client");
     vi.mocked(listPlans).mockResolvedValueOnce({ configured: true, plans: [] });
     const first = renderPage();
-    await waitFor(() => expect(listPlans).toHaveBeenCalled());
+    await waitFor(() => expect(listPlans).toHaveBeenCalledWith({ includeUnbound: true }));
     expect(screen.queryByTestId("host-plans-section")).toBeNull();
     first.unmount();
 
@@ -1090,7 +1090,7 @@ describe("HostOverviewPage — Plans section", () => {
           name: "Plan to Plan",
           workspaces: ["plan-to-plan"],
           counts: {
-            needs_you: 3,
+            needs_you: 0,
             ai_ready: 2,
             running: 1,
             in_review: 2,
@@ -1099,6 +1099,23 @@ describe("HostOverviewPage — Plans section", () => {
             backlog: 1,
             done: 4,
           },
+          hitl_quiescent: true,
+          plan_complete: false,
+        },
+        {
+          slug_id: "9a4f12e01234",
+          name: "Multi-Host Sync",
+          workspaces: [],
+          counts: {
+            needs_you: 3,
+            ai_ready: 0,
+            running: 0,
+            in_review: 0,
+            waiting_capacity: 0,
+            blocked: 1,
+            backlog: 0,
+            done: 0,
+          },
           hitl_quiescent: false,
           plan_complete: false,
         },
@@ -1106,14 +1123,24 @@ describe("HostOverviewPage — Plans section", () => {
     });
     renderPage();
     const section = await screen.findByTestId("host-plans-section");
-    expect(within(section).getByText("◈ Plan to Plan")).toBeInTheDocument();
-    expect(within(section).getByText("Needs You: 3")).toBeInTheDocument();
-    expect(within(section).getByText("Waiting Cap: 1")).toBeInTheDocument();
+    expect(within(section).getByText("2 plans (1 bound, 1 unbound)")).toBeInTheDocument();
 
-    fireEvent.click(within(section).getByTestId("host-plan-tile-573761b6c268"));
+    const boundTile = within(section).getByTestId("host-plan-tile-573761b6c268");
+    expect(within(boundTile).getByText("◈ Plan to Plan")).toBeInTheDocument();
+    expect(within(boundTile).queryByText(/Needs You:/)).toBeNull();
+    expect(within(boundTile).getByText("Waiting Cap: 1")).toBeInTheDocument();
+
+    const unboundTile = within(section).getByTestId("host-plan-tile-9a4f12e01234");
+    expect(within(unboundTile).getByText("◇ Multi-Host Sync")).toBeInTheDocument();
+    expect(within(unboundTile).getByTestId("host-plan-unbound-9a4f12e01234")).toHaveTextContent(
+      "Unbound",
+    );
+    expect(within(unboundTile).getByText("Needs You: 3")).toBeInTheDocument();
+
+    fireEvent.click(unboundTile);
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/plan/$id",
-      params: { id: "573761b6c268" },
+      params: { id: "9a4f12e01234" },
     });
   });
 });

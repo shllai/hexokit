@@ -292,7 +292,10 @@ export function CollapsiblePanel({
         // shorthand `overflow` so switching to explicit-height mode on drag never
         // mixes shorthand `overflow` with `overflowY` across React renders.
         ...(resizable
-          ? { overflowY: (transitioning || !isOpen ? "hidden" : "visible") as React.CSSProperties["overflowY"] }
+          ? {
+              overflowY: (transitioning || !isOpen ? "hidden" : "auto") as React.CSSProperties["overflowY"],
+              overflowX: "hidden" as React.CSSProperties["overflowX"],
+            }
           : { overflow: (transitioning || !isOpen ? "hidden" : "visible") as React.CSSProperties["overflow"] }),
       }
     : {

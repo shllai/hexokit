@@ -22,21 +22,22 @@ function renderSection(section: SidebarSection) {
 }
 
 describe("SIDEBAR_SECTIONS", () => {
-  it("lists exactly Boards · Pane · Host in order (Work is always-on)", () => {
-    expect(SIDEBAR_SECTIONS.map((e) => e.section)).toEqual(["boards", "pane", "host"]);
-    expect(SIDEBAR_SECTIONS.map((e) => e.label)).toEqual(["Boards", "Pane", "Host"]);
+  it("lists exactly Plans · Boards · Pane · Host in order (Work is always-on)", () => {
+    expect(SIDEBAR_SECTIONS.map((e) => e.section)).toEqual(["plans", "boards", "pane", "host"]);
+    expect(SIDEBAR_SECTIONS.map((e) => e.label)).toEqual(["Plans", "Boards", "Pane", "Host"]);
   });
 
-  it("uses hexokit-sidebar-section-{section} keys with boards on, pane/host off by default", () => {
+  it("uses hexokit-sidebar-section-{section} keys with plans/boards on, pane/host off by default", () => {
     for (const entry of SIDEBAR_SECTIONS) {
       expect(entry.key).toBe(`hexokit-sidebar-section-${entry.section}`);
     }
-    expect(SIDEBAR_SECTIONS.map((e) => e.defaultValue)).toEqual([true, false, false]);
+    expect(SIDEBAR_SECTIONS.map((e) => e.defaultValue)).toEqual([true, true, false, false]);
   });
 });
 
 describe("useSidebarSectionVisible", () => {
   it("returns the section defaults when nothing is stored and does not write on read", () => {
+    expect(renderSection("plans").result.current[0]).toBe(true);
     expect(renderSection("boards").result.current[0]).toBe(true);
     expect(renderSection("pane").result.current[0]).toBe(false);
     expect(renderSection("host").result.current[0]).toBe(false);

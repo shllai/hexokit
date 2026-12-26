@@ -3,17 +3,18 @@ import { useLocalStorageBoolean } from "./use-local-storage-boolean";
 /** The sidebar's toggleable sections. Work is deliberately excluded — the
  *  unified Work tree is the always-on core nav surface and must not be
  *  hideable; its collapsible workspace filter bar toggles from its own header. */
-export type SidebarSection = "boards" | "pane" | "host";
+export type SidebarSection = "plans" | "boards" | "pane" | "host";
 
 /** Ordered rail vocabulary: key, default visibility, and display label per
- *  section. Defaults: Boards on, Pane/Host off. One shared key per section —
- *  no per-viewport fork, no per-route state. */
+ *  section. Defaults: Plans & Boards on, Pane/Host off. One shared key per
+ *  section — no per-viewport fork, no per-route state. */
 export const SIDEBAR_SECTIONS: readonly {
   section: SidebarSection;
   key: string;
   defaultValue: boolean;
   label: string;
 }[] = [
+  { section: "plans", key: "hexokit-sidebar-section-plans", defaultValue: true, label: "Plans" },
   { section: "boards", key: "hexokit-sidebar-section-boards", defaultValue: true, label: "Boards" },
   { section: "pane", key: "hexokit-sidebar-section-pane", defaultValue: false, label: "Pane" },
   { section: "host", key: "hexokit-sidebar-section-host", defaultValue: false, label: "Host" },

@@ -1408,13 +1408,44 @@ describe("Sidebar", () => {
     });
   });
 
-  describe("bound workspace Plan link & Needs You badge", () => {
-    it("renders Plan link with active state and Needs You badge for bound workspaces", () => {
+  describe("PLANS section & bound workspace header badge", () => {
+    it("mounts PLANS above BOARDS, removes boxed WORK plan cards, adds sibling ◈ badge on bound headers, and keeps FleetStrip + pinned operator rows", () => {
+      localStorage.setItem("hexokit-panel-sessions-scope", "all");
       mockTopBarMode = {
         mode: "plan",
         serverParam: undefined,
         boardName: undefined,
         planId: "573761b6c268",
+      };
+      const boundPlan = {
+        slug_id: "573761b6c268",
+        name: "Plan to Plan",
+        workspaces: ["runkit"],
+        counts: {
+          needs_you: 4,
+          ai_ready: 1,
+          running: 1,
+          in_review: 0,
+          waiting_capacity: 0,
+          blocked: 0,
+          backlog: 0,
+          done: 2,
+        },
+      };
+      const unboundPlan = {
+        slug_id: "9a4f12e01234",
+        name: "Multi-Host Sync",
+        workspaces: [],
+        counts: {
+          needs_you: 0,
+          ai_ready: 1,
+          running: 0,
+          in_review: 0,
+          waiting_capacity: 0,
+          blocked: 0,
+          backlog: 0,
+          done: 0,
+        },
       };
       const fakePlanQueue = {
         row: null,
@@ -1426,23 +1457,8 @@ describe("Sidebar", () => {
         setDetail: vi.fn(),
         server: null,
         planId: "573761b6c268",
-        boundPlans: [
-          {
-            slug_id: "573761b6c268",
-            name: "Plan to Plan",
-            workspaces: ["runkit"],
-            counts: {
-              needs_you: 4,
-              ai_ready: 1,
-              running: 1,
-              in_review: 0,
-              waiting_capacity: 0,
-              blocked: 0,
-              backlog: 0,
-              done: 2,
-            },
-          },
-        ],
+        plans: [boundPlan, unboundPlan],
+        boundPlans: [boundPlan],
         plansConfigured: true,
         isOpen: false,
         openQueue: vi.fn(),
@@ -1450,11 +1466,46 @@ describe("Sidebar", () => {
         sweep: {} as PlanQueueState["sweep"],
       } satisfies PlanQueueState;
 
-      render(
+      const sessionsByServer = new Map<string, import("@/types").ProjectSession[]>([
+        [
+          "runkit",
+          [
+            { name: "run-kit", windows: [] },
+            {
+              name: "_rk-operator",
+              hidden: true,
+              windows: [
+                {
+                  windowId: "@99",
+                  index: 0,
+                  name: "operator",
+                  role: "operator",
+                  worktreePath: "/tmp",
+                  activity: "idle",
+                  isActiveWindow: false,
+                  activityTimestamp: 0,
+                  panes: [],
+                },
+              ],
+            },
+          ],
+        ],
+        ["sandbox", [{ name: "play", windows: [] }]],
+      ]);
+
+      const { container } = render(
         <ThemeProvider>
           <ChromeProvider>
             <ToastProvider>
-              <StandaloneSessionContextProvider value={{ servers: [{ name: "runkit", sessionCount: 1 }], sessionsByServer: new Map([["runkit", [{ name: "run-kit", windows: [] }]]]) }}>
+              <StandaloneSessionContextProvider
+                value={{
+                  servers: [
+                    { name: "runkit", sessionCount: 1 },
+                    { name: "sandbox", sessionCount: 1 },
+                  ],
+                  sessionsByServer,
+                }}
+              >
                 <OptimisticProvider>
                   <FocusedPaneProvider>
                     <InstanceAccentValueProvider value={NULL_ACCENT}>
@@ -1463,8 +1514,8 @@ describe("Sidebar", () => {
                           <HostMetricsProvider value={null}>
                             <MetricsProvider value={null}>
                               <Sidebar
-                                currentServer={null}
-                                currentSession={null}
+                                currentServer="runkit"
+                                currentSession="run-kit"
                                 currentWindowId={null}
                                 isConnected={true}
                                 onSelectWindow={vi.fn()}
@@ -1485,23 +1536,46 @@ describe("Sidebar", () => {
         </ThemeProvider>,
       );
 
-      const row = screen.getByTestId("sidebar-plan-row-runkit");
-      const link = within(row).getByText("◈ Plan: Plan to Plan");
-      expect(link).toHaveAttribute("aria-current", "page");
-      fireEvent.click(link);
+      // FleetStrip and pinned operator row remain intact.
+      expect(screen.getByTestId("fleet-strip")).toBeInTheDocument();
+      expect(screen.getByText("operator")).toBeInTheDocument();
+
+      // PLANS section renders above BOARDS.
+      const plansItem = screen.getByTestId("sidebar-plan-item-573761b6c268");
+      const boardsHeading = screen.getByText("Boards");
+      expect(
+        plansItem.compareDocumentPosition(boardsHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      // Legacy boxed WORK plan card is removed.
+      expect(screen.queryByTestId("sidebar-plan-row-runkit")).toBeNull();
+      // Zero-waiting unbound plan renders no Needs You (0) pill.
+      expect(screen.queryByTestId("sidebar-plan-needs-9a4f12e01234")).toBeNull();
+      expect(screen.queryByText("Needs You (0)")).toBeNull();
+
+      // Bound workspace header carries subtle clickable sibling ◈ badge; unbound does not.
+      const headerBadge = screen.getByTestId("workspace-plan-badge-runkit");
+      expect(headerBadge).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByTestId("workspace-plan-badge-sandbox")).toBeNull();
+      const overviewBtn = screen.getByRole("button", { name: /^Open runkit overview/ });
+      expect(overviewBtn.contains(headerBadge)).toBe(false);
+
+      fireEvent.click(headerBadge);
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/plan/$id",
         params: { id: "573761b6c268" },
       });
 
-      const badge = screen.getByTestId("sidebar-plan-needs-runkit");
-      expect(badge).toHaveTextContent("Needs You (4)");
-      fireEvent.click(badge);
+      const needsPill = screen.getByTestId("sidebar-plan-needs-573761b6c268");
+      expect(needsPill).toHaveTextContent("Needs You (4)");
+      fireEvent.click(needsPill);
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/plan/$id",
         params: { id: "573761b6c268" },
         search: { plan: "queue" },
       });
+
+      expect(container).toBeTruthy();
 
       mockTopBarMode = {
         mode: "terminal",

@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  bindPlan,
   cloneHopWorkspace,
   spawnRiff,
   startOperator,
@@ -27,10 +28,16 @@ import type { WorkspaceBootMode } from "@/lib/workspace-launcher";
  *   slower spawn runs, then `replace: true` directly into the spawned tab
  *   (falling back to the initial workspace tab on spawn error).
  */
+export type CreateWorkspaceOptions = {
+  bindPlanSlug?: string;
+  onCreated?: (workspaceName: string) => void;
+};
+
 export function useCreateWorkspace(): (
   name: string,
   cwd: string | undefined,
   bootMode?: WorkspaceBootMode,
+  opts?: CreateWorkspaceOptions,
 ) => void {
   const { refreshServers, markServerPending } = useSessionContext();
   const optimistic = useOptionalOptimisticContext();
@@ -38,10 +45,31 @@ export function useCreateWorkspace(): (
   const navigate = useNavigate();
 
   return useCallback(
-    (name: string, cwd: string | undefined, bootMode: WorkspaceBootMode = "shell") => {
+    (
+      name: string,
+      cwd: string | undefined,
+      bootMode: WorkspaceBootMode = "shell",
+      opts?: CreateWorkspaceOptions,
+    ) => {
       const ghostId = optimistic?.addGhostServer(name) ?? null;
       const clearGhost = () => {
         if (ghostId) optimistic?.removeGhost(ghostId);
+      };
+      const notifyCreated = () => {
+        opts?.onCreated?.(name);
+        if (!opts?.bindPlanSlug) return;
+        void bindPlan(opts.bindPlanSlug, name)
+          .then((res) => {
+            addToast(`Bound ${res.name || res.slug_id} to ${name}`, "info");
+          })
+          .catch((err: unknown) => {
+            addToast(
+              err instanceof Error && err.message
+                ? err.message
+                : "Created workspace, failed to bind plan",
+              "error",
+            );
+          });
       };
 
       if (bootMode === "shell") {
@@ -50,6 +78,7 @@ export function useCreateWorkspace(): (
             clearGhost();
             markServerPending(name);
             refreshServers();
+            notifyCreated();
             if (res.windowId) {
               void navigate({
                 to: "/$server/$window",
@@ -77,6 +106,7 @@ export function useCreateWorkspace(): (
       void createWorkspace(name, cwd)
         .then((res) => {
           clearGhost();
+          notifyCreated();
           const fallbackToInitialTab = () => {
             refreshServers();
             if (res.windowId) {

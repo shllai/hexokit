@@ -4,6 +4,7 @@ import { server as mswServer } from "../../tests/msw/server";
 import {
   answerPlanIssue,
   ApiError,
+  bindPlan,
   chartPlanIssue,
   getPlan,
   listPlans,
@@ -18,17 +19,40 @@ afterEach(() => mswServer.resetHandlers());
 afterAll(() => mswServer.close());
 
 describe("plan calls", () => {
-  it("reads the list and one plan afresh on every call", async () => {
-    let lists = 0;
+  it("reads the list (with optional includeUnbound) and one plan afresh on every call", async () => {
+    const requestedUrls: string[] = [];
     mswServer.use(
-      http.get("/api/plans", () => HttpResponse.json({ configured: ++lists > 0, plans: [] })),
+      http.get("/api/plans", ({ request }) => {
+        const url = new URL(request.url);
+        requestedUrls.push(`${url.pathname}${url.search}`);
+        return HttpResponse.json({ configured: true, plans: [] });
+      }),
       http.get("/api/plans/:id", ({ params }) =>
         HttpResponse.json({ project: { slug_id: params.id }, clear_queue: [] }),
       ),
     );
-    await Promise.all([listPlans(), listPlans()]);
-    expect(lists).toBe(2);
+    await Promise.all([listPlans(), listPlans({ includeUnbound: true })]);
+    expect(requestedUrls).toEqual(["/api/plans", "/api/plans?include_unbound=1"]);
     expect((await getPlan("abc123")).project.slug_id).toBe("abc123");
+  });
+
+  it("posts bindPlan to POST /api/plans/:id/bind", async () => {
+    let posted: unknown = null;
+    mswServer.use(
+      http.post("/api/plans/:id/bind", async ({ request, params }) => {
+        posted = { id: params.id, body: await request.json() };
+        return HttpResponse.json({
+          workspace: "hexokit",
+          slug_id: params.id,
+          name: "Host-Level Unified Operator",
+          previous: "",
+        });
+      }),
+    );
+    const res = await bindPlan("7ecdbd410aff", "hexokit");
+    expect(res.workspace).toBe("hexokit");
+    expect(res.slug_id).toBe("7ecdbd410aff");
+    expect(posted).toEqual({ id: "7ecdbd410aff", body: { server: "hexokit" } });
   });
 
   it("posts each write to its route", async () => {

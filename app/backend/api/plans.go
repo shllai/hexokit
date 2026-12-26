@@ -114,6 +114,14 @@ func (s *Server) planClient() (PlanLinear, error) {
 // planFetcher feeds the shared cache with whatever key is stored right now.
 type planFetcher struct{ s *Server }
 
+func (f planFetcher) ListProjects(ctx context.Context) ([]linear.ProjectSummary, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return nil, err
+	}
+	return c.ListProjects(ctx)
+}
+
 func (f planFetcher) GetProjectGraph(ctx context.Context, idOrSlug string) (*linear.PlanGraph, error) {
 	c, err := f.s.planClient()
 	if err != nil {
@@ -501,6 +509,7 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
+	s.planCache().InvalidateProjects()
 	s.wakePlanWorkspaces([]string{body.Server}, planBindWakeReason)
 	s.NotifyPlansChanged(res.SlugID, res.Previous)
 	writeJSON(w, http.StatusOK, res)
@@ -545,6 +554,7 @@ func (s *Server) handlePlanRefresh(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
+	s.planCache().InvalidateProjects()
 	g, err := s.planCache().RefreshGraph(ctx, slug)
 	if err != nil {
 		s.writePlanError(w, err)

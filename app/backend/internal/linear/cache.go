@@ -2,17 +2,20 @@ package linear
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
 
 const (
-	defaultGraphTTL  = 20 * time.Second
-	defaultSchemaTTL = 5 * time.Minute
+	defaultGraphTTL    = 20 * time.Second
+	defaultSchemaTTL   = 5 * time.Minute
+	defaultProjectsTTL = 30 * time.Second
 )
 
 // GraphFetcher is the minimal Linear read interface consumed by HostCache.
 type GraphFetcher interface {
+	ListProjects(ctx context.Context) ([]ProjectSummary, error)
 	GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error)
 	GetProjectRevision(ctx context.Context, projectID string) (time.Time, error)
 	GetTeamSchema(ctx context.Context, teamID string) (TeamSchema, error)
@@ -28,10 +31,21 @@ type cachedSchema struct {
 	fetchedAt time.Time
 }
 
+type cachedProjects struct {
+	projects  []ProjectSummary
+	fetchedAt time.Time
+}
+
 type inflightGraph struct {
 	done  chan struct{}
 	graph *PlanGraph
 	err   error
+}
+
+type inflightProjects struct {
+	done     chan struct{}
+	projects []ProjectSummary
+	err      error
 }
 
 // HostCache is a shared, strictly in-memory Linear cache inside `xk serve`
@@ -39,15 +53,18 @@ type inflightGraph struct {
 // fetches per project ID and caches team schemas separately so multiple
 // workspaces or SSE viewers on one host never multiply Linear API traffic.
 type HostCache struct {
-	fetcher   GraphFetcher
-	graphTTL  time.Duration
-	schemaTTL time.Duration
-	nowFn     func() time.Time
+	fetcher     GraphFetcher
+	graphTTL    time.Duration
+	schemaTTL   time.Duration
+	projectsTTL time.Duration
+	nowFn       func() time.Time
 
-	mu       sync.Mutex
-	graphs   map[string]cachedGraph
-	schemas  map[string]cachedSchema
-	inFlight map[string]*inflightGraph
+	mu               sync.Mutex
+	graphs           map[string]cachedGraph
+	schemas          map[string]cachedSchema
+	inFlight         map[string]*inflightGraph
+	projects         *cachedProjects
+	projectsInFlight *inflightProjects
 	// probed holds, per project ID, the newest probed revision a refetch has
 	// already answered. It stops a probe that stays ahead of the graph (a
 	// comment on an archived issue) from refetching on every check.
@@ -75,6 +92,15 @@ func WithSchemaTTL(d time.Duration) CacheOption {
 	}
 }
 
+// WithProjectsTTL overrides the project list cache TTL.
+func WithProjectsTTL(d time.Duration) CacheOption {
+	return func(c *HostCache) {
+		if d > 0 {
+			c.projectsTTL = d
+		}
+	}
+}
+
 // WithClock overrides time.Now for deterministic cache expiration tests.
 func WithClock(fn func() time.Time) CacheOption {
 	return func(c *HostCache) {
@@ -87,14 +113,15 @@ func WithClock(fn func() time.Time) CacheOption {
 // NewHostCache builds an in-memory HostCache over fetcher.
 func NewHostCache(fetcher GraphFetcher, opts ...CacheOption) *HostCache {
 	hc := &HostCache{
-		fetcher:   fetcher,
-		graphTTL:  defaultGraphTTL,
-		schemaTTL: defaultSchemaTTL,
-		nowFn:     time.Now,
-		graphs:    make(map[string]cachedGraph),
-		schemas:   make(map[string]cachedSchema),
-		inFlight:  make(map[string]*inflightGraph),
-		probed:    make(map[string]time.Time),
+		fetcher:     fetcher,
+		graphTTL:    defaultGraphTTL,
+		schemaTTL:   defaultSchemaTTL,
+		projectsTTL: defaultProjectsTTL,
+		nowFn:       time.Now,
+		graphs:      make(map[string]cachedGraph),
+		schemas:     make(map[string]cachedSchema),
+		inFlight:    make(map[string]*inflightGraph),
+		probed:      make(map[string]time.Time),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -102,6 +129,67 @@ func NewHostCache(fetcher GraphFetcher, opts ...CacheOption) *HostCache {
 		}
 	}
 	return hc
+}
+
+// ListProjects returns the cached Linear project list if fresh, otherwise
+// fetches once (deduplicating concurrent callers).
+func (hc *HostCache) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
+	now := hc.nowFn()
+
+	hc.mu.Lock()
+	if hc.projects != nil && now.Sub(hc.projects.fetchedAt) < hc.projectsTTL {
+		out := slices.Clone(hc.projects.projects)
+		hc.mu.Unlock()
+		return out, nil
+	}
+	if hc.projectsInFlight != nil {
+		call := hc.projectsInFlight
+		hc.mu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return nil, call.err
+			}
+			return slices.Clone(call.projects), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &inflightProjects{done: make(chan struct{})}
+	hc.projectsInFlight = call
+	hc.mu.Unlock()
+
+	projects, err := hc.fetcher.ListProjects(ctx)
+
+	hc.mu.Lock()
+	call.projects = projects
+	call.err = err
+	close(call.done)
+	current := hc.projectsInFlight == call
+	if current {
+		hc.projectsInFlight = nil
+	}
+	if current && err == nil {
+		hc.projects = &cachedProjects{
+			projects:  slices.Clone(projects),
+			fetchedAt: hc.nowFn(),
+		}
+	}
+	hc.mu.Unlock()
+
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(projects), nil
+}
+
+// InvalidateProjects drops the cached project list and detaches any in-flight
+// project list fetch so the next ListProjects call queries Linear fresh.
+func (hc *HostCache) InvalidateProjects() {
+	hc.mu.Lock()
+	hc.projects = nil
+	hc.projectsInFlight = nil
+	hc.mu.Unlock()
 }
 
 // GetGraph returns a cached PlanGraph if fresh, otherwise fetches once per

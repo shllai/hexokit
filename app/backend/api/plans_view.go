@@ -4,11 +4,13 @@ package api
 // plan graph with workspace bindings, plan tabs and PR status.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,8 +34,6 @@ type planCounts struct {
 
 // planRowSummary is the part of a list row that needs the plan from Linear.
 type planRowSummary struct {
-	Name          string     `json:"name"`
-	URL           string     `json:"url"`
 	Counts        planCounts `json:"counts"`
 	HITLQuiescent bool       `json:"hitl_quiescent"`
 	PlanComplete  bool       `json:"plan_complete"`
@@ -43,6 +43,8 @@ type planRowSummary struct {
 type planRow struct {
 	SlugID     string   `json:"slug_id"`
 	Workspaces []string `json:"workspaces"`
+	Name       string   `json:"name,omitempty"`
+	URL        string   `json:"url,omitempty"`
 	*planRowSummary
 	Error string `json:"error,omitempty"`
 }
@@ -165,8 +167,12 @@ func (b planBoard) counts() planCounts {
 	}
 }
 
-// handlePlanList serves GET /api/plans: the plans bound to a live workspace.
+// handlePlanList serves GET /api/plans: the plans bound to a live workspace,
+// plus non-terminal unbound Linear projects when ?include_unbound=1 (or true).
 func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
+	inc := strings.TrimSpace(r.URL.Query().Get("include_unbound"))
+	includeUnbound := inc == "1" || strings.EqualFold(inc, "true")
+
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
 	bindings, _, err := s.planBindings(ctx)
@@ -185,38 +191,127 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 		refs = append(refs, ref)
 	}
 	slices.Sort(refs)
+	seenBound := make(map[string]bool, len(refs)*2)
 	for _, ref := range refs {
+		seenBound[ref] = true
 		row := planRow{SlugID: ref, Workspaces: byRef[ref]}
 		slices.Sort(row.Workspaces)
 		if out.Configured {
-			s.fillPlanRow(ctx, &row, bindings)
+			if projID := s.fillPlanRow(ctx, &row, bindings); projID != "" {
+				seenBound[projID] = true
+			}
+			seenBound[row.SlugID] = true
 		}
 		// A slugId and a UUID bound by different workspaces name one plan.
 		if !slices.ContainsFunc(out.Plans, func(p planRow) bool { return p.SlugID == row.SlugID }) {
 			out.Plans = append(out.Plans, row)
 		}
 	}
+	if includeUnbound && out.Configured {
+		s.appendUnboundPlanRows(ctx, &out, seenBound)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) fillPlanRow(ctx context.Context, row *planRow, bindings map[string]string) {
-	_, g, err := s.loadPlan(ctx, row.SlugID)
+func isTerminalProjectState(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "completed", "canceled", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool) {
+	projects, err := s.planCache().ListProjects(ctx)
 	if err != nil {
-		s.logger.Warn("plan unavailable", "project", row.SlugID, "err", err)
-		_, row.Error = planErrorStatus(err)
+		s.logger.Warn("unbound plans unavailable", "err", err)
 		return
 	}
+	var candidates []linear.ProjectSummary
+	for _, p := range projects {
+		if seenBound[p.SlugID] || seenBound[p.ID] || isTerminalProjectState(p.State) {
+			continue
+		}
+		slug := cmp.Or(p.SlugID, p.ID)
+		if slug == "" || seenBound[slug] {
+			continue
+		}
+		seenBound[slug] = true
+		if p.ID != "" {
+			seenBound[p.ID] = true
+		}
+		candidates = append(candidates, p)
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	unboundRows := make([]planRow, len(candidates))
+	slots := make(chan struct{}, planWorkspaceReads)
+	var wg sync.WaitGroup
+	for i, proj := range candidates {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			unboundRows[i] = s.buildUnboundPlanRow(ctx, proj)
+		}()
+	}
+	wg.Wait()
+	for _, row := range unboundRows {
+		if !slices.ContainsFunc(out.Plans, func(p planRow) bool { return p.SlugID == row.SlugID }) {
+			out.Plans = append(out.Plans, row)
+		}
+	}
+}
+
+func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSummary) planRow {
+	slug := cmp.Or(proj.SlugID, proj.ID)
+	row := planRow{
+		SlugID:     slug,
+		Workspaces: []string{},
+		Name:       cmp.Or(proj.Name, slug),
+		URL:        proj.URL,
+	}
+	_, g, err := s.loadPlan(ctx, slug)
+	if err != nil {
+		s.logger.Warn("unbound plan unavailable", "project", slug, "err", err)
+		_, row.Error = planErrorStatus(err)
+		return row
+	}
 	board := classifyPlan(g)
-	row.SlugID = g.Project.SlugID
-	row.Workspaces = planWorkspaces(bindings, g.Project)
+	row.SlugID = cmp.Or(g.Project.SlugID, slug)
+	row.Name = cmp.Or(g.Project.Name, row.Name)
+	row.URL = cmp.Or(g.Project.URL, row.URL)
 	row.planRowSummary = &planRowSummary{
-		Name:          g.Project.Name,
-		URL:           g.Project.URL,
 		Counts:        board.counts(),
 		HITLQuiescent: board.frontier.HITLQuiescent,
 		PlanComplete:  board.frontier.PlanComplete,
 		FetchedAt:     g.FetchedAt,
 	}
+	return row
+}
+
+func (s *Server) fillPlanRow(ctx context.Context, row *planRow, bindings map[string]string) string {
+	_, g, err := s.loadPlan(ctx, row.SlugID)
+	if err != nil {
+		s.logger.Warn("plan unavailable", "project", row.SlugID, "err", err)
+		_, row.Error = planErrorStatus(err)
+		return ""
+	}
+	board := classifyPlan(g)
+	row.SlugID = g.Project.SlugID
+	row.Workspaces = planWorkspaces(bindings, g.Project)
+	row.Name = g.Project.Name
+	row.URL = g.Project.URL
+	row.planRowSummary = &planRowSummary{
+		Counts:        board.counts(),
+		HITLQuiescent: board.frontier.HITLQuiescent,
+		PlanComplete:  board.frontier.PlanComplete,
+		FetchedAt:     g.FetchedAt,
+	}
+	return g.Project.ID
 }
 
 // handlePlanGet serves GET /api/plans/{id}.

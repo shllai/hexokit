@@ -22,6 +22,7 @@ vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
   return {
     ...actual,
+    bindPlan: vi.fn(),
     createServer: vi.fn(),
     createSession: vi.fn(),
     createWindow: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("@/api/client", async (importOriginal) => {
   };
 });
 
+const bindPlan = client.bindPlan as unknown as ReturnType<typeof vi.fn>;
 const createServer = client.createServer as unknown as ReturnType<typeof vi.fn>;
 const createSession = client.createSession as unknown as ReturnType<typeof vi.fn>;
 const createWindow = client.createWindow as unknown as ReturnType<typeof vi.fn>;
@@ -99,6 +101,12 @@ describe("NewSheetHost", () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     mockMatches = [];
+    bindPlan.mockReset().mockResolvedValue({
+      workspace: "billing",
+      slug_id: "9a4f12e01234",
+      name: "Multi-Host Sync",
+      previous: "",
+    });
     createServer.mockReset().mockResolvedValue({ ok: true, windowId: "@0" });
     createSession.mockReset().mockResolvedValue({ ok: true });
     createWindow.mockReset().mockResolvedValue({ ok: true });
@@ -269,5 +277,15 @@ describe("NewSheetHost", () => {
 
     await waitFor(() => expect(cloneHopRepo).toHaveBeenCalledWith("planner"));
     await waitFor(() => expect(createServer).toHaveBeenCalledWith("planner", "~/code/planner"));
+  });
+
+  it("Workspace level with bindPlanSlug: auto-binds newly created workspace to the plan", async () => {
+    renderHost({ level: "workspace", bindPlanSlug: "9a4f12e01234" });
+    const folder = await folderField();
+    fireEvent.change(folder, { target: { value: "~/code/billing" } });
+    fireEvent.keyDown(folder, { key: "Enter" });
+
+    await waitFor(() => expect(createServer).toHaveBeenCalledWith("billing", "~/code/billing"));
+    await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", "billing"));
   });
 });

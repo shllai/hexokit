@@ -18,6 +18,8 @@ export type PlanQueueState = WorkspacePlan & {
   server: string | null;
   /** The plan slug on `/plan/$id`; `null` off `/plan/$id`. */
   planId?: string | null;
+  /** All discovered plans (bound + unbound) shared across Sidebar, Host Overview, and Cmd+K. */
+  plans?: PlanRow[];
   /** Bound plans shared across Sidebar, Host Overview, and Cmd+K. */
   boundPlans?: PlanRow[];
   plansConfigured?: boolean;
@@ -59,12 +61,21 @@ export function PlanProvider({ children, onOpenRequest }: {
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
 
-  const { list, plans: boundPlans, configured: plansConfigured, error: listError } = usePlanList(true);
+  const {
+    list,
+    plans,
+    configured: plansConfigured,
+    error: listError,
+  } = usePlanList(true, { includeUnbound: true });
+  const boundPlans = useMemo(
+    () => plans.filter((p) => p.workspaces.length > 0),
+    [plans],
+  );
   const row = useMemo(() => {
-    if (planId !== null) return boundPlans.find((p) => p.slug_id === planId) ?? null;
+    if (planId !== null) return plans.find((p) => p.slug_id === planId) ?? null;
     if (server !== null) return boundPlans.find((p) => p.workspaces.includes(server)) ?? null;
     return null;
-  }, [boundPlans, planId, server]);
+  }, [plans, boundPlans, planId, server]);
 
   const unknownReason = useMemo(
     () => (row && list ? deriveUnknownReason(list, row, listError) : null),
@@ -139,6 +150,7 @@ export function PlanProvider({ children, onOpenRequest }: {
       setPreviewArtifact,
       server,
       planId,
+      plans,
       boundPlans,
       plansConfigured,
       isOpen,
@@ -158,6 +170,7 @@ export function PlanProvider({ children, onOpenRequest }: {
       setPreviewArtifact,
       server,
       planId,
+      plans,
       boundPlans,
       plansConfigured,
       isOpen,

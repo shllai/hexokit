@@ -6,16 +6,16 @@ const MOBILE_VIEWPORT = { width: 375, height: 812 };
 
 /**
  * Section-visibility micro-rail: a horizontal row of aria-pressed
- * toggle buttons — Open settings on the left (desktop) and Boards · Pane ·
- * Host in a flush segmented group on the right — rendered in the
+ * toggle buttons — Open settings on the left (desktop) and Plans · Boards ·
+ * Pane · Host in a flush segmented group on the right — rendered in the
  * bottom-left status bar on desktop and at the bottom of the drawer on mobile.
  * Each section toggle flips a persisted `hexokit-sidebar-section-*` boolean;
- * the gated section fully unmounts/remounts. Defaults (Boards on, Pane/Host
- * off) keep the mobile drawer pure nav + footer unless the user opts in. Work
- * has no rail toggle (always-on core nav; its workspace filter bar toggles
- * from the Work header), and the rail itself always renders. A stale stored
- * `hexokit-sidebar-section-clock` value from the retired CLOCK section is
- * ignored — no toggle reads it.
+ * the gated section fully unmounts/remounts. Defaults (Plans and Boards on,
+ * Pane/Host off) keep the mobile drawer focused on nav + footer unless the
+ * user opts in. Work has no rail toggle (always-on core nav; its workspace
+ * filter bar toggles from the Work header), and the rail itself always renders.
+ * A stale stored `hexokit-sidebar-section-clock` value from the retired CLOCK
+ * section is ignored — no toggle reads it.
  *
  * Shared setup: no test session needed — the rail and the PANE panel's empty
  * state render on the plain server route. Desktop tests use
@@ -59,20 +59,20 @@ async function ensureDrawerOpen(page: Page) {
 test.describe("Sidebar section-visibility rail", () => {
   /**
    * Proves: the rail mounts in the bottom-left status bar on desktop with
-   * Open settings on the left and the three section toggles in a flush
+   * Open settings on the left and the four section toggles in a flush
    * segmented group on the right, Work excluded, and the default visibility
-   * booleans match (Boards on, PANE/HOST panels absent).
+   * booleans match (Plans and Boards on, PANE/HOST panels absent).
    *
    * Steps:
    * 1. gotoServerReady(TMUX_SERVER).
    * 2. Assert the section-rail testid is visible inside the status bar.
    * 3. Read all section-group buttons' aria-labels; assert exact order
-   *    Boards → Pane → Host and that no `Workspaces section` toggle exists,
-   *    while `Open settings` leads the rail.
-   * 4. Assert aria-pressed is true/false/false across the three toggles.
+   *    Plans → Boards → Pane → Host and that no `Workspaces section` toggle
+   *    exists, while `Open settings` leads the rail.
+   * 4. Assert aria-pressed is true/true/false/false across the four toggles.
    * 5. Assert no /^Pane/ or /^Host/ panel header exists in the sidebar.
    */
-  test("rail renders Open settings and three toggles in order with the defaults (Boards pressed, Pane/Host not)", async ({
+  test("rail renders Open settings and four toggles in order with the defaults (Plans/Boards pressed, Pane/Host not)", async ({
     page,
   }) => {
     const sidebar = await gotoServerReady(page, TMUX_SERVER);
@@ -80,12 +80,13 @@ test.describe("Sidebar section-visibility rail", () => {
     await expect(rail).toBeVisible();
     await expect(rail.getByRole("button", { name: "Open settings" })).toBeVisible();
 
-    // Three section toggles in fixed order followed by the status-bar expand `›` button.
+    // Four section toggles in fixed order followed by the status-bar expand `›` button.
     const group = rail.getByRole("group", { name: "Sidebar sections" });
     const labels = await group.getByRole("button").evaluateAll((buttons) =>
       buttons.map((b) => b.getAttribute("aria-label")),
     );
     expect(labels).toEqual([
+      "Toggle Plans section",
       "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
@@ -93,8 +94,9 @@ test.describe("Sidebar section-visibility rail", () => {
     ]);
     await expect(page.getByRole("button", { name: /Workspaces section/ })).toHaveCount(0);
 
-    // Defaults: Boards pressed, Pane/Host not — and the gated sections render
-    // accordingly (PANE/HOST absent by default).
+    // Defaults: Plans and Boards pressed, Pane/Host not — and the gated
+    // sections render accordingly (PANE/HOST absent by default).
+    await expect(railToggle(page, "Plans")).toHaveAttribute("aria-pressed", "true");
     await expect(railToggle(page, "Boards")).toHaveAttribute("aria-pressed", "true");
     await expect(railToggle(page, "Pane")).toHaveAttribute("aria-pressed", "false");
     await expect(railToggle(page, "Host")).toHaveAttribute("aria-pressed", "false");
@@ -205,19 +207,20 @@ test.describe("Sidebar section-visibility rail", () => {
 
     /**
      * Proves: the retired CLOCK and standalone Workspaces sections leave no
-     * rail toggles behind — the drawer rail renders exactly the three
-     * surviving toggles (Boards, Pane, Host), matching desktop.
+     * rail toggles behind — the drawer rail renders the four surviving
+     * toggles (Plans, Boards, Pane, Host), matching desktop.
      *
      * Steps:
      * 1. page.goto(/${TMUX_SERVER}), open the drawer via `Toggle navigation`.
      * 2. Assert `Toggle Clock section` and `Toggle Workspaces section` have
-     *    zero matches in the drawer, while Boards, Pane, and Host are visible.
+     *    zero matches in the drawer, while Plans, Boards, Pane, and Host are visible.
      */
-    test("the drawer rail renders exactly the three section toggles (no Clock or Workspaces remnant)", async ({ page }) => {
+    test("the drawer rail renders the four section toggles (no Clock or Workspaces remnant)", async ({ page }) => {
       const drawer = await gotoDrawer(page, `/${TMUX_SERVER}`);
 
       await expect(drawer.getByRole("button", { name: "Toggle Clock section" })).toHaveCount(0);
       await expect(drawer.getByRole("button", { name: "Toggle Workspaces section" })).toHaveCount(0);
+      await expect(railToggle(page, "Plans")).toBeVisible();
       await expect(railToggle(page, "Boards")).toBeVisible();
       await expect(railToggle(page, "Pane")).toBeVisible();
       await expect(railToggle(page, "Host")).toBeVisible();

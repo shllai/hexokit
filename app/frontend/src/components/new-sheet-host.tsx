@@ -22,6 +22,7 @@ type Target = {
   contextFolder: string;
   contextBranch?: string;
   contextMeta: string;
+  bindPlanSlug?: string;
 };
 
 /**
@@ -67,6 +68,7 @@ export function NewSheetHost() {
         contextFolder: window?.worktreePath ?? "",
         contextBranch: window ? windowBranch(window) : undefined,
         contextMeta: contextMeta(source),
+        bindPlanSlug: newSheetRequest.bindPlanSlug,
       },
     };
   }
@@ -88,10 +90,13 @@ export function NewSheetHost() {
     ({ level, folder, name, hopRepoToClone }: NewSheetSubmit) => {
       if (!target) return;
       if (target.server === DAEMON_SERVER && (level === "group" || level === "tab")) return;
+      const createOpts = target.bindPlanSlug
+        ? { bindPlanSlug: target.bindPlanSlug }
+        : undefined;
       const runCreate = () => {
         if (level === "group" && name && !createGroup(target.server, name, folder)) return false;
         if (level === "tab") createTab(target.server, target.group, folder);
-        else if (level === "workspace" && name) createWorkspace(name, folder);
+        else if (level === "workspace" && name) createWorkspace(name, folder, "shell", createOpts);
         return true;
       };
       if (hopRepoToClone) {
@@ -114,7 +119,7 @@ export function NewSheetHost() {
       if (level === "group" && name && !createGroup(target.server, name, folder)) return;
       closeNewSheet();
       if (level === "tab") createTab(target.server, target.group, folder);
-      else if (level === "workspace" && name) createWorkspace(name, folder);
+      else if (level === "workspace" && name) createWorkspace(name, folder, "shell", createOpts);
     },
     [target, closeNewSheet, createTab, createGroup, createWorkspace, toast],
   );

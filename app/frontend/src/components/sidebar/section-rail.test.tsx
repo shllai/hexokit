@@ -26,15 +26,17 @@ function sectionToggleButtons(): HTMLElement[] {
 }
 
 describe("SectionRail", () => {
-  it("renders Open settings on the left and the three flush segmented toggles (Boards · Pane · Host) on the right", () => {
+  it("renders Open settings on the left and the four flush segmented toggles (Plans · Boards · Pane · Host) on the right", () => {
     render(<SectionRail />);
     expect(railButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
       "Open settings",
+      "Toggle Plans section",
       "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
     ]);
     expect(sectionToggleButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Toggle Plans section",
       "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
@@ -46,16 +48,18 @@ describe("SectionRail", () => {
     render(<SectionRail showSettings={false} />);
     expect(screen.queryByRole("button", { name: "Open settings" })).not.toBeInTheDocument();
     expect(railButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Toggle Plans section",
       "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
     ]);
   });
 
-  it("aria-pressed reflects the defaults (Settings closed, Boards on, Pane/Host off)", () => {
+  it("aria-pressed reflects the defaults (Settings closed, Plans/Boards on, Pane/Host off)", () => {
     render(<SectionRail />);
     expect(screen.getByRole("button", { name: "Open settings" }).getAttribute("aria-pressed")).toBe("false");
     expect(sectionToggleButtons().map((b) => b.getAttribute("aria-pressed"))).toEqual([
+      "true",
       "true",
       "false",
       "false",
@@ -64,6 +68,11 @@ describe("SectionRail", () => {
 
   it("click flips the persisted boolean and aria-pressed", () => {
     render(<SectionRail />);
+    const plans = screen.getByRole("button", { name: "Toggle Plans section" });
+    fireEvent.click(plans);
+    expect(plans.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem("hexokit-sidebar-section-plans")).toBe("false");
+
     const pane = screen.getByRole("button", { name: "Toggle Pane section" });
 
     fireEvent.click(pane);

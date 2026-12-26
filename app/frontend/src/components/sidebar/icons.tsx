@@ -354,6 +354,27 @@ export function prGlyphIcon(win: WindowInfo) {
   return <GitPullRequestIcon />;
 }
 
+/** Plans-section toggle glyph for the section rail — a stroked diamond with
+ *  a centered diamond core matching `◈`. Same fixed idiom as the sibling icons. */
+export function PlansSectionIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 2.5 21.5 12 12 21.5 2.5 12Z" />
+      <path d="M12 8.5 15.5 12 12 15.5 8.5 12Z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 /** Boards-section toggle glyph for the section rail — a lucide `layout-grid`
  *  silhouette (four rounded cells). Same fixed idiom as the sibling icons. */
 export function BoardsSectionIcon({ size = 13 }: { size?: number }) {

@@ -1,0 +1,21 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-26T15:25:34Z"}
+{"args":"SHL-29 — Build: Top-level PLANS sidebar section, unbound plan discovery \u0026 WORK header badge","cmd":"fab-new","event":"command","ts":"2026-12-26T15:25:34Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-26T15:27:52Z"}
+{"delta":"-0.1","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-26T15:28:17Z"}
+{"action":"exit","duration_s":164,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-26T15:28:18Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-26T15:32:50Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-26T15:32:57Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"3d540272","rung":"pane","stage":"apply","ts":"2026-12-26T15:34:41Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-26T15:41:03Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-26T15:41:03Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-26T15:43:32Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-26T15:43:32Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-26T15:43:32Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-26T15:48:07Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-26T15:48:07Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-26T15:48:07Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-26T15:58:15Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-26T15:58:15Z"}
+{"action":"end","cli":"pi","duration_s":1417,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"3d540272","rung":"pane","stage":"apply","state":"done","ts":"2026-12-26T15:58:18Z"}
+{"action":"exit","driver":"fab-fff","duration_s":1539,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-26T15:58:36Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-26T15:58:36Z"}

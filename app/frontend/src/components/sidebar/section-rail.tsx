@@ -16,9 +16,11 @@ import {
   GearIcon,
   HostSectionIcon,
   PaneSectionIcon,
+  PlansSectionIcon,
 } from "./icons";
 
 const SECTION_ICONS: Record<SidebarSection, ComponentType<{ size?: number }>> = {
+  plans: PlansSectionIcon,
   boards: BoardsSectionIcon,
   pane: PaneSectionIcon,
   host: HostSectionIcon,

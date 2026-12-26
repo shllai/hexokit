@@ -57,6 +57,8 @@ vi.mock("@/api/client", () => ({
 }));
 import { getCron, muteCron, deleteCron, startOperator, postSettings, restartOpenAIMCP, getGigPresets, getHopRepos, scanHopRepos, cloneHopWorkspace, createServer } from "@/api/client";
 import { subscribeWorkspaceLauncher } from "@/lib/workspace-launcher";
+import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
+import { EMPTY_SWEEP } from "@/components/plan-clear-queue/sweep";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 import { narrowTailscaleSignal } from "@/lib/tailscale-signal";
@@ -498,9 +500,10 @@ describe("useGlobalPaletteActions", () => {
     );
   });
 
-  it("registers the three Panel: Toggle actions plus Work: Toggle workspace filter", () => {
+  it("registers the four Panel: Toggle actions plus Work: Toggle workspace filter", () => {
     renderHook();
     const byId = new Map(captured.map((a) => [a.id, a]));
+    expect(byId.get("panel-toggle-plans")?.label).toBe("Panel: Toggle Plans");
     expect(byId.get("panel-toggle-boards")?.label).toBe("Panel: Toggle Boards");
     expect(byId.get("work-toggle-filter")?.label).toBe("Work: Toggle workspace filter");
     expect(byId.get("panel-toggle-server")).toBeUndefined();
@@ -508,7 +511,10 @@ describe("useGlobalPaletteActions", () => {
     expect(byId.get("panel-toggle-host")?.label).toBe("Panel: Toggle Host");
     expect(byId.get("panel-toggle-clock")).toBeUndefined();
 
-    // Defaults: boards/filter on, pane/host off.
+    // Defaults: plans/boards/filter on, pane/host off.
+    act(() => byId.get("panel-toggle-plans")?.onSelect());
+    expect(localStorage.getItem("hexokit-sidebar-section-plans")).toBe("false");
+
     act(() => byId.get("panel-toggle-pane")?.onSelect());
     expect(localStorage.getItem("hexokit-sidebar-section-pane")).toBe("true");
     expect(localStorage.getItem("hexokit-sidebar-section-host")).toBeNull();
@@ -518,6 +524,69 @@ describe("useGlobalPaletteActions", () => {
 
     act(() => byId.get("work-toggle-filter")?.onSelect());
     expect(localStorage.getItem("hexokit-panel-server")).toBe("false");
+  });
+
+  it("registers Plan: Open <name> for both bound and unbound plans", () => {
+    const planQueue: PlanQueueState = {
+      row: null,
+      unknownReason: null,
+      detail: null,
+      detailError: null,
+      server: null,
+      planId: null,
+      plans: [
+        { slug_id: "bound-1", workspaces: ["hexokit"], name: "Bound Plan" },
+        { slug_id: "unbound-2", workspaces: [], name: "Unbound Plan" },
+      ],
+      boundPlans: [{ slug_id: "bound-1", workspaces: ["hexokit"], name: "Bound Plan" }],
+      isOpen: false,
+      openQueue: vi.fn(),
+      closeQueue: vi.fn(),
+      sweep: {
+        state: EMPTY_SWEEP,
+        current: null,
+        armed: false,
+        confirming: false,
+        rejecting: false,
+        rejectReason: "",
+        setRejectReason: vi.fn(),
+        chartError: null,
+        choose: vi.fn(),
+        setText: vi.fn(),
+        save: vi.fn(),
+        retry: vi.fn(),
+        askReject: vi.fn(),
+        cancelReject: vi.fn(),
+        confirmReject: vi.fn(),
+        askCancel: vi.fn(),
+        keep: vi.fn(),
+        cancel: vi.fn(),
+        skip: vi.fn(),
+        chart: vi.fn(),
+      },
+    };
+    render(
+      <ToastProvider>
+        <ChromeProvider>
+          <TestSettingsDialogProvider>
+            <NewSheetProvider>
+              <StandaloneSessionContextProvider value={{}}>
+                <PlanQueueContext.Provider value={planQueue}>
+                  <Probe />
+                </PlanQueueContext.Provider>
+              </StandaloneSessionContextProvider>
+            </NewSheetProvider>
+          </TestSettingsDialogProvider>
+        </ChromeProvider>
+      </ToastProvider>,
+    );
+
+    const openBound = captured.find((a) => a.id === "plan-open-bound-1");
+    const openUnbound = captured.find((a) => a.id === "plan-open-unbound-2");
+    expect(openBound?.label).toBe("Plan: Open Bound Plan");
+    expect(openUnbound?.label).toBe("Plan: Open Unbound Plan");
+    act(() => openUnbound?.onSelect());
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/plan/$id", params: { id: "unbound-2" } });
   });
 
   it("Sidebar: Toggle flips the persisted visibility; Sidebar: Focus is the show+focus arm", () => {

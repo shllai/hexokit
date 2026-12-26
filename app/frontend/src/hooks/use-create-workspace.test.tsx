@@ -16,6 +16,7 @@ vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
   return {
     ...actual,
+    bindPlan: vi.fn(),
     createServer: vi.fn(),
     cloneHopWorkspace: vi.fn(),
     spawnRiff: vi.fn(),
@@ -24,6 +25,8 @@ vi.mock("@/api/client", async (importOriginal) => {
 });
 
 import * as client from "@/api/client";
+
+const bindPlan = vi.mocked(client.bindPlan);
 
 const createServer = vi.mocked(client.createServer);
 const cloneHopWorkspace = vi.mocked(client.cloneHopWorkspace);
@@ -150,6 +153,28 @@ describe("useCreateWorkspace", () => {
         replace: true,
       }),
     );
+  });
+
+  it("shell mode with bindPlanSlug: invokes bindPlan and toasts after workspace creation", async () => {
+    createServer.mockResolvedValue({ ok: true, group: "sync", windowId: "@0" });
+    bindPlan.mockResolvedValue({
+      workspace: "sync",
+      slug_id: "9a4f12e01234",
+      name: "Multi-Host Sync",
+      previous: "",
+    });
+    const { result } = renderHook(() => useCreateWorkspace(), { wrapper: Wrapper });
+
+    act(() => {
+      result.current("sync", "~/code/sync", "shell", { bindPlanSlug: "9a4f12e01234" });
+    });
+
+    await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", "sync"));
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "sync", window: "@0" },
+      search: {},
+    });
   });
 });
 

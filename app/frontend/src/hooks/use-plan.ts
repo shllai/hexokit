@@ -51,17 +51,22 @@ export function unknownReason(list: PlanList, row: PlanRow, loadError: string | 
   return row.counts ? null : "The plan could not be read";
 }
 
-/** Bound plans across all live workspaces. Refetches on `/ws/state`
- *  `event: plans` and reconnect (`usePlansGen()`), never on a timer. */
-export function usePlanList(enabled = true): PlanListState {
+/** Plans across all live workspaces (plus unbound Linear projects when
+ *  `includeUnbound` is true). Refetches on `/ws/state` `event: plans` and
+ *  reconnect (`usePlansGen()`), never on a timer. */
+export function usePlanList(
+  enabled = true,
+  opts?: { includeUnbound?: boolean },
+): PlanListState {
   const gen = usePlansGen();
+  const includeUnbound = Boolean(opts?.includeUnbound);
   const [loaded, setLoaded] = useState<Loaded>({ list: null, loading: false, error: null });
 
   useEffect(() => {
     if (!enabled) return;
     let current = true;
     setLoaded((prev) => ({ ...prev, loading: true }));
-    listPlans().then(
+    listPlans(includeUnbound ? { includeUnbound: true } : undefined).then(
       (list) => current && setLoaded({ list, loading: false, error: null }),
       // The last list stays, so bound workspaces keep their pills/tiles.
       (error: unknown) =>
@@ -71,7 +76,7 @@ export function usePlanList(enabled = true): PlanListState {
     return () => {
       current = false;
     };
-  }, [enabled, gen]);
+  }, [enabled, includeUnbound, gen]);
 
   return {
     list: loaded.list,

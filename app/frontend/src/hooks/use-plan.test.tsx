@@ -142,10 +142,18 @@ describe("usePlanList", () => {
     const hook = renderHook(() => usePlanList(), { wrapper });
     await waitFor(() => expect(hook.result.current.plans).toHaveLength(1));
     expect(hook.result.current.configured).toBe(true);
+    expect(api.listPlans).toHaveBeenCalledWith(undefined);
 
     gen = 1;
     hook.rerender();
     await waitFor(() => expect(api.listPlans).toHaveBeenCalledTimes(2));
+  });
+
+  it("passes includeUnbound option through to listPlans", async () => {
+    api.listPlans.mockResolvedValue(list());
+    const hook = renderHook(() => usePlanList(true, { includeUnbound: true }), { wrapper });
+    await waitFor(() => expect(hook.result.current.plans).toHaveLength(1));
+    expect(api.listPlans).toHaveBeenCalledWith({ includeUnbound: true });
   });
 });
 

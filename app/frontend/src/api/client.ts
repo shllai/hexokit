@@ -3993,8 +3993,26 @@ async function getPlanJSON<T>(url: string): Promise<T> {
   return res.json();
 }
 
-export function listPlans(): Promise<PlanList> {
-  return getPlanJSON<PlanList>("/api/plans");
+export interface PlanBindResponse {
+  workspace: string;
+  slug_id: string;
+  name: string;
+  previous: string;
+}
+
+export function listPlans(opts?: { includeUnbound?: boolean }): Promise<PlanList> {
+  const url = opts?.includeUnbound ? "/api/plans?include_unbound=1" : "/api/plans";
+  return getPlanJSON<PlanList>(url);
+}
+
+export async function bindPlan(slug: string, server: string): Promise<PlanBindResponse> {
+  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/bind`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ server }),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
 }
 
 export function getPlan(slug: string): Promise<PlanDetail> {
