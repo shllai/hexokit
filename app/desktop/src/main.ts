@@ -119,6 +119,7 @@ import { adjacentHostId } from "./host-cycle";
 import {
   canAutostartAtBoot,
   isLoopbackOrigin,
+  isSameLoopbackPort,
   recoverCopy,
   recoverCycleHint,
   recoverFacts,
@@ -130,6 +131,7 @@ import {
   guestNavigationAction,
   isEditorDeeplink,
   isHttpUrl,
+  isSameUrlNavigation,
   resolveHostTabDeeplink,
   validateOpenPath,
   windowOpenAction,
@@ -178,11 +180,17 @@ import {
   ERR_TIMED_OUT,
   findViewByWebContentsId,
   getView,
+  GRACE_PING_TIMEOUT_MS,
+  GRACE_POLL_INTERVAL_MS,
   HOST_LOAD_TIMEOUT_MS,
   hostNameplate,
+  isTransientLoadError,
   LoadFlagEvent,
+  loadGracePlan,
+  LOCAL_BOOTING_GRACE_MS,
   nextLoadFailed,
   parseNameplateReport,
+  recoverPollDelayMs,
   removeHostViews,
   removeWindowViews,
   setViewBadge,
@@ -252,7 +260,6 @@ import {
 const WELCOME_PATH = join(__dirname, "welcome", "welcome.html");
 const WELCOME_URL = pathToFileURL(WELCOME_PATH).toString();
 const RECOVER_HOST_HEALTH_TIMEOUT_MS = 2000;
-const RECOVER_HEALTH_POLL_MS = 3000;
 const HEALTH_TIMEOUT_MS = 5000;
 /** Read-only rk queries (`rk url`, `rk --version`) — quick, config-derived. */
 const RK_QUERY_TIMEOUT_MS = 5000;
@@ -353,14 +360,32 @@ function viewKey(windowId: number, hostId: string): string {
  *  connect heals reload ONLY a failed view — a warm view keeps its live
  *  renderer state. Entries die with their view. */
 const viewLoadFailed = new Map<string, boolean>();
+/** Per-(window, host) flag: true once this view has committed a real host page
+ *  (distinguishes warm reload handoffs from cold launches). Dies with the view. */
+const viewHasLoaded = new Map<string, boolean>();
 
 interface RecoverHealthPoll {
-  timer: ReturnType<typeof setInterval>;
-  inFlight: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  attempt: number;
+  cancelled: boolean;
 }
 
 /** Per-view read-only health polls; entries exist only while a recovery page is visible. */
 const recoverHealthPolls = new Map<string, RecoverHealthPoll>();
+
+interface LoadGraceRetry {
+  cancelled: boolean;
+  cancel: () => void;
+}
+
+/** Per-view active transient-failure grace retries; while present, Chromium's
+ *  error-page `did-stop-loading` must not hide the connecting overlay. */
+const loadGraceRetries = new Map<string, LoadGraceRetry>();
+
+/** Per-host-webContents cleanup callback invoked when `will-navigate` prevents
+ *  a navigation, ensuring any loadWatchdog armed at `did-start-navigation` is
+ *  disarmed instead of firing ERR_TIMED_OUT 8 s later. */
+const viewCancelPendingLoad = new Map<number, () => void>();
 
 /** Per-(window, host) start time of the view's pending main-frame http(s)
  *  load; absent once it commits, fails, or stops. Feeds the connecting overlay. */
@@ -1102,7 +1127,9 @@ function stopRecoverHealthPoll(windowId: number, hostId: string): void {
   const key = viewKey(windowId, hostId);
   const poll = recoverHealthPolls.get(key);
   if (!poll) return;
-  clearInterval(poll.timer);
+  poll.cancelled = true;
+  if (poll.timer !== null) clearTimeout(poll.timer);
+  poll.timer = null;
   recoverHealthPolls.delete(key);
 }
 
@@ -1113,26 +1140,202 @@ function startRecoverHealthPoll(
 ): void {
   stopRecoverHealthPoll(windowId, host.id);
   const key = viewKey(windowId, host.id);
+  const poll: RecoverHealthPoll = { timer: null, attempt: 0, cancelled: false };
+  recoverHealthPolls.set(key, poll);
+
+  const scheduleNext = (): void => {
+    if (poll.cancelled || recoverHealthPolls.get(key) !== poll || contents.isDestroyed()) return;
+    poll.timer = setTimeout(() => {
+      poll.timer = null;
+      void tick();
+    }, recoverPollDelayMs(poll.attempt));
+  };
+
   const tick = async (): Promise<void> => {
-    const poll = recoverHealthPolls.get(key);
-    if (!poll || poll.inFlight || contents.isDestroyed()) return;
+    if (poll.cancelled || recoverHealthPolls.get(key) !== poll || contents.isDestroyed()) return;
     if (!isRecoverUrl(contents.getURL())) {
       stopRecoverHealthPoll(windowId, host.id);
       return;
     }
-    poll.inFlight = true;
-    try {
-      const ping = await pingServer(host.url);
-      if (recoverHealthPolls.get(key) !== poll || contents.isDestroyed()) return;
-      if (!isRecoverUrl(contents.getURL()) || !ping.ok) return;
+    const ping = await pingServer(host.url);
+    if (poll.cancelled || recoverHealthPolls.get(key) !== poll || contents.isDestroyed()) return;
+    if (!isRecoverUrl(contents.getURL())) {
+      stopRecoverHealthPoll(windowId, host.id);
+      return;
+    }
+    if (ping.ok) {
       stopRecoverHealthPoll(windowId, host.id);
       void contents.loadURL(host.url + (host.lastPath ?? ""));
-    } finally {
-      if (recoverHealthPolls.get(key) === poll) poll.inFlight = false;
+      return;
     }
+    poll.attempt += 1;
+    scheduleNext();
   };
-  const timer = setInterval(() => { void tick(); }, RECOVER_HEALTH_POLL_MS);
-  recoverHealthPolls.set(key, { timer, inFlight: false });
+
+  scheduleNext();
+}
+
+function stopLoadGraceRetry(windowId: number, hostId: string): void {
+  const key = viewKey(windowId, hostId);
+  const retry = loadGraceRetries.get(key);
+  if (!retry) return;
+  loadGraceRetries.delete(key);
+  retry.cancel();
+}
+
+/** Read-only probe: true iff `xk daemon status --json` reports the rk-daemon
+ *  tmux session running (distinguishes a booting daemon from a stopped one). */
+async function isLocalDaemonSessionRunning(): Promise<boolean> {
+  if (process.platform === "win32") return false;
+  const run = await runRk(["daemon", "status", "--json"], RK_QUERY_TIMEOUT_MS);
+  return run.ok && parseDaemonStatusRunning(run.stdout) === true;
+}
+
+function resolveGraceTargetUrl(host: ViewHost, failedUrl: string): string {
+  if (failedUrl) {
+    try {
+      const parsed = new URL(failedUrl);
+      if (parsed.origin === host.url) return failedUrl;
+    } catch {
+      // fall through to host.url + lastPath
+    }
+  }
+  return host.url + (host.lastPath ?? "");
+}
+
+/**
+ * Hold the connecting overlay across a transient main-frame `did-fail-load`
+ * (e.g. a daemon restarting during `xk update`) and poll `/api/health` rapidly
+ * before falling back to `welcome.html?recover=1`. Registers synchronously in
+ * `loadGraceRetries` before any `await` so Chromium's error-page
+ * `did-stop-loading` cannot prematurely hide the connecting overlay.
+ */
+function startLoadGraceRetry(
+  win: BrowserWindow,
+  windowId: number,
+  hostId: string,
+  contents: WebContents,
+  errorCode: number,
+  failedUrl: string,
+  settleLoad: () => void,
+): void {
+  const key = viewKey(windowId, hostId);
+  stopLoadGraceRetry(windowId, hostId);
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let wake: (() => void) | null = null;
+  const retry: LoadGraceRetry = {
+    cancelled: false,
+    cancel: () => {
+      retry.cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (wake !== null) {
+        const fn = wake;
+        wake = null;
+        fn();
+      }
+    },
+  };
+  loadGraceRetries.set(key, retry);
+
+  if (!loadPendingSince.has(key)) {
+    loadPendingSince.set(key, Date.now());
+  }
+  if (!win.isDestroyed()) syncConnectingOverlay(win);
+
+  const isStillActive = (): boolean =>
+    !retry.cancelled && loadGraceRetries.get(key) === retry && !contents.isDestroyed();
+
+  const waitStep = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      if (!isStillActive()) {
+        resolve();
+        return;
+      }
+      wake = resolve;
+      timer = setTimeout(() => {
+        timer = null;
+        wake = null;
+        resolve();
+      }, ms);
+    });
+
+  void (async () => {
+    const host = hostForView(hostId);
+    if (!host || !isStillActive()) {
+      stopLoadGraceRetry(windowId, hostId);
+      settleLoad();
+      return;
+    }
+
+    let localOrigin: string | null = null;
+    let localDaemonRunning = false;
+    const isLocalUnix =
+      process.platform !== "win32" && hostId !== DEV_HOST_ID && isLoopbackOrigin(host.url);
+    if (isLocalUnix) {
+      localOrigin = await localDaemonOrigin();
+      if (!isStillActive()) return;
+      if (localOrigin === null || isSameLoopbackPort(host.url, localOrigin)) {
+        localDaemonRunning = await isLocalDaemonSessionRunning();
+        if (!isStillActive()) return;
+      }
+    }
+
+    const plan = loadGracePlan({
+      errorCode,
+      hostUrl: host.url,
+      platform: process.platform,
+      devSentinel: hostId === DEV_HOST_ID,
+      localOrigin,
+      localDaemonRunning,
+      viewHasLoaded: viewHasLoaded.get(key) === true,
+    });
+    if (plan.graceMs <= 0) {
+      stopLoadGraceRetry(windowId, hostId);
+      settleLoad();
+      void showDeadHostRecover(windowId, hostId, contents);
+      return;
+    }
+
+    const targetUrl = resolveGraceTargetUrl(host, failedUrl);
+    const startedAt = Date.now();
+    let deadline = startedAt + plan.graceMs;
+    let promoted = false;
+
+    for (;;) {
+      await waitStep(GRACE_POLL_INTERVAL_MS);
+      if (!isStillActive()) return;
+
+      const ping = await pingServer(host.url, GRACE_PING_TIMEOUT_MS);
+      if (!isStillActive()) return;
+      if (ping.ok) {
+        // Leave loadPendingSince intact until the replacement load commits so
+        // the connecting overlay covers the handoff with zero flash.
+        stopLoadGraceRetry(windowId, hostId);
+        void contents.loadURL(targetUrl);
+        return;
+      }
+
+      if (plan.promoteOnDaemonRunning && !promoted && Date.now() < deadline) {
+        const running = await isLocalDaemonSessionRunning();
+        if (!isStillActive()) return;
+        if (running) {
+          promoted = true;
+          deadline = startedAt + LOCAL_BOOTING_GRACE_MS;
+        }
+      }
+
+      if (Date.now() >= deadline) {
+        stopLoadGraceRetry(windowId, hostId);
+        settleLoad();
+        void showDeadHostRecover(windowId, hostId, contents);
+        return;
+      }
+    }
+  })();
 }
 
 async function showDeadHostRecover(
@@ -1257,15 +1460,34 @@ function createHostView(win: BrowserWindow, hostId: string): WebContentsView {
     if (!loadPendingSince.delete(key)) return;
     if (!win.isDestroyed()) syncConnectingOverlay(win);
   };
-  contents.on("did-stop-loading", settleLoad);
-  contents.once("destroyed", () => { loadPendingSince.delete(key); });
-  contents.on("did-fail-load", (_event, errorCode, _desc, _url, isMainFrame) => {
+  viewCancelPendingLoad.set(contents.id, () => {
+    disarmLoadWatchdog();
+    if (!loadGraceRetries.has(key)) settleLoad();
+  });
+  contents.on("did-stop-loading", () => {
+    // Chromium fires did-stop-loading for its internal error page right after
+    // did-fail-load; keep the connecting overlay mounted while a grace retry
+    // is actively polling /api/health.
+    if (loadGraceRetries.has(key)) return;
+    settleLoad();
+  });
+  contents.once("destroyed", () => {
+    viewCancelPendingLoad.delete(contents.id);
+    stopLoadGraceRetry(windowId, hostId);
+    viewHasLoaded.delete(key);
+    loadPendingSince.delete(key);
+  });
+  contents.on("did-fail-load", (_event, errorCode, _desc, failedUrl, isMainFrame) => {
     if (isMainFrame) disarmLoadWatchdog();
-    if (isMainFrame && errorCode !== ERR_ABORTED) settleLoad();
     applyLoadFlag({ kind: "did-fail-load", isMainFrame, errorCode });
-    if (isMainFrame && errorCode !== ERR_ABORTED) {
-      void showDeadHostRecover(windowId, hostId, contents);
+    if (!isMainFrame || errorCode === ERR_ABORTED) return;
+    if (isTransientLoadError(errorCode)) {
+      startLoadGraceRetry(win, windowId, hostId, contents, errorCode, failedUrl, settleLoad);
+      return;
     }
+    stopLoadGraceRetry(windowId, hostId);
+    settleLoad();
+    void showDeadHostRecover(windowId, hostId, contents);
   });
 
   // Load watchdog: a black-holed host never refuses the connection, so no
@@ -1277,6 +1499,7 @@ function createHostView(win: BrowserWindow, hostId: string): WebContentsView {
     if (!details.isMainFrame || details.isSameDocument) return;
     disarmLoadWatchdog();
     if (!watchesHostLoad(details)) return;
+    stopLoadGraceRetry(windowId, hostId);
     if (!loadPendingSince.has(key)) {
       loadPendingSince.set(key, Date.now());
       if (!win.isDestroyed()) syncConnectingOverlay(win);
@@ -1284,6 +1507,8 @@ function createHostView(win: BrowserWindow, hostId: string): WebContentsView {
     loadWatchdog = setTimeout(() => {
       loadWatchdog = null;
       if (contents.isDestroyed()) return;
+      stopLoadGraceRetry(windowId, hostId);
+      settleLoad();
       applyLoadFlag({ kind: "did-fail-load", isMainFrame: true, errorCode: ERR_TIMED_OUT });
       void showDeadHostRecover(windowId, hostId, contents);
     }, HOST_LOAD_TIMEOUT_MS);
@@ -1328,7 +1553,11 @@ function createHostView(win: BrowserWindow, hostId: string): WebContentsView {
     for (const guest of guests) destroyWebView(guest);
     const isRecover = isRecoverUrl(url);
     applyLoadFlag({ kind: "did-navigate", isRecover });
-    if (!isRecover) stopRecoverHealthPoll(windowId, hostId);
+    stopLoadGraceRetry(windowId, hostId);
+    if (!isRecover) {
+      viewHasLoaded.set(key, true);
+      stopRecoverHealthPoll(windowId, hostId);
+    }
     if (!win.isDestroyed()) setWindowTitle(win); // full navigations change the route leaf
   });
   // The SPA is a history-API router — in-page navigations change the route
@@ -1530,8 +1759,10 @@ function destroyHostViews(hostId: string): void {
   for (const entry of removed) {
     const win = windows.get(entry.windowId);
     if (win && !win.isDestroyed()) win.contentView.removeChildView(entry.handle);
+    stopLoadGraceRetry(entry.windowId, entry.hostId);
     stopRecoverHealthPoll(entry.windowId, entry.hostId);
     viewLoadFailed.delete(viewKey(entry.windowId, entry.hostId));
+    viewHasLoaded.delete(viewKey(entry.windowId, entry.hostId));
     rawAccentReported.delete(viewKey(entry.windowId, entry.hostId));
     loadPendingSince.delete(viewKey(entry.windowId, entry.hostId));
     if (!entry.handle.webContents.isDestroyed()) entry.handle.webContents.close();
@@ -1566,8 +1797,10 @@ function destroyWindowViews(windowId: number): void {
   views = state;
   destroyConnectingOverlay(windowId);
   for (const entry of removed) {
+    stopLoadGraceRetry(entry.windowId, entry.hostId);
     stopRecoverHealthPoll(entry.windowId, entry.hostId);
     viewLoadFailed.delete(viewKey(entry.windowId, entry.hostId));
+    viewHasLoaded.delete(viewKey(entry.windowId, entry.hostId));
     rawAccentReported.delete(viewKey(entry.windowId, entry.hostId));
     if (!entry.handle.webContents.isDestroyed()) entry.handle.webContents.close();
   }
@@ -2069,6 +2302,7 @@ function startTailscaleRenameHandoff(hostId: string, expectedOrigin: string): vo
             // fall back to stored lastPath
           }
         }
+        stopLoadGraceRetry(entry.windowId, entry.hostId);
         stopRecoverHealthPoll(entry.windowId, entry.hostId);
         viewLoadFailed.delete(viewKey(entry.windowId, entry.hostId));
         void wc.loadURL(migrated.host.url + route);
@@ -4440,6 +4674,10 @@ app.on("web-contents-created", (_event, contents) => {
     event: { preventDefault: () => void },
     url: string,
   ): void => {
+    const prevent = (): void => {
+      event.preventDefault();
+      viewCancelPendingLoad.get(contents.id)?.();
+    };
     // Guests (web-tile views) answer to a SCHEME allowlist, not the host-origin
     // allowlist: they browse http(s) freely in place, and every other scheme
     // is dropped — never forwarded to openExternal (that forward exists for
@@ -4448,12 +4686,14 @@ app.on("web-contents-created", (_event, contents) => {
       if (guestNavigationAction(url) === "deny") event.preventDefault();
       return;
     }
-    if (tryRouteCanonicalTabDeeplink(contents, url)) {
-      event.preventDefault();
+    // Same-URL reload (Refresh button, ⌘R, post-restart location.reload()) must
+    // reload the document rather than being intercepted into a no-op tab jump.
+    if (!isSameUrlNavigation(contents.getURL(), url) && tryRouteCanonicalTabDeeplink(contents, url)) {
+      prevent();
       return;
     }
     if (isAllowedNavigation(url)) return;
-    event.preventDefault();
+    prevent();
     if (isHttpUrl(url) || isEditorDeeplink(url)) void shell.openExternal(url);
   };
   contents.on("will-navigate", guardNavigation);

@@ -45,6 +45,31 @@ export function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
+function effectivePort(url: URL): string {
+  if (url.port !== "") return url.port;
+  if (url.protocol === "http:") return "80";
+  if (url.protocol === "https:") return "443";
+  return "";
+}
+
+/**
+ * True when both origins are loopback (`localhost`, `127/8`, `[::1]`) with the
+ * same scheme and effective port — so `http://localhost:6123` matches a local
+ * daemon reported as `http://127.0.0.1:6123`, while stale ports do not.
+ */
+export function isSameLoopbackPort(a: string, b: string): boolean {
+  if (!isLoopbackOrigin(a) || !isLoopbackOrigin(b)) return false;
+  try {
+    const urlA = new URL(a);
+    const urlB = new URL(b);
+    const portA = effectivePort(urlA);
+    const portB = effectivePort(urlB);
+    return portA !== "" && urlA.protocol === urlB.protocol && portA === portB;
+  } catch {
+    return false;
+  }
+}
+
 export function recoverFacts(
   host: RecoverHost,
   platform: string,

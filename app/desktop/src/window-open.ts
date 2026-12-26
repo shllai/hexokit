@@ -150,6 +150,25 @@ export function resolveHostTabDeeplink(
 }
 
 /**
+ * True when both URLs parse as http(s) and have identical normalized `.href` —
+ * the shape of `window.location.reload()` / `webContents.reload()` inside
+ * `will-navigate`, which must never be intercepted into a no-op tab deeplink.
+ */
+export function isSameUrlNavigation(currentUrl: string, targetUrl: string): boolean {
+  if (!currentUrl || !targetUrl) return false;
+  try {
+    const cur = new URL(currentUrl);
+    const next = new URL(targetUrl);
+    if ((cur.protocol !== "http:" && cur.protocol !== "https:") || cur.protocol !== next.protocol) {
+      return false;
+    }
+    return cur.href === next.href;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * True for http/https URLs only. Everything else (file:, smb:, about:blank,
  * garbage) must never reach `shell.openExternal` — passing arbitrary schemes
  * to openExternal is a known injection vector.

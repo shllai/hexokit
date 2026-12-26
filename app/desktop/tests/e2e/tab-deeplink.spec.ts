@@ -237,3 +237,49 @@ test("canonical tab URL clicks route in-shell for registered hosts, open externa
     timeout: READY_TIMEOUT,
   });
 });
+
+/**
+ * Proves: clicking Refresh (`window.location.reload()`) while viewing a
+ * canonical `/{server}/{N}` tab route genuinely reloads the document instead of
+ * being intercepted by `tryRouteCanonicalTabDeeplink` into a no-op with an
+ * orphaned 8 s load watchdog that flashes dead-host recovery.
+ *
+ * Steps:
+ * 1. Launch shell with `e2e-a` and navigate to `/${TMUX_SERVER}/${win1Num}`.
+ * 2. Plant a page-scoped `window.__reloadSentinel = "before"` marker on the live tab.
+ * 3. Trigger `window.location.reload()` (the exact action behind the top-right Refresh button and post-restart auto-reload).
+ * 4. Assert the page reloads (`window.__reloadSentinel` clears), stays on `/${TMUX_SERVER}/${win1Num}`, and never navigates to `welcome.html?recover=1`.
+ */
+test("window.location.reload() on a canonical tab route actually reloads without triggering recover mode", async () => {
+  const { a } = hostOrigins();
+  configHome = mkdtempSync(join(tmpdir(), "rk-desktop-deeplink-"));
+  seedTwoHostStore(configHome);
+  app = await launchShell(configHome, { args: RESOLVER_ARGS });
+
+  const pageA = await pageByOrigin(app, a, READY_TIMEOUT);
+  await pageA.goto(`${a}/${TMUX_SERVER}/${win1Num}`);
+  await expect(pageA.getByRole("group", { name: "Tab: alpha" })).toBeVisible({
+    timeout: READY_TIMEOUT,
+  });
+  await pageA.evaluate(() => {
+    (window as unknown as { __reloadSentinel?: string }).__reloadSentinel = "before";
+  });
+
+  await Promise.all([
+    pageA.waitForLoadState("load", { timeout: READY_TIMEOUT }),
+    pageA.evaluate(() => {
+      window.location.reload();
+    }),
+  ]);
+
+  await expect(pageA.getByRole("group", { name: "Tab: alpha" })).toBeVisible({
+    timeout: READY_TIMEOUT,
+  });
+  await expect(pageA).toHaveURL(new RegExp(`/${TMUX_SERVER}/${win1Num}$`), {
+    timeout: READY_TIMEOUT,
+  });
+  expect(
+    await pageA.evaluate(() => (window as unknown as { __reloadSentinel?: string }).__reloadSentinel),
+  ).toBeUndefined();
+  expect(app.windows().some((w) => w.url().includes("welcome.html?recover=1"))).toBe(false);
+});

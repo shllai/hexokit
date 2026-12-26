@@ -16,11 +16,18 @@ import {
   deactivateViews,
   emptyViews,
   ERR_ABORTED,
+  ERR_TIMED_OUT,
   findViewByWebContentsId,
   getView,
   hostNameplate,
+  isTransientLoadError,
+  loadGracePlan,
+  LOCAL_BOOTING_GRACE_MS,
+  LOCAL_HANDOFF_GRACE_MS,
   nextLoadFailed,
   parseNameplateReport,
+  recoverPollDelayMs,
+  REMOTE_RECONNECT_GRACE_MS,
   removeHostViews,
   removeView,
   removeWindowViews,
@@ -440,4 +447,94 @@ test("load watchdog arms only on cross-document main-frame http(s) navigations",
   assert.equal(watchesHostLoad({ ...nav, url: "file:///app/welcome/welcome.html?recover=1" }), false);
   assert.equal(watchesHostLoad({ ...nav, url: "data:text/html,<p>" }), false);
   assert.equal(watchesHostLoad({ ...nav, url: "not a url" }), false);
+});
+
+// ── transient load-failure grace policy & recover poll ramp ──────────────────
+
+test("isTransientLoadError accepts only connection-level transient Chromium codes", () => {
+  for (const code of [-15, -21, -100, -101, -102, -104, -109, -324]) {
+    assert.equal(isTransientLoadError(code), true, `expected transient for ${code}`);
+  }
+  for (const code of [ERR_ABORTED, ERR_TIMED_OUT, -105, -200, -202, -501, 0]) {
+    assert.equal(isTransientLoadError(code), false, `expected non-transient for ${code}`);
+  }
+});
+
+test("loadGracePlan bridges booting local daemons, warm reloads, and remote restarts while failing fast on stopped/stale local hosts", () => {
+  const localBase = {
+    errorCode: -102,
+    hostUrl: "http://127.0.0.1:6123",
+    platform: "darwin",
+    devSentinel: false,
+    localOrigin: "http://127.0.0.1:6123",
+    localDaemonRunning: false,
+    viewHasLoaded: false,
+  };
+
+  // Cold launch with genuinely stopped local daemon: immediate recover.
+  assert.deepEqual(loadGracePlan(localBase), { graceMs: 0, promoteOnDaemonRunning: false });
+
+  // Cold launch with booting local daemon (rk-daemon session already live): 12 s grace.
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, localDaemonRunning: true }),
+    { graceMs: LOCAL_BOOTING_GRACE_MS, promoteOnDaemonRunning: false },
+  );
+
+  // localhost alias matches 127.0.0.1 on the same port.
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, hostUrl: "http://localhost:6123", localDaemonRunning: true }),
+    { graceMs: LOCAL_BOOTING_GRACE_MS, promoteOnDaemonRunning: false },
+  );
+
+  // Warm local view reloading during the Stop→Start gap: 3 s handoff + promotion.
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, viewHasLoaded: true }),
+    { graceMs: LOCAL_HANDOFF_GRACE_MS, promoteOnDaemonRunning: true },
+  );
+
+  // Stale local port: immediate recover even if daemon is running on the new port or view was warm.
+  assert.deepEqual(
+    loadGracePlan({
+      ...localBase,
+      hostUrl: "http://127.0.0.1:3000",
+      localDaemonRunning: true,
+      viewHasLoaded: true,
+    }),
+    { graceMs: 0, promoteOnDaemonRunning: false },
+  );
+
+  // Remote / *.ts.net host: 10 s reconnect grace on transient error.
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, hostUrl: "https://hk-mac.tail1234.ts.net" }),
+    { graceMs: REMOTE_RECONNECT_GRACE_MS, promoteOnDaemonRunning: false },
+  );
+
+  // win32 has no local tmux probe — treats loopback like URL/remote.
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, platform: "win32", localOrigin: null }),
+    { graceMs: REMOTE_RECONNECT_GRACE_MS, promoteOnDaemonRunning: false },
+  );
+
+  // Non-transient error (including ERR_TIMED_OUT) or dev sentinel: always immediate recover.
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, errorCode: ERR_TIMED_OUT, localDaemonRunning: true }),
+    { graceMs: 0, promoteOnDaemonRunning: false },
+  );
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, hostUrl: "https://hk-mac.tail1234.ts.net", errorCode: -105 }),
+    { graceMs: 0, promoteOnDaemonRunning: false },
+  );
+  assert.deepEqual(
+    loadGracePlan({ ...localBase, devSentinel: true, localDaemonRunning: true }),
+    { graceMs: 0, promoteOnDaemonRunning: false },
+  );
+});
+
+test("recoverPollDelayMs ramps 500 -> 1000 -> 2000 -> 3000 ms steady-state", () => {
+  assert.equal(recoverPollDelayMs(-1), 500);
+  assert.equal(recoverPollDelayMs(0), 500);
+  assert.equal(recoverPollDelayMs(1), 1_000);
+  assert.equal(recoverPollDelayMs(2), 2_000);
+  assert.equal(recoverPollDelayMs(3), 3_000);
+  assert.equal(recoverPollDelayMs(10), 3_000);
 });

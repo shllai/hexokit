@@ -9,6 +9,7 @@ import {
   guestNavigationAction,
   isEditorDeeplink,
   isHttpUrl,
+  isSameUrlNavigation,
   parseCanonicalTabUrl,
   resolveHostTabDeeplink,
   validateOpenPath,
@@ -257,4 +258,34 @@ test("resolveHostTabDeeplink matches registered hosts by url or canonicalUrl (ac
     resolveHostTabDeeplink("https://hk-loom2.tail1234.ts.net/board/conductors", list),
     null,
   );
+});
+
+test("isSameUrlNavigation matches identical http(s) URLs (reloads) and rejects distinct targets", () => {
+  assert.equal(
+    isSameUrlNavigation("https://hk-mac.ts.net/hexokit/9", "https://hk-mac.ts.net/hexokit/9"),
+    true,
+  );
+  assert.equal(
+    isSameUrlNavigation("https://HK-MAC.ts.net:443/hexokit/9", "https://hk-mac.ts.net/hexokit/9"),
+    true,
+  );
+  assert.equal(
+    isSameUrlNavigation("http://127.0.0.1:6123/hexokit/9#tty", "http://127.0.0.1:6123/hexokit/9#tty"),
+    true,
+  );
+  assert.equal(
+    isSameUrlNavigation("http://127.0.0.1:6123/hexokit/9", "https://hk-mac.ts.net/hexokit/9"),
+    false,
+  );
+  assert.equal(
+    isSameUrlNavigation("https://hk-mac.ts.net/hexokit/9", "https://hk-mac.ts.net/hexokit/10"),
+    false,
+  );
+  assert.equal(
+    isSameUrlNavigation("https://hk-mac.ts.net/hexokit/9", "https://hk-mac.ts.net/hexokit/9#%2"),
+    false,
+  );
+  assert.equal(isSameUrlNavigation("file:///app/welcome.html", "file:///app/welcome.html"), false);
+  assert.equal(isSameUrlNavigation("", "https://hk-mac.ts.net/hexokit/9"), false);
+  assert.equal(isSameUrlNavigation("not a url", "not a url"), false);
 });

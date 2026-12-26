@@ -42,7 +42,8 @@ const execFileStub = (file, args, options, callback) => {
   if (args[0] === "--version") return answer(null, "hexokit version v0.0.0-e2e\n");
   if (args[0] === "url") return answer(null, `${process.env.RK_E2E_DEAD_ORIGIN}\n`);
   if (args[0] === "daemon" && args[1] === "status") {
-    return answer(null, JSON.stringify({ ok: true, result: { daemon: { running: false } } }));
+    const running = process.env.RK_E2E_DAEMON_RUNNING === "1";
+    return answer(null, JSON.stringify({ ok: true, result: { daemon: { running } } }));
   }
   if (args[0] === "daemon" && args[1] === "start") {
     return startDaemon(process.env.RK_E2E_DEAD_ORIGIN).then(() => answer(null, ""), answer);

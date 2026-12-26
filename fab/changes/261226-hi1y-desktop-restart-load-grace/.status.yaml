@@ -1,0 +1,54 @@
+id: hi1y
+name: 261226-hi1y-desktop-restart-load-grace
+created: 2026-12-26T11:44:27Z
+created_by: sahil87
+change_type: fix
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 13
+    acceptance_completed: 0
+confidence:
+    certain: 6
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 85.0
+        reversibility: 91.7
+        competence: 91.7
+        disambiguation: 85.8
+stage_metrics:
+    intake: {started_at: "2026-12-26T11:44:27Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-26T11:46:07Z", first_started_at: "2026-12-26T11:44:27Z", active_s: 60}
+    apply: {started_at: "2026-12-26T11:46:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T12:00:14Z", first_started_at: "2026-12-26T11:46:07Z", active_s: 847}
+    review: {started_at: "2026-12-26T12:00:14Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T12:00:14Z"}
+prs: []
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-26T12:00:15Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T12:00:15Z

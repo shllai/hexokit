@@ -12,6 +12,9 @@
  * The autostart-failure test points RK_HOST/RK_PORT at its dead origin and
  * preloads `_recover-xk-stub.cjs`, which emulates a successful daemon start
  * and a failed registration without touching the host's real service manager.
+ * The booting-daemon test reuses `_recover-xk-stub.cjs` with
+ * RK_E2E_DAEMON_RUNNING=1 so the initial launch sees a live rk-daemon session
+ * whose HTTP port starts listening only after the connecting overlay appears.
  * The shll-install test points SHLL_HOME at a temp root holding an `rk` stub and
  * launches with the bare PATH of an app opened from the Dock.
  * Each case snapshots RK_HOST and RK_PORT and restores them in afterEach.
@@ -36,11 +39,14 @@ const STALE_PORT_DESCRIBE = "stale-port recovery";
 const UNRESPONSIVE_DESCRIBE = "unresponsive host";
 /** The describe that exercises a failed boot registration after a successful start. */
 const AUTOSTART_DESCRIBE = "autostart failure";
+/** The describe whose local daemon session is live while HTTP starts listening late. */
+const BOOTING_DAEMON_DESCRIBE = "booting daemon grace";
 /** The describe whose only `rk` is in shll's managed bin dir, off PATH. */
 const SHLL_INSTALL_DESCRIBE = "shll install";
 /** The PATH macOS gives an app opened from the Dock or Finder. */
 const GUI_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 let hungServer: { close: () => Promise<void> } | null = null;
+let delayedServer: http.Server | null = null;
 let previousRkHost: string | undefined;
 let previousRkPort: string | undefined;
 
@@ -162,13 +168,19 @@ test.beforeEach(async ({}, testInfo) => {
     }));
   }
   const autostartFixture = testInfo.titlePath.includes(AUTOSTART_DESCRIBE);
-  if (autostartFixture) {
+  const bootingDaemonFixture = testInfo.titlePath.includes(BOOTING_DAEMON_DESCRIBE);
+  if (autostartFixture || bootingDaemonFixture) {
     process.env.RK_HOST = "127.0.0.1";
     process.env.RK_PORT = new URL(deadOrigin).port;
   }
   let launch: Parameters<typeof launchShell>[1] = {};
   if (autostartFixture) {
     launch = { preloads: [join(__dirname, "_recover-xk-stub.cjs")], env: { RK_E2E_DEAD_ORIGIN: deadOrigin } };
+  } else if (bootingDaemonFixture) {
+    launch = {
+      preloads: [join(__dirname, "_recover-xk-stub.cjs")],
+      env: { RK_E2E_DEAD_ORIGIN: deadOrigin, RK_E2E_DAEMON_RUNNING: "1" },
+    };
   } else if (stalePrimaryFixture) {
     const binDir = writeRkStub(join(configHome, "rk-stub-bin"), hostOrigins().a);
     launch = { env: { PATH: `${binDir}:${process.env.PATH ?? ""}` } };
@@ -184,6 +196,10 @@ test.afterEach(async () => {
   await app?.close();
   await hungServer?.close();
   hungServer = null;
+  if (delayedServer !== null) {
+    await new Promise<void>((resolve) => delayedServer!.close(() => resolve()));
+    delayedServer = null;
+  }
   if (previousRkHost === undefined) delete process.env.RK_HOST;
   else process.env.RK_HOST = previousRkHost;
   if (previousRkPort === undefined) delete process.env.RK_PORT;
@@ -446,6 +462,58 @@ test.describe(AUTOSTART_DESCRIBE, () => {
     if (warning === null) throw new Error("autostart warning dialog was not shown");
     expect(warning.message).toBe("The daemon started, but start at boot could not be enabled");
     expect(warning.detail).toContain("sudo loginctl enable-linger parallels");
+  });
+});
+
+test.describe(BOOTING_DAEMON_DESCRIBE, () => {
+  /**
+   * Proves: when a local daemon's tmux session is already running while its
+   * HTTP server is still booting (the `xk update` / restart race), the shell
+   * holds the "Connecting to <host>…" overlay across the transient
+   * ERR_CONNECTION_REFUSED and loads the live host directly once `/api/health`
+   * answers — never flashing `welcome.html?recover=1`.
+   *
+   * Steps:
+   * 1. Launch with `deadOrigin` closed and the rk stub reporting the daemon
+   *    session running (`RK_E2E_DAEMON_RUNNING=1`).
+   * 2. Wait for the topmost visible view to show `Connecting to Dead local…`
+   *    and assert no view has navigated to `welcome.html?recover=1`.
+   * 3. Start an HTTP server on `deadOrigin` answering `/api/health` and `/`.
+   * 4. Assert the host view attaches to `deadOrigin`, renders the booted body,
+   *    dismisses the connecting overlay, and never visits recover mode.
+   */
+  test("a booting local daemon bridges through the connecting overlay without showing recover mode", async () => {
+    const topmost = async (): Promise<string> => {
+      const tree = await viewTree(app);
+      const top = [...tree].reverse().find((view) => view.visible);
+      return top ? decodeURIComponent(top.url) : "";
+    };
+    await expect.poll(topmost, { timeout: READY_TIMEOUT }).toContain("Connecting to Dead local…");
+    expect((await viewTree(app)).some((view) => view.url.includes("welcome.html?recover=1"))).toBe(false);
+
+    const parsed = new URL(deadOrigin);
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/health") {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ status: "ok", hostname: "booting-e2e", tunnel: Number(parsed.port) }));
+        return;
+      }
+      res.setHeader("content-type", "text/html");
+      res.end("<html><body>booted ok</body></html>");
+    });
+    delayedServer = server;
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(Number(parsed.port), parsed.hostname, () => resolve());
+    });
+
+    await expect.poll(() => attachedOrigin(app), { timeout: READY_TIMEOUT }).toBe(deadOrigin);
+    const hostPage = await findPage(app, (url) => url.startsWith(deadOrigin), READY_TIMEOUT);
+    await expect(hostPage.locator("body")).toContainText("booted ok", { timeout: READY_TIMEOUT });
+    await expect.poll(async () => (await viewTree(app)).filter((view) => view.url.startsWith("data:")), {
+      timeout: READY_TIMEOUT,
+    }).toHaveLength(0);
+    expect((await viewTree(app)).some((view) => view.url.includes("welcome.html?recover=1"))).toBe(false);
   });
 });
 

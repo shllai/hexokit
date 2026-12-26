@@ -205,7 +205,10 @@ export async function findPage(
     if (remaining <= 0) {
       throw new Error(`no Playwright page matched within ${timeoutMs}ms`);
     }
-    await app.waitForEvent("window", { timeout: remaining }).catch(() => null);
+    // Cap each wait so an existing view that navigates into `match` (without
+    // creating a new window event, e.g. async dead-host recovery) is spotted
+    // within 150 ms instead of waiting out the full deadline.
+    await app.waitForEvent("window", { timeout: Math.min(remaining, 150) }).catch(() => null);
   }
 }
 

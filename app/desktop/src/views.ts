@@ -20,6 +20,8 @@
  * sender is a webContents, resolve to their view without an origin lookup.
  */
 
+import { isLoopbackOrigin, isSameLoopbackPort } from "./recover";
+
 export interface ViewEntry<H> {
   /** The BrowserWindow id this view is attached to (window-scoped). */
   windowId: number;
@@ -426,4 +428,95 @@ export function watchesHostLoad(nav: NavigationStart): boolean {
   } catch {
     return false;
   }
+}
+
+// ─── Transient load-failure grace window & ramped recover polling ────────────
+
+/**
+ * Chromium net error codes that occur transiently while a daemon is stopping,
+ * restarting, or booting its HTTP/tsnet listener. Deliberately excludes
+ * ERR_ABORTED (-3), ERR_TIMED_OUT (-7, which already spent HOST_LOAD_TIMEOUT_MS
+ * on the connecting overlay), DNS failures (ERR_NAME_NOT_RESOLVED = -105), and
+ * TLS/certificate errors (-200..-299).
+ */
+const TRANSIENT_LOAD_ERROR_CODES: ReadonlySet<number> = new Set([
+  -15,  // ERR_SOCKET_NOT_CONNECTED
+  -21,  // ERR_NETWORK_CHANGED
+  -100, // ERR_CONNECTION_CLOSED
+  -101, // ERR_CONNECTION_RESET
+  -102, // ERR_CONNECTION_REFUSED
+  -104, // ERR_CONNECTION_FAILED
+  -109, // ERR_ADDRESS_UNREACHABLE
+  -324, // ERR_EMPTY_RESPONSE
+]);
+
+export function isTransientLoadError(errorCode: number): boolean {
+  return TRANSIENT_LOAD_ERROR_CODES.has(errorCode);
+}
+
+/** Max wait for a local daemon whose rk-daemon tmux session is already live. */
+export const LOCAL_BOOTING_GRACE_MS = 12_000;
+/** Max wait for a warm local view reloading across the daemon Stop→Start gap. */
+export const LOCAL_HANDOFF_GRACE_MS = 3_000;
+/** Max wait for a remote / *.ts.net host hitting a transient connect error. */
+export const REMOTE_RECONNECT_GRACE_MS = 10_000;
+/** Interval between /api/health probes during the grace window. */
+export const GRACE_POLL_INTERVAL_MS = 300;
+/** Per-probe timeout for /api/health during the grace window. */
+export const GRACE_PING_TIMEOUT_MS = 1_500;
+
+export interface LoadGraceInput {
+  errorCode: number;
+  hostUrl: string;
+  platform: string;
+  devSentinel: boolean;
+  /** Configured local daemon origin from `xk url`, or null when unavailable. */
+  localOrigin: string | null;
+  /** True when `xk daemon status --json` reports the rk-daemon session running. */
+  localDaemonRunning: boolean;
+  /** True when this view previously committed a real (non-recover) host page. */
+  viewHasLoaded: boolean;
+}
+
+export interface LoadGracePlan {
+  /** Milliseconds to hold the connecting overlay while retrying /api/health (0 = recover immediately). */
+  graceMs: number;
+  /** When true (warm local handoff), extend to LOCAL_BOOTING_GRACE_MS if rk-daemon appears. */
+  promoteOnDaemonRunning: boolean;
+}
+
+/**
+ * Decide how long to hold the connecting overlay and retry `/api/health` after
+ * a main-frame `did-fail-load` before falling back to `welcome.html?recover=1`.
+ *
+ * Cold local launches with a genuinely stopped daemon or a stale port return
+ * `0` so dead-host recovery appears immediately; booting local daemons, warm
+ * local reloads, and remote/tsnet hosts bridge restarts behind the overlay.
+ */
+export function loadGracePlan(input: LoadGraceInput): LoadGracePlan {
+  if (!isTransientLoadError(input.errorCode) || input.devSentinel) {
+    return { graceMs: 0, promoteOnDaemonRunning: false };
+  }
+  const isLocalUnix = input.platform !== "win32" && isLoopbackOrigin(input.hostUrl);
+  if (isLocalUnix) {
+    if (input.localOrigin !== null && !isSameLoopbackPort(input.hostUrl, input.localOrigin)) {
+      return { graceMs: 0, promoteOnDaemonRunning: false };
+    }
+    if (input.localDaemonRunning) {
+      return { graceMs: LOCAL_BOOTING_GRACE_MS, promoteOnDaemonRunning: false };
+    }
+    if (input.viewHasLoaded) {
+      return { graceMs: LOCAL_HANDOFF_GRACE_MS, promoteOnDaemonRunning: true };
+    }
+    return { graceMs: 0, promoteOnDaemonRunning: false };
+  }
+  return { graceMs: REMOTE_RECONNECT_GRACE_MS, promoteOnDaemonRunning: false };
+}
+
+/** Ramped delays for the recover-page health poll: fast early, 3 s steady-state. */
+const RECOVER_POLL_RAMP_MS = [500, 1_000, 2_000, 3_000] as const;
+
+export function recoverPollDelayMs(attempt: number): number {
+  const index = Math.max(0, Math.min(Math.trunc(attempt), RECOVER_POLL_RAMP_MS.length - 1));
+  return RECOVER_POLL_RAMP_MS[index];
 }

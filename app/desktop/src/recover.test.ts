@@ -4,6 +4,7 @@ import type { DaemonStatus } from "./local-daemon";
 import {
   canAutostartAtBoot,
   isLoopbackOrigin,
+  isSameLoopbackPort,
   recoverCopy,
   recoverCycleHint,
   recoverFacts,
@@ -139,4 +140,15 @@ test("origin display preserves IPv6 brackets and rejects no input silently", () 
   assert.equal(shortOrigin("http://[::1]:6123"), "[::1]:6123");
   assert.equal(shortOrigin("http://127.0.0.1:6123"), "127.0.0.1:6123");
   assert.equal(isLoopbackOrigin("not a URL"), false);
+});
+
+test("isSameLoopbackPort matches loopback aliases on the same effective port only", () => {
+  assert.equal(isSameLoopbackPort("http://localhost:6123", "http://127.0.0.1:6123"), true);
+  assert.equal(isSameLoopbackPort("http://[::1]:6123", "http://127.0.0.1:6123"), true);
+  assert.equal(isSameLoopbackPort("http://localhost", "http://127.0.0.1:80"), true);
+  assert.equal(isSameLoopbackPort("https://localhost", "https://127.0.0.1:443"), true);
+  assert.equal(isSameLoopbackPort("http://127.0.0.1:3000", "http://127.0.0.1:6123"), false);
+  assert.equal(isSameLoopbackPort("http://127.0.0.1:6123", "https://127.0.0.1:6123"), false);
+  assert.equal(isSameLoopbackPort("https://hk-mac.tail1234.ts.net", "https://hk-mac.tail1234.ts.net"), false);
+  assert.equal(isSameLoopbackPort("not a url", "http://127.0.0.1:6123"), false);
 });
