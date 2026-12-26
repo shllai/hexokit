@@ -234,7 +234,7 @@ func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenB
 			continue
 		}
 		slug := cmp.Or(p.SlugID, p.ID)
-		if slug == "" || seenBound[slug] {
+		if slug == "" {
 			continue
 		}
 		seenBound[slug] = true

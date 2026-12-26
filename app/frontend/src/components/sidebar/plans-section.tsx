@@ -152,7 +152,7 @@ export function PlansSection({
             const needsYou =
               plansConfigured && !plan.error && plan.counts ? plan.counts.needs_you : 0;
             const bindOpen = bindPopoverSlug === plan.slug_id;
-            const isBindingThis = bindingSlug === plan.slug_id;
+            const isBindingAny = bindingSlug !== null;
             const title = plan.name || plan.slug_id;
 
             return (
@@ -256,7 +256,7 @@ export function PlansSection({
                         <button
                           key={ws.name}
                           type="button"
-                          disabled={isBindingThis}
+                          disabled={isBindingAny}
                           onClick={() => void handleBindExisting(plan, ws.name)}
                           className="w-full rounded border border-border bg-bg-card px-2 py-1 text-left text-[11px] text-text-primary hover:border-accent-green/60 hover:text-accent-green disabled:opacity-50 transition-colors cursor-pointer min-h-[24px] coarse:min-h-[36px] truncate"
                         >
@@ -267,7 +267,7 @@ export function PlansSection({
                     <button
                       type="button"
                       data-testid={`sidebar-plan-create-ws-${plan.slug_id}`}
-                      disabled={isBindingThis}
+                      disabled={isBindingAny}
                       onClick={() => handleCreateWorkspace(plan.slug_id)}
                       className="w-full rounded border border-dashed border-accent-green/60 bg-accent-green/10 px-2 py-1 text-left text-[11px] text-accent-green hover:bg-accent-green/20 disabled:opacity-50 transition-colors cursor-pointer min-h-[24px] coarse:min-h-[36px]"
                     >

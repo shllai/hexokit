@@ -30,7 +30,6 @@ import type { WorkspaceBootMode } from "@/lib/workspace-launcher";
  */
 export type CreateWorkspaceOptions = {
   bindPlanSlug?: string;
-  onCreated?: (workspaceName: string) => void;
 };
 
 export function useCreateWorkspace(): (
@@ -55,8 +54,7 @@ export function useCreateWorkspace(): (
       const clearGhost = () => {
         if (ghostId) optimistic?.removeGhost(ghostId);
       };
-      const notifyCreated = () => {
-        opts?.onCreated?.(name);
+      const bindCreatedPlan = () => {
         if (!opts?.bindPlanSlug) return;
         void bindPlan(opts.bindPlanSlug, name)
           .then((res) => {
@@ -78,7 +76,7 @@ export function useCreateWorkspace(): (
             clearGhost();
             markServerPending(name);
             refreshServers();
-            notifyCreated();
+            bindCreatedPlan();
             if (res.windowId) {
               void navigate({
                 to: "/$server/$window",
@@ -106,7 +104,7 @@ export function useCreateWorkspace(): (
       void createWorkspace(name, cwd)
         .then((res) => {
           clearGhost();
-          notifyCreated();
+          bindCreatedPlan();
           const fallbackToInitialTab = () => {
             refreshServers();
             if (res.windowId) {

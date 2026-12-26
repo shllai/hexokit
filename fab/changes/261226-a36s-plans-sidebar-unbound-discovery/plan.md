@@ -132,45 +132,53 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `GET /api/plans` without `include_unbound` returns only bound plans, preserving existing contract
-- [ ] A-002 R1: `GET /api/plans?include_unbound=1` returns both bound and non-terminal unbound Linear projects with live `counts` and `workspaces: []` on unbound rows
-- [ ] A-003 R2: `ListProjects` is cached in memory in `linear.HostCache` with singleflight deduplication and invalidated on refresh/bind; unbound graph hydration runs with bounded concurrency (`planWorkspaceReads`)
-- [ ] A-004 R3: Frontend `listPlans({ includeUnbound: true })`, `bindPlan(slug, server)`, `PlanProvider.plans`, `Plan: Open <name>` (including unbound), and `Panel: Toggle Plans` are wired and working
-- [ ] A-005 R4: `SectionRail` renders `Plans · Boards · Pane · Host` toggles (`Plans` default `true`, persisted under `hexokit-sidebar-section-plans`) with `PlansSectionIcon`
-- [ ] A-006 R5: Top-level collapsible `PLANS` section renders above `BOARDS` (below `FleetStrip`), lists bound (`◈`) and unbound (`◇`) plans, links to `/plan/$id`, shows dashed `Unbound` badge + inline `Bind / Create ▾` disclosure (bind existing non-daemon workspace or `+ Create workspace` with auto-bind)
-- [ ] A-007 R6: Bound `WORK` workspace headers render a subtle clickable sibling `◈` badge (`workspace-plan-badge-${server}`) linking to `/plan/$id`; `FleetStrip` and pinned per-workspace `operator` rows remain intact
-- [ ] A-008 R7: Host Overview `PLANS` zone displays both bound and unbound plan tiles with dashed `Unbound` badge on unbound plans
+- [x] A-001 R1: `GET /api/plans` without `include_unbound` returns only bound plans, preserving existing contract
+- [x] A-002 R1: `GET /api/plans?include_unbound=1` returns both bound and non-terminal unbound Linear projects with live `counts` and `workspaces: []` on unbound rows
+- [x] A-003 R2: `ListProjects` is cached in memory in `linear.HostCache` with singleflight deduplication and invalidated on refresh/bind; unbound graph hydration runs with bounded concurrency (`planWorkspaceReads`)
+- [x] A-004 R3: Frontend `listPlans({ includeUnbound: true })`, `bindPlan(slug, server)`, `PlanProvider.plans`, `Plan: Open <name>` (including unbound), and `Panel: Toggle Plans` are wired and working
+- [x] A-005 R4: `SectionRail` renders `Plans · Boards · Pane · Host` toggles (`Plans` default `true`, persisted under `hexokit-sidebar-section-plans`) with `PlansSectionIcon`
+- [x] A-006 R5: Top-level collapsible `PLANS` section renders above `BOARDS` (below `FleetStrip`), lists bound (`◈`) and unbound (`◇`) plans, links to `/plan/$id`, shows dashed `Unbound` badge + inline `Bind / Create ▾` disclosure (bind existing non-daemon workspace or `+ Create workspace` with auto-bind)
+- [x] A-007 R6: Bound `WORK` workspace headers render a subtle clickable sibling `◈` badge (`workspace-plan-badge-${server}`) linking to `/plan/$id`; `FleetStrip` and pinned per-workspace `operator` rows remain intact
+- [x] A-008 R7: Host Overview `PLANS` zone displays both bound and unbound plan tiles with dashed `Unbound` badge on unbound plans
 
 ### Behavioral Correctness
 
-- [ ] A-009 R5: Yellow `Needs You` pills in `PLANS` sidebar (per-row and aggregate header) and Host Overview render strictly when `needs_you > 0`; zero green or yellow `(0)` pills render anywhere on these surfaces
-- [ ] A-010 R6: Workspace header `◈` badge is a sibling interactive element (never `<button>` inside `<button>`) and does not trigger workspace overview navigation or clip against the coarse 56px status rail
+- [x] A-009 R5: Yellow `Needs You` pills in `PLANS` sidebar (per-row and aggregate header) and Host Overview render strictly when `needs_you > 0`; zero green or yellow `(0)` pills render anywhere on these surfaces
+- [x] A-010 R6: Workspace header `◈` badge is a sibling interactive element (never `<button>` inside `<button>`) and does not trigger workspace overview navigation or clip against the coarse 56px status rail
 
 ### Removal Verification
 
-- [ ] A-011 R6: Legacy boxed `◈ Plan:` rows (`sidebar-plan-row-*`) and their green `Needs You (0)` badges are completely removed from `ServerGroupInner` in `app/frontend/src/components/sidebar/index.tsx`
+- [x] A-011 R6: Legacy boxed `◈ Plan:` rows (`sidebar-plan-row-*`) and their green `Needs You (0)` badges are completely removed from `ServerGroupInner` in `app/frontend/src/components/sidebar/index.tsx`
 
 ### Scenario Coverage
 
-- [ ] A-012 R1: Backend Go unit tests cover default bound-only `GET /api/plans`, `?include_unbound=1` bound + unbound merge, terminal unbound filtering vs bound completed retention, deduplication, and `HostCache` project-list caching
-- [ ] A-013 R5: Frontend Vitest unit tests cover `PlansSection`, `SectionRail`, `useSidebarSectionVisible`, `useGlobalPaletteActions`, `Sidebar` (`WORK` header `◈` badge & removed boxed card), and `HostOverviewPage`
-- [ ] A-014 R5: Playwright E2E tests (`plan-dag.spec.ts`) and `just demo` recordings (desktop 1280×800 and mobile 375×812) pass against the isolated throwaway rig with mandatory Test Intent JSDoc comments
+- [x] A-012 R1: Backend Go unit tests cover default bound-only `GET /api/plans`, `?include_unbound=1` bound + unbound merge, terminal unbound filtering vs bound completed retention, deduplication, and `HostCache` project-list caching
+- [x] A-013 R5: Frontend Vitest unit tests cover `PlansSection`, `SectionRail`, `useSidebarSectionVisible`, `useGlobalPaletteActions`, `Sidebar` (`WORK` header `◈` badge & removed boxed card), and `HostOverviewPage`
+- [x] A-014 R5: Playwright E2E tests (`plan-dag.spec.ts`) and `just demo` recordings (desktop 1280×800 and mobile 375×812) pass against the isolated throwaway rig with mandatory Test Intent JSDoc comments
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R2: `ListProjects` failure on `GET /api/plans?include_unbound=1` logs a warning and degrades gracefully to returning bound plans with HTTP 200; single unbound graph error returns the row with `name`/`url`/`error` without failing sibling plans
-- [ ] A-016 R5: Unconfigured Linear key (`configured: false`) and empty plans list render clean muted hints; inline bind popover handles bind errors via toast, disables during in-flight bind, excludes `rk-daemon`, and dismisses on `Escape` or outside click
+- [x] A-015 R2: `ListProjects` failure on `GET /api/plans?include_unbound=1` logs a warning and degrades gracefully to returning bound plans with HTTP 200; single unbound graph error returns the row with `name`/`url`/`error` without failing sibling plans
+- [x] A-016 R5: Unconfigured Linear key (`configured: false`) and empty plans list render clean muted hints; inline bind popover handles bind errors via toast, disables during in-flight bind, excludes `rk-daemon`, and dismisses on `Escape` or outside click
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New Go and TypeScript code follows surrounding conventions (stroke-SVG idiom in `sidebar/icons.tsx`, `<CollapsiblePanel>` + `controlClass` tokens, type narrowing over `as` casts, no client polling, no `app/desktop/src/` modifications)
-- [ ] A-018 No unnecessary duplication: Reuses existing `linear.Client.ListProjects`, `POST /api/plans/{id}/bind`, `CollapsiblePanel`, `NewSheetHost`, and `useCreateWorkspace` rather than duplicating infrastructure
+- [x] A-017 Pattern consistency: New Go and TypeScript code follows surrounding conventions (stroke-SVG idiom in `sidebar/icons.tsx`, `<CollapsiblePanel>` + `controlClass` tokens, type narrowing over `as` casts, no client polling, no `app/desktop/src/` modifications)
+- [x] A-018 No unnecessary duplication: Reuses existing `linear.Client.ListProjects`, `POST /api/plans/{id}/bind`, `CollapsiblePanel`, `NewSheetHost`, and `useCreateWorkspace` rather than duplicating infrastructure
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant (beyond the planned removal of the boxed `◈ Plan:` row verified under A-011).
+
+## Deferred Findings
+
+- scope — `app/frontend/src/hooks/use-global-palette-actions.ts:999-1070` — Constitution V encourages command-palette parity for user-facing actions; binding an unbound plan is currently reachable via the inline `Bind / Create ▾` disclosure in `PlansSection` without a `Plan: Bind <name>…` palette entry (adding one would require a new requirement).
 
 ## Assumptions
 
