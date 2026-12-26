@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The operator loop runner behind cron's `run: operator-loop` entry. Covers the probe gate, run and check records, the mechanical pass, actionable PR transitions, the answered filter and quiet streaks, brief and launcher, stdout outcome capture, failure notes and notification dedupe, idle-floor rechecks, Activity and restart survival."
+description: "The operator loop runner behind cron's `run: operator-loop` entry. Covers the probe gate, workspace-scoped seeding over host `state.yaml`, run and check records, the mechanical pass, direct `Attempt` and inline-PR judgment transitions, the answered filter and quiet streaks, brief and launcher, stdout outcome capture, failure notes and notification dedupe, idle-floor rechecks, Activity and restart survival."
 ---
 # Operator Loop
 
@@ -8,7 +8,7 @@ description: "The operator loop runner behind cron's `run: operator-loop` entry.
 
 ## Overview
 
-The operator loop is the daemon's scheduled operator: a cron entry of kind `run: operator-loop` ([cron](/hexokit/cron.md) § Operator Loop Entry) fires `operatorloop.Run`, which probes the tracked ledger for free with `operator.Check` ([operator-state](/hexokit/operator-state.md)) and only on a real change launches a run in its own tmux window. The run's wrapper first performs the mechanical autopilot pass ([operator-autopilot](/hexokit/operator-autopilot.md)) and starts a model only when a judgment set remains, handing it the rendered brief on stdin ([operator-brief](/hexokit/operator-brief.md)). Each run leaves durable records, and the cron tick transcribes finished records into the delivery log, so a fresh daemon rebuilds every outcome from files and tmux alone (Constitution II) and a run never depends on the daemon that started it (Constitution VI). `internal/operatorloop` imports `cron`, `operator`, `tmux`, and `riff`; `cron` holds only the nil-safe seams, which `cmd/xk/cron_operator_loop.go` (`wireOperatorLoop`, called from `serve.go`) fills with `Run`, `Transcribe`, `MarkLogged`, `StateFileExists`, and `IdleRecheck`. The `LoopIdleRecheck` seam loads the server's operator ledger and passes the tick's `LoopWindows` snapshot to `operator.PendingIdleRecheck`.
+The operator loop is the daemon's scheduled operator: a cron entry of kind `run: operator-loop` ([cron](/hexokit/cron.md) § Operator Loop Entry) fires `operatorloop.Run`, which probes host `state.yaml` for the entry's workspace with `operator.Check` ([operator-state](/hexokit/operator-state.md)) and only on a real change launches a run in its own tmux window. `StateFileExists(ctx, server)` gates loop seeding so only workspaces with at least one `Attempt`, `Watch`, or `WorkspaceLastCheckAt` entry in `state.yaml` seed an `operator-loop` entry. The run's wrapper first performs the mechanical autopilot pass ([operator-autopilot](/hexokit/operator-autopilot.md)) and starts a model only when a judgment set remains, handing it the rendered brief on stdin ([operator-brief](/hexokit/operator-brief.md)). Each run leaves durable records, and the cron tick transcribes finished records into the delivery log, so a fresh daemon rebuilds every outcome from files and tmux alone (Constitution II) and a run never depends on the daemon that started it (Constitution VI). `internal/operatorloop` imports `cron`, `operator`, `tmux`, and `riff`; `cron` holds only the nil-safe seams, which `cmd/xk/cron_operator_loop.go` (`wireOperatorLoop`, called from `serve.go`) fills with `Run`, `Transcribe`, `MarkLogged`, `StateFileExists`, `IdleRecheck`, and `LoopGC`. The `LoopIdleRecheck` seam loads host `state.yaml` and passes the server label and tick's `LoopWindows` snapshot to `operator.PendingIdleRecheck`.
 
 ## Requirements
 
@@ -114,17 +114,17 @@ The operator's work SHALL be readable as one row per fire, newest first, joined 
 6. On a non-zero exit or no parseable outcome: append `run failed: exit <n> — <≤400-byte detail>` with `--by run` to each `changed` item still in the ledger (removed items are skipped silently, one failure never stops the rest), and — once per failure streak — send a fail-silent push titled `operator run failed` (best-effort — a push error never changes the run's recorded end). For streamed runs with a non-empty `stream.error`, `<detail>` is that whitespace-collapsed structured error (capped at 400 bytes); otherwise `<detail>` is the ≤400-byte whitespace-collapsed log tail after stripping the leading `run-exec:` header line (reporting `no output` when empty). The note is written on every failure; the push is sent only when the newest own line of the run's loop entry in the server's cron log is not itself a failure (`cron.IsLoopFailureOutcome`). The wrapper reads that log read-only through a test seam — the current run's own line is not in it yet (the tick writes it at transcription, and the evaluator suppresses the loop entry while a run window lives), so the newest own line is the preceding fire's — and an empty or unreadable log counts as no streak, so a failure fails toward notifying.
 7. Record the **run-end update** when the run was clean (below), then `ended_at`, `exit_code`, `outcome`, and `stream`/`transcript`.
 
-**Mechanical phase.** The phase reads the record, runs the pass, loads the ledger fresh and computes the judgment set from the record’s `changes`, the pass result, the ledger and the engine queue. It records `pass` before deciding. Any other failure of the phase — a record read, the ledger load, the brief write, the record update, or building the production Env — records the run end (non-zero exit code, empty outcome) and takes the same failure path as a failed launcher (`run failed` note on each changed item plus the once-per-streak push); the start was already recorded.
+**Mechanical phase.** The phase reads the record, runs the pass, loads host `state.yaml` fresh via `operator.HostStatePath()`, and computes the judgment set directly from the record's `changes`, the pass result, and `*operator.State`. It records `pass` before deciding. Any other failure of the phase — a record read, the state load, the brief write, the record update, or building the production Env — records the run end (non-zero exit code, empty outcome) and takes the same failure path as a failed launcher (`run failed` note on each changed item plus the once-per-streak push); the start was already recorded.
 
-**Judgment set.** `judgmentSet` is a pure, table-tested function over the changes, the pass result, the ledger, the set of engine-owned ids (`ExecOptions.OwnedIDs`) and the queue entries. It returns the set and the reasons dropped by quiet-streak suppression. `ExecOptions.QueueEntries` (wired to `autopilot.QueueEntries`) supplies the source PR mode for judgment and the brief’s `queue:` lines. A queue read error is appended to the pass record and the wrapper proceeds without those entries. An item is judgment when:
+**Judgment set.** `judgmentSet` is a pure, table-tested function over the changes, the pass result, `*operator.State`, and the server workspace label. It reads `Attempt` records (including `MergeMode`, `PR.Then`, `PR.Terminal`, `Notes`, `Reported`, `AnsweredNoteAt`, `Quiet`) and `Watch` records directly from `*operator.State` with zero secondary `.autopilot.yaml` reads, and returns the judgment set and the reasons dropped by quiet-streak suppression. An item is judgment when:
 
-- one of its changed reasons is an `agent_state` move to `waiting` or `idle`, an `agent_aged` (rendered `agent_aged <state> <duration>`), `due`, `stale`, `paused`, `unknown_dep`, `note` (rendered `note <at>`: an unanswered user or chat instruction), `failed` (rendered `failed <at>`: the item's newest run note is a failure note — judgment for every item, owned or not, because the mechanical pass already ran and what failed was the model run), a `changed` probe delta on a `github-pr` item that qualifies under the PR transition rules below, a `done` on a `github-pr` item or on any item with a non-empty `then`, or a pane condition (`pane_death`, `pane_mismatch`, `agent_exited`) on an item whose id is not in the engine file; or
+- one of its changed reasons is an `agent_state` move to `waiting` or `idle`, an `agent_aged` (rendered `agent_aged <state> <duration>`), `due`, `stale`, `paused`, `note` (rendered `note <at>`: an unanswered user or chat instruction), `failed` (rendered `failed <at>`: the item's newest run note is a failure note — judgment for every attempt or watch, because the mechanical pass already ran and what failed was the model run), a `changed` probe delta on a `github-pr` watch or an `Attempt` with inline `PR` (ignoring pane-level `change` field transitions) that qualifies under the PR transition rules below, a `done` on a `github-pr` watch, a watch with non-empty `then`, or an `Attempt` with a terminal inline `PR` and non-empty `then`, or a pane condition (`pane_death`, `pane_mismatch`, `agent_exited`) on a `Watch` (attempts are handled mechanically by autopilot); or
 - the pass escalated it (reason `mechanical pass escalation`); or
-- the ledger item carries an unanswered instruction (`operator.PendingInstruction` — [operator-state](/hexokit/operator-state.md) § Conditions) that is **strictly newer than the item's `answered_note_at`** (an empty or unparseable `answered_note_at` answers nothing) and whose `note` condition an earlier fire already reported, so this run's change records do not carry it; the scan lists the item once, never beside a `note` reason it already has.
+- the attempt or watch carries an unanswered instruction (`operator.PendingInstruction` — [operator-state](/hexokit/operator-state.md) § Conditions) that is **strictly newer than the item's `answered_note_at`** (an empty or unparseable `answered_note_at` answers nothing) and whose `note` condition an earlier fire already reported, so this run's change records do not carry it; the scan lists the item once, never beside a `note` reason it already has.
 
 #### Actionable PR transitions
 
-A `changed` reason on a `github-pr` item enters judgment when any row matches or a field-data fallback applies. `prTransitions` holds the field rules and `prChangeNeedsJudgment` applies them.
+A `changed` reason on a `github-pr` watch or an `Attempt` with inline `PR` enters judgment when any row matches or a field-data fallback applies. `prTransitions` holds the field rules and `prChangeNeedsJudgment` applies them.
 
 | Field or mark | New value | Condition |
 |---|---|---|
@@ -135,11 +135,11 @@ A `changed` reason on a `github-pr` item enters judgment when any row matches or
 | `mergeStateStatus` | `DIRTY` | — |
 | `mergeStateStatus` | `CLEAN`, `UNSTABLE`, `HAS_HOOKS` | — |
 | `mergeStateStatus` | `BLOCKED` | Previous value was `CLEAN`, `UNSTABLE` or `HAS_HOOKS` |
-| `mergeStateStatus` | `BEHIND` | The queue item named by `scope.item` currently uses `merge-auto` |
+| `mergeStateStatus` | `BEHIND` | The item is an `Attempt` whose `EffectiveMergeMode()` is `merge-auto` |
 
-A missing `scope.item`, a source outside the queue, or unavailable queue entries leaves the `BEHIND` condition unmet. Autopilot and the wrapper both use `operator.ScopeSourceItem` for the key. The wrapper uses the explicit `first` boolean when present, including `false`. For a legacy entry with field data and no `first`, the wrapper treats it as a first observation when every `from` is null. Missing or empty `fields` sends the reason to judgment, as does a change to any field outside `state`, `isDraft`, `mergedAt`, `mergeable` and `mergeStateStatus`.
+A `github-pr` watch or an attempt in any other merge mode leaves the `BEHIND` condition unmet. The wrapper uses the explicit `first` boolean when present, including `false`. For a legacy entry with field data and no `first`, the wrapper treats it as a first observation when every `from` is null. Missing or empty `fields` sends the reason to judgment, as does a change to any field outside `state`, `isDraft`, `mergedAt`, `mergeable` and `mergeStateStatus`.
 
-Outside a first observation, `mergedAt` alone and the other moves of `mergeable` and `mergeStateStatus` stay in the check record and the run record's `changes` without adding a judgment reason. If judgment is empty after the pass, the wrapper exits mechanically. In every merge mode, done queue items project open PRs through the same ledger path used by hand-tracked PRs. For a tracked PR that merges, the mechanical pass on that fire can release an eligible `merge-auto` successor before the model runs on the PR's `done` edge. See [Operator Autopilot](/hexokit/operator-autopilot.md#requirement-projection-items).
+Outside a first observation, `mergedAt` alone and the other moves of `mergeable` and `mergeStateStatus` stay in the check record and the run record's `changes` without adding a judgment reason. If judgment is empty after the pass, the wrapper exits mechanically. For a tracked `Attempt.PR` that merges, `DeltaDone` reaches judgment directly under the attempt's ID. See [Operator Autopilot](/hexokit/operator-autopilot.md#requirement-inline-pr-tracking).
 
 **Answered filter.** An instruction a clean run has already answered is not a reason to run: a standing `by: user` note ("waits on the user's release") stays pending in the drawer and stays in every brief that includes the item for another reason, but it does not add the item to the judgment set. The check's `note@<at>` condition is unchanged, so each new instruction is still one edge.
 
@@ -149,16 +149,16 @@ Outside a first observation, `mergedAt` alone and the other moves of `mergeable`
 |---|---|
 | `failed` | kind `failed` |
 | the waiting prompt itself | kind `agent_state` ending `→waiting` (its `agent_aged` reminders are suppressible) |
-| a finished PR | kind `done` on a `github-pr` item |
-| a PR change that reaches judgment | kind `changed` on a `github-pr` item, including field-data fallbacks |
-| a pane or agent that died under a user's item | kind `pane_death` / `agent_exited` on an item not in the engine file |
+| a finished PR | kind `done` on a `github-pr` watch or an `Attempt` with terminal `PR` and non-empty `then` |
+| a PR change that reaches judgment | kind `changed` on a `github-pr` watch or an `Attempt` with inline `PR`, including field-data fallbacks |
+| a pane or agent that died under a user's watch | kind `pane_death` / `agent_exited` on a `Watch` (not an `Attempt`) |
 | a pass escalation | `mechanical pass escalation` |
 
-A `failed` condition is offered once per failure. A newer non-failure `by: run` note closes it. The run acknowledges the retry in a `retried after failure:` note or in the diagnosis of its `escalated:` note. See [Operator Run Brief](/hexokit/operator-brief.md#requirement-exit-contract). The wrapper writes the failure note on every `changed` item, so after a launcher failure even items whose changes were mechanical-only (an engine-owned `pane_death`, say) come back as `failed` judgment items on the retry, and the retry run notes them.
+A `failed` condition is offered once per failure. A newer non-failure `by: run` note closes it. The run acknowledges the retry in a `retried after failure:` note or in the diagnosis of its `escalated:` note. See [Operator Run Brief](/hexokit/operator-brief.md#requirement-exit-contract). The wrapper writes the failure note on every `changed` item, so after a launcher failure even items whose changes were mechanical-only (an attempt's `pane_death`, say) come back as `failed` judgment items on the retry, and the retry run notes them.
 
-`stage_advance`, `review_fail`, a `changed` probe delta on a non-PR item, a queue item’s `pane_death`, and `done` on a non-PR item without `then` stay mechanical.
+`stage_advance`, `review_fail`, a `changed` probe delta on a non-PR item (including pane-level `change` transitions on attempts), an attempt's `pane_death`, and `done` on a non-PR item without `then` stay mechanical.
 
-**Brief after the pass.** For a non-empty judgment set the wrapper renders `operator.RenderBrief` from a fresh ledger load with the judgment set as the changed list, forwarding `ExecOptions.CanonicalOrigin` and `ExecOptions.PaneWindows` (wired in `cmd/xk/operator_run_exec.go` to `resolveCanonicalOrigin` and fail-open `tmux.ListPaneWindows`) so affected live pane items carry `- tab_url:` lines, writes it to the run's brief path, and runs the launcher as above; the brief therefore reflects the pass's notes and projections. (261214-a5fo)
+**Brief after the pass.** For a non-empty judgment set the wrapper renders `operator.RenderBrief` from a fresh load of `state.yaml` with the judgment set as the changed list, forwarding `ExecOptions.CanonicalOrigin` and `ExecOptions.PaneWindows` (wired in `cmd/xk/operator_run_exec.go` to `resolveCanonicalOrigin` and fail-open `tmux.ListPaneWindows`) so affected live pane items carry `- tab_url:` lines, writes it to the run's brief path, and runs the launcher as above; the brief therefore reflects the pass's notes, inline PRs, and attempts. (261214-a5fo)
 
 **Launcher environment.** The launcher's `cmd.Env` is the wrapper's environment (`tmux.ChildEnv`) with `$TMUX` restored from `tmux.OriginalTMUX` — `internal/tmux`'s `init()` strips `$TMUX` from every rk process, so without the restore a bare `rk`, `fab`, or `tmux` call in the run resolves to the `default` server — plus `RK_OPERATOR_RUN_LOG=<absolute path of <run-id>.log>` (`operatorloop.RunLogEnv`) and the run's identity, `RK_OPERATOR_RUN=<run-id>` and `RK_OPERATOR_SERVER=<server label>` (`operatorloop.RunEnv`, `ServerEnv`), which gate `xk notify`'s dedupe (§ In-run notification dedupe). The brief additionally names the server with `-L` on every command ([operator-brief](/hexokit/operator-brief.md) § Embedded run rules), so a run does not depend on the ambient `$TMUX`.
 
@@ -246,7 +246,7 @@ Every daemon-originated write is durable before a run launches, and the daemon h
 
 ### The brief is rendered after the pass
 **Decision**: The daemon persists the record with structured changes and reasons; the wrapper renders the brief from a fresh ledger load and the judgment set.
-**Why**: A brief rendered before the pass would describe items the pass is about to change and list items needing no judgment; rendering afterwards shows the notes and projections the pass just wrote and only the items that need a model.
+**Why**: A brief rendered before the pass would describe items the pass is about to change and list items needing no judgment; rendering afterwards shows the notes and inline PR state the pass just wrote and only the items that need a model.
 **Rejected**: Rendering in the daemon and re-rendering after the pass (two renders, one stale); passing the pass result to a launcher-side renderer.
 *Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs
 
@@ -304,11 +304,17 @@ Every daemon-originated write is durable before a run launches, and the daemon h
 **Rejected**: Suppressing in `operator.Check` (the check would need run outcomes, and the dropped reason would vanish from the check record); suppressing every kind (a user must still hear of a failure, a prompt, a merged PR or a dead pane).
 *Introduced by*: 261202-wkzm-operator-condition-lifecycle
 
+### Direct `Attempt` reads in `judgmentSet`
+**Decision**: `judgmentSet` reads `Attempt` records (inline `PR`, `MergeMode`, `Notes`, `Reported`, `Quiet`) and `Watch` records directly from `*operator.State`, and `StateFileExists` checks workspace presence inside `state.yaml` rather than file existence alone.
+**Why**: Eliminates secondary `.autopilot.yaml` side-reads, evaluates inline-PR transitions (`BEHIND` under `merge-auto`, terminal `PR` `done` edges) with zero cross-file lookups, and prevents a single host `state.yaml` from spuriously seeding `operator-loop` entries on unrelated workspaces.
+**Rejected**: Keeping `OwnedIDs` / `QueueEntries` `.autopilot.yaml` parameters on `ExecOptions` or gating `StateFileExists` on `os.Stat(state.yaml)` alone.
+*Introduced by*: 261226-ki7c-unified-host-operator-state
+
 ### Actionable PR changes bypass the quiet streak
-**Decision**: Every `changed` reason that reaches judgment on a `github-pr` item is exempt from quiet-streak suppression.
+**Decision**: Every `changed` reason that reaches judgment on a `github-pr` watch or an `Attempt` with inline `PR` is exempt from quiet-streak suppression.
 **Why**: A `changed` event adds no condition key to `reported`, so the event itself cannot reset the quiet streak. The transition table filters routine moves while the exemption lets a later conflict or merge point reach the run.
 **Rejected**: Exempting conflict rows alone can suppress a real merge opportunity and stall the queue.
-*Introduced by*: 261202-dt2l-operator-conflict-sweep
+*Introduced by*: 261202-dt2l-operator-conflict-sweep; 261226-ki7c-unified-host-operator-state
 
 ### Notify dedupe is env-gated inside `xk notify`
 **Decision**: `xk notify` dedupes only inside an operator run (both run env vars and `--title`), on a 30m · 1h · 2h · 4h ladder per server, title and normalised message.

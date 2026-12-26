@@ -62,20 +62,20 @@ Project policy comes from the `## Policy` (or legacy `## Defaults`) section of t
 | `build` PR closed unmerged | Needs Input |
 | `research`/`prototype` has a `## Result` and the worker is finished or gone | Done |
 | `research`/`prototype` worker finished (`apItem.Done` or `panesKnown && apItem.Pane != "" && !paneAlive(apItem, panes)`) without `## Result` | Needs Input (`ActionEscalate`) |
-| AI `In Progress` issue has no `plan-<key>` (`queueSnapshotKnown`), no live `@rk_win_plan_issue` tab (`tabsKnown`), and no open/merged PR (`prCheckKnown && prState == PRNone` for `build`) | Needs Input (`ActionEscalate`, skipped with a warning on any probe error) |
+| AI `In Progress` issue has no `plan:<ws>:<KEY>` (`queueSnapshotKnown`), no live `@rk_win_plan_issue` tab (`tabsKnown`), and no open/merged PR (`prCheckKnown && prState == PRNone` for `build`) | Needs Input (`ActionEscalate`, skipped with a warning on any probe error) |
 | Autopilot escalation with no live pane for the attempt | Needs Input |
 | Ready AI issue whose unfinished Autopilot item has a live pane or is unspawned without escalation | In Progress (repairs a lost claim) |
 
-Dispatch re-reads the issue, builds an orthogonal `autopilot.Entry` (`runner`: `fab`|`plain`, `deliverable`: `pr` for `build` else `result`, `stack_strategy` and `needs_code_from` from direct same-repo `build` blockers in `In Review` — falling back from `StackStrategyStacked` to `StackStrategyCherryPick` when `len(needs_code_from) > 1` on a diamond DAG — and `auto_merge: policy.Authority == AuthorityDeliver && iss.Kind == KindBuild`), records direct upstream `## Result` SHA-256 hashes and clipped summaries (`MaxGistBytes` = 300 bytes via `internal/textclip`) on `entry.UpstreamResults` (omitting direct upstreams that have no `## Result` at dispatch so an `In Review` stacked build writing its initial result causes no false drift), and enqueues `plan-<key>` with `depends_on: []` into [Autopilot](/hexokit/operator-autopilot.md) **first**. Only after `Enqueue` succeeds does Tick transition Linear to `In Progress`, stamp `@rk_win_plan_issue` on the opened tab, and post the tab URL comment. If `Enqueue` fails (`ErrQueueBusy`, etc.), Linear stays untouched (`Ready`). If `UpdateIssueState` fails transiently after `Enqueue`, Stage 2's `ActionRepairClaim` repairs Linear to `In Progress` on the next pass without duplicate spawns. The queue group is the repo's landing session, else the repo's directory name, so a fresh workspace gets the session created. (vw1l)
+Dispatch re-reads the issue, builds an orthogonal `autopilot.Entry` (`runner`: `fab`|`plain`, `deliverable`: `pr` for `build` else `result`, `stack_strategy` and `needs_code_from` from direct same-repo `build` blockers in `In Review` — falling back from `StackStrategyStacked` to `StackStrategyCherryPick` when `len(needs_code_from) > 1` on a diamond DAG — and `auto_merge: policy.Authority == AuthorityDeliver && iss.Kind == KindBuild`), records direct upstream `## Result` SHA-256 hashes and clipped summaries (`MaxGistBytes` = 300 bytes via `internal/textclip`) on `entry.UpstreamResults` (omitting direct upstreams that have no `## Result` at dispatch so an `In Review` stacked build writing its initial result causes no false drift), and enqueues `plan:<ws>:<KEY>` (`operator.AttemptID(workspace, issueKey)`, whose worktree/branch name derives via `operator.WorktreeNameFor` as `plan-<lower(key)>`) with `depends_on: nil` into [Autopilot](/hexokit/operator-autopilot.md) **first** against `operator.HostStatePath()`. Only after `Enqueue` succeeds does Tick transition Linear to `In Progress`, stamp `@rk_win_plan_issue` on the opened tab, and post the tab URL comment. If `Enqueue` fails (`ErrQueueBusy`, etc.), Linear stays untouched (`Ready`). If `UpdateIssueState` fails transiently after `Enqueue`, Stage 2's `ActionRepairClaim` repairs Linear to `In Progress` on the next pass without duplicate spawns. The queue group is the repo's landing session, else the repo's directory name, so a fresh workspace gets the session created. (vw1l)
 
 During reconcile, drift detection runs on `In Progress` and `In Review` issues after `PRMerged` verification and before `PROpen` auto-merge or `research`/`prototype` completion, so an already-merged PR completes as `Done` while an open drifted PR pauses into `Needs Input` instead of auto-merging under `authority: deliver`. Only the drifted dependent pauses; unrelated parallel branches continue running and dispatching. Orphan `In Progress` escalation runs only when `queueSnapshotKnown`, `tabsKnown` (via optional `Env.PlanTabs` wired to `tmux.ListPlanIssueWindows`), and `prCheckKnown` (for `build`) all succeed. (vw1l)
 
 ### Requirement: Retry of a dead attempt
-Moving an escalated, drift-paused, or closed-PR AI issue back to Ready is a retry. At dispatch, once capacity allows it, Tick partitions a Ready AI issue with an existing `plan-<key>` item ([Autopilot](/hexokit/operator-autopilot.md#requirement-dropping-a-dead-attempt)) by attempt state:
+Moving an escalated, drift-paused, or closed-PR AI issue back to Ready is a retry. At dispatch, once capacity allows it, Tick partitions a Ready AI issue with an existing `plan:<ws>:<KEY>` attempt ([Autopilot](/hexokit/operator-autopilot.md#requirement-dropping-a-dead-attempt)) by attempt state:
 
 - **Live pane or unspawned non-escalated pending item** (`paneAlive`, or `!Done && Pane == "" && len(EscalatedKeys) == 0`): repairs the Linear claim to `In Progress` without duplicating the tab.
-- **Dead unfinished attempt** (`!Done && !paneAlive && (len(EscalatedKeys) > 0 || Pane != "")`): drops `plan-<key>` via `CheckDead`/`DropDead`, preserving recorded `Leftover` (worktree/branch) for escalated, drift-paused, or exited-pane attempts.
-- **Dead finished attempt** (`Done && !paneAlive`, e.g. closed-unmerged PR or `In Review` drift after Autopilot recorded `done_at`): drops `plan-<key>` via `CheckRetryable`/`DropRetryable` and dispatches with an empty `Leftover{}` (fresh worktree, fresh context packet, fresh `UpstreamResults`).
+- **Dead unfinished attempt** (`!Done && !paneAlive && (len(EscalatedKeys) > 0 || Pane != "")`): drops `plan:<ws>:<KEY>` via `CheckDead`/`DropDead`, preserving recorded `Leftover` (worktree/branch) for escalated, drift-paused, or exited-pane attempts.
+- **Dead finished attempt** (`Done && !paneAlive`, e.g. closed-unmerged PR or `In Review` drift after Autopilot recorded `done_at`): drops `plan:<ws>:<KEY>` via `CheckRetryable`/`DropRetryable` and dispatches with an empty `Leftover{}` (fresh worktree, fresh context packet, fresh `UpstreamResults`).
 
 A dry run drops nothing.
 
@@ -88,7 +88,7 @@ A dry run drops nothing.
 - **GIVEN** a daemon killed while a worker's tab opened, and a human who chose Retry
 - **WHEN** the next ticks run
 - **THEN** the issue goes to Needs Input once, with one comment, and nothing is dispatched
-- **AND** after `xk operator autopilot rm plan-<key>` a retry dispatches it
+- **AND** after `xk operator autopilot rm plan:<ws>:<KEY>` a retry dispatches it
 
 ### Requirement: Pushes to the human
 Each pass sends at most one push: the plan completed, a blocker is new on the human frontier, or the plan reached HITL Quiescence (only human blockers are left and no agent runs). It names the top blocker and its unlock count and links to `/<workspace>?plan=queue`. Each event is announced once and forgotten when it ends, so a blocker that returns and a new quiescent spell are announced again. The record is in memory for the daemon's lifetime.
@@ -218,16 +218,16 @@ Known gaps:
 *Introduced by*: 261226-n47q-plan-clear-queue-hitl-clearing
 
 ### Tick infers retries from Ready while `xk plan retry` adds CLI hint support
-**Decision**: Tick infers retries whenever a `Ready` AI issue has a dead `plan-<key>` entry (escalated, non-escalated dead pane, or finished dead attempt), and `xk plan retry <KEY>` posts an optional hint comment and transitions the issue to `Ready`.
+**Decision**: Tick infers retries whenever a `Ready` AI issue has a dead `plan:<ws>:<KEY>` entry (escalated, non-escalated dead pane, or finished dead attempt), and `xk plan retry <KEY>` posts an optional hint comment and transitions the issue to `Ready`.
 **Why**: Moves made directly in Linear Web/Mobile still trigger automatic retry in `Tick` without requiring a custom retry endpoint, while `xk plan retry` gives operators a validated terminal verb with hint recording and AI-only/non-terminal guards.
 **Rejected**: Requiring a separate retry-only daemon route (leaves direct Linear state changes unretried).
 *Introduced by*: 261226-n47q-plan-clear-queue-hitl-clearing
 
-### Persist upstream result snapshots in `.autopilot.yaml`
-**Decision**: Store `UpstreamResults map[string]UpstreamResultSnapshot` (`{hash, summary}`) directly on `autopilot.engineItem` in `.autopilot.yaml`, exposed via `QueueSnapshotItem`.
-**Why**: Satisfies Constitution II (disposable daemon, zero new databases or state files) by keeping retry/drift metadata inside the existing single-writer engine file; storing a clipped summary alongside the SHA-256 hash lets drift pause comments show concrete old-vs-new content even after Linear overwrites the old comment text.
-**Rejected**: Adding a separate sidecar drift-state file (violates single-file engine state and adds cleanup surface) or storing only the hash (cannot show old summary text after Linear edit).
-*Introduced by*: 261226-boq6-plan-guardrails-drift-retry-policy
+### Persist upstream result snapshots on `Attempt` in `state.yaml`
+**Decision**: Store `UpstreamResults map[string]UpstreamResultSnapshot` (`{hash, summary}`) directly on `operator.Attempt` in host `state.yaml` (shared via type alias in `autopilot`), exposed via `QueueSnapshotItem`.
+**Why**: Satisfies Constitution II (disposable daemon, zero new databases or state files) by keeping retry/drift metadata inside the single unified host store; storing a clipped summary alongside the SHA-256 hash lets drift pause comments show concrete old-vs-new content even after Linear overwrites the old comment text.
+**Rejected**: Adding a separate sidecar drift-state file (violates single-file state and adds cleanup surface) or storing only the hash (cannot show old summary text after Linear edit).
+*Introduced by*: 261226-boq6-plan-guardrails-drift-retry-policy; 261226-ki7c-unified-host-operator-state
 
 ### Share one per-project lock for `Project.content` mutations
 **Decision**: `handlePlanAnswer` (`## Decisions So Far`) and `handlePlanPolicy` (`## Policy`) acquire the same per-project mutex key `"content:" + slug` in `s.plans.locks`.
@@ -260,10 +260,10 @@ Known gaps:
 *Introduced by*: 261225-txbf-plan-api-sse-chart-tab
 
 ### Autopilot-first local persist before Linear `In Progress`
-**Decision**: Persist `plan-<key>` atomically into `<ws>.autopilot.yaml` via `Enqueue` before calling Linear `UpdateIssueState(In Progress)`.
-**Why**: Local persist under Autopilot's single-writer pass lock is atomic and idempotent; a crash between local persist and Linear write is self-healed on the next tick by `ActionRepairClaim` with zero duplicate spawns, eliminating stranded `In Progress` claims when `Enqueue` or rollback fails.
+**Decision**: Persist `plan:<ws>:<KEY>` atomically into host `state.yaml` via `Enqueue` before calling Linear `UpdateIssueState(In Progress)`.
+**Why**: Local persist under Autopilot's per-workspace pass lock and `state.yaml.lock` is atomic and idempotent; a crash between local persist and Linear write is self-healed on the next tick by `ActionRepairClaim` with zero duplicate spawns, eliminating stranded `In Progress` claims when `Enqueue` or rollback fails.
 **Rejected**: Claiming Linear `In Progress` before `Enqueue` with a retry-loop rollback (strands issues in `In Progress` if the process crashes or Linear is unreachable during rollback).
-*Introduced by*: 261226-vw1l-plan-autopilot-contract-reject-explainability
+*Introduced by*: 261226-vw1l-plan-autopilot-contract-reject-explainability; 261226-ki7c-unified-host-operator-state
 
 ### Gate orphan escalation on healthy probes and fall back on diamond DAGs
 **Decision**: Escalate an `In Progress` AI issue as orphaned only when `queueSnapshotKnown`, `tabsKnown` (`Env.PlanTabs`), and `prCheckKnown` (for `build`) all succeed with negative findings, require `apItem.Pane != "" && !paneAlive(apItem, panes)` for uncompleted `research`/`prototype` workers without `## Result`, and fall back from `StackStrategyStacked` to `StackStrategyCherryPick` when a `stacked-prs` build has multiple `In Review` same-repo blockers.

@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The `xk operator autopilot` queue engine in `internal/autopilot`. Covers the pass lock and engine file, orthogonal execution fields (`runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge`), pane projections, derived statuses and X0/X1/Q1–Q5 rules, result-deliverable completion, `needs_code_from` ancestry skip/stack/cherry-pick, wt-pinned spawn/respawn, PR projection, and escalations."
+description: "The `xk operator autopilot` execution engine in `internal/autopilot`. Covers per-workspace pass locks over host `state.yaml`, orthogonal execution fields (`runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge`), `WorktreeNameFor`, derived statuses and Q1–Q5 rules, inline `Attempt.PR` tracking, result-deliverable completion, `needs_code_from` ancestry skip/stack/cherry-pick, wt-pinned spawn/respawn, and escalations."
 ---
 # Operator Autopilot
 
@@ -8,175 +8,146 @@ description: "The `xk operator autopilot` queue engine in `internal/autopilot`. 
 
 ## Overview
 
-`internal/autopilot` (`app/backend/internal/autopilot`, CLI in `cmd/xk/operator_autopilot.go` and `operator_autopilot_admin.go`) is the operator's deterministic queue engine: the readiness, wt-fetched spawn, one respawn and completion choreography that has exactly one right answer. The engine owns its intent in its own file, `<slug>.autopilot.yaml` beside the operator ledger, written only by `xk operator autopilot` verbs while they hold the pass lock. The ledger ([operator-state](/hexokit/operator-state.md)) holds only **projection items** for engine work: the pane binding and identity a user sees in `track list`, the notes, and the facts `xk operator check` records. Every pass re-derives what to do from the engine file, the projections and facts read from tmux, git and GitHub, then acts. Statuses are derived, never stored; behaviour is a row in one data table. The operator-loop wrapper runs a pass before any model call ([operator-loop](/hexokit/operator-loop.md)), and chat runs the same verbs; the daemon never runs one. An escalation is a `by: run` note on the item's projection plus a notification.
+`internal/autopilot` (`app/backend/internal/autopilot`, CLI in `cmd/xk/operator_autopilot.go` and `operator_autopilot_admin.go`) is the operator's deterministic execution engine: wt-fetched spawn, one respawn, completion recording, and inline PR tracking for `Attempt` records. It reads and writes `operator.Attempt` records directly inside host `state.yaml` ([operator-state](/hexokit/operator-state.md)), scoped to `attempt.Workspace == env.Server` and serialized per workspace by `pass-<ws>.lock`. There is no separate engine file and no projection sync. Every pass re-derives what to do from `state.yaml` plus facts read from tmux, git, and GitHub, then acts. Statuses are derived, never stored; behavior is a row in the `Q1`–`Q5` table. The operator-loop wrapper runs a pass before any model call ([operator-loop](/hexokit/operator-loop.md)), and chat runs the same verbs; the daemon never runs one. An escalation appends a `by: run` note directly onto `attempt.Notes` plus a notification.
 
-The engine manages the queue and projects each done item's open PR as a `github-pr` ledger item the loop can observe (§ Projection items). The operator run readies, arms, merges and restacks PRs and handles red checks and conflicts. The merge mode shapes spawn and governs the run's merge authority (§ Merge mode).
+The engine tracks each done attempt's open PR inline on `Attempt.PR` (§ Inline PR tracking). The operator run readies, arms, merges, and restacks PRs and handles red checks and conflicts.
 
 ## Requirements
 
 ### Requirement: Verbs and exit codes
 
-`xk operator autopilot` has seven children, each with `-L/--server` (default: the caller's server from `$TMUX`) and `--json` (the shared `{"ok":true,"result":{…}}` envelope): `queue`, `step`, `stop`, `status`, `rm`, `resume`, `pause`. `queue` takes a JSON array on stdin; `rm <id>`, `resume <id>` and `pause <id>` take one engine item id. `queue`, `step`, `stop`, `rm`, `resume` and `pause` take the pass lock; `status` takes none and writes nothing; `queue --dry-run` and `step --dry-run` read but neither write nor lock. No verb waits for CI. Exit codes: 0 ok (a `busy` result included, except `queue`), 1 operational (state file busy or unreadable, a state write failed, a gh lookup failed, `queue` finding the lock held), 2 usage or invalid input. Human output caps every list at 20 entries with an exact total, a truncation notice and `--all`; `--json` is always complete. `step --dry-run` prints each decided row as an action `dry-run: <action> <item> (<row>)` (e.g. `dry-run: spawn ab12 (Q2)`) and lists no waits. Help text states exactly what the implementation does, pinned by CLI tests.
+`xk operator autopilot` has seven children, each with `-L/--server` (default: the caller's server from `$TMUX`) and `--json` (the shared `{"ok":true,"result":{…}}` envelope): `queue`, `step`, `stop`, `status`, `rm`, `resume`, `pause`. `queue` takes a JSON array on stdin; `rm <id>`, `resume <id>` and `pause <id>` take one attempt id. `queue`, `step`, `stop`, `rm`, `resume` and `pause` take the workspace pass lock; `status` takes none and writes nothing; `queue --dry-run` and `step --dry-run` read but neither write nor lock. No verb waits for CI. Exit codes: 0 ok (a `busy` result included, except `queue`), 1 operational (state file busy or unreadable, a state write failed, a gh lookup failed, `queue` finding the lock held), 2 usage or invalid input. Human output caps every list at 20 entries with an exact total, a truncation notice and `--all`; `--json` is always complete. `step --dry-run` prints each decided row as an action `dry-run: <action> <item> (<row>)` (e.g. `dry-run: spawn plan:ws:AB12 (Q2)`) and lists no waits. Help text states exactly what the implementation does, pinned by CLI tests.
 
-`Env` is the engine's seam set: a `Runner` (argv-slice `exec.CommandContext` with a per-class timeout — git/gh/wt 30s, fab 10s), a `Spawner`, a `Panes` snapshot (`Snapshot` and `PID`), a `Session` resolver, the state path, a clock, and `Notify func(ctx, title, body)`. The engine never injects text into a pane. `cmd/xk` builds one production Env for `step`, `queue`, `stop`, `rm`, `resume`, `pause` and the run wrapper, wiring `Notify` to `sendNotify`; tests may pass nil. Git behaviour is tested against real temp repos (bare origin plus clones) with a hermetic git identity pinned by `main_test.go`; `gh` and `fab` go through a scripted runner fake.
+`Env` is the engine's seam set: a `Runner` (argv-slice `exec.CommandContext` with a per-class timeout — git/gh/wt 30s, fab 10s), a `Spawner`, a `Panes` snapshot (`Snapshot` and `PID`), a `Session` resolver, `StatePath` (defaulting to `operator.HostStatePath()`), `Server` (workspace label), a clock, `Notify func(ctx, title, body)`, and `ReportPlanDone`. The engine never injects text into a pane. `cmd/xk` builds one production Env for `step`, `queue`, `stop`, `rm`, `resume`, `pause` and the run wrapper, wiring `Notify` to `sendNotify`; tests may pass nil. Git behaviour is tested against real temp repos (bare origin plus clones) with a hermetic git identity pinned by `main_test.go`; `gh` and `fab` go through a scripted runner fake.
 
-### Requirement: Engine state file
+### Requirement: Host state storage
 
-The engine's stored state lives in `<state>/hexokit/operator/<slug>.autopilot.yaml`, derived from `Env.StatePath` the way `<slug>.autopilot.lock` is. It is written with mode `0600` through `internal/fsatomic`, and only by the lock-holding verbs (`queue`, `step`, `stop`, `rm`, `resume`, `pause`); no write path exists outside a held lock, and `--dry-run` writes nothing. The file carries `version: 1`, `migrated` once the one-time move has completed, and one ordered list, `queue`, whose order is execution order. A **queue item** is keyed by `id` and carries `queue` (the queue id), `merge_mode`, `task` | `change` | `bare`, `plain`, `runner` (`fab`|`plain`), `deliverable` (`pr`|`result`), `needs_code_from`, `stack_strategy` (`none`|`stacked`|`cherry-pick`), `auto_merge` (`*bool`), `base`, `repo`, `stop_stage`, `depends_on`, `paused`, `spawning`, `respawned`, `skipped`, the spawn binding `pane`/`session`/`branch`/`worktree`, `base_sha` (the commit wt cut the branch from, optional), `reuse_worktree`/`reuse_branch`, `failed_worktree`, `spawned_by`, `projected`, `pr_tracked`, `done_at`, `escalated`, `upstream_results` (optional map of upstream issue keys to `{hash, summary?}` snapshots recorded programmatically by Plan Machine at dispatch, omitted from stdin `ParseEntries` JSON and ledger projections, preserved across `applyEngineItem`, and exposed on `QueueSnapshotItem`), `added_at` and `updated_at`. `pr_tracked` records how the item's PR was handled. It holds the tracking ledger item's id or the terminal marker `merged` or `closed`. An empty marker is omitted from the engine file. The marker stays in the engine file and serves as the Q1 tracking guard. The optional `plan_done` map stores the newest reported `done_at` for each group. Reporting prunes a group’s marker when the queue has no items in that group. (vw1l)
+Execution state lives directly on `Attempt` records and `plan_done` in host `<state>/hexokit/operator/state.yaml` (`version: 2`, mode `0600` via `operator.Mutate` and `fsatomic`, never holding `state.yaml.lock` across subprocesses). Every `Attempt` belongs to a workspace (`Workspace`), uses canonical key `plan:<ws>:<KEY>` for Plan Machine dispatches (or a validated custom ID), and carries `queue`, `group`, `merge_mode`, `task` | `change` | `bare`, `plain`, `runner` (`fab`|`plain`), `deliverable` (`pr`|`result`), `needs_code_from`, `stack_strategy` (`none`|`stacked`|`cherry-pick`), `auto_merge` (`*bool`), `base`, `repo`, `stop_stage`, `paused`, `spawning`, `respawned`, `skipped`, runtime binding `pane`/`pane_pid`/`session`/`branch`/`worktree`/`base_sha`, `reuse_worktree`/`reuse_branch`, `failed_worktree`, `spawned_by`, `stage`, `agent`, `done_at`, `escalated`, `upstream_results` (shared `operator.UpstreamResultSnapshot`), inline `pr` (`*operator.AttemptPR`), `reported`, `quiet`, `answered_note_at`, `notes`, `checked_at`, `unchanged`, `failures`, `added_at`, and `updated_at`. `plan_done` maps `<workspace>:<group>` to the newest reported `done_at` timestamp (pruned when the workspace's queue has no remaining items in that group).
 
-Reads are tolerant in both directions — unknown fields are ignored, an item without `base_sha` loads, and `status --json` never carries the key — and a missing file reads as an empty engine; `status` on a server with no file reports an empty queue and creates nothing. A file that still carries `prs:` or `fixes:` lists, or item keys no longer in the schema, loads without error and the next locked write drops them. Non-monotone facts — PR state, merged, checks — are never stored; they are read fresh every pass (`pr_tracked` records what handled the PR, and no decision reads PR state back from it). Writes are durable before a verb returns (Constitution II). Engine decisions read a ledger item only for the projection facts below, never its `scope` for anything else. `OwnedIDs` returns queue item ids only, so any other ledger item — a `github-pr` item named `pr-<n>` included — is an ordinary ledger item that `track` verbs and the judgment set treat as such.
+Non-monotone PR facts (`state`, `mergedAt`, `mergeable`, `isDraft`, `mergeStateStatus`) are probed by `operator.Check` onto `Attempt.PR.Last` and read fresh every pass; `Attempt.PR.Terminal` (`"merged"` | `"closed"`) marks a finished PR. `OwnedIDs` returns attempt IDs for the workspace. Legacy `<slug>.autopilot.yaml` and `<slug>.yaml` files are folded into `state.yaml` once by `operator.MigrateLegacy` ([operator-state](/hexokit/operator-state.md)).
 
-**One-time move.** Every lock-holding verb runs the migration until it has completed once; the engine file's `migrated: true` marks completion, and from then on a ledger scope key written later (`queue`, `merge_mode`) never creates engine work. The move absorbs ledger `pane` items carrying `scope.queue` or a non-null `scope.merge_mode`; an ordinary pane item with a `depends_on` edge is never absorbed, and a `github-pr` item stays in the ledger untouched whatever its scope. Their engine keys and `depends_on` are copied into the engine file (an id already present keeps the engine file's values), the engine file is written first, then one locked ledger write strips the engine keys, sets `depends_on: []`, and drops a migrated queue item that has no pane and no notes. A crash between the two writes is repaired by the next verb; a ledger with nothing to move writes nothing to it.
+#### Scenario: Unified state.yaml without sidecar engine files
+- **GIVEN** a host with no `<slug>.autopilot.yaml`
+- **WHEN** `xk operator autopilot queue` writes items for workspace `ws`
+- **THEN** `state.yaml` exists with mode `0600` holding the new `Attempt` records with `workspace: ws`, and no `.autopilot.yaml` file is created
 
-#### Scenario: Engine file beside the ledger
-- **GIVEN** a server with no `<slug>.autopilot.yaml`
-- **WHEN** `xk operator autopilot queue` writes items
-- **THEN** the file exists with mode `0600` and the ledger holds no engine key
+### Requirement: Inline PR tracking
 
-#### Scenario: Legacy engine file
-- **GIVEN** an engine file with a queue item carrying `halted: true` and `recovery: [ci-fix]`, a `prs:` list with `pr-41` and a `fixes:` list with `fix-1`
+Row `Q1` (`ActionRecordDone`) records `Attempt.DoneAt` when unset and, while `needsPRTrack(a)` holds (`EffectiveDeliverable() != DeliverableResult && a.PR == nil`), looks up the finished attempt's branch PR and records it inline on `Attempt.PR` directly in `state.yaml` (no separate `pr-<n>` watch is created).
+
+- `trackPR` runs `gh pr view <branch> --json number,url,state,headRefName` in `a.Repo` using `itemBranch(st, a)` (`st.BranchMap[a.Change].Branch` when non-empty, else `a.Branch`).
+- The guard compares `headRefName` to the expected branch before persisting `Attempt.PR`. A missing or mismatched head leaves `Attempt.PR` nil and escalates once per key.
+- With a matching head:
+  - `MERGED` writes `&operator.AttemptPR{Number: v.Number, Terminal: "merged"}`.
+  - `CLOSED` writes `&operator.AttemptPR{Number: v.Number, Terminal: "closed"}`.
+  - `OPEN` resolves `owner/name` via `gh repo view --json nameWithOwner -q .nameWithOwner`, derives `Then` via `a.EffectiveAutoMerge()` (`merge-auto: ready and merge this PR when its required checks are green` when true, `watch: route conflicts and red checks to the authoring agent; merge only on the user's word` when false), writes `&operator.AttemptPR{Number: v.Number, RepoNWO: nwo, CheckEvery: "5m", DoneWhen: 'state == "MERGED"', Then: then, Last: {}}` onto `Attempt.PR`, and reports `ActPRTracked` (`pr-<n>`).
+- A `no pull requests found` result or unhandled state leaves `Attempt.PR` nil for a quiet retry on the next pass. A failed state write escalates and leaves `Attempt.PR` nil.
+- `operator.Check` probes `Attempt.PR` directly while `a.IsDone() && a.PR != nil && a.PR.Terminal == ""` and `!a.Paused` ([operator-state](/hexokit/operator-state.md)).
+
+#### Scenario: Inline PR tracking
+- **GIVEN** a done attempt `plan:ws:A1` on branch `plan-a1` whose PR #41 is `OPEN` in `owner/name`
 - **WHEN** `step` runs
-- **THEN** it succeeds, the queue item is managed normally, the rewritten file holds no `prs`, `fixes` or removed keys, and `OwnedIDs` contains neither `pr-41` nor `fix-1`
-
-### Requirement: Projection items
-
-The ledger holds only projections of engine work. A `pane` projection (id = the queue item id) is added when a spawn or respawn attaches a pane, carrying `pane`, `session`, `repo`, `change`, `branch`, `stop_stage`, `spawned_by`, and no engine key, with `depends_on: []`. The engine's view of an item (`engineView`) overlays onto the engine record the pane facts only the check learns (`overlayPaneFacts`): the `change` a raw-task spawn acquired from `/fab-new`, the `stage`, and the branch `branch_map[<change>]` records — `/fab-new` renames the spawn-time branch to the change name, so the engine's own `branch` goes stale and every reader (respawn, cherry-pick sources, status, the projection write-back) takes the view's. After a successful projection write the engine records `projected: true` on its item; a spawned engine item with `projected` unset and no ledger item is re-projected idempotently (row X1). The engine writes nothing to a ledger item except the projection keys and escalation notes; the one other ledger write is adding a tracked-PR item (below). `xk operator check` fields (`reported`, `done_at`, conditions) are facts the engine reads and never writes.
-
-The engine observes projections as external facts:
-
-- **Removed** — an engine item with `projected: true` and no ledger item escalates once (`projection removed: <id>`, notify and result line, no ledger note, row X0). The engine keeps managing the item from its own state and never re-adds the projection, including on `respawn`, which records the new binding in the engine file only. A removed projection on a done item is routine cleanup and does not escalate.
-- **Paused** — a paused queue projection derives queue status `paused`; queue `paused` is the engine's `paused` OR the projection's, so a projection never clears the engine's pause (`stop`'s pause holds for an item with an identity-only projection), and a view-only overlay value is never written back into an engine item — except that a queue item's next guarded write stores the overlaid `change` and `branch` (`engineItemFromTracked` copies them from the view), which is what keys the projection write-back's `branch_map` entry by change; `stage` is never stored.
-- **Identity-only** — an escalation on a queue item with no projection yet first adds a `pane` projection with no `pane` key to hold the note; the later spawn binds the pane onto that same item.
-- **Completion** — pane liveness for `spawned`, `dead` and `spawn-unknown` reads the engine file's own binding; completion reads rk's pane map and the projection's `done_at`. An observed completion from either source is cached as `done_at` in the engine file, and Q1's guard keys on the engine file's own `done_at`, never on the overlaid view, so removing a projection after its pane closed never turns a finished item into `dead` or respawns it.
-
-**Tracked PR (`pr-<n>`).** Row Q1 projects an open PR for a done queue item in any merge mode. A new projection is built with `operator.NewGitHubPRItemWithExtraFields` and carries the following values.
-
-- `kind: github-pr`, `depends_on: []` and `scope {repo, pr, change, item}`. `repo` is the queue item's repo, `pr` the PR number, `change` the queue item's effective change (possibly empty) and `item` the source queue item's id. The run looks up that queue item's current mode for merge authority. See [Operator Run Brief](/hexokit/operator-brief.md#merging).
-- The shell probe is `gh pr view <n> --repo <owner/name> --json state,mergedAt,mergeable,isDraft,mergeStateStatus`. The engine gets `owner/name` from `gh repo view --json nameWithOwner -q .nameWithOwner`, validates it and caches it per repo for the pass.
-- `check_every: 5m` and `done_when: state == "MERGED"`.
-- `then` is gated by `effectiveAutoMerge(src)` (`*src.AutoMerge` when set, falling back to `merge_mode == merge-auto` for legacy entries lacking `auto_merge`): when true it reads `merge-auto: ready and merge this PR when its required checks are green`; when false it reads `watch: route conflicts and red checks to the authoring agent; merge only on the user's word`. Items with `deliverable == "result"` return `false` from `needsPRTrack`, so Q1 never probes `gh pr view` or projects a `github-pr` item for them. (vw1l)
-
-The locked ledger write checks that the source still exists in the engine file and reports `changed externally; skipped` if it has left. A `github-pr` item tracking the same `scope.pr` in the same repo (`samePath`) is reused with its existing `then` and `scope`. The engine chooses `then` only when it creates the projection. For a new item it takes the first free id across both the ledger and the queue in the order `pr-<n>`, `pr-<repo base name>-<n>`, then `-2`, `-3`, … on the latter form. After creation or reuse, it sets `pr_tracked` to the ledger id and reports a `pr-tracked` action (`ActPRTracked`). A failed ledger write escalates and leaves the marker unset.
-
-`trackPR` runs `gh pr view <branch> --json number,url,state,headRefName` in the item's repo, using the engine view's `itemBranch`. The guard compares the head branch name exactly before creating a projection or recording a terminal marker. A missing or different head leaves `pr_tracked` empty and reports a PR-tracking escalation. With a matching head, `OPEN` projects the PR. `MERGED` and `CLOSED` set only the corresponding `merged` or `closed` marker. A `no pull requests found` result or an unhandled state leaves the marker empty for a quiet retry on the next pass.
-
-`track` verbs manage the projection as an ordinary ledger item. A `track rm` of the PR item leaves the source's `pr_tracked` set, which prevents Q1 from projecting it again.
-
-#### Scenario: Removed projection
-- **GIVEN** a spawned queue item whose projection the user removed with `track rm`
-- **WHEN** a pass runs twice
-- **THEN** one `projection removed: …` escalation is notified on the first pass only, and no projection is re-added
-
-#### Scenario: Tracked PR
-- **GIVEN** a done queue item `a` in any merge mode on branch `a-branch` whose PR #41 is `OPEN` in `owner/name`
-- **WHEN** `step` runs
-- **THEN** the ledger holds `pr-41` with the probe, `check_every`, `done_when`, `then` and scope above, `a`'s `pr_tracked` is `pr-41`, the result has a `pr-tracked` action for `a`, and a second `step` reads no PR for `a` and adds nothing
+- **THEN** `plan:ws:A1` carries `pr: {number: 41, repo_nwo: owner/name, check_every: "5m", done_when: 'state == "MERGED"', then: …}`, no separate `pr-41` watch exists in `watches`, `ActPRTracked` reports `pr-41`, and a second `step` skips `trackPR` for `plan:ws:A1`
 
 #### Scenario: No PR yet, or an ended PR
-- **GIVEN** a done queue item whose branch has no PR
+- **GIVEN** a done attempt whose branch has no PR
 - **WHEN** `step` runs
-- **THEN** nothing is added, no marker is written and nothing is escalated; the next pass reads the PR again and tracks it once it exists
-- **AND** a PR that reads `MERGED` or `CLOSED` adds no item and sets `pr_tracked` to `merged` or `closed`
+- **THEN** `pr` remains nil and nothing is escalated; the next pass retries once it exists
+- **AND** a PR that reads `MERGED` or `CLOSED` sets `pr.terminal` to `merged` or `closed`
 
 ### Requirement: Single-writer pass lock
 
-`Step`, `Enqueue`, `Stop`, `Remove`, `Resume` and `Pause` each take an exclusive, non-blocking `flock` (`LOCK_EX|LOCK_NB`) on `<state dir>/<slug>.autopilot.lock` — beside the state file, same directory and `cron.FabOperatorSlug` slug — for the whole verb, the migration included. A caller that finds it held writes nothing and returns `Busy: true`: exit 0, one human line saying another autopilot pass is running on this server and to retry later, `"busy":true` in `--json`. `queue` is the exception: it prints `busy: another autopilot pass is running on this server; queue not written, retry` and exits 1, so a caller never mistakes an unwritten queue for a queued one. The OS releases a `flock` when the process dies, so a crash never leaves the lock held. The lock is per server. The ledger's sidecar lock is separate and never held across a subprocess; every ledger write loads fresh state under it and merges by item id, so `xk operator track`, `xk operator check` and the daemon keep writing the ledger concurrently and external writes win. The pass lock serialises engine passes and is what makes the engine file single-writer.
+`Step`, `Enqueue`, `Stop`, `Remove`, `Resume` and `Pause` each take an exclusive, non-blocking `flock` (`LOCK_EX|LOCK_NB`) on `<state dir>/pass-<ws>.lock` (`0600`, beside `state.yaml`) for the whole verb. Distinct workspaces execute passes concurrently without blocking each other. A caller finding its workspace lock held writes nothing and returns `Busy: true`: exit 0, one human line saying another autopilot pass is running on this server and to retry later, `"busy":true` in `--json`. `queue` is the exception: it prints `busy: another autopilot pass is running on this server; queue not written, retry` and exits 1. The OS releases a `flock` when the process dies, so a crash never leaves the lock held. `state.yaml.lock` is separate and never held across a subprocess; every `operator.Mutate` loads fresh state inside the lock and updates atomically, so `xk operator track`, `xk operator check`, the daemon, and concurrent workspace passes never lose writes.
 
-- **GIVEN** a process holds the lock **WHEN** `step`, `stop`, `rm` or `resume` runs **THEN** it returns `busy`, makes no state write and runs no git/gh/wt/fab/tmux mutation
-- **GIVEN** a pass returned, normally or with an error **WHEN** the next pass runs **THEN** it acquires the lock
+- **GIVEN** a process holds `pass-ws1.lock` **WHEN** `step`, `stop`, `rm` or `resume` runs on `ws1` **THEN** it returns `busy`, makes no state write and runs no git/gh/wt/fab/tmux mutation
+- **GIVEN** a process holds `pass-ws1.lock` **WHEN** `step` runs on `ws2` **THEN** `ws2` acquires `pass-ws2.lock` and completes without waiting for `ws1`
 
 ### Requirement: Pass shape
 
-The pass used by `step`, `queue`, `stop`, `rm`, `resume`, and the operator run wrapper runs under the pass lock:
+The pass used by `step`, `queue`, `stop`, `rm`, `resume`, and the operator run wrapper runs under the workspace pass lock:
 
-1. **Observe** — load the engine file and the ledger, take one pane snapshot, and read facts only for items that can act. Completion, for each unfinished queue item with a pane: a `deliverable: "result"` item completes when `panesKnown` is true and the pane is gone or its `AgentState` is `idle`, `stopped`, or `exited` (never calling `plainAgentDone` / `gh pr view`); a fab item's pane stage reaching `ship` or its `stop_stage`; a plain-agent PR item's (a task queued `plain` or `runner: plain`, or any task in a repo without `fab/`) branch PR merged, or open with required checks not pending (`gh pr view <branch> --json url,state`, then `gh pr checks <branch> --required --json state`). Readiness, for each unfinished, unpaused queue item with dependencies: a same-repo dependency with null `stop_stage` and non-`result` deliverable needs its PR to exist (`gh pr view <branch> --json url`), and a merge-auto PR barrier dependency (`deliverable != "result"`) needs its PR `MERGED` (`gh pr view <branch> --json url,state` in the dependency's own repo). Both are per-pass facts on the item's `queueFacts`. A branch with no PR is a normal held state ("no pull requests found"); any other failed read escalates (`dependency <id> PR lookup failed: …`, `completion PR lookup failed: …`, `completion checks lookup failed: …`) and the item is held or not done for the pass, with no other item blocked; a dependency with no recorded branch escalates `dependency <id> has no branch recorded`. The read-only `status` view runs the same reads and stays silent on "no pull requests found". (vw1l)
-2. **Derive** — a queue status per engine queue item: first match, pure.
-3. **Decide** — `decide(state, facts)` is pure (no I/O, no `ctx`) and walks the package-level rule table; at most one decision per item, first matching row in table order, in engine order. Every (merge mode, queue status) has a row or an explicit entry in the wait table; a combination with neither is reported as `unmatched` and never acted on (a table test enumerates every reachable combination).
-4. **Execute** — one executor per typed action (`record-done`, `spawn`, `respawn`, `skip`, `escalate`, `re-project`) in engine order. No action sees another's effect through a status: a successor acts on the next pass. A hard error in one executor does not stop later actions.
-5. **Report completed plans** — re-read the stored queue and publish eligible group completions. The pass joins execution and reporting errors.
+1. **Observe** — load `state.yaml` via `operator.Load`, take one pane snapshot, and evaluate completion for each unfinished attempt in `workspace` with a live or recorded pane: a `deliverable: "result"` attempt completes when `panesKnown` is true and the pane is gone or its `AgentState` is `idle`, `stopped`, or `exited` (never calling `plainAgentDone` / `gh pr view`); a fab attempt completes when its pane stage reaches `ship` or its `stop_stage` (read from `fabstatus.Memo.Derive`); a plain-agent PR attempt (`plain` or `runner: plain`, or any task in a repo without `fab/`) completes when its branch PR is merged or open with required checks not pending (`gh pr view <branch> --json url,state`, then `gh pr checks <branch> --required --json state`). A branch with no PR is not yet done ("no pull requests found"); any other failed lookup escalates (`completion PR lookup failed: …`, `completion checks lookup failed: …`).
+2. **Derive** — a queue status per attempt in `workspace`: first match, pure (`deriveQueue`).
+3. **Decide** — `decide(st, facts, workspace)` is pure (no I/O, no `ctx`) and walks the `Q1`–`Q5` rule table; at most one decision per attempt, first matching row in table order. Every reachable status has a row or an explicit entry in `waitTable`; an undeclared combination reports `unmatched` (pinned by table test).
+4. **Execute** — one executor per typed action (`record-done`, `spawn`, `respawn`, `skip`, `escalate`) in attempt order. No action sees another's effect through a status: a successor acts on the next pass. A hard error in one executor does not stop later actions.
+5. **Report completed plans** — re-read `state.yaml` and publish eligible group completions for `workspace`. The pass joins execution and reporting errors.
 
-**Executors act on a re-read item.** Before acting, an executor re-reads the engine item and its projection (for paused, removed and done facts) and skips it with `item <id> changed externally; skipped` when it vanished or changed since observe. A non-idempotent action (`spawn`, `respawn`, `skip`, `escalate`) writes its intent to the engine file first (`spawning`; `respawned` with `spawning`; `skipped`; the `escalated` key). An idempotent one (`record-done`, `re-project`) writes nothing the next pass cannot re-derive; `record-done` writes `done_at` only while it is unset. Its `pr_tracked` marker is an engine-file write with no fingerprint, written after the open PR’s ledger item exists or when the lookup returns a terminal state.
+**Executors act on a re-read item.** Before acting, an executor re-reads the `Attempt` from `state.yaml` and skips it with `item <id> changed externally; skipped` when it vanished or its decision fingerprint changed since observe. Non-idempotent actions (`spawn`, `respawn`, `skip`, `escalate`) write intent to `state.yaml` first (`spawning`; `respawned` with `spawning`; `skipped`; the `escalated` key). Idempotent `record-done` writes `done_at` while unset and populates inline `Attempt.PR` when `pr` is nil.
 
 ### Requirement: Plan completion reporting
 
-After execution, the pass reads the engine file again. A named group qualifies when every stored item in it has a valid RFC 3339 `done_at` and none is paused or skipped. Completion means the queue's stopping criteria are met, so a pipeline plan can report while its PRs are ready for review. The stable report ID is `plan-done:<group>:<latest done_at in Unix seconds>`. The marker used to suppress duplicate reports is the latest stored `done_at` string.
+After execution, the pass re-reads `state.yaml`. A named group in `workspace` qualifies when every stored attempt in it has a valid RFC 3339 `done_at` and none is paused or skipped. Completion means the queue's stopping criteria are met, so a pipeline plan can report while its PRs are ready for review. The stable report ID is `plan-done:<group>:<latest done_at in Unix seconds>`. The suppression marker is stored at `st.PlanDone[workspace+":"+group]` and pruned when `workspace` has no remaining attempts in that group.
 
-The report carries the group name, item count, and PR URLs in queue order. Each lookup runs `gh pr view <branch> --json url,headRefName` in the item's repo using `itemBranch` on the engine's ledger-backed view. This follows the ledger's branch map after a pipeline renames a spawn branch. A URL counts only if the lookup succeeds, the returned head equals that effective branch, and the URL is nonempty. Missing repo or branch facts and unusable results leave that item out of the URL list.
+The report carries the group name, item count, and PR URLs in attempt order. Each lookup runs `gh pr view <branch> --json url,headRefName` in the attempt's repo using `itemBranch(st, a)`. A URL counts only if the lookup succeeds, the returned head equals that effective branch, and the URL is nonempty.
 
-`Env.ReportPlanDone` appends the event to the server's cron history. A successful report adds the `plan-done` action with the group as its item and `<count> items` as its detail, then the pass persists the marker. A failed publish returns a pass error and leaves that group's completion unrecorded, while other groups can still report. Each retry re-derives the group from disk. An unchanged completion uses the same ID. A group extended before a successful retry reports only after all its items finish, under the later completion's own ID. If the event append succeeds and the marker write fails, the retained event ID makes the retry idempotent. Reporting runs only in writing passes with the reporter wired. [Cron](/hexokit/cron.md)
+`Env.ReportPlanDone` appends the event to the server's cron history. A successful report adds the `plan-done` action with the group as its item and `<count> items` as its detail, then persists the marker in `state.yaml`. A failed publish returns a pass error and leaves that group's completion unrecorded, while other groups can still report. Reporting runs only in writing passes with the reporter wired. [Cron](/hexokit/cron.md)
 
 ### Requirement: Derived statuses
 
-Statuses are derived every pass, never stored. **Queue item status** (an item in the engine file's `queue`), first match: `done` (`done_at` set in the engine file, or completion observed this pass) › `paused` (engine or projection) › `skipped` › `held` (a dependency not satisfied) › `pending` (no pane, no `spawning`) › `spawn-unknown` (`spawning` set and no live pane, including a stale dead pane id left by a crashed respawn) › `spawned` (pane alive) › `dead` (pane recorded, not alive). `held` precedes `dead`. Dependency satisfaction is the readiness gate below.
+Statuses are derived every pass, never stored. **Attempt status** (`deriveQueue`), first match: `done` (`done_at` set, or completion observed this pass) › `paused` › `skipped` › `pending` (no pane, no `spawning`) › `spawn-unknown` (`spawning` set and no live pane, including a stale dead pane id left by a crashed respawn) › `spawned` (pane alive) › `dead` (pane recorded, not alive).
 
 ### Requirement: Rule table
 
-The rule table selects per-item actions from derived statuses. Every row is of kind queue. Rows, in table order:
+The rule table selects per-attempt actions from derived statuses (`Q1`–`Q5`):
 
 | Row | Status | Guard | Action |
 |---|---|---|---|
-| X0 | any | engine item `projected: true`, no ledger item, not done, not yet escalated | `escalate` `projection removed: <id>` |
-| X1 | any | engine item has a pane binding, `projected` unset, no ledger item | `re-project` |
-| Q1 | `done` | engine `done_at` unset or `pr_tracked` empty | `record-done` (writes `done_at` when unset and looks up the PR when `pr_tracked` is empty) |
+| Q1 | `done` | `attempt.DoneAt` unset or `needsPRTrack(attempt)` (`deliverable != result && attempt.PR == nil`) | `record-done` (writes `done_at` when unset and looks up the PR when `pr` is nil) |
 | Q2 | `pending` | — | `spawn` (writes `spawning`) |
 | Q3 | `spawn-unknown` | not yet escalated | `escalate` `spawn interrupted: …` |
 | Q4 | `dead` | respawn unspent | `respawn` (writes `respawned` and `spawning`) |
 | Q5 | `dead` | respawn spent | `skip` (writes `skipped`, then escalates) |
 
-Q1 reads only the engine item and retries a done item's PR lookup while `pr_tracked` is empty, regardless of merge mode. The wait table covers `done` once both markers are set, `paused`, `skipped`, `held`, `spawn-unknown` after Q3, and `spawned`. Stuck agents surface through `operator.Check`'s `agent_aged` condition. See [Operator State](/hexokit/operator-state.md#requirement-conditions-and-edge-triggered-verdicts).
+`waitTable` covers `done` once `done_at` and PR tracking are settled, `paused`, `skipped`, `spawn-unknown` after Q3, and `spawned`. Stuck agents surface through `operator.Check`'s `agent_aged` condition. See [Operator State](/hexokit/operator-state.md#requirement-conditions-and-edge-triggered-verdicts).
 
-**Escalate-once** rows (X0, Q3) guard on and write the engine item's `escalated` map keyed by reason. A persisting condition decides an explicit `wait` on later passes and appears in `StepResult.Escalations` only on its first sighting. Note text is written for humans and the brief but never read by an engine decision.
+**Escalate-once** rows (`Q3`) guard on and write `attempt.Escalated` keyed by reason. A persisting condition decides an explicit `wait` on later passes and appears in `StepResult.Escalations` only on its first sighting. Note text is written for humans and the brief but never read by an engine decision.
 
 ### Requirement: Escalations
 
-An `escalate` action, on the first sighting of its dedupe key only, appends a note `by: run` with text `escalated: <reason>` (capped at `operator.NoteTextCap`) to the item's projection and sends a fail-silent notification through `Env.Notify` (title = the item id, or `autopilot` for an item-less escalation; body = the reason). Notes are always `by: run`; there is no `--by` flag on `queue` or `step`. An escalation with no ledger item able to hold it (item `""`, or a removed projection) is notify plus `StepResult.Escalations` only. The dedupe map lives on the engine item, so a note and its key never land on an item that changed since observe. `StepResult.Escalations` remains for CLI output and for the wrapper's judgment set ([operator-loop](/hexokit/operator-loop.md)).
+An `escalate` action, on the first sighting of its dedupe key only, appends a note `by: run` with text `escalated: <reason>` (capped at `operator.NoteTextCap`) directly to `attempt.Notes` and sends a fail-silent notification through `Env.Notify` (title = the attempt id, or `autopilot` for an item-less escalation; body = the reason). Notes are always `by: run`; there is no `--by` flag on `queue` or `step`. `StepResult.Escalations` remains for CLI output and for the wrapper's judgment set ([operator-loop](/hexokit/operator-loop.md)).
 
-A `step` pass reports its decided actions in engine order: `spawned`, `respawned`, `cherry-picked`, `paused`, `done`, `pr-tracked`, `removed`, `resumed`, and escalations. `pr-tracked` is reported only when a ledger item exists, new or already tracking the PR.
+A `step` pass reports its decided actions in attempt order: `spawned`, `respawned`, `cherry-picked`, `paused`, `done`, `pr-tracked`, `removed`, `resumed`, and escalations. `pr-tracked` is reported when `trackPR` records an open PR inline on `Attempt.PR`.
 
-`escalatePRTracking` checks the re-read item's escalation key under the pass lock. Missing repo or branch, a failed PR lookup, a head-branch mismatch, a missing PR number for an open PR, and a failed or malformed `nameWithOwner` lookup enter `StepResult.Escalations` only on the first sighting of each key. The empty `pr_tracked` marker keeps the tracking attempt eligible on each pass.
+`escalatePRTracking` checks the re-read attempt's `Escalated` map under the pass lock. Missing repo or branch, a failed PR lookup, a head-branch mismatch, a missing PR number for an open PR, and a failed or malformed `nameWithOwner` lookup enter `StepResult.Escalations` only on the first sighting of each key, while leaving `Attempt.PR` nil so the tracking attempt stays eligible on each pass.
 
 ### Requirement: Queue
 
-`xk operator autopilot queue [--mode <m>] [--group <name>] [--dry-run] < entries.json` takes the pass lock, runs the migration, writes N pending queue items to the engine file in one write, and then runs one pass. Entries are `id`, `repo`, `change` | `task` | neither (bare), optional `plain`, `runner` (`RunnerKind`: `fab`|`plain`), `deliverable` (`DeliverableKind`: `pr`|`result`), `needs_code_from` (`[]string`), `stack_strategy` (`StackStrategy`: `none`|`stacked`|`cherry-pick`), `auto_merge` (`*bool`), `base`, `depends_on`, `stop_stage` and `paused` (`true` queues the entry held until `resume` — a plan step behind a user gate). Unknown keys are a usage error. `ParseRunnerKind`, `ParseDeliverableKind`, and `ParseStackStrategy` validate closed-set values before any write. A lock held by another pass writes nothing and exits 1 with the busy line (§ Single-writer pass lock). Once the engine write succeeded, an error in the follow-up pass does not fail the queue: the receipt reports the queued items plus the pass's actions and escalations (the pass error as an escalation) and the command exits 0.
+`xk operator autopilot queue [--mode <m>] [--group <name>] [--dry-run] < entries.json` takes the workspace pass lock, validates entries, writes N pending `Attempt` records into `state.yaml` in one `Mutate`, and then runs one pass. Entries are `id`, `repo`, `change` | `task` | neither (bare), optional `plain`, `runner` (`RunnerKind`: `fab`|`plain`), `deliverable` (`DeliverableKind`: `pr`|`result`), `needs_code_from` (`[]string`), `stack_strategy` (`StackStrategy`: `none`|`stacked`|`cherry-pick`), `auto_merge` (`*bool`), `base`, `depends_on` (rejected if non-empty per D2; empty/omitted accepted), `stop_stage` and `paused` (`true` queues the entry held until `resume`). Unknown keys are a usage error. `ParseRunnerKind`, `ParseDeliverableKind`, and `ParseStackStrategy` validate closed-set values before any write. Entry IDs may be canonical `plan:<ws>:<KEY>` (parsed via `operator.ParseAttemptID`, rejecting mismatched workspace when `-L` is set) or standard `itemIDRe` strings. A lock held by another pass writes nothing and exits 1 with the busy line (§ Single-writer pass lock). Once `state.yaml` write succeeded, an error in the follow-up pass does not fail the queue: the receipt reports the queued items plus the pass's actions and escalations (the pass error as an escalation) and the command exits 0.
 
+- **D2 retirement of standalone `depends_on` queues**: entries are never chained implicitly onto predecessors, and any entry with non-empty `depends_on` is rejected with `*operator.InvalidError` (`standalone autopilot depends_on queues are retired; use Linear Plan Machine blocks edges for multi-step DAGs`). Linear Plan Machine owns all multi-step DAGs and supplies unmerged predecessor branches via `needs_code_from`.
 - **Orthogonal resolution and legacy mapping**:
   - `plain: true` with empty `runner` maps to `runner: "plain"`; `plain: true` with `runner: "fab"` is rejected (`*InvalidError`). Empty `runner` with `!plain` preserves auto-detection (`fab/` present → `fab`, absent → `plain` for task entries). Explicit `runner: "plain"` or `deliverable: "result"` with a `change` or non-empty `stop_stage` is rejected.
   - Empty `deliverable` defaults to `pr`.
   - `--mode` defaults `stack_strategy` and `auto_merge` when omitted: `merge-auto` → `none`, `auto_merge: true`; `stacked-prs` → `stacked`, `auto_merge: false`; `cherry-pick-ladder` → `cherry-pick`, `auto_merge: false`. Explicit `stack_strategy` and `auto_merge != nil` override mode defaults.
-  - Every `needs_code_from` ref must pass `safeBranch`. `stack_strategy: "none"` rejects non-empty `needs_code_from`; `stack_strategy: "stacked"` rejects `len(needs_code_from) > 1` (and conflicts with `base` when `len == 1`); `stack_strategy: "cherry-pick"` permits `0..N` refs. (vw1l)
-
-- **Stamping**: every item gets `queue` (the queue id) and `merge_mode`, resolved once as `--mode` > rk setting `operator.merge_mode` > `cherry-pick-ladder`; the receipt prints `mode: <name> (flag|setting|default)`. An invalid setting value is an error naming the valid set. fab's `autopilot.merge_mode` is never read.
-- **Group**: `--group <name>` stamps `group` on every item of that call, stored in the engine file (`omitempty`, so a call without the flag writes no key) and round-tripped like `queue` and `merge_mode`; items of other queue calls keep their own group or none. The name must pass `validate.ValidateNewName(name, "Group name")` and must not start with `_rk-` (`tmux.ReservedSessionPrefix`); an explicitly empty `--group ""` is refused like an empty `--mode`. A bad group is a usage error (exit 2) before any write, `--dry-run` included. The receipt carries `group` (JSON `group`, omitted when unset) and prints a `group: <name>` line beside `mode:`. The engine never reads plan files; the chat passes the plan's slug as the group ([operator-brief](/hexokit/operator-brief.md)).
-- **Chaining**: each entry after the first depends on the nearest earlier same-repo entry, else the previous entry (cross-repo is ordering-only); explicit `depends_on` replaces it. In `merge-auto`, each entry depends on the previous entry as an ordering barrier only.
-- **Rejected before any write** (usage error, `--dry-run` included): forward and cyclic dependencies, dependencies on bare entries, duplicate ids (checked against both the engine file and the ledger), repos that are not absolute git roots, invalid branches, and the `plain` and `base` cases below.
-- **`plain`**: `plain: true` with a `task` runs the task as a plain agent even in a fab repo (§ Spawn step 6) and is stored only when a task is present. `plain` with a `change` or a non-empty `stop_stage` is refused (a plain agent has no pipeline stages). `plain` without a `task` is the bare agent.
-- **`base`**: the branch the worktree starts from and the PR targets, for a `change` or a `task` entry; unset means the repo's default branch. It must pass `safeBranch` and exist on the entry repo's `origin`, probed with `git ls-remote --exit-code --heads origin refs/heads/<base>` through the runner (exit 2 → `base <b> is not a branch on origin`; any other failure → `cannot verify base <b> on origin`). Mixed bases across a same-repo dependency (implicit chaining or explicit `depends_on`, in-queue or already tracked): in `stacked-prs` an entry with a `base` and a same-repo dependency is refused (it bases on the dependency's branch; a `base` on a stacked first entry is accepted); in `cherry-pick-ladder` an entry whose effective base (`base`, or the default branch when unset) differs from a same-repo dependency's is refused, since the cherry-pick range `origin/<base>..<dep>` would carry the dependency's whole history; in `merge-auto` a barrier across different bases is accepted and only orders the two, the dependent starting from its own base.
-- **Explicit `depends_on` in `merge-auto` is the barrier**: an explicit same-repo dependency is kept as-is and behaves exactly like the implicit predecessor barrier — the dependent is `held` until the dependency's PR reads `MERGED`, then spawns off the advanced default branch (§ Readiness gate). The receipt's `misfits` list exists for the `--json` shape and is empty; no entry shape is a misfit today. The chat flow is `queue --dry-run`, confirm the mode with the user, then exactly one live call.
-- **Explicit membership**: queue work is exactly what the engine file's `queue` list holds. A pane tracked with `xk operator track add` is never spawned, respawned or listed by `status`, whatever its `depends_on`; `track add` refuses an id that names an engine item.
+  - Every `needs_code_from` ref must pass `safeBranch`. `stack_strategy: "none"` rejects non-empty `needs_code_from`; `stack_strategy: "stacked"` rejects `len(needs_code_from) > 1` (and conflicts with `base` when `len == 1`); `stack_strategy: "cherry-pick"` permits `0..N` refs.
+- **Stamping**: every attempt gets `Workspace`, optional `IssueKey`, `queue` (the queue id), and `merge_mode`, resolved once as `--mode` > rk setting `operator.merge_mode` > `cherry-pick-ladder`; the receipt prints `mode: <name> (flag|setting|default)`. An invalid setting value is an error naming the valid set.
+- **Group**: `--group <name>` stamps `group` on every item of that call (`omitempty`). The name must pass `tmux.ValidateGroupName` (including the reserved `_rk-` prefix guard); an explicitly empty `--group ""` is refused. The receipt carries `group` and prints `group: <name>` beside `mode:`.
+- **Rejected before any write** (usage error, `--dry-run` included): non-empty `depends_on`, duplicate ids (checked against both `Attempts` and `Watches` in `state.yaml`), repos that are not absolute git roots, invalid branches, invalid `base` on `origin`, and the `plain` / `runner` / `deliverable` / `needs_code_from` / `stack_strategy` conflicts above.
+- **Explicit membership**: queue work for a workspace is `st.Attempts` filtered by `Workspace == env.Server`. A `Watch` created with `xk operator track add` is never spawned or listed by `autopilot status`; `track add` rejects IDs that collide with existing `Attempt` IDs.
 
 ### Requirement: Remove, pause, resume and stop
 
-`xk operator autopilot rm <id>` takes the pass lock and drops a **queue item with no `pane`**, removing it and its identity-only projection, then runs one pass. It refuses (usage error, exit 2, naming the dependents) a queue item another not-done queue item depends on, since dropping the edge would let the dependent spawn without its dependency. Any other id — a spawned item, an unknown id, a former `pr-<n>` projection — is a usage error (exit 2) naming why. An item with `spawning` and no pane qualifies: under the pass lock its spawn was interrupted, and only a human can tell whether a window was left behind.
+`xk operator autopilot rm <id>` takes the workspace pass lock and drops an **attempt with no `pane`** from `state.yaml`, then runs one pass. Any spawned attempt or non-attempt id is a usage error (exit 2). An attempt with `spawning` and no pane qualifies: under the pass lock its spawn was interrupted, and only a human can tell whether a window was left behind.
 
-`xk operator autopilot pause <id>` takes the pass lock and sets `paused` on one unspawned queue item (no `pane`, no `spawning`, not done); a spawned, done or non-queue id is a usage error (exit 2) and an already-paused one a no-op. It runs no pass — there is nothing to advance.
+`xk operator autopilot pause <id>` takes the pass lock and sets `paused` on one unspawned attempt (no `pane`, no `spawning`, not done); a spawned, done or non-attempt id is a usage error (exit 2) and an already-paused one a no-op.
 
-`xk operator autopilot resume <id>` takes the pass lock, clears `skipped` or `paused` (the projection's pause included) on that one queue item, and runs one pass. An item with neither flag set, or an unknown id, is a usage error (exit 2) that writes nothing.
+`xk operator autopilot resume <id>` takes the pass lock, clears `skipped` or `paused` on that one attempt, and runs one pass. An item with neither flag set, or an unknown id, is a usage error (exit 2) that writes nothing.
 
-`stop` is the global user stop and is intent then one pass: it writes `paused` on every unspawned, unfinished queue item in the engine file (live panes are untouched), then runs the full pass. It reads no PR. To release a paused item the user runs `resume <id>`; `rm` drops what is not wanted.
+`stop` sets `paused` on every unspawned, unfinished attempt for the workspace in `state.yaml` (live panes are untouched), then runs the full pass.
 
-#### Scenario: Spawned item is not removable
-- **GIVEN** spawned `a1`
-- **WHEN** `rm a1` runs
+#### Scenario: Spawned attempt is not removable
+- **GIVEN** spawned `plan:ws:A1`
+- **WHEN** `rm plan:ws:A1` runs
 - **THEN** it exits 2 with a message that it has spawned
 
-#### Scenario: Former PR id
-- **GIVEN** a ledger `github-pr` item `pr-41` that is not in the engine file
+#### Scenario: Non-attempt id
+- **GIVEN** a watch `pr-41` in `state.yaml`
 - **WHEN** `rm pr-41` or `resume pr-41` runs
 - **THEN** the command exits 2 naming an unknown id and writes nothing
 
 ### Requirement: Dropping a dead attempt
 
-`autopilot.RemoveDead` drops an unfinished item whose pane is gone, so its id can be queued again, and returns the worktree and branch it recorded (`Leftover`). `autopilot.RemoveRetryable` and `autopilot.CheckRetryable` provide the corresponding seam for dead finished attempts (`done_at` set with no live pane, such as closed-PR or drifted-upstream retries), returning an empty `Leftover` when `done_at` is set so retries start in a fresh worktree while `RemoveDead` continues to refuse finished items. Both paths enforce the same safety guards (live pane, unreadable pane snapshot, interrupted spawn `StuckError`, unfinished dependents `StuckError`), run no pass, and answer `ErrQueueBusy` when the lock is held. Both have no autopilot CLI verb; the [Plan Machine](/hexokit/plan-machine.md#requirement-retry-of-a-dead-attempt) calls them for retries. `CheckDead` gives the same answer as `RemoveDead` without changing anything. A `StuckError` is a refusal only a human can clear, and its text says how.
+`autopilot.RemoveDead` drops an unfinished attempt whose pane is gone so its id can be queued again, and returns the worktree and branch it recorded (`Leftover`). `autopilot.RemoveRetryable` and `autopilot.CheckRetryable` provide the corresponding seam for dead finished attempts (`done_at` set with no live pane, such as closed-PR or drifted-upstream retries), returning an empty `Leftover` when `done_at` is set so retries start in a fresh worktree while `RemoveDead` continues to refuse finished items. Both paths enforce the same safety guards (live pane, unreadable pane snapshot, interrupted spawn `StuckError`), run no pass, and answer `ErrQueueBusy` when the workspace pass lock is held. Both have no autopilot CLI verb; the [Plan Machine](/hexokit/plan-machine.md#requirement-retry-of-a-dead-attempt) calls them for retries. `CheckDead` gives the same answer as `RemoveDead` without changing anything. A `StuckError` is a refusal only a human can clear, and its text says how.
 
 An entry queued with a `Leftover` (`reuse_worktree`, `reuse_branch`) opens in that worktree, else on that branch, without init or `Prepare`. The spawn escalates instead when a pane of any tmux server works in the worktree, when that cannot be read, or when the branch is checked out elsewhere.
 
@@ -185,176 +156,139 @@ An entry queued with a `Leftover` (`reuse_worktree`, `reuse_branch`) opens in th
 - **WHEN** the item is spawned
 - **THEN** no window opens and the escalation names the worktree
 
-### Requirement: Readiness gate
+### Requirement: Completion and code inheritance
 
-The queue status derivation above is the one readiness derivation: `status`, `spawn` and `respawn` all use it, and a null stored mode reads `cherry-pick-ladder`. A dependency (any unsatisfied one holds the item, even one with a pane) is satisfied when done:
+Completion and code-inheritance checks during `Observe` and `Spawn`:
 
-- a fab item: `done_at`, `.status.yaml` `ship` done or skipped, or `stop_stage` reached;
-- a change-less item (a bare or plain PR agent, or a task in a repo without `fab/`) with `deliverable != "result"`: its branch has an open PR whose **required** checks pass (`gh pr checks <n> --required`; none required passes; optional checks never block) or a merged PR, persisted as `done_at` in the engine file;
-- a `deliverable == "result"` item: completed when `done_at` is set or `resultDeliverableDone` observes pane exit or `AgentState` in `{idle, stopped, exited}`;
-- a same-repo dependency with null `stop_stage` and `deliverable != "result"` additionally needs its PR to exist. Tracking, a `branch_map` entry or a minted branch is not satisfaction. A dependency surviving only in `branch_map` passes; an unknown dependency id is unsatisfied;
-- in `merge-auto`, a PR-producing dependency (`deliverable != "result"`) that is itself a `merge-auto` queue item additionally needs its branch's PR observed `MERGED` this pass, so a successor never spawns off an unmerged base. The merge itself is the operator run's work; the engine only waits for it. (vw1l)
-
-Every branch read from shared state (engine item, `branch_map`) passes `safeBranch` before any fetch, worktree, push or gh call on that path; an invalid branch is an escalation with no mutation.
-
-#### Scenario: merge-auto barrier
-- **GIVEN** two merge-auto queue items `a`→`b`, `a` done and its PR `OPEN`
-- **WHEN** a pass runs
-- **THEN** `b` is `held` and not spawned
-- **AND** once `a`'s PR reads `MERGED`, the next pass spawns `b`
+- a fab attempt completes when `done_at` is set, `.status.yaml` `ship` is done or skipped, or `stop_stage` is reached;
+- a change-less PR attempt (`plain` or `runner: plain`, or a task in a repo without `fab/`, with `deliverable != "result"`) completes when its branch has an open PR whose **required** checks pass (`gh pr checks <n> --required`) or a merged PR, persisted as `done_at`;
+- a `deliverable == "result"` attempt completes when `done_at` is set or `resultDeliverableDone` observes pane exit or `AgentState` in `{idle, stopped, exited}`.
+- Code inheritance uses `needs_code_from` + `stack_strategy` (`none`, `stacked`, `cherry-pick`) exclusively; every branch read from shared state (`Attempt.Branch`, `BranchMap`, `needs_code_from`) passes `safeBranch` before any fetch, worktree, push or gh call, with invalid branches escalating without mutation.
 
 ### Requirement: Spawn
 
-For each `pending`, unpaused queue item in queue order the engine:
+For each `pending`, unpaused attempt in the workspace, in order, the engine:
 
-1. targets the item's `repo` and picks the base ref `origin/<base>` — the item's `base`, else the default branch (resolved through verified `origin/HEAD` → `gh repo view` → a `main`/`master` probe, all local reads), or `origin/<dep-branch>` for `stacked` with a dependency. When `needs_code_from` is empty, the engine runs no `git fetch` and no `git rev-parse` of the base: wt fetches and pins it (step 3). When `needs_code_from` is non-empty, `filterUnmergedRefs` runs `git fetch origin` in `repo` and filters each ref via `git merge-base --is-ancestor origin/<ref> origin/<base>`, skipping already-merged refs silently and escalating without spawning if any ref is missing or git fails. (vw1l)
+1. targets the item's `repo` and picks the base ref `origin/<base>` — the item's `base`, else the default branch (resolved through verified `origin/HEAD` → `gh repo view` → a `main`/`master` probe, all local reads). When `needs_code_from` is empty, the engine runs no `git fetch` and no `git rev-parse` of the base: wt fetches and pins it (step 3). When `needs_code_from` is non-empty, `filterUnmergedRefs` runs `git fetch origin` in `repo` and filters each ref via `git merge-base --is-ancestor origin/<ref> origin/<base>`, skipping already-merged refs silently and escalating without spawning if any ref is missing or git fails. For `stacked` with one surviving unmerged ref in `needs_code_from`, `BaseRef` becomes `origin/<ref>`.
 2. applies the confidence gate: an existing fab change whose `.status.yaml` score is below 3.0 is not spawned (escalation); raw-text entries skip it.
-3. writes `spawning` (RFC 3339) to the engine file, then opens the worktree and tab through `internal/riff` in-process ([rk-riff](/hexokit/xk-riff.md) § `wt create` Invocation and Receipt): `WorktreeName` = item id, `WorktreeBase` = the base ref with `WorktreeFetch` and `WorktreeNoUpstream`, the landing session, window marked `auto` with note `"<id> · <stage>"`. The landing session is the item's `group` when set — ensured by the spawner (`SpawnRequest.EnsureSession` → `tmux.EnsureSessionOnServer`): created on demand with tmux's placeholder window removed once the attempt ends, so a group holds only agent tabs and a failed spawn leaves no empty session, and joined as-is when it already exists (its windows are kept); an ensure failure fails the spawn with nothing created (item stays `pending`, escalation). Without a group it is the role-aware default session. The spawn's agent preset follows the engine's ladder on that landing session — the group's `@rk_ses_agent_preset`, else the workspace's `@rk_srv_agent_preset` ([rk-riff](/hexokit/xk-riff.md) § Agent Presets); an autopilot spawn is a fresh spawn, so it always runs the ladder. wt fetches `origin`, resolves the base ref against the fetched refs, cuts the branch from that commit and returns a receipt; the branch has no upstream tracking because the spawner runs wt with `branch.autoSetupMerge=false`. A wt failure opens no window, leaves the item `pending` and escalates by wt's exit code:
-   - exit 3 (the fetch failed): `wt create --fetch failed, spawn stopped and the item stays pending: <message>`;
-   - exit 2 with a base ref (it does not resolve after the fetch): `<base ref> could not be resolved after the fetch (is the branch on origin? push it before stacking): <message>`;
-   - exit 7 (wt's init script failed after the worktree was made): `wt init failed; worktree <path> was kept and the item stays pending — remove it (wt delete <name>) before the retry: <message>`; the engine never deletes the kept worktree. The path is stored as `failed_worktree`, and neither a respawn nor a retry opens an agent there; the next attach clears it. `wt delete` also deletes a branch named like the worktree, on `origin` too, so for an existing branch the advice adds `--branch false`;
-   - anything else, including the wt version gate's refusal (wt older than v0.1.8): `spawn failed: <error>`, which carries the gate's `wt update` fix.
-4. adds dependency code by `stack_strategy` (`StackStrategy`):
-   - **`cherry-pick` (`cherry-pick-ladder`)**: when `needs_code_from` is non-empty, `prepareWorktree` cherry-picks each surviving unmerged `origin/<ref>` onto `origin/<base>` in order (`git cherry-pick --no-commit origin/<base>..origin/<ref>`, skipping any ref already an ancestor of `origin/<base>` or `HEAD`, committing with `"operator: cherry-pick <ref> dependency"`). When `needs_code_from` is empty, same-repo `depends_on` branches come from the engine item's `branch`, else `branch_map` (missing → escalate, no spawn), pruning ancestor dependencies. A conflict runs `git cherry-pick --abort`, rolls the worktree back, escalates and opens no tab.
-   - **`stacked` (`stacked-prs`)**: when `needs_code_from` holds one surviving unmerged ref, `BaseRef` is `origin/<ref>` and the PR target base is `<ref>`; when that single ref was already merged into `origin/<base>`, spawn falls back cleanly to `origin/<base>` with empty stacked branch. When `needs_code_from` is empty, same-repo `depends_on` resolves via `stackedBase` (cutting from `origin/<dep-branch>`). Base is recorded via `fab status set-base-branch` for existing changes or via a trailing `/fab-new` instruction for raw-text fab items. A stacked item that also carries an explicit `base` while stacking escalates with nothing spawned.
-   - **`none` (`merge-auto`)**: no chaining; the base is `origin/<base>` independently (the default branch when unset); non-empty `needs_code_from` escalates without spawning. (vw1l)
-5. activates the pointer for an existing change (`fab change switch <change>`, fail-soft). An existing change whose base is not the default branch (the item's `base`, or the stacked dependency branch) has it recorded by `fab status set-base-branch <change> <base>` in the new worktree.
-6. builds the prompt (`buildPrompt`): items with `deliverable == "result"` receive `task` verbatim (never wrapped in `/fab-new` and with no draft-PR suffix). For `deliverable == "pr"` items, using the **target** repo's skill prefix from `gig who session --json` (run in that repo), resolved under the same ladder-picked agent preset the spawn itself uses (`buildPrompt` takes the item's group session, so a Codex preset yields the `$` prefix rather than `/`; without gig the prefix is `/`): existing change → `<prefix>fab-fff <change>`; raw text in a fab repo → `<prefix>fab-new <text>`, with the trailing `set-base-branch <new-change> <base>` instruction when the item has a stacked or item base; a `plain` / `runner: "plain"` task, or any task in a repo without `fab/` → the task plus "Commit on this branch, push, and open a draft PR against `<pr-base>`."; bare → no prompt token. `<pr-base>` is the stacked dependency branch, else the item's `base`, else the default branch. A plain or result item gets no `/fab-new`, no `fab change switch` and no `set-base-branch`. Never `fab init`; a fab-repo task reaches an agent as raw text only when `plain` / `runner: "plain"` or `deliverable: "result"`. `respawn` builds its prompt with the same precedence. (vw1l)
-7. attaches: `pane`, `session`, `branch`, `base_sha` and `branch_map[<change-or-id>]` in the engine file and the `pane` projection (which has no `base_sha`), which clears `spawning` and records `projected: true`. The branch and `base_sha` are the receipt's: wt reports the branch it created, including for raw-task and bare launches, and the commit it cut the branch from (a branch the request fixed — a named new branch or a respawn's checkout branch — wins over the receipt's). Only a respawn, which runs no `wt create`, reads its branch from git and records no `base_sha`.
+3. writes `spawning` (RFC 3339) to `state.yaml`, then opens the worktree and tab through `internal/riff` in-process ([rk-riff](/hexokit/xk-riff.md) § `wt create` Invocation and Receipt): `WorktreeName` = `operator.WorktreeNameFor(attempt)` (`plan-<lower(KEY)>` for `plan:<ws>:<KEY>` so `:` never enters git branch names or macOS paths), `WorktreeBase` = the base ref with `WorktreeFetch` and `WorktreeNoUpstream`, the landing session, window marked `auto` with note `"<id> · <stage>"`. The landing session is the item's `group` when set — ensured by the spawner (`SpawnRequest.EnsureSession` → `tmux.EnsureSessionOnServer`) — else the role-aware default session. The spawn's agent preset follows the group → workspace ladder. wt fetches `origin`, resolves the base ref, cuts the branch, and returns a receipt with no upstream tracking. A wt failure opens no window, clears `spawning`, leaves the item `pending`, and escalates by wt exit code (exit 3 fetch failed, exit 2 unresolved base ref, exit 7 init failed storing `failed_worktree`, or wt version gate `< v0.1.8`).
+4. adds dependency code from `needs_code_from` by `stack_strategy` (`StackStrategy`):
+   - **`cherry-pick` (`cherry-pick-ladder`)**: when `needs_code_from` is non-empty, `prepareWorktree` cherry-picks each surviving unmerged `origin/<ref>` onto `origin/<base>` in order (`git cherry-pick --no-commit origin/<base>..origin/<ref>`, skipping ancestors of `origin/<base>` or `HEAD`, committing `"operator: cherry-pick <ref> dependency"`). Conflicts run `git cherry-pick --abort`, roll back the worktree, escalate, and open no tab.
+   - **`stacked` (`stacked-prs`)**: when `needs_code_from` holds one surviving unmerged ref, `BaseRef` is `origin/<ref>` and PR target base is `<ref>`; when already merged into `origin/<base>`, spawn falls back cleanly to `origin/<base>`. Base is recorded via `fab status set-base-branch` or a trailing `/fab-new` instruction. An explicit `base` while stacking escalates with nothing spawned.
+   - **`none` (`merge-auto`)**: no chaining; `origin/<base>` independently; non-empty `needs_code_from` escalates without spawning.
+5. activates the pointer for an existing change (`fab change switch <change>`, fail-soft) and records non-default base via `fab status set-base-branch`.
+6. builds the prompt (`buildPrompt`): items with `deliverable == "result"` receive `task` verbatim. For `deliverable == "pr"` items, using the target repo's skill prefix from `gig who session --json` (under the ladder-picked agent preset): existing change → `<prefix>fab-fff <change>`; raw text in a fab repo → `<prefix>fab-new <text>` (plus `set-base-branch` when non-default base); `plain` / `runner: "plain"` task or repo without `fab/` → task plus "Commit on this branch, push, and open a draft PR against `<pr-base>`."; bare → no prompt token. `respawn` uses the same precedence.
+7. attaches directly onto `Attempt` in `state.yaml`: `pane`, `pane_pid`, `session`, `worktree`, `branch`, `base_sha`, and `branch_map[<change-or-id>]` (with `Workspace: ws`), clearing `spawning`. Only a respawn, which runs no `wt create`, reads its branch from git and records no `base_sha`.
 
-**`spawning` marker.** The intent marker is written to the engine file before the launch and cleared by the attach. A pass that finds `spawning` set with no pane never relaunches: it escalates `spawn interrupted: <id> — check for an orphaned window before resuming or removing the queue item` once and leaves the item alone. A launch that fails before a window exists (a wt failure, confidence gate, cherry-pick conflict with the worktree rolled back) clears `spawning` again. If the attach write fails the pass escalates naming the pane and leaves `spawning` set. If the item left the engine file after the pass read it, the attach writes nothing and escalates the orphan pane by id. A pre-spawn escalation adds the identity-only projection that holds its note.
+**`spawning` marker.** Written to `state.yaml` before launch and cleared by attach. A pass finding `spawning` set with no live pane never relaunches: it escalates `spawn interrupted: <id> — check for an orphaned window before resuming or removing the queue item` once (`Q3`). Failures before window creation clear `spawning`. Failed attach writes escalate naming the pane and leave `spawning` set.
 
-**Respawn.** A spawned queue item whose pane is gone and that is not done gets exactly one existing-branch respawn; `respawned: true` is written before acting, together with `spawning`. The new binding is recorded in the engine file, and the projection only when one still exists. Afterwards (row Q5) the item is marked `skipped` before the escalation is reported and its dependents stay held. A respawn lands in the same session as the spawn (the item's group, ensured again, else the role-aware default). Pane liveness is keyed by tmux pane id; id reuse is accepted.
+**Respawn.** A spawned attempt whose pane is gone and not done gets one existing-branch respawn (`respawned: true` and `spawning` written first, using `WorktreeNameFor(attempt)`). Afterwards (`Q5`) the item is marked `skipped` before escalating.
 
 ### Requirement: Merge mode
 
-A queue's merge mode shapes spawn and gives the operator run its merge rules. The ladder cherry-picks dependency commits, the stack bases on the dependency branch, and `merge-auto` uses an independent base with a merged-PR barrier (§ Spawn). The run can merge green `merge-auto` PRs without asking. In `cherry-pick-ladder` and `stacked-prs` it needs the user's word. The engine projects PRs in each mode (§ Projection items). See [Configuration](/hexokit/configuration.md) for `operator.merge_mode`.
+A queue's merge mode shapes spawn defaults and gives the operator run its merge rules (`auto_merge: true` authorizes merging green PRs without asking; `cherry-pick-ladder`, `stacked-prs`, or `auto_merge: false` requires a `by: user`/`by: chat` note). See [Configuration](/hexokit/configuration.md) for `operator.merge_mode`.
 
 ### Requirement: Status
 
-`status` is read-only — no pass lock, no escalations, no writes, live gh probes — and runs the same observe and derive stages as `step`. It lists engine queue items only; ledger `github-pr` items are left to `xk operator track list`. It shows the derived queue status name in `state` (`done`, `paused`, `skipped`, `held`, `pending`, `spawn-unknown`, `spawned`, `dead`) with mode, repo and branch; `--json` keeps `state`, `mode`, repo and branch and adds `task`, `change`, `stop_stage`, `plain`, `runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge`, `base` and `group` (each omitted when unset except `auto_merge`) so a judgment run can compare an intake with what was asked and check merge authority, and carries no `pr_status` and no `fixes` list. The human table has no PR column and appends ` · plain`, ` · base <b>` and ` · group <name>` to an item's row when set. A failed pane snapshot reads recorded panes as alive instead of failing, and a plain agent with no PR yet is not a warning. When every queue item is done it adds the Queue Completion Summary. Derived statuses are not exposed to `done_when`. (vw1l)
+`status` is read-only — no pass lock, no escalations, no writes, live gh probes — and runs observe and derive for `env.Server`'s attempts in `state.yaml` (ad-hoc watches are left to `xk operator track list`). It shows the derived status (`done`, `paused`, `skipped`, `pending`, `spawn-unknown`, `spawned`, `dead`) with mode, repo and branch; `--json` adds `task`, `change`, `stop_stage`, `plain`, `runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge`, `base`, `group`, `upstream_results`, and `pr` (`*operator.AttemptPR`). The human table appends ` · plain`, ` · base <b>`, and ` · group <name>` when set. A failed pane snapshot reads recorded panes as alive instead of failing. When every attempt in the workspace is done it adds the Queue Completion Summary.
 
 ### Requirement: Out of scope
 
 - The operator run handles readying, arming, merging, restacking and rebasing PRs, as well as red checks and conflict recovery. The engine reads PR and repository state through `gh pr view`, `gh pr checks` and `gh repo view`.
 - Daemon-driven passes and MCP tools for the verbs do not exist; the pass runs in the run wrapper and in CLI verbs.
-- Hardening against hand edits of the engine file is out of scope: the file has one writer by contract.
-- No code in the engine claims, leases or compare-and-sets work: the pass lock and `spawning` marker are the whole concurrency model, and pane identity is recorded only by the spawn's attach write.
+- Hardening against hand edits of `state.yaml` is out of scope: `operator.Mutate` serializes all writes under `state.yaml.lock`.
+- No code in the engine claims, leases or compare-and-sets work: the per-workspace pass lock and `spawning` marker are the whole concurrency model.
 
 ## Design Decisions
 
 ### PR work returned to the operator
 **Decision**: The engine handles readiness, wt-pinned spawn, one respawn, completion and read-only PR tracking. Readying, arming, merging, restacking, CI fixes and conflict recovery belong to the operator run.
-**Why**: The PR rows never armed a PR on gh 2.103 (`autoMergeAllowed` is not a field there), and their escalations became model runs that could only re-explain them. The PR half has the widest outcome space (conflicts, red CI, retargets), which is where judgment pays; the queue half has one right answer, and keeping it in Go is what makes "item done → next starts" free. With both halves active, the engine and a run would also fight over the same PRs once the run holds merge authority (`fab/plans/sahil/26-11-20-operator-triggers.md`).
-**Rejected**: Fixing `autoMergeAllowed` in place and keeping the table — keeps the widest outcome space in fixed rows; keeping the executors behind a flag or dormant path — the plan's Rule 7, deleting code is the point; slow-stage and queue-open escalations — noise with no action behind them, since `operator.Check` already reports stuck agents.
+**Why**: The PR rows never armed a PR on gh 2.103 (`autoMergeAllowed` is not a field there), and their escalations became model runs that could only re-explain them. The PR half has the widest outcome space (conflicts, red CI, retargets), which is where judgment pays; the queue half has one right answer, and keeping it in Go is what makes "item done → next starts" free.
+**Rejected**: Keeping PR-mutation executors in fixed rows.
 *Introduced by*: 261120-7uqm-engine-rescope-pr-work-to-operator
 
-### PR tracking covers every merge mode
-**Decision**: Q1 projects an open PR in every merge mode. The mode-specific `then` gives routing guidance. Merge authority comes from the source queue item's current mode and the user's notes.
-**Why**: Conflicts and red checks need attention in all three modes. The projection also watches `mergeStateStatus` so that a mergeable status can wake the run, and a merged PR produces the fire that re-evaluates the `merge-auto` successor's barrier.
-**Rejected**: One `then` for all modes gives ladder and stack PRs misleading merge instructions. A judgment reason on queue completion alone misses subsequent PR changes. A separate per-PR `gh pr checks --watch` duplicates the ledger's observation path. Storing live PR state in the engine file risks stale decisions.
-*Introduced by*: 261202-dt2l-operator-conflict-sweep
+### Inline PR tracking covers every merge mode
+**Decision**: Q1 records inline `Attempt.PR` directly on finished attempts in every merge mode; `trackPR` verifies `headRefName` matches `itemBranch` and gates `Attempt.PR.Then` by `a.EffectiveAutoMerge()`, while merge authority derives from `a.AutoMerge`.
+**Why**: Conflicts and red checks need attention in all three modes, and checking `headRefName` avoids `gh pr view` numeric-branch misresolution while keeping PR state and attempt ownership together on one record.
+**Rejected**: Projecting separate `github-pr` watch items linked by `pr_tracked` and `scope.item`.
+*Introduced by*: 261202-dt2l-operator-conflict-sweep; 261202-4lv2-conflict-sweep-review-followups; 261226-ki7c-unified-host-operator-state
 
-### PR tracking checks the returned head branch
-**Decision**: `trackPR` compares `headRefName` to the queue item's branch after the positional lookup. A mismatch leaves the PR untracked and escalates once per key.
-**Why**: `gh pr view` interprets an all-digit branch argument as a PR number. That result may have a different head branch and would receive the queue item's routing text and merge authority if projected.
-**Rejected**: Accepting the positional result without checking its head branch permits a mismatched PR to be projected or recorded as terminal.
-*Introduced by*: 261202-4lv2-conflict-sweep-review-followups
+### Single-writer per-workspace pass lock instead of claims
+**Decision**: Serialize writing autopilot verbs per workspace with a non-blocking `flock` on `pass-<ws>.lock` beside `state.yaml`; a second caller for the same workspace returns `busy` and exits 0 (`queue` exits 1), while distinct workspaces proceed concurrently. Crash safety rests on the `spawning` intent marker, which never auto-relaunches.
+**Why**: Eliminates overlapping-pass races on a workspace while avoiding cross-workspace serialization and keeping `state.yaml.lock` free of slow subprocesses; `flock` is released by the OS on process death (Constitution II).
+**Rejected**: One global pass lock across all workspaces; holding `state.yaml.lock` across `git`/`gh`/`wt` subprocesses; durable leases with CAS snapshots.
+*Introduced by*: 261114-8w1x-operator-autopilot-go; 261226-ki7c-unified-host-operator-state
 
-### merge-auto barrier reads the dependency's PR directly
-**Decision**: A merge-auto successor waits until its dependency is done and the dependency branch's PR reads `MERGED` via `gh pr view <branch> --json url,state` in the dependency's repo, a per-pass fact beside the PR-exists read; the read reuses the engine's `viewPR` and `noPRFound` helpers.
-**Why**: The engine holds no PR items, so without its own read a successor would spawn off an unmerged base the moment its predecessor shipped.
-**Rejected**: Storing a merged marker in the engine file — non-monotone facts are read fresh, never stored.
-*Introduced by*: 261120-7uqm-engine-rescope-pr-work-to-operator
-
-### Single-writer pass lock instead of claims
-**Decision**: Serialise every writing verb per server with a non-blocking `flock` on `<slug>.autopilot.lock`; a second caller returns `busy` and exits 0 (`queue` exits 1). Crash safety rests on the `spawning` intent marker, which never auto-relaunches.
-**Why**: Removes the overlapping-pass failure class wholesale; durable claims with leases and compare-and-set snapshots kept generating new failure cases. `flock` is released by the OS on process death, so the lock cannot leak (Constitution II).
-**Rejected**: Durable claims with leases and CAS snapshots — correct but an unbounded review surface; a blocking lock — a stuck pass would hang runs and chat.
-*Introduced by*: 261114-8w1x-operator-autopilot-go
-
-### Engine state in its own file
-**Decision**: The engine stores intent in `<slug>.autopilot.yaml`, written only under the pass lock; the ledger holds projection items with no engine key.
-**Why**: Every earlier design finding was another writer changing an engine field between a pass's read and act; a file nobody else writes removes the class by construction and retires the scope allow-list and its `--force` escape hatch.
-**Rejected**: Keeping engine keys in the ledger behind a deny-by-default allow-list with `--force` — covers writers by enumeration, with an escape hatch, and grows with every new key.
-*Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs
-
-### Projection removal is a fact, not a repair
-**Decision**: A removed projection escalates once and is never re-added; a paused projection derives `paused`; a completion seen on the projection is cached in the engine file.
-**Why**: The ledger is the user's view, so a user edit to it is an instruction or a fact the engine reads, never state it overwrites; caching `done_at` in the engine file keeps a finished item finished when its projection disappears.
-**Rejected**: Re-adding a removed projection every pass (undoes the user's `track rm`); reading completion only from the overlaid view (a removed projection turns a done item into `dead`).
-*Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs
+### Direct `Attempt` persistence in host `state.yaml`
+**Decision**: Store execution attempts (`Attempt`, inline `Attempt.PR`) directly in host `state.yaml` and drop `<slug>.autopilot.yaml`, projection sync (`projected`, `X0`/`X1`, `engineView`), and the `pr_tracked` split.
+**Why**: One record owns the attempt's full lifecycle (spawn, pane diff, completion, inline PR probing, merge authority) with zero cross-file or projection drift.
+**Rejected**: Maintaining dual per-workspace files with projection synchronization.
+*Introduced by*: 261226-ki7c-unified-host-operator-state
 
 ### Escalations are notes plus notify
-**Decision**: An escalation is a `by: run` `escalated: …` note on the item's projection plus `xk notify`, once per dedupe key kept in the engine file.
-**Why**: The note is what the brief, the drawer and the judgment set read; nothing depends on the pass's return value, and a pass launched by a wrapper has no caller to act on a returned list.
-**Rejected**: Returning escalations for the caller to notify — a mechanical pass has no caller to act on them.
-*Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs
+**Decision**: An escalation appends a `by: run` `escalated: …` note directly onto `attempt.Notes` plus `Env.Notify`, once per dedupe key kept in `attempt.Escalated`.
+**Why**: The note is what the brief, drawer, and judgment set read directly from `Attempt` in `state.yaml`.
+**Rejected**: Returning escalations for callers to notify without durable recording.
+*Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs; 261226-ki7c-unified-host-operator-state
 
-### One pure `decide` over a data rule table
-**Decision**: Row selection is a pure function over a package-level table of `{id, status, guard, action}` rows plus an explicit wait table; executors never decide, and a test enumerates every (merge mode, queue status) for the row that fires or the wait.
-**Why**: Table tests need no git or `gh` fakes, and new behaviour adds rows plus executors rather than branches in a driver loop; a combination with neither row nor wait is visible as `unmatched` instead of silently acted on.
-**Rejected**: Imperative per-phase loops tested through fakes — each new behaviour re-opens the same review loop.
-*Introduced by*: 261116-qtgq-autopilot-status-rule-table
+### One pure `decide` over the Q1–Q5 rule table
+**Decision**: Row selection is a pure function over the five-row `Q1`–`Q5` table plus `waitTable`; executors never decide, and a table test enumerates every reachable `QueueStatus`.
+**Why**: Table tests need no git or `gh` fakes, and removing projection sync leaves a compact, verifiable state table.
+**Rejected**: Imperative per-phase loops or keeping projection-sync rows `X0`/`X1`.
+*Introduced by*: 261116-qtgq-autopilot-status-rule-table; 261226-ki7c-unified-host-operator-state
 
 ### Executors re-read and guard their writes
-**Decision**: Each executor re-reads its engine item and projection and skips it (`changed externally; skipped`) when it changed or vanished.
-**Why**: A user can pause, remove or edit a projection between observe and execute, and the engine must not spawn or respawn against a stale view.
-**Rejected**: Trusting the observe snapshot until execute — a projection edit could make the engine act against the wrong thing.
-*Introduced by*: 261116-qtgq-autopilot-status-rule-table
+**Decision**: Each executor re-reads its `Attempt` from `state.yaml` and skips it (`changed externally; skipped`) when it vanished or its decision fingerprint changed since observe.
+**Why**: A user can pause, remove, or edit an attempt via `xk operator track` or `GCWorkspace` between observe and execute.
+**Rejected**: Trusting the observe snapshot across subprocesses.
+*Introduced by*: 261116-qtgq-autopilot-status-rule-table; 261226-ki7c-unified-host-operator-state
 
-### `rm` drops only what cannot lose work
-**Decision**: `rm` removes a queue item with no pane and no unfinished dependents and nothing else.
-**Why**: Dropping a dependency edge would let a dependent spawn without its dependency's code; removing a spawned item would orphan a live agent. An interrupted spawn has no other way out, and `wt` refuses its taken worktree name, so a window the human missed is not doubled.
-**Rejected**: Removing a spawned item; dropping the edge on `rm`; letting `track rm` remove engine work.
-*Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs
+### `rm` drops only unspawned attempts
+**Decision**: `rm` removes an unspawned `Attempt` (`Pane == ""`) from `state.yaml` without a dependents check, refusing spawned attempts or non-attempt watches.
+**Why**: Removing a spawned attempt would orphan a live agent, while Linear Plan Machine owns all multi-step DAG dependencies (decision D2).
+**Rejected**: Removing spawned attempts or tracking `depends_on` edges inside `autopilot`.
+*Introduced by*: 261116-rxic-autopilot-own-state-mechanical-runs; 261226-ki7c-unified-host-operator-state
 
 ### The receipt is the spawn's record
-**Decision**: A spawn passes wt `--base origin/<base> --fetch` (the item's `base`, else the default branch; `origin/<dep-branch>` for `stacked-prs` with a dependency) and records the `branch` and `base_sha` of wt's `--json` receipt on the engine item. A failed fetch (wt exit 3) stops the spawn with the item `pending`. The engine runs no `git fetch` and no `git rev-parse` of the base.
-**Why**: wt owns worktree creation (Constitution III), and its receipt states the commit the branch was actually cut from, where an engine-side `rev-parse` only matched it by construction; one derivation of path, branch and pinned base replaces three. Skipping the engine fetch also makes the stacked check wt's, run after wt's fetch: a pre-fetch verify would read the main checkout's stale refs and block a freshly pushed dependency forever.
-**Rejected**: Keeping the engine fetch plus a SHA `--base` (duplicates wt and keeps three derivations of the same facts); `wt create --checkout` for stacked dependents (checks out the dependency's branch itself instead of cutting a new one); a fallback to `Path:` parsing for an older wt (two code paths — the version gate with a `wt update` fix replaces it).
+**Decision**: A spawn passes wt `--base origin/<base> --fetch` (the item's `base`, else the default branch; `origin/<dep-branch>` for `stacked-prs` with `needs_code_from`) and records the `branch` and `base_sha` of wt's `--json` receipt on the `Attempt`. A failed fetch (wt exit 3) stops the spawn with the item `pending`. The engine runs no `git fetch` and no `git rev-parse` of the base when `needs_code_from` is empty.
+**Why**: wt owns worktree creation (Constitution III), and its receipt states the commit the branch was actually cut from.
+**Rejected**: Keeping a redundant pre-fetch plus SHA `--base` when `needs_code_from` is empty.
 *Introduced by*: 261124-ulm8-adopt-wt-receipt-riff-engine
 
 ### Spawned branches have no upstream
 **Decision**: The engine runs `wt create` with `branch.autoSetupMerge=false` (`GIT_CONFIG_*` in the child environment, riff's `WorktreeNoUpstream`), so a branch cut from `origin/<base>` records no `branch.<b>.remote`/`merge`; hand `xk riff` keeps wt's default.
-**Why**: wt sets upstream tracking when the base is a remote-tracking ref. A tracking branch makes fab's `/git-pr` skip `push -u` and run a bare `git push`, which `push.default=simple` rejects and `push.default=upstream` sends to the base branch. `TestSpawnBranchHasNoUpstreamTracking` keeps the invariant against a fake spawner that models wt.
-**Rejected**: Unsetting the upstream in the prepare hook (an extra git call needing its own guard); accepting the upstream (wrong-push risk).
+**Why**: Prevents bare `git push` from targeting the base branch instead of pushing with `-u`.
+**Rejected**: Unsetting the upstream in the prepare hook or accepting upstream tracking.
 *Introduced by*: 261124-ulm8-adopt-wt-receipt-riff-engine
 
-### Merge mode is an rk setting, resolved once at queue time
-**Decision**: `operator.merge_mode` lives in rk settings and is read only by `queue`, then stamped on every item.
-**Why**: Later passes must not change a queue's mode when a setting flips; fab's `autopilot.merge_mode` is never read, so there is no dual-read.
+### Merge mode resolves once at queue time
+**Decision**: `operator.merge_mode` lives in rk settings and is read only by `queue`, then stamped on each `Attempt`.
+**Why**: Later passes must not change an attempt's mode when a setting flips; fab's `autopilot.merge_mode` is never read.
 **Rejected**: Reading the mode on every pass; falling back to fab's key.
 *Introduced by*: 261114-8w1x-operator-autopilot-go
 
-### The engine's view derives pane facts; the engine file keeps intent
-**Decision**: `engineView` overlays `change`, `stage` and the real branch (from `branch_map[<change>]`) from the ledger projection onto queue items. The overlay does not write the engine file, but the item's next guarded write stores the overlaid `change` and `branch`; the stored change then takes precedence, branch re-derives from `branch_map` on every view, and `stage` is never stored. Removing that side effect is step E4 of `fab/plans/sahil/26-11-17-agent-event-log.md`.
-**Why**: A raw-task spawn's respawn failed with `Branch 'pins-f1' not found` because `/fab-new` had renamed the branch to the change id — the check had recorded the real branch under the change id, but the engine read its own spawn-time copy. When a fact is available both ways, derivation wins (Constitution X), and resolving once in the view keeps the projection write-back from restoring the stale branch into `branch_map`.
-**Rejected**: writing the renamed branch back into the engine file on each pass (a second writer of a derived fact); changing `depBranch`'s lookup order only (the write-back would still overwrite `branch_map[<change>]` with the stale name).
-*Introduced by*: PR #1147 (direct change, no fab intake)
+### Branch names prefer `branch_map[<change>]` over spawn-time branch
+**Decision**: `itemBranch` resolves `st.BranchMap[a.Change].Branch` when non-empty, else `a.Branch`.
+**Why**: `/fab-new` can rename a spawn-time branch to the change name, which `operator.Check` records in `branch_map`; reading `branch_map` keeps PR lookups and cherry-picks pointing at the real branch without rewriting `Attempt.Branch` on every pass.
+**Rejected**: Duplicating `branch_map` writes inside every `Check` pass.
+*Introduced by*: PR #1147 (direct change, no fab intake); 261226-ki7c-unified-host-operator-state
 
-### A plan's user gate is a paused queue entry
-**Decision**: A queue entry may start `"paused": true`, and `xk operator autopilot pause <id>` holds any unspawned entry later; `resume` releases either. The chat queues a plan's user-gate steps paused.
-**Why**: A queued entry has no ledger record until it spawns, so `xk operator track pause` cannot hold it, and `stop` pauses every unspawned entry; without a per-entry pause the engine spawned a gated step the moment its dependencies finished, and the run's intake rule then advanced it past the gate.
-**Rejected**: queuing gated steps in a later `queue` call only (works, but the gate is then invisible in `status` until the user remembers); a `gate` field with its own semantics (paused already derives the status and `resume` already clears it).
+### A plan's user gate is a paused attempt entry
+**Decision**: A queue entry may start `"paused": true`, and `xk operator autopilot pause <id>` holds any unspawned attempt later; `resume` releases either.
+**Why**: A paused entry derives `paused` and suppresses spawn until explicitly released.
+**Rejected**: Introducing a separate `gate` status beside `paused`.
 *Introduced by*: PR #1150 (direct change, no fab intake)
 
-### An explicit same-repo dependency in merge-auto is not a misfit
-**Decision**: `queue` no longer reports `misfit: merge-auto with same-repo depends_on …` nor refuses a live call over it; an explicit same-repo `depends_on` is the merged-PR barrier, the same as the implicit one.
-**Why**: The misfit text ("each entry is based on the default branch independently, so the dependency's code never reaches it") was true in R6a and false since the merged-PR barrier (#1166): the dependent waits for the dependency's PR to merge and spawns off the advanced base, so the code does reach it. The stale receipt made the chat ask the user to pick a mode for the one shape that was already correct (the wt plan's W1 → W2).
-**Rejected**: rewording the misfit as an informational line (there is nothing to decide); keeping the refusal for a future misfit (no producer exists; add it with the producer).
-*Introduced by*: PR (direct change, no fab intake) — merge-auto-same-repo-barrier
-
-### The request, not the repo, picks the pipeline
-**Decision**: A queue entry's `plain: true` selects the plain-agent prompt (the task plus "open a draft PR against `<base>`") even in a fab repo; without it a fab repo with a task still gets `/fab-new`. A `base` entry field picks the start point and PR base explicitly, and its mixed-base cases are refused where the mode would carry the wrong code (`stacked-prs` with a same-repo dependency, `cherry-pick-ladder` across differing bases) and accepted as ordering-only under `merge-auto`.
-**Why**: Every repo the operator serves has `fab/`, so a repo-chosen pipeline made a tracked plain agent impossible; the guard against raw text reaching a pipeline agent should not forbid choosing a plain agent on purpose. The engine took its base from the default branch or a stacked dependency only, so a long-lived integration branch could not be targeted although `wt` takes any ref. The ladder cherry-picks `origin/<base>..<dep>`, so mixed bases would spawn the wrong code; `merge-auto` is unchained by design, and refusing there would block serial queues that target different branches.
-**Rejected**: Inferring "plain" from task wording (unreliable, silent); untracked `xk riff` spawns as the plain path (loses tracking, completion and dependency chaining); a repo-level setting (the choice is per request, not per repo); refusing mixed bases in every mode.
+### Plain and base fields select workflow and start point per entry
+**Decision**: `plain: true` / `runner: "plain"` selects the plain-agent prompt even in a fab repo, and `base` picks the start point and PR base explicitly.
+**Why**: Allows plain agents and non-default integration branches without repo-global settings.
+**Rejected**: Inferring "plain" from task wording or using a repo-level setting.
 *Introduced by*: 261123-ostd-plain-spawn-base-field
 
 ### A plan is a group
-**Decision**: `xk operator autopilot queue --group <name>` stamps a tmux session name on every item of the call; spawn and respawn open the item's window in that session, creating it on demand (placeholder window removed) and joining it when it exists. The chat names the group after the plan file's slug.
-**Why**: Spawns landed in the role-aware default session, so parallel plans interleaved their tabs in one sidebar group with nothing saying which plan a tab belonged to; the UI already calls a tmux session a Group. Stamping at queue time keeps the engine plan-agnostic and durable (engine file), and the existing `SpawnRequest.Session` seam already carries the landing session.
-**Rejected**: the engine parsing plan files (couples the deterministic engine to a document format); moving finished tabs to a `completed` or `<group>-done` session (the done marker already signals completion; revisit only if a long plan's group gets crowded).
+**Decision**: `xk operator autopilot queue --group <name>` stamps a tmux session name on every item of the call; spawn and respawn open the item's window in that session, creating it on demand (placeholder window removed) and joining it when it exists.
+**Why**: Keeps parallel plans' tabs grouped cleanly in tmux without coupling the engine to plan documents.
+**Rejected**: Parsing plan files inside the engine.
 *Introduced by*: 261124-latu-queue-group-per-plan
 
 ### Separate RemoveRetryable from RemoveDead for finished attempts
@@ -364,7 +298,7 @@ A queue's merge mode shapes spawn and gives the operator run its merge rules. Th
 *Introduced by*: 261226-boq6-plan-guardrails-drift-retry-policy
 
 ### Orthogonal execution contract with `auto_merge *bool`
-**Decision**: Model agent workflow (`RunnerKind`), output (`DeliverableKind`), code inheritance (`StackStrategy` + `NeedsCodeFrom`), and unattended PR merge authority (`AutoMerge *bool`) as orthogonal fields on `autopilot.Entry` and `engineItem`, resolving nil `AutoMerge` and unset `StackStrategy` from `--mode` (`merge-auto` → `auto_merge: true`, others → `false`) while preserving legacy `plain` mapping.
-**Why**: Decouples `research`/`prototype` tasks (`deliverable: "result"`) from PR prompt suffixes and `gh pr view` tracking, enables Plan Machine to pass unmerged predecessor branches via `needs_code_from` despite `depends_on: []`, and prevents unauthorized auto-merges under Plan Machine `authority: build` when `merge_mode: merge-auto`.
+**Decision**: Model agent workflow (`RunnerKind`), output (`DeliverableKind`), code inheritance (`StackStrategy` + `NeedsCodeFrom`), and unattended PR merge authority (`AutoMerge *bool`) as orthogonal fields on `autopilot.Entry` and `operator.Attempt`, resolving nil `AutoMerge` and unset `StackStrategy` from `--mode` (`merge-auto` → `auto_merge: true`, others → `false`) while preserving legacy `plain` mapping.
+**Why**: Decouples `research`/`prototype` tasks (`deliverable: "result"`) from PR prompt suffixes and `gh pr view` tracking, enables Plan Machine to pass unmerged predecessor branches via `needs_code_from`, and prevents unauthorized auto-merges under Plan Machine `authority: build` when `merge_mode: merge-auto`.
 **Rejected**: Inferring result deliverables or merge authority globally from `plain` or `merge_mode` (breaks standalone `--mode merge-auto` users or forces non-PR tasks through PR checks), or using a non-pointer `bool` for `auto_merge` (cannot distinguish omitted vs. explicit `false` during `--mode merge-auto` resolution).
 *Introduced by*: 261226-vw1l-plan-autopilot-contract-reject-explainability

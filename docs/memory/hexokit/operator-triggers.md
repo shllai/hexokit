@@ -56,7 +56,7 @@ The ensure reconciles to the setting: empty list ⇒ kill a stale session; other
 - **Events.** `X-GitHub-Event` selects the extraction: `pull_request` / `pull_request_review` → `pull_request.number` + `pull_request.head.ref`; `check_suite` → `check_suite.pull_requests[].number` + `head_branch`; `workflow_run` → `workflow_run.pull_requests[].number` + `head_branch`; the repository is `repository.full_name`. Any other event is ignored.
 - **Body.** Capped at 5 MiB (over ⇒ 413). A well-formed delivery is answered 2xx (202) immediately; malformed bodies, unknown events, no PR identity, and mapping errors all end without a marker and never a 5xx, so the forwarder never retries.
 - **No payload is stored** — not on disk, and logs carry only the event name and `nwo#n`.
-- **Server mapping.** For every live tmux server, the receiver loads that server's operator ledger (tolerant read) and matches when a tracked item is (a) a `github-pr` item pinned by its probe argv `--repo` to the event's repo whose `scope.pr` is among the event's PRs or whose `scope.branch` is the event's head branch, or (b) an item carrying a local checkout path in `scope.repo` whose branch (`branch_map[scope.change]`, else `scope.branch`) equals the event's head branch and whose checkout's `origin` remote resolves (https and ssh forms) to the event's repo. Queue items are case (b): their projections in the ledger carry a local path and no `scope.queue`, so the match is by local path + branch + git-origin nwo. Done items match too. Dead servers and untracked PRs get no marker.
+- **Server mapping.** `DefaultSource()` loads the single host `state.yaml` (`operator.HostStatePath()`) and `Match` evaluates each live tmux server against workspace-scoped and host-wide entries (`Workspace == "" || Workspace == server`): (a) `Attempt` records with inline `PR` (`PR.Number > 0` and `PR.RepoNWO` matching the event's repo/PRs) or an absolute local `Repo` whose effective branch (`branch_map[change]`, else `Branch`) equals the event's head branch and whose `origin` remote resolves (https/ssh) to the event's repo; (b) `WatchKindGitHubPR` watches pinned by probe argv `--repo` to the event's repo whose `scope.pr` is among the event's PRs or whose `scope.branch` matches the event's head branch; or (c) `WatchKindPane` (and other local-checkout) watches carrying an absolute `scope.repo` whose branch (`branch_map[scope.change]`, else `scope.branch`) equals the event's head branch and whose `origin` remote resolves to the event's repo. Done items match too. Dead servers and untracked PRs get no marker.
 - **The door call.** Per matching server, once per delivery: `cron.WriteWakeMarker(<cron dir>, <server>, "pr:<nwo>#<n>:<event>", now)` — `<n>` the matched PR number (the branch when matched by branch alone) — truncated to 120 runes.
 
 ### The Forwarder Supervisor
@@ -130,11 +130,11 @@ The receiver MUST write a wake marker only for live servers whose ledger tracks 
 **Rejected**: a shell `while true` loop in the tmux window; a per-repo tmux respawn hook; signalling `gh` alone (orphans the extension and its hook).
 *Introduced by*: 261120-xdig-operator-pr-trigger-hooks
 
-### Projections matched by local path, branch and origin
-**Decision**: A ledger item matches a PR event by its local `scope.repo` path + branch + the checkout's git-origin nwo, not by `scope.queue`.
-**Why**: Queue items live in a separate engine file; the operator ledger holds only a projection whose `scope.repo` is a local path and which drops `scope.queue`. Reading the ledger alone keeps the receiver free of the autopilot package.
-**Rejected**: importing `internal/autopilot` to read queues; resolving the nwo through `gh` (a network call where `git remote get-url origin` is local and fast).
-*Introduced by*: 261120-xdig-operator-pr-trigger-hooks
+### Attempts and watches matched from single host `state.yaml`
+**Decision**: `ghhooks.Match` reads host `state.yaml` (`operator.HostStatePath()`) and matches both `Attempt` records (by inline `PR` repo/number or local `Repo` + branch + git-origin nwo) and `Watch` records (`github-pr` probe argv `--repo` or local `scope.repo` + branch + git-origin nwo) per live server.
+**Why**: Keeps `internal/ghhooks` independent of `internal/autopilot` while matching attempts both before and after inline PR discovery.
+**Rejected**: Importing `internal/autopilot` or resolving repository nwo via `gh` when `git remote get-url origin` is local and fast.
+*Introduced by*: 261120-xdig-operator-pr-trigger-hooks; 261226-ki7c-unified-host-operator-state
 
 ### Settings watcher gated off dev builds
 **Decision**: `xk serve` starts the `operator.pr_hooks` settings watcher only when `version != "dev"`.
