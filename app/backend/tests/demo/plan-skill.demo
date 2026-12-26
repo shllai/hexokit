@@ -1,0 +1,5 @@
+# Plan Machine charting skill topic (`xk skill plan`)
+xk skill topics
+xk skill --help | grep '^Topics:'
+xk skill plan | head -n 25; exit "${PIPESTATUS[0]}"
+xk skill bogus

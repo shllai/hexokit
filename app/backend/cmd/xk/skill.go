@@ -92,6 +92,14 @@ var skillMessagingTopic []byte
 //go:embed skill/mux.md
 var skillMuxTopic []byte
 
+// skillPlanTopic holds the `plan` topic page, canonical at
+// docs/site/skill/plan.md and synced beside the other topic pages. It teaches
+// agent CLIs Plan Machine drafting, Chart in Tab, fog graduation, the full
+// `xk plan` CLI surface, and `/plan/$id` URLs within the ≤250-line budget.
+//
+//go:embed skill/plan.md
+var skillPlanTopic []byte
+
 // skillRestoreTopic holds the `restore` topic page, canonical at
 // docs/site/skill/restore.md and synced into skill/restore.md alongside the
 // core bundle. Same embed + drift-guard mechanism as the display topic, same
@@ -144,8 +152,9 @@ var skillTopics = map[string][]byte{
 	"gui":             skillGuiTopic,
 	"messaging":       skillMessagingTopic,
 	"mux":             skillMuxTopic,
-	"restore":         skillRestoreTopic,
 	"operator":        skillOperatorTopic,
+	"plan":            skillPlanTopic,
+	"restore":         skillRestoreTopic,
 	tutorialTopicName: skillTutorialTopic,
 }
 

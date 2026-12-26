@@ -17,8 +17,8 @@ app/
   backend/            # Go module — the rk binary
     cmd/xk/           # Cobra CLI entry point: main.go calls execute(); root.go registers every subcommand;
                       #   one file (or file family) per subcommand — see architecture/cli.md
-      skill/          # committed embed copies of docs/site/skill.md (skill.md) and the code.md/display.md/gui.md/messaging.md/mux.md/tutorial.md
-                      #   topic pages (synced by scripts/sync-skill.sh; //go:embed source for `xk skill`)
+      skill/          # committed embed copies of docs/site/skill.md (skill.md) and every docs/site/skill/<topic>.md
+                      #   topic page (incl. plan.md; synced by scripts/sync-skill.sh; //go:embed source for `xk skill`)
     internal/         # Go packages, one row each in architecture/backend-packages.md; the tmux runner
                       #   (architecture/tmux-runner.md) and the PR-status collector (architecture/pr-status.md) have their own files
     api/              # HTTP + WebSocket handlers — one file per resource domain, router.go (chi router, CORS/logger/recovery

@@ -16,7 +16,7 @@ Depth for a specific job lives in topic pages. Pull one at use-time (over MCP, t
 - **save your working context or pick up another agent’s note** (user says "save your context", "hand this over", or "pick up from <name>") → `xk skill context`
 - **schedule a prompt for later or on a cadence** (user says "check on this every 30 min", "wake me in 20 minutes", "nudge me when…", "remind me at 9") → `xk skill cron`
 - **bring tmux servers and their agents back after an update or restart killed them** (user says "restore my sessions") → `xk skill restore`
-- **see or answer what a Linear plan is waiting on a human for** (user says "what needs me?" or "answer SHL-105") → `xk plan inbox --json`, then `xk plan answer <KEY> "<text>"` (or `--option <n>`) with the answer the user gave; `xk plan clear` is the user's own interactive sweep
+- **Linear-backed Plan Machine** (draft plans, run `xk plan tick`, clear human blockers via `xk plan inbox`/`answer`/`reject`, Chart in Tab, graduate fog via `xk plan propose`, inspect `/plan/$id`) → `xk skill plan`
 - **be the operator chat** (keep the tracked-item ledger with `xk operator track`, turn a plan into a queue, build and merge queues, render the status frame, see what a run sees with `xk operator brief`) → `xk skill operator`
 - **be the machine's Conductor** (started by `xk conductor`: give each plan its own workspace and operator, subscribe to its plan-done event, keep the note) → `xk skill conductor`
 - **guided first-run tour** (when the user asks for a tutorial, tour, or onboarding) → `xk skill tutorial`

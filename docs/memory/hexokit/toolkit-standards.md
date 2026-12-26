@@ -485,7 +485,11 @@ below (260815-mi5s-mux-guard-move):
   routing and security rules, verb compatibility matrix, explicit non-URL
   surfaces (`code --tab`, `cron`, raw MCP tools), and `@N` live-handle
   lifetime. `TestSkillTopicCommandsResolve` covers `address`, `restore`,
-  `context`, `code`, `conductor`, `messaging`, and `display`;
+  `context`, `code`, `conductor`, `messaging`, `display`, and `plan`;
+  `TestPlanTopicRules` pins the Plan Machine drafting, Chart in Tab, fog
+  graduation, CLI, and `/plan/$id` rules in `docs/site/skill/plan.md` (≤ 250
+  lines, synced via `scripts/sync-skill.sh`, registered in `skillTopics["plan"]`
+  and `skillTopicIDs`, and indexed in `docs/site/skill.md`); (991r)
   `TestSkillCanonicalTabURLCoverage` pins canonical tab URL (`<canonicalUrl>/{server}/{N}`),
   fragment (`#web/<n>`), slash shorthand (`[host/]{server}/@N`), `xk tab url`,
   `tab_url`, and Executions `Operator` URL coverage across the core bundle and

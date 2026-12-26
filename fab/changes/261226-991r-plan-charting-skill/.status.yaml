@@ -1,0 +1,58 @@
+id: 991r
+name: 261226-991r-plan-charting-skill
+created: 2026-12-26T10:13:31Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-7
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 12
+    acceptance_completed: 12
+confidence:
+    certain: 5
+    confident: 1
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 85.0
+        reversibility: 93.3
+        competence: 95.0
+        disambiguation: 91.7
+stage_metrics:
+    intake: {started_at: "2026-12-26T10:13:31Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T10:20:02Z", first_started_at: "2026-12-26T10:13:31Z", active_s: 116}
+    apply: {started_at: "2026-12-26T10:20:02Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T10:23:46Z", first_started_at: "2026-12-26T10:20:02Z", active_s: 224}
+    review: {started_at: "2026-12-26T10:23:46Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T10:34:15Z", first_started_at: "2026-12-26T10:23:46Z", active_s: 629}
+    hydrate: {started_at: "2026-12-26T10:34:15Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T10:35:13Z", first_started_at: "2026-12-26T10:34:15Z", active_s: 58}
+    ship: {started_at: "2026-12-26T10:35:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T10:36:13Z", first_started_at: "2026-12-26T10:35:13Z", active_s: 60}
+prs:
+    - https://github.com/shllai/hexokit/pull/1530
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 792
+    deleted: 17
+    net: 775
+    excluding:
+        added: 248
+        deleted: 10
+        net: 238
+    tests:
+        added: 60
+        deleted: 6
+        net: 54
+    computed_at: "2026-12-26T10:36:13Z"
+    computed_at_stage: ship
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T10:36:13Z
