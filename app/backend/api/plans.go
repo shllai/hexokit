@@ -508,22 +508,9 @@ func (s *Server) selfOwnerIdentity() (string, func(string) bool) {
 		}
 	}
 
+	selfOrigins := s.selfOrigins()
 	matches := func(owner string) bool {
-		trimmed := strings.TrimSpace(owner)
-		if trimmed == "" {
-			return false
-		}
-		lower := strings.ToLower(trimmed)
-		if slices.Contains(selfNames, lower) {
-			return true
-		}
-		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-			return hosts.IsSelf(trimmed, "", canon, nil)
-		}
-		if strings.Contains(trimmed, ".") {
-			return slices.Contains(selfNames, strings.ToLower(hosts.ShortHostLabel(trimmed)))
-		}
-		return false
+		return hosts.MatchesOwnerHost(owner, selfNames, canon, selfOrigins)
 	}
 	return derived, matches
 }

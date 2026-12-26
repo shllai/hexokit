@@ -146,24 +146,8 @@ func (id localHostIdentity) ownerHostName() string {
 	return strings.ToLower(strings.TrimSpace(id.displayName))
 }
 
-// matchesOwnerHost reports whether a Linear ## Policy owner_host value names
-// this host, accepting short names, display aliases, FQDNs, or HTTP(S) origins.
 func (id localHostIdentity) matchesOwnerHost(owner string) bool {
-	trimmed := strings.TrimSpace(owner)
-	if trimmed == "" {
-		return false
-	}
-	if id.matchesName(trimmed) {
-		return true
-	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return hosts.IsSelf(trimmed, "", id.canonicalURL, id.selfOrigins)
-	}
-	if strings.Contains(trimmed, ".") {
-		return id.matchesName(shortHostLabel(trimmed))
-	}
-	return false
+	return hosts.MatchesOwnerHost(owner, id.selfNames, id.canonicalURL, id.selfOrigins)
 }
 
 func shortHostLabel(host string) string {

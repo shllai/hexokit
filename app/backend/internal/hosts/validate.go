@@ -272,3 +272,30 @@ func CanAutoSwitchURL(currentURL, canonicalURL string) bool {
 	}
 	return normCanon != normCur
 }
+
+// MatchesOwnerHost reports whether a Linear ## Policy owner_host token names
+// this host, accepting short names, display aliases, FQDNs, or HTTP(S) origins.
+func MatchesOwnerHost(owner string, selfNames []string, selfCanonical string, selfOrigins []string) bool {
+	trimmed := strings.TrimSpace(owner)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	for _, n := range selfNames {
+		if strings.EqualFold(strings.TrimSpace(n), lower) {
+			return true
+		}
+	}
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return IsSelf(trimmed, "", selfCanonical, selfOrigins)
+	}
+	if strings.Contains(trimmed, ".") {
+		short := strings.ToLower(ShortHostLabel(trimmed))
+		for _, n := range selfNames {
+			if strings.EqualFold(strings.TrimSpace(n), short) {
+				return true
+			}
+		}
+	}
+	return false
+}

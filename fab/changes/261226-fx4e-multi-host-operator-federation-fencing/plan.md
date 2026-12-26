@@ -106,43 +106,47 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `linear.ParseProjectPolicy` parses `owner_host` from `## Policy` / `## Defaults`, `PolicyPatch.Validate` accepts `owner_host` (including `""` to clear) and rejects whitespace/newlines/backticks, and `UpdateProjectPolicy` upserts or removes `- **owner_host:** \`<value>\`` without disturbing other bullets or sections
-- [ ] A-002 R2: `xk plan bind` stamps `owner_host` to self, refuses foreign-owned plans with exit `1` without `--takeover`, transfers ownership with `--takeover`, and `POST /api/plans/{id}/bind` enforces the same check under `"content:" + slug` returning `409 Conflict` when owned by another host without `takeover: true`
-- [ ] A-003 R2: `xk plan unbind` clears `owner_host` only when no other local live workspace remains bound to that plan and the stamped `owner_host` matches self; `xk plan policy --owner-host` and `xk plan show` read/write/display `owner_host`
-- [ ] A-004 R3: `planmachine.Tick` and `xk plan tick` skip plans owned by another host with `skipped: true`, `changed: false`, `owner_host`, and a clear diagnostic naming `--takeover` (exit `0`), making zero Linear writes, Autopilot calls, PR probes, or notifications, while read/view/Clear Queue commands remain unfenced
-- [ ] A-005 R4: `xk operator fleet [--timeout] [--json]` sweeps `self` and `hosts.yaml` peers concurrently over `/mcp` (`inventory`) and best-effort `GET /api/plans`, returning canonical HTTPS tab URLs, `waiting_agents`, `plan_needs_you`, and combined `needs_you` counts
-- [ ] A-006 R5: `docs/site/skill/operator.md` and `docs/site/skill/plan.md` document multi-host placement, fleet triage, `owner_host` / `--takeover`, and 1-hop `RK_MCP_TOOL_CHILD=1` rules, are byte-identical to `app/backend/cmd/xk/skill/`, pass `TestSkill*`, and `app/backend/tests/demo/multi-host-operator-federation.demo` exists and runs cleanly
+- [x] A-001 R1: `linear.ParseProjectPolicy` parses `owner_host` from `## Policy` / `## Defaults`, `PolicyPatch.Validate` accepts `owner_host` (including `""` to clear) and rejects whitespace/newlines/backticks, and `UpdateProjectPolicy` upserts or removes `- **owner_host:** \`<value>\`` without disturbing other bullets or sections
+- [x] A-002 R2: `xk plan bind` stamps `owner_host` to self, refuses foreign-owned plans with exit `1` without `--takeover`, transfers ownership with `--takeover`, and `POST /api/plans/{id}/bind` enforces the same check under `"content:" + slug` returning `409 Conflict` when owned by another host without `takeover: true`
+- [x] A-003 R2: `xk plan unbind` clears `owner_host` only when no other local live workspace remains bound to that plan and the stamped `owner_host` matches self; `xk plan policy --owner-host` and `xk plan show` read/write/display `owner_host`
+- [x] A-004 R3: `planmachine.Tick` and `xk plan tick` skip plans owned by another host with `skipped: true`, `changed: false`, `owner_host`, and a clear diagnostic naming `--takeover` (exit `0`), making zero Linear writes, Autopilot calls, PR probes, or notifications, while read/view/Clear Queue commands remain unfenced
+- [x] A-005 R4: `xk operator fleet [--timeout] [--json]` sweeps `self` and `hosts.yaml` peers concurrently over `/mcp` (`inventory`) and best-effort `GET /api/plans`, returning canonical HTTPS tab URLs, `waiting_agents`, `plan_needs_you`, and combined `needs_you` counts
+- [x] A-006 R5: `docs/site/skill/operator.md` and `docs/site/skill/plan.md` document multi-host placement, fleet triage, `owner_host` / `--takeover`, and 1-hop `RK_MCP_TOOL_CHILD=1` rules, are byte-identical to `app/backend/cmd/xk/skill/`, pass `TestSkill*`, and `app/backend/tests/demo/multi-host-operator-federation.demo` exists and runs cleanly
 
 ### Behavioral Correctness
 
-- [ ] A-007 R3: Unowned legacy plans (`owner_host == ""`) continue ticking normally without skipping
-- [ ] A-008 R4: Sleeping, unreachable, or timed-out peers in `xk operator fleet` produce `partial: true`, typed per-peer `status` (`unreachable` | `timeout` | `error`) + `error`, preserve all healthy host rows, and exit `0`
+- [x] A-007 R3: Unowned legacy plans (`owner_host == ""`) continue ticking normally without skipping
+- [x] A-008 R4: Sleeping, unreachable, or timed-out peers in `xk operator fleet` produce `partial: true`, typed per-peer `status` (`unreachable` | `timeout` | `error`) + `error`, preserve all healthy host rows, and exit `0`
 
 ### Scenario Coverage
 
-- [ ] A-009 R2: Unit tests cover `xk plan bind` (unowned stamp, already-self idempotent, foreign refusal exit `1`, `--takeover` transfer), `xk plan unbind` (sole workspace clears, second local workspace keeps, foreign owner untouched), and `POST /api/plans/{id}/bind` (`409` vs `takeover: true`)
-- [ ] A-010 R3: Unit tests in `internal/planmachine/tick_test.go` and `cmd/xk/plan_tick_test.go` verify foreign-owner skip (zero writes/dispatches), self-owner tick, and unowned legacy tick
-- [ ] A-011 R4: Unit tests in `internal/mcpclient/client_test.go` and `cmd/xk/operator_fleet_test.go` cover per-peer timeout enforcement, reachable + sleeping + timed-out peers, `/api/plans` fail-soft degradation, self-dedupe, canonical URL fallback, and `RK_MCP_TOOL_CHILD=1` exit `2` refusal
+- [x] A-009 R2: Unit tests cover `xk plan bind` (unowned stamp, already-self idempotent, foreign refusal exit `1`, `--takeover` transfer), `xk plan unbind` (sole workspace clears, second local workspace keeps, foreign owner untouched), and `POST /api/plans/{id}/bind` (`409` vs `takeover: true`)
+- [x] A-010 R3: Unit tests in `internal/planmachine/tick_test.go` and `cmd/xk/plan_tick_test.go` verify foreign-owner skip (zero writes/dispatches), self-owner tick, and unowned legacy tick
+- [x] A-011 R4: Unit tests in `internal/mcpclient/client_test.go` and `cmd/xk/operator_fleet_test.go` cover per-peer timeout enforcement, reachable + sleeping + timed-out peers, `/api/plans` fail-soft degradation, self-dedupe, canonical URL fallback, and `RK_MCP_TOOL_CHILD=1` exit `2` refusal
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R4: Invalid `--timeout` values (`<= 0` or `> 45s`) exit `2` before any network call; corrupt `hosts.yaml` exits `1`; missing `hosts.yaml` succeeds with `self` only
-- [ ] A-013 R2: `xk plan bind` when Linear auth is unconfigured still binds `@rk_srv_plan_project` and emits a non-fatal stderr note instead of crashing
+- [x] A-012 R4: Invalid `--timeout` values (`<= 0` or `> 45s`) exit `2` before any network call; corrupt `hosts.yaml` exits `1`; missing `hosts.yaml` succeeds with `self` only
+- [x] A-013 R2: `xk plan bind` when Linear auth is unconfigured still binds `@rk_srv_plan_project` and emits a non-fatal stderr note instead of crashing
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: Closed-set `fleetHostStatus` is a named Go type with constants and a `parseFleetHostStatus` function (per `fab/project/code-quality.md`); all HTTP/subprocess calls use bounded contexts with timeouts and `CheckRedirect: http.ErrUseLastResponse`
-- [ ] A-015 No unnecessary duplication: Reuses `resolveLocalHostIdentity`, `hosts.Load`/`IsSelf`/`DeriveName`, `mcpclient.Client`, `tabaddr.FormatCanonicalURL`, `readInventoryServer`, and `linear.UpdateProjectPolicy`
-- [ ] A-016 Verification passes: `just lint` (including `exhaustive`) and `just test-backend` pass cleanly
+- [x] A-014 Pattern consistency: Closed-set `fleetHostStatus` is a named Go type with constants and a `parseFleetHostStatus` function (per `fab/project/code-quality.md`); all HTTP/subprocess calls use bounded contexts with timeouts and `CheckRedirect: http.ErrUseLastResponse`
+- [x] A-015 No unnecessary duplication: Reuses `resolveLocalHostIdentity`, `hosts.Load`/`IsSelf`/`DeriveName`, `mcpclient.Client`, `tabaddr.FormatCanonicalURL`, `readInventoryServer`, and `linear.UpdateProjectPolicy`
+- [x] A-016 Verification passes: `just lint` (including `exhaustive`) and `just test-backend` pass cleanly
 
 ### Security
 
-- [ ] A-017 R4: `xk operator fleet` is absent from `internal/mcp/policy.go`'s `Table`, refuses `RK_MCP_TOOL_CHILD=1` and `mcp.IsToolChild(ctx)` with exit `2`, caps HTTP response bodies, and rejects HTTP redirects (Constitution I)
+- [x] A-017 R4: `xk operator fleet` is absent from `internal/mcp/policy.go`'s `Table`, refuses `RK_MCP_TOOL_CHILD=1` and `mcp.IsToolChild(ctx)` with exit `2`, caps HTTP response bodies, and rejects HTTP redirects (Constitution I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 

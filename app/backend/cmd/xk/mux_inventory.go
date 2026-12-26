@@ -164,27 +164,7 @@ func runMuxInventory(cmd *cobra.Command, opts muxInventoryOpts) error {
 	if opts.asJSON {
 		origin = resolveCanonicalOrigin(ctx)
 	}
-	result := muxInventoryResult{ObservedAt: now.UTC().Format(time.RFC3339Nano), Servers: make([]muxInventoryServer, len(names))}
-	// Bounded fan-out. Each worker owns one slice slot, so no append lock or
-	// nondeterministic output order is needed.
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Add(1)
-		go func(i int, name string) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-			}
-			result.Servers[i] = readInventoryServer(ctx, name, now.Unix(), origin, opts)
-		}(i, name)
-	}
-	wg.Wait()
-	for _, s := range result.Servers {
-		result.Partial = result.Partial || s.Error != nil
-	}
+	result := collectMuxInventoryServers(ctx, names, now, origin, opts)
 	sink := newSink(cmd)
 	if opts.asJSON {
 		return sink.Envelope(result, nil)
@@ -213,4 +193,32 @@ func runMuxInventory(cmd *cobra.Command, opts muxInventoryOpts) error {
 		}
 	}
 	return w.Flush()
+}
+
+// collectMuxInventoryServers fans out readInventoryServer across names with
+// bounded concurrency, preserving input order and aggregating Partial.
+func collectMuxInventoryServers(ctx context.Context, names []string, now time.Time, origin string, opts muxInventoryOpts) muxInventoryResult {
+	result := muxInventoryResult{
+		ObservedAt: now.UTC().Format(time.RFC3339Nano),
+		Servers:    make([]muxInventoryServer, len(names)),
+	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		go func(i int, name string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+			}
+			result.Servers[i] = readInventoryServer(ctx, name, now.Unix(), origin, opts)
+		}(i, name)
+	}
+	wg.Wait()
+	for _, s := range result.Servers {
+		result.Partial = result.Partial || s.Error != nil
+	}
+	return result
 }

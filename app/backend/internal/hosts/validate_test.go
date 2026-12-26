@@ -324,3 +324,34 @@ func TestCanAutoSwitchURL(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchesOwnerHost(t *testing.T) {
+	selfNames := []string{"mac-mini", "sahils-mac-mini"}
+	canon := "https://hk-mac-mini.tail1234.ts.net"
+	origins := []string{"http://127.0.0.1:6123", "http://localhost:6123"}
+
+	for _, yes := range []string{
+		"mac-mini",
+		"MAC-MINI",
+		"mac-mini.tail1234.ts.net",
+		"https://hk-mac-mini.tail1234.ts.net",
+		"http://127.0.0.1:6123",
+		"http://localhost:6123",
+	} {
+		if !MatchesOwnerHost(yes, selfNames, canon, origins) {
+			t.Errorf("MatchesOwnerHost(%q) = false, want true", yes)
+		}
+	}
+	for _, no := range []string{
+		"",
+		"   ",
+		"aws-01",
+		"aws-01.tail1234.ts.net",
+		"https://hk-aws-01.tail1234.ts.net",
+		"http://127.0.0.1:9999",
+	} {
+		if MatchesOwnerHost(no, selfNames, canon, origins) {
+			t.Errorf("MatchesOwnerHost(%q) = true, want false", no)
+		}
+	}
+}

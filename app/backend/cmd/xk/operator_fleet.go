@@ -161,11 +161,12 @@ func defaultFleetHTTPClient(timeout time.Duration) *http.Client {
 }
 
 func defaultFleetMCPCall(ctx context.Context, endpoint, tool string, input json.RawMessage, timeout time.Duration) (mcpclient.Result, error) {
+	// Omit HTTPClient so mcpclient.Client owns Timeout, ConnectTimeout, and
+	// redirect rejection, preserving errMethodDeadline -> *mcpclient.TimeoutError.
 	client := mcpclient.Client{
-		Endpoint:   endpoint,
-		Version:    displayVersion(),
-		HTTPClient: fleetHTTPClientFn(timeout),
-		Timeout:    timeout,
+		Endpoint: endpoint,
+		Version:  displayVersion(),
+		Timeout:  timeout,
 	}
 	return client.CallTool(ctx, tool, input)
 }
@@ -179,30 +180,7 @@ func collectLocalFleetInventory(ctx context.Context, origin string) (muxInventor
 		return muxInventoryResult{}, fmt.Errorf("discover live tmux servers: %w", err)
 	}
 	sort.Strings(names)
-	now := fleetNowFn()
-	res := muxInventoryResult{
-		ObservedAt: now.UTC().Format(time.RFC3339Nano),
-		Servers:    make([]muxInventoryServer, len(names)),
-	}
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Add(1)
-		go func(i int, name string) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-			}
-			res.Servers[i] = readInventoryServer(ctx, name, now.Unix(), origin, muxInventoryOpts{limit: 500})
-		}(i, name)
-	}
-	wg.Wait()
-	for _, s := range res.Servers {
-		res.Partial = res.Partial || s.Error != nil
-	}
-	return res, nil
+	return collectMuxInventoryServers(ctx, names, fleetNowFn(), origin, muxInventoryOpts{limit: 500}), nil
 }
 
 func newOperatorFleetCmd() *cobra.Command {
@@ -349,6 +327,7 @@ func sweepSelfHost(ctx context.Context, name, localOrigin, displayOrigin string,
 
 func sweepPeerHost(ctx context.Context, peer hosts.Host, timeout time.Duration) fleetHost {
 	start := fleetNowFn()
+	wallDeadline := time.Now().Add(timeout)
 	displayOrigin := cmp.Or(peer.CanonicalURL, peer.URL)
 	h := fleetHost{
 		Name:       peer.Name,
@@ -357,11 +336,11 @@ func sweepPeerHost(ctx context.Context, peer hosts.Host, timeout time.Duration) 
 		Status:     fleetHostOK,
 		Workspaces: []string{},
 	}
-	peerCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
+	// Pass unwrapped ctx so mcpclient.Client.CallTool installs its own
+	// errMethodDeadline cause and classifies connected stalls as TimeoutError.
 	endpoint := peer.URL + mcp.HTTPRoutePath
-	reply, err := fleetMCPCallFn(peerCtx, endpoint, "inventory", json.RawMessage(`{}`), timeout)
+	reply, err := fleetMCPCallFn(ctx, endpoint, "inventory", json.RawMessage(`{}`), timeout)
 	if err != nil {
 		h.Status, h.Error = classifyPeerError(err)
 		h.LatencyMS = fleetNowFn().Sub(start).Milliseconds()
@@ -390,11 +369,17 @@ func sweepPeerHost(ctx context.Context, peer hosts.Host, timeout time.Duration) 
 	}
 	populateHostInventory(&h, inv, displayOrigin)
 
-	plans, pErr := fetchHostPlans(peerCtx, peer.URL, displayOrigin, timeout)
-	if pErr != nil {
-		h.PlansError = pErr.Error()
+	if remaining := time.Until(wallDeadline); remaining > 0 {
+		plansCtx, cancel := context.WithTimeout(ctx, remaining)
+		plans, pErr := fetchHostPlans(plansCtx, peer.URL, displayOrigin, remaining)
+		cancel()
+		if pErr != nil {
+			h.PlansError = pErr.Error()
+		} else {
+			applyHostPlans(&h, plans)
+		}
 	} else {
-		applyHostPlans(&h, plans)
+		h.PlansError = "per-peer timeout budget exhausted before /api/plans"
 	}
 	h.LatencyMS = fleetNowFn().Sub(start).Milliseconds()
 	return h
@@ -432,7 +417,7 @@ func populateHostInventory(h *fleetHost, inv muxInventoryResult, displayOrigin s
 			case "waiting":
 				h.WaitingAgents++
 				tabURL := p.URL
-				if tabURL == "" && displayOrigin != "" {
+				if displayOrigin != "" && (tabURL == "" || (!h.Self && hosts.IsLoopbackOrigin(tabURL))) {
 					tabURL = formatLocalTabURL(displayOrigin, srv.Server, p.WindowID)
 				}
 				dur := ""
@@ -472,9 +457,12 @@ func fetchHostPlans(ctx context.Context, dialOrigin, displayOrigin string, timeo
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GET /api/plans returned %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, fleetPlansBodyCap))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, fleetPlansBodyCap+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) > fleetPlansBodyCap {
+		return nil, fmt.Errorf("GET /api/plans body exceeded %d bytes", fleetPlansBodyCap)
 	}
 	var doc fleetAPIPlanList
 	if err := json.Unmarshal(raw, &doc); err != nil {

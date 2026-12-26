@@ -185,6 +185,12 @@ func TestPolicyPatchValidate(t *testing.T) {
 	if err := (PolicyPatch{OwnerHost: strPtr("bad\nhost")}).Validate(); err == nil {
 		t.Error("expected error for newline in owner_host")
 	}
+	if err := (PolicyPatch{OwnerHost: strPtr("   ")}).Validate(); err == nil {
+		t.Error("expected error for whitespace-only owner_host")
+	}
+	if err := (PolicyPatch{OwnerHost: strPtr("mac-mini\n")}).Validate(); err == nil {
+		t.Error("expected error for trailing newline in owner_host")
+	}
 	if err := (PolicyPatch{Authority: strPtr(" DELIVER "), ReviewCap: intPtr(0), DefaultRepo: strPtr(""), OwnerHost: strPtr("mac-mini")}).Validate(); err != nil {
 		t.Errorf("valid patch rejected: %v", err)
 	}

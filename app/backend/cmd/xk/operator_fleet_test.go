@@ -156,13 +156,15 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 		}
 		switch endpoint {
 		case peerHealthySrv.URL + "/mcp":
-			// Omit pane URL on purpose to verify canonical URL fallback derivation.
+			// Include both an empty URL and a loopback URL on a remote peer to
+			// verify canonical URL fallback and loopback rewriting.
 			inv := muxInventoryResult{
 				Servers: []muxInventoryServer{
 					{
 						Server: "work",
 						Panes: []muxPanesRow{
 							{Session: "app", WindowID: "@7", WindowName: "build", Pane: "%11", AgentState: strPtrFleet("waiting"), AgentStateDuration: strPtrFleet("2m")},
+							{Session: "app", WindowID: "@9", WindowName: "loopback", Pane: "%13", AgentState: strPtrFleet("waiting"), URL: "http://127.0.0.1:6123/work/9"},
 							{Session: "app", WindowID: "@8", WindowName: "idle", Pane: "%12", AgentState: strPtrFleet("idle")},
 						},
 					},
@@ -207,7 +209,7 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 	if res.Totals.Reachable != 3 || res.Totals.Unreachable != 2 {
 		t.Fatalf("unexpected reachability totals: %+v", res.Totals)
 	}
-	if res.Totals.WaitingAgents != 2 || res.Totals.PlanNeedsYou != 3 || res.Totals.NeedsYou != 5 {
+	if res.Totals.WaitingAgents != 3 || res.Totals.PlanNeedsYou != 3 || res.Totals.NeedsYou != 6 {
 		t.Fatalf("unexpected needs_you totals: %+v", res.Totals)
 	}
 
@@ -220,9 +222,11 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 		}
 	}
 
-	// Verify canonical HTTPS tab URL fallback on aws-01 and plan URL.
+	// Verify canonical HTTPS tab URL fallback and loopback rewriting on aws-01, plus plan URL.
 	aws01 := res.Hosts[1]
-	if aws01.Status != fleetHostOK || len(aws01.WaitingTabs) != 1 || aws01.WaitingTabs[0].URL != "https://hk-aws-01.tail1234.ts.net/work/7" {
+	if aws01.Status != fleetHostOK || len(aws01.WaitingTabs) != 2 ||
+		aws01.WaitingTabs[0].URL != "https://hk-aws-01.tail1234.ts.net/work/7" ||
+		aws01.WaitingTabs[1].URL != "https://hk-aws-01.tail1234.ts.net/work/9" {
 		t.Fatalf("aws-01 waiting tab URL wrong: %+v", aws01)
 	}
 	if len(aws01.Plans) != 1 || aws01.Plans[0].URL != "https://hk-aws-01.tail1234.ts.net/plan/aaaaaaaaaaaa" || aws01.PlanNeedsYou != 1 {
@@ -250,9 +254,10 @@ func TestOperatorFleet_HealthySleepingAndTimedOutPeers(t *testing.T) {
 		"aws-01",
 		"laptop-sleep",
 		"slow-box",
-		"Needs You (5):",
+		"Needs You (6):",
 		"https://hk-mac-mini.tail1234.ts.net/plan-shl/4",
 		"https://hk-aws-01.tail1234.ts.net/work/7",
+		"https://hk-aws-01.tail1234.ts.net/work/9",
 		"https://hk-mac-mini.tail1234.ts.net/plan/7ecdbd410aff",
 	} {
 		if !strings.Contains(humanOut, want) {
@@ -328,5 +333,59 @@ func TestOperatorFleet_ValidationAndMCPToolChildGuard(t *testing.T) {
 	}
 	if mcpCalled {
 		t.Fatal("MCP call ran despite validation/1-hop refusal")
+	}
+}
+
+func TestOperatorFleet_RealSlowPeerClassifiesAsTimeout(t *testing.T) {
+	hostsPath := setupFleetTestSeams(t)
+	release := make(chan struct{})
+
+	// Accept TCP connection immediately and stall on POST /mcp past --timeout,
+	// exercising defaultFleetMCPCall + mcpclient.Client.CallTool end-to-end.
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		slowSrv.Close()
+	})
+
+	hf := hosts.File{
+		Version: hosts.StoreVersion,
+		Hosts: []hosts.Host{
+			{Name: "slow-real", URL: slowSrv.URL, CanonicalURL: "https://hk-slow-real.tail1234.ts.net"},
+		},
+	}
+	if err := hosts.Save(hostsPath, hf); err != nil {
+		t.Fatal(err)
+	}
+
+	fleetLocalIdentityFn = func(context.Context) localHostIdentity {
+		return localHostIdentity{displayName: "mac-mini", selfNames: []string{"mac-mini"}}
+	}
+	fleetLocalInventoryFn = func(context.Context, string) (muxInventoryResult, error) {
+		return muxInventoryResult{Servers: []muxInventoryServer{}}, nil
+	}
+
+	out, _, err := runOperatorFleetCLI(t, context.Background(), "--timeout", "150ms", "--json")
+	if err != nil {
+		t.Fatalf("fleet --json returned error: %v (%s)", err, out)
+	}
+	var env struct {
+		OK     bool        `json:"ok"`
+		Result fleetResult `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if !env.OK || !env.Result.Partial || len(env.Result.Hosts) != 2 {
+		t.Fatalf("unexpected fleet result: %+v", env.Result)
+	}
+	peer := env.Result.Hosts[1]
+	if peer.Status != fleetHostTimeout {
+		t.Fatalf("slow peer status = %q (err=%q), want %q", peer.Status, peer.Error, fleetHostTimeout)
 	}
 }

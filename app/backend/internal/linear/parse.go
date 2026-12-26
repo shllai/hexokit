@@ -65,11 +65,8 @@ func (p PolicyPatch) Validate() error {
 	if p.DefaultRepo != nil && strings.ContainsAny(*p.DefaultRepo, "\r\n`") {
 		return errors.New("default_repo must be a single-line repository name without backticks")
 	}
-	if p.OwnerHost != nil {
-		trimmed := strings.TrimSpace(*p.OwnerHost)
-		if strings.ContainsAny(trimmed, " \t\r\n`") {
-			return errors.New("owner_host must be a single token without whitespace or backticks")
-		}
+	if p.OwnerHost != nil && strings.ContainsAny(*p.OwnerHost, " \t\r\n`") {
+		return errors.New("owner_host must be a single token without whitespace or backticks")
 	}
 	return nil
 }

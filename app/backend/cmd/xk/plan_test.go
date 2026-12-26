@@ -327,8 +327,13 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 		t.Fatalf("unexpected takeover receipt:\n%s", out)
 	}
 
-	// 3. Second local workspace bound to same plan: unbinding one keeps owner_host.
-	bindings["second-ws"] = "573761b6c268"
+	// 3. Second local workspace bound to same plan via CLI (already-self idempotent bind: zero extra Linear writes): unbinding one keeps owner_host.
+	if out, err := runPlanCLI(t, "", "bind", "573761b6c268", "-L", "second-ws", "--json"); err != nil {
+		t.Fatalf("already-self bind second-ws failed: %v (%s)", err, out)
+	}
+	if updates != 1 {
+		t.Fatalf("already-self bind should not issue a redundant projectUpdate: updates=%d", updates)
+	}
 	if out, err := runPlanCLI(t, "", "unbind", "-L", "second-ws", "--json"); err != nil {
 		t.Fatalf("unbind second-ws failed: %v (%s)", err, out)
 	} else if !strings.Contains(out, `"owner_host_cleared": false`) {
