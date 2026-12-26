@@ -41,9 +41,12 @@ const IS_BEFORE = process.env.DEMO_VARIANT === "before";
 test("plan sidebar collapse fix, Option A frontier strip, and header cleanup", async ({
   page,
 }, testInfo) => {
-  await page.addInitScript(() => {
-    window.localStorage.setItem("hexokit-sidebar-open", "true");
-  });
+  const mobile = testInfo.project.name.includes("mobile");
+  if (!mobile) {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("hexokit-sidebar-open", "true");
+    });
+  }
   await mockPlanDag(page, {
     excludeBuckets: [
       "HITL_ACTIONABLE",
@@ -53,7 +56,6 @@ test("plan sidebar collapse fix, Option A frontier strip, and header cleanup", a
       "CANCELED",
     ],
   });
-  const mobile = testInfo.project.name.includes("mobile");
 
   if (!mobile) {
     await page.goto(`/plan/${PLAN_ID}`);
@@ -105,6 +107,15 @@ test("plan sidebar collapse fix, Option A frontier strip, and header cleanup", a
   await page.goto(`/plan/${PLAN_ID}`);
   const mobileView = page.getByTestId("mobile-plan-view");
   await expect(mobileView).toBeVisible({ timeout: READY_TIMEOUT });
+  if (!IS_BEFORE) {
+    const mobilePill = page.getByTestId("mobile-plan-pill");
+    await expect(mobilePill).toHaveText("Needs You (0)");
+    await expect(mobilePill).not.toHaveClass(/text-accent-green/);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  }
   await beat(page, 2_000);
 
   await page.getByRole("tab", { name: "Graph" }).click();
