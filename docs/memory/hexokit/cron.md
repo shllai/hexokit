@@ -12,7 +12,7 @@ description: "Server-scoped cron intent, CLI and HTTP mutations, every, backoff,
 
 The entry server owns the schedule. Its target can resolve and receive deliveries on another tmux server on the same machine.
 
-The operator is one consumer of the shared cron scheduler. The entry's `muted` flag or `muted_until` lease controls whether its schedule is enabled. The evaluator checks each schedule against its delivery history. Operator state feeds the watchlist projection (§ External Contracts) (upt2). The tick also uses the existence of rk's operator state file to seed the target-less operator-loop entry (§ Operator Loop Entry).
+The operator runs independently in `operatorloop.HostLoop` ([operator-loop](/hexokit/operator-loop.md)); `cron.NewTicker` in `cmd/xk/serve.go` runs only user and agent cron entries (`every`, `backoff`, `cron`, `once`, `plan-done`) and leaves `LoopRunner`, `LoopSeed`, `LoopTranscribe`, `LoopLogged`, `LoopIdleRecheck`, and `LoopGC` nil on `cron.Deps`. Operator state feeds the watchlist projection (§ External Contracts) (upt2). The `internal/cron` package provides shared schedule/outcome primitives (`LoopLadder`, `LoopRungs`, `Outcome*`, `IsLoopFailureOutcome`, `NormalizeWakeReason`, `FingerprintExcludingSet`, `WakeEdge`) and `SweepOperatorLoopEntries` to sweep legacy per-workspace `run: operator-loop` entries from `cron/<ws>.yaml` while preserving user/agent entries and unmuted fab `operator tick` entries.
 
 ## CLI: the `xk cron` Family
 
@@ -168,7 +168,7 @@ Two operator entries can coexist on a server, with different owners: fab's typed
 
 **fab's typed tick** is a consumer's entry: rk defines the schema and the evaluator; fab seeds and tunes it. fab-kit's clock reconcile (`operator_clock.go`, fab-kit ≥ 2.26.2) seeds it when `xk cron list --json` shows no `role:operator` row — one fully explicit `xk cron add "operator tick" --backoff --min 3m --max 24m --wake-on agent-state-change --wake-scope server --wake-debounce 60s --deliver skip-if-busy --role operator --if-absent respawn --respawn rk --respawn operator --respawn -L --respawn '{server}' --pinned` — on zero candidates only (never on an rk failure or an ambiguous tie), from every reconcile entry point (`fab operator track` mutations, `tick-start --diff`, and `fab operator clock sync`, which `/fab-operator` §2 Init and every per-tick frame run), and then tunes it through `xk cron edit` (§ In-Place Edit). The `xk cron add --help` example shows the same entry, relying on the `server`/`60s` wake defaults for `--wake-scope`/`--wake-debounce`. The entry's `respawn: ["rk", "operator", "-L", "{server}"]` argv is the one place the chat launcher appears, and it runs only when the entry already exists and fires (§ Caller-Supplied Respawn).
 
-**rk's loop entry** is seeded by the daemon's tick, never by a CLI verb: once rk's operator state file exists for a server, the tick adds the loop entry and mutes the typed tick, then sweeps the muted typed tick away once the loop entry exists (§ Operator Loop Entry → Seeding and the legacy sweep). `xk operator` itself (the chat launcher: singleton role window, gig `orchestrator` role with `session` as the unregistered-role fallback, kickoff delivery, promotion — [rk-riff](/hexokit/xk-riff.md) § Launcher Resolution) never reads or writes the cron state dir. Outside seeding and the legacy sweep, existing on-disk entries are never migrated or rewritten by rk except through the mutation verbs (pfo3).
+**Host operator loop and legacy cron sweep.** The daemon runs the operator through `operatorloop.HostLoop` ([operator-loop](/hexokit/operator-loop.md)) rather than per-workspace `run: operator-loop` cron entries. `HostLoop` invokes `cron.SweepOperatorLoopEntries(dir, slug)` once per live workspace to remove any legacy `run: operator-loop` entries from `cron/<slug>.yaml` in one atomic locked transaction while leaving all user/agent cron entries and any unmuted fab `operator tick` entries untouched. `xk operator` itself never reads or writes the cron state dir. Outside `SweepOperatorLoopEntries`, existing on-disk entries are rewritten only through explicit mutation verbs (pfo3).
 
 ## Operator Loop Entry
 
@@ -513,27 +513,13 @@ A positive `fresh_after` SHALL require a one-shot role target with `if_absent: r
 ### Requirement: Session-target respawn mechanics
 The production SessionRespawner SHALL source the resume from the target server's recently-closed ring — the first (newest) record whose `AgentRef` matches the target session ref — and SHALL escalate (one fail-silent notify naming entry + server, outcome `respawn-failed`, no window created) on no matching record, a provider without the `can.resume` capability (the notify names the CLI), a ref failing the `gigfacts.ValidChatRef` floor, or a record cwd outside a git repo. The spawn SHALL go through the riff chat seam in checkout mode at the record cwd with plain resume (`Chat`/`ChatMode: ChatResume` — `gig start session --resume <chat> --`, never a fork); on success it SHALL re-stamp the record's `@rk_win_*` options and drop the consumed ring record (both best-effort, neither failing the respawn). Delivery SHALL run through `inject.DeliverWhenReady` and SHALL deliver the fire text; a pre-paste composer hold applies the fire's hold or skip policy. Other readiness or send errors SHALL escalate with a `readiness:`/`send:` phase-prefixed `respawn-failed`. A restored window SHALL be marked independently of the delivery outcome for same-tick orphan GC. The seam requires a live target server, a session target, `if_absent: respawn`, and an empty argv.
 
-### Requirement: The daemon tick seeds the loop entry, the launcher never touches cron
-The cron tick SHALL seed the `run: operator-loop` entry and mute the local legacy typed `operator tick` entries only for a live server whose xk operator state file exists, and SHALL sweep muted local legacy entries away on any live server whose cron file holds a loop entry. `xk operator` (the launcher) SHALL NOT read or write the cron state directory, and no `xk cron` verb creates a loop entry. An existing loop entry (muted or not) MUST NOT be re-seeded or rewritten. The tick also removes spent one-shots and expired orphans under their respective guards. (pfo3)
+### Requirement: Legacy operator-loop cron entry sweep
+`cron.SweepOperatorLoopEntries(dir, slug)` SHALL remove legacy `run: operator-loop` entries from `cron/<slug>.yaml` in one atomic locked transaction without creating absent files, preserving all user/agent entries and any unmuted fab `operator tick` entries. `cmd/xk/serve.go` starts `cron.NewTicker` for user/agent cron entries without wiring `LoopRunner`, `LoopTranscribe`, `LoopLogged`, `LoopSeed`, `LoopIdleRecheck`, or `LoopGC` onto `cron.Deps`, and `xk operator` does not touch the cron state directory.
 
-#### Scenario: Launcher on an empty server
-- **GIVEN** a server whose cron state dir has no `role:operator` entry and no xk operator state file
-- **WHEN** `xk operator` (or `xk operator -L <server>`) opens the operator window
-- **THEN** the state dir is unchanged and no seed warning appears on stderr
-- **AND** the entry appears on fab's next reconcile (`fab operator clock sync` at `/fab-operator` Init)
-
-#### Scenario: Seeding follows rk's state file
-- **GIVEN** a server with fab's `operator tick` role entry and no xk operator state file
-- **WHEN** ticks run
-- **THEN** the cron file is byte-unchanged
-- **AND** after `xk operator adopt` (or `track add`, or `check`) creates the rk file, the next tick adds the loop entry and the typed entry reads `muted: true`
-- **AND** after the user mutes the loop entry and unmutes the typed one, later ticks change nothing
-
-#### Scenario: The legacy sweep removes muted entries only
-- **GIVEN** a cron file with a loop entry, a muted legacy operator-tick entry A, and an unmuted legacy entry B
-- **WHEN** the tick runs
-- **THEN** A is removed, B remains, and the log gains exactly one `expired-legacy` line for A
-- **AND** a file with no loop entry is not rewritten
+#### Scenario: Legacy loop entry swept alongside user cron entry
+- **GIVEN** `cron/work.yaml` holds a `run: operator-loop` entry alongside a user `every 10m` entry
+- **WHEN** `cron.SweepOperatorLoopEntries(dir, "work")` runs
+- **THEN** the `run: operator-loop` entry is removed and the user `every 10m` entry remains untouched
 
 ### Requirement: Loop entries are target-less and follow a log-derived ladder
 A `run: operator-loop` entry SHALL fire with an empty `PaneID` and bypass target resolution and `EvalResult.Absent`. Its next scheduled fire SHALL be the earliest of the log-derived ladder deadline and any pending idle-floor crossing. The evaluator SHALL suppress muted entries and entries with a live run window. The wake fingerprint SHALL exclude every run-window pane. Non-loop backoff entries MUST use the idle-epoch `JoinAnchor` rule.

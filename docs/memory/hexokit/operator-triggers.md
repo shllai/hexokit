@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "What wakes the operator loop: the triggers table (agent stop/question, PR event, user/note, clock backstop and idle-floor rechecks), the one-door rule (the cron/<slug>.wake marker), and the opportunistic PR hook — operator.pr_hooks, admin probe, the rk-gh-hooks session, the loopback receiver and its server mapping, the pr:<nwo>#<n>:<event> reason, the forwarder supervisor, `xk operator hooks stop`, doctor states."
+description: "What wakes the operator loop: the triggers table (agent stop/question, PR event, user/note, clock backstop and idle-floor rechecks), the single host wake door (`operator/host.wake`), and the opportunistic PR hook — operator.pr_hooks, admin probe, the rk-gh-hooks session, single-load host state matching, the pr:<nwo>#<n>:<event> reason, the forwarder supervisor, `xk operator hooks stop`, doctor states."
 ---
 # Operator Triggers
 
@@ -23,7 +23,7 @@ The clock checks the ledger on schedule. An eligible pane can reach its idle flo
 
 ## The One Door
 
-Every explicit trigger writes the server's wake marker `cron/<slug>.wake` through `cron.WriteWakeMarker` — one line `<unix-ts> <reason>`, atomic, mode 0600, one pending marker per server with the newest reason winning. The next cron tick consumes it as one `trigger:<reason>` loop fire ([cron](/hexokit/cron.md) § Operator Loop Entry → Trigger marker). The door is edge-triggered and idempotent, so a spurious or duplicate trigger costs one free check. Writers never call the daemon over HTTP: the marker file survives daemon restarts and works with no daemon running.
+Every explicit trigger writes to the single host wake file at `$XDG_STATE_HOME/hexokit/operator/host.wake` (`operator.HostWakePath()`) through `operator.WriteHostWake` — JSON `{"triggers": {<scope>: {"at": <unix-ts>, "reason": "<reason>"}}}` keyed by workspace name (empty workspace normalizes to `operator.HostScope = "_rk-host"` for host-wide watches), atomic via `fsatomic` at mode `0600` under sidecar `host.wake.lock`. Coalescing per workspace keeps the newest reason for that workspace without clobbering other pending workspaces. `HostLoop` polls `host.wake` via lightweight `os.Stat` every `2s`, accepts immediate in-process signals via `HostLoop.NotifyWake()` from HTTP wake routes, drains any legacy `cron/<slug>.wake` files during wake consumption, and consumes `host.wake` atomically via `operator.ConsumeHostWake` (recovering a corrupt file as a single `_rk-host` `"manual"` trigger). The door is edge-triggered and idempotent, and external CLI/webhook writers have zero HTTP dependency on the daemon (Constitution II).
 
 ## Opportunistic PR Hook
 
@@ -56,8 +56,8 @@ The ensure reconciles to the setting: empty list ⇒ kill a stale session; other
 - **Events.** `X-GitHub-Event` selects the extraction: `pull_request` / `pull_request_review` → `pull_request.number` + `pull_request.head.ref`; `check_suite` → `check_suite.pull_requests[].number` + `head_branch`; `workflow_run` → `workflow_run.pull_requests[].number` + `head_branch`; the repository is `repository.full_name`. Any other event is ignored.
 - **Body.** Capped at 5 MiB (over ⇒ 413). A well-formed delivery is answered 2xx (202) immediately; malformed bodies, unknown events, no PR identity, and mapping errors all end without a marker and never a 5xx, so the forwarder never retries.
 - **No payload is stored** — not on disk, and logs carry only the event name and `nwo#n`.
-- **Server mapping.** `DefaultSource()` loads the single host `state.yaml` (`operator.HostStatePath()`) and `Match` evaluates each live tmux server against workspace-scoped and host-wide entries (`Workspace == "" || Workspace == server`): (a) `Attempt` records with inline `PR` (`PR.Number > 0` and `PR.RepoNWO` matching the event's repo/PRs) or an absolute local `Repo` whose effective branch (`branch_map[change]`, else `Branch`) equals the event's head branch and whose `origin` remote resolves (https/ssh) to the event's repo; (b) `WatchKindGitHubPR` watches pinned by probe argv `--repo` to the event's repo whose `scope.pr` is among the event's PRs or whose `scope.branch` matches the event's head branch; or (c) `WatchKindPane` (and other local-checkout) watches carrying an absolute `scope.repo` whose branch (`branch_map[scope.change]`, else `scope.branch`) equals the event's head branch and whose `origin` remote resolves to the event's repo. Done items match too. Dead servers and untracked PRs get no marker.
-- **The door call.** Per matching server, once per delivery: `cron.WriteWakeMarker(<cron dir>, <server>, "pr:<nwo>#<n>:<event>", now)` — `<n>` the matched PR number (the branch when matched by branch alone) — truncated to 120 runes.
+- **Server mapping.** `DefaultSource()` wires `Source.HostState` to load the single host `state.yaml` (`operator.HostStatePath()`) **once per webhook delivery**. `Match` evaluates each live tmux workspace server against workspace-scoped entries (`Workspace == server`) and evaluates host-wide watches (`Workspace == ""`) once into at most one `Hit{Server: operator.HostScope}` without duplicating across live servers: (a) `Attempt` records with inline `PR` (`PR.Number > 0` and `PR.RepoNWO` matching the event's repo/PRs) or an absolute local `Repo` whose effective branch (`branch_map[change]`, else `Branch`) equals the event's head branch and whose `origin` remote resolves (https/ssh) to the event's repo; (b) `WatchKindGitHubPR` watches pinned by probe argv `--repo` to the event's repo whose `scope.pr` is among the event's PRs or whose `scope.branch` matches the event's head branch; or (c) `WatchKindPane` (and other local-checkout) watches carrying an absolute `scope.repo` whose branch (`branch_map[scope.change]`, else `scope.branch`) equals the event's head branch and whose `origin` remote resolves to the event's repo. Done items match too. Dead servers and untracked PRs get no wake entry.
+- **The door call.** Per matching hit (workspace or `operator.HostScope`), once per delivery: `operator.WriteHostWake(<hostWakePath>, <hit.Server>, "pr:<nwo>#<n>:<event>", now)` — `<n>` the matched PR number (the branch when matched by branch alone) — truncated to 120 runes.
 
 ### The Forwarder Supervisor
 
@@ -96,13 +96,13 @@ The operator MUST work identically, merely slower to notice PR changes, with `op
 - **THEN** no tmux window or process exists for the repo and the row reads `polled — no admin`
 
 ### Requirement: Only tracked PRs trigger
-The receiver MUST write a wake marker only for live servers whose ledger tracks the event's PR, once per delivery per server.
+The receiver MUST write a wake entry to `operator/host.wake` only for live workspace servers whose ledger tracks the event's PR (or `operator.HostScope` once for host-wide watches), once per delivery per scope.
 
 #### Scenario: Tracked and untracked PRs
-- **GIVEN** server `work` tracks github-pr `pr-12` for `o/r#12` and server `play` tracks nothing
-- **WHEN** a `pull_request` delivery for `o/r#12` arrives
-- **THEN** `cron/work.wake` reads `<ts> pr:o/r#12:pull_request` and no `play.wake` exists
-- **AND** a delivery for `o/r#99` writes no marker anywhere
+- **GIVEN** server `work` tracks github-pr `pr-12` for `o/r#12`, server `play` tracks nothing, and host-wide watch `pr-77` (`workspace: ""`) tracks `o/host#77`
+- **WHEN** a `pull_request` delivery for `o/r#12` and another for `o/host#77` arrive
+- **THEN** `operator/host.wake` records `work: pr:o/r#12:pull_request` and `_rk-host: pr:o/host#77:pull_request` (once, not duplicated across `work` and `play`)
+- **AND** a delivery for `o/r#99` writes no wake entry anywhere
 
 ## Design Decisions
 
@@ -112,11 +112,17 @@ The receiver MUST write a wake marker only for live servers whose ledger tracks 
 **Rejected**: a per-PR `gh pr checks --watch` watcher — per-PR API polling that covers only checks; a required watcher turns every non-admin repo into a failing feature.
 *Introduced by*: 261120-xdig-operator-pr-trigger-hooks
 
-### The receiver writes the marker, not the daemon
-**Decision**: `xk operator hooks serve` calls `cron.WriteWakeMarker` directly for each matched server.
-**Why**: The door is the marker file — it survives daemon restarts and has no HTTP dependency, and the receiver runs on the box with the same state home.
+### The receiver writes the host wake file, not the daemon
+**Decision**: `xk operator hooks serve` calls `operator.WriteHostWake` directly for each matched workspace or `operator.HostScope`.
+**Why**: The door is the plain `operator/host.wake` file — it survives daemon restarts and has no HTTP dependency, and the receiver runs on the box with the same state home.
 **Rejected**: POSTing `/api/operator/wake` — adds an HTTP dependency the door is designed without.
-*Introduced by*: 261120-xdig-operator-pr-trigger-hooks
+*Introduced by*: 261120-xdig-operator-pr-trigger-hooks; 261226-curb-host-daemon-loop-parallel-triage
+
+### Single `operator/host.wake` file with 2s stat poll + in-process wake channel
+**Decision**: Consolidate all trigger wakes into `$XDG_STATE_HOME/hexokit/operator/host.wake` (JSON map keyed by workspace + `_rk-host`, atomic under `host.wake.lock`), polled via `os.Stat` every 2s by `HostLoop` plus an in-process channel for HTTP routes, while draining any legacy `cron/<slug>.wake` files.
+**Why**: Preserves the daemon-free, restart-surviving plain-file trigger door for `rk-gh-hooks` and `xk operator wake` (Constitution II) while delivering near-instant wake latency and eliminating N-fold webhook marker fan-out.
+**Rejected**: Adding an HTTP call from `rk-gh-hooks` to `xk serve` (breaks daemon-down durability) or retaining N per-workspace `cron/<slug>.wake` files.
+*Introduced by*: 261226-curb-host-daemon-loop-parallel-triage
 
 ### Fixed port-policy receiver port
 **Decision**: The receiver listens on `PORTPOLICY_GH_HOOKS=21900`, one fixed port from the policy file.

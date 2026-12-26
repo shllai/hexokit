@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The operator loop runner behind cron's `run: operator-loop` entry. Covers the probe gate, workspace-scoped seeding over host `state.yaml`, run and check records, the mechanical pass, direct `Attempt` and inline-PR judgment transitions, the answered filter and quiet streaks, brief and launcher, stdout outcome capture, failure notes and notification dedupe, idle-floor rechecks, Activity and restart survival."
+description: "The decoupled host-level operator loop (`HostLoop`) and `xk operator run-exec` wrapper. Covers deterministic PlanTick and unbound autopilot passes, single `CheckHost` sweeps, bounded-parallel triage runs on `rk-daemon/_rk-operator`, durable `Queued` overflow, `operator/loop.log`, `--triage-only`, `rk-daemon` `$TMUX` safety, judgment selection, quiet streaks, Activity, and restart survival."
 ---
 # Operator Loop
 
@@ -8,69 +8,75 @@ description: "The operator loop runner behind cron's `run: operator-loop` entry.
 
 ## Overview
 
-The operator loop is the daemon's scheduled operator: a cron entry of kind `run: operator-loop` ([cron](/hexokit/cron.md) § Operator Loop Entry) fires `operatorloop.Run`, which probes host `state.yaml` for the entry's workspace with `operator.Check` ([operator-state](/hexokit/operator-state.md)) and only on a real change launches a run in its own tmux window. `StateFileExists(ctx, server)` gates loop seeding so only workspaces with at least one `Attempt`, `Watch`, or `WorkspaceLastCheckAt` entry in `state.yaml` seed an `operator-loop` entry. The run's wrapper first performs the mechanical autopilot pass ([operator-autopilot](/hexokit/operator-autopilot.md)) and starts a model only when a judgment set remains, handing it the rendered brief on stdin ([operator-brief](/hexokit/operator-brief.md)). Each run leaves durable records, and the cron tick transcribes finished records into the delivery log, so a fresh daemon rebuilds every outcome from files and tmux alone (Constitution II) and a run never depends on the daemon that started it (Constitution VI). `internal/operatorloop` imports `cron`, `operator`, `tmux`, and `riff`; `cron` holds only the nil-safe seams, which `cmd/xk/cron_operator_loop.go` (`wireOperatorLoop`, called from `serve.go`) fills with `Run`, `Transcribe`, `MarkLogged`, `StateFileExists`, `IdleRecheck`, and `LoopGC`. The `LoopIdleRecheck` seam loads host `state.yaml` and passes the server label and tick's `LoopWindows` snapshot to `operator.PendingIdleRecheck`.
+The host operator loop (`internal/operatorloop/host_loop.go`, `HostLoop`) runs as a decoupled host-level goroutine started in `cmd/xk/serve.go` alongside `cron.NewTicker` and gated per iteration by `settings.Load().CronTicker`. It separates deterministic execution from headless LLM triage:
+
+1. **Deterministic phase** (every `DefaultDeterministicInterval = 30s` and on immediate wake signals, never blocked by in-flight LLM triage runs): enumerates live workspace servers (excluding `daemon.ServerSocket` `"rk-daemon"`), runs fail-closed `operator.GCStaleWorkspaces`, and sweeps workspaces concurrently in a bounded 4-worker pool serialized per workspace — running `planmachine.Tick` for bound workspaces (`@rk_srv_plan_project`) and `autopilot.Step` for unbound workspaces with unfinished or inline-PR-pending attempts in host `state.yaml`, preserving any `PassRecord` escalations in `pendingPasses` until consumed by `judgmentSet`.
+2. **Check & triage phase**: transcribes finished runs from `rk-daemon/_rk-operator` into `$XDG_STATE_HOME/hexokit/operator/loop.log`, drains durable `Queued: true` overflow records oldest-first as host concurrency slots open, and — when a check is due via the host backoff ladder (`3m→24m`), earliest `operator.PendingIdleRecheck`, `60s`-debounced agent-state wake edge (`operator/host-cursor.yaml`), pending deterministic escalations, or `operator/host.wake` — runs a single `operator.CheckHost` sweep over non-busy eligible workspaces and host-wide watches (`workspace: ""`), skipping `CheckHost` when host concurrency is saturated. It evaluates `judgmentSet` in Go for every swept scope (including unchanged checks when escalations or unanswered notes exist) and launches bounded-parallel headless triage runs (`--triage-only`) on `rk-daemon/_rk-operator` (max 1 active run per workspace, host cap `operator.max_concurrent_runs`, default `3`), persisting overflow scopes with `Queued: true`.
+
+Each run executes inside its own tmux window via `xk operator run-exec` and writes durable records on disk, so a fresh daemon rebuilds state from files and tmux alone (Constitution II) and running windows survive daemon restarts (Constitution VI). `internal/operatorloop` imports `cron`, `daemon`, `operator`, `tmux`, `riff`, `settings`, `selfpath`, `shellq`, and `validate`.
 
 ## Requirements
 
-### Requirement: Runner decision order
+### Requirement: HostLoop decision and dispatch order
 
-For a due loop fire on server S, `Run` SHALL decide in this order and stop at the first match:
+On each step (when `settings.Load().CronTicker` is true), `HostLoop` executes in order and advances `nextCheckAt` past `now` on any early error return (preventing 50ms busy-spins on `ListServers`, `ListRunWindows`, `operator.Load`, or `CheckHost` failures):
 
-1. An invalid server name ⇒ `check-failed: <message>`.
-2. A live run window on S (§ In-flight definition) ⇒ `skipped-busy: run <run-id>`, with `operator.Check` NOT called — the run in flight owns the current changes, and the state file's `last_check_at` stays untouched.
-3. `operator.Check(ctx, S, CheckOptions{IgnoreIdleFloor: manualTrigger(fire)})` — the floor is waived only for a `trigger:manual` fire ([operator-state](/hexokit/operator-state.md) § Conditions) — an error ⇒ `check-failed: <first line of the error>`; `Changed == false` ⇒ `no change`, and no window or run record is created (the fire's check record is — § Check records); the outcome carries the fire id, so its log line names that record (`LogLine.fire` — [cron](/hexokit/cron.md) § Operator Loop Entry).
-4. Otherwise map `CheckResult.Changes` to `[]operator.ChangedItem` (one per id in first-seen order, reasons accumulated as `<kind>[ <detail>]`, with a detail only where the delta carries a short one — a stage or agent-state move, the changed field names, an age, the paused error, the missing dependency), persist the run record (the changed items with their reasons, the fire's reason, and the fire's id as the run id), open the run window, and return a `Held` outcome — no log line at launch; the single line for the fire is written at transcription.
+1. Consume pending wakes from `$XDG_STATE_HOME/hexokit/operator/host.wake` (and drain any legacy `cron/<slug>.wake` files) into `pendingWakes`, preserving triggers while host concurrency is saturated or a workspace is busy.
+2. Transcribe finished non-queued runs across all run directories via `TranscribeAllAt` into `operator/loop.log` and mark each `logged: true`.
+3. Enumerate live tmux servers (`ListServers`, excluding `rk-daemon`). If enumeration fails, skip stale-workspace GC and workspace passes (fail-closed); otherwise run `operator.GCStaleWorkspaces` with `DefaultStaleWorkspaceGrace`.
+4. On deterministic ticks or wakes, run `PlanTick` (bound workspaces) and `autopilot.Step` (unbound active/PR-pending workspaces) concurrently up to `DefaultMaxDeterministicWorkers` (4), serialized per workspace, merging returned `PassRecord`s into `pendingPasses`.
+5. List live run windows on `rk-daemon` once (`ListOperatorRunWindows`). Drain any durable `Queued: true` records oldest-first up to `operator.max_concurrent_runs` (clamped `1..16`, default `3`) for scopes with no live run window. If `activeCount >= maxConcurrent`, skip `CheckHost` so edges stay unconsumed.
+6. Collect window/pane snapshots on eligible non-busy workspaces (excluding only local `RoleOperatorRun` panes on `ws` itself — never `rk-daemon` pane IDs, preventing cross-server `%N` collisions) and evaluate check readiness: `pendingWakes`, `EvaluateAgentWakeEdges` via `operator/host-cursor.yaml`, `HostLoopLadder` (`3m→24m`), earliest `operator.PendingIdleRecheck`, or `hasPendingEscalations`.
+7. When due, run `operator.CheckHost` once with `SkipHostWide` (when `_rk-host` is active or queued) and `IgnoreIdleFloorServers` (for workspaces carrying a `manual` wake). On `CheckHost` error, append `check-failed: <err>` to `loop.log` and back off.
+8. Reload `state.yaml` and evaluate `judgmentSet(changes, wsPass, postState, scope)` for every swept scope (not skipping `!checkRes.Changed`, so deterministic escalations and unanswered instructions still reach triage). When `len(judgment) == 0`, persist `<fire-id>.check.json` (plus a minimal `logged: true` `Record` when `len(suppressed) > 0`) and append `no change` or `ran · mechanical · <n> actions · 0s` to `loop.log` with zero tmux window spawn.
+9. Sort scopes needing triage (woken scopes first, then sorted scope name) and dispatch up to remaining host slots: persist `Record` + `<fire-id>.check.json` atomically (`0600`) and open `run-<ws>-<short-id>` (or `run-host-<short-id>`) on `rk-daemon/_rk-operator` with `--triage-only`; persist remaining overflow scopes with `Queued: true`. Pre-record launch failures (`DirForStatePath`/`EnsureDir`/`WriteRecord`) append `run-lost: launch: <err>` to `loop.log` alongside `NoteFailure`; post-record launch failures mark the record `lost: launch: <err>` and call `NoteFailure`.
 
-The daemon renders no brief: the wrapper renders it after the mechanical pass, only when judgment is needed. A failure while preparing a run that left nothing on disk is logged at once as `run-lost: launch: <err>`, carrying the fire id (the check record was already written under it). A failure after the record exists marks the record ended with a `lost` reason of `launch: <err>`, and transcription logs the same line. Every launch failure also appends a `run failed: launch: <err>` note (`--by run`) to each changed item, because the check already consumed those items' edges and the note is what keeps the failure visible. Probes cost nothing, so the loop opens a run window only when `Check` reports a change, and the run spends a model call only when judgment is needed.
+#### Scenario: Deterministic passes proceed while an LLM run is active
+- **GIVEN** bound workspace `work` has an active triage window on `rk-daemon/_rk-operator` and unbound workspace `play` has a pending attempt
+- **WHEN** a deterministic host tick runs
+- **THEN** `PlanTick` runs for `work` and `autopilot.Step` runs for `play` without being blocked or skipped by the active LLM run
 
-#### Scenario: Busy fire does not probe
-- **GIVEN** a live run window on S
-- **WHEN** the loop entry fires
-- **THEN** the outcome is `skipped-busy: run <id>` and `last_check_at` is unchanged
+#### Scenario: Quiet check costs nothing and saturated cap preserves edges
+- **GIVEN** `operator.max_concurrent_runs` is 3 and 3 triage windows are live on `rk-daemon/_rk-operator`
+- **WHEN** a host step runs
+- **THEN** `CheckHost` is skipped so edges remain unconsumed until a slot opens
 
-#### Scenario: Quiet fire costs nothing
-- **GIVEN** no run window and a `Check` reporting no new changes
-- **WHEN** the entry fires
-- **THEN** the outcome is `no change`, and no window or record exists afterward
+#### Scenario: Overflow queues durably across restarts
+- **GIVEN** `operator.max_concurrent_runs` is 3 and 5 workspaces emit judgment deltas in one `CheckHost` sweep
+- **WHEN** `HostLoop` dispatches runs
+- **THEN** 3 windows open on `rk-daemon/_rk-operator` and 2 workspaces persist `Queued: true` run records on disk
+- **AND** after 1 run finishes and is transcribed (including across a daemon restart), the oldest queued workspace launches in the freed slot
 
 ### Requirement: Run window
 
-A run SHALL execute in a window of the `_rk-operator` session on S, named `run-<short-id>` (the run id's random suffix), created detached, with cwd `@rk_srv_operator_root` while it still validates as an absolute directory, else the home directory (the `xk operator -L` rule). The window runs the hidden wrapper verb directly — no `; exec $SHELL` tail — so the window dies when the wrapper exits. All tmux interaction goes through `internal/tmux` argv-slice helpers under `TmuxTimeout` (`LaunchOperatorRunWindow`); `internal/operatorloop` and `cmd/xk` build no tmux commands inline.
+A triage run SHALL execute in a detached window of the `_rk-operator` session on `daemon.ServerSocket` (`"rk-daemon"`), named `run-<ws>-<short-id>` (or `run-host-<short-id>` for `operator.HostScope = "_rk-host"`). Working directory (`cwd`) resolves to `@rk_srv_operator_root` on target workspace `ws` when valid, else `$HOME` (always `$HOME` for `_rk-host`). Agent preset (`riff.ResolveAgentPreset`) resolves against target workspace `ws` (or default for `_rk-host`). The window runs `xk operator run-exec --server <scope> --run <id> --triage-only --stream --role fast [--preset <preset>]` directly — no `; exec $SHELL` tail — so the window dies when the wrapper exits. All tmux interaction goes through `internal/tmux` argv-slice helpers under `TmuxTimeout` (`LaunchHostOperatorRunWindow`); `internal/operatorloop` and `cmd/xk` build no tmux commands inline.
 
-- **One-invocation create + stamp.** The `new-window -d -P` that creates the window is chained with the `set-option -w` calls that stamp `@rk_win_role=operator-run` and `@rk_win_operator_run=<run-id>` and pin `remain-on-exit off`, each targeting the new window by its unique name — so a daemon crash between create and stamp cannot leave an unstamped running wrapper, and no reader ever sees an unstamped run window. A failed invocation kills any window of that name (on a fresh context bound, since the create may have finished server-side after the client gave up), so no unstamped window survives.
-- **Detached.** A client attached to `_rk-operator` (viewing the chat window) is never switched to background work.
-- **Placeholder handling.** When the launch creates `_rk-operator` itself, tmux's placeholder default-shell window is killed once the run window exists (the shared placeholder-capturing ensure helper — [tmux-sessions](/hexokit/tmux-sessions.md) § Operator Session), so the session holds only run windows and stays hidden. An adopted pre-existing session keeps its windows.
-- **`remain-on-exit off`.** A user's global `remain-on-exit on` cannot leave a dead run window behind.
+- **One-invocation create + stamp.** The `new-window -d -P` that creates the window is chained with the `set-option -w` calls stamping `@rk_win_role=operator-run`, `@rk_win_operator_run=<run-id>`, `@rk_win_operator_workspace=<scope>`, and `remain-on-exit off`, each targeting the new window by its unique name. A failed invocation kills any window of that name on a fresh context bound.
+- **Detached & placeholder handling.** Detached creation never switches an attached `_rk-operator` client; creating `_rk-operator` kills tmux's placeholder window via `ensureSessionCapturingPlaceholder`, leaving only run windows so the session stays hidden.
 
-#### Scenario: First run on a server with no operator session
-- **GIVEN** a server with no `_rk-operator` session
-- **WHEN** a run launches
-- **THEN** `_rk-operator` exists with one window `run-<short-id>` carrying both stamps, and the session is hidden from user-facing lists
+#### Scenario: First run on rk-daemon
+- **GIVEN** `rk-daemon` has no `_rk-operator` session
+- **WHEN** a triage run launches for workspace `work`
+- **THEN** `_rk-operator` exists on `rk-daemon` with one window `run-work-<short-id>` carrying `@rk_win_role=operator-run`, `@rk_win_operator_run=<id>`, `@rk_win_operator_workspace=work`, and `remain-on-exit off`
 
 ### Requirement: In-flight definition
 
-A run counts as in flight — for the runner's busy gate, the evaluator's `RunInFlight` fact, and transcription's window lookup alike — only when a window carries BOTH `@rk_win_role=operator-run` AND a non-empty, valid `@rk_win_operator_run` (`validate.ValidRunID`) AND at least one pane with `#{pane_dead}` = 0. One shared filter (`tmux.ListOperatorRunWindows`, a single `list-panes -a`) backs all three, so a role-only window or a dead husk kept by a user's `remain-on-exit on` never pins the loop as busy.
+A run counts as in flight only when a window on `rk-daemon/_rk-operator` carries `@rk_win_role=operator-run`, a valid `@rk_win_operator_run` (`validate.ValidRunID`), and at least one live pane (`#{pane_dead}` = 0). `tmux.ListOperatorRunWindows` parses all 8 fields (`runWindowsFormat`) including `RunWindow.Workspace` from `#{@rk_win_operator_workspace}` (tolerating 7-field lines with empty workspace). Workspace wake-cursor exclusion (`collectWorkspaceSnapshots`) excludes only panes on `ws` itself carrying `RoleOperatorRun`, never `rk-daemon`'s pane IDs.
 
-#### Scenario: Role without a run id
-- **GIVEN** a window carrying `@rk_win_role=operator-run` but no `@rk_win_operator_run`
-- **WHEN** the tick gathers facts
-- **THEN** `RunInFlight` is false
-
-#### Scenario: A user keeps dead panes
-- **GIVEN** a user config with `set -g remain-on-exit on`
-- **WHEN** a run's wrapper exits
-- **THEN** the run window is gone, or if a dead window remains it does not count as in flight, and the next loop fire is not suppressed
+#### Scenario: Role without a run id or dead pane
+- **GIVEN** a window carrying `@rk_win_role=operator-run` with no valid `@rk_win_operator_run` or all panes dead
+- **WHEN** `ListOperatorRunWindows` parses it
+- **THEN** it is excluded from active run windows
 
 ### Requirement: Run records, brief, and log
 
-Per run, under `<state home>/operator/runs/<slug>/` (dir 0700, files 0600; `<slug>` is the operator state-file slug for S), up to three files exist: `<run-id>.json` (the record), `<run-id>.brief.md` (the rendered brief, present only for a run that reached a model), and `<run-id>.log` (the wrapper's header line and tee'd launcher output, plus the self-log records of every `rk` the run invokes — § The `xk operator run-exec` wrapper). The run id is `YYYYMMDDTHHMMSS-xxxx` (UTC time, four random `[a-z0-9]`), so ids sort chronologically. The record is `{id, server, entry, fired_at, reason, changed, changes, pass, judgment, suppressed, window, started_at, ended_at, exit_code, outcome, lost, transcript, stream, logged}` with RFC3339 UTC timestamps and zero values omitted; `changed` is the item ids and `changes` holds one entry per item with `id` and the check's rendered `reasons`; `pass` is `{actions, escalations, busy, error}` from the mechanical phase; `judgment` is `[{id, reasons}]` — the item set and reasons the run's brief was rendered for — and `suppressed` is `[{id, kind, reason, quiet}]`, the reasons the judgment set dropped because their kind had gone quiet on the item (`quiet` is the streak count that tripped it); both are written by the mechanical phase and omitted when empty; `exit_code` is a pointer so a real `0` is recorded and "not exited" stays absent; `lost` is the reason a run never produced an exit status; `reason` is the fire's reason (`schedule`, `wake`, or `trigger:<why>` — [cron](/hexokit/cron.md) § Operator Loop Entry), and a record without one reads as a `schedule` fire. Streamed runs populate `stream` (`RunStreamMeta`: `{cli, model, effort, transport, session_id, stop_reason, tool_calls, tool_errors, usage, error}`, omitted on non-streamed runs) and set `transcript` to `<cli>:<session_id>` when `stream.cli` and `stream.session_id` form a valid `gigfacts.ValidChatRef`. (261221-ca7r-gig-run-stream-headless)
+Per run, under `<state home>/operator/runs/<scope>/` (dir 0700, files 0600; `<scope>` is the workspace name or `_rk-host`), up to three files exist: `<run-id>.json` (the record), `<run-id>.brief.md` (the rendered brief, present only for a run that reached a model), and `<run-id>.log` (the wrapper's header line and tee'd launcher output, plus self-log records). The record schema adds `queued` (`bool`, `omitempty`) alongside `{id, server, entry, fired_at, reason, changed, changes, pass, judgment, suppressed, window, started_at, ended_at, exit_code, outcome, lost, transcript, stream, logged}`. Durable host loop outcomes append as JSON lines (`{ts, server, reason, outcome, fire?, run?}`, mode `0600`, single writer under `host-loop.lock`, capped at `MaxHostLogLines = 500`) to `$XDG_STATE_HOME/hexokit/operator/loop.log`.
 
-A `changes[]` entry with a `changed` delta carries its optional `fields` map of `{from, to}` pairs and an explicit `first` boolean copied from the delta. The reason reads `changed <sorted field names>`. An example is `changed mergeable` with `fields.mergeable` of `{"from":"MERGEABLE","to":"CONFLICTING"}`.
+A `changes[]` entry with a `changed` delta carries its optional `fields` map of `{from, to}` pairs and an explicit `first` boolean copied from the delta.
 
-- The record is written atomically (`fsatomic`) BEFORE the window is created: durable before acknowledged. The brief file is written by the wrapper, after the pass.
-- Path resolution uses one tmux socket-path query and fails when the socket path is unknown, with no fallback to the `default` slug, so a transient query failure cannot move run files, failure notes, or seeding onto another server's files. Server names and run ids are validated before they reach any path or tmux argv; the slug is checked as a path component.
-- The daemon (launch, marking lost, marking logged) and the wrapper (start, `pass`, brief, end) write whole files atomically through read-modify-write, each changing only its own fields; they never write the same phase of a run.
-- **Retention.** Transcription prunes each server to the newest 50 records, deleting record, brief, and log together — except a record not yet `logged`, which is history the delivery log has not received yet. Check records are pruned by the same pass, independently (§ Check records).
+- The record is written atomically (`fsatomic`) BEFORE the window is created (or persisted with `queued: true` when host slots are full).
+- `Dir` and `DirForStatePath` validate the server/scope via `validate.ValidateServerName` (`_rk-host` is valid) and check the `state.yaml` stem before building paths.
+- **Retention.** Transcription prunes each scope to the newest 50 run records (`RunRetention`, never deleting unlogged or `queued: true` records) and newest 200 check records (`CheckRetention`).
 
 ### Requirement: Check records
 
@@ -89,7 +95,7 @@ Every fire on which `operator.Check` returned a result SHALL persist `<fire-id>.
 
 ### Requirement: Activity — the read view over loop lines, check records and run records
 
-The operator's work SHALL be readable as one row per fire, newest first, joined at request time from three plain-file sources: the entry's own cron-log lines (reason, outcome, timestamp), the fire's check record, and its run record. The join id is the line's `fire` (the `no change` and immediately logged `run-lost: launch: …` lines), else its `run` (a transcribed line — the run reuses the fire id); a `skipped-busy` or `check-failed` line, a line from before the field, and any fire whose record is missing, pruned or corrupt render with the loop line alone. A schedule fire's ladder position is replayed from the log (`cron.LoopRungs`), so the rung a fire ran at is recoverable after the fact. A run in flight has no log line until transcription, so it leads the list as a synthetic `running` row built from its records. The read is `GET /api/operator/activity` and the run files it links are `GET /api/operator/runs/{server}/{id}/brief|log` ([api-and-sockets](/hexokit/api-and-sockets.md)); the UI is the drawer's and operator route's Activity segment ([ui/quake-terminal](/hexokit/ui/quake-terminal.md) § Desktop segments), whose **Check now** posts the trigger door (`POST /api/operator/wake`) — a false trigger costs one free check, never a forced or paid no-op run. A fire whose run record carries `suppressed` shows one `suppressed: <kind> after 3 quiet runs` line per distinct kind on its row (`activityRun.suppressed` passes the record's list through; the dropped reason is still in the check record, because the check is unchanged). A fire whose every reason was suppressed ends mechanically, so its loop line is still `mechanical · <n> actions`. Activity holds no state of its own: it is a view, not a second log.
+The operator's work SHALL be readable as one row per fire, newest first, joined at request time from plain-file sources: `operator/loop.log` filtered by `server` (falling back to legacy `cron/<ws>.log` loop lines when `loop.log` holds no rows for `server`), the fire's check record, and its run record under `<state>/operator/runs/<server>/`. The join id is `fire`, else `run`. A run window live on `rk-daemon/_rk-operator` matching `Workspace == server` leads as `in_flight` and a synthetic `running` row; a waiting overflow record with `queued: true` leads as a synthetic `queued` row when no run is in flight. `GET /api/operator/activity` and `GET /api/operator/runs/{server}/{id}/brief|log` ([api-and-sockets](/hexokit/api-and-sockets.md)) also accept `{server} = _rk-host`. Activity holds no state of its own: it is a view, not a second log.
 
 #### Scenario: A quiet trigger fire is explained
 - **GIVEN** a `trigger:manual` fire whose check found nothing
@@ -99,123 +105,36 @@ The operator's work SHALL be readable as one row per fire, newest first, joined 
 
 ### Requirement: The `xk operator run-exec` wrapper
 
-`xk operator run-exec --server S --run <run-id> (--stream [--role <role>] [--preset <preset>] [--cli <cli>] [--model <model>] [--effort <effort>] [--approval <bypass|ask|plan>] | -- <launcher argv…>)` (hidden; `cmd/xk/operator_run_exec.go`, body in `operatorloop.Exec`; excluded from the MCP policy table) runs inside the run window, so the wrapper — not the daemon — is the run's parent and the only writer of the run's end state. `--stream` and `-- <launcher argv…>` are mutually exclusive (exit 2 when both or neither are given, or when `--role`/`--preset`/`--cli`/`--model`/`--effort`/`--approval` fails validation). It SHALL:
+`xk operator run-exec --server S --run <run-id> [--triage-only] (--stream [--role <role>] [--preset <preset>] [--cli <cli>] [--model <model>] [--effort <effort>] [--approval <bypass|ask|plan>] | -- <launcher argv…>)` (hidden; `cmd/xk/operator_run_exec.go`, body in `operatorloop.Exec`; excluded from the MCP policy table) runs inside the run window, so the wrapper — not the daemon — is the run's parent and the only writer of the run's end state. `--server _rk-host` is valid for host-wide watch triage runs (skipping `tmux.ListPaneWindows`). `--stream` and `-- <launcher argv…>` are mutually exclusive (exit 2 when both or neither are given, or when `--role`/`--preset`/`--cli`/`--model`/`--effort`/`--approval` fails validation). It SHALL:
 
 1. Record `started_at`, before anything that can fail.
-2. Run the **mechanical phase** (below) through the `ExecOptions.Pass` seam, wired in `cmd/xk` to `autopilot.Step` with the production Env (the same Runner/Spawner/Panes/Session/Notify wiring as the `autopilot` verbs). It records `pass: {actions, escalations, busy, error}` in the run record. A `busy` pass (another process holds the pass lock) is recorded and the wrapper continues without waiting; a pass error is recorded in `pass.error` and the wrapper continues.
-3. Compute the **judgment set**. When it is empty, end the run with outcome `mechanical · <n> actions` (n = the pass's actions) and exit code 0, with no launcher started and no model called. Otherwise render the brief and run the launcher.
-4. Write one header line (`formatExecHeader`) to the run log and the window, then execute either:
-   - **`--stream` mode (`ExecOptions.Stream`)**: invoke `riff.RunStream` directly (`gig run <role> --stream`, no `sh -c`) with the brief file as `PromptReader`, `launcherEnv`, and `ExecCeiling` (2 h) under `SIGTERM`/`SIGHUP`/`SIGINT`. Render concise progress lines (`[stream] start …`, `[tool] start/end …`, `[usage] …`, `[stream] done …`) to window stdout + log and `[stream] error: …` to stderr + log; write assistant `text` chunks verbatim to stdout + log + `outcomeCapture` (inserting `\n` through `textW` before subsequent non-text progress tags so non-newline-terminated pre-tool text cannot glue onto a post-tool `outcome:` line); omit `thought` events from stdout and `outcomeCapture` so reasoning traces cannot spoof the exit contract; persist `Record.Stream` (`RunStreamMeta`) and valid `Record.Transcript` (`<cli>:<session_id>`). (261221-ca7r-gig-run-stream-headless)
-   - **Legacy raw-argv mode (`ExecOptions.Argv`)**: run the launcher (`exec.CommandContext`, its own process group so a ceiling or a killed window stops the whole tree) with stdin read from the brief file and stdout/stderr tee'd to the window and to the run log under `ExecCeiling` (2 h) and `SIGTERM`/`SIGHUP`/`SIGINT`.
-5. Capture the last valid `outcome:` line from assistant stdout. A valid line has text after trimming. Capture accepts an unterminated final line, CRLF, and arbitrary write boundaries. It skips physical lines over 64 KiB.
-   - The label accepts leading whitespace, the list and quote markers `•`, `-`, `*`, `>`, and an opening `**`, `__`, or backtick. A `•` can also introduce the label after prose on the same line. Other markers apply at line start.
-   - The same label positions accept `out` at line end followed by `come:` at the start of the next nonblank line, with optional indentation.
-   - Capture strips a matching marker immediately after the colon and strips trailing `**`, `__`, backticks, and whitespace from the payload. An empty result leaves any earlier valid outcome in effect.
-6. On a non-zero exit or no parseable outcome: append `run failed: exit <n> — <≤400-byte detail>` with `--by run` to each `changed` item still in the ledger (removed items are skipped silently, one failure never stops the rest), and — once per failure streak — send a fail-silent push titled `operator run failed` (best-effort — a push error never changes the run's recorded end). For streamed runs with a non-empty `stream.error`, `<detail>` is that whitespace-collapsed structured error (capped at 400 bytes); otherwise `<detail>` is the ≤400-byte whitespace-collapsed log tail after stripping the leading `run-exec:` header line (reporting `no output` when empty). The note is written on every failure; the push is sent only when the newest own line of the run's loop entry in the server's cron log is not itself a failure (`cron.IsLoopFailureOutcome`). The wrapper reads that log read-only through a test seam — the current run's own line is not in it yet (the tick writes it at transcription, and the evaluator suppresses the loop entry while a run window lives), so the newest own line is the preceding fire's — and an empty or unreadable log counts as no streak, so a failure fails toward notifying.
-7. Record the **run-end update** when the run was clean (below), then `ended_at`, `exit_code`, `outcome`, and `stream`/`transcript`.
+2. When `ExecOptions.TriageOnly` (`--triage-only`, the `HostLoop` launch mode) is set, skip `opts.Pass` (`autopilot.Step`) because `HostLoop` already ran the deterministic step and precomputed `rec.Judgment`; load `state.yaml` fresh, render the brief from `rec.Judgment` (falling back to `rec.Changes`), and proceed to launch when non-empty. Otherwise, run the **mechanical phase** through `ExecOptions.Pass`, compute `judgmentSet`, and exit `mechanical · <n> actions` when empty.
+3. Write one header line (`formatExecHeader`) to the run log and the window, then execute either `--stream` mode (`riff.RunStream`) or legacy raw-argv mode (`ExecOptions.Argv`), capturing the last valid `outcome:` line from assistant stdout.
+4. On non-zero exit or missing outcome: append `run failed:` note on each changed item still in `state.yaml` and send a once-per-streak push (`lastLoopOutcome` reads `operator/loop.log` filtered to `opts.Server`, falling back to legacy `cron/<ws>.log`).
+5. On a clean run, call `operator.RecordRunEnd` to advance `answered_note_at` and update quiet streaks, then record `ended_at`, `exit_code`, `outcome`, and `stream`/`transcript`.
 
-**Mechanical phase.** The phase reads the record, runs the pass, loads host `state.yaml` fresh via `operator.HostStatePath()`, and computes the judgment set directly from the record's `changes`, the pass result, and `*operator.State`. It records `pass` before deciding. Any other failure of the phase — a record read, the state load, the brief write, the record update, or building the production Env — records the run end (non-zero exit code, empty outcome) and takes the same failure path as a failed launcher (`run failed` note on each changed item plus the once-per-streak push); the start was already recorded.
-
-**Judgment set.** `judgmentSet` is a pure, table-tested function over the changes, the pass result, `*operator.State`, and the server workspace label. It reads `Attempt` records (including `MergeMode`, `PR.Then`, `PR.Terminal`, `Notes`, `Reported`, `AnsweredNoteAt`, `Quiet`) and `Watch` records directly from `*operator.State` with zero secondary `.autopilot.yaml` reads, and returns the judgment set and the reasons dropped by quiet-streak suppression. An item is judgment when:
-
-- one of its changed reasons is an `agent_state` move to `waiting` or `idle`, an `agent_aged` (rendered `agent_aged <state> <duration>`), `due`, `stale`, `paused`, `note` (rendered `note <at>`: an unanswered user or chat instruction), `failed` (rendered `failed <at>`: the item's newest run note is a failure note — judgment for every attempt or watch, because the mechanical pass already ran and what failed was the model run), a `changed` probe delta on a `github-pr` watch or an `Attempt` with inline `PR` (ignoring pane-level `change` field transitions) that qualifies under the PR transition rules below, a `done` on a `github-pr` watch, a watch with non-empty `then`, or an `Attempt` with a terminal inline `PR` and non-empty `then`, or a pane condition (`pane_death`, `pane_mismatch`, `agent_exited`) on a `Watch` (attempts are handled mechanically by autopilot); or
-- the pass escalated it (reason `mechanical pass escalation`); or
-- the attempt or watch carries an unanswered instruction (`operator.PendingInstruction` — [operator-state](/hexokit/operator-state.md) § Conditions) that is **strictly newer than the item's `answered_note_at`** (an empty or unparseable `answered_note_at` answers nothing) and whose `note` condition an earlier fire already reported, so this run's change records do not carry it; the scan lists the item once, never beside a `note` reason it already has.
-
-#### Actionable PR transitions
-
-A `changed` reason on a `github-pr` watch or an `Attempt` with inline `PR` enters judgment when any row matches or a field-data fallback applies. `prTransitions` holds the field rules and `prChangeNeedsJudgment` applies them.
-
-| Field or mark | New value | Condition |
-|---|---|---|
-| `first` | `true` | The item's `last` was empty when the probe was applied |
-| `state` | Any | — |
-| `isDraft` | Any | — |
-| `mergeable` | `CONFLICTING` | — |
-| `mergeStateStatus` | `DIRTY` | — |
-| `mergeStateStatus` | `CLEAN`, `UNSTABLE`, `HAS_HOOKS` | — |
-| `mergeStateStatus` | `BLOCKED` | Previous value was `CLEAN`, `UNSTABLE` or `HAS_HOOKS` |
-| `mergeStateStatus` | `BEHIND` | The item is an `Attempt` whose `EffectiveMergeMode()` is `merge-auto` |
-
-A `github-pr` watch or an attempt in any other merge mode leaves the `BEHIND` condition unmet. The wrapper uses the explicit `first` boolean when present, including `false`. For a legacy entry with field data and no `first`, the wrapper treats it as a first observation when every `from` is null. Missing or empty `fields` sends the reason to judgment, as does a change to any field outside `state`, `isDraft`, `mergedAt`, `mergeable` and `mergeStateStatus`.
-
-Outside a first observation, `mergedAt` alone and the other moves of `mergeable` and `mergeStateStatus` stay in the check record and the run record's `changes` without adding a judgment reason. If judgment is empty after the pass, the wrapper exits mechanically. For a tracked `Attempt.PR` that merges, `DeltaDone` reaches judgment directly under the attempt's ID. See [Operator Autopilot](/hexokit/operator-autopilot.md#requirement-inline-pr-tracking).
-
-**Answered filter.** An instruction a clean run has already answered is not a reason to run: a standing `by: user` note ("waits on the user's release") stays pending in the drawer and stays in every brief that includes the item for another reason, but it does not add the item to the judgment set. The check's `note@<at>` condition is unchanged, so each new instruction is still one edge.
-
-**Quiet-streak suppression.** A reason whose kind has `quiet.kinds[kind] ≥ quietSuppressAfter` (3) on its item is dropped from the set and recorded as a `Suppression` (`{id, kind, reason, quiet}`) instead, unless `operator.QuietReset(item)` holds — the item's `reported` has a condition key the streak's `keys` lacks (a new `note@<at>`, a new `agent:waiting:aged:<n>` rung, a new `failed@<at>`), or a `by: user`/`by: chat` note is newer than the streak's `at`. An item left with no reason is absent from the set; when every reason is dropped the judgment set is empty and the run ends mechanically with no launcher. These reasons are **never suppressed**, whatever the count:
-
-| Reason | Recognised by |
-|---|---|
-| `failed` | kind `failed` |
-| the waiting prompt itself | kind `agent_state` ending `→waiting` (its `agent_aged` reminders are suppressible) |
-| a finished PR | kind `done` on a `github-pr` watch or an `Attempt` with terminal `PR` and non-empty `then` |
-| a PR change that reaches judgment | kind `changed` on a `github-pr` watch or an `Attempt` with inline `PR`, including field-data fallbacks |
-| a pane or agent that died under a user's watch | kind `pane_death` / `agent_exited` on a `Watch` (not an `Attempt`) |
-| a pass escalation | `mechanical pass escalation` |
-
-A `failed` condition is offered once per failure. A newer non-failure `by: run` note closes it. The run acknowledges the retry in a `retried after failure:` note or in the diagnosis of its `escalated:` note. See [Operator Run Brief](/hexokit/operator-brief.md#requirement-exit-contract). The wrapper writes the failure note on every `changed` item, so after a launcher failure even items whose changes were mechanical-only (an attempt's `pane_death`, say) come back as `failed` judgment items on the retry, and the retry run notes them.
-
-`stage_advance`, `review_fail`, a `changed` probe delta on a non-PR item (including pane-level `change` transitions on attempts), an attempt's `pane_death`, and `done` on a non-PR item without `then` stay mechanical.
-
-**Brief after the pass.** For a non-empty judgment set the wrapper renders `operator.RenderBrief` from a fresh load of `state.yaml` with the judgment set as the changed list, forwarding `ExecOptions.CanonicalOrigin` and `ExecOptions.PaneWindows` (wired in `cmd/xk/operator_run_exec.go` to `resolveCanonicalOrigin` and fail-open `tmux.ListPaneWindows`) so affected live pane items carry `- tab_url:` lines, writes it to the run's brief path, and runs the launcher as above; the brief therefore reflects the pass's notes, inline PRs, and attempts. (261214-a5fo)
-
-**Launcher environment.** The launcher's `cmd.Env` is the wrapper's environment (`tmux.ChildEnv`) with `$TMUX` restored from `tmux.OriginalTMUX` — `internal/tmux`'s `init()` strips `$TMUX` from every rk process, so without the restore a bare `rk`, `fab`, or `tmux` call in the run resolves to the `default` server — plus `RK_OPERATOR_RUN_LOG=<absolute path of <run-id>.log>` (`operatorloop.RunLogEnv`) and the run's identity, `RK_OPERATOR_RUN=<run-id>` and `RK_OPERATOR_SERVER=<server label>` (`operatorloop.RunEnv`, `ServerEnv`), which gate `xk notify`'s dedupe (§ In-run notification dedupe). The brief additionally names the server with `-L` on every command ([operator-brief](/hexokit/operator-brief.md) § Embedded run rules), so a run does not depend on the ambient `$TMUX`.
-
-**Run-end update.** After a **clean** run — the launcher actually ran, exit 0 and a non-empty `outcome:` line — the wrapper re-reads the record's `judgment` and `started_at` and makes one best-effort `operator.RecordRunEnd` call (one locked `Mutate`; an error is logged and never changes the run's recorded outcome or exit), for each judgment-set item still in the ledger:
-
-- **Answered.** `answered_note_at` advances to the newest pending instruction `at` ≤ `started_at`, never backwards. An instruction written during the run is newer than `started_at` and stays pending.
-- **Active or quiet.** The item is *active* — its `quiet` is cleared — when the run wrote a non-failure `by: run` note to it (`at ≥ started_at`), when the run log holds a self-logged `xk notify … --title <id>` that was not net-suppressed, or a self-logged `xk operator autopilot …` whose argv names the id (`runlog_scan.go` tokenises the `argv:` records the self-log writes, honouring `--title=<id>` and `notify suppressed:` lines). Otherwise it is *quiet*: apply the reset rule (a reset streak starts from an empty map), then increment `kinds[kind]` once per distinct reason kind the item carried, and set `keys` to the item's `reported` and `at` to `started_at`.
-
-Failed and lost runs and mechanical-only ends (no brief was rendered, so nothing was shown) write nothing here: neither answered nor quiet state moves, and a failed run's instruction rides the next retry.
-
-**In-run notification dedupe.** `xk notify` dedupes only when `RK_OPERATOR_RUN` and `RK_OPERATOR_SERVER` are both set **and** `--title` is non-empty; otherwise it behaves exactly as before (no file written). The key is `(server, title, normalised message)` — lowercase, `\d+[smhd]\b` durations then remaining digit runs replaced by `#`, so `Agent waiting 2h on PR 1229` and `agent waiting 4h on pr 1230` collide. State is `<state home>/operator/<slug>.notify.json` (beside the ledger, mode 0600, `fsatomic`): `{key: {first, last, n}}` with `n` the sends *delivered* and `last` the last delivered send. A send is allowed when the key is unseen, `now − last ≥ ladder[min(n−1, 3)]` (ladder 30m · 1h · 2h · 4h, 4h thereafter), or `now − last ≥ 24h` (the count restarts). A missing, unreadable or corrupt file allows the send; only a delivered send updates the file (a daemon-down failure consumes no rung) and entries older than 24h are pruned on write. A suppressed send does not POST, prints nothing and exits 0 (`--json` prints `{"delivered":false,"suppressed":true}`), and appends `notify suppressed: <title> (<n>×)` to the run log. The ladder counts from the last *delivered* send, not the check's reminder rung: an unanswered prompt notified at 0 and again at its 30-minute reminder has its 1-hour reminder notify deduped (the gap since the last delivery is 30m, the rung wants 1h), and the 2 h, 4 h and later reminders go through as their gaps clear — so the user hears of a waiting prompt on a lengthening spacing, never every tick, while the run's own re-check and escalation judgment still happen.
-
-**Header line.** Before the launcher starts the wrapper writes `run-exec: server=<server> run=<run-id> tmux=<socket|unset> cwd=<cwd> <stream=true role=<role>[ preset=<preset>] | launcher=<shell-quoted argv>>` through shared `formatExecHeader` (server rendered through `operator.ServerLabel`; `tmux=` is the restored `$TMUX` up to its first comma, else `unset`). When `$TMUX` is set and its socket basename differs from the server label, the line ends ` WARNING: TMUX socket does not match --server`; the mismatch is not fatal. The header is not an `outcome:` line and takes no part in outcome capture or the failure contract.
-
-**Run-log self-log.** When `RK_OPERATOR_RUN_LOG` holds an absolute path, every non-hook `rk` process the run starts appends one record to it as it exits ([cli](/hexokit/architecture/cli.md) § Run-log self-log), so a failing tool call is diagnosable from the run log alone — the launcher is provider-opaque and its own log holds only its final message. Ambient harness and gig hooks (`xk agent hook`, `xk agent-hook`, `rk gig-context`) are excluded so lifecycle events around the launcher (`session_start`, `session_end`, `active`, `idle`) never overwrite the `run failed` note's ≤400-byte log tail.
-
-The wrapper never writes the cron log. Its exit status mirrors the child's (124 on the ceiling, 127 on a failure to start, 128+signal when signalled).
-
-#### Scenario: Decorated outcome on a clean run
-- **GIVEN** a launcher that prints `• outcome: stub acted` and exits 0
-- **WHEN** the wrapper finishes
-- **THEN** the record carries `exit_code: 0`, `outcome: "stub acted"`, and `ended_at`, and no failure note was written
-
-#### Scenario: Run on a non-default server
-- **GIVEN** the wrapper started inside a window on server `loom` (`$TMUX` names `/tmp/tmux-1000/loom`)
-- **WHEN** the launcher runs
-- **THEN** its environment carries that `$TMUX` and `RK_OPERATOR_RUN_LOG`, and the log's first line is `run-exec: server=loom … tmux=/tmp/tmux-1000/loom …` with no warning
-
-#### Scenario: Failing run
-- **GIVEN** a launcher that exits 1 with no outcome line
-- **WHEN** the wrapper finishes
-- **THEN** each changed item gains a `by: run` note starting `run failed: exit 1`, and the record carries `exit_code: 1`
+**Launcher environment and `rk-daemon` `$TMUX` safety.** When `originalTMUXFn()` points to `daemon.ServerSocket` (`rk-daemon`) while `opts.Server != daemon.ServerSocket`, `launcherEnv` strips `TMUX` and `TMUX_PANE` instead of restoring `rk-daemon`'s `$TMUX` (preventing a headless agent from accidentally addressing `rk-daemon`), and `formatExecHeader` records `host=rk-daemon` without emitting `WARNING: TMUX socket does not match --server`. For non-daemon runs, `launcherEnv` restores `$TMUX` via `tmux.ChildEnv`, and every run sets `RK_OPERATOR_RUN_LOG`, `RK_OPERATOR_RUN`, and `RK_OPERATOR_SERVER` for self-logging and `xk notify` dedupe.
 
 ### Requirement: Exactly-once transcription
 
-`Transcribe(ctx, S)` returns one `cron.LogLine` (entry = the record's entry, `run` = id, reason = the record's `reason`, `schedule` when the record has none) per record that is ended and not `logged`, oldest first:
+`TranscribeAllAt` inspects all scopes under `<state>/operator/runs/`, queries `tmux.ListOperatorRunWindows(ctx, daemon.ServerSocket)` once per tick, skips `logged: true` and `queued: true` records, marks vanished non-queued unended runs as `lost: window gone` (only while re-read shows no `ended_at` and when window listing succeeded), appends one line to `$XDG_STATE_HOME/hexokit/operator/loop.log` (deduped by `run` ID under `host-loop.lock`), marks `logged: true`, and prunes per scope (`RunRetention = 50`, `CheckRetention = 200`).
 
 | Record | Line |
 |---|---|
 | `lost` set | `run-lost: <reason>` |
-| `exit_code == 0` and an outcome | `ran · <outcome> · <duration>` (a mechanical run reads `ran · mechanical · <n> actions · <duration>`) |
+| `exit_code == 0` and an outcome | `ran · <outcome> · <duration>` |
 | `exit_code != 0` | `run-failed: exit <n> · <duration>` |
 | ended, no outcome line | `run-failed: no outcome line · <duration>` |
-
-An exit-zero run with no parseable outcome still leaves the failure notes and participates in push deduplication and the cron rate cap. Its log line resets the ladder to the minimum gap ([cron](/hexokit/cron.md) § Operator Loop Entry).
-
-The duration is `ended_at − started_at`, falling back to `ended_at − fired_at` when the wrapper never recorded a start. A record with no `ended_at` whose window (matched by `@rk_win_operator_run`) no longer exists is marked ended with `lost: window gone` and transcribed as `run-lost: window gone`; if the window listing itself fails, no run is judged lost that tick; marking lost sets `lost` only while the re-read record still has no `ended_at`, so a wrapper that recorded a clean end between the read and the write is never rewritten as lost. An unparseable record is skipped with a warning, never failing the tick. After appending a line the tick calls `MarkLogged`, and a run id already present in the log is marked without a second line, so a crash between append and mark still yields exactly one line. Transcription then prunes (§ Run records, brief, and log); mechanical runs count toward the newest-50 retention. The Tasks drawer segment and the cron log render the mechanical line and `escalated: …` notes through their existing row rendering.
 
 #### Scenario: A trigger-launched run keeps its reason
 - **GIVEN** a run launched by a `trigger:note` fire
 - **WHEN** its record is transcribed
-- **THEN** the cron log line has `reason: "trigger:note"`, and a record with no `reason` transcribes with `reason: "schedule"`
+- **THEN** the `loop.log` line carries `reason: "trigger:note"` and `run: <id>`
 
 #### Scenario: Restart mid-run
-- **GIVEN** the daemon was killed mid-run and the wrapper recorded `ended_at` while it was down
-- **WHEN** a fresh daemon's first tick runs
-- **THEN** exactly one `ran · … · …` line is appended and the record reads `logged: true`, and the next tick appends nothing for it
+- **GIVEN** the daemon stops mid-run and the wrapper records `ended_at` while it is down
+- **WHEN** a fresh daemon's first `HostLoop` step runs
+- **THEN** one `ran · … · …` line is appended to `operator/loop.log` and the record reads `logged: true`
 
 ### Requirement: Launcher resolution
 
@@ -345,3 +264,21 @@ Every daemon-originated write is durable before a run launches, and the daemon h
 **Why**: The check's changes, open conditions and notices otherwise exist only in memory for a `no change` fire; persisting them lets a reader explain why a fire did nothing, and the shared id makes joining a check to its run trivial. A separate suffix and retention keep run-record listing, pruning and transcription unchanged.
 **Rejected**: Recording only changed fires (a `no change` row would be unexplainable); a check section inside the run record (a quiet fire has no run record).
 *Introduced by*: 261120-pgns-operator-trigger-door-failure-streaks
+
+### Decoupled HostLoop with independent deterministic and check/triage phases
+**Decision**: Run a single host-level `operatorloop.HostLoop` goroutine in `xk serve` with an independent deterministic phase (`PlanTick` + `autopilot.Step` every 30s and on wake, never blocked by LLM runs) and a free Go `CheckHost` + bounded-parallel LLM triage phase (backed by host backoff ladder, idle rechecks, agent-state wake edges, and `operator/host.wake`).
+**Why**: Eliminates LLM-blocked plan/execution progression, collapses N per-workspace cron entries and N `state.yaml` checks into one host sweep, and gives host-wide watches (`workspace: ""`) a first-class owner.
+**Rejected**: Keeping N per-workspace `run: operator-loop` cron entries or piggybacking `PlanTick` inside `operatorloop.Run` via `PlanTickHook`.
+*Introduced by*: 261226-curb-host-daemon-loop-parallel-triage
+
+### Durable `Queued: true` run records for concurrency overflow
+**Decision**: When `CheckHost` emits judgment deltas for more workspaces than remaining host concurrency slots (`operator.max_concurrent_runs`, default 3), persist overflow workspaces' `Record`s atomically with `Queued: true` and drain them oldest-first on subsequent ticks as slots free up; `Transcribe`/`TranscribeAllAt` skip `Queued: true` records.
+**Why**: `CheckHost` is edge-triggered and consumes reported edges in Phase 2; durable `Queued: true` records guarantee zero lost edges across ticks and daemon restarts (Constitution II) with no separate queue file.
+**Rejected**: Dropping overflow workspaces (swallows edges permanently), holding an in-memory queue (violates Constitution II on restart), or running N separate per-workspace `Check` calls.
+*Introduced by*: 261226-curb-host-daemon-loop-parallel-triage
+
+### Host-hosted triage windows on `rk-daemon/_rk-operator` with `$TMUX` strip
+**Decision**: Launch all triage run windows in `rk-daemon/_rk-operator` stamped with `@rk_win_operator_workspace=<ws>` in one chained tmux invocation, and strip `TMUX`/`TMUX_PANE` in `launcherEnv` when `run-exec` executes on `rk-daemon` targeting a workspace.
+**Why**: Centralizes bounded-parallel run accounting on one tmux server, avoids cluttering user workspaces with ephemeral run sessions, and prevents a headless LLM from accidentally addressing `rk-daemon` via bare `tmux`/`xk` calls.
+**Rejected**: Restoring `rk-daemon`'s `$TMUX` into the headless launcher (security/safety hazard) or keeping ephemeral `_rk-operator` run sessions scattered across every workspace server.
+*Introduced by*: 261226-curb-host-daemon-loop-parallel-triage
