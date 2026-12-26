@@ -471,7 +471,10 @@ The entries are folded into `paletteActions` in AppShell only. The **board route
 
 While the [Clear Queue drawer](/hexokit/ui/dialogs-and-state.md#clear-queue-drawer) is open and no modal covers it, `1`–`9` pick an option, `Cmd/Ctrl+Enter` saves, `S` skips, `C` charts and `Esc` closes. The digits and letters are ignored in text fields. These keys belong to the drawer and are not registry chords.
 
-`lib/palette/plan.ts` adds `Plan: Clear queue` when the workspace has a plan. With the drawer open it adds `Plan: Save and next`, `Plan: Skip blocker` and `Plan: Chart in tab`, plus `Plan: Retry agent` and `Plan: Cancel issue` for a card that allows them. Cancel asks for the drawer's confirmation.
+`lib/palette/plan.ts` + `use-global-palette-actions.ts` register:
+- **Global navigation** (`buildPlanGlobalActions`): `Plan: Open <name>` for every bound plan from any route, navigating to `/plan/$id`.
+- **Active plan** (`buildPlanActions`): `Plan: Clear queue` and `Plan: Refresh from Linear` when a workspace has a bound plan or `/plan/$id` is active. With the drawer open it adds `Plan: Save and next`, `Plan: Skip blocker` and `Plan: Chart in tab`, plus `Plan: Reject gate`, `Plan: Retry agent`, and `Plan: Cancel issue` for a card that allows them. Cancel asks for the drawer's confirmation; Reject opens the inline denial-reason prompt.
+- **`/plan/$id` route actions** (`buildPlanPageActions`, registered by `PlanPage`): `Plan: Toggle project map`, `Plan: Fit DAG`, `Plan: Set merge mode → merge-auto`, `Plan: Set merge mode → stacked-prs`, and `Plan: Set merge mode → cherry-pick-ladder`. (9egr, vw1l)
 
 ### Palette search ranking
 

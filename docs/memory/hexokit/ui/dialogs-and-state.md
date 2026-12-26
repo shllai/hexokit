@@ -1,5 +1,5 @@
 ---
-description: "Component conventions and shared Dialog sizes including the What's new reader, the hop-powered New sheet and tap-vs-hold WorkspaceLauncherOverlay, the URL-addressable Settings stage overlay, storage scopes, live zoom and focus arrival, the gig-backed Agents preset editor, unknown-role repair and model refresh, the sidebar preset chooser, marker pad, GUI confirms, overlay-presence registration, toasts, clipboard, and optimistic window state."
+description: "Component conventions and Dialog sizes including What's new reader, hop-powered New sheet and WorkspaceLauncherOverlay, Settings stage overlay, Clear Queue drawer and PlanProvider (/plan/$id & workspace routes), storage scopes, live zoom and focus arrival, Agents preset editor, sidebar preset chooser, marker pad, GUI confirms, overlay-presence registration, toasts, clipboard, and optimistic state."
 type: memory
 ---
 # HexoKit UI — Dialogs & Client State
@@ -327,7 +327,7 @@ The strip is a group of Tab-reachable buttons with `aria-pressed`. Click, Enter 
 
 `components/plan-clear-queue/` steps through a plan's [blocker cards](/hexokit/plan-machine.md#requirement-blocker-cards): a 480px right side drawer, and a full-screen sheet on mobile. `?plan=queue` opens it over the current route (`lib/plan-address.ts`) and survives app-layout navigations, as `?settings=` does. Opening it closes the mobile navigation drawer.
 
-`PlanProvider` (`contexts/plan-context.tsx`) holds one read of the workspace's plan for the pill, drawer and palette. `usePlan` refetches on `event: plans` and on reconnect, never on a timer, and reads the detail only while the drawer is open.
+`PlanProvider` (`contexts/plan-context.tsx`) reads `{ serverParam, planId }` from `useTopBarMode()`, shares one `usePlanList()` bound-plan subscription across Sidebar, Host Overview, TopBar, and `Cmd+K` (`unknownReason` exported from `hooks/use-plan.ts`), and reads `usePlanDetail(activeSlug)` (`enabled: planId !== null || isOpen`) on both workspace routes and `/plan/$id` (`detail.workspaces[0] ?? row.workspaces[0] ?? null` as target server for `useSweep`). Both `usePlanList()` and `usePlanDetail()` refetch exclusively on `usePlansGen()` (`/ws/state` `event: plans` and reconnect) with zero polling and ignore stale out-of-order responses. `openQueue(focusKey?: string)` opens `?plan=queue` focused on `focusKey` when present in `clear_queue`; `useSweep` dispatches `{ type: "refetch" }` whenever `isOpen && detail` becomes active before `{ type: "focus" }` so closing and reopening the drawer on cached `/plan/$id` detail repopulates `state.order`. (9egr)
 
 The sweep state (`sweep.ts`, `use-sweep.ts`) lives in the provider, so closing the drawer neither cancels a save nor loses typed text:
 
@@ -959,3 +959,9 @@ which does not fit the cell width — the gloss is retained as the headings' acc
 **Why**: None of those five preferences are read by the Go backend; storing theme per host caused theme jumps when switching hosts in Desktop App, and `statusBadgeStyle` was trapped per origin. Meanwhile `instance_color` and workspace colors identify which host or workspace the user is viewing across devices and drive server-side PWA icon tinting.
 **Rejected**: Keeping `theme` in `config.yaml` with an app override (competing sources of truth and ambiguous scope marks); moving `instance_color` client-side (breaks multi-device host recognition and PWA icon tinting).
 *Introduced by*: 261223-ca31-viewer-appearance-prefs
+
+### Unified `PlanProvider` Across Workspace and `/plan/$id` Routes
+**Decision**: Extend `PlanProvider` (`app/frontend/src/contexts/plan-context.tsx`) to resolve the active plan from either `serverParam` (`/$server*`) or `planId` (`/plan/$id`) and share one `usePlanList()` subscription across Sidebar, Host Overview, TopBar, and `Cmd+K`.
+**Why**: Reuses the shipped `ClearQueueDrawer` (`?plan=queue`) identically on `/plan/$id` without duplicating sweep state, keyboard shortcuts, or `plans` event subscriptions.
+**Rejected**: Mounting a separate Clear Queue state machine inside `PlanPage` (would split `?plan=queue` ownership and duplicate `useSweep`).
+*Introduced by*: 261226-9egr-plan-dag-view-merge-mode

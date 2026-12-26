@@ -19,6 +19,7 @@ Plan state lives in Linear, bindings and tabs in tmux, PR state in GitHub. HexoK
 | CLI (`xk plan …`) and daemon tick wiring | `app/backend/cmd/xk/plan.go`, `plan_clear*.go`, `plan_propose.go`, `plan_retry.go`, `plan_policy.go`, `plan_tick.go` |
 | HTTP routes, chart, watcher, tick after a write | `app/backend/api/plans.go`, `plans_view.go`, `plans_chart.go`, `plans_watch.go`, `plans_kick.go` |
 | Pill, Clear Queue drawer | `app/frontend/src/components/plan-clear-queue/` ([dialogs-and-state](/hexokit/ui/dialogs-and-state.md#clear-queue-drawer)) |
+| Plan DAG view, Inspector & policy switcher | `app/frontend/src/components/plan/` ([routes-and-shell](/hexokit/ui/routes-and-shell.md)) |
 
 ## Requirements
 
@@ -101,7 +102,7 @@ After a successful `answer`, `reject`, `state`, or `policy` write the daemon als
 `/api/plans` routes (catalogue: [api-and-sockets](/hexokit/api-and-sockets.md#api-layer)) join the cached graph, workspace bindings, plan tabs and the PR snapshot per request. The join MUST NOT run `gh`.
 
 - `GET /api/plans` lists only plans bound to a live workspace. A plan that cannot be read is a row with `error`.
-- `GET /api/plans/{id}` returns the project, bound workspaces, issues (bucket, `explanation: {why, next_to_run}`, blockers, `## Result`, tabs with agent state, PR), the ranked `human_queue`, and `clear_queue`, one blocker card per entry in the same order. Capacity-held `AI_READY` issues carry `BUCKET = WAITING_CAPACITY` and `CapacityExplanation` in `explanation`. (vw1l)
+- `GET /api/plans/{id}` returns the project, bound workspaces, issues (bucket, `explanation: {why, next_to_run}`, blockers, `## Result`, tabs with agent state, PR, plus `omitempty` `parent_key`, `has_sub_issues`, and `mode`), the ranked `human_queue`, and `clear_queue`, one blocker card per entry in the same order. Capacity-held `AI_READY` issues carry `BUCKET = WAITING_CAPACITY` and `CapacityExplanation` in `explanation`. (vw1l, 9egr)
 - An issue's PR is its tab's PR only for a `build` in a linked worktree; otherwise it is the cached PR whose title or head branch carries the issue key as a whole token, preferring merged, then open, then closed. Only the viewer's own PRs are cached.
 - A workspace whose binding or tabs cannot be read is left out of a `GET` without saying so.
 - `POST /api/plans/{id}/refresh` refetches from Linear, starts a PR status refresh, returns the detail and announces the plan.
@@ -172,6 +173,14 @@ Known gap: when `new-window` times out, the surviving linked tab has no recorded
 - **WHEN** a client charts the issue
 - **THEN** the response names the unreadable workspace and no tab is opened
 
+### Requirement: Dedicated `/plan/$id` DAG view & policy switcher
+`/plan/$id` (`PlanPage`, lazy route under `Shell` + `Sidebar` — Constitution IV's fifth fixed route) renders a live topological graph surface driven exclusively by `usePlansGen()` (`/ws/state` `event: plans` and reconnect) with zero client polling. (9egr)
+
+- **Plan Header**: renders project title, clickable `@rk_srv_plan_project · <ws>` workspace chips (or `Unbound`), an interactive `merge_mode` `<select>` (`merge-auto`, `stacked-prs`, `cherry-pick-ladder`, plus active `integration-branch`/`plain`) posting `{"merge_mode": next}` to `POST /api/plans/{id}/policy` (reverting with an accessible alert on error), a display-only `authority` badge (`explore | build | deliver`), `Needs You (N)` pill opening Clear Queue, collapsible `☰ Map` drawer rendering `Project.content`, `↻ Refresh` (`POST /api/plans/{id}/refresh`), and `Linear ↗`.
+- **Frontier Strip**: interactive filter chips for `All` and all 10 Plan Machine buckets (`HITL_ACTIONABLE`, `AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `WAITING_CAPACITY`, `BLOCKED`, `CONTAINER`, `BACKLOG`, `DONE`, `CANCELED`) plus capacity pill (`Workers <running>/4 · Review Cap <in_review>/<review_cap>`, `HITL Quiescent`, `Plan Complete`). Filtering dims non-matching nodes and edges while keeping a `CONTAINER` frame visible if any child matches.
+- **DAG Layout & Canvas** (`dag-layout.ts`, `dag-canvas.tsx`): pure TypeScript `computeDagLayout` assigns cycle-safe left-to-right topological waves, encloses `parent_key` sub-issues inside dashed purple `CONTAINER` frames with live `done/total sub-issues Done` progress bars, and draws SVG cubic Bézier edges styled by live blocker semantics (`Done` green solid, same-repo `In Review` `build` under `stacked-prs`/`cherry-pick-ladder` cyan dashed, `Canceled`/`Duplicate` red dashed fail-closed, `Pending` muted solid) with drag pan, wheel/`−`/`Fit`/`+` zoom, and initial auto-fit.
+- **Issue Inspector** (`issue-inspector.tsx`): persistent right-side panel displaying metadata, live tab links, PR/CI status, `issue.explanation` (`Why` + `Next to run`, falling back to `reason`), `## Result`, clickable `Blocked By`/`Blocks`/`parent` jumps, `CONTAINER` sub-issue progress list, and contract-guarded actions: inline `✓ Answer` strictly on non-terminal `decision` issues, distinct binary `✓ Approve` (`/answer`) vs `✕ Reject` (`/reject` with required non-empty denial reason and fail-closed note) on non-terminal `gate` issues, `◆ Clear Queue` (`focusKey`), `↺ Retry` on escalated AI issues, `◆ Chart in Tab`/`↗ Focus`, `Ready ↔ Backlog`, and 2-step `✕ Cancel` on non-gate leaves.
+- **Mobile 375px View** (`mobile-plan-view.tsx`): renders zero-overflow `Frontier | Graph` segmented tablist defaulting to `Frontier` (ranked Clear Queue cards + bucket groups), editable `merge_mode` selector, and a focus-trapped full-screen Mobile Inspector sheet. (9egr)
 ### Requirement: Change announcements
 The plan watcher MUST read nothing while no state socket is connected. With clients it passes every 10s and on PR detector changes, and broadcasts `event: plans` for the plans whose graph, bound workspaces, tabs or PR overlay differ from its last mark. Each plan is probed in Linear at most every 30s.
 
@@ -258,3 +267,15 @@ Known gaps:
 **Why**: Prevents transient probe errors or unspawned pending attempts from false-escalating live work, and allows diamond DAG dependencies under `stacked-prs` to dispatch without failing `Enqueue`'s single-parent stacked limit.
 **Rejected**: Escalating when any probe errored or `Pane == ""` (false-escalates healthy work), or rejecting diamond DAGs under `stacked-prs` at enqueue time.
 *Introduced by*: 261226-vw1l-plan-autopilot-contract-reject-explainability
+
+### Pure TypeScript Topological Wave & Container Layout
+**Decision**: Implement `computeDagLayout` directly in `app/frontend/src/components/plan/dag-layout.ts` using longest-path wave columns, cycle-safe DFS, and parent `CONTAINER` bounding-box packing around sub-issues.
+**Why**: Zero added npm dependencies, deterministic coordinates for Vitest and Playwright assertions, and exact control over dashed purple `CONTAINER` frames and cubic Bézier edges.
+**Rejected**: Adding `elkjs` or `reactflow` (heavy bundle weight, async worker complexity, and awkward custom container-progress overlays).
+*Introduced by*: 261226-9egr-plan-dag-view-merge-mode
+
+### Explicit `merge_mode` Select, Display-Only `authority` Badge
+**Decision**: Make `merge_mode` an explicit `<select>` (`merge-auto` / `stacked-prs` / `cherry-pick-ladder`) backed by `POST /api/plans/{id}/policy` (with matching `Cmd+K` entries), while rendering `authority` as a non-mutating status badge.
+**Why**: Keeps `merge_mode` directly switchable from the `/plan/$id` header while preventing an accidental click on a header badge from promoting a live project from `authority: build` to `authority: deliver` (which auto-merges green PRs).
+**Rejected**: Porting a click-to-cycle `authority` preview button directly to live `POST /policy`.
+*Introduced by*: 261226-9egr-plan-dag-view-merge-mode
