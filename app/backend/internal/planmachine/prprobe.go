@@ -41,7 +41,10 @@ type ghCheckContext struct {
 }
 
 // FindIssuePR checks GitHub directly: first by recorded worktree branch, then
-// by searching PR titles/bodies for the Linear issue identifier (e.g. SHL-6).
+// by searching PR titles for the Linear issue identifier (e.g. SHL-6) and
+// verifying a whole-token match in the PR title or head branch. It deliberately
+// never searches PR bodies so casual references (e.g. "align SHL-7") in
+// another PR's description cannot falsely complete an unrelated issue.
 func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir, branch, issueKey string) (PRInfo, error) {
 	if strings.TrimSpace(repoDir) == "" {
 		return PRInfo{State: PRNone}, nil
@@ -62,8 +65,8 @@ func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir, branch, issueKey stri
 	if key == "" {
 		return PRInfo{State: PRNone}, nil
 	}
-	search := fmt.Sprintf("%s in:title,body", key)
-	out, err := runGH(ctx, repoDir, "pr", "list", "--state", "all", "--search", search, "--limit", "5", "--json", fields)
+	search := fmt.Sprintf("%s in:title", key)
+	out, err := runGH(ctx, repoDir, "pr", "list", "--state", "all", "--search", search, "--limit", "10", "--json", fields)
 	if err != nil {
 		return PRInfo{State: PRNone}, err
 	}
@@ -71,17 +74,60 @@ func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir, branch, issueKey stri
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		return PRInfo{State: PRNone}, fmt.Errorf("parse gh pr list: %w", err)
 	}
-	if len(list) == 0 {
-		return PRInfo{State: PRNone}, nil
-	}
-	// Prefer MERGED > OPEN > CLOSED when multiple PRs mention the key.
-	best := list[0]
-	for _, cand := range list[1:] {
-		if prStateRank(cand.State) > prStateRank(best.State) {
+	return selectMatchingPR(list, key), nil
+}
+
+func selectMatchingPR(list []ghPRPayload, issueKey string) PRInfo {
+	var best *ghPRPayload
+	for i := range list {
+		cand := &list[i]
+		if !matchesIssueKey(cand.Title, cand.HeadRefName, issueKey) {
+			continue
+		}
+		if best == nil || prStateRank(cand.State) > prStateRank(best.State) {
 			best = cand
 		}
 	}
-	return best.toPRInfo(), nil
+	if best == nil {
+		return PRInfo{State: PRNone}
+	}
+	return best.toPRInfo()
+}
+
+// matchesIssueKey reports whether issueKey appears as a whole token
+// (bounded on both sides by non-alphanumeric characters or string edges,
+// case-insensitive) in either the PR title or head branch name.
+func matchesIssueKey(title, headRef, issueKey string) bool {
+	key := strings.ToUpper(strings.TrimSpace(issueKey))
+	if key == "" {
+		return false
+	}
+	return containsWholeToken(strings.ToUpper(title), key) || containsWholeToken(strings.ToUpper(headRef), key)
+}
+
+func containsWholeToken(haystack, needle string) bool {
+	if haystack == "" || needle == "" {
+		return false
+	}
+	start := 0
+	for {
+		idx := strings.Index(haystack[start:], needle)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(needle)
+		leftOK := pos == 0 || !isASCIIAlphaNum(haystack[pos-1])
+		rightOK := end == len(haystack) || !isASCIIAlphaNum(haystack[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + 1
+	}
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 // MergePR squash-merges an approved, checks-green PR (used only under
