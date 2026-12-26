@@ -44,6 +44,7 @@ vi.mock("@/api/client", async () => {
     scanHopRepos: vi.fn().mockResolvedValue({ status: "ready", repos: [] }),
     cloneHopRepo: vi.fn(),
     cloneHopWorkspace: vi.fn().mockResolvedValue({ ok: true, group: "planner", windowId: "@0" }),
+    listPlans: vi.fn().mockResolvedValue({ configured: true, plans: [] }),
   };
 });
 
@@ -73,6 +74,7 @@ vi.mock("@/contexts/session-context", () => ({
   useHostMetrics: () => mockHostMetrics,
   useHostServices: () => mockServices,
   useTailscale: () => null,
+  usePlansGen: () => 0,
   // The status bar (260814-ldbs) leaf-subscribes to these at the page bottom.
   useMetrics: () => null,
   useUpdateNotification: () => ({ daemonVersion: null }),
@@ -1068,5 +1070,50 @@ describe("HostOverviewPage — REPOS (HOP) section", () => {
     await waitFor(() =>
       expect(cloneHopWorkspace).toHaveBeenCalledWith({ server: "planner", name: "planner" }),
     );
+  });
+});
+
+describe("HostOverviewPage — Plans section", () => {
+  it("omits the Plans section when zero bound plans exist and renders tiles when populated", async () => {
+    const { listPlans } = await import("@/api/client");
+    vi.mocked(listPlans).mockResolvedValueOnce({ configured: true, plans: [] });
+    const first = renderPage();
+    await waitFor(() => expect(listPlans).toHaveBeenCalled());
+    expect(screen.queryByTestId("host-plans-section")).toBeNull();
+    first.unmount();
+
+    vi.mocked(listPlans).mockResolvedValueOnce({
+      configured: true,
+      plans: [
+        {
+          slug_id: "573761b6c268",
+          name: "Plan to Plan",
+          workspaces: ["plan-to-plan"],
+          counts: {
+            needs_you: 3,
+            ai_ready: 2,
+            running: 1,
+            in_review: 2,
+            waiting_capacity: 1,
+            blocked: 2,
+            backlog: 1,
+            done: 4,
+          },
+          hitl_quiescent: false,
+          plan_complete: false,
+        },
+      ],
+    });
+    renderPage();
+    const section = await screen.findByTestId("host-plans-section");
+    expect(within(section).getByText("◈ Plan to Plan")).toBeInTheDocument();
+    expect(within(section).getByText("Needs You: 3")).toBeInTheDocument();
+    expect(within(section).getByText("Waiting Cap: 1")).toBeInTheDocument();
+
+    fireEvent.click(within(section).getByTestId("host-plan-tile-573761b6c268"));
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/plan/$id",
+      params: { id: "573761b6c268" },
+    });
   });
 });

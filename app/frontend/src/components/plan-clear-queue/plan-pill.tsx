@@ -44,7 +44,7 @@ export function PlanPill({ form = "full", probe = false }: { form?: PlanPillForm
       data-testid={probe ? undefined : "plan-pill"}
       aria-label={pill.name}
       title={pill.hint}
-      onClick={plan.openQueue}
+      onClick={() => plan.openQueue()}
       className={`${controlClass({ variant: "icon", box: "height", glint: false })} flex shrink-0 items-center whitespace-nowrap rounded border px-2 text-xs ${pill.tone}`}
     >
       {LABELS[form](pill.count)}
@@ -62,7 +62,7 @@ export function PlanMenuRow() {
       role="menuitem"
       tabIndex={-1}
       title={pill.hint}
-      onClick={plan.openQueue}
+      onClick={() => plan.openQueue()}
       className={controlClass({ variant: "menu-row" })}
     >
       <span className="flex-1">{LABELS.full(pill.count)}</span>

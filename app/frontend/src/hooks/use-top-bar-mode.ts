@@ -24,23 +24,37 @@ export function useTopBarMode(): {
   mode: TopBarMode;
   serverParam: string | undefined;
   boardName: string | undefined;
+  planId: string | undefined;
 } {
   const matches = useMatches();
   const notFound = useTopBarNotFound();
   let serverParam: string | undefined;
   let windowParam: string | undefined;
   let boardParam: string | undefined;
+  let planParam: string | undefined;
   for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as { server?: string; window?: string; name?: string };
+    const p = (matches[i]?.params ?? {}) as {
+      server?: string;
+      window?: string;
+      name?: string;
+      id?: string;
+    };
     if (serverParam === undefined && typeof p.server === "string") serverParam = p.server;
     if (windowParam === undefined && typeof p.window === "string") windowParam = p.window;
     if (boardParam === undefined && typeof p.name === "string") boardParam = p.name;
+    if (planParam === undefined && typeof p.id === "string") planParam = p.id;
   }
   let mode: TopBarMode;
   if (notFound) mode = "host";
+  else if (planParam !== undefined) mode = "plan";
   else if (boardParam !== undefined) mode = "board";
   else if (windowParam !== undefined) mode = "terminal";
   else if (serverParam !== undefined) mode = "server";
   else mode = "host";
-  return { mode, serverParam, boardName: notFound ? undefined : boardParam };
+  return {
+    mode,
+    serverParam,
+    boardName: notFound ? undefined : boardParam,
+    planId: notFound ? undefined : planParam,
+  };
 }

@@ -1288,7 +1288,7 @@ function RootTopBar({
 }) {
   // Route-derived mode/params (hooks/use-top-bar-mode.ts — the one derivation
   // shared with the New split button in the mobile drawer).
-  const { mode, serverParam, boardName } = useTopBarMode();
+  const { mode, serverParam, boardName, planId } = useTopBarMode();
 
   const slot = useTopBarSlot();
 
@@ -1298,6 +1298,9 @@ function RootTopBar({
       leftSlot={leftSlot}
       toolSlot={toolSlot}
       terminalToolbar={slot?.terminalToolbar}
+      planId={planId}
+      planName={slot?.planName}
+      onRefreshPlan={slot?.onRefreshPlan}
       boardName={boardName}
       sessions={slot?.sessions ?? []}
       currentSession={slot?.currentSession ?? null}

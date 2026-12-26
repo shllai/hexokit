@@ -1,0 +1,24 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-26T04:07:29Z"}
+{"args":"SHL-9: /plan/$id frontend DAG view, merge_mode control \u0026 Constitution IV route amendment","cmd":"fab-new","event":"command","ts":"2026-12-26T04:07:29Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-26T04:09:45Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-26T04:09:57Z"}
+{"action":"exit","duration_s":148,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-26T04:09:57Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-26T04:14:28Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-26T04:14:28Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"ea474435","rung":"pane","stage":"apply","ts":"2026-12-26T04:17:03Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-26T04:18:50Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-26T04:18:50Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-26T04:19:44Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-26T04:21:56Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-26T04:23:03Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-26T04:24:21Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-26T04:25:08Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-26T04:26:13Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-26T04:26:13Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-26T04:28:11Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-26T04:30:59Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-26T04:33:00Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-26T04:42:33Z"}
+{"action":"end","cli":"pi","duration_s":1534,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"ea474435","rung":"pane","stage":"apply","state":"done","ts":"2026-12-26T04:42:37Z"}
+{"action":"exit","driver":"fab-fff","duration_s":1708,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-26T04:42:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-26T04:42:56Z"}

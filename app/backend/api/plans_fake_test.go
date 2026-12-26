@@ -29,9 +29,10 @@ const (
 )
 
 type fakeIssue struct {
-	key, title, kind, state, repo string
-	blockedBy                     []string
-	comments                      []string
+	key, title, kind, state, repo, mode, parentKey string
+	children                                       []string
+	blockedBy                                      []string
+	comments                                       []string
 }
 
 // fakeLinearAPI is an in-memory Linear GraphQL endpoint holding one project.
@@ -132,6 +133,17 @@ func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
 	if iss.repo != "" {
 		labels = append(labels, map[string]any{"name": iss.repo, "parent": map[string]any{"name": "repo"}})
 	}
+	if iss.mode != "" {
+		labels = append(labels, map[string]any{"name": iss.mode, "parent": map[string]any{"name": "mode"}})
+	}
+	var children []any
+	for _, ck := range iss.children {
+		children = append(children, map[string]any{"id": "iss-" + ck, "identifier": ck})
+	}
+	var parent any
+	if iss.parentKey != "" {
+		parent = map[string]any{"id": "iss-" + iss.parentKey, "identifier": iss.parentKey}
+	}
 	stateType := map[string]string{"Backlog": "backlog", "Done": "completed", "Canceled": "canceled", "In Progress": "started"}[iss.state]
 	if stateType == "" {
 		stateType = "unstarted"
@@ -141,7 +153,7 @@ func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
 		"url": "https://linear.app/x/issue/" + iss.key, "updatedAt": f.clock,
 		"team":     map[string]any{"id": "team-1", "key": "SHL"},
 		"state":    map[string]any{"id": "st-" + iss.state, "name": iss.state, "type": stateType},
-		"children": nodes(), "labels": nodes(labels...), "relations": nodes(),
+		"parent":   parent, "children": nodes(children...), "labels": nodes(labels...), "relations": nodes(),
 		"inverseRelations": nodes(inverse...), "comments": nodes(comments...),
 	}
 }

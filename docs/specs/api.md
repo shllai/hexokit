@@ -1014,6 +1014,7 @@ carries only `slug_id` and `workspaces`. A plan that fails to load carries
   "issues": [{
     "identifier": "SHL-8", "title": "...", "url": "...", "description": "...",
     "kind": "build", "actor": "ai", "repo": "hexokit",
+    "mode": "stacked-prs", "parent_key": "SHL-9", "has_sub_issues": false,
     "canonical_state": "In Progress", "bucket": "AI_RUNNING", "unlock_count": 4, "reason": "",
     "blocks": ["SHL-12"], "blocked_by": ["SHL-6"], "unmet_blockers": [], "canceled_blockers": [],
     "result": null,
@@ -1058,6 +1059,9 @@ carries only `slug_id` and `workspaces`. A plan that fails to load carries
   recommends it.
 - `bucket` is one of `AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `HITL_ACTIONABLE`,
   `WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`, `CONTAINER`, `DONE`, `CANCELED`.
+- `parent_key`, `has_sub_issues`, and `mode` are optional (`omitempty`) fields
+  present when an issue belongs to a parent container, owns sub-issues, or
+  carries a `mode:` label.
 - `result` is `{comment_id, body, hash, updated_at}` or `null`. Other comments
   are not returned.
 - `pr` comes from the issue's live tab, else from a cached PR naming the issue

@@ -1,16 +1,30 @@
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useMatches, useNavigate, useSearch } from "@tanstack/react-router";
+import type { PlanDetail, PlanRow } from "@/api/client";
 import { useSweep, type SweepController } from "@/components/plan-clear-queue/use-sweep";
 import { useSessionContext } from "@/contexts/session-context";
-import { usePlan, type WorkspacePlan } from "@/hooks/use-plan";
+import {
+  NO_LINEAR_KEY_REASON,
+  usePlanDetail,
+  usePlanList,
+  type WorkspacePlan,
+} from "@/hooks/use-plan";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
 import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
 
 export type PlanQueueState = WorkspacePlan & {
   /** The workspace on screen; `null` off a workspace route. */
   server: string | null;
+  /** The plan slug on `/plan/$id`; `null` off `/plan/$id`. */
+  planId?: string | null;
+  /** Bound plans shared across Sidebar, Host Overview, and Cmd+K. */
+  boundPlans?: PlanRow[];
+  plansConfigured?: boolean;
+  detailLoading?: boolean;
+  refreshDetail?: () => Promise<PlanDetail | null>;
+  setDetail?: (next: PlanDetail | null) => void;
   isOpen: boolean;
-  openQueue: () => void;
+  openQueue: (focusKey?: string) => void;
   closeQueue: () => void;
   sweep: SweepController;
 };
@@ -27,17 +41,43 @@ function useCurrentSession(server: string | null): string | undefined {
   return sessionsByServer.get(server)?.find((s) => s.windows.some((w) => w.windowId === windowId))?.name;
 }
 
-/** One read of the current workspace's plan, shared by the pill, the drawer
- *  and the palette. */
+/** One read of the current workspace's or `/plan/$id` route's plan, shared by
+ *  the pill, the drawer, the DAG page, the sidebar, and the palette. */
 export function PlanProvider({ children, onOpenRequest }: {
   children: ReactNode;
   onOpenRequest?: () => void;
 }) {
   const navigate = useNavigate();
-  const server = useTopBarMode().serverParam ?? null;
+  const { serverParam, planId: routePlanId } = useTopBarMode();
+  const server = serverParam ?? null;
+  const planId = routePlanId ?? null;
   const search: Record<string, unknown> = useSearch({ strict: false });
-  const isOpen = server !== null && search[PLAN_SEARCH_KEY] === PLAN_QUEUE;
-  const { row, unknownReason, detail, detailError } = usePlan(server, isOpen);
+  const isOpen = (server !== null || planId !== null) && search[PLAN_SEARCH_KEY] === PLAN_QUEUE;
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+
+  const { list, plans: boundPlans, configured: plansConfigured, error: listError } = usePlanList(true);
+  const row = useMemo(() => {
+    if (planId !== null) return boundPlans.find((p) => p.slug_id === planId) ?? null;
+    if (server !== null) return boundPlans.find((p) => p.workspaces.includes(server)) ?? null;
+    return null;
+  }, [boundPlans, planId, server]);
+
+  const unknownReason = useMemo(() => {
+    if (!row || !list) return null;
+    if (listError) return listError;
+    if (!list.configured) return NO_LINEAR_KEY_REASON;
+    if (row.error) return row.error;
+    return row.counts ? null : "The plan could not be read";
+  }, [list, listError, row]);
+
+  const activeSlug = planId ?? row?.slug_id ?? null;
+  const {
+    detail,
+    loading: detailLoading,
+    error: detailError,
+    refresh: refreshDetail,
+    setDetail,
+  } = usePlanDetail(activeSlug, { enabled: planId !== null || isOpen });
 
   const setOpen = useCallback(
     (open: boolean) => {
@@ -59,19 +99,66 @@ export function PlanProvider({ children, onOpenRequest }: {
     },
     [navigate],
   );
-  const openQueue = useCallback(() => {
-    onOpenRequest?.();
-    setOpen(true);
-  }, [onOpenRequest, setOpen]);
-  const closeQueue = useCallback(() => setOpen(false), [setOpen]);
+  const openQueue = useCallback(
+    (nextFocusKey?: string) => {
+      setFocusKey(typeof nextFocusKey === "string" && nextFocusKey ? nextFocusKey : null);
+      onOpenRequest?.();
+      setOpen(true);
+    },
+    [onOpenRequest, setOpen],
+  );
+  const closeQueue = useCallback(() => {
+    setFocusKey(null);
+    setOpen(false);
+  }, [setOpen]);
 
-  const currentSession = useCurrentSession(server);
-  const sweep = useSweep({ row, detail, server, isOpen, currentSession });
+  const targetServer = server ?? detail?.workspaces[0] ?? row?.workspaces[0] ?? null;
+  const currentSession = useCurrentSession(targetServer);
+  const sweep = useSweep({
+    row,
+    detail,
+    server: targetServer,
+    isOpen,
+    focusKey,
+    currentSession,
+  });
 
   // Keyed on the fields: a session update must not re-render every consumer.
   const value = useMemo<PlanQueueState>(
-    () => ({ row, unknownReason, detail, detailError, server, isOpen, openQueue, closeQueue, sweep }),
-    [row, unknownReason, detail, detailError, server, isOpen, openQueue, closeQueue, sweep],
+    () => ({
+      row,
+      unknownReason,
+      detail,
+      detailError,
+      detailLoading,
+      refreshDetail,
+      setDetail,
+      server,
+      planId,
+      boundPlans,
+      plansConfigured,
+      isOpen,
+      openQueue,
+      closeQueue,
+      sweep,
+    }),
+    [
+      row,
+      unknownReason,
+      detail,
+      detailError,
+      detailLoading,
+      refreshDetail,
+      setDetail,
+      server,
+      planId,
+      boundPlans,
+      plansConfigured,
+      isOpen,
+      openQueue,
+      closeQueue,
+      sweep,
+    ],
   );
   return <PlanQueueContext.Provider value={value}>{children}</PlanQueueContext.Provider>;
 }

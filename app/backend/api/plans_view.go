@@ -84,6 +84,9 @@ type planIssueView struct {
 	Kind             string               `json:"kind"`
 	Actor            string               `json:"actor"`
 	Repo             string               `json:"repo"`
+	Mode             string               `json:"mode,omitempty"`
+	ParentKey        string               `json:"parent_key,omitempty"`
+	HasSubIssues     bool                 `json:"has_sub_issues,omitempty"`
 	CanonicalState   string               `json:"canonical_state"`
 	Bucket           linear.Bucket        `json:"bucket"`
 	UnlockCount      int                  `json:"unlock_count"`
@@ -274,6 +277,9 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 		Kind:             iss.Kind,
 		Actor:            iss.Actor,
 		Repo:             iss.Repo,
+		Mode:             iss.Mode,
+		ParentKey:        iss.ParentKey,
+		HasSubIssues:     iss.HasSubIssues,
 		CanonicalState:   iss.CanonicalState,
 		Bucket:           ci.Bucket,
 		UnlockCount:      ci.UnlockCount,

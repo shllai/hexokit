@@ -727,6 +727,45 @@ func TestPlanPolicyAndAnswerShareContentLock(t *testing.T) {
 	}
 }
 
+func TestPlanGetHierarchyAndMode(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.issues = append(rig.linear.issues,
+		&fakeIssue{key: "SHL-9", title: "Parent Container", kind: "build", state: "In Progress", repo: "hexokit", children: []string{"SHL-15"}},
+		&fakeIssue{key: "SHL-15", title: "Child Leaf", kind: "build", state: "Ready", repo: "hexokit", mode: "stacked-prs", parentKey: "SHL-9"},
+	)
+
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %v", code, detail)
+	}
+
+	parent := detailIssue(t, detail, "SHL-9")
+	if parent["bucket"] != "CONTAINER" || parent["has_sub_issues"] != true {
+		t.Errorf("SHL-9 = %v", parent)
+	}
+	if _, has := parent["parent_key"]; has {
+		t.Errorf("SHL-9 should omit parent_key: %v", parent)
+	}
+	if _, has := parent["mode"]; has {
+		t.Errorf("SHL-9 should omit mode: %v", parent)
+	}
+
+	child := detailIssue(t, detail, "SHL-15")
+	if child["parent_key"] != "SHL-9" || child["mode"] != "stacked-prs" {
+		t.Errorf("SHL-15 = %v", child)
+	}
+	if _, has := child["has_sub_issues"]; has {
+		t.Errorf("SHL-15 should omit has_sub_issues: %v", child)
+	}
+
+	plain := detailIssue(t, detail, "SHL-1")
+	for _, field := range []string{"parent_key", "has_sub_issues", "mode"} {
+		if _, has := plain[field]; has {
+			t.Errorf("SHL-1 should omit %s: %v", field, plain)
+		}
+	}
+}
+
 func TestPlanReject(t *testing.T) {
 	rig := newPlanRig(t)
 	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {

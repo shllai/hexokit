@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect, useMemo, useReducer, memo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NewSplitButton } from "@/components/new-split-button";
+import { usePlanQueue } from "@/contexts/plan-context";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
+import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
 import { killSession as killSessionApi, killWindow as killWindowApi, renameSession, moveWindow, moveWindowsBefore, moveWindowToSession, setSessionColor as setSessionColorApi, setWindowColor as setWindowColorApi, setWindowFlair as setWindowFlairApi, setSessionFlair as setSessionFlairApi, setSessionAgentPreset as setSessionAgentPresetApi, setServerAgentPreset as setServerAgentPresetApi, setWindowAgentPreset as setWindowAgentPresetApi, getAllServerFlairs, setServerFlair as setServerFlairApi, setSessionOrder, setServerProtected, isExternalServer, DAEMON_SERVER, type ForkWhere, type ServerInfo } from "@/api/client";
 import { useSessionContext, useUpdateNotification } from "@/contexts/session-context";
 import { useFocusedPane } from "@/contexts/focused-pane-context";
@@ -271,6 +273,9 @@ export function Sidebar({
 }: SidebarProps) {
   const ctx = useSessionContext();
   const { servers, sessionsByServer, isConnectedByServer, refreshServers, attachServer } = ctx;
+  const planQueue = usePlanQueue();
+  const boundPlans = planQueue?.boundPlans ?? [];
+  const activePlanId = planQueue?.planId ?? null;
   // Pre-compute row tints + contrast-adjusted borders from the active theme.
   // Tints blend into the chrome hex the sidebar rows render on, not the
   // terminal background — blending into `bgPrimary` would halo on the chrome.
@@ -344,6 +349,26 @@ export function Sidebar({
         navigate({ to: "/$server", params: { server: name } });
       }
       // The drawer covers the page on mobile; the overview is the point.
+      if (isMobile) dismissSidebar();
+    },
+    [navigate, isMobile, dismissSidebar],
+  );
+
+  const handleOpenPlan = useCallback(
+    (slug: string) => {
+      void navigate({ to: "/plan/$id", params: { id: slug } });
+      if (isMobile) dismissSidebar();
+    },
+    [navigate, isMobile, dismissSidebar],
+  );
+
+  const handleOpenPlanQueue = useCallback(
+    (slug: string) => {
+      void navigate({
+        to: "/plan/$id",
+        params: { id: slug },
+        search: { [PLAN_SEARCH_KEY]: PLAN_QUEUE },
+      });
       if (isMobile) dismissSidebar();
     },
     [navigate, isMobile, dismissSidebar],
@@ -2109,11 +2134,22 @@ export function Sidebar({
                 delete orderOverrideRef.current[srvInfo.name];
                 localOrder = null;
               }
+              const boundPlan = boundPlans.find((p) => p.workspaces.includes(srvInfo.name)) ?? null;
+              const boundPlanNeedsYou =
+                boundPlan && planQueue?.plansConfigured !== false && !boundPlan.error
+                  ? (boundPlan.counts?.needs_you ?? null)
+                  : null;
               return (
               <ServerGroup
                 key={srvInfo.name}
                 server={srvInfo.name}
                 isCurrent={srvInfo.name === currentServer}
+                boundPlanSlug={boundPlan?.slug_id ?? null}
+                boundPlanName={boundPlan?.name ?? null}
+                boundPlanNeedsYou={boundPlanNeedsYou}
+                isPlanActive={boundPlan != null && boundPlan.slug_id === activePlanId}
+                onOpenPlan={handleOpenPlan}
+                onOpenPlanQueue={handleOpenPlanQueue}
                 serverColor={serverColors[srvInfo.name]}
                 serverFlair={serverFlairs[srvInfo.name]}
                 windowCount={srvInfo.windowCount ?? 0}
@@ -2566,6 +2602,12 @@ function BottomPanels({
 type ServerGroupProps = {
   server: string;
   isCurrent: boolean;
+  boundPlanSlug: string | null;
+  boundPlanName: string | null;
+  boundPlanNeedsYou: number | null;
+  isPlanActive: boolean;
+  onOpenPlan: (slug: string) => void;
+  onOpenPlanQueue: (slug: string) => void;
   serverColor: string | undefined;
   /** The server's flair token (universal set), or undefined when unset. Threads
    *  as a scalar like `serverColor` so the row-tree memoization is preserved. */
@@ -2736,6 +2778,12 @@ function ServerGroupInner(props: ServerGroupProps) {
   const {
     server,
     isCurrent,
+    boundPlanSlug,
+    boundPlanName,
+    boundPlanNeedsYou,
+    isPlanActive,
+    onOpenPlan,
+    onOpenPlanQueue,
     serverColor,
     serverFlair,
     windowCount,
@@ -3290,6 +3338,47 @@ function ServerGroupInner(props: ServerGroupProps) {
 
       {isOpen && (
         <>
+          {boundPlanSlug && (
+            <div
+              data-testid={`sidebar-plan-row-${server}`}
+              className={`mx-1.5 mb-1.5 mt-1 flex items-center justify-between gap-1.5 rounded border px-2 py-1 font-mono text-[11px] transition-colors ${
+                isPlanActive
+                  ? "border-accent-green bg-accent-green/10 text-text-primary"
+                  : "border-accent/55 bg-bg-inset text-text-primary hover:border-accent-green"
+              }`}
+            >
+              <a
+                href={`/plan/${encodeURIComponent(boundPlanSlug)}`}
+                aria-current={isPlanActive ? "page" : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenPlan(boundPlanSlug);
+                }}
+                className="min-w-0 flex-1 truncate hover:text-accent-green"
+              >
+                ◈ Plan: {boundPlanName || boundPlanSlug}
+              </a>
+              {boundPlanNeedsYou !== null && (
+                <button
+                  type="button"
+                  data-testid={`sidebar-plan-needs-${server}`}
+                  aria-label={`Plan Needs You (${boundPlanNeedsYou})`}
+                  title="Open Clear Queue"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenPlanQueue(boundPlanSlug);
+                  }}
+                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold leading-none ${
+                    boundPlanNeedsYou > 0
+                      ? "border-signal-yellow/60 bg-signal-yellow/10 text-signal-yellow"
+                      : "border-accent-green/55 bg-accent-green/10 text-accent-green"
+                  }`}
+                >
+                  Needs You ({boundPlanNeedsYou})
+                </button>
+              )}
+            </div>
+          )}
           {/* Pinned operator row (260813-ifya): the ordinary WindowRow for this
               server's `role === "operator"` window, MOVED to the top of the
               group's session area (and excluded from its session group below).
