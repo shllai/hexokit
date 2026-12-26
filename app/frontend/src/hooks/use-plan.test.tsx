@@ -3,9 +3,13 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { PlanDetail, PlanList } from "@/api/client";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
-import { NO_LINEAR_KEY_REASON, usePlan } from "./use-plan";
+import { NO_LINEAR_KEY_REASON, usePlan, usePlanDetail, usePlanList } from "./use-plan";
 
-const api = vi.hoisted(() => ({ listPlans: vi.fn(), getPlan: vi.fn() }));
+const api = vi.hoisted(() => ({
+  listPlans: vi.fn(),
+  getPlan: vi.fn(),
+  refreshPlan: vi.fn(),
+}));
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
@@ -129,5 +133,41 @@ describe("usePlan", () => {
     hook.rerender({ server: "p2p", open: false });
     await waitFor(() => expect(hook.result.current.unknownReason).toBe("offline"));
     expect(hook.result.current.row?.slug_id).toBe("abc");
+  });
+});
+
+describe("usePlanList", () => {
+  it("fetches bound plans and refetches when plansGen increments", async () => {
+    api.listPlans.mockResolvedValue(list());
+    const hook = renderHook(() => usePlanList(), { wrapper });
+    await waitFor(() => expect(hook.result.current.plans).toHaveLength(1));
+    expect(hook.result.current.configured).toBe(true);
+
+    gen = 1;
+    hook.rerender();
+    await waitFor(() => expect(api.listPlans).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("usePlanDetail", () => {
+  it("fetches detail, refreshes via POST /refresh, and supports setDetail", async () => {
+    api.getPlan.mockResolvedValue(detail("Initial"));
+    api.refreshPlan.mockResolvedValue(detail("Refreshed"));
+    const hook = renderHook(({ slug }) => usePlanDetail(slug), {
+      wrapper,
+      initialProps: { slug: "abc" as string | null },
+    });
+    await waitFor(() => expect(hook.result.current.detail?.project.name).toBe("Initial"));
+
+    await act(async () => {
+      await hook.result.current.refresh();
+    });
+    expect(api.refreshPlan).toHaveBeenCalledWith("abc");
+    expect(hook.result.current.detail?.project.name).toBe("Refreshed");
+
+    act(() => {
+      hook.result.current.setDetail(detail("Patched"));
+    });
+    expect(hook.result.current.detail?.project.name).toBe("Patched");
   });
 });

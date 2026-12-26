@@ -28,10 +28,13 @@ export type SweepState = {
   loopless: string[];
   /** Issues already started when the sweep first saw the plan. */
   startedAtOpen: string[] | null;
+  /** Key requested by `openQueue(focusKey)` before cards arrived. */
+  pendingFocus?: string | null;
 };
 
 export type SweepAction =
   | { type: "refetch"; cards: BlockerCard[]; issues: PlanIssue[] }
+  | { type: "focus"; key: string | null }
   | { type: "choose"; key: string; option: string | null }
   | { type: "text"; key: string; text: string }
   | { type: "save"; key: string }
@@ -86,10 +89,15 @@ function refetch(state: SweepState, cards: BlockerCard[], issues: PlanIssue[]): 
   const gone = new Set([...written, ...state.pending]);
   // The card on screen stays even when cleared elsewhere: its text is the
   // human's, and saving it reports what happened.
-  const order = state.order.filter((key, i) => !gone.has(key) && (i === 0 || listed.has(key)));
+  let order = state.order.filter((key, i) => !gone.has(key) && (i === 0 || listed.has(key)));
   const known = new Set([...order, ...gone]);
   for (const card of cards) {
     if (!known.has(card.key)) order.push(card.key);
+  }
+  let pendingFocus = state.pendingFocus ?? null;
+  if (pendingFocus && order.includes(pendingFocus)) {
+    order = [pendingFocus, ...without(order, pendingFocus)];
+    pendingFocus = null;
   }
   return {
     ...state,
@@ -98,6 +106,7 @@ function refetch(state: SweepState, cards: BlockerCard[], issues: PlanIssue[]): 
     listed: [...listed.keys()],
     cards: { ...state.cards, ...Object.fromEntries(listed) },
     startedAtOpen: state.startedAtOpen ?? startedKeys(issues),
+    pendingFocus,
   };
 }
 
@@ -119,6 +128,17 @@ export function sweepReducer(state: SweepState, action: SweepAction): SweepState
   switch (action.type) {
     case "refetch":
       return refetch(state, action.cards, action.issues);
+    case "focus": {
+      if (!action.key) return { ...state, pendingFocus: null };
+      if (state.order.includes(action.key)) {
+        return {
+          ...state,
+          order: [action.key, ...without(state.order, action.key)],
+          pendingFocus: null,
+        };
+      }
+      return { ...state, pendingFocus: action.key };
+    }
     case "choose":
     case "text": {
       const draft = state.drafts[action.key] ?? { text: "" };
@@ -154,7 +174,7 @@ export function sweepReducer(state: SweepState, action: SweepAction): SweepState
     // The next opening reads the queue in the frontier's order again; drafts
     // and writes in flight stay.
     case "close":
-      return { ...state, order: [], cleared: 0, loopless: [], startedAtOpen: null };
+      return { ...state, order: [], cleared: 0, loopless: [], startedAtOpen: null, pendingFocus: null };
     case "plan":
       if (state.plan === action.slug) return state;
       return { ...(state.plan === null ? state : EMPTY_SWEEP), plan: action.slug };
@@ -172,14 +192,21 @@ function bullet(name: string, text: string): string {
   return `- **${name}:** ${text.split("\n").join("\n  ")}`;
 }
 
-/** What saving the card records, or `null` while there is nothing to say. */
-export function answerFor(card: BlockerCard, draft: Draft | undefined): { result: string; gist: string } | null {
-  const option = selectedOption(card, draft);
-  const text = draft?.text.trim() ?? "";
+/** Format an option + optional note (or custom text) as `## Result` markdown + gist. */
+export function formatAnswer(
+  option: BlockerOption | null,
+  rawText: string,
+): { result: string; gist: string } | null {
+  const text = rawText.trim();
   if (option) {
     const notes = text ? `\n${bullet("Notes", text)}` : "";
     return { result: `${bullet("Outcome", option.label)}${notes}`, gist: option.label };
   }
   if (!text) return null;
   return { result: bullet("Outcome", text), gist: text.split("\n")[0].trim() };
+}
+
+/** What saving the card records, or `null` while there is nothing to say. */
+export function answerFor(card: BlockerCard, draft: Draft | undefined): { result: string; gist: string } | null {
+  return formatAnswer(selectedOption(card, draft), draft?.text ?? "");
 }

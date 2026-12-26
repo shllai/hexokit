@@ -1,0 +1,59 @@
+id: 9egr
+name: 261226-9egr-plan-dag-view-merge-mode
+created: 2026-12-26T04:07:29Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-9
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 15
+    acceptance_count: 28
+    acceptance_completed: 28
+confidence:
+    certain: 5
+    confident: 4
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 80.6
+        reversibility: 86.7
+        competence: 87.2
+        disambiguation: 82.2
+stage_metrics:
+    intake: {started_at: "2026-12-26T04:07:29Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T04:14:28Z", first_started_at: "2026-12-26T04:07:29Z", active_s: 148}
+    apply: {started_at: "2026-12-26T04:59:32Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T05:09:42Z", first_started_at: "2026-12-26T04:14:28Z", active_s: 2318}
+    review: {started_at: "2026-12-26T05:09:42Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T05:14:50Z", first_started_at: "2026-12-26T04:42:56Z", active_s: 1304}
+    hydrate: {started_at: "2026-12-26T05:14:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T05:17:34Z", first_started_at: "2026-12-26T05:14:50Z", active_s: 164}
+    ship: {started_at: "2026-12-26T05:17:34Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T05:21:22Z", first_started_at: "2026-12-26T05:17:34Z", active_s: 228}
+prs:
+    - https://github.com/shllai/hexokit/pull/1529
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 6507
+    deleted: 147
+    net: 6360
+    excluding:
+        added: 5867
+        deleted: 125
+        net: 5742
+    tests:
+        added: 600
+        deleted: 5
+        net: 595
+    computed_at: "2026-12-26T05:21:22Z"
+    computed_at_stage: ship
+summary: Add /plan/$id Plan Machine DAG view, merge_mode policy control, Inspector explainability and gate reject UI, navigation hooks, and Constitution IV route amendment
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T05:21:22Z

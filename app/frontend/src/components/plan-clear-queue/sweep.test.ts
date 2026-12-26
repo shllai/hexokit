@@ -116,6 +116,15 @@ describe("sweepReducer", () => {
     const now = [issue("X-1", "In Progress"), issue("X-2", "In Review"), issue("X-3", "Ready")];
     expect(releasedSince(state, now).map((i) => i.identifier)).toEqual(["X-2"]);
   });
+
+  it("focuses a requested card immediately or on subsequent refetch", () => {
+    const immediate = run(loaded("A", "B", "C"), { type: "focus", key: "C" });
+    expect(immediate.order).toEqual(["C", "A", "B"]);
+
+    const deferred = run(EMPTY_SWEEP, { type: "focus", key: "B" }, listing("A", "B", "C"));
+    expect(deferred.order).toEqual(["B", "A", "C"]);
+    expect(deferred.pendingFocus).toBeNull();
+  });
 });
 
 describe("answerFor", () => {

@@ -48,6 +48,8 @@ export type SweepController = {
 type SweepInput = Pick<WorkspacePlan, "row" | "detail"> & {
   server: string | null;
   isOpen: boolean;
+  /** Optional card key to place first when the drawer opens. */
+  focusKey?: string | null;
   /** The session on screen, where Chart in Tab opens a new tab. */
   currentSession: string | undefined;
 };
@@ -63,8 +65,8 @@ export function useSweep(input: SweepInput): SweepController {
   const [chartError, setChartError] = useState<string | null>(null);
   const toast = useOptionalToast();
   const navigate = useNavigate();
-  const slug = input.row?.slug_id ?? null;
-  const { detail, isOpen } = input;
+  const slug = input.row?.slug_id ?? input.detail?.project.slug_id ?? null;
+  const { detail, isOpen, focusKey } = input;
   const current = state.cards[state.order[0]] ?? null;
 
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
@@ -106,8 +108,15 @@ export function useSweep(input: SweepInput): SweepController {
     }
   }, [isOpen]);
   useEffect(() => {
-    if (detail) dispatch({ type: "refetch", cards: detail.clear_queue, issues: detail.issues });
-  }, [detail]);
+    if (isOpen && detail) {
+      dispatch({ type: "refetch", cards: detail.clear_queue, issues: detail.issues });
+    }
+  }, [isOpen, detail]);
+  useEffect(() => {
+    if (isOpen && focusKey) {
+      dispatch({ type: "focus", key: focusKey });
+    }
+  }, [isOpen, focusKey]);
 
   const onScreen = useCallback(() => {
     const { state } = latest.current;

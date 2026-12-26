@@ -12,6 +12,10 @@ const BoardPage = lazy(() =>
   import("@/components/board/board-page").then((m) => ({ default: m.BoardPage })),
 );
 
+const PlanPage = lazy(() =>
+  import("@/components/plan/plan-page").then((m) => ({ default: m.PlanPage })),
+);
+
 // The control gallery is a DEV-harness route, never a product page: the lazy
 // import and the route below exist only under import.meta.env.DEV, so the prod
 // build dead-code-eliminates both and serves no gallery route (the route table
@@ -122,6 +126,13 @@ const boardRoute = createRoute({
   component: BoardPage,
 });
 
+const planRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/plan/$id",
+  parseParams: (params) => ({ id: params.id }),
+  component: PlanPage,
+});
+
 // Dev-only harness route; `ControlGalleryPage` is null in prod builds, so the
 // route registers only where the page exists.
 const controlGalleryRoute = ControlGalleryPage
@@ -139,6 +150,7 @@ const controlGalleryRoute = ControlGalleryPage
 //                                       URL segment is the window id's numeric
 //                                       part, @N sans @; parse restores @N)
 //   /board/$name       → Board        (BoardPage — cross-server pane board)
+//   /plan/$id          → Plan         (PlanPage — Linear Project DAG & policy)
 //   not-found fallback → Not Found    (NotFoundPage — app-layout route's
 //                                       notFoundComponent, rendered below the
 //                                       persistent TopBar; see appLayoutRoute)
@@ -146,6 +158,7 @@ const routeTree = rootRoute.addChildren([
   appLayoutRoute.addChildren([
     indexRoute,
     boardRoute,
+    planRoute,
     ...(controlGalleryRoute ? [controlGalleryRoute] : []),
     serverLayoutRoute.addChildren([serverIndexRoute, terminalRoute]),
   ]),

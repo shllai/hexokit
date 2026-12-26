@@ -1,9 +1,10 @@
 /**
- * Command-palette entries for the Clear Queue: the way in while the workspace
- * has a plan, and the drawer's verbs while it is open.
+ * Command-palette entries for Plan Machine: global `Plan: Open <name>`
+ * navigation, workspace Clear Queue sweep verbs, and `/plan/$id` DAG/policy
+ * actions (Constitution V parity).
  */
 
-import type { BlockerAction } from "@/api/client";
+import type { BlockerAction, PlanMergeMode, PlanRow } from "@/api/client";
 
 export type PlanPaletteAction = {
   id: string;
@@ -24,14 +25,21 @@ export type PlanPaletteOptions = {
   reject?: () => void;
   /** Asks for the drawer's confirmation; it cancels nothing by itself. */
   cancel: () => void;
+  /** Optional refresh handler when a plan is active. */
+  onRefresh?: () => void;
 };
 
 export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] {
   if (!opts.bound) return [];
-  const open = { id: "plan-clear-queue", label: "Plan: Clear queue", onSelect: opts.openQueue };
-  if (!opts.isOpen) return [open];
+  const base: PlanPaletteAction[] = [
+    { id: "plan-clear-queue", label: "Plan: Clear queue", onSelect: opts.openQueue },
+    ...(opts.onRefresh
+      ? [{ id: "plan-refresh", label: "Plan: Refresh from Linear", onSelect: opts.onRefresh }]
+      : []),
+  ];
+  if (!opts.isOpen) return base;
   return [
-    open,
+    ...base,
     { id: "plan-save-next", label: "Plan: Save and next", onSelect: opts.save },
     { id: "plan-skip-blocker", label: "Plan: Skip blocker", onSelect: opts.skip },
     { id: "plan-chart-tab", label: "Plan: Chart in tab", onSelect: opts.chart },
@@ -44,5 +52,50 @@ export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] 
     ...(opts.actions.includes("cancel")
       ? [{ id: "plan-cancel-issue", label: "Plan: Cancel issue", onSelect: opts.cancel }]
       : []),
+  ];
+}
+
+export function buildPlanGlobalActions(
+  plans: readonly PlanRow[],
+  onOpenPlan: (slug: string) => void,
+): PlanPaletteAction[] {
+  return plans.map((plan) => ({
+    id: `plan-open-${plan.slug_id}`,
+    label: `Plan: Open ${plan.name ?? plan.slug_id}`,
+    onSelect: () => onOpenPlan(plan.slug_id),
+  }));
+}
+
+export function buildPlanPageActions(opts: {
+  onToggleMap: () => void;
+  onFitDag: () => void;
+  onSetMergeMode: (mode: PlanMergeMode) => void;
+}): PlanPaletteAction[] {
+  return [
+    {
+      id: "plan-toggle-map",
+      label: "Plan: Toggle project map",
+      onSelect: opts.onToggleMap,
+    },
+    {
+      id: "plan-fit-dag",
+      label: "Plan: Fit DAG",
+      onSelect: opts.onFitDag,
+    },
+    {
+      id: "plan-merge-mode-merge-auto",
+      label: "Plan: Set merge mode → merge-auto",
+      onSelect: () => opts.onSetMergeMode("merge-auto"),
+    },
+    {
+      id: "plan-merge-mode-stacked-prs",
+      label: "Plan: Set merge mode → stacked-prs",
+      onSelect: () => opts.onSetMergeMode("stacked-prs"),
+    },
+    {
+      id: "plan-merge-mode-cherry-pick-ladder",
+      label: "Plan: Set merge mode → cherry-pick-ladder",
+      onSelect: () => opts.onSetMergeMode("cherry-pick-ladder"),
+    },
   ];
 }

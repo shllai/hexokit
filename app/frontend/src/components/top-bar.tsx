@@ -91,7 +91,7 @@ import type { ProjectSession, WindowInfo } from "@/types";
 import type { BreadcrumbDropdownItem } from "@/contexts/chrome-context";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-export type TopBarMode = "terminal" | "board" | "server" | "host";
+export type TopBarMode = "terminal" | "board" | "server" | "host" | "plan";
 
 /**
  * A right-cluster control's registry entry (260715-h1ck). Order in the registry
@@ -248,6 +248,10 @@ type TopBarProps = {
     visible: boolean;
     onVisibleChange: (visible: boolean) => void;
   };
+  /** Plan-mode metadata. Required when `mode === "plan"`. */
+  planId?: string;
+  planName?: string;
+  onRefreshPlan?: () => void;
   /** Board-mode metadata. Required when `mode === "board"`. */
   boardName?: string;
   paneCount?: number;
@@ -889,6 +893,9 @@ export function TopBar({
   onToggleSidebar,
   surfaceToggles,
   guiToolbar,
+  planId,
+  planName,
+  onRefreshPlan,
   boardName,
   paneCount,
   serverCount,
@@ -921,7 +928,8 @@ export function TopBar({
   // unmounts when the menu closes on click.
   const [restartOpen, setRestartOpen] = useState(false);
   const isMobile = useIsMobile();
-  const planBound = usePlanQueue()?.row != null;
+  const planQueue = usePlanQueue();
+  const planBound = planQueue?.row != null || (mode === "plan" && planQueue?.detail != null);
 
   // Brand-crumb logo hover: the white glow "detach, orbit, land" sweep over
   // the ring segments (JS-driven, logo-spinner.tsx). Triggered from the whole
@@ -1132,7 +1140,7 @@ export function TopBar({
   const rightItems: RegistryEntry[] = [
     {
       id: "plan",
-      modes: ["terminal", "server"],
+      modes: ["terminal", "server", "plan"],
       menuGroup: "app",
       hidden: !planBound,
       dropLast: true,
@@ -1144,7 +1152,7 @@ export function TopBar({
     },
     {
       id: "new-split",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuGroup: "window",
       hidden: !twoRowDesktop,
       pinned: twoRowDesktop,
@@ -1153,7 +1161,7 @@ export function TopBar({
     },
     {
       id: "quake-terminal",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuGroup: "app",
       menuOnly: isMobile || twoRowDesktop || showAgentTab,
       dropLast: true,
@@ -1358,7 +1366,7 @@ export function TopBar({
     // 375px where no desktop SectionRail exists.
     {
       id: "update-chip",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuGroup: "app",
       hidden: !showChip && !updating,
       barRender: () => <UpdateChip />,
@@ -1368,10 +1376,10 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "board", "server", "host"] as TopBarMode[],
+            modes: ["terminal", "board", "server", "host", "plan"] as TopBarMode[],
             menuGroup: "app" as const,
-            barRender: () => <RefreshButton />,
-            menuRender: () => <RefreshMenuRow />,
+            barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
+            menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
           },
         ]
       : []),
@@ -1382,7 +1390,7 @@ export function TopBar({
     // yields back to `menuOnly` so `SettingsGearButton` occupies the L3 slot.
     {
       id: "whats-new",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: showAgentTab || !headShown,
       menuGroup: "app",
       barRender: (probe) => <WhatsNewButton probe={probe} />,
@@ -1395,7 +1403,7 @@ export function TopBar({
     // it renders in-bar in L3.
     {
       id: "settings",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: headShown,
       menuGroup: "app",
       barRender: () => <SettingsGearButton />,
@@ -1405,10 +1413,10 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "board", "server", "host"] as TopBarMode[],
+            modes: ["terminal", "board", "server", "host", "plan"] as TopBarMode[],
             menuGroup: "app" as const,
-            barRender: () => <RefreshButton />,
-            menuRender: () => <RefreshMenuRow />,
+            barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
+            menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
           },
         ]
       : []),
@@ -1420,7 +1428,7 @@ export function TopBar({
     // retired — the row opens the theme selector.
     {
       id: "help",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1431,7 +1439,7 @@ export function TopBar({
     },
     {
       id: "keyboard",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1442,7 +1450,7 @@ export function TopBar({
     // (the palette gate; the backend's /api/restart 409s there).
     {
       id: "restart",
-      modes: ["terminal", "board", "server", "host"],
+      modes: ["terminal", "board", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       hidden: daemonVersion === DEV_VERSION,
@@ -1997,6 +2005,14 @@ export function TopBar({
                 </>
               )}
 
+              {mode === "plan" && (planName || planId) && (
+                <PageHeadingDisplay
+                  prefix={PLAN_PREFIX}
+                  name={planName || planId || ""}
+                  ariaLabel={`Plan ${planName || planId || ""}`}
+                />
+              )}
+
               {mode === "server" && server && (
                 // No prefix caret (260813-kvk7) — the heading reads
                 // `tmux Server: <name>`; ancestors are reachable via the palette.
@@ -2333,6 +2349,7 @@ function SweepCells({
 // `terminalHeadingPrefix()` + `WEB_PREFIX`/`CHAT_PREFIX` were removed with it.
 const WINDOW_PREFIX = "Tab:";
 const BOARD_PREFIX = "Board:";
+const PLAN_PREFIX = "Plan:";
 const TMUX_SERVER_PREFIX = "Workspace:";
 const HOST_SOLO = "Host";
 
@@ -3172,15 +3189,24 @@ function CopyLinkMenuRow({ server, windowId }: { server: string; windowId: strin
   );
 }
 
-function RefreshButton() {
+function RefreshButton({ onRefresh }: { onRefresh?: () => void }) {
+  const label = onRefresh ? "Refresh plan" : "Refresh page";
   return (
     // The old "(Shift+click: force reload)" parenthetical becomes the tip's
     // dim modifier note (the intake's canonical label + note example).
-    <Tip label="Refresh page" note="⇧click: force">
+    <Tip label={label} note="⇧click: force">
     <button
       type="button"
-      onClick={(e) => (e.shiftKey ? forceReload() : window.location.reload())}
-      aria-label="Refresh page"
+      onClick={(e) => {
+        if (e.shiftKey) {
+          forceReload();
+        } else if (onRefresh) {
+          onRefresh();
+        } else {
+          window.location.reload();
+        }
+      }}
+      aria-label={label}
       className={controlClass({ variant: "icon" })}
     >
       <RefreshGlyph />
@@ -3568,18 +3594,27 @@ function ClosePaneMenuRow({
 /** Refresh-page row — plain click reloads, Shift+click force-reloads (same as
  *  the in-bar RefreshButton). Labeled "Refresh page" to disambiguate from the
  *  `Status: Refresh` palette action (260715-jykd), assumption #12. */
-function RefreshMenuRow() {
+function RefreshMenuRow({ onRefresh }: { onRefresh?: () => void }) {
+  const label = onRefresh ? "Refresh plan" : "Refresh page";
   return (
-    <Tip label="Refresh page" note="⇧click: force">
+    <Tip label={label} note="⇧click: force">
       <button
         type="button"
         role="menuitem"
         tabIndex={-1}
-        onClick={(e) => (e.shiftKey ? forceReload() : window.location.reload())}
+        onClick={(e) => {
+          if (e.shiftKey) {
+            forceReload();
+          } else if (onRefresh) {
+            onRefresh();
+          } else {
+            window.location.reload();
+          }
+        }}
         className={controlClass({ variant: "menu-row" })}
       >
         <RefreshGlyph />
-        Refresh page
+        {label}
       </button>
     </Tip>
   );

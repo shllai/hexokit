@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BlockerAction } from "@/api/client";
-import { buildPlanActions } from "./plan";
+import { buildPlanActions, buildPlanGlobalActions, buildPlanPageActions } from "./plan";
 
 function labels(bound: boolean, isOpen: boolean, actions: BlockerAction[] = ["answer", "chart"]) {
   const verbs = { openQueue: vi.fn(), save: vi.fn(), skip: vi.fn(), chart: vi.fn(), retry: vi.fn(), reject: vi.fn(), cancel: vi.fn() };
@@ -26,5 +26,50 @@ describe("buildPlanActions", () => {
     expect(labels(true, true, ["retry", "cancel"]).slice(-2)).toEqual(["Plan: Retry agent", "Plan: Cancel issue"]);
     expect(labels(true, true, ["answer", "reject", "chart"]).slice(-1)).toEqual(["Plan: Reject gate"]);
     expect(labels(true, false, ["retry", "cancel"])).toEqual(["Plan: Clear queue"]);
+  });
+
+  it("includes Refresh from Linear when onRefresh is supplied", () => {
+    const onRefresh = vi.fn();
+    const verbs = { openQueue: vi.fn(), save: vi.fn(), skip: vi.fn(), chart: vi.fn(), retry: vi.fn(), cancel: vi.fn(), onRefresh };
+    const entries = buildPlanActions({ bound: true, isOpen: false, actions: [], ...verbs });
+    expect(entries.map((e) => e.label)).toEqual(["Plan: Clear queue", "Plan: Refresh from Linear"]);
+    entries[1].onSelect();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("buildPlanGlobalActions", () => {
+  it("registers global Plan: Open <name> entries for every bound plan", () => {
+    const onOpen = vi.fn();
+    const actions = buildPlanGlobalActions(
+      [{ slug_id: "573761b6c268", name: "Plan to Plan", workspaces: ["p2p"] }],
+      onOpen,
+    );
+    expect(actions).toHaveLength(1);
+    expect(actions[0].label).toBe("Plan: Open Plan to Plan");
+    actions[0].onSelect();
+    expect(onOpen).toHaveBeenCalledWith("573761b6c268");
+  });
+});
+
+describe("buildPlanPageActions", () => {
+  it("registers /plan/$id map, fit, and merge-mode actions", () => {
+    const onToggleMap = vi.fn();
+    const onFitDag = vi.fn();
+    const onSetMergeMode = vi.fn();
+    const actions = buildPlanPageActions({ onToggleMap, onFitDag, onSetMergeMode });
+    expect(actions.map((a) => a.label)).toEqual([
+      "Plan: Toggle project map",
+      "Plan: Fit DAG",
+      "Plan: Set merge mode → merge-auto",
+      "Plan: Set merge mode → stacked-prs",
+      "Plan: Set merge mode → cherry-pick-ladder",
+    ]);
+    actions[0].onSelect();
+    actions[1].onSelect();
+    actions[3].onSelect();
+    expect(onToggleMap).toHaveBeenCalledTimes(1);
+    expect(onFitDag).toHaveBeenCalledTimes(1);
+    expect(onSetMergeMode).toHaveBeenCalledWith("stacked-prs");
   });
 });

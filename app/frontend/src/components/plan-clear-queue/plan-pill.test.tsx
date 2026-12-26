@@ -85,8 +85,39 @@ describe("PlanPill", () => {
     expect(pill.className).not.toContain("yellow");
   });
 
-  it("renders nothing for an unbound workspace or without a provider", () => {
-    expect(mount(state({ row: null })).container.innerHTML).toBe("");
+  it("renders nothing for an unbound workspace or without a provider, but falls back to detail on unbound /plan/$id", () => {
+    expect(mount(state({ row: null, detail: null })).container.innerHTML).toBe("");
+    cleanup();
+    mount(
+      state({
+        row: null,
+        detail: {
+          project: { slug_id: "abc", name: "Unbound Plan", url: "" },
+          workspaces: [],
+          issues: [],
+          clear_queue: [
+            {
+              key: "X-1",
+              title: "Gate",
+              url: "",
+              kind: "gate",
+              type: "gate",
+              unlock_count: 1,
+              reason: "",
+              question: "Approve?",
+              options: [],
+              upstream: [],
+              actions: ["answer"],
+            },
+          ],
+          hitl_quiescent: false,
+          plan_complete: false,
+        },
+      }),
+    );
+    const pill = screen.getByTestId("plan-pill");
+    expect(pill).toHaveAccessibleName("Plan · Needs You (1)");
+    expect(pill.className).toContain("text-signal-yellow");
     cleanup();
     expect(mount(null).container.innerHTML).toBe("");
   });

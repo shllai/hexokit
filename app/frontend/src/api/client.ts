@@ -3862,37 +3862,116 @@ export interface PlanList {
   plans: PlanRow[];
 }
 
+export type PlanBucket =
+  | "HITL_ACTIONABLE"
+  | "AI_READY"
+  | "AI_RUNNING"
+  | "IN_REVIEW"
+  | "WAITING_CAPACITY"
+  | "BLOCKED"
+  | "CONTAINER"
+  | "BACKLOG"
+  | "DONE"
+  | "CANCELED";
+
+export type PlanMergeMode =
+  | "merge-auto"
+  | "stacked-prs"
+  | "cherry-pick-ladder"
+  | "integration-branch"
+  | "plain";
+
+export type PlanAuthority = "explore" | "build" | "deliver";
+
+export interface PlanProjectPolicy {
+  authority: PlanAuthority | string;
+  merge_mode: PlanMergeMode | string;
+  review_cap: number;
+  default_repo?: string;
+}
+
+export interface PlanPolicyPatch {
+  authority?: PlanAuthority;
+  merge_mode?: PlanMergeMode;
+  review_cap?: number;
+  default_repo?: string;
+}
+
+export interface PlanResultRecord {
+  comment_id: string;
+  body: string;
+  hash: string;
+  updated_at: string;
+}
+
+export interface PlanPR {
+  number: number;
+  url: string;
+  state: string;
+  is_draft?: boolean;
+  checks?: string;
+  review?: string;
+}
+
 export interface PlanTab {
   server: string;
   session: string;
   window_id: string;
   name: string;
+  agent_state?: string;
 }
 
 export interface PlanIssue {
   identifier: string;
   title: string;
   url: string;
+  description?: string;
   kind: string;
+  actor?: string;
+  repo?: string;
+  mode?: string;
+  parent_key?: string;
+  has_sub_issues?: boolean;
   canonical_state: string;
+  bucket?: PlanBucket | string;
+  unlock_count?: number;
+  reason?: string;
   explanation?: PlanExplanation;
+  blocks?: string[];
+  blocked_by?: string[];
+  unmet_blockers?: string[];
+  canceled_blockers?: string[];
+  result?: PlanResultRecord | null;
   tabs: PlanTab[];
-  pr: { number: number; url: string; state: string } | null;
+  pr: PlanPR | null;
 }
 
 export interface PlanDetail {
-  project: { slug_id: string; name: string; url: string };
+  project: {
+    slug_id: string;
+    name: string;
+    url: string;
+    content?: string;
+    policy?: PlanProjectPolicy;
+  };
   workspaces: string[];
   issues: PlanIssue[];
+  human_queue?: string[];
   clear_queue: BlockerCard[];
   hitl_quiescent: boolean;
   plan_complete: boolean;
+  fetched_at?: string;
 }
 
 /** Who a write woke. `loop: false` means nothing will consume the wake. */
 export interface PlanWakes {
   woke: { workspace: string; loop: boolean }[];
   unreadable: string[];
+}
+
+export interface PlanPolicyResponse extends PlanWakes {
+  project_slug: string;
+  policy: PlanProjectPolicy;
 }
 
 export interface PlanChartTab {
@@ -3916,6 +3995,29 @@ export function listPlans(): Promise<PlanList> {
 
 export function getPlan(slug: string): Promise<PlanDetail> {
   return getPlanJSON<PlanDetail>(`/api/plans/${encodeURIComponent(slug)}`);
+}
+
+export async function refreshPlan(slug: string): Promise<PlanDetail> {
+  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export async function updatePlanPolicy(
+  slug: string,
+  patch: PlanPolicyPatch,
+): Promise<PlanPolicyResponse> {
+  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/policy`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
 }
 
 async function postPlanIssue<T>(slug: string, key: string, verb: string, body: object): Promise<T> {
@@ -3947,10 +4049,12 @@ export function rejectPlanIssue(
   return postPlanIssue<PlanWakes>(slug, key, "reject", { reason });
 }
 
+export type PlanTargetState = "Backlog" | "Ready" | "Needs Input" | "Canceled";
+
 export function movePlanIssue(
   slug: string,
   key: string,
-  state: "Ready" | "Canceled",
+  state: PlanTargetState,
 ): Promise<PlanWakes> {
   return postPlanIssue<PlanWakes>(slug, key, "state", { state });
 }
@@ -3958,7 +4062,7 @@ export function movePlanIssue(
 export function chartPlanIssue(
   slug: string,
   key: string,
-  target: { server: string; session?: string },
+  target: { server?: string; session?: string; agent_preset?: string },
 ): Promise<PlanChartTab> {
   return postPlanIssue<PlanChartTab>(slug, key, "chart", target);
 }

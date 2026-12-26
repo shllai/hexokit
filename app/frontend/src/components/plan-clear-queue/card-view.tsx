@@ -3,7 +3,7 @@ import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import { Markdown } from "./markdown";
 import { selectedOption, type Draft } from "./sweep";
 
-const TYPE_LABELS: Record<BlockerType, string> = {
+export const TYPE_LABELS: Record<BlockerType, string> = {
   decision: "Decision",
   gate: "Gate",
   stuck_agent: "Stuck agent",

@@ -5,7 +5,7 @@ import { useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { usePlanQueue } from "@/contexts/plan-context";
-import { buildPlanActions } from "@/lib/palette/plan";
+import { buildPlanActions, buildPlanGlobalActions } from "@/lib/palette/plan";
 import { useNewSheet } from "@/contexts/new-sheet-context";
 import { useCurrentServerFromRoute, useOpenAIMCP, useSessionContext, useTailscale, useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
@@ -986,9 +986,12 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   }, [hopData, sessionServers, createWorkspace, cloneHopWorkspace]);
 
   const planQueue = usePlanQueue();
-  const planBound = planQueue?.row != null;
+  const planBound =
+    planQueue?.row != null || (planQueue?.planId != null && planQueue?.detail != null);
   const planOpen = planQueue?.isOpen ?? false;
   const openQueue = planQueue?.openQueue;
+  const refreshDetail = planQueue?.refreshDetail;
+  const boundPlans = planQueue?.boundPlans ?? [];
   const save = planQueue?.sweep.save;
   const skip = planQueue?.sweep.skip;
   const chart = planQueue?.sweep.chart;
@@ -996,8 +999,8 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const askReject = planQueue?.sweep.askReject;
   const askCancel = planQueue?.sweep.askCancel;
   const cardActions = planQueue?.sweep.current?.actions;
-  const planActions: PaletteAction[] = useMemo(
-    () =>
+  const planActions: PaletteAction[] = useMemo(() => {
+    const activeActions =
       openQueue && save && skip && chart && retry && askCancel
         ? buildPlanActions({
             bound: planBound,
@@ -1010,10 +1013,28 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
             retry,
             reject: askReject,
             cancel: askCancel,
+            onRefresh: refreshDetail ? () => void refreshDetail() : undefined,
           })
-        : [],
-    [planBound, planOpen, cardActions, openQueue, save, skip, chart, retry, askReject, askCancel],
-  );
+        : [];
+    const globalNav = buildPlanGlobalActions(boundPlans, (slug) => {
+      void navigate({ to: "/plan/$id", params: { id: slug } });
+    });
+    return [...activeActions, ...globalNav];
+  }, [
+    planBound,
+    planOpen,
+    cardActions,
+    openQueue,
+    refreshDetail,
+    boundPlans,
+    navigate,
+    save,
+    skip,
+    chart,
+    retry,
+    askReject,
+    askCancel,
+  ]);
 
   return useMemo(
     () =>

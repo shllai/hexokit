@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup, act, within } from "@testing-library/react";
 import { Sidebar } from "./index";
+import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import { OptimisticProvider, useOptimisticContext } from "@/contexts/optimistic-context";
 import { HostMetricsProvider, MetricsProvider, StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
@@ -45,8 +46,14 @@ vi.mock("@/components/new-split-button", () => ({
     <div data-testid="new-split" data-mode={mode} data-align={align} />
   ),
 }));
+let mockTopBarMode: { mode: string; serverParam: string | undefined; boardName: string | undefined; planId: string | undefined } = {
+  mode: "terminal",
+  serverParam: undefined,
+  boardName: undefined,
+  planId: undefined,
+};
 vi.mock("@/hooks/use-top-bar-mode", () => ({
-  useTopBarMode: () => ({ mode: "terminal", serverParam: undefined, boardName: undefined }),
+  useTopBarMode: () => mockTopBarMode,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -1398,6 +1405,110 @@ describe("Sidebar", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("bound workspace Plan link & Needs You badge", () => {
+    it("renders Plan link with active state and Needs You badge for bound workspaces", () => {
+      mockTopBarMode = {
+        mode: "plan",
+        serverParam: undefined,
+        boardName: undefined,
+        planId: "573761b6c268",
+      };
+      const fakePlanQueue = {
+        row: null,
+        unknownReason: null,
+        detail: null,
+        detailError: null,
+        detailLoading: false,
+        refreshDetail: vi.fn(),
+        setDetail: vi.fn(),
+        server: null,
+        planId: "573761b6c268",
+        boundPlans: [
+          {
+            slug_id: "573761b6c268",
+            name: "Plan to Plan",
+            workspaces: ["runkit"],
+            counts: {
+              needs_you: 4,
+              ai_ready: 1,
+              running: 1,
+              in_review: 0,
+              waiting_capacity: 0,
+              blocked: 0,
+              backlog: 0,
+              done: 2,
+            },
+          },
+        ],
+        plansConfigured: true,
+        isOpen: false,
+        openQueue: vi.fn(),
+        closeQueue: vi.fn(),
+        sweep: {} as PlanQueueState["sweep"],
+      } satisfies PlanQueueState;
+
+      render(
+        <ThemeProvider>
+          <ChromeProvider>
+            <ToastProvider>
+              <StandaloneSessionContextProvider value={{ servers: [{ name: "runkit", sessionCount: 1 }], sessionsByServer: new Map([["runkit", [{ name: "run-kit", windows: [] }]]]) }}>
+                <OptimisticProvider>
+                  <FocusedPaneProvider>
+                    <InstanceAccentValueProvider value={NULL_ACCENT}>
+                      <InstanceNameValueProvider value={NULL_NAME}>
+                        <PlanQueueContext.Provider value={fakePlanQueue}>
+                          <HostMetricsProvider value={null}>
+                            <MetricsProvider value={null}>
+                              <Sidebar
+                                currentServer={null}
+                                currentSession={null}
+                                currentWindowId={null}
+                                isConnected={true}
+                                onSelectWindow={vi.fn()}
+                                onCreateWindow={vi.fn()}
+                                onCreateSession={vi.fn()}
+                                onKillServer={vi.fn()}
+                              />
+                            </MetricsProvider>
+                          </HostMetricsProvider>
+                        </PlanQueueContext.Provider>
+                      </InstanceNameValueProvider>
+                    </InstanceAccentValueProvider>
+                  </FocusedPaneProvider>
+                </OptimisticProvider>
+              </StandaloneSessionContextProvider>
+            </ToastProvider>
+          </ChromeProvider>
+        </ThemeProvider>,
+      );
+
+      const row = screen.getByTestId("sidebar-plan-row-runkit");
+      const link = within(row).getByText("◈ Plan: Plan to Plan");
+      expect(link).toHaveAttribute("aria-current", "page");
+      fireEvent.click(link);
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: "/plan/$id",
+        params: { id: "573761b6c268" },
+      });
+
+      const badge = screen.getByTestId("sidebar-plan-needs-runkit");
+      expect(badge).toHaveTextContent("Needs You (4)");
+      fireEvent.click(badge);
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: "/plan/$id",
+        params: { id: "573761b6c268" },
+        search: { plan: "queue" },
+      });
+
+      mockTopBarMode = {
+        mode: "terminal",
+        serverParam: undefined,
+        boardName: undefined,
+        planId: undefined,
+      };
     });
   });
 });

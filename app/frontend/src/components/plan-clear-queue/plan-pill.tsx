@@ -7,7 +7,16 @@ type Pill = { count: string; tone: string; name: string; hint: string };
 
 /** An unknown count is neutral: green would claim nothing is waiting. */
 function describePill(plan: PlanQueueState): Pill | null {
-  if (!plan.row) return null;
+  if (!plan.row) {
+    if (!plan.detail) return null;
+    const count = plan.detail.clear_queue.length;
+    return {
+      count: String(count),
+      tone: count > 0 ? "border-signal-yellow text-signal-yellow" : "border-accent-green text-accent-green",
+      name: `Plan · Needs You (${count})`,
+      hint: plan.detail.project.name || "Plan",
+    };
+  }
   const known = plan.unknownReason === null ? plan.row.counts?.needs_you : undefined;
   if (known === undefined) {
     const reason = plan.unknownReason ?? "The plan could not be read";
@@ -44,7 +53,7 @@ export function PlanPill({ form = "full", probe = false }: { form?: PlanPillForm
       data-testid={probe ? undefined : "plan-pill"}
       aria-label={pill.name}
       title={pill.hint}
-      onClick={plan.openQueue}
+      onClick={() => plan.openQueue()}
       className={`${controlClass({ variant: "icon", box: "height", glint: false })} flex shrink-0 items-center whitespace-nowrap rounded border px-2 text-xs ${pill.tone}`}
     >
       {LABELS[form](pill.count)}
@@ -62,7 +71,7 @@ export function PlanMenuRow() {
       role="menuitem"
       tabIndex={-1}
       title={pill.hint}
-      onClick={plan.openQueue}
+      onClick={() => plan.openQueue()}
       className={controlClass({ variant: "menu-row" })}
     >
       <span className="flex-1">{LABELS.full(pill.count)}</span>

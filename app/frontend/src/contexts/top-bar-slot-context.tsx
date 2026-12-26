@@ -54,6 +54,9 @@ export type TopBarSlot = {
   server: string;
   onNavigate: (windowId: string) => void;
   onToggleSidebar: () => void;
+  /** Plan-mode metadata (registered by `PlanPage`; absent otherwise). */
+  planName?: string;
+  onRefreshPlan?: () => void;
   /** Board-mode metadata (registered by `BoardPage`; absent otherwise). */
   paneCount?: number;
   serverCount?: number;

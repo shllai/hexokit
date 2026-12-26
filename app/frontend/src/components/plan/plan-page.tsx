@@ -1,0 +1,602 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import {
+  getPlan,
+  safeHttpUrl,
+  updatePlanPolicy,
+  type PlanBucket,
+  type PlanDetail,
+  type PlanMergeMode,
+} from "@/api/client";
+import { controlClass } from "@/components/control";
+import { LogoSpinner } from "@/components/logo-spinner";
+import { Shell } from "@/components/shell/shell";
+import { Sidebar } from "@/components/sidebar";
+import { StatusBar } from "@/components/status-bar";
+import { useToast } from "@/components/toast";
+import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
+import { useRegisterPaletteActions } from "@/contexts/palette-actions-context";
+import { usePlanQueue } from "@/contexts/plan-context";
+import { useServerDialogs } from "@/contexts/server-dialogs-context";
+import { useSessionContext } from "@/contexts/session-context";
+import { useRegisterTopBarSlot, useSignalTopBarNotFound } from "@/contexts/top-bar-slot-context";
+import { useCreateGroup } from "@/hooks/use-create-group";
+import { useCreateTab } from "@/hooks/use-create-tab";
+import { useIsMobile } from "@/hooks/use-is-mobile";
+import { usePlanDetail } from "@/hooks/use-plan";
+import { useSidebarResize } from "@/hooks/use-sidebar-resize";
+import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
+import { buildPlanPageActions } from "@/lib/palette/plan";
+import { DagCanvas } from "./dag-canvas";
+import { computeDagLayout } from "./dag-layout";
+import { IssueInspector } from "./issue-inspector";
+import { MobilePlanView } from "./mobile-plan-view";
+import {
+  BUCKET_META,
+  computeBucketCounts,
+  normalizeBucket,
+  PLAN_BUCKETS_ORDER,
+} from "./plan-buckets";
+import { PlanMapDrawer } from "./plan-map-drawer";
+
+const ALL_MERGE_MODES: readonly PlanMergeMode[] = [
+  "merge-auto",
+  "stacked-prs",
+  "cherry-pick-ladder",
+  "integration-branch",
+  "plain",
+];
+
+function isPlanMergeMode(value: string): value is PlanMergeMode {
+  return (ALL_MERGE_MODES as readonly string[]).includes(value);
+}
+
+const STANDARD_MERGE_MODES: readonly PlanMergeMode[] = [
+  "merge-auto",
+  "stacked-prs",
+  "cherry-pick-ladder",
+];
+const MAX_WORKERS = 4;
+
+const AUTHORITY_CLASS: Record<string, string> = {
+  explore: "border-signal-yellow/55 text-signal-yellow bg-bg-inset",
+  build: "border-signal-blue/55 text-signal-blue bg-bg-inset",
+  deliver: "border-accent-green/55 text-accent-green bg-bg-inset",
+};
+
+function isValidPlanId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9-]{1,64}$/.test(value);
+}
+
+function PlanNotFound() {
+  useSignalTopBarNotFound();
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 bg-bg-primary">
+      <h1 className="text-xl text-text-primary">Page not found</h1>
+      <Link to="/" className="text-accent hover:underline">
+        Go to workspace list
+      </Link>
+    </div>
+  );
+}
+
+export function PlanPage() {
+  const params = useParams({ strict: false }) as { id?: string };
+  if (!isValidPlanId(params.id)) {
+    return <PlanNotFound />;
+  }
+  return <PlanPageContent key={params.id} planId={params.id} />;
+}
+
+function PlanPageContent({ planId }: { planId: string }) {
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const { addToast } = useToast();
+  const { sidebarOpen } = useChromeState();
+  const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
+  const { servers, sessionsByServer, isConnectedByServer } = useSessionContext();
+  const { requestKillServer } = useServerDialogs();
+  const { createGroup } = useCreateGroup();
+  const createTab = useCreateTab();
+
+  // Reuse PlanProvider's shared detail when mounted inside AppLayout; fall back
+  // to an isolated usePlanDetail when rendered standalone in unit tests.
+  const planQueue = usePlanQueue();
+  const standalonePlan = usePlanDetail(planQueue ? null : planId);
+  const detail: PlanDetail | null = planQueue ? planQueue.detail : standalonePlan.detail;
+  const loading = planQueue ? (planQueue.detailLoading ?? false) : standalonePlan.loading;
+  const error = planQueue ? planQueue.detailError : standalonePlan.error;
+  const refresh = planQueue?.refreshDetail ?? standalonePlan.refresh;
+  const setDetail = planQueue?.setDetail ?? standalonePlan.setDetail;
+  const openQueue = useCallback(
+    (focusKey?: string) => {
+      planQueue?.openQueue(focusKey);
+    },
+    [planQueue],
+  );
+
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [filterBucket, setFilterBucket] = useState<PlanBucket | "ALL">("ALL");
+  const [mapOpen, setMapOpen] = useState(false);
+  const [fitSignal, setFitSignal] = useState(0);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [optimisticMergeMode, setOptimisticMergeMode] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Keep selectedKey valid and default to first clear_queue/human_queue item.
+  const selectedIssue = useMemo(() => {
+    if (!detail || detail.issues.length === 0) return null;
+    if (selectedKey) {
+      const match = detail.issues.find((i) => i.identifier === selectedKey);
+      if (match) return match;
+    }
+    const firstHumanKey = detail.clear_queue[0]?.key ?? detail.human_queue?.[0];
+    if (firstHumanKey) {
+      const match = detail.issues.find((i) => i.identifier === firstHumanKey);
+      if (match) return match;
+    }
+    return detail.issues[0];
+  }, [detail, selectedKey]);
+
+  const handleRefresh = useCallback(() => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void refresh().finally(() => setRefreshing(false));
+  }, [refresh, refreshing]);
+
+  const refetchQuietly = useCallback(() => {
+    void getPlan(planId).then(
+      (fresh) => setDetail(fresh),
+      () => {},
+    );
+  }, [planId, setDetail]);
+
+  const currentMergeMode =
+    optimisticMergeMode ?? detail?.project.policy?.merge_mode ?? "cherry-pick-ladder";
+
+  const mergeModeOptions = useMemo(() => {
+    const opts: string[] = [...STANDARD_MERGE_MODES];
+    if (currentMergeMode && !opts.includes(currentMergeMode)) {
+      opts.push(currentMergeMode);
+    }
+    return opts;
+  }, [currentMergeMode]);
+
+  const handleChangeMergeMode = useCallback(
+    (nextMode: string) => {
+      if (!detail || savingPolicy || nextMode === currentMergeMode || !isPlanMergeMode(nextMode)) {
+        return;
+      }
+      setSavingPolicy(true);
+      setPolicyError(null);
+      setOptimisticMergeMode(nextMode);
+
+      void updatePlanPolicy(planId, { merge_mode: nextMode })
+        .then((res) => {
+          setDetail({
+            ...detail,
+            project: {
+              ...detail.project,
+              policy: res.policy,
+            },
+          });
+          setOptimisticMergeMode(null);
+          addToast(`Updated merge_mode → ${res.policy.merge_mode}`);
+          refetchQuietly();
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          setOptimisticMergeMode(null);
+          setPolicyError(msg);
+          addToast(`Policy update failed: ${msg}`);
+        })
+        .finally(() => {
+          setSavingPolicy(false);
+        });
+    },
+    [addToast, currentMergeMode, detail, planId, refetchQuietly, savingPolicy, setDetail],
+  );
+
+  // Sync TopBar slot
+  const hostConnected =
+    servers.length > 0 && servers.every((s) => isConnectedByServer.get(s.name));
+  const onToggleSidebar = useCallback(
+    () => setSidebarOpen(!sidebarOpen),
+    [setSidebarOpen, sidebarOpen],
+  );
+  const topBarSlot = useMemo(
+    () => ({
+      connected: hostConnected,
+      sessions: [],
+      currentSession: null,
+      currentWindow: null,
+      sessionName: "",
+      windowName: "",
+      sidebarOpen,
+      server: detail?.workspaces[0] ?? "",
+      planName: detail?.project.name ?? planId,
+      onRefreshPlan: handleRefresh,
+      onNavigate: () => {},
+      onToggleSidebar,
+    }),
+    [detail?.project.name, detail?.workspaces, handleRefresh, hostConnected, onToggleSidebar, planId, sidebarOpen],
+  );
+  useRegisterTopBarSlot(topBarSlot);
+
+  // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
+  const paletteActions = useMemo(
+    () =>
+      buildPlanPageActions({
+        onToggleMap: () => setMapOpen((v) => !v),
+        onFitDag: () => setFitSignal((n) => n + 1),
+        onSetMergeMode: (mode) => handleChangeMergeMode(mode),
+      }),
+    [handleChangeMergeMode],
+  );
+  useRegisterPaletteActions(paletteActions);
+
+  // Clear stale policy error on plan switch
+  useEffect(() => {
+    setPolicyError(null);
+    setOptimisticMergeMode(null);
+  }, [planId]);
+
+  const layout = useMemo(
+    () => computeDagLayout(detail?.issues ?? [], detail?.project.policy),
+    [detail?.issues, detail?.project.policy],
+  );
+
+  const counts = useMemo(
+    () => computeBucketCounts(detail?.issues ?? []),
+    [detail?.issues],
+  );
+
+  const openReviewPRs = useMemo(
+    () =>
+      (detail?.issues ?? []).filter(
+        (i) => normalizeBucket(i) === "IN_REVIEW" && i.kind === "build",
+      ).length,
+    [detail?.issues],
+  );
+
+  // Sidebar integration (matches HostOverviewPage & BoardPage)
+  const handleSelectWindow = useCallback(
+    (srv: string, _sess: string, windowId: string) => {
+      void navigate({
+        to: "/$server/$window",
+        params: { server: srv, window: windowId },
+      });
+      if (isMobile) dismissSidebar();
+    },
+    [navigate, isMobile, dismissSidebar],
+  );
+  const handleCreateWindow = useCallback(
+    (srv: string, sess: string) => {
+      createTab(srv, sess, undefined);
+    },
+    [createTab],
+  );
+  const handleCreateSession = useCallback(
+    (srv: string) => {
+      const existing = (sessionsByServer.get(srv) ?? []).map((s) => s.name);
+      let idx = 1;
+      while (existing.includes(`group-${idx}`)) idx++;
+      createGroup(srv, `group-${idx}`, undefined);
+    },
+    [sessionsByServer, createGroup],
+  );
+
+  const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
+  const { isDragging: sidebarResizing, handleCornerResizeStart, sidebarResizeHandle } =
+    useSidebarResize();
+
+  const sidebarElement = (
+    <Sidebar
+      showSectionRail={!statusBarExpanded}
+      statusBarExpanded={statusBarExpanded}
+      onToggleStatusBar={() => setStatusBarExpanded(!statusBarExpanded)}
+      currentServer={null}
+      currentSession={null}
+      currentWindowId={null}
+      isConnected={hostConnected}
+      onSelectWindow={handleSelectWindow}
+      onCreateWindow={handleCreateWindow}
+      onCreateSession={handleCreateSession}
+      onKillServer={requestKillServer}
+      onSidebarResizeStart={isMobile ? undefined : handleCornerResizeStart}
+    />
+  );
+
+  const authority = detail?.project.policy?.authority ?? "build";
+  const reviewCap = detail?.project.policy?.review_cap ?? 3;
+  const capFull = reviewCap > 0 && openReviewPRs >= reviewCap;
+  const linearHref = detail ? safeHttpUrl(detail.project.url) : null;
+  const needsYouCount = detail?.clear_queue.length ?? 0;
+
+  return (
+    <div className="h-full bg-bg-chrome text-text-primary">
+      <Shell
+        sidebarChildren={sidebarElement}
+        sidebarResizing={sidebarResizing}
+        sidebarResizeHandle={sidebarResizeHandle}
+        statusBarChildren={
+          statusBarExpanded ? (
+            <StatusBar
+              window={null}
+              server={null}
+              isConnected={hostConnected}
+              showSidebarRail={sidebarOpen}
+              onCollapseStatusBar={() => setStatusBarExpanded(false)}
+            />
+          ) : null
+        }
+      >
+        <main
+          className={`flex h-full min-h-0 flex-col ${
+            !isMobile
+              ? "overflow-hidden rounded-md rk-card-border bg-bg-primary"
+              : "overflow-hidden bg-bg-primary"
+          }`}
+        >
+          {loading && !detail ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-xs text-text-secondary">
+              <LogoSpinner size={36} />
+              <span>Loading plan {planId}…</span>
+            </div>
+          ) : !detail ? (
+            <div
+              role="alert"
+              className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs"
+            >
+              <p className="font-mono text-sm font-semibold text-signal-red">
+                {planQueue && !planQueue.plansConfigured
+                  ? "No Linear API key is configured"
+                  : `Could not load plan ${planId}`}
+              </p>
+              {error && <p className="max-w-md text-text-secondary">{error}</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  className={`${controlClass({ variant: "wide" })} px-3`}
+                >
+                  Retry
+                </button>
+                <Link
+                  to="/"
+                  className={`${controlClass({ variant: "wide" })} px-3 text-accent`}
+                >
+                  ← Back to Host
+                </Link>
+              </div>
+            </div>
+          ) : isMobile ? (
+            <>
+              {policyError && (
+                <div
+                  role="alert"
+                  className="border-b border-signal-red/50 bg-signal-red/10 px-3 py-1.5 font-mono text-[11px] text-signal-red"
+                >
+                  Policy error: {policyError}
+                </div>
+              )}
+              <MobilePlanView
+                detail={detail}
+                layout={layout}
+                selectedIssue={selectedIssue}
+                mergeModeOptions={mergeModeOptions}
+                currentMergeMode={currentMergeMode}
+                savingPolicy={savingPolicy}
+                onChangeMergeMode={handleChangeMergeMode}
+                onSelectIssue={setSelectedKey}
+                onOpenClearQueue={openQueue}
+                onMutated={refetchQuietly}
+              />
+            </>
+          ) : (
+            <>
+              {/* Plan Header Strip */}
+              <header
+                data-testid="plan-header"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-chrome px-3 py-1.5 font-mono text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-text-secondary">Plan:</span>
+                  <h1 className="text-[12.5px] font-bold text-text-primary">
+                    {detail.project.name}
+                  </h1>
+                  {detail.workspaces.length > 0 ? (
+                    detail.workspaces.map((ws) => (
+                      <Link
+                        key={ws}
+                        to="/$server"
+                        params={{ server: ws }}
+                        className="rounded-full border border-accent-green/55 bg-accent-green/10 px-2 py-0.5 text-[10.5px] font-semibold text-accent-green hover:border-accent-green"
+                      >
+                        @rk_srv_plan_project · {ws}
+                      </Link>
+                    ))
+                  ) : (
+                    <span className="rounded-full border border-border bg-bg-inset px-2 py-0.5 text-[10.5px] text-text-secondary">
+                      Unbound
+                    </span>
+                  )}
+
+                  <label className="inline-flex items-center gap-1.5 text-[10.5px] text-text-secondary">
+                    <span>merge_mode</span>
+                    <select
+                      aria-label="merge_mode policy selector"
+                      value={currentMergeMode}
+                      disabled={savingPolicy}
+                      onChange={(e) => handleChangeMergeMode(e.target.value)}
+                      className="h-[24px] cursor-pointer rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none hover:border-accent-green focus:border-accent-green disabled:opacity-50"
+                    >
+                      {mergeModeOptions.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <span
+                    data-testid="plan-authority-badge"
+                    className={`rounded border px-2 py-0.5 text-[10.5px] font-semibold ${AUTHORITY_CLASS[authority] ?? "border-border text-text-primary bg-bg-inset"}`}
+                  >
+                    authority: {authority}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="plan-header-needs-you"
+                    onClick={() => openQueue()}
+                    className={`${controlClass({ variant: "wide" })} px-2.5 text-[11px] font-bold ${
+                      needsYouCount > 0
+                        ? "border-signal-yellow text-signal-yellow"
+                        : "border-accent-green text-accent-green"
+                    }`}
+                  >
+                    Needs You ({needsYouCount})
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={mapOpen}
+                    onClick={() => setMapOpen((v) => !v)}
+                    className={controlClass({ variant: "wide", pressed: mapOpen }) + " px-2.5 text-[11px]"}
+                  >
+                    ☰ Map
+                  </button>
+                  <button
+                    type="button"
+                    disabled={refreshing}
+                    onClick={handleRefresh}
+                    className={`${controlClass({ variant: "wide" })} px-2.5 text-[11px]`}
+                  >
+                    {refreshing ? "Refreshing…" : "↻ Refresh"}
+                  </button>
+                  {linearHref && (
+                    <a
+                      href={linearHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`${controlClass({ variant: "wide" })} px-2.5 text-[11px]`}
+                    >
+                      Linear ↗
+                    </a>
+                  )}
+                </div>
+              </header>
+
+              {policyError && (
+                <div
+                  role="alert"
+                  className="border-b border-signal-red/50 bg-signal-red/10 px-3 py-1.5 font-mono text-[11px] text-signal-red"
+                >
+                  Could not update merge_mode: {policyError}
+                </div>
+              )}
+
+              <PlanMapDrawer
+                open={mapOpen}
+                content={detail.project.content}
+                policy={detail.project.policy}
+                openReviewPRs={openReviewPRs}
+              />
+
+              {/* Frontier Filter Strip + Capacity Pill */}
+              <div
+                data-testid="frontier-strip"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-card px-3 py-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={filterBucket === "ALL"}
+                    onClick={() => setFilterBucket("ALL")}
+                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10.5px] transition-colors ${
+                      filterBucket === "ALL"
+                        ? "border-accent-green bg-bg-well text-text-primary"
+                        : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
+                    }`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-text-primary" />
+                    All <strong>{detail.issues.length}</strong>
+                  </button>
+                  {PLAN_BUCKETS_ORDER.map((bk) => {
+                    const meta = BUCKET_META[bk];
+                    const active = filterBucket === bk;
+                    return (
+                      <button
+                        key={bk}
+                        type="button"
+                        data-testid={`bucket-chip-${bk}`}
+                        aria-pressed={active}
+                        onClick={() => setFilterBucket(active ? "ALL" : bk)}
+                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10.5px] transition-colors ${
+                          active
+                            ? "border-accent-green bg-bg-well text-text-primary"
+                            : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
+                        }`}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ background: meta.color }}
+                        />
+                        {meta.short} <strong>{counts[bk]}</strong>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  data-testid="plan-capacity-pill"
+                  className={`rounded border border-dashed bg-bg-inset px-2 py-1 font-mono text-[10.5px] font-semibold ${
+                    capFull
+                      ? "border-marker-ink text-marker-ink"
+                      : "border-border text-text-secondary"
+                  }`}
+                >
+                  Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
+                  {reviewCap}
+                  {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
+                  {detail.plan_complete ? " · Plan Complete" : ""}
+                </div>
+              </div>
+
+              {/* DAG Canvas + Right-Side Issue Inspector */}
+              <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_342px]">
+                <DagCanvas
+                  layout={layout}
+                  selectedKey={selectedIssue?.identifier ?? null}
+                  filterBucket={filterBucket}
+                  onSelectIssue={setSelectedKey}
+                  fitSignal={fitSignal}
+                />
+                <aside
+                  aria-label="Issue Inspector"
+                  data-testid="issue-inspector"
+                  className="max-h-full overflow-y-auto border-t border-border bg-bg-card p-3.5 lg:border-l lg:border-t-0"
+                >
+                  {selectedIssue ? (
+                    <IssueInspector
+                      detail={detail}
+                      issue={selectedIssue}
+                      onSelectIssue={setSelectedKey}
+                      onOpenClearQueue={openQueue}
+                      onMutated={refetchQuietly}
+                    />
+                  ) : (
+                    <p className="text-xs text-text-secondary">Select an issue to inspect.</p>
+                  )}
+                </aside>
+              </div>
+            </>
+          )}
+        </main>
+      </Shell>
+    </div>
+  );
+}
