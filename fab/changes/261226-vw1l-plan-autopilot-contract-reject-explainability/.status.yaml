@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-26T04:30:39Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T04:35:15Z", first_started_at: "2026-12-26T03:41:28Z", active_s: 1987}
     review: {started_at: "2026-12-26T04:35:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T04:38:15Z", first_started_at: "2026-12-26T04:09:59Z", active_s: 1420}
     hydrate: {started_at: "2026-12-26T04:38:15Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T04:41:10Z", first_started_at: "2026-12-26T04:38:15Z", active_s: 175}
-    ship: {started_at: "2026-12-26T04:41:10Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T04:41:10Z"}
-prs: []
+    ship: {started_at: "2026-12-26T04:41:10Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T04:44:30Z", first_started_at: "2026-12-26T04:41:10Z", active_s: 200}
+prs:
+    - https://github.com/shllai/hexokit/pull/1527
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 3171
-    deleted: 253
-    net: 2918
+    added: 3252
+    deleted: 292
+    net: 2960
     excluding:
         added: 2568
         deleted: 253
@@ -50,9 +51,9 @@ true_impact:
         added: 1064
         deleted: 20
         net: 1044
-    computed_at: "2026-12-26T04:41:10Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-26T04:44:30Z"
+    computed_at_stage: ship
 summary: 'Orthogonal Autopilot execution contract, gate rejection, Autopilot-first dispatch with orphan safeguard, and Principle #7 Explainability'
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-26T04:41:10Z
+last_updated: 2026-12-26T04:44:30Z
