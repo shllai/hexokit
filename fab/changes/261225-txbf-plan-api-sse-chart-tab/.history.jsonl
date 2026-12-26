@@ -92,3 +92,4 @@
 {"action":"end","cli":"claude","duration_s":211,"effort":"high","event":"dispatch","kind":"reuse","model":"sonnet","run":"3f6a9bcf","rung":"pane","stage":"hydrate","state":"done","ts":"2026-12-26T00:19:50Z"}
 {"action":"exit","driver":"fab-fff","duration_s":399,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-26T00:20:27Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-26T00:20:27Z"}
+{"action":"start","cli":"claude","effort":"medium","event":"dispatch","kind":"fresh","model":"sonnet","run":"3c1c4287","rung":"pane","stage":"ship","ts":"2026-12-26T00:20:42Z"}
