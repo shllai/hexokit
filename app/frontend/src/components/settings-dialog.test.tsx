@@ -14,14 +14,11 @@ import { hostColorCell } from "@/lib/host-colors";
 import { _resetForTests as resetOverlayPresence } from "@/lib/overlay-presence";
 import { SettingsDialog } from "./settings-dialog";
 
-// Mock the API client module so no real HTTP calls happen in tests. Includes
-// the theme-context imports since the whole module is replaced.
+// Mock the API client module so no real HTTP calls happen in tests.
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
   return {
     ...actual,
-    getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-    setThemePreference: vi.fn().mockResolvedValue(undefined),
     getSettingsEntries: vi.fn().mockResolvedValue([]),
     postSettings: vi.fn().mockResolvedValue(undefined),
     getRiffPresets: vi.fn().mockRejectedValue(new Error("no API in test")),
@@ -67,7 +64,7 @@ vi.mock("@/api/client", async (importOriginal) => {
     }),
   };
 });
-import { getFabConfig, getGigPresets, getSettingsEntries, postSettings, setDaemonAutostart, setThemePreference, getThemePreference, type SettingsEntry } from "@/api/client";
+import { getFabConfig, getGigPresets, getSettingsEntries, postSettings, setDaemonAutostart, type SettingsEntry } from "@/api/client";
 
 // The escape-hatch footer's copy button — assert the write, never the OS.
 vi.mock("@/lib/clipboard", () => ({
@@ -172,15 +169,6 @@ function allEntry(partial: Partial<SettingsEntry> & { key: string }): SettingsEn
 /** The mocked registry payload the All-settings tests render — registry order. */
 function allSettingsFixture(): SettingsEntry[] {
   return [
-    allEntry({
-      key: "theme",
-      kind: "enum",
-      default: "system",
-      description: "Theme mode",
-      category: "appearance",
-      options: ["system", "dark", "light"],
-      value: "system",
-    }),
     allEntry({
       key: "instance_color",
       kind: "color",
@@ -345,16 +333,6 @@ beforeEach(() => {
   vi.mocked(invalidateOpenContext).mockClear();
   vi.mocked(copyToClipboard).mockClear();
   vi.mocked(copyToClipboard).mockResolvedValue(true);
-  // The theme commit-path test asserts postSettings calls, so the mocked
-  // wrapper delegates to it (the real one translates to the snake_case patch).
-  vi.mocked(setThemePreference).mockImplementation(async (prefs) => {
-    const patch: Record<string, unknown> = {};
-    if (prefs.theme !== undefined) patch.theme = prefs.theme;
-    if (prefs.themeDark !== undefined) patch.theme_dark = prefs.themeDark;
-    if (prefs.themeLight !== undefined) patch.theme_light = prefs.themeLight;
-    if (Object.keys(patch).length === 0) return;
-    await postSettings(patch);
-  });
   getPushState.mockReset().mockResolvedValue("default");
   enablePushSubscription.mockReset().mockResolvedValue("subscribed");
   sendTestNotification.mockReset().mockResolvedValue(true);
@@ -392,7 +370,10 @@ describe("SettingsDialog", () => {
     const behaviour = screen.getByRole("region", { name: "Behaviour" });
     const autoName = within(behaviour).getByRole("switch", { name: "Auto-name tabs" }).closest("[data-setting-scope]")!;
     expect(autoName).toHaveAttribute("data-setting-scope", "host");
-    expect(within(behaviour).getAllByRole("img", { name: "Stored on mac-mini (this host)" }).length).toBeGreaterThanOrEqual(3);
+    const easterEggsRow = within(behaviour).getByRole("switch", { name: "Easter eggs" }).closest("[data-setting-scope]")!;
+    expect(easterEggsRow).toHaveAttribute("data-setting-scope", "local");
+    expect(within(behaviour).getByText("hexokit-easter-eggs")).toBeInTheDocument();
+    expect(within(behaviour).getAllByRole("img", { name: "Stored on mac-mini (this host)" }).length).toBeGreaterThanOrEqual(2);
     expect(within(behaviour).getByText("auto_name")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Notifications" })).getByText("Web Push to this browser for mac-mini")).toBeInTheDocument();
   });
@@ -407,12 +388,14 @@ describe("SettingsDialog", () => {
     fireEvent.click(local);
     expect(local).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("switch", { name: "Auto-name tabs" })).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "Easter eggs" }).closest("[data-scope-dimmed]")).toBeNull();
     selectTab("Hosts");
     const endpoint = screen.getByTestId("settings-mcp-endpoint");
     expect(endpoint.closest("[data-scope-dimmed]")).not.toBeNull();
     expect(endpoint.closest("[data-setting-scope]")).toHaveAttribute("data-setting-scope", "host");
-    selectTab("Appearance");
     expect(screen.getByRole("radiogroup", { name: "Host color" }).closest("[data-scope-dimmed]")).not.toBeNull();
+    selectTab("Appearance");
+    expect(screen.getByRole("group", { name: "Theme mode" }).closest("[data-scope-dimmed]")).toBeNull();
     expect(screen.getByRole("slider", { name: "Quake terminal opacity" }).closest("[data-scope-dimmed]")).toBeNull();
     fireEvent.click(local);
     expect(local).toHaveAttribute("aria-pressed", "false");
@@ -422,12 +405,14 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("button", { name: "This browser" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("groups Appearance rows by topic and identifies the browser font store", () => {
+  it("groups Appearance rows by topic with zero host-scoped settings", () => {
     renderDialog();
     selectTab("Appearance");
     expect(screen.getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("region", { name: "Theme and colour" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Theme" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Theme mode" })).toBeInTheDocument();
+    expect(screen.getByText("hexokit-theme · hexokit-theme-dark · hexokit-theme-light").closest("[data-setting-scope]"))
+      .toHaveAttribute("data-setting-scope", "local");
     // The theme picker is the shared searchable core rendered inline — the
     // per-mode <select>s are gone. At rest a trigger shows the ACTIVE theme;
     // the search field + list live in a popover opened from it (collapsible).
@@ -435,7 +420,8 @@ describe("SettingsDialog", () => {
     expect(screen.queryByRole("combobox", { name: "Search themes" })).not.toBeInTheDocument();
     expect(screen.queryByRole("listbox", { name: "Themes" })).not.toBeInTheDocument();
     expect(document.querySelector("select")).toBeNull();
-    expect(screen.getByRole("radiogroup", { name: "Host color" })).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Host color" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tabpanel").querySelector('[data-setting-scope="host"]')).toBeNull();
     expect(screen.getByRole("button", { name: "Increase terminal font" })).toBeInTheDocument();
     const zoom = screen.getByRole("region", { name: "Zoom" });
     expect(within(zoom).getByText("hexokit-terminal-font-size")).toBeInTheDocument();
@@ -496,14 +482,14 @@ describe("SettingsDialog", () => {
     expect(postSettings).not.toHaveBeenCalled();
   });
 
-  it("marks both preferences as app-wide after the dedicated subscription registers", async () => {
+  it("marks notifications, opacity, easter eggs, theme, and status badge as app-wide after the dedicated subscription registers", async () => {
     let receive: (payload: unknown) => void = () => {};
     window.runkitShell = {
       version: "test",
       platform: "linux",
       prefs: {
         get: async () => ({ ok: true, prefs: { viewer: { quakeOpacity: 0.8 } } }),
-        set: vi.fn(),
+        set: vi.fn().mockResolvedValue({ ok: true }),
         onViewerChange: (handler: typeof receive) => { receive = handler; return () => {}; },
       },
     };
@@ -513,9 +499,18 @@ describe("SettingsDialog", () => {
     expect(notifications.getByText("viewer.shellNotifications").closest("[data-setting-scope]"))
       .toHaveAttribute("data-setting-scope", "app");
     expect(notifications.getByText("Not enabled")).toBeInTheDocument();
+    const behaviour = within(screen.getByRole("region", { name: "Behaviour" }));
+    expect(await behaviour.findByText("viewer.easterEggs")).toBeInTheDocument();
+    expect(behaviour.getByText("viewer.easterEggs").closest("[data-setting-scope]"))
+      .toHaveAttribute("data-setting-scope", "app");
     await act(async () => receive({ viewer: { quakeOpacity: 0.8, shellNotifications: true } }));
     expect(notifications.getByText("Enabled on this device")).toBeInTheDocument();
     selectTab("Appearance");
+    const themeTopic = within(screen.getByRole("region", { name: "Theme" }));
+    expect(themeTopic.getByText("viewer.theme · viewer.themeDark · viewer.themeLight").closest("[data-setting-scope]"))
+      .toHaveAttribute("data-setting-scope", "app");
+    expect(themeTopic.getByText("viewer.statusBadgeStyle").closest("[data-setting-scope]"))
+      .toHaveAttribute("data-setting-scope", "app");
     const terminal = within(screen.getByRole("region", { name: "Terminal" }));
     expect(terminal.getByText("viewer.quakeOpacity").closest("[data-setting-scope]"))
       .toHaveAttribute("data-setting-scope", "app");
@@ -814,30 +809,24 @@ describe("SettingsDialog", () => {
   });
 
   describe("Easter eggs row (General → Behaviour)", () => {
-    const EGG_DESC = "Shows the screen-break Easter eggs: the fist and the eye.";
-
-    it("renders checked with the registry description; clicking it commits easter_eggs: false", async () => {
-      vi.mocked(getSettingsEntries).mockResolvedValue([
-        { ...registryEntry("easter_eggs", "bool", true), description: EGG_DESC },
-      ]);
+    it("renders checked by default with local scope; clicking it persists to localStorage without postSettings", () => {
       renderDialog();
       const toggle = screen.getByRole("switch", { name: "Easter eggs" });
-      // The toggle reads ON before the fetch resolves (default-on), so only the
-      // registry-sourced description proves the entries have landed.
-      expect(await screen.findByText(EGG_DESC)).toBeInTheDocument();
       expect(toggle).toHaveAttribute("aria-checked", "true");
+      expect(toggle.closest("[data-setting-scope]")).toHaveAttribute("data-setting-scope", "local");
 
       fireEvent.click(toggle);
-      await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ easter_eggs: false }));
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      expect(localStorage.getItem("hexokit-easter-eggs")).toBe("false");
+      expect(postSettings).not.toHaveBeenCalled();
     });
 
-    it("renders checked (default-on) when the entry is absent", async () => {
-      vi.mocked(getSettingsEntries).mockResolvedValue([]);
+    it("reads hexokit-easter-eggs: false from localStorage on mount", () => {
+      localStorage.setItem("hexokit-easter-eggs", "false");
       renderDialog();
-      await waitFor(() => expect(getSettingsEntries).toHaveBeenCalled());
       expect(screen.getByRole("switch", { name: "Easter eggs" })).toHaveAttribute(
         "aria-checked",
-        "true",
+        "false",
       );
     });
   });
@@ -981,7 +970,7 @@ describe("SettingsDialog", () => {
     });
   });
 
-  describe("Host color row (Appearance → Theme and colour)", () => {
+  describe("Host color row (Hosts → This host)", () => {
     function renderWithAccent(accent: Partial<InstanceAccent>) {
       return render(
         <ThemeProvider>
@@ -990,7 +979,7 @@ describe("SettingsDialog", () => {
               <InstanceAccentValueProvider value={{ ...NULL_ACCENT, ...accent }}>
                 <InstanceNameValueProvider value={makeInstanceName()}>
                   <TestSettingsDialogProvider>
-                    <OpenOnMount tab="appearance" />
+                    <OpenOnMount tab="hosts" />
                     <SettingsDialog />
                   </TestSettingsDialogProvider>
                 </InstanceNameValueProvider>
@@ -1002,7 +991,7 @@ describe("SettingsDialog", () => {
     }
 
     it("offers the fixed 52-cell grid plus None", () => {
-      renderDialog(undefined, "appearance");
+      renderDialog(undefined, "hosts");
       const group = screen.getByRole("radiogroup", { name: "Host color" });
       const names = within(group)
         .getAllByRole("radio")
@@ -1273,7 +1262,6 @@ describe("SettingsDialog", () => {
       ).map((el) => el.dataset.testid ?? el.textContent);
       expect(order).toEqual([
         "Appearance",
-        "setting-row-theme",
         "setting-row-instance_color",
         "setting-row-server_colors",
         "Connectivity",
@@ -1517,78 +1505,6 @@ describe("SettingsDialog", () => {
       await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ log_level: "debug" }));
     });
 
-    it("the theme mode select commits the per-mode slot id, never the mode word (real ThemeProvider)", async () => {
-      // Regression cover for the mode→slot-id mapping: setTheme("dark"/"light")
-      // would hit the context's unknown-id branch and persist theme:"system".
-      // renderDialog mounts the REAL ThemeProvider, so postSettings sees the
-      // actual setThemePreference payloads.
-      vi.mocked(getSettingsEntries).mockResolvedValue(allSettingsFixture());
-      renderDialog(makeInstanceName(), "all");
-      const themeSelect = (await screen.findByTestId("setting-row-theme")).querySelector(
-        "select",
-      ) as HTMLSelectElement;
-
-      // Local-storage defaults: themeDark=default-dark, themeLight=default-light.
-      fireEvent.change(themeSelect, { target: { value: "dark" } });
-      await waitFor(() =>
-        expect(postSettings).toHaveBeenCalledWith({ theme: "default-dark", theme_dark: "default-dark" }),
-      );
-      expect(postSettings).not.toHaveBeenCalledWith({ theme: "dark" });
-
-      fireEvent.change(themeSelect, { target: { value: "light" } });
-      await waitFor(() =>
-        expect(postSettings).toHaveBeenCalledWith({ theme: "default-light", theme_light: "default-light" }),
-      );
-      expect(postSettings).not.toHaveBeenCalledWith({ theme: "light" });
-
-      fireEvent.change(themeSelect, { target: { value: "system" } });
-      await waitFor(() => expect(postSettings).toHaveBeenCalledWith({ theme: "system" }));
-    });
-
-    it("the theme select falls back to the registry default (no commit) for an out-of-list named preference", async () => {
-      // A stored named-theme preference is legal for the key but not an enum
-      // option — the select must render the default, never a blank value.
-      vi.mocked(getThemePreference).mockResolvedValue({
-        theme: "default-dark",
-        themeDark: "default-dark",
-        themeLight: "default-light",
-      });
-      vi.mocked(getSettingsEntries).mockResolvedValue(allSettingsFixture());
-      renderDialog(makeInstanceName(), "all");
-      const themeSelect = (await screen.findByTestId("setting-row-theme")).querySelector(
-        "select",
-      ) as HTMLSelectElement;
-      await waitFor(() => expect(themeSelect.value).toBe("system"));
-      // …without rewriting the stored preference.
-      expect(postSettings).not.toHaveBeenCalledWith(expect.objectContaining({ theme: "system" }));
-    });
-
-    it("the modified dot tracks a context-backed key through the seam across toggle and reset (A-009)", async () => {
-      // Structural R9 cover: the dot derives from settingValue, the same read
-      // path as the control — a context write (no updateEntryValue involved)
-      // flips it, and the reset flips it back. The previous test's provider can
-      // leave a named-theme preference in localStorage; settle THIS provider on
-      // system first (the fixture stores system) so the dot starts unmodified.
-      vi.mocked(getSettingsEntries).mockResolvedValue(allSettingsFixture());
-      renderDialog(makeInstanceName(), "all");
-      await screen.findByTestId("setting-row-theme");
-      const themeSelect = () =>
-        screen.getByTestId("setting-row-theme").querySelector("select") as HTMLSelectElement;
-      const dot = () => screen.getByTestId("modified-theme").className;
-
-      // Drive to the fixture's stored value before asserting — a leaked
-      // named-theme preference from the previous test resolves away on the
-      // first user pick.
-      fireEvent.change(themeSelect(), { target: { value: "dark" } });
-      await waitFor(() => expect(dot()).toContain("bg-accent"));
-      await waitFor(() =>
-        expect(postSettings).toHaveBeenCalledWith({ theme: "default-dark", theme_dark: "default-dark" }),
-      );
-
-      fireEvent.change(themeSelect(), { target: { value: "system" } });
-      await waitFor(() => expect(dot()).toContain("bg-transparent"));
-    });
-
     it("the string control commits a trimmed patch on Enter and null when cleared", async () => {
       vi.mocked(getSettingsEntries).mockResolvedValue(allSettingsFixture());
       renderDialog(makeInstanceName(), "all");
@@ -1606,23 +1522,17 @@ describe("SettingsDialog", () => {
     });
 
     it("the modified dot tracks value-vs-default (a null unset scalar ≈ its empty default)", async () => {
-      // The stored theme id rides the real ThemeProvider via the API preference.
-      vi.mocked(getThemePreference).mockResolvedValue({
-        theme: "default-dark",
-        themeDark: "default-dark",
-        themeLight: "default-light",
-      });
       vi.mocked(getSettingsEntries).mockResolvedValue([
-        allEntry({ key: "theme", kind: "enum", default: "system", options: ["system"], value: "default-dark" }),
+        allEntry({ key: "instance_color", kind: "color", default: "", value: "blue-2" }),
         allEntry({ key: "ssh_host", kind: "string" }),
         allEntry({ key: "log_level", kind: "enum", default: "info", options: ["info"], value: "info" }),
         allEntry({ key: "auto_name", kind: "bool", default: "false", value: true }),
       ]);
       renderDialog(makeInstanceName(), "all");
-      await screen.findByTestId("setting-row-theme");
+      await screen.findByTestId("setting-row-instance_color");
 
       const cls = (key: string) => screen.getByTestId(`modified-${key}`).className;
-      expect(cls("theme")).toContain("bg-accent");
+      expect(cls("instance_color")).toContain("bg-accent");
       expect(cls("auto_name")).toContain("bg-accent");
       // Unset scalar (null value, "" default) and stored-equals-default are unmodified.
       expect(cls("ssh_host")).toContain("bg-transparent");

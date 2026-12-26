@@ -14,14 +14,8 @@ import (
 
 func TestDefault(t *testing.T) {
 	s := Default()
-	if s.Theme != "system" {
-		t.Errorf("Default().Theme = %q, want %q", s.Theme, "system")
-	}
-	if s.ThemeDark != "default-dark" {
-		t.Errorf("Default().ThemeDark = %q, want %q", s.ThemeDark, "default-dark")
-	}
-	if s.ThemeLight != "default-light" {
-		t.Errorf("Default().ThemeLight = %q, want %q", s.ThemeLight, "default-light")
+	if s.InstanceColor != "" {
+		t.Errorf("Default().InstanceColor = %q, want %q", s.InstanceColor, "")
 	}
 	if s.TmuxConf != "" {
 		t.Errorf("Default().TmuxConf = %q, want %q", s.TmuxConf, "")
@@ -32,18 +26,42 @@ func TestDefault(t *testing.T) {
 	if s.Port != 0 {
 		t.Errorf("Default().Port = %d, want 0 (unset)", s.Port)
 	}
+	if !s.CronTicker || !s.PRNudge || !s.TelemetryEnabled || !s.WhatsNew {
+		t.Errorf("Default() booleans unexpected: %+v", s)
+	}
 }
 
 func TestParseMissing(t *testing.T) {
 	s := parse("")
-	if s.Theme != "system" {
-		t.Errorf("parse empty: Theme = %q, want %q", s.Theme, "system")
+	if !reflect.DeepEqual(s, Default()) {
+		t.Errorf("parse empty = %+v, want %+v", s, Default())
 	}
-	if s.ThemeDark != "default-dark" {
-		t.Errorf("parse empty: ThemeDark = %q, want %q", s.ThemeDark, "default-dark")
+}
+
+func TestParseIgnoresLegacyViewerKeys(t *testing.T) {
+	t.Setenv(ConfigDirEnv, t.TempDir())
+	p, err := configPath()
+	if err != nil {
+		t.Fatalf("configPath: %v", err)
 	}
-	if s.ThemeLight != "default-light" {
-		t.Errorf("parse empty: ThemeLight = %q, want %q", s.ThemeLight, "default-light")
+	legacy := "theme: dracula\ntheme_dark: dracula\ntheme_light: solarized-light\neaster_eggs: false\ninstance_color: \"blue-2\"\n"
+	if err := os.WriteFile(p, []byte(legacy), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	s := Load()
+	if s.InstanceColor != "blue-2" {
+		t.Fatalf("Load().InstanceColor = %q, want blue-2", s.InstanceColor)
+	}
+	if err := Save(s); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(data) != "instance_color: \"blue-2\"\n" {
+		t.Errorf("saved config.yaml = %q, want only instance_color (legacy viewer keys omitted)", string(data))
 	}
 }
 
@@ -62,67 +80,39 @@ func TestPRNudgeSettingRoundTrip(t *testing.T) {
 }
 
 func TestParseValid(t *testing.T) {
-	s := parse("theme: dracula\ntheme_dark: dracula\ntheme_light: solarized-light\n")
-	if s.Theme != "dracula" {
-		t.Errorf("parse valid: Theme = %q, want %q", s.Theme, "dracula")
+	s := parse("instance_color: \"blue-2\"\nssh_host: \"devbox\"\n")
+	if s.InstanceColor != "blue-2" {
+		t.Errorf("parse valid: InstanceColor = %q, want %q", s.InstanceColor, "blue-2")
 	}
-	if s.ThemeDark != "dracula" {
-		t.Errorf("parse valid: ThemeDark = %q, want %q", s.ThemeDark, "dracula")
-	}
-	if s.ThemeLight != "solarized-light" {
-		t.Errorf("parse valid: ThemeLight = %q, want %q", s.ThemeLight, "solarized-light")
-	}
-}
-
-func TestParseLegacy(t *testing.T) {
-	s := parse("theme: dracula\n")
-	if s.Theme != "dracula" {
-		t.Errorf("parse legacy: Theme = %q, want %q", s.Theme, "dracula")
-	}
-	if s.ThemeDark != "default-dark" {
-		t.Errorf("parse legacy: ThemeDark = %q, want %q", s.ThemeDark, "default-dark")
-	}
-	if s.ThemeLight != "default-light" {
-		t.Errorf("parse legacy: ThemeLight = %q, want %q", s.ThemeLight, "default-light")
+	if s.SSHHost != "devbox" {
+		t.Errorf("parse valid: SSHHost = %q, want %q", s.SSHHost, "devbox")
 	}
 }
 
 func TestParseMalformed(t *testing.T) {
 	s := parse("garbage line without colon\n")
-	if s.Theme != "system" {
-		t.Errorf("parse malformed: Theme = %q, want %q", s.Theme, "system")
-	}
-	if s.ThemeDark != "default-dark" {
-		t.Errorf("parse malformed: ThemeDark = %q, want %q", s.ThemeDark, "default-dark")
-	}
-	if s.ThemeLight != "default-light" {
-		t.Errorf("parse malformed: ThemeLight = %q, want %q", s.ThemeLight, "default-light")
+	if !reflect.DeepEqual(s, Default()) {
+		t.Errorf("parse malformed = %+v, want %+v", s, Default())
 	}
 }
 
 func TestParseEmptyValue(t *testing.T) {
-	s := parse("theme: \ntheme_dark: \ntheme_light: \n")
-	if s.Theme != "system" {
-		t.Errorf("parse empty value: Theme = %q, want %q", s.Theme, "system")
+	s := parse("instance_color: \nssh_host: \n")
+	if s.InstanceColor != "" {
+		t.Errorf("parse empty value: InstanceColor = %q, want empty", s.InstanceColor)
 	}
-	if s.ThemeDark != "default-dark" {
-		t.Errorf("parse empty value: ThemeDark = %q, want %q", s.ThemeDark, "default-dark")
-	}
-	if s.ThemeLight != "default-light" {
-		t.Errorf("parse empty value: ThemeLight = %q, want %q", s.ThemeLight, "default-light")
+	if s.SSHHost != "" {
+		t.Errorf("parse empty value: SSHHost = %q, want empty", s.SSHHost)
 	}
 }
 
 func TestParseWithComments(t *testing.T) {
-	s := parse("# this is a comment\ntheme: nord\ntheme_dark: dracula\ntheme_light: solarized-light\n")
-	if s.Theme != "nord" {
-		t.Errorf("parse with comments: Theme = %q, want %q", s.Theme, "nord")
+	s := parse("# this is a comment\ninstance_name: \"my-box\"\nssh_host: \"devbox\"\n")
+	if s.InstanceName != "my-box" {
+		t.Errorf("parse with comments: InstanceName = %q, want %q", s.InstanceName, "my-box")
 	}
-	if s.ThemeDark != "dracula" {
-		t.Errorf("parse with comments: ThemeDark = %q, want %q", s.ThemeDark, "dracula")
-	}
-	if s.ThemeLight != "solarized-light" {
-		t.Errorf("parse with comments: ThemeLight = %q, want %q", s.ThemeLight, "solarized-light")
+	if s.SSHHost != "devbox" {
+		t.Errorf("parse with comments: SSHHost = %q, want %q", s.SSHHost, "devbox")
 	}
 }
 
@@ -132,7 +122,7 @@ func TestSaveAndLoad(t *testing.T) {
 	t.Setenv("HOME", tmp)
 
 	s := Default()
-	s.ThemeDark, s.ThemeLight = "dracula", "solarized-light"
+	s.InstanceColor, s.SSHHost = "blue-2", "devbox"
 	if err := Save(s); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -143,21 +133,18 @@ func TestSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	want := "theme: system\ntheme_dark: dracula\ntheme_light: solarized-light\n"
+	want := "instance_color: \"blue-2\"\nssh_host: \"devbox\"\n"
 	if got := string(data); got != want {
 		t.Errorf("file content = %q, want %q", got, want)
 	}
 
 	// Load should return the saved values
 	loaded := Load()
-	if loaded.Theme != "system" {
-		t.Errorf("Load().Theme = %q, want %q", loaded.Theme, "system")
+	if loaded.InstanceColor != "blue-2" {
+		t.Errorf("Load().InstanceColor = %q, want %q", loaded.InstanceColor, "blue-2")
 	}
-	if loaded.ThemeDark != "dracula" {
-		t.Errorf("Load().ThemeDark = %q, want %q", loaded.ThemeDark, "dracula")
-	}
-	if loaded.ThemeLight != "solarized-light" {
-		t.Errorf("Load().ThemeLight = %q, want %q", loaded.ThemeLight, "solarized-light")
+	if loaded.SSHHost != "devbox" {
+		t.Errorf("Load().SSHHost = %q, want %q", loaded.SSHHost, "devbox")
 	}
 }
 
@@ -171,7 +158,7 @@ func TestSaveCreatesDir(t *testing.T) {
 		t.Fatal("expected .config/hexokit/ to not exist initially")
 	}
 
-	if err := Save(Settings{Theme: "nord", ThemeDark: "default-dark", ThemeLight: "default-light", CronTicker: true}); err != nil {
+	if err := Save(Settings{InstanceName: "nord", CronTicker: true}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 
@@ -189,22 +176,16 @@ func TestLoadMissingFile(t *testing.T) {
 	t.Setenv("HOME", tmp)
 
 	s := Load()
-	if s.Theme != "system" {
-		t.Errorf("Load (missing): Theme = %q, want %q", s.Theme, "system")
-	}
-	if s.ThemeDark != "default-dark" {
-		t.Errorf("Load (missing): ThemeDark = %q, want %q", s.ThemeDark, "default-dark")
-	}
-	if s.ThemeLight != "default-light" {
-		t.Errorf("Load (missing): ThemeLight = %q, want %q", s.ThemeLight, "default-light")
+	if !reflect.DeepEqual(s, Default()) {
+		t.Errorf("Load (missing) = %+v, want %+v", s, Default())
 	}
 }
 
 func TestSerialize(t *testing.T) {
 	s := Default()
-	s.Theme, s.ThemeDark, s.ThemeLight = "catppuccin-mocha", "catppuccin-mocha", "github-light"
+	s.InstanceColor, s.InstanceName = "blue-2", "my-box"
 	got := serialize(s)
-	want := "theme: catppuccin-mocha\ntheme_dark: catppuccin-mocha\ntheme_light: github-light\n"
+	want := "instance_color: \"blue-2\"\ninstance_name: \"my-box\"\n"
 	if got != want {
 		t.Errorf("serialize = %q, want %q", got, want)
 	}
@@ -396,14 +377,14 @@ func TestSerializeOptionalSettings(t *testing.T) {
 			mutate: func(s *Settings) {
 				s.ServerColors = map[string]string{"default": "4", "dev": "1+3"}
 			},
-			want: "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\nserver_colors:\n  default: \"4\"\n  dev: \"1+3\"\n",
+			want: "server_colors:\n  default: \"4\"\n  dev: \"1+3\"\n",
 		},
 		{
 			name: "server flairs",
 			mutate: func(s *Settings) {
 				s.ServerFlairs = map[string]string{"default": "nyan", "dev": "cube"}
 			},
-			want: "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\nserver_flairs:\n  default: \"nyan\"\n  dev: \"cube\"\n",
+			want: "server_flairs:\n  default: \"nyan\"\n  dev: \"cube\"\n",
 		},
 		{
 			name: "riff presets serialize sorted and quoted, after board_order",
@@ -411,17 +392,17 @@ func TestSerializeOptionalSettings(t *testing.T) {
 				s.BoardOrder = []string{"reviews"}
 				s.RiffPresets = map[string]string{"review": "/code-review high", "blank": ""}
 			},
-			want: "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\nboard_order:\n  - \"reviews\"\nriff_presets:\n  blank: \"\"\n  review: \"/code-review high\"\n",
+			want: "board_order:\n  - \"reviews\"\nriff_presets:\n  blank: \"\"\n  review: \"/code-review high\"\n",
 		},
 		{
 			name:   "board order",
 			mutate: func(s *Settings) { s.BoardOrder = []string{"reviews", "deploys"} },
-			want:   "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\nboard_order:\n  - \"reviews\"\n  - \"deploys\"\n",
+			want:   "board_order:\n  - \"reviews\"\n  - \"deploys\"\n",
 		},
 		{
 			name:   "instance color",
 			mutate: func(s *Settings) { s.InstanceColor = "1+3" },
-			want:   "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\ninstance_color: \"1+3\"\n",
+			want:   "instance_color: \"1+3\"\n",
 		},
 		{
 			name: "ssh host and instance name",
@@ -430,7 +411,7 @@ func TestSerializeOptionalSettings(t *testing.T) {
 				s.SSHHost = "devbox"
 				s.InstanceName = "my-box"
 			},
-			want: "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\ninstance_color: \"4\"\nssh_host: \"devbox\"\ninstance_name: \"my-box\"\n",
+			want: "instance_color: \"4\"\nssh_host: \"devbox\"\ninstance_name: \"my-box\"\n",
 		},
 		{
 			name: "tmux config and log level",
@@ -440,7 +421,7 @@ func TestSerializeOptionalSettings(t *testing.T) {
 				s.LogLevel = "debug"
 				s.ServerColors = map[string]string{"default": "4"}
 			},
-			want: "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\nauto_name: true\ntmux_conf: \"/my/tmux.conf\"\nlog_level: debug\nserver_colors:\n  default: \"4\"\n",
+			want: "auto_name: true\ntmux_conf: \"/my/tmux.conf\"\nlog_level: debug\nserver_colors:\n  default: \"4\"\n",
 		},
 	}
 
@@ -457,7 +438,7 @@ func TestSerializeOptionalSettings(t *testing.T) {
 
 func TestSerializeEmptyOptionalSettingsIsByteIdentical(t *testing.T) {
 	got := serialize(Default())
-	want := "theme: system\ntheme_dark: default-dark\ntheme_light: default-light\n"
+	want := ""
 	if got != want {
 		t.Errorf("serialize with optional defaults = %q, want %q", got, want)
 	}
@@ -528,9 +509,6 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 	}
 
 	fixtures := map[string]roundTripFixture{
-		"theme":                   registryValueFixture(`"dark"`, ptr("dark"), `"light"`, ptr("light"), ptr("system")),
-		"theme_dark":              registryValueFixture(`"dracula"`, ptr("dracula"), `"nord"`, ptr("nord"), ptr("default-dark")),
-		"theme_light":             registryValueFixture(`"solarized-light"`, ptr("solarized-light"), `"paper"`, ptr("paper"), ptr("default-light")),
 		"instance_color":          stringValueFixture("5", "1+3", SetInstanceColor, GetInstanceColor),
 		"ssh_host":                stringValueFixture("devbox", "user@host", SetSSHHost, GetSSHHost),
 		"port":                    registryValueFixture(`4000`, 4000, `3000`, 3000, nil),
@@ -538,7 +516,6 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 		"auto_name":               registryValueFixture(`true`, true, `false`, false, false),
 		PRNudgeKey:                registryValueFixture(`false`, false, `true`, true, true),
 		"cron_ticker":             registryValueFixture(`false`, false, `true`, true, true),
-		"easter_eggs":             registryValueFixture(`false`, false, `true`, true, true),
 		TelemetryEnabledKey:       registryValueFixture(`false`, false, `true`, true, true),
 		"announcements.whats_new": registryValueFixture(`false`, false, `true`, true, true),
 		DaemonAutorestoreKey:      registryValueFixture(`true`, true, `false`, false, false),
@@ -775,42 +752,6 @@ func TestCronTicker(t *testing.T) {
 		s.CronTicker = true
 		if out := serialize(s); strings.Contains(out, "cron_ticker") {
 			t.Errorf("cron_ticker emitted for the on default — files without the key must serialize byte-identically:\n%s", out)
-		}
-	})
-}
-
-func TestEasterEggs(t *testing.T) {
-	t.Run("defaults on", func(t *testing.T) {
-		if !Default().EasterEggs {
-			t.Error("Default().EasterEggs = false, want true")
-		}
-		if !parse("theme: dark\n").EasterEggs {
-			t.Error("EasterEggs = false for a file without the key, want true")
-		}
-	})
-
-	t.Run("parses ParseBool values, tolerates garbage", func(t *testing.T) {
-		for value, want := range map[string]bool{"true": true, "1": true, "false": false, "0": false, "\"false\"": false} {
-			if got := parse("easter_eggs: " + value + "\n").EasterEggs; got != want {
-				t.Errorf("parse easter_eggs: %s → %v, want %v", value, got, want)
-			}
-		}
-		// An unparseable value keeps the default (on) — the safe direction for
-		// a cosmetic default-on feature.
-		if got := parse("easter_eggs: yes-please\n").EasterEggs; !got {
-			t.Error("parse easter_eggs: garbage → false, want true (default kept)")
-		}
-	})
-
-	t.Run("round-trips and is omitted when on", func(t *testing.T) {
-		s := Default()
-		s.EasterEggs = false
-		if got := parse(serialize(s)); got.EasterEggs {
-			t.Error("EasterEggs=false lost in serialize/parse round-trip")
-		}
-		s.EasterEggs = true
-		if out := serialize(s); strings.Contains(out, "easter_eggs") {
-			t.Errorf("easter_eggs emitted for the on default — files without the key must serialize byte-identically:\n%s", out)
 		}
 	})
 }
@@ -1097,13 +1038,13 @@ func TestConfigDirEnvOverrideSkipsLegacyPath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	if err := os.WriteFile(legacy, []byte("theme: dracula\n"), 0644); err != nil {
+	if err := os.WriteFile(legacy, []byte("instance_name: \"legacy-box\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	t.Setenv(ConfigDirEnv, t.TempDir())
 
-	if got := Load().Theme; got != "system" {
-		t.Errorf("Load().Theme = %q, want default %q (legacy fallback must be skipped under the override)", got, "system")
+	if got := Load().InstanceName; got != "" {
+		t.Errorf("Load().InstanceName = %q, want default empty (legacy fallback must be skipped under the override)", got)
 	}
 	if err := Save(Default()); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -1144,10 +1085,7 @@ func TestConfigDirEnvOverrideSaveCreatesDir(t *testing.T) {
 // TestRoundTripByteIdentical proves a current-format settings file parses and
 // re-serializes to the exact same bytes.
 func TestRoundTripByteIdentical(t *testing.T) {
-	content := "theme: dracula\n" +
-		"theme_dark: dracula\n" +
-		"theme_light: solarized-light\n" +
-		"instance_color: \"1+3\"\n" +
+	content := "instance_color: \"1+3\"\n" +
 		"ssh_host: \"devbox\"\n" +
 		"instance_name: \"my-box\"\n" +
 		"auto_name: true\n" +
@@ -1170,13 +1108,13 @@ func TestLoadFallsBackToLegacyPath(t *testing.T) {
 	if err := os.MkdirAll(legacyDir, 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "settings.yaml"), []byte("theme: dracula\nssh_host: \"devbox\"\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyDir, "settings.yaml"), []byte("instance_name: \"dracula\"\nssh_host: \"devbox\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
 	s := Load()
-	if s.Theme != "dracula" {
-		t.Errorf("Load (legacy fallback).Theme = %q, want %q", s.Theme, "dracula")
+	if s.InstanceName != "dracula" {
+		t.Errorf("Load (legacy fallback).InstanceName = %q, want %q", s.InstanceName, "dracula")
 	}
 	if s.SSHHost != "devbox" {
 		t.Errorf("Load (legacy fallback).SSHHost = %q, want %q", s.SSHHost, "devbox")
@@ -1192,7 +1130,7 @@ func TestSaveMigratesAndRenamesLegacyFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	legacyContent := "theme: dracula\nssh_host: \"devbox\"\n"
+	legacyContent := "instance_name: \"old-box\"\nssh_host: \"devbox\"\n"
 	if err := os.WriteFile(legacy, []byte(legacyContent), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
@@ -1200,7 +1138,7 @@ func TestSaveMigratesAndRenamesLegacyFile(t *testing.T) {
 	// Load picks up legacy values via fallback; saving the merged state must
 	// land at the new path and breadcrumb-rename the old file.
 	s := Load()
-	s.Theme = "nord"
+	s.InstanceName = "nord"
 	if err := Save(s); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -1209,7 +1147,7 @@ func TestSaveMigratesAndRenamesLegacyFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile new path: %v", err)
 	}
-	want := "theme: nord\ntheme_dark: default-dark\ntheme_light: default-light\nssh_host: \"devbox\"\n"
+	want := "ssh_host: \"devbox\"\ninstance_name: \"nord\"\n"
 	if got := string(data); got != want {
 		t.Errorf("new file content = %q, want %q (merged state)", got, want)
 	}
@@ -1235,19 +1173,19 @@ func TestLoadNewPathWinsWhenBothExist(t *testing.T) {
 	if err := os.MkdirAll(legacyDir, 0755); err != nil {
 		t.Fatalf("MkdirAll legacy: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "settings.yaml"), []byte("theme: dracula\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyDir, "settings.yaml"), []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile legacy: %v", err)
 	}
 	newPath := filepath.Join(tmp, ".config", "hexokit", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(newPath), 0755); err != nil {
 		t.Fatalf("MkdirAll new: %v", err)
 	}
-	if err := os.WriteFile(newPath, []byte("theme: nord\n"), 0644); err != nil {
+	if err := os.WriteFile(newPath, []byte("instance_name: \"nord\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile new: %v", err)
 	}
 
-	if s := Load(); s.Theme != "nord" {
-		t.Errorf("Load (both exist).Theme = %q, want %q (new path wins)", s.Theme, "nord")
+	if s := Load(); s.InstanceName != "nord" {
+		t.Errorf("Load (both exist).InstanceName = %q, want %q (new path wins)", s.InstanceName, "nord")
 	}
 }
 
@@ -1371,11 +1309,11 @@ func TestStampUnreadablePrimaryFallsBackLikeLoad(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	if err := os.WriteFile(legacy, []byte("theme: dracula\n"), 0644); err != nil {
+	if err := os.WriteFile(legacy, []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	if got := Load().Theme; got != "dracula" {
-		t.Fatalf("Load with a directory-shaped primary = theme %q, want the legacy file's dracula", got)
+	if got := Load().InstanceName; got != "dracula" {
+		t.Fatalf("Load with a directory-shaped primary = instance_name %q, want the legacy file's dracula", got)
 	}
 	stamp := Stamp()
 	if !strings.Contains(stamp, legacy) {
@@ -1533,7 +1471,7 @@ func TestLegacyConfigDirDualRead(t *testing.T) {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	legacyFile := filepath.Join(legacyDir, "config.yaml")
-	if err := os.WriteFile(legacyFile, []byte("theme: dracula\n"), 0644); err != nil {
+	if err := os.WriteFile(legacyFile, []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
@@ -1544,12 +1482,12 @@ func TestLegacyConfigDirDualRead(t *testing.T) {
 	if dir != legacyDir {
 		t.Errorf("Dir() = %q, want the legacy dir %q", dir, legacyDir)
 	}
-	if got := Load().Theme; got != "dracula" {
-		t.Errorf("Load().Theme = %q, want %q (read from the legacy file)", got, "dracula")
+	if got := Load().InstanceName; got != "dracula" {
+		t.Errorf("Load().InstanceName = %q, want %q (read from the legacy file)", got, "dracula")
 	}
 
 	s := Load()
-	s.Theme = "nord"
+	s.InstanceName = "nord"
 	if err := Save(s); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -1557,7 +1495,7 @@ func TestLegacyConfigDirDualRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile legacy: %v", err)
 	}
-	if !strings.Contains(string(data), "theme: nord\n") {
+	if !strings.Contains(string(data), "instance_name: \"nord\"\n") {
 		t.Errorf("legacy file after Save = %q, want the write to land there", data)
 	}
 	if _, err := os.Stat(filepath.Join(tmp, ".config", "hexokit")); !os.IsNotExist(err) {
@@ -1579,18 +1517,18 @@ func TestNewConfigDirWinsOverLegacy(t *testing.T) {
 			t.Fatalf("MkdirAll %s: %v", d, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "config.yaml"), []byte("theme: dracula\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.yaml"), []byte("instance_name: \"dracula\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile legacy: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(newDir, "config.yaml"), []byte("theme: nord\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(newDir, "config.yaml"), []byte("instance_name: \"nord\"\n"), 0644); err != nil {
 		t.Fatalf("WriteFile new: %v", err)
 	}
 
 	if dir, err := Dir(); err != nil || dir != newDir {
 		t.Errorf("Dir() = %q, %v — want the new dir %q", dir, err, newDir)
 	}
-	if got := Load().Theme; got != "nord" {
-		t.Errorf("Load().Theme = %q, want %q (the new home wins)", got, "nord")
+	if got := Load().InstanceName; got != "nord" {
+		t.Errorf("Load().InstanceName = %q, want %q (the new home wins)", got, "nord")
 	}
 }
 
@@ -1654,7 +1592,7 @@ func TestPortPinCommentSurvivesUnrelatedSave(t *testing.T) {
 	if err != nil {
 		t.Fatalf("configPath: %v", err)
 	}
-	content := "theme: dark\n" + PortPinComment + "\nport: 3000\n"
+	content := "instance_name: \"dark\"\n" + PortPinComment + "\nport: 3000\n"
 	if err := os.WriteFile(p, []byte(content), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
@@ -1663,7 +1601,7 @@ func TestPortPinCommentSurvivesUnrelatedSave(t *testing.T) {
 	if !s.PortPinNote || s.Port != 3000 {
 		t.Fatalf("Load: PortPinNote = %v, Port = %d — want true, 3000", s.PortPinNote, s.Port)
 	}
-	s.Theme = "nord"
+	s.InstanceName = "nord"
 	if err := Save(s); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -1675,8 +1613,8 @@ func TestPortPinCommentSurvivesUnrelatedSave(t *testing.T) {
 	if !strings.Contains(string(data), PortPinComment+"\nport: 3000\n") {
 		t.Errorf("saved file = %q, want the pin comment directly above port: 3000", data)
 	}
-	if !strings.Contains(string(data), "theme: nord\n") {
-		t.Errorf("saved file = %q, want the unrelated theme write", data)
+	if !strings.Contains(string(data), "instance_name: \"nord\"\n") {
+		t.Errorf("saved file = %q, want the unrelated instance_name write", data)
 	}
 }
 

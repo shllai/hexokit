@@ -10,6 +10,7 @@ import {
 } from "./shell";
 import { cacheViewerPrefs, readViewerSeed } from "./viewer-prefs-cache";
 import {
+  isAppearanceViewerKey,
   isSidebarLayoutViewerKey,
   type ViewerPrefs,
   type ViewerPrefKey,
@@ -22,6 +23,8 @@ type Snapshot = {
   sidebarOpenRevision: number;
   sharesNotificationsAndOpacity: boolean;
   sharesSidebarLayout: boolean;
+  sharesAppearancePrefs: boolean;
+  settled: boolean;
 };
 
 type Edit = {
@@ -36,12 +39,16 @@ const EMPTY: Snapshot = {
   sidebarOpenRevision: 0,
   sharesNotificationsAndOpacity: false,
   sharesSidebarLayout: false,
+  sharesAppearancePrefs: false,
+  settled: false,
 };
 let snapshot = EMPTY;
 let confirmed: ViewerPrefs | null = null;
 let sidebarOpenRevision = 0;
 let sharesNotificationsAndOpacity = false;
 let sharesSidebarLayout = false;
+let sharesAppearancePrefs = false;
+let settled = false;
 let probing = false;
 let maySupportViewer = false;
 let seedProjection: ViewerPrefs = {};
@@ -63,6 +70,8 @@ function publish(): void {
     sidebarOpenRevision,
     sharesNotificationsAndOpacity,
     sharesSidebarLayout,
+    sharesAppearancePrefs,
+    settled,
   };
   for (const listener of listeners) listener();
 }
@@ -73,19 +82,21 @@ function stripSidebarLayoutKeys(prefs: ViewerPrefs): ViewerPrefs {
   );
 }
 
+function stripAppearanceKeys(prefs: ViewerPrefs): ViewerPrefs {
+  return Object.fromEntries(
+    Object.entries(prefs).filter(([key]) => !isAppearanceViewerKey(key)),
+  );
+}
+
 function receive(prefs: ViewerPrefs): void {
-  const { shellNotifications, quakeOpacity, ...rest } = prefs;
-  const withoutSidebar = stripSidebarLayoutKeys(rest);
   if (!sharesNotificationsAndOpacity) {
-    confirmed = withoutSidebar;
-  } else if (!sharesSidebarLayout) {
-    confirmed = {
-      ...withoutSidebar,
-      ...(shellNotifications !== undefined ? { shellNotifications } : {}),
-      ...(quakeOpacity !== undefined ? { quakeOpacity } : {}),
-    };
+    const { shellNotifications, quakeOpacity, ...rest } = prefs;
+    confirmed = stripAppearanceKeys(stripSidebarLayoutKeys(rest));
   } else {
-    confirmed = prefs;
+    let next = prefs;
+    if (!sharesSidebarLayout) next = stripSidebarLayoutKeys(next);
+    if (!sharesAppearancePrefs) next = stripAppearanceKeys(next);
+    confirmed = next;
   }
   cacheViewerPrefs(confirmed);
   publish();
@@ -98,6 +109,10 @@ async function sendEdit(key: ViewerPrefKey, edit: Edit): Promise<void> {
   if (!ok && isSidebarLayoutViewerKey(key)) {
     sharesSidebarLayout = false;
     if (confirmed !== null) confirmed = stripSidebarLayoutKeys(confirmed);
+    edit.useLocal();
+  } else if (!ok && isAppearanceViewerKey(key)) {
+    sharesAppearancePrefs = false;
+    if (confirmed !== null) confirmed = stripAppearanceKeys(confirmed);
     edit.useLocal();
   }
   if (edits.get(key) === edit) {
@@ -116,11 +131,15 @@ function connect(): () => void {
   });
   sharesNotificationsAndOpacity = disposeDesktopViewer !== null;
   sharesSidebarLayout = sharesNotificationsAndOpacity;
+  sharesAppearancePrefs = sharesNotificationsAndOpacity;
   const cached = readViewerSeed(sharesNotificationsAndOpacity);
   function onChange(prefs: ViewerPrefs): void {
     if (!active) return;
     if (probing) {
-      seedProjection = sharesSidebarLayout ? cached : stripSidebarLayoutKeys(cached);
+      let nextSeed = cached;
+      if (!sharesSidebarLayout) nextSeed = stripSidebarLayoutKeys(nextSeed);
+      if (!sharesAppearancePrefs) nextSeed = stripAppearanceKeys(nextSeed);
+      seedProjection = nextSeed;
     }
     if (confirmed !== null && confirmed.sidebarOpen !== prefs.sidebarOpen) sidebarOpenRevision++;
     receive(prefs);
@@ -130,11 +149,17 @@ function connect(): () => void {
   void getShellViewerPrefs().then((initial) => {
     if (!active) return;
     probing = false;
+    settled = true;
     // A broadcast received during get is already newer than the reply.
     const current = confirmed ?? initial;
     if (current === null) {
+      sharesNotificationsAndOpacity = false;
+      sharesSidebarLayout = false;
+      sharesAppearancePrefs = false;
       for (const key of edits.keys()) {
-        if (key !== "quakeOpacity" && !isSidebarLayoutViewerKey(key)) edits.delete(key);
+        if (key !== "quakeOpacity" && !isSidebarLayoutViewerKey(key) && !isAppearanceViewerKey(key)) {
+          edits.delete(key);
+        }
       }
       pendingBrowserDismissal?.();
       pendingBrowserDismissal = undefined;
@@ -150,13 +175,25 @@ function connect(): () => void {
     if (Object.keys(seed).length > 0) {
       void seedShellViewerPrefs(seed).then(async (ok) => {
         if (!active) return;
-        if (!ok && sharesSidebarLayout && Object.keys(seed).some(isSidebarLayoutViewerKey)) {
-          sharesSidebarLayout = false;
-          const legacySeed = stripSidebarLayoutKeys(seed);
-          seedProjection = legacySeed;
+        let remaining = seed;
+        let seededOk = ok;
+        if (!seededOk && sharesAppearancePrefs && Object.keys(remaining).some(isAppearanceViewerKey)) {
+          sharesAppearancePrefs = false;
+          remaining = stripAppearanceKeys(remaining);
+          seedProjection = remaining;
           publish();
-          if (Object.keys(legacySeed).length > 0) {
-            await seedShellViewerPrefs(legacySeed);
+          if (Object.keys(remaining).length > 0) {
+            seededOk = await seedShellViewerPrefs(remaining);
+            if (!active) return;
+          }
+        }
+        if (!seededOk && sharesSidebarLayout && Object.keys(remaining).some(isSidebarLayoutViewerKey)) {
+          sharesSidebarLayout = false;
+          remaining = stripSidebarLayoutKeys(remaining);
+          seedProjection = remaining;
+          publish();
+          if (Object.keys(remaining).length > 0) {
+            await seedShellViewerPrefs(remaining);
             if (!active) return;
           }
         }
@@ -165,7 +202,9 @@ function connect(): () => void {
       });
     }
     for (const [key, edit] of edits) {
-      if (key !== "quakeOpacity" && !isSidebarLayoutViewerKey(key)) void sendEdit(key, edit);
+      if (key !== "quakeOpacity" && !isSidebarLayoutViewerKey(key) && !isAppearanceViewerKey(key)) {
+        void sendEdit(key, edit);
+      }
     }
   });
   return () => {
@@ -189,6 +228,8 @@ function subscribeViewerPrefs(listener: () => void): () => void {
     sidebarOpenRevision = 0;
     sharesNotificationsAndOpacity = false;
     sharesSidebarLayout = false;
+    sharesAppearancePrefs = false;
+    settled = false;
     snapshot = EMPTY;
     seedProjection = {};
     edits.clear();
@@ -216,6 +257,11 @@ export function writeViewerPref<K extends Exclude<ViewerPrefKey, "shellNotificat
       useLocal();
       return;
     }
+  } else if (isAppearanceViewerKey(key)) {
+    if (!sharesAppearancePrefs) {
+      useLocal();
+      return;
+    }
   } else if (confirmed === null) {
     // Persist the legacy value immediately even while capability detection is pending.
     useLocal();
@@ -226,7 +272,9 @@ export function writeViewerPref<K extends Exclude<ViewerPrefKey, "shellNotificat
   const edit = { projection, send: () => setShellViewerPref(key, value), useLocal };
   edits.set(key, edit);
   publish();
-  if (!probing || key === "quakeOpacity" || isSidebarLayoutViewerKey(key)) void sendEdit(key, edit);
+  if (!probing || key === "quakeOpacity" || isSidebarLayoutViewerKey(key) || isAppearanceViewerKey(key)) {
+    void sendEdit(key, edit);
+  }
 }
 
 /** Automatic drawer dismissals are transient once the shell reports viewer prefs. */

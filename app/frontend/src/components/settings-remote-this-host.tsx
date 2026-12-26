@@ -10,6 +10,7 @@ import { controlClass } from "@/components/control";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import { SETTINGS_TOGGLE_BASE, settingsButtonClass } from "@/components/settings-controls";
 import { BoolToggle, CopyValueButton } from "@/components/settings-all-panel";
+import { HostColorControl } from "@/components/settings-host-color";
 import type { SettingsRegistry } from "@/components/settings-registry-seam";
 import { ScopeRow } from "@/components/settings-scope-mark";
 import {
@@ -751,6 +752,7 @@ export function SettingsRemoteThisHost({
         ) : undefined
       }
     >
+      <HostColorControl />
       <PreferenceRow
         label="Built-in Tailscale"
         sublabel="Run an embedded Tailscale node inside HexoKit"

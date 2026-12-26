@@ -2,7 +2,7 @@
  * Demo: fixed host colors in the desktop titlebar strip, recorded for PR
  * evidence. The strip holds the host under test plus six seeded hosts whose
  * cached colors form two "types" (three blue build hosts at lightness steps
- * 1–3, two violet GPU hosts, one teal database host). Settings → Appearance
+ * 1–3, two violet GPU hosts, one teal database host). Settings → Hosts
  * shows the hue × lightness grid with the other hosts' strip numbers on the
  * cells they use; picking an exact used cell raises the clash advisory, and
  * picking the remaining blue step joins the build family without a clash.
@@ -45,8 +45,9 @@ test.describe("host color palette demo", () => {
    *
    * Steps:
    * 1. Wait for the eight squares; `beat()`; hold Alt to show the digits.
-   * 2. Open Settings → Appearance and bring the Host color row into view;
-   *    `beat()`. On the base ref pick blue, `beat()`, close and stop.
+   * 2. Open Settings → Hosts (falling back to Appearance on older `--before`
+   *    builds) and bring the Host color row into view; `beat()`. On the base
+   *    ref pick blue, `beat()`, close and stop.
    * 3. Pick blue mid-light (used by build 2, number 4): the clash advisory
    *    names it; `beat()`.
    * 4. Pick blue dark: no advisory; `beat()`.
@@ -61,8 +62,12 @@ test.describe("host color palette demo", () => {
     await hostPage.keyboard.up("Alt");
 
     await hostPage.getByRole("button", { name: "Open settings" }).click();
-    await hostPage.getByRole("tab", { name: "Appearance" }).click();
-    const grid = hostPage.getByTestId("host-color-grid");
+    await hostPage.getByRole("tab", { name: "Hosts" }).click();
+    let grid = hostPage.getByTestId("host-color-grid");
+    if ((await grid.count()) === 0) {
+      await hostPage.getByRole("tab", { name: "Appearance" }).click();
+      grid = hostPage.getByTestId("host-color-grid");
+    }
     if ((await grid.count()) === 0) {
       // Base ref: nine theme-derived swatches, hue-only usage.
       const blue = hostPage.getByRole("radio", { name: /^Color blue/ });

@@ -13,8 +13,8 @@ import {
   useStatusBadgeStyle,
   type StatusBadgeStyle,
 } from "@/lib/status-badge-style";
-import { HostColorControl } from "@/components/settings-host-color";
 import { SettingsAppPrefs } from "@/components/settings-strip-prefs";
+import { useEasterEggsEnabled } from "@/lib/screen-break-store";
 import { useViewerPrefs } from "@/lib/viewer-prefs-store";
 import { DaemonAutostartRow } from "@/components/settings-autostart-row";
 import {
@@ -45,7 +45,13 @@ import { isMacroActionId } from "@/lib/macros";
 import { canUseShellPrefs, isShell } from "@/lib/shell";
 import { useStripPrefs } from "@/hooks/use-strip-prefs";
 import { SHELL_NOTIFICATIONS_KEY } from "@/lib/shell-notifications";
-import { TERMINAL_FONT_STORAGE_KEY } from "@/lib/viewer-prefs-cache";
+import {
+  EASTER_EGGS_STORAGE_KEY,
+  TERMINAL_FONT_STORAGE_KEY,
+  THEME_DARK_STORAGE_KEY,
+  THEME_LIGHT_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from "@/lib/viewer-prefs-cache";
 import { scopeAccentStyle, SettingsScopeProvider, SettingsScopeStrip, useSettingsScope } from "@/components/settings-scope-mark";
 import { useSettingsRegistry, type SettingsRegistry } from "@/components/settings-registry-seam";
 import { SettingsAllPanel, BoolToggle } from "@/components/settings-all-panel";
@@ -65,7 +71,7 @@ import { SettingsRemotePanel } from "@/components/settings-remote-panel";
  *  (the same `ThemePickerList` core the top-bar modal uses), all driving the
  *  existing `setTheme()` wiring. Both preferred slots stay visible at once —
  *  the DARK group checks `themeDark`, the LIGHT group checks `themeLight`. */
-function ThemePairControl() {
+function ThemePairControl({ appWide }: { appWide: boolean }) {
   const { preference, resolved, theme, themeDark, themeLight } = useTheme();
   const { setTheme } = useThemeActions();
   const mode = preference === "system" ? "system" : resolved;
@@ -89,8 +95,12 @@ function ThemePairControl() {
     <PreferenceRow
       label="Theme"
       sublabel="Mode plus the theme each mode resolves to"
-      meta="theme · theme_dark · theme_light"
-      scope="host"
+      meta={
+        appWide
+          ? "viewer.theme · viewer.themeDark · viewer.themeLight"
+          : `${THEME_STORAGE_KEY} · ${THEME_DARK_STORAGE_KEY} · ${THEME_LIGHT_STORAGE_KEY}`
+      }
+      scope={appWide ? "app" : "local"}
       anchor={SETTINGS_PLACES.theme}
     >
       <div className="flex gap-1.5 mb-2" role="group" aria-label="Theme mode">
@@ -553,9 +563,11 @@ function SettingsDialogBody({ onClose }: { onClose: () => void }) {
 function GeneralPanel({ registry }: { registry: SettingsRegistry }) {
   const autoNameEntry = registry.entries.find((e) => e.key === "auto_name");
   const prWatchEntry = registry.entries.find((e) => e.key === "pr_nudge");
-  const easterEggsEntry = registry.entries.find((e) => e.key === "easter_eggs");
   const telemetryEntry = registry.entries.find((e) => e.key === TELEMETRY_ENABLED_KEY);
   const whatsNewEntry = registry.entries.find((e) => e.key === "announcements.whats_new");
+  const [easterEggsOn, setEasterEggsOn] = useEasterEggsEnabled();
+  const { confirmed, sharesAppearancePrefs } = useViewerPrefs();
+  const appearanceAppWide = confirmed !== null && sharesAppearancePrefs;
   return (
     <div className="space-y-4">
       <DaemonAutostartRow registry={registry} />
@@ -592,17 +604,17 @@ function GeneralPanel({ registry }: { registry: SettingsRegistry }) {
         </PreferenceRow>
         <PreferenceRow
           label="Easter eggs"
-          sublabel={easterEggsEntry?.description}
-          meta="easter_eggs"
-          scope="host"
+          sublabel="Automatic screen-break Easter eggs on PR merge and available updates; palette triggers always work"
+          meta={appearanceAppWide ? "viewer.easterEggs" : EASTER_EGGS_STORAGE_KEY}
+          scope={appearanceAppWide ? "app" : "local"}
           htmlFor="settings-easter-eggs"
           anchor={SETTINGS_PLACES.easterEggs}
         >
           <BoolToggle
             id="settings-easter-eggs"
             label="Easter eggs"
-            on={registry.settingValue("easter_eggs") !== false}
-            commit={(on) => registry.commitSetting("easter_eggs", on)}
+            on={easterEggsOn}
+            commit={async (on) => setEasterEggsOn(on)}
           />
         </PreferenceRow>
         {telemetryEntry && typeof telemetryEntry.value === "boolean" && (
@@ -653,14 +665,14 @@ const STATUS_BADGE_OPTIONS: readonly {
   { id: "matrix3", label: "3×3 matrix" },
 ];
 
-function StatusBadgeStyleControl() {
+function StatusBadgeStyleControl({ appWide }: { appWide: boolean }) {
   const [style, setStyle] = useStatusBadgeStyle();
   return (
     <PreferenceRow
       label="Status badge"
       sublabel="Execution indicator on tab icons"
-      meta={STATUS_BADGE_STYLE_KEY}
-      scope="local"
+      meta={appWide ? "viewer.statusBadgeStyle" : STATUS_BADGE_STYLE_KEY}
+      scope={appWide ? "app" : "local"}
     >
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Status badge style">
         {STATUS_BADGE_OPTIONS.map((opt) => {
@@ -698,15 +710,15 @@ function StatusBadgeStyleControl() {
 }
 
 function AppearancePanel() {
-  const { confirmed, sharesNotificationsAndOpacity } = useViewerPrefs();
+  const { confirmed, sharesNotificationsAndOpacity, sharesAppearancePrefs } = useViewerPrefs();
   const { surface } = useSettingsScope();
   const stripPrefs = useStripPrefs();
+  const appearanceAppWide = confirmed !== null && sharesAppearancePrefs;
   return (
     <div className="space-y-4">
-      <SettingsTopic label="Theme and colour">
-        <ThemePairControl />
-        <HostColorControl />
-        <StatusBadgeStyleControl />
+      <SettingsTopic label="Theme">
+        <ThemePairControl appWide={appearanceAppWide} />
+        <StatusBadgeStyleControl appWide={appearanceAppWide} />
       </SettingsTopic>
       {surface === "shell" && stripPrefs.canSet && (
         <SettingsTopic label="Titlebar">

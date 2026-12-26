@@ -23,13 +23,15 @@
  * non-animating crack reads as a broken UI).
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   dismiss,
   finish,
   getGlass,
   getState,
+  setEasterEggsEnabled,
   subscribe,
+  useEasterEggsEnabled,
   type ScreenBreakFlight,
 } from "@/lib/screen-break-store";
 import {
@@ -42,8 +44,8 @@ import {
   type BreakGeometry,
 } from "@/lib/screen-break-geometry";
 import { useScreenBreakTriggers } from "@/hooks/use-screen-break-triggers";
-import { getSettingsEntries } from "@/api/client";
-import { seedEasterEggsEnabled } from "@/lib/screen-break-store";
+import { canUseShellPrefs } from "@/lib/shell";
+import { useViewerPrefs } from "@/lib/viewer-prefs-store";
 import { useOccludes } from "@/hooks/use-occludes";
 import { EyeSprite, FistSprite } from "./screen-break-sprites";
 
@@ -475,35 +477,20 @@ function ScreenBreakFlight({ flight }: { flight: ScreenBreakFlight }) {
 }
 
 /** The layout-level mount: the layer plus its automatic triggers. Mounted once
- *  in AppLayoutContent, beside the glass it clips. One mount GET seeds the
- *  store's `easter_eggs` gate — no polling, no SSE; other browsers pick a flip
- *  up on reload. A missing key or a rejected fetch keeps the default (on). The
- *  triggers mount only once that read has settled: an occasion already
- *  observable at page load (a lit update chip) must not outrun a persisted
- *  off value. */
+ *  in AppLayoutContent, beside the glass it clips. Keeps the store's
+ *  `easterEggs` gate synchronized immediately from client viewer prefs
+ *  (`prefs.json` in Desktop App, `localStorage` in browsers) with zero
+ *  `/api/settings` fetches. In Desktop App, waits until initial viewer prefs
+ *  resolve before mounting triggers so a lit update chip cannot outrun a
+ *  persisted off value. */
 export function ScreenBreakController() {
-  const [seeded, setSeeded] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    getSettingsEntries()
-      .then((entries) => {
-        if (cancelled) return;
-        const entry = entries.find((e) => e.key === "easter_eggs");
-        seedEasterEggsEnabled(entry === undefined || entry.value !== false);
-      })
-      .catch(() => {
-        // Fetch failure keeps the store enabled (default on).
-      })
-      .finally(() => {
-        if (!cancelled) setSeeded(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const [easterEggsOn] = useEasterEggsEnabled();
+  const viewer = useViewerPrefs();
+  setEasterEggsEnabled(easterEggsOn);
+  const ready = !canUseShellPrefs() || viewer.confirmed !== null || viewer.settled;
   return (
     <>
-      {seeded && <ScreenBreakTriggers />}
+      {ready && <ScreenBreakTriggers />}
       <ScreenBreak />
     </>
   );

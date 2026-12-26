@@ -7,6 +7,11 @@ export const SERVER_PANEL_HEIGHT_BOUNDS = { min: 50, max: 1200 };
 export const SESSIONS_SCOPES = ["all", "current"] as const;
 export type SessionsScope = (typeof SESSIONS_SCOPES)[number];
 
+export const STATUS_BADGE_STYLES = ["hex", "matrix4", "matrix3"] as const;
+export type StatusBadgeStyle = (typeof STATUS_BADGE_STYLES)[number];
+
+export const THEME_ID_PATTERN = /^[a-z0-9-]{1,64}$/;
+
 interface ViewerValues {
   terminalFontSize: number | null;
   sidebarOpen: boolean;
@@ -26,6 +31,11 @@ interface ViewerValues {
   panelWindowHeight: number;
   panelHostHeight: number;
   sessionsScope: SessionsScope;
+  theme: string;
+  themeDark: string;
+  themeLight: string;
+  statusBadgeStyle: StatusBadgeStyle;
+  easterEggs: boolean;
 }
 
 export type ViewerPrefs = Partial<ViewerValues>;
@@ -70,6 +80,25 @@ export function isSidebarLayoutViewerKey(key: string): key is SidebarLayoutViewe
   return (SIDEBAR_LAYOUT_VIEWER_KEYS as readonly string[]).includes(key);
 }
 
+export type AppearanceViewerKey =
+  | "theme"
+  | "themeDark"
+  | "themeLight"
+  | "statusBadgeStyle"
+  | "easterEggs";
+
+export const APPEARANCE_VIEWER_KEYS: readonly AppearanceViewerKey[] = [
+  "theme",
+  "themeDark",
+  "themeLight",
+  "statusBadgeStyle",
+  "easterEggs",
+];
+
+export function isAppearanceViewerKey(key: string): key is AppearanceViewerKey {
+  return (APPEARANCE_VIEWER_KEYS as readonly string[]).includes(key);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
@@ -91,6 +120,14 @@ function parseRoundedNumber(value: unknown, bounds: { min: number; max: number }
 
 function parseSessionsScope(value: unknown): SessionsScope | undefined {
   if (typeof value === "string") return SESSIONS_SCOPES.find((s) => s === value);
+}
+
+function parseThemeId(value: unknown): string | undefined {
+  if (typeof value === "string" && THEME_ID_PATTERN.test(value)) return value;
+}
+
+function parseStatusBadgeStyle(value: unknown): StatusBadgeStyle | undefined {
+  if (typeof value === "string") return STATUS_BADGE_STYLES.find((s) => s === value);
 }
 
 /** A well-formed viewer block signals support, even when every key is absent. */
@@ -124,5 +161,14 @@ export function parseViewerPrefs(payload: unknown): ViewerPrefs | null {
   if (hostHeight !== undefined) prefs.panelHostHeight = hostHeight;
   const scope = parseSessionsScope(viewer.sessionsScope);
   if (scope !== undefined) prefs.sessionsScope = scope;
+  const theme = parseThemeId(viewer.theme);
+  if (theme !== undefined) prefs.theme = theme;
+  const themeDark = parseThemeId(viewer.themeDark);
+  if (themeDark !== undefined) prefs.themeDark = themeDark;
+  const themeLight = parseThemeId(viewer.themeLight);
+  if (themeLight !== undefined) prefs.themeLight = themeLight;
+  const badgeStyle = parseStatusBadgeStyle(viewer.statusBadgeStyle);
+  if (badgeStyle !== undefined) prefs.statusBadgeStyle = badgeStyle;
+  if (typeof viewer.easterEggs === "boolean") prefs.easterEggs = viewer.easterEggs;
   return prefs;
 }

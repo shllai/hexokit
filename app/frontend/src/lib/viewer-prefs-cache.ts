@@ -4,7 +4,10 @@ import {
   parseViewerPrefs,
   QUAKE_OPACITY_BOUNDS,
   SESSIONS_SCOPES,
+  STATUS_BADGE_STYLES,
+  THEME_ID_PATTERN,
   type SessionsScope,
+  type StatusBadgeStyle,
   type ViewerBooleanKey,
   type ViewerHeightKey,
   type ViewerPrefs,
@@ -29,6 +32,11 @@ export const PANEL_SERVER_HEIGHT_KEY = "hexokit-panel-server-height";
 export const PANEL_WINDOW_HEIGHT_KEY = "hexokit-panel-window-height";
 export const PANEL_HOST_HEIGHT_KEY = "hexokit-panel-host-height";
 export const SESSIONS_SCOPE_STORAGE_KEY = "hexokit-panel-sessions-scope";
+export const THEME_STORAGE_KEY = "hexokit-theme";
+export const THEME_DARK_STORAGE_KEY = "hexokit-theme-dark";
+export const THEME_LIGHT_STORAGE_KEY = "hexokit-theme-light";
+export const STATUS_BADGE_STYLE_KEY = "hexokit-status-badge-style";
+export const EASTER_EGGS_STORAGE_KEY = "hexokit-easter-eggs";
 const NOTIFICATIONS_ON = "on";
 
 const BOOLEAN_STORAGE_TO_VIEWER: Readonly<Record<string, ViewerBooleanKey>> = {
@@ -92,6 +100,16 @@ function readCachedBoolean(key: string): boolean | undefined {
 function readCachedSessionsScope(): SessionsScope | undefined {
   const raw = readCached(SESSIONS_SCOPE_STORAGE_KEY);
   if (raw !== null) return SESSIONS_SCOPES.find((s) => s === raw);
+}
+
+function readCachedThemeId(key: string): string | undefined {
+  const raw = readCached(key);
+  if (raw !== null && THEME_ID_PATTERN.test(raw)) return raw;
+}
+
+function readCachedStatusBadgeStyle(): StatusBadgeStyle | undefined {
+  const raw = readCached(STATUS_BADGE_STYLE_KEY);
+  if (raw !== null) return STATUS_BADGE_STYLES.find((s) => s === raw);
 }
 
 export function readCachedSidebarOpen(): boolean | undefined {
@@ -163,6 +181,11 @@ export function readViewerSeed(sharesNotificationsAndOpacity: boolean): ViewerPr
             panelWindowHeight: readCachedViewerNumber(PANEL_WINDOW_HEIGHT_KEY),
             panelHostHeight: readCachedViewerNumber(PANEL_HOST_HEIGHT_KEY),
             sessionsScope: readCachedSessionsScope(),
+            theme: readCachedThemeId(THEME_STORAGE_KEY),
+            themeDark: readCachedThemeId(THEME_DARK_STORAGE_KEY),
+            themeLight: readCachedThemeId(THEME_LIGHT_STORAGE_KEY),
+            statusBadgeStyle: readCachedStatusBadgeStyle(),
+            easterEggs: readCachedBoolean(EASTER_EGGS_STORAGE_KEY),
           }
         : {}),
     },
@@ -192,5 +215,25 @@ export function cacheViewerPrefs(prefs: ViewerPrefs): void {
   if (prefs.sessionsScope !== undefined) {
     writeCachedViewerValue(SESSIONS_SCOPE_STORAGE_KEY, prefs.sessionsScope);
     notifyLocalStorageKey(SESSIONS_SCOPE_STORAGE_KEY, prefs.sessionsScope);
+  }
+  if (prefs.theme !== undefined) {
+    writeCachedViewerValue(THEME_STORAGE_KEY, prefs.theme);
+    notifyLocalStorageKey(THEME_STORAGE_KEY, prefs.theme);
+  }
+  if (prefs.themeDark !== undefined) {
+    writeCachedViewerValue(THEME_DARK_STORAGE_KEY, prefs.themeDark);
+    notifyLocalStorageKey(THEME_DARK_STORAGE_KEY, prefs.themeDark);
+  }
+  if (prefs.themeLight !== undefined) {
+    writeCachedViewerValue(THEME_LIGHT_STORAGE_KEY, prefs.themeLight);
+    notifyLocalStorageKey(THEME_LIGHT_STORAGE_KEY, prefs.themeLight);
+  }
+  if (prefs.statusBadgeStyle !== undefined) {
+    writeCachedViewerValue(STATUS_BADGE_STYLE_KEY, prefs.statusBadgeStyle);
+    notifyLocalStorageKey(STATUS_BADGE_STYLE_KEY, prefs.statusBadgeStyle);
+  }
+  if (prefs.easterEggs !== undefined) {
+    writeCachedViewerValue(EASTER_EGGS_STORAGE_KEY, prefs.easterEggs);
+    notifyLocalStorageKey(EASTER_EGGS_STORAGE_KEY, String(prefs.easterEggs));
   }
 }

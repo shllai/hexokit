@@ -13,13 +13,6 @@ import {
 import { ThemeProvider } from "@/contexts/theme-context";
 import type { MetricsSnapshot } from "@/types";
 
-// SwatchPopover (opened by the accent picker) reads useTheme; mock the API
-// client so ThemeProvider makes no real HTTP calls.
-vi.mock("@/api/client", () => ({
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
-}));
-
 function mockMatchMedia() {
   vi.stubGlobal(
     "matchMedia",

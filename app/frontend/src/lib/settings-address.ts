@@ -37,7 +37,7 @@ export const SETTINGS_PLACES = {
   prWatch: { tab: "general", section: "pr-watch" },
   easterEggs: { tab: "general", section: "easter-eggs" },
   theme: { tab: "appearance", section: "theme" },
-  hostColor: { tab: "appearance", section: "host-color" },
+  hostColor: { tab: "hosts", section: "host-color" },
   strip: { tab: "appearance", section: "strip" },
   zoom: { tab: "appearance", section: "zoom" },
   terminalFont: { tab: "appearance", section: "terminal-font" },
@@ -108,6 +108,9 @@ export function parseSettingsAddress(value: unknown): SettingsAddress {
   if (tab === "general" && item === undefined) {
     if (section === "ssh-host") return SETTINGS_PLACES.sshHost;
     if (section === "instance-name") return SETTINGS_PLACES.hostsList;
+  }
+  if (tab === "appearance" && item === undefined && section === "host-color") {
+    return SETTINGS_PLACES.hostColor;
   }
   return { tab, section, ...(item ? { item } : {}) };
 }

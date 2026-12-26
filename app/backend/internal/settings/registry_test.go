@@ -16,8 +16,8 @@ import (
 func TestRegistry_orderAndMetadata(t *testing.T) {
 	infos := Registry()
 	wantKeys := []string{
-		"theme", "theme_dark", "theme_light", "instance_color", "ssh_host", "port",
-		"instance_name", "auto_name", PRNudgeKey, "cron_ticker", "easter_eggs", TelemetryEnabledKey, "announcements.whats_new", DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry",
+		"instance_color", "ssh_host", "port",
+		"instance_name", "auto_name", PRNudgeKey, "cron_ticker", TelemetryEnabledKey, "announcements.whats_new", DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry",
 		"openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
 		"operator.merge_mode", "tmux_conf", "log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
@@ -41,12 +41,10 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 		ui, live                 bool
 		options                  []string
 	}{
-		{"theme", "enum", "system", "appearance", true, true, []string{"system", "dark", "light"}},
 		{"instance_color", "color", "", "appearance", true, true, nil},
 		{"auto_name", "bool", "false", "behavior", true, true, nil},
 		{PRNudgeKey, "bool", "true", "behavior", true, true, nil},
 		{"cron_ticker", "bool", "true", "behavior", true, true, nil},
-		{"easter_eggs", "bool", "true", "behavior", true, true, nil},
 		{TelemetryEnabledKey, "bool", "true", "behavior", true, true, nil},
 		{DaemonAutorestoreKey, "bool", "false", "behavior", true, true, nil},
 		{"gui.enabled", "bool", "false", "behavior", true, true, nil},
@@ -108,9 +106,6 @@ func TestReadValue_defaultSettings(t *testing.T) {
 		key  string
 		want any
 	}{
-		{"theme", ptr("system")},
-		{"theme_dark", ptr("default-dark")},
-		{"theme_light", ptr("default-light")},
 		{"instance_color", (*string)(nil)},
 		{"ssh_host", (*string)(nil)},
 		{"port", nil},
@@ -118,7 +113,6 @@ func TestReadValue_defaultSettings(t *testing.T) {
 		{"auto_name", false},
 		{PRNudgeKey, true},
 		{"cron_ticker", true},
-		{"easter_eggs", true},
 		{TelemetryEnabledKey, true},
 		{DaemonAutorestoreKey, false},
 		{"gui.enabled", false},
@@ -175,19 +169,19 @@ func ptr(v string) *string { return &v }
 func TestApplyValue_scalars(t *testing.T) {
 	s := Default()
 
-	if err := ApplyValue(&s, "theme", json.RawMessage(`"midnight"`)); err != nil {
-		t.Fatalf("apply theme: %v", err)
+	if err := ApplyValue(&s, "log_level", json.RawMessage(`"debug"`)); err != nil {
+		t.Fatalf("apply log_level: %v", err)
 	}
-	if s.Theme != "midnight" {
-		t.Errorf("theme = %q, want %q", s.Theme, "midnight")
+	if s.LogLevel != "debug" {
+		t.Errorf("log_level = %q, want %q", s.LogLevel, "debug")
 	}
 
 	// Null unsets to the registry default.
-	if err := ApplyValue(&s, "theme", json.RawMessage(`null`)); err != nil {
-		t.Fatalf("apply theme null: %v", err)
+	if err := ApplyValue(&s, "log_level", json.RawMessage(`null`)); err != nil {
+		t.Fatalf("apply log_level null: %v", err)
 	}
-	if s.Theme != "system" {
-		t.Errorf("theme after null = %q, want %q", s.Theme, "system")
+	if s.LogLevel != "info" {
+		t.Errorf("log_level after null = %q, want %q", s.LogLevel, "info")
 	}
 
 	// Trim + validate path on ssh_host.
@@ -299,11 +293,9 @@ func TestApplyValue_rejectsInvalidWithoutMutation(t *testing.T) {
 		{"invalid ssh host", "ssh_host", `"dev box"`, func(s *Settings) any { return s.SSHHost }},
 		{"invalid instance name", "instance_name", `"my\u0007box"`, func(s *Settings) any { return s.InstanceName }},
 		{"log_level outside enum", "log_level", `"trace"`, func(s *Settings) any { return s.LogLevel }},
-		{"empty theme", "theme", `"  "`, func(s *Settings) any { return s.Theme }},
-		{"non-bool auto_name", "auto_name", `"yes"`, func(s *Settings) any { return s.AutoName }},
 		{"wrong type for map", "server_colors", `"4"`, func(s *Settings) any { return s.ServerColors }},
 		{"wrong type for list", "board_order", `{"a":1}`, func(s *Settings) any { return s.BoardOrder }},
-		{"wrong type for scalar", "theme", `42`, func(s *Settings) any { return s.Theme }},
+		{"wrong type for scalar", "ssh_host", `42`, func(s *Settings) any { return s.SSHHost }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

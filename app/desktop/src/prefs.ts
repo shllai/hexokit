@@ -33,6 +33,9 @@ export type StoredStripMotion = StripMotion | "sweep";
 export const SESSIONS_SCOPES = ["all", "current"] as const;
 export type SessionsScope = (typeof SESSIONS_SCOPES)[number];
 
+export const STATUS_BADGE_STYLES = ["hex", "matrix4", "matrix3"] as const;
+export type StatusBadgeStyle = (typeof STATUS_BADGE_STYLES)[number];
+
 interface ViewerValues {
   terminalFontSize: number | null;
   sidebarOpen: boolean;
@@ -52,6 +55,11 @@ interface ViewerValues {
   panelWindowHeight: number;
   panelHostHeight: number;
   sessionsScope: SessionsScope;
+  theme: string;
+  themeDark: string;
+  themeLight: string;
+  statusBadgeStyle: StatusBadgeStyle;
+  easterEggs: boolean;
 }
 
 /** An absent key is seedable. An explicit null font is a saved reset. */
@@ -126,6 +134,7 @@ const WIDTH_BOUNDS = { min: 160, max: 400 };
 const QUAKE_OPACITY_BOUNDS = { min: 0.5, max: 1 };
 const PANEL_HEIGHT_BOUNDS = { min: 48, max: 1200 };
 const SERVER_PANEL_HEIGHT_BOUNDS = { min: 50, max: 1200 };
+const THEME_ID_PATTERN = /^[a-z0-9-]{1,64}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
@@ -152,6 +161,14 @@ function parseSessionsScope(value: unknown): SessionsScope | undefined {
   if (typeof value === "string") return SESSIONS_SCOPES.find((s) => s === value);
 }
 
+function parseThemeId(value: unknown): string | undefined {
+  if (typeof value === "string" && THEME_ID_PATTERN.test(value)) return value;
+}
+
+function parseStatusBadgeStyle(value: unknown): StatusBadgeStyle | undefined {
+  if (typeof value === "string") return STATUS_BADGE_STYLES.find((s) => s === value);
+}
+
 const VIEWER_VALIDATORS: { [K in keyof ViewerValues]: (value: unknown) => ViewerValues[K] | undefined } = {
   terminalFontSize: (value) => value === null ? null : parseBoundedNumber(value, FONT_BOUNDS),
   sidebarOpen: parseBoolean,
@@ -171,6 +188,11 @@ const VIEWER_VALIDATORS: { [K in keyof ViewerValues]: (value: unknown) => Viewer
   panelWindowHeight: (value) => parseRoundedBoundedNumber(value, PANEL_HEIGHT_BOUNDS),
   panelHostHeight: (value) => parseRoundedBoundedNumber(value, PANEL_HEIGHT_BOUNDS),
   sessionsScope: parseSessionsScope,
+  theme: parseThemeId,
+  themeDark: parseThemeId,
+  themeLight: parseThemeId,
+  statusBadgeStyle: parseStatusBadgeStyle,
+  easterEggs: parseBoolean,
 };
 
 function isViewerKey(key: string): key is ViewerKey {

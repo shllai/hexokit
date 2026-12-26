@@ -18,9 +18,9 @@ import { TMUX_SERVER } from "./_tmux";
 let snapshot: Buffer | undefined;
 let existed = false;
 
-async function openAppearance(page: Page) {
+async function openHosts(page: Page) {
   const input = await openPalette(page);
-  await input.fill("Settings: Appearance");
+  await input.fill("Settings: Hosts");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 }
@@ -55,7 +55,7 @@ test.afterAll(() => {
  * clears the value, and the 375px layout keeps overflow inside the picker.
  *
  * Steps:
- * 1. Open Settings → Appearance on the ready server and count 52 cells + None.
+ * 1. Open Settings → Hosts on the ready server and count 52 cells + None.
  * 2. Select blue mid-light, verify blue-2 persists and the preview uses its hex.
  * 3. Arrow down one step and press Enter; verify blue-3 persists.
  * 4. Select None and verify the setting clears.
@@ -64,7 +64,7 @@ test.afterAll(() => {
  */
 test("fixed host palette selects by pointer and keyboard, clears, and fits mobile", async ({ page }) => {
   await gotoServerReady(page, TMUX_SERVER);
-  await openAppearance(page);
+  await openHosts(page);
 
   const grid = page.getByTestId("host-color-grid");
   await expect(grid.getByRole("radio")).toHaveCount(53);
@@ -106,7 +106,7 @@ test("fixed host palette selects by pointer and keyboard, clears, and fits mobil
  * Steps:
  * 1. Inject a shell bridge listing this host, "lab" (blue mid-light) at strip
  *    position 2, and "edge" (cached as short hex #fff) at position 3.
- * 2. Open Settings → Appearance; blue mid-light is announced as used by lab
+ * 2. Open Settings → Hosts; blue mid-light is announced as used by lab
  *    and shows the number 2; red light is not marked used.
  * 3. Select blue mid-light: blue-2 persists and the clash notice names lab.
  * 4. Select blue mid-dark: blue-3 persists and the clash notice disappears.
@@ -131,7 +131,7 @@ test("used cells show other hosts' numbers and only an exact cell clashes", asyn
     };
   });
   await gotoServerReady(page, TMUX_SERVER);
-  await openAppearance(page);
+  await openHosts(page);
 
   const grid = page.getByTestId("host-color-grid");
   const used = grid.getByRole("radio", { name: "blue, mid-light, used by lab" });

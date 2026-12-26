@@ -325,3 +325,90 @@ test("zoomChangeFor maps a step to the menu's level delta or reset", () => {
   assert.equal(zoomChangeFor("out"), -ZOOM_LEVEL_STEP);
   assert.equal(zoomChangeFor("reset"), "reset");
 });
+
+test("appearance and easter-egg viewer keys round-trip, validate, seed, and use prefs:viewer-changed", () => {
+  const dir = tmpDataDir();
+
+  // Invalid writes are rejected without creating or mutating prefs.json.
+  assert.equal(setPref(dir, "viewer.theme", "Tokyo Night!"), null);
+  assert.equal(setPref(dir, "viewer.theme", ""), null);
+  assert.equal(setPref(dir, "viewer.theme", "a".repeat(65)), null);
+  assert.equal(setPref(dir, "viewer.themeDark", 123), null);
+  assert.equal(setPref(dir, "viewer.themeLight", "Bad_Light"), null);
+  assert.equal(setPref(dir, "viewer.statusBadgeStyle", "dots"), null);
+  assert.equal(setPref(dir, "viewer.easterEggs", "true"), null);
+  assert.deepEqual(readdirSync(dir), []);
+
+  // Valid writes persist and round-trip.
+  assert.equal(setPref(dir, "viewer.theme", "tokyo-night")?.viewer.theme, "tokyo-night");
+  assert.equal(setPref(dir, "viewer.themeDark", "catppuccin-mocha")?.viewer.themeDark, "catppuccin-mocha");
+  assert.equal(setPref(dir, "viewer.themeLight", "solarized-light")?.viewer.themeLight, "solarized-light");
+  assert.equal(setPref(dir, "viewer.statusBadgeStyle", "matrix4")?.viewer.statusBadgeStyle, "matrix4");
+  assert.equal(setPref(dir, "viewer.easterEggs", false)?.viewer.easterEggs, false);
+
+  assert.deepEqual(loadPrefs(dir).viewer, {
+    theme: "tokyo-night",
+    themeDark: "catppuccin-mocha",
+    themeLight: "solarized-light",
+    statusBadgeStyle: "matrix4",
+    easterEggs: false,
+  });
+
+  // Corrupt key on disk is ignored without discarding valid sibling keys.
+  const path = join(dir, "prefs.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      version: 1,
+      viewer: {
+        theme: "system",
+        themeDark: "INVALID THEME",
+        themeLight: "github-light",
+        statusBadgeStyle: "matrix99",
+        easterEggs: "yes",
+      },
+    }),
+  );
+  assert.deepEqual(loadPrefs(dir).viewer, {
+    theme: "system",
+    themeLight: "github-light",
+  });
+
+  // Seeding fills absent keys atomically and rejects an invalid batch without persisting.
+  const seedDir = tmpDataDir();
+  assert.equal(seedViewerPrefs(seedDir, { theme: "system", statusBadgeStyle: "bogus" }), null);
+  assert.deepEqual(readdirSync(seedDir), []);
+  const seeded = seedViewerPrefs(seedDir, {
+    theme: "dark",
+    themeDark: "dracula",
+    themeLight: "default-light",
+    statusBadgeStyle: "matrix3",
+    easterEggs: true,
+  });
+  assert.deepEqual(seeded?.changedKeys, [
+    "viewer.theme",
+    "viewer.themeDark",
+    "viewer.themeLight",
+    "viewer.statusBadgeStyle",
+    "viewer.easterEggs",
+  ]);
+  assert.deepEqual(seeded?.prefs.viewer, {
+    theme: "dark",
+    themeDark: "dracula",
+    themeLight: "default-light",
+    statusBadgeStyle: "matrix3",
+    easterEggs: true,
+  });
+
+  // All five keys route exclusively over prefs:viewer-changed.
+  assert.deepEqual(
+    prefChangeChannels([
+      "viewer.theme",
+      "viewer.themeDark",
+      "viewer.themeLight",
+      "viewer.statusBadgeStyle",
+      "viewer.easterEggs",
+    ]),
+    new Set(["prefs:viewer-changed"]),
+  );
+});

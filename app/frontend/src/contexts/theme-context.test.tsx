@@ -1,13 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act, cleanup } from "@testing-library/react";
+import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
 import { ThemeProvider, useTheme, useThemeActions } from "./theme-context";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, getThemeById, deriveUIColors } from "@/themes";
-
-// Mock the API client module so we don't make real HTTP calls in tests
-vi.mock("@/api/client", () => ({
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
-}));
 
 function TestConsumer() {
   const { preference, themeDark, themeLight, resolved, theme } = useTheme();
@@ -78,6 +72,7 @@ describe("ThemeProvider", () => {
 
   afterEach(() => {
     cleanup();
+    delete window.runkitShell;
     vi.restoreAllMocks();
     delete document.documentElement.dataset.theme;
     // Clear inline styles set by applyThemeToDOM
@@ -409,10 +404,28 @@ describe("ThemeProvider", () => {
     });
   });
 
-  describe("API persistence", () => {
-    it("setTheme calls setThemePreference fire-and-forget with theme ID", async () => {
-      const { setThemePreference } = await import("@/api/client");
-      vi.mocked(setThemePreference).mockClear();
+  describe("Desktop App viewer-prefs sync & zero HTTP calls", () => {
+    it("applies live prefs:viewer-changed broadcasts and writes via shell without HTTP calls", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      let push: (payload: unknown) => void = () => {};
+      const set = vi.fn().mockResolvedValue({ ok: true });
+      const seed = vi.fn().mockResolvedValue({ ok: true });
+      window.runkitShell = {
+        version: "test",
+        platform: "linux",
+        prefs: {
+          get: async () => ({
+            ok: true,
+            prefs: { viewer: { theme: "dracula", themeDark: "dracula", themeLight: "solarized-light" } },
+          }),
+          set,
+          seed,
+          onViewerChange: (cb: typeof push) => {
+            push = cb;
+            return () => {};
+          },
+        },
+      };
 
       render(
         <ThemeProvider>
@@ -420,14 +433,51 @@ describe("ThemeProvider", () => {
         </ThemeProvider>,
       );
 
-      act(() => {
-        screen.getByText("Set Dracula").click();
-      });
+      await waitFor(() => expect(screen.getByTestId("theme-id").textContent).toBe("dracula"));
+      expect(screen.getByTestId("preference").textContent).toBe("dracula");
+      expect(screen.getByTestId("theme-light").textContent).toBe("solarized-light");
 
-      expect(setThemePreference).toHaveBeenCalledWith({
-        theme: "dracula",
-        themeDark: "dracula",
+      // Broadcast from another host view updates DOM live.
+      act(() => {
+        push({ viewer: { theme: "nord", themeDark: "nord", themeLight: "github-light" } });
       });
+      expect(screen.getByTestId("theme-id").textContent).toBe("nord");
+      expect(document.documentElement.style.getPropertyValue("--color-bg-primary")).toBe("#2e3440");
+
+      // Setting theme writes via shell viewer prefs and makes zero fetch calls.
+      act(() => {
+        screen.getByText("Set Light").click();
+      });
+      expect(set).toHaveBeenCalledWith("viewer.theme", "default-light");
+      expect(set).toHaveBeenCalledWith("viewer.themeLight", "default-light");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it("falls back cleanly when prefs.json holds unrecognized theme IDs", async () => {
+      window.runkitShell = {
+        version: "test",
+        platform: "linux",
+        prefs: {
+          get: async () => ({
+            ok: true,
+            prefs: { viewer: { theme: "unknown-future-theme", themeDark: "missing-dark", themeLight: "missing-light" } },
+          }),
+          set: vi.fn().mockResolvedValue({ ok: true }),
+          seed: vi.fn().mockResolvedValue({ ok: true }),
+          onViewerChange: () => () => {},
+        },
+      };
+
+      render(
+        <ThemeProvider>
+          <TestConsumer />
+        </ThemeProvider>,
+      );
+
+      await waitFor(() => expect(screen.getByTestId("preference").textContent).toBe("system"));
+      expect(screen.getByTestId("theme-dark").textContent).toBe("default-dark");
+      expect(screen.getByTestId("theme-light").textContent).toBe("default-light");
+      expect(screen.getByTestId("theme-id").textContent).toBe("default-dark");
     });
   });
 });

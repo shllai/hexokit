@@ -24,6 +24,7 @@ describe("settings address grammar", () => {
     ["hosts/list", SETTINGS_PLACES.hostsList],
     ["hosts/list/add", SETTINGS_PLACES.addHost],
     ["hosts/this-host", SETTINGS_PLACES.hostsThisHost],
+    ["hosts/host-color", SETTINGS_PLACES.hostColor],
     ["hosts/ssh-host", SETTINGS_PLACES.sshHost],
     ["hosts/mcp", SETTINGS_PLACES.mcp],
     ["hosts/openai-mcp", SETTINGS_PLACES.openaiMcp],
@@ -42,6 +43,7 @@ describe("settings address grammar", () => {
     ["remote/openai-mcp", SETTINGS_PLACES.openaiMcp],
     ["general/ssh-host", SETTINGS_PLACES.sshHost],
     ["general/instance-name", SETTINGS_PLACES.hostsList],
+    ["appearance/host-color", SETTINGS_PLACES.hostColor],
   ] as const)("maps legacy %s to new Hosts address", (legacy, expected) => {
     expect(parseSettingsAddress(legacy)).toEqual(expected);
   });

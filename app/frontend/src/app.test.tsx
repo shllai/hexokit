@@ -3151,7 +3151,7 @@ describe("terminal route grid key — SurfaceLayout keyed by server", () => {
       await act(async () => publishActiveWindow("@2"));
       await flush();
       expect(pathOf(router)).toBe("/srv/0");
-      expect(router.state.location.search).toEqual({ settings: "appearance/host-color" });
+      expect(router.state.location.search).toEqual({ settings: "hosts/host-color" });
 
       act(() => settingsRef.current?.closeSettings());
       await waitFor(() => expect(pathOf(router)).toBe("/srv/2"));

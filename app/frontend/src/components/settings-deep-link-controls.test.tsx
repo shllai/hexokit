@@ -27,8 +27,6 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@/api/client", async (importActual) => ({
   ...(await importActual<typeof import("@/api/client")>()),
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
   getDaemonAutostart: vi.fn().mockResolvedValue({ supported: true, summary: "on (boot)", platform: "linux" }),
 }));
 

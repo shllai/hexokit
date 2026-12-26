@@ -631,12 +631,12 @@ describe("useGlobalPaletteActions — Host strip actions", () => {
     document.removeEventListener(HOST_STRIP_FOCUS_EVENT, seen);
   });
 
-  it("routes Host: Change Color… to Appearance → Host color and Host: Edit… / Remove… to Settings → Hosts", () => {
+  it("routes Host: Change Color… and Host: Edit… / Remove… to Settings → Hosts", () => {
     renderHook();
     const colorEntry = captured.find((action) => action.id === "host-change-color");
     expect(colorEntry?.label).toBe("Host: Change Color…");
     act(() => colorEntry?.onSelect());
-    expect(dialogState).toEqual({ isOpen: true, activeTab: "appearance" });
+    expect(dialogState).toEqual({ isOpen: true, activeTab: "hosts" });
 
     for (const [id, label] of [
       ["host-edit", "Host: Edit…"],

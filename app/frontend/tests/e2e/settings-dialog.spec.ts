@@ -133,12 +133,13 @@ test.describe("Settings dialog", () => {
    * Proves: the "Settings: Open" palette action opens the single
    * AppLayout-mounted dialog on a server route ON THE GENERAL TAB (the
    * default), the General tab shows its topic-grouped controls (Behaviour,
-   * Notifications) without Identity, clicking the Appearance tab reveals its
-   * controls (accent color, the inline theme picker — a trigger naming the
+   * Notifications) without Identity, clicking the Appearance tab reveals
+   * viewer-only controls (the inline theme picker — a trigger naming the
    * active theme that opens a search-field popover listing themes with both
-   * preferred slots checked — and terminal font), and Escape is layered: with
-   * the theme popover open it closes only the popover; a second Escape closes
-   * the dialog (keyboard-first contract).
+   * preferred slots checked — status badge style, and terminal font) with zero
+   * host-scoped settings, Host color lives on the Hosts tab, and Escape is
+   * layered: with the theme popover open it closes only the popover; a second
+   * Escape closes the dialog (keyboard-first contract).
    *
    * Steps:
    * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
@@ -147,13 +148,15 @@ test.describe("Settings dialog", () => {
    *    `aria-selected`.
    * 4. Assert the browser scope strip, Behaviour switch, and Notifications topic render,
    *    while Identity (`Instance name` / `SSH host`) is absent from General.
-   * 5. Click the Appearance tab; assert the `Host color` swatch radiogroup
-   *    and the theme trigger render while the Themes listbox stays hidden
-   *    (collapsed at rest); click the trigger and assert the search combobox
-   *    and listbox open with exactly two `Current theme` checks (the dark and
-   *    light preferred slots); assert the `Increase terminal font` button
-   *    renders.
-   * 6. Press Escape; assert the theme popover closed while the dialog stayed
+   * 5. Click the Hosts tab; assert the `Host color` swatch radiogroup is
+   *    visible there.
+   * 6. Click the Appearance tab; assert zero host-scoped settings and zero
+   *    `Host color` radiogroup render there; assert the theme trigger renders
+   *    while the Themes listbox stays hidden (collapsed at rest); click the
+   *    trigger and assert the search combobox and listbox open with exactly
+   *    two `Current theme` checks (the dark and light preferred slots);
+   *    assert the `Increase terminal font` button renders.
+   * 7. Press Escape; assert the theme popover closed while the dialog stayed
    *    open; press Escape again and assert the dialog is gone.
    */
   test("palette opens the dialog on the General tab; the Appearance tab carries the rest (260818-bncw)", async ({ page }) => {
@@ -176,12 +179,17 @@ test.describe("Settings dialog", () => {
     await expect(dialog.getByRole("switch", { name: "Auto-name tabs" })).toBeVisible();
     await expect(dialog.getByRole("region", { name: "Notifications" })).toBeVisible();
 
-    // The Appearance tab has topic groups with their own marks. The theme control is the
-    // shared searchable picker (260819-qkow): at rest a trigger names the
-    // ACTIVE theme; clicking it opens the search field with the list in a
-    // popover, where both preferred slots (dark + light) carry a check.
-    await dialog.getByRole("tab", { name: "Appearance" }).click();
+    await dialog.getByRole("tab", { name: "Hosts" }).click();
     await expect(dialog.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
+
+    // The Appearance tab is 100% viewer-scoped (zero host-scoped controls).
+    // The theme control is the shared searchable picker (260819-qkow): at rest
+    // a trigger names the ACTIVE theme; clicking it opens the search field
+    // with the list in a popover, where both preferred slots (dark + light)
+    // carry a check.
+    await dialog.getByRole("tab", { name: "Appearance" }).click();
+    await expect(dialog.getByRole("radiogroup", { name: "Host color" })).toHaveCount(0);
+    await expect(dialog.getByRole("tabpanel").locator('[data-setting-scope="host"]')).toHaveCount(0);
     const themeTrigger = dialog.getByTestId("theme-picker-trigger");
     await expect(themeTrigger).toBeVisible();
     await expect(dialog.getByRole("listbox", { name: "Themes" })).not.toBeVisible();
@@ -356,7 +364,7 @@ test.describe("Settings dialog", () => {
    * 1. Set a narrow viewport and reduced motion, and open Settings on General.
    * 2. Check that the scope buttons share a horizontal row and retain their descriptions.
    * 3. Tab to the local scope and press Space. Check the host row is dimmed with a gutter and remains editable.
-   * 4. Switch to Appearance and confirm a local row stays visible. Press Enter to clear the spotlight.
+   * 4. Switch to Appearance and confirm local rows stay un-dimmed; switch to Hosts and confirm host rows dim. Press Enter to clear the spotlight.
    */
   test("browser scope spotlight is keyboard operable on narrow screens", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
@@ -386,6 +394,7 @@ test.describe("Settings dialog", () => {
 
     await dialog.getByRole("tab", { name: "Appearance" }).click();
     await expect(dialog.locator("[data-setting-scope=local]").first()).toHaveCSS("opacity", "1");
+    await dialog.getByRole("tab", { name: "Hosts" }).click();
     await expect(dialog.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "0.28");
     await local.focus();
     await page.keyboard.press("Enter");
@@ -410,10 +419,11 @@ test.describe("Settings dialog", () => {
    *    pane header.
    * 3. `openPalette` → type `Settings: Open` → Enter.
    * 4. Assert the `Settings` dialog is visible with both scope sections.
-   * 5. Press Shift+Ctrl+/ → the dialog stays open on the Shortcuts tab
-   *    (`settings-shortcuts-panel` visible); assert the add-flow button is
-   *    absent and the TMUX empty state renders.
-   * 6. Press Shift+Ctrl+/ again → the dialog closes.
+   * 5. Press the `shortcuts-overlay` chord (`Meta+Slash` on macOS,
+   *    `Shift+Control+Slash` elsewhere) → the dialog stays open on the
+   *    Shortcuts tab (`settings-shortcuts-panel` visible); assert the add-flow
+   *    button is absent and the TMUX empty state renders.
+   * 6. Press the `shortcuts-overlay` chord again → the dialog closes.
    * 7. Finally: `POST /api/boards/<name>/unpin` so the board does not outlive
    *    the run.
    */
@@ -439,9 +449,10 @@ test.describe("Settings dialog", () => {
       await expect(dialog.getByRole("region", { name: "Behaviour" })).toBeVisible();
 
       // The board shell's `shortcuts-overlay` chord handler resolves the same
-      // global entry: ⇧Ctrl+/ switches the open dialog to the Shortcuts tab
+      // global entry: pressing it switches the open dialog to the Shortcuts tab
       // here too, and re-firing closes (260818-bncw three-state toggle).
-      await page.keyboard.press("Shift+Control+Slash");
+      const shortcutsChord = process.platform === "darwin" ? "Meta+Slash" : "Shift+Control+Slash";
+      await page.keyboard.press(shortcutsChord);
       await expect(dialog.getByRole("tab", { name: "Shortcuts" })).toHaveAttribute(
         "aria-selected",
         "true",
@@ -453,7 +464,7 @@ test.describe("Settings dialog", () => {
         page.getByText("+ bind a key to a palette action or riff preset…"),
       ).toHaveCount(0);
       await expect(page.getByTestId("tmux-section").getByText("No workspace running")).toBeVisible();
-      await page.keyboard.press("Shift+Control+Slash");
+      await page.keyboard.press(shortcutsChord);
       await expect(dialog).toHaveCount(0);
     } finally {
       // Unpin so the board (and its _rk-pin-* session) does not outlive the run.
@@ -662,26 +673,19 @@ test.describe("Settings dialog", () => {
   });
 
   /**
-   * Proves: the General tab's curated `Easter eggs` switch (Behaviour,
-   * directly after Auto-name tabs) persists through the live API: clicking it
-   * POSTs the negation of its current value which `GET /api/settings` then
-   * serves back, and clicking again round-trips to the initial value. The
-   * initial `aria-checked` is read, not assumed — interactive `just pw` runs
-   * against the developer's real config, which may already carry
-   * `easter_eggs: false`. The restore runs in a `finally` so the per-run
-   * config root is left as found even on failure.
+   * Proves: the General tab's `Easter eggs` switch (Behaviour, viewer-scoped)
+   * persists client-side to `localStorage` (`hexokit-easter-eggs`) without
+   * issuing a `POST /api/settings` write, and survives a page reload.
    *
    * Steps:
    * 1. Navigate to `/rk-test-e2e` and wait for the Connected indicator.
    * 2. Open the dialog via the top-bar gear; assert the General tab is
-   *    selected and read the `Easter eggs` switch's `aria-checked` as the
-   *    initial value.
-   * 3. Click the switch; poll `GET /api/settings` until its `easter_eggs`
-   *    entry reads the negation.
-   * 4. Finally: if the switch moved, click it back and poll
-   *    `GET /api/settings` until the entry reads the initial value again.
+   *    selected and the `Easter eggs` row carries `data-setting-scope="local"`.
+   * 3. Click the switch off (`false`); verify `hexokit-easter-eggs` is
+   *    `"false"` in `localStorage` and survives a page reload.
+   * 4. Finally: toggle the switch back on (`true`) and remove the test key.
    */
-  test("the General tab's Easter eggs switch persists through the live API (and restores)", async ({ page }) => {
+  test("the General tab's Easter eggs switch persists client-side and survives reload", async ({ page }) => {
     await gotoServerReady(page, TMUX_SERVER);
 
     await page.getByRole("button", { name: "Open settings" }).click();
@@ -693,21 +697,27 @@ test.describe("Settings dialog", () => {
     );
 
     const toggle = dialog.locator("#settings-easter-eggs");
-    const initial = (await toggle.getAttribute("aria-checked")) === "true";
+    await expect(toggle.locator("xpath=ancestor::*[@data-setting-scope][1]")).toHaveAttribute(
+      "data-setting-scope",
+      "local",
+    );
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
 
     try {
       await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
       await expect
-        .poll(() => pollSetting(page, "easter_eggs"), { timeout: 5_000 })
-        .toBe(!initial);
+        .poll(() => page.evaluate(() => localStorage.getItem("hexokit-easter-eggs")))
+        .toBe("false");
+
+      await page.reload();
+      await expectDialogOpen(page);
+      await expect(page.getByRole("dialog", { name: "Settings" }).locator("#settings-easter-eggs")).toHaveAttribute(
+        "aria-checked",
+        "false",
+      );
     } finally {
-      // Restore the prior value so the run leaves the config root as found.
-      if ((await toggle.getAttribute("aria-checked")) === (initial ? "false" : "true")) {
-        await toggle.click();
-        await expect
-          .poll(() => pollSetting(page, "easter_eggs"), { timeout: 5_000 })
-          .toBe(initial);
-      }
+      await page.evaluate(() => localStorage.removeItem("hexokit-easter-eggs"));
     }
   });
 
@@ -882,15 +892,16 @@ test.describe("Settings dialog", () => {
 
   /**
    * Proves: opening pushes the settings search entry so Back closes the
-   * overlay, while a direct deep link resolves its row and survives reload.
+   * overlay, while a legacy `?settings=appearance/host-color` deep link
+   * redirects to the Hosts tab's host-color row and survives reload.
    *
    * Steps:
    * 1. Navigate to the workspace, open the gear, and assert General plus the
    *    gear's pressed state.
    * 2. Go Back and assert the overlay and `settings` search key are gone.
-   * 3. Navigate directly to `?settings=appearance/host-color`; assert the
-   *    Appearance row is visible and focused within the host-color grid.
-   * 4. Reload and assert the same address and row remain.
+   * 3. Navigate directly to legacy `?settings=appearance/host-color`; assert the
+   *    Hosts tab is selected and the host-color grid is visible and focused.
+   * 4. Reload and assert the Hosts tab and host-color grid remain.
    */
   test("Back closes a pushed open, and a deep link resolves and survives reload", async ({ page }) => {
     await gotoServerReady(page, TMUX_SERVER);
@@ -906,12 +917,13 @@ test.describe("Settings dialog", () => {
     await page.goto(`/${TMUX_SERVER}?settings=appearance/host-color`);
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
     const grid = dialog.getByRole("radiogroup", { name: "Host color" });
     await expect(grid).toBeVisible();
     await expect.poll(() => grid.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 
     await page.reload();
-    await expect(dialog.getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
     await expect(dialog.getByRole("radiogroup", { name: "Host color" })).toBeVisible();
     expect(new URL(page.url()).searchParams.get("settings")).toBe("appearance/host-color");
   });
@@ -1025,7 +1037,7 @@ test.describe("Settings dialog", () => {
   /**
    * Proves: clicking the active square in the titlebar host strip is a no-op
    * (no popover opens), while the self row's color square in `Settings → Hosts`
-   * opens `HostSwatchPopover` whose `More in Settings` link opens `Appearance →
+   * opens `HostSwatchPopover` whose `More in Settings` link opens `Hosts →
    * Host color` matching the palette (`Settings: Host color` / `Host: Change Color…`),
    * and `Settings: Strip appearance` opens `Appearance → Titlebar`.
    *

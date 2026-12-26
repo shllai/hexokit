@@ -19,10 +19,7 @@ import {
 import { SETTINGS_PLACES, serializeSettingsAddress } from "@/lib/settings-address";
 import { HOST_MENU_OPEN_EVENT, HOST_STRIP_FOCUS_EVENT, SHELL_STRIP_MARKER_CLASS } from "@/lib/shell-strip";
 
-// ThemeProvider makes no real HTTP calls in tests.
 vi.mock("@/api/client", () => ({
-  getThemePreference: vi.fn().mockRejectedValue(new Error("no API in test")),
-  setThemePreference: vi.fn().mockResolvedValue(undefined),
   getHealth: vi.fn().mockResolvedValue({ status: "ok", hostname: "box", sshUser: "sahil", os: "linux" }),
 }));
 
@@ -1327,6 +1324,7 @@ function squaresBridge(opts: SquaresBridgeOptions = {}) {
   const switchFn = vi.fn(() => Promise.resolve({ ok: true }));
   const reorder = vi.fn((): Promise<unknown> => Promise.resolve({ ok: true }));
   const add = vi.fn(() => Promise.resolve({ ok: true }));
+  const prefsListeners = new Set<(p: unknown) => void>();
   const pushed: {
     changed?: () => void;
     attached?: (p: unknown) => void;
@@ -1367,8 +1365,14 @@ function squaresBridge(opts: SquaresBridgeOptions = {}) {
             ...(opts.prefsChanged
               ? {
                   onChange: (cb: (p: unknown) => void) => {
-                    pushed.prefs = cb;
-                    return off;
+                    prefsListeners.add(cb);
+                    pushed.prefs = (p: unknown) => {
+                      for (const listener of prefsListeners) listener(p);
+                    };
+                    return () => {
+                      prefsListeners.delete(cb);
+                      off();
+                    };
                   },
                 }
               : {}),

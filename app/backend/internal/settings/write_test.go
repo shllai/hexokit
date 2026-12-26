@@ -180,7 +180,7 @@ func TestLoadTelemetryPreferenceDistinguishesUnreadableConfig(t *testing.T) {
 			if preference, err := LoadTelemetryPreference(); err == nil || preference {
 				t.Fatalf("unreadable config preference = %+v, %v", preference, err)
 			}
-			if got := Load(); !got.TelemetryEnabled || got.Theme != Default().Theme {
+			if got := Load(); !got.TelemetryEnabled || got.LogLevel != Default().LogLevel {
 				t.Fatalf("legacy Load fallback changed: %+v", got)
 			}
 		})
