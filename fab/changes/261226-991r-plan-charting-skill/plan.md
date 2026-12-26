@@ -81,36 +81,44 @@ HexoKit SHALL provide a static-only markdown topic page at `docs/site/skill/plan
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `docs/site/skill/plan.md` exists, is static-only and ≤ 250 lines, is byte-identical to `app/backend/cmd/xk/skill/plan.md`, and is synced by `scripts/sync-skill.sh`
-- [ ] A-002 R1: `docs/site/skill/plan.md` covers plan drafting (Goal + Policy fields, single-owner `kind`s, `1 build leaf = 1 repo = 1 PR` + Parent → Sub-Issues, `blocks` edges), Chart in Tab (`## Result`, `## Options`, confirmation guardrail, never-mark-AI-`Done`), fog graduation via `xk plan propose` (`Backlog`-only), the full `xk plan` CLI surface, and `/plan/<slugId>` + `/<workspace>?plan=queue` URLs
-- [ ] A-003 R1: `docs/site/skill.md` indexes `` `xk skill plan` `` in `## Topics`, stays ≤ 200 lines, and matches `app/backend/cmd/xk/skill/skill.md` byte-for-byte
-- [ ] A-004 R2: `xk skill plan` prints `docs/site/skill/plan.md` byte-identical with empty stderr and exit `0`; `xk skill topics`, `xk skill --help`, and `internal/mcp/policy.go`'s `skillTopicIDs` include `"plan"` in sorted order
-- [ ] A-005 R3: `BuildChartPacket` includes the `xk skill plan` pointer in `## Chart Rule` while passing `TestBuildChartPacketContent` and `TestBuildChartPacketCap`
+- [x] A-001 R1: `docs/site/skill/plan.md` exists, is static-only and ≤ 250 lines, is byte-identical to `app/backend/cmd/xk/skill/plan.md`, and is synced by `scripts/sync-skill.sh` — verified (168 lines, `cmp` byte-identical, `scripts/sync-skill.sh` zero diff)
+- [x] A-002 R1: `docs/site/skill/plan.md` covers plan drafting (Goal + Policy fields, single-owner `kind`s, `1 build leaf = 1 repo = 1 PR` + Parent → Sub-Issues, `blocks` edges), Chart in Tab (`## Result`, `## Options`, confirmation guardrail, never-mark-AI-`Done`), fog graduation via `xk plan propose` (`Backlog`-only), the full `xk plan` CLI surface, and `/plan/<slugId>` + `/<workspace>?plan=queue` URLs — verified by inspection and `TestPlanTopicRules`
+- [x] A-003 R1: `docs/site/skill.md` indexes `` `xk skill plan` `` in `## Topics`, stays ≤ 200 lines, and matches `app/backend/cmd/xk/skill/skill.md` byte-for-byte — verified (138 lines, `cmp` byte-identical, `TestSkillCoreIndexesEveryTopic`)
+- [x] A-004 R2: `xk skill plan` prints `docs/site/skill/plan.md` byte-identical with empty stderr and exit `0`; `xk skill topics`, `xk skill --help`, and `internal/mcp/policy.go`'s `skillTopicIDs` include `"plan"` in sorted order — verified (`TestSkillTopicsPrintByteIdentical/plan`, `TestSkillReservedTopicsEnumerates`, `TestSkillHelpEnumeratesTopics`, `TestSkillTopicEnumMatchesTopics`)
+- [x] A-005 R3: `BuildChartPacket` includes the `xk skill plan` pointer in `## Chart Rule` while passing `TestBuildChartPacketContent` and `TestBuildChartPacketCap` — verified (`just test-backend -count=1 ./internal/planmachine`)
 
 ### Behavioral Correctness
 
-- [ ] A-006 R4: `TestSkillTopicCommandsResolve` resolves every fenced `xk plan …` command and flag in `docs/site/skill/plan.md` against `newRootCmd()` with zero errors
-- [ ] A-007 R4: `TestPlanTopicRules` pins the Plan Machine invariants, Chart in Tab guardrails, fog graduation rules, CLI verbs, and `/plan/` URLs
+- [x] A-006 R4: `TestSkillTopicCommandsResolve` resolves every fenced `xk plan …` command and flag in `docs/site/skill/plan.md` against `newRootCmd()` with zero errors — verified (`TestSkillTopicCommandsResolve/plan` passed)
+- [x] A-007 R4: `TestPlanTopicRules` pins the Plan Machine invariants, Chart in Tab guardrails, fog graduation rules, CLI verbs, and `/plan/` URLs — verified (`TestPlanTopicRules` passed)
 
 ### Scenario Coverage
 
-- [ ] A-008 R5: `app/backend/tests/demo/plan-skill.demo` runs cleanly via `just demo plan-skill --before` and captures Before/After transcripts for `xk skill topics`, `xk skill plan`, `xk skill --help`, and `xk skill bogus`
+- [x] A-008 R5: `app/backend/tests/demo/plan-skill.demo` runs cleanly via `just demo plan-skill --before` and captures Before/After transcripts for `xk skill topics`, `xk skill plan`, `xk skill --help`, and `xk skill bogus` — verified (`.demo/plan-skill-{before,after}-cli.md` generated cleanly)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-009 R2: `xk skill bogus` exits `2` with empty stdout and stderr naming the updated valid topics list including `plan`; `skill_topic` rejects unknown/reserved topic names as before
+- [x] A-009 R2: `xk skill bogus` exits `2` with empty stdout and stderr naming the updated valid topics list including `plan`; `skill_topic` rejects unknown/reserved topic names as before — verified (`TestSkillUnknownTopicFailsFast`, `TestSkillReservedTopicsNameStaysReserved`, `./internal/mcp`)
 
 ### Code Quality
 
-- [ ] A-010 Pattern consistency: New embed declaration, sync entry, test table rows, and topic page prose follow the exact conventions of sibling topics (`conductor.md`, `address.md`, `restore.md`)
-- [ ] A-011 No unnecessary duplication: Reuses `skillTopics`, `skillTopicNames()`, `scripts/sync-skill.sh`, and `assertSkillTopicExamples` without duplicating validation or embedding logic
-- [ ] A-012 Verification discipline: `just test-backend` and `just lint` (Go) pass without regressions
+- [x] A-010 Pattern consistency: New embed declaration, sync entry, test table rows, and topic page prose follow the exact conventions of sibling topics (`conductor.md`, `address.md`, `restore.md`) — verified
+- [x] A-011 No unnecessary duplication: Reuses `skillTopics`, `skillTopicNames()`, `scripts/sync-skill.sh`, and `assertSkillTopicExamples` without duplicating validation or embedding logic — verified
+- [x] A-012 Verification discipline: `just test-backend` and `just lint` (Go) pass without regressions — verified (`./cmd/xk` skill/plan/mcp tests, `./internal/mcp`, `./internal/planmachine`, and `just lint` with 0 issues)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds a new static skill topic page and chart-packet pointer without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `docs/site/skill/plan.md:165` — Gotchas bullet cites `WAITING_CAPACITY` as a bucket returned by `xk plan show` and `xk plan frontier`, but those CLI commands call `linear.ComputeFrontier` which never emits `WAITING_CAPACITY`; capacity holds appear in `xk plan tick --dry-run` (`waiting_capacity`) and `GET /api/plans/{id}` (`WAITING_CAPACITY`).
 
 ## Assumptions
 
