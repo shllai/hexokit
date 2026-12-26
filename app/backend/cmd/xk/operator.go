@@ -286,11 +286,6 @@ func runOperator(cmd *cobra.Command, opts operatorOpts) error {
 }
 
 func ensureHostOperator(ctx context.Context, server, daemonSession, windowDir, root, rung, workers string) (operatorReceipt, riff.ResolvedAgent, error) {
-	if rung == dirRungState {
-		if err := os.MkdirAll(windowDir, 0o700); err != nil {
-			return operatorReceipt{}, riff.ResolvedAgent{}, fmt.Errorf("xk operator: create working directory: %w", err)
-		}
-	}
 	lock, err := os.Open(tmux.SocketDir())
 	if err != nil {
 		return operatorReceipt{}, riff.ResolvedAgent{}, fmt.Errorf("xk operator: open tmux socket directory: %w", err)
@@ -306,6 +301,12 @@ func ensureHostOperator(ctx context.Context, server, daemonSession, windowDir, r
 	}
 	if window != "" {
 		return operatorReceipt{Server: server, Window: window, Pane: pane}, riff.ResolvedAgent{}, nil
+	}
+
+	if rung == dirRungState {
+		if err := os.MkdirAll(windowDir, 0o700); err != nil {
+			return operatorReceipt{}, riff.ResolvedAgent{}, fmt.Errorf("xk operator: create working directory: %w", err)
+		}
 	}
 
 	deadline, _ := ctx.Deadline()

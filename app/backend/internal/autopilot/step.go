@@ -178,14 +178,11 @@ func StatusHost(ctx context.Context, statePath string, envForWorkspace func(work
 	seen := make(map[string]bool)
 	var workspaces []string
 	for _, a := range st.Attempts {
-		ws := a.Workspace
-		if ws == "" {
-			ws = operator.DefaultServer
+		if a.Workspace == "" || seen[a.Workspace] {
+			continue
 		}
-		if !seen[ws] {
-			seen[ws] = true
-			workspaces = append(workspaces, ws)
-		}
+		seen[a.Workspace] = true
+		workspaces = append(workspaces, a.Workspace)
 	}
 	sort.Strings(workspaces)
 
@@ -196,6 +193,7 @@ func StatusHost(ctx context.Context, statePath string, envForWorkspace func(work
 
 	allComplete := true
 	var totalErr error
+	seenMerge := make(map[string]bool)
 	for _, ws := range workspaces {
 		env, envErr := envForWorkspace(ws)
 		if envErr != nil {
@@ -209,7 +207,12 @@ func StatusHost(ctx context.Context, statePath string, envForWorkspace func(work
 			allComplete = false
 		}
 		out.SummaryItems = append(out.SummaryItems, wsRes.SummaryItems...)
-		out.MergeOrder = append(out.MergeOrder, wsRes.MergeOrder...)
+		for _, m := range wsRes.MergeOrder {
+			if !seenMerge[m] {
+				seenMerge[m] = true
+				out.MergeOrder = append(out.MergeOrder, m)
+			}
+		}
 		if lookupErr != nil {
 			totalErr = errors.Join(totalErr, lookupErr)
 		}

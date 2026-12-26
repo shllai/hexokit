@@ -331,7 +331,7 @@ func TestAutoName_AdvanceFansOutDetached(t *testing.T) {
 		server, subject, operator string
 	}
 	calls := make(chan call, 1)
-	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
+	tr.deliver = func(ctx context.Context, server, _ string, subject, operator *tmux.WindowInfo) error {
 		calls <- call{server, subject.WindowID, operator.WindowID}
 		return nil
 	}
@@ -374,8 +374,8 @@ func TestAutoName_DeliverBusyOperatorSkipsInjection(t *testing.T) {
 
 	tr, _ := newTestAutoNameTracker()
 	results := make(chan error, 1)
-	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		err := s.deliverOperatorRequest(ctx, server, server, subject, operator, operatorTemplates["fix-tab-name"], "")
+	tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
+		err := s.deliverOperatorRequest(ctx, server, opServer, subject, operator, operatorTemplates["fix-tab-name"], "")
 		results <- err
 		return err
 	}
@@ -414,8 +414,8 @@ func TestAutoName_DeliverIdleOperatorInjects(t *testing.T) {
 
 	tr, _ := newTestAutoNameTracker()
 	results := make(chan error, 1)
-	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		err := s.deliverOperatorRequest(ctx, server, server, subject, operator, operatorTemplates["fix-tab-name"], "")
+	tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
+		err := s.deliverOperatorRequest(ctx, server, opServer, subject, operator, operatorTemplates["fix-tab-name"], "")
 		results <- err
 		return err
 	}
@@ -503,8 +503,8 @@ func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
 	tr, _ := newTestAutoNameTracker()
 	done := make(chan error, 1)
 	deliver := s.autoNameDeliver()
-	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		err := deliver(ctx, server, subject, operator)
+	tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
+		err := deliver(ctx, server, opServer, subject, operator)
 		done <- err
 		return err
 	}
@@ -525,5 +525,80 @@ func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
 	}
 	if !strings.Contains(ops.setAgentBufferText, "tmux -L work rename-window -t @7") {
 		t.Errorf("prompt missing -L work:\n%s", ops.setAgentBufferText)
+	}
+}
+
+func TestAutoName_CrossServerNeverInjectsSubjectPaneWhenHostOperatorGoneOrFetchFails(t *testing.T) {
+	hostSess := []sessions.ProjectSession{{
+		Name: "_rk-operator",
+		Windows: []tmux.WindowInfo{{
+			WindowID: "@9", Name: "operator", Role: "operator", AgentState: "idle",
+			Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, AgentProvider: "claude", AgentSessionRef: testTranscriptRef}},
+		}},
+	}}
+	workWin := &tmux.WindowInfo{
+		WindowID: "@7", Name: "work-tab", WorktreePath: "/src/work",
+		Panes:      []tmux.PaneInfo{{PaneID: "%7", IsActive: true, Command: "claude"}},
+		AgentState: "active",
+	}
+	// Note: work also has an unrelated pane %9 on window @99 (no RoleOperator)
+	// sharing the same pane ID as rk-daemon's Host Operator!
+	unrelatedWin := tmux.WindowInfo{
+		WindowID: "@99", Name: "unrelated", WorktreePath: "/src/work",
+		Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, Command: "zsh"}},
+	}
+
+	for _, tc := range []struct {
+		name      string
+		daemonRes []sessions.ProjectSession
+		daemonErr error
+	}{
+		{"host operator disappeared", []sessions.ProjectSession{{Name: "rk-daemon"}}, nil},
+		{"rk-daemon FetchSessions fails", nil, errors.New("daemon socket gone")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sf := &flakyFetcher{
+				result: map[string][]sessions.ProjectSession{
+					"rk-daemon": tc.daemonRes,
+					"work":      {{Name: "s1", Windows: []tmux.WindowInfo{*workWin, unrelatedWin}}},
+				},
+				fail: map[string]bool{},
+			}
+			if tc.daemonErr != nil {
+				sf.fail["rk-daemon"] = true
+			}
+			ops := &mockTmuxOps{}
+			s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
+
+			tr, _ := newTestAutoNameTracker()
+			done := make(chan error, 1)
+			deliver := s.autoNameDeliver()
+			tr.deliver = func(ctx context.Context, server, opServer string, subject, operator *tmux.WindowInfo) error {
+				err := deliver(ctx, server, opServer, subject, operator)
+				done <- err
+				return err
+			}
+
+			// First observe Host Operator on rk-daemon, then simulate disappearance/failure
+			// before the work busy->idle transition fires.
+			tr.advance("rk-daemon", windowsInSessions(hostSess))
+			workWin.AgentState = "active"
+			tr.advance("work", []*tmux.WindowInfo{workWin})
+			workWin.AgentState = "idle"
+			tr.advance("work", []*tmux.WindowInfo{workWin})
+
+			select {
+			case err := <-done:
+				var rej *operatorReject
+				if !errors.As(err, &rej) || rej.status != http.StatusNotFound {
+					t.Fatalf("err = %v, want 404 operatorReject", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("deliver was not called")
+			}
+			if len(ops.agentSendCalls) != 0 {
+				t.Fatalf("must not inject into subjectServer when rk-daemon Host Operator is unavailable: %v", ops.agentSendCalls)
+			}
+		})
 	}
 }

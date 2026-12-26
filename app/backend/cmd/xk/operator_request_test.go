@@ -212,6 +212,28 @@ func TestOperatorRequestServerScopedHappyPath(t *testing.T) {
 	}
 }
 
+func TestOperatorRequestOmittingServerInsideDaemonFallsBackToDefault(t *testing.T) {
+	rec := &operatorRequestRecorder{t: t, status: http.StatusOK, body: `{"ok":true}`}
+	srv := rec.server()
+	defer srv.Close()
+	pointConfigAt(t, srv.URL)
+	stubOperatorRequestTMUX(t, "/tmp/tmux-1000/rk-daemon,123,0")
+
+	if _, _, err := runOperatorRequestCmd(t, "brief-me"); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if rec.gotQuery != "server=default" {
+		t.Errorf("query inside rk-daemon without -L = %q, want server=default", rec.gotQuery)
+	}
+
+	if _, _, err := runOperatorRequestCmd(t, "brief-me", "-L", "rk-daemon"); err != nil {
+		t.Fatalf("explicit -L rk-daemon err = %v", err)
+	}
+	if rec.gotQuery != "server=rk-daemon" {
+		t.Errorf("query with explicit -L rk-daemon = %q, want server=rk-daemon", rec.gotQuery)
+	}
+}
+
 // TestOperatorRequestSessionFlagOnAcceptor: update-annotations accepts
 // --session and the body carries it.
 func TestOperatorRequestSessionFlagOnAcceptor(t *testing.T) {

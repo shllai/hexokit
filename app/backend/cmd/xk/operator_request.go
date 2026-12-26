@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hexokit/api"
+	"hexokit/internal/daemon"
 	"hexokit/internal/validate"
 
 	"github.com/spf13/cobra"
@@ -195,6 +196,9 @@ func runOperatorRequest(cmd *cobra.Command, args []string, opts operatorRequestO
 		}
 	} else {
 		server = cliServerLabel(operatorOriginalTMUXFor(cmdContext(cmd)))
+		if server == daemon.ServerSocket {
+			server = "default"
+		}
 	}
 
 	return postOperatorRequest(cmd, sink, *tmpl, window, opts.text, opts.session, server, opts.asJSON)

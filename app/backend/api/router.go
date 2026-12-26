@@ -606,23 +606,34 @@ func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
 // operator-request delivery core (fact derivation, busy gate, pane resolution,
 // injection — the same path the HTTP endpoint takes), always with the
 // fix-tab-name template. Resolves the Host Operator on rk-daemon first,
-// falling back to the snapshot's local operator when rk-daemon has none.
-func (s *Server) autoNameDeliver() func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-	return func(ctx context.Context, subjectServer string, subject, operator *tmux.WindowInfo) error {
-		operatorServer := subjectServer
+// falling back only to a verified local RoleOperator on subjectServer (never
+// reusing rk-daemon's WindowInfo against subjectServer).
+func (s *Server) autoNameDeliver() func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
+	return func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
+		resolvedServer := operatorServer
 		resolvedOp := operator
 		if subjectServer != daemon.ServerSocket {
 			if hostSess, err := s.sessions.FetchSessions(ctx, daemon.ServerSocket); err == nil {
 				if hostOp := findOperatorWindow(hostSess); hostOp != nil {
-					operatorServer = daemon.ServerSocket
-					resolvedOp = hostOp
+					return s.deliverOperatorRequest(ctx, subjectServer, daemon.ServerSocket, subject, hostOp, operatorTemplates["fix-tab-name"], "")
 				}
+			}
+			// Host Operator on rk-daemon is absent or unreachable. Never reuse
+			// rk-daemon's WindowInfo against subjectServer; verify a local
+			// RoleOperator on subjectServer before falling back.
+			if resolvedServer == daemon.ServerSocket {
+				subjSess, err := s.sessions.FetchSessions(ctx, subjectServer)
+				if err != nil {
+					return &operatorReject{http.StatusNotFound, "no operator on this server"}
+				}
+				resolvedOp = findOperatorWindow(subjSess)
+				resolvedServer = subjectServer
 			}
 		}
 		if resolvedOp == nil {
 			return &operatorReject{http.StatusNotFound, "no operator on this server"}
 		}
-		return s.deliverOperatorRequest(ctx, subjectServer, operatorServer, subject, resolvedOp, operatorTemplates["fix-tab-name"], "")
+		return s.deliverOperatorRequest(ctx, subjectServer, resolvedServer, subject, resolvedOp, operatorTemplates["fix-tab-name"], "")
 	}
 }
 

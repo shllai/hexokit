@@ -709,7 +709,7 @@ func (h *sseHub) getAutoName() *autoNameTracker {
 // tracker whose deliver closure closes over deliver (nil deliver = tracking
 // without fan-out, the test-hub shape). Enabling builds a NEW tracker — prior
 // in-memory cooldowns drop, matching the documented process-memory semantics.
-func (h *sseHub) setAutoName(enabled bool, deliver func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error) {
+func (h *sseHub) setAutoName(enabled bool, deliver func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error) {
 	h.autoNameMu.Lock()
 	defer h.autoNameMu.Unlock()
 	if !enabled {

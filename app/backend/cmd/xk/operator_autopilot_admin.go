@@ -18,7 +18,7 @@ unknown id. Engine state and the projection are updated under the pass lock, the
 one pass runs.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          machine-readable envelope on stdout
 
@@ -43,7 +43,7 @@ func newOperatorAutopilotResumeCmd() *cobra.Command {
 projection, then run one pass.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          machine-readable envelope on stdout
 
@@ -90,7 +90,7 @@ error: a live pane is not held by a flag (stop its agent instead). An already
 paused item is a no-op.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --json          machine-readable envelope on stdout
 
 Examples:

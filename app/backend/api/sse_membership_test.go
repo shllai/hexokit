@@ -640,7 +640,7 @@ func TestSSEHeadlessManagedTrackersAdvance(t *testing.T) {
 		return nil
 	}
 	hub.autoName.now = clock
-	hub.autoName.deliver = func(_ context.Context, _ string, subject, _ *tmux.WindowInfo) error {
+	hub.autoName.deliver = func(_ context.Context, _, _ string, subject, _ *tmux.WindowInfo) error {
 		named <- subject.WindowID
 		return nil
 	}

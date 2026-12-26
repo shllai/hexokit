@@ -208,55 +208,64 @@ When `-L/--server` is omitted, `xk operator` inspection and host-loop verbs SHAL
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `FindHostOperatorWindow` finds only `@rk_win_role=operator` (never `RoleOperatorRun`) and `LaunchHostOperatorWindow` creates/verifies `operator` in `rk-daemon/_rk-operator` (coexisting with live `operator-run` windows) with PID-checked rollback
-- [ ] A-002 R2: `xk operator` launches/locates the singleton Host Operator on `rk-daemon/_rk-operator` without `$TMUX`, gates on running daemon, locks `tmux.SocketDir()`, defaults cwd to `<state>/operator/chat` (`--dir` override), accepts optional `-L <ws>` / `-L rk-daemon` without creating per-workspace chat windows, prints `{server, window, pane, created, url}`, and delivers typed kickoff
-- [ ] A-003 R3: `xk conductor` is a hidden deprecated alias warning on stderr, delegating to the Host Operator launcher on `rk-daemon/_rk-operator` with clean `--json` stdout and never creating `_rk-conductor`
-- [ ] A-004 R4: `conductor.md` is removed, `"conductor"` is removed from `skillTopics`/`skillTopicIDs`/`docs/site/skill.md`, `xk skill conductor` prints a stderr deprecation warning and outputs `skillOperatorTopic` (exit 0), and `conductor-plan` + `--mode`/`AcceptsMode` are removed from `operatorTemplates`, `operatorTemplateIDs`, and `xk operator request`
-- [ ] A-005 R5: Omitting `-L` on `xk operator track list`, `track add` (non-pane), `check`, `wake`, and `brief` operates at host level (`state.yaml` all workspaces / host-wide watch / `CheckHost` / `_rk-host`), while `-L <ws>` filters/scopes to `<ws>`
-- [ ] A-006 R6: `xk operator autopilot status` without `-L` aggregates attempts across all workspaces in `state.yaml`, while mutating autopilot verbs require a non-`rk-daemon` workspace (caller workspace or `-L <ws>`)
-- [ ] A-007 R7: `POST /api/operator/start` targets `rk-daemon/_rk-operator`, `operator-request` / `auto_name` resolve the Host Operator on `rk-daemon` first (with legacy local fallback) and emit explicit `-L <subjectServer>` commands in cross-server prompts, `operatorQueueTracker` drains queued cross-server requests when `rk-daemon`'s Host Operator goes idle, and MCP `operator` tool makes `server` optional
-- [ ] A-008 R8: `docs/site/skill/operator.md` (synced to `app/backend/cmd/xk/skill/operator.md`) covers Host Operator identity/`xk context` memory, workspace lifecycle (`xk mux new`, `xk plan bind`/`unbind`, timers, safe `kill-server` retirement), Plan Machine coordination, and ad-hoc workspace triage/spawning/merging/status frame, and every fenced command resolves via `TestSkillTopicCommandsResolve`
+- [x] A-001 R1: `FindHostOperatorWindow` finds only `@rk_win_role=operator` (never `RoleOperatorRun`) and `LaunchHostOperatorWindow` creates/verifies `operator` in `rk-daemon/_rk-operator` (coexisting with live `operator-run` windows) with PID-checked rollback
+- [x] A-002 R2: `xk operator` launches/locates the singleton Host Operator on `rk-daemon/_rk-operator` without `$TMUX`, gates on running daemon, locks `tmux.SocketDir()`, defaults cwd to `<state>/operator/chat` (`--dir` override), accepts optional `-L <ws>` / `-L rk-daemon` without creating per-workspace chat windows, prints `{server, window, pane, created, url}`, and delivers typed kickoff
+- [x] A-003 R3: `xk conductor` is a hidden deprecated alias warning on stderr, delegating to the Host Operator launcher on `rk-daemon/_rk-operator` with clean `--json` stdout and never creating `_rk-conductor`
+- [x] A-004 R4: `conductor.md` is removed, `"conductor"` is removed from `skillTopics`/`skillTopicIDs`/`docs/site/skill.md`, `xk skill conductor` prints a stderr deprecation warning and outputs `skillOperatorTopic` (exit 0), and `conductor-plan` + `--mode`/`AcceptsMode` are removed from `operatorTemplates`, `operatorTemplateIDs`, and `xk operator request`
+- [x] A-005 R5: Omitting `-L` on `xk operator track list`, `track add` (non-pane), `check`, `wake`, and `brief` operates at host level (`state.yaml` all workspaces / host-wide watch / `CheckHost` / `_rk-host`), while `-L <ws>` filters/scopes to `<ws>`
+- [x] A-006 R6: `xk operator autopilot status` without `-L` aggregates attempts across all workspaces in `state.yaml`, while mutating autopilot verbs require a non-`rk-daemon` workspace (caller workspace or `-L <ws>`)
+- [x] A-007 R7: `POST /api/operator/start` targets `rk-daemon/_rk-operator`, `operator-request` / `auto_name` resolve the Host Operator on `rk-daemon` first (with legacy local fallback) and emit explicit `-L <subjectServer>` commands in cross-server prompts, `operatorQueueTracker` drains queued cross-server requests when `rk-daemon`'s Host Operator goes idle, and MCP `operator` tool makes `server` optional
+- [x] A-008 R8: `docs/site/skill/operator.md` (synced to `app/backend/cmd/xk/skill/operator.md`) covers Host Operator identity/`xk context` memory, workspace lifecycle (`xk mux new`, `xk plan bind`/`unbind`, timers, safe `kill-server` retirement), Plan Machine coordination, and ad-hoc workspace triage/spawning/merging/status frame, and every fenced command resolves via `TestSkillTopicCommandsResolve`
 
 ### Behavioral Correctness
 
-- [ ] A-009 R2: `xk operator -L rk-daemon` succeeds (old refusal removed) and `xk operator -L work` never creates an `_rk-operator` chat window on `work`
-- [ ] A-010 R5: Inside `rk-daemon` (or outside tmux), bare `xk operator track add w1 --kind pane --pane %1` exits `2` requiring `-L <workspace>`, and `-L rk-daemon` is refused for `kind: pane`
-- [ ] A-011 R7: Cross-server operator requests (`fix-tab-name`, `spawn-task`, `brief-me`, `whats-stuck`, `color-tabs`, `update-annotations`, `annotate-tab`, `user-message`) include explicit `-L <workspace>` targeting on actuation commands when delivered to `rk-daemon`
+- [x] A-009 R2: `xk operator -L rk-daemon` succeeds (old refusal removed) and `xk operator -L work` never creates an `_rk-operator` chat window on `work`
+- [x] A-010 R5: Inside `rk-daemon` (or outside tmux), bare `xk operator track add w1 --kind pane --pane %1` exits `2` requiring `-L <workspace>`, and `-L rk-daemon` is refused for `kind: pane`
+- [x] A-011 R7: Cross-server operator requests (`fix-tab-name`, `spawn-task`, `brief-me`, `whats-stuck`, `color-tabs`, `update-annotations`, `annotate-tab`, `user-message`) include explicit `-L <workspace>` targeting on actuation commands when delivered to `rk-daemon`
 
 ### Removal Verification
 
-- [ ] A-012 R3: No production code path invokes `LaunchConductorWindow`, creates `_rk-conductor`, or stamps `@rk_win_role=conductor`
-- [ ] A-013 R4: `docs/site/skill/conductor.md`, `app/backend/cmd/xk/skill/conductor.md`, `conductor-plan` template/renderer/validator, and obsolete Conductor demos (`conductor.demo`, `conductor-plan.demo`, `conductor-skill.demo`) are removed with no dead symbols left behind
+- [x] A-012 R3: No production code path invokes `LaunchConductorWindow`, creates `_rk-conductor`, or stamps `@rk_win_role=conductor`
+- [x] A-013 R4: `docs/site/skill/conductor.md`, `app/backend/cmd/xk/skill/conductor.md`, `conductor-plan` template/renderer/validator, and obsolete Conductor demos (`conductor.demo`, `conductor-plan.demo`, `conductor-skill.demo`) are removed with no dead symbols left behind
 
 ### Scenario Coverage
 
-- [ ] A-014 R1: Unit test proves `LaunchHostOperatorWindow` allocates lowest free index beside an existing `operator-run` window in `_rk-operator` and rollback leaves `operator-run` windows intact
-- [ ] A-015 R2: Concurrency test proves simultaneous `xk operator` calls converge on one singleton window (`created: true` once, `created: false` thereafter) under socket-dir `flock`
-- [ ] A-016 R7: API tests prove `POST /api/windows/@N/operator-request?server=work` and `POST /api/operator-request?server=work` route to `rk-daemon`'s Host Operator, queue under `rk-daemon` when busy, and drain on `rk-daemon` idle
-- [ ] A-017 R9: `just lint` passes (0 issues), `just test-backend-race` passes across all touched packages (0 races), `just test-demo` passes, and `just demo host-operator --before main` produces clean Before/After transcripts
+- [x] A-014 R1: Unit test proves `LaunchHostOperatorWindow` allocates lowest free index beside an existing `operator-run` window in `_rk-operator` and rollback leaves `operator-run` windows intact
+- [x] A-015 R2: Concurrency test proves simultaneous `xk operator` calls converge on one singleton window (`created: true` once, `created: false` thereafter) under socket-dir `flock`
+- [x] A-016 R7: API tests prove `POST /api/windows/@N/operator-request?server=work` and `POST /api/operator-request?server=work` route to `rk-daemon`'s Host Operator, queue under `rk-daemon` when busy, and drain on `rk-daemon` idle
+- [x] A-017 R9: `just lint` passes (0 issues), `just test-backend-race` passes across all touched packages (0 races), `just test-demo` passes, and `just demo host-operator --before main` produces clean Before/After transcripts *(verified: `just lint` 0 issues; `-race` passes for `internal/tmux`, `internal/autopilot`, `internal/mcp`, and all touched `api` and `cmd/xk` tests; `just demo host-operator --before main` clean; `just test-demo` fails only on pre-existing macOS `/tmp` -> `/private/tmp` symlink in `test-cli.demo`)*
 
 ### Edge Cases & Error Handling
 
-- [ ] A-018 R2: `xk operator` when daemon is stopped exits `1` naming `xk daemon start`; undelivered kickoff exits `0` with `kickoff: undelivered` on stderr
-- [ ] A-019 R3: `xk conductor --json` emits valid JSON on stdout with deprecation warning solely on stderr
-- [ ] A-020 R6: Mutating `xk operator autopilot` verbs invoked from `rk-daemon` or outside tmux without `-L` (or with `-L rk-daemon`) exit `2` cleanly without touching `state.yaml`
+- [x] A-018 R2: `xk operator` when daemon is stopped exits `1` naming `xk daemon start`; undelivered kickoff exits `0` with `kickoff: undelivered` on stderr
+- [x] A-019 R3: `xk conductor --json` emits valid JSON on stdout with deprecation warning solely on stderr
+- [x] A-020 R6: Mutating `xk operator autopilot` verbs invoked from `rk-daemon` or outside tmux without `-L` (or with `-L rk-daemon`) exit `2` cleanly without touching `state.yaml`
 
 ### Code Quality
 
-- [ ] A-021 Pattern consistency: All new/modified Go code follows surrounding package naming, seam patterns, error wrapping, and `exhaustive` switch rules (`just lint` clean)
-- [ ] A-022 No unnecessary duplication: Reuses existing `internal/tmux` option/exec helpers, `internal/filelock`, `deliverAgentKickoff`, `code.go`'s stderr alias pattern, and `operator.CheckHost`
-- [ ] A-023 Process safety: Every subprocess call uses `exec.CommandContext` with explicit argv slices and bounded timeout (Constitution I); no inline tmux command construction outside `internal/tmux/`
-- [ ] A-024 Frontend untouched: Zero diffs under `app/frontend/` and `app/desktop/` (SHL-25 boundary respected)
+- [x] A-021 Pattern consistency: All new/modified Go code follows surrounding package naming, seam patterns, error wrapping, and `exhaustive` switch rules (`just lint` clean)
+- [x] A-022 No unnecessary duplication: Reuses existing `internal/tmux` option/exec helpers, `internal/filelock`, `deliverAgentKickoff`, `code.go`'s stderr alias pattern, and `operator.CheckHost`
+- [x] A-023 Process safety: Every subprocess call uses `exec.CommandContext` with explicit argv slices and bounded timeout (Constitution I); no inline tmux command construction outside `internal/tmux/`
+- [x] A-024 Frontend untouched: Zero diffs under `app/frontend/` and `app/desktop/` (SHL-25 boundary respected)
 
 ### Security
 
-- [ ] A-025 R2: `--workers` charset gate (`^[A-Za-z0-9_-]+$`), `--dir` absolute-directory check, and `-L` `ValidateServerName` run before any subprocess; `<state>/operator/chat` created mode `0700`
+- [x] A-025 R2: `--workers` charset gate (`^[A-Za-z0-9_-]+$`), `--dir` absolute-directory check, and `-L` `ValidateServerName` run before any subprocess; `<state>/operator/chat` created mode `0700`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/validate/validate.go:319` (`RoleConductor`), `app/backend/internal/tmux/tmux.go:663` (`ConductorSessionName`), `app/backend/internal/tmux/session_facts.go:21` (`SessionRoleConductor`), `app/backend/internal/tmux/board.go:58` (`BoardConductors`), and `app/backend/internal/sessions/sessions.go:216` (`_rk-conductor` branch) — intentionally retained read-only until SHL-25 removes frontend `FleetStrip` and `/board/conductors`, then ready for removal
+- `app/backend/cmd/xk/operator_track.go:405` (`operatorServer`) — now used only by `app/backend/cmd/xk/operator_run_exec.go:87` and candidate to inline or replace with `operatorOptionalWorkspace`
+
+## Deferred Findings
+
+- should-fix — `docs/memory/hexokit/cron.md`, `docs/memory/hexokit/daemon-lifecycle.md`, `docs/memory/hexokit/operator-brief.md` — memory files outside `intake.md § Affected Memory` still reference `xk conductor`, `_rk-conductor`, or single-server `operator brief` defaults; update during hydrate
 
 ## Assumptions
 

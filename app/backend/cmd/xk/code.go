@@ -210,26 +210,33 @@ inside the standard {"ok":true,"result":…} envelope.`,
 	if deprecated {
 		cmd.Hidden = true
 		cmd.Deprecated = "use `xk code editors` instead"
-		cmd.SetOut(codeEditorsAliasOutput{
-			cmd:     cmd,
-			warning: fmt.Sprintf("Command %q is deprecated, %s\n", cmd.Name(), cmd.Deprecated),
-		})
+		cmd.SetOut(newDeprecatedAliasOutput(cmd))
 	}
 	return cmd
 }
 
 // Cobra sends deprecations to its configured output writer. Route the alias
 // warning to stderr so the listing and JSON envelope keep stdout clean.
-type codeEditorsAliasOutput struct {
+type deprecatedAliasOutput struct {
 	cmd     *cobra.Command
 	warning string
 }
 
-func (w codeEditorsAliasOutput) Write(p []byte) (int, error) {
+func newDeprecatedAliasOutput(cmd *cobra.Command) deprecatedAliasOutput {
+	return deprecatedAliasOutput{
+		cmd:     cmd,
+		warning: fmt.Sprintf("Command %q is deprecated, %s\n", cmd.Name(), cmd.Deprecated),
+	}
+}
+
+func (w deprecatedAliasOutput) Write(p []byte) (int, error) {
 	if string(p) == w.warning {
 		return w.cmd.ErrOrStderr().Write(p)
 	}
-	return w.cmd.Parent().OutOrStdout().Write(p)
+	if parent := w.cmd.Parent(); parent != nil {
+		return parent.OutOrStdout().Write(p)
+	}
+	return os.Stdout.Write(p)
 }
 
 // codeTargetFolderFn / codeEmbeddedFn are package seams (the present.go

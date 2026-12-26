@@ -70,7 +70,7 @@ type autoNameTracker struct {
 	// deliver is the delivery seam (waiting-push `notify` pattern), wired at hub
 	// construction over deliverOperatorRequest; nil in test hubs — tracking and
 	// live keys still advance, fan-out is skipped.
-	deliver func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error
+	deliver func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error
 }
 
 func newAutoNameTracker() *autoNameTracker {
@@ -86,10 +86,11 @@ func newAutoNameTracker() *autoNameTracker {
 
 // autoNameCandidate is the pure decision output (before fan-out): the ONE
 // window that earns an auto-name request this tick, plus the operator window
-// delivery targets.
+// and its owning server.
 type autoNameCandidate struct {
-	subject  *tmux.WindowInfo
-	operator *tmux.WindowInfo
+	subject        *tmux.WindowInfo
+	operator       *tmux.WindowInfo
+	operatorServer string
 }
 
 // decide advances the tracker for one server's windows at `now` and returns the
@@ -122,9 +123,11 @@ func (t *autoNameTracker) decide(server string, wins []*tmux.WindowInfo) *autoNa
 	if server == daemon.ServerSocket {
 		t.hostOperator = localOp
 	}
-	operator := t.hostOperator
-	if operator == nil || server == daemon.ServerSocket {
-		operator = localOp
+	operatorServer := server
+	operator := localOp
+	if server != daemon.ServerSocket && t.hostOperator != nil {
+		operatorServer = daemon.ServerSocket
+		operator = t.hostOperator
 	}
 
 	var cand *autoNameCandidate
@@ -154,7 +157,7 @@ func (t *autoNameTracker) decide(server string, wins []*tmux.WindowInfo) *autoNa
 		// busy operator can't accumulate deferred transitions into a later burst.
 		t.attempted[key] = now
 		t.lastSent[server] = now
-		cand = &autoNameCandidate{subject: w, operator: operator}
+		cand = &autoNameCandidate{subject: w, operator: operator, operatorServer: operatorServer}
 	}
 	return cand
 }
@@ -229,7 +232,7 @@ func (t *autoNameTracker) advance(server string, wins []*tmux.WindowInfo) {
 		// its window pointers ride the tick's snapshot, which the poll loop
 		// treats as read-only after assembly.
 		go func(c *autoNameCandidate) {
-			if err := t.deliver(context.Background(), server, c.subject, c.operator); err != nil {
+			if err := t.deliver(context.Background(), server, c.operatorServer, c.subject, c.operator); err != nil {
 				slog.Debug("auto-name delivery skipped", "err", err, "server", server, "window", c.subject.WindowID)
 			}
 		}(cand)

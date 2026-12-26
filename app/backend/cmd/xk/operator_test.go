@@ -261,6 +261,9 @@ func TestOperatorSingletonHitOmitsDirAndDoesNotSwitchClient(t *testing.T) {
 			if s.launchCalls != 0 || len(s.deliverCalls) != 0 {
 				t.Errorf("singleton hit launched=%d delivered=%d", s.launchCalls, len(s.deliverCalls))
 			}
+			if _, statErr := os.Stat(s.dir); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("singleton hit created chat dir %q: %v", s.dir, statErr)
+			}
 		})
 	}
 }

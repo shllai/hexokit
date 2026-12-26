@@ -124,7 +124,7 @@ Flags:
   --done-when     done predicate (empty string clears it)
   --then          prose to run when done or changed fires (empty string clears it)
   --scope         scope as a JSON object (merged per key)
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    workspace override for pane_pid lookup (optional; defaults to watch's stored workspace)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -154,7 +154,7 @@ Flags:
   --json          observed fields as a JSON object
   --error         probe failure message
   --seen          handled item id to append to seen (repeatable; capped at 200, oldest pruned)
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
 
 Examples:
   xk operator track observe pr-1234 --json '{"state":"OPEN","mergeable":"MERGEABLE"}'
@@ -177,7 +177,7 @@ Exit codes:
 Use xk operator autopilot rm to remove an unspawned autopilot attempt.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -202,7 +202,7 @@ items, including notes.
 
 Flags:
   --kind          filter to one kind
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    filter to one workspace (default: host-wide across all workspaces)
   --json          machine-readable envelope on stdout (the full items array)
 
 Examples:
@@ -227,7 +227,7 @@ writes and never converts. --json prints the single full item, including all
 its notes.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout (the full item)
 
 Examples:
@@ -253,7 +253,7 @@ reads the note from stdin.
 
 Flags:
   --by            note author: user (default), run, or chat
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -275,7 +275,7 @@ Exit codes:
 		Long: `Set paused on a tracked item; its probes stop until it is resumed.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -296,7 +296,7 @@ Exit codes:
 		Long: `Clear paused on a tracked item and zero its consecutive-failure count.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    optional workspace context (state.yaml is host-level)
   --json          machine-readable envelope on stdout
 
 Examples:

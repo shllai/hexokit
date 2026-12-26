@@ -163,7 +163,7 @@ Flags:
   --mode          merge mode: cherry-pick-ladder, stacked-prs, merge-auto
   --group         tmux session (group) every item spawns into
   --dry-run       validate and report without writing
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -208,7 +208,7 @@ pr-tracked, removed, resumed) and escalations. The engine writes each escalation
 
 Flags:
   --dry-run       report the plan without side effects
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -237,7 +237,7 @@ stop takes the per-server pass lock. If another pass holds it, stop does
 nothing, prints "busy" and exits 0.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    target workspace (default: caller's workspace inside a workspace pane; required otherwise)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout
 
@@ -268,7 +268,7 @@ view, and the command exits 1; with --json the envelope reports ok:false with
 that error and still carries the items it derived.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    filter to one workspace (default: all workspaces in state.yaml)
   --all           show every entry (human lists default to 20 entries each)
   --json          complete machine-readable envelope on stdout (items carry
                   state, mode, task, change, stop_stage and group)
@@ -430,16 +430,13 @@ func runAutopilotStop(cmd *cobra.Command, args []string) error {
 }
 
 func runAutopilotStatus(cmd *cobra.Command, args []string) error {
-	ws, explicit, err := operatorOptionalWorkspace(cmd)
+	_, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
 	ctx := operatorTrackContext(cmd)
 	var res autopilot.StatusResult
 	if explicit {
-		if ws == "" {
-			return autopilotFinish(cmd, nil, nil, usageError(errors.New("pass -L <workspace> to select a target workspace")))
-		}
 		env, envErr := autopilotEnvFn(cmd, operator.ByChat, false)
 		if envErr != nil {
 			return autopilotFinish(cmd, nil, nil, envErr)
