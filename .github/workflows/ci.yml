@@ -5,11 +5,12 @@ on:
   push:
     branches: [main]
 
-# Cancel superseded runs on the same ref (e.g. rapid PR pushes), but never
-# cancel main — every merged commit gets a full run.
+# Cancel superseded runs on the same ref (both rapid PR pushes and back-to-back
+# main merges) so CI always runs on the latest commit instead of queueing full
+# 19-job runs sequentially.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

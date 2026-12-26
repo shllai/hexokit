@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     # workflow_dispatch must run from main; tag-push is allowed from any ref.
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -45,34 +45,6 @@ jobs:
           ./scripts/release.sh "${{ inputs.bump }}"
           echo "tag=$(git tag --sort=-v:refname | head -1)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: app/backend/go.mod
-          cache-dependency-path: app/backend/go.sum
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: app/frontend/package.json
-
-      - name: Install frontend dependencies
-        run: cd app/frontend && pnpm install --frozen-lockfile
-
-      - name: Build frontend
-        run: cd app/frontend && pnpm build
-
-      - name: Copy frontend dist to backend embed directory
-        run: |
-          rm -rf app/backend/build/frontend
-          cp -r app/frontend/dist app/backend/build/frontend
-          touch app/backend/build/frontend/.gitkeep
-
-      - name: Copy tmux config to backend embed directory
-        run: cp configs/tmux/default.conf app/backend/build/tmux.conf
-
       - name: Extract version from tag
         id: version
         run: |
@@ -84,39 +56,6 @@ jobs:
           version="${tag#v}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Build and package code bridge extension
-        run: |
-          cd app/code-bridge
-          pnpm install --frozen-lockfile
-          pnpm run build
-          pnpm run package -- "${{ steps.version.outputs.version }}"
-
-      - name: Copy code bridge VSIX to backend embed directory
-        run: |
-          cp "app/code-bridge/rk-code-bridge-${{ steps.version.outputs.version }}.vsix" \
-            app/backend/build/codebridge/rk-code-bridge.vsix
-          echo "${{ steps.version.outputs.version }}" > app/backend/build/codebridge/VERSION
-
-      - name: Cross-compile
-        run: |
-          cd app/backend
-          mkdir -p ../../dist
-          targets="darwin/arm64 darwin/amd64 linux/arm64 linux/amd64"
-          for target in $targets; do
-            os="${target%/*}"
-            arch="${target#*/}"
-            output="hexokit-${os}-${arch}"
-            echo "Building ${output}..."
-            mkdir -p "../../dist/${output}"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-              go build -ldflags "-X main.version=${{ steps.version.outputs.version }} -X main.telemetryRelease=true" \
-              -o "../../dist/${output}/hexokit" ./cmd/xk
-            tar -czf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit
-          done
-
-      - name: Generate checksums
-        run: (cd dist && sha256sum hexokit-*.tar.gz > checksums.txt)
 
       - name: Determine release notes base tag
         id: release-base
@@ -142,23 +81,160 @@ jobs:
             fi
           fi
 
-      - name: Create GitHub Release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/frontend/package.json
+
+      - name: Install frontend dependencies
+        run: cd app/frontend && pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: cd app/frontend && pnpm build
+
+      - name: Build and package code bridge extension
+        run: |
+          cd app/code-bridge
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm run package -- "${{ steps.version.outputs.version }}"
+
+      - name: Stage embedded assets
+        run: |
+          mkdir -p embed-assets/codebridge
+          cp -r app/frontend/dist embed-assets/frontend
+          cp "app/code-bridge/rk-code-bridge-${{ steps.version.outputs.version }}.vsix" \
+            embed-assets/codebridge/rk-code-bridge.vsix
+          echo "${{ steps.version.outputs.version }}" > embed-assets/codebridge/VERSION
+          cp configs/tmux/default.conf embed-assets/tmux.conf
+
+      - name: Upload embedded assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: embed-assets
+          path: embed-assets
+          include-hidden-files: true
+          retention-days: 1
+
+      # Create the draft release last so a broken frontend/code-bridge build
+      # never leaves an empty draft behind. Desktop and publish jobs attach to
+      # this release in parallel; publish flips it from draft once Go binaries
+      # and checksums are uploaded.
+      - name: Check if release already exists
+        id: release-exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create draft GitHub Release
+        if: steps.release-exists.outputs.exists != 'true'
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          files: |
-            dist/*.tar.gz
-            dist/checksums.txt
+          draft: true
           generate_release_notes: true
           previous_tag: ${{ steps.release-base.outputs.base_tag }}
 
+  build-binary:
+    name: Build (${{ matrix.os }}/${{ matrix.arch }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: darwin
+            arch: arm64
+          - os: darwin
+            arch: amd64
+          - os: linux
+            arch: arm64
+          - os: linux
+            arch: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      # Tag runs cannot read caches written by earlier tags (GitHub Actions
+      # scopes caches per ref), so setup-go's default cache had a 0% hit rate
+      # and uploaded ~850 MB dead caches per release. Cold go mod download is
+      # ~4s on GitHub's network, faster than unpacking main's -race build cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/backend/go.mod
+          cache: false
+
+      - name: Download embedded assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embed-assets
+          path: app/backend/build
+
+      - name: Compile and archive
+        run: |
+          cd app/backend
+          output="hexokit-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "../../dist/${output}"
+          CGO_ENABLED=0 GOOS="${{ matrix.os }}" GOARCH="${{ matrix.arch }}" \
+            go build -ldflags "-s -w -X main.version=${{ needs.prepare.outputs.version }} -X main.telemetryRelease=true" \
+            -o "../../dist/${output}/hexokit" ./cmd/xk
+          if command -v pigz >/dev/null 2>&1; then
+            tar -I pigz -cf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit
+          else
+            tar -czf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit
+          fi
+
+      - name: Upload binary tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/hexokit-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    # Depends only on prepare + build-binary so server binaries still publish
+    # even if a desktop packaging job fails; desktop jobs run in parallel from
+    # prepare and attach directly via gh release upload --clobber.
+    needs: [prepare, build-binary]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download binary tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: (cd dist && sha256sum hexokit-*.tar.gz > checksums.txt)
+
+      - name: Upload binaries and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ needs.prepare.outputs.tag }}" \
+            dist/hexokit-*.tar.gz dist/checksums.txt \
+            --repo "${{ github.repository }}" --clobber
+          gh release edit "${{ needs.prepare.outputs.tag }}" \
+            --repo "${{ github.repository }}" --draft=false
+
   desktop-macos:
-    needs: release
+    needs: prepare
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.tag }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -180,7 +256,7 @@ jobs:
         run: |
           cd app/desktop
           pnpm exec electron-builder --mac --publish never \
-            --config.extraMetadata.version="${{ needs.release.outputs.version }}"
+            --config.extraMetadata.version="${{ needs.prepare.outputs.version }}"
 
       - name: Verify ad-hoc signature
         run: |
@@ -192,15 +268,15 @@ jobs:
       - name: Attach DMGs to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" app/desktop/release/*.dmg --clobber
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.dmg --clobber
 
   desktop-linux:
-    needs: release
+    needs: prepare
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.tag }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -221,17 +297,17 @@ jobs:
         run: |
           cd app/desktop
           pnpm exec electron-builder --linux --publish never \
-            --config.extraMetadata.version="${{ needs.release.outputs.version }}"
+            --config.extraMetadata.version="${{ needs.prepare.outputs.version }}"
 
       - name: Attach Linux packages to release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ needs.release.outputs.tag }}" \
+          gh release upload "${{ needs.prepare.outputs.tag }}" \
             app/desktop/release/*.AppImage --clobber
 
   desktop-windows:
-    needs: release
+    needs: prepare
     runs-on: windows-latest
     defaults:
       run:
@@ -241,7 +317,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.tag }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -263,9 +339,9 @@ jobs:
         run: |
           cd app/desktop
           pnpm exec electron-builder --win --publish never \
-            --config.extraMetadata.version="${{ needs.release.outputs.version }}"
+            --config.extraMetadata.version="${{ needs.prepare.outputs.version }}"
 
       - name: Attach Windows installer to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" app/desktop/release/*.exe --clobber
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.exe --clobber
