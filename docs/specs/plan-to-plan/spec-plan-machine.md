@@ -177,7 +177,7 @@ The loop never relies on a human remembering to re-run it:
 | **AI worker finishes / stops / escalates** | Existing HexoKit operator/autopilot event hook → `xk operator wake` | Immediate (~seconds) |
 | **GitHub PR opened / CI green / merged / closed** | Existing `prstatus` / operator check hook | Fast (existing check cadence) |
 | **Human clears a block in HexoKit** | `xk plan clear` / `answer` / `approve` / Web Inbox `POST` → `xk operator wake` | Immediate |
-| **Human edits directly in Linear (web/phone)** | Lightweight `project.updatedAt` check on operator clock (1 cheap query) | Next clock tick (e.g. 30–60s) |
+| **Human edits directly in Linear (web/phone)** | Lightweight revision probe (`max(project.updatedAt, newest issue.updatedAt, newest comment.updatedAt)` in 1 cheap query — `project.updatedAt` alone does not move on issue/comment edits) | Next clock tick (e.g. 30–60s) |
 
 **Result:** A single chain of `AI → AI → AI → HITL` runs hands-free across all three AI waves until it stops cleanly at the HITL.
 
@@ -217,7 +217,7 @@ A human blocker does **not** need an agent to run on the decision ticket itself 
 ### 5.3 Immediate Wave Release During Clearing
 
 - **Streaming Clear (default):** Each time you clear blocker #1 (via CLI or UI **Save & Next**), `xk plan tick` fires asynchronously in the background. By the time you finish clearing blockers #2, #3, and #4, the AI agents unlocked by #1 are already spawned and working.
-- **Linear Web / Mobile Compatibility:** Answering a `decision` or moving a `gate` to `Done` directly in Linear's native mobile/web app is picked up on the next lightweight `project.updatedAt` check and wakes the same loop.
+- **Linear Web / Mobile Compatibility:** Answering a `decision` or moving a `gate` to `Done` directly in Linear's native mobile/web app is picked up on the next lightweight revision probe (`max(project.updatedAt, newest issue.updatedAt, newest comment.updatedAt)`) and wakes the same loop.
 
 ---
 
