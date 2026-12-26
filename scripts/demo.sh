@@ -302,6 +302,7 @@ cli_tmux=""
 cli_git=""
 cli_family=""
 cli_port=""
+cli_linear_port=""
 cli_runner=(env)
 
 configure_cli_rig() {
@@ -315,11 +316,14 @@ configure_cli_rig() {
     echo "ERROR: CLI demos require tmux and git" >&2
     return 1
   }
-  cli_family="$(
+  local derived
+  derived="$(
     unset E2E_TMUX_FAMILY E2E_TMUX_SERVER RK_E2E_PORT RK_CODE_SERVER_PORT
     source "$SCRIPT_DIR/e2e-env.sh" || exit 1
-    printf '%s\n' "$E2E_TMUX_FAMILY"
+    printf '%s %s\n' "$E2E_TMUX_FAMILY" "$E2E_CODE_SERVER_PORT"
   )" || return 1
+  # The second port is free during a CLI pass: a demo's fake Linear takes it.
+  read -r cli_family cli_linear_port <<<"$derived"
   cli_port="$(sed -n 's/^PORTPOLICY_SENTINEL=//p' "$REPO_ROOT/app/backend/internal/portpolicy/ports.env")" || return 1
   if [[ ! "$cli_port" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: CLI demos require a sentinel port from the port policy" >&2
@@ -387,7 +391,7 @@ build_cli() (
   local cmd_pkg="./cmd/xk"
   [ -d "$app_root/app/backend/cmd/xk" ] || cmd_pkg="./cmd/rk"
   TEST_TELEMETRY_DIR="$cli_scratch/go-telemetry" \
-    go build -ldflags "-X main.version=$version" -o "$binary" "$cmd_pkg"
+    go build -ldflags "-X main.version=$version -X main.planEndpoint=http://127.0.0.1:$cli_linear_port/graphql" -o "$binary" "$cmd_pkg"
 )
 
 run_cli_pass() {
@@ -420,6 +424,7 @@ run_cli_command() (
     XDG_DATA_HOME="$rig/home/.local/share" XDG_CACHE_HOME="$rig/home/.cache" \
     TMUX_TMPDIR="$rig/tmux" E2E_TMUX_FAMILY="$cli_family" DEMO_TMUX_SERVER="${cli_family}0" \
     RK_PORT="$cli_port" RK_HOST=127.0.0.1 \
+    DEMO_FIXTURES="$CLI_DEMO_DIR" DEMO_LINEAR_PORT="$cli_linear_port" \
     PATH="$(cli_rig_path "$rig")" \
     TERM=xterm-256color LANG=C.UTF-8 NO_COLOR=1 bash -c "$cmd" </dev/null
 )

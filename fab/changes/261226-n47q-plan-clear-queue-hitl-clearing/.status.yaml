@@ -1,0 +1,59 @@
+id: n47q
+name: 261226-n47q-plan-clear-queue-hitl-clearing
+created: 2026-12-26T00:34:22Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-12
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 23
+    acceptance_count: 39
+    acceptance_completed: 39
+confidence:
+    certain: 7
+    confident: 9
+    tentative: 0
+    unresolved: 0
+    score: 3.8
+    fuzzy: true
+    dimensions:
+        signal: 70.6
+        reversibility: 80.0
+        competence: 82.8
+        disambiguation: 76.6
+stage_metrics:
+    intake: {started_at: "2026-12-26T00:34:22Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T00:41:29Z", first_started_at: "2026-12-26T00:34:22Z", active_s: 160}
+    apply: {started_at: "2026-12-26T02:36:52Z", driver: fab-fff, iterations: 4, completed_at: "2026-12-26T02:37:22Z", first_started_at: "2026-12-26T00:41:29Z", active_s: 5701}
+    review: {started_at: "2026-12-26T02:37:22Z", driver: fab-fff, iterations: 4, completed_at: "2026-12-26T02:40:08Z", first_started_at: "2026-12-26T01:55:59Z", active_s: 1418}
+    hydrate: {started_at: "2026-12-26T02:40:08Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T02:41:39Z", first_started_at: "2026-12-26T02:40:08Z", active_s: 91}
+    ship: {started_at: "2026-12-26T02:41:39Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T02:44:39Z", first_started_at: "2026-12-26T02:41:39Z", active_s: 180}
+prs:
+    - https://github.com/shllai/hexokit/pull/1522
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 8111
+    deleted: 317
+    net: 7794
+    excluding:
+        added: 7215
+        deleted: 301
+        net: 6914
+    tests:
+        added: 2692
+        deleted: 8
+        net: 2684
+    computed_at: "2026-12-26T02:44:39Z"
+    computed_at_stage: ship
+summary: 'Clear human blockers from the CLI and a workspace Clear Queue drawer: shared blocker cards, retry of dead attempts, a tick right after each answer, quiescence pushes'
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T02:44:39Z

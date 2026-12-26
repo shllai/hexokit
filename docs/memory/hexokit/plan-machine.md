@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Plan Machine: a Linear project run as an issue dependency graph. Covers the in-memory Linear cache and change probe, frontier and capacity rules, `xk plan tick`, workspace bindings, the `/api/plans` join, answer and state writes, chart tabs, and the watcher behind the `plans` event."
+description: "Plan Machine: a Linear project run as an issue dependency graph. Covers the in-memory Linear cache and change probe, frontier and capacity rules, `xk plan tick`, retry of a dead attempt, workspace bindings, the `/api/plans` join, blocker cards and the `## Options` convention, answers and the tick they start, the `inbox`/`clear`/`answer`/`chart` verbs, pushes, chart tabs, and the watcher behind `event: plans`."
 ---
 # Plan Machine
 
@@ -15,9 +15,10 @@ Plan state lives in Linear, bindings and tabs in tmux, PR state in GitHub. HexoK
 | Piece | Code |
 |-------|------|
 | Linear client, host cache, classification | `app/backend/internal/linear/` |
-| Tick state machine, capacity, prompts, repo resolution | `app/backend/internal/planmachine/` |
-| CLI (`xk plan …`) and daemon tick wiring | `app/backend/cmd/xk/plan.go`, `plan_tick.go` |
-| HTTP routes, chart, watcher | `app/backend/api/plans.go`, `plans_view.go`, `plans_chart.go`, `plans_watch.go` |
+| Tick state machine, capacity, prompts, repo resolution, blocker cards, answers, pushes | `app/backend/internal/planmachine/` |
+| CLI (`xk plan …`) and daemon tick wiring | `app/backend/cmd/xk/plan.go`, `plan_clear*.go`, `plan_tick.go` |
+| HTTP routes, chart, watcher, tick after a write | `app/backend/api/plans.go`, `plans_view.go`, `plans_chart.go`, `plans_watch.go`, `plans_kick.go` |
+| Pill, Clear Queue drawer | `app/frontend/src/components/plan-clear-queue/` ([dialogs-and-state](/hexokit/ui/dialogs-and-state.md#clear-queue-drawer)) |
 
 ## Requirements
 
@@ -61,18 +62,35 @@ Project policy comes from the `## Policy` section of the project content. Defaul
 | Autopilot escalation with no live pane for the attempt | Needs Input |
 | Ready AI issue whose unfinished Autopilot item has a live pane or no escalation | In Progress (repairs a lost claim) |
 
-Dispatch re-reads the issue, moves it to In Progress, then enqueues `plan-<key>` with `depends_on: []` into [Autopilot](/hexokit/operator-autopilot.md); a failed enqueue rolls the state back to Ready. The queue group is the repo's landing session, else the repo's directory name, so a fresh workspace gets the session created. The tick stamps `@rk_win_plan_issue` on live worker tabs. Notifications are deduplicated in memory for the daemon's lifetime.
+Dispatch re-reads the issue, moves it to In Progress, then enqueues `plan-<key>` with `depends_on: []` into [Autopilot](/hexokit/operator-autopilot.md); a failed enqueue rolls the state back to Ready, unless someone else changed it meanwhile. The queue group is the repo's landing session, else the repo's directory name, so a fresh workspace gets the session created. The tick stamps `@rk_win_plan_issue` on live worker tabs.
 
-An issue whose `plan-<key>` item is still in the queue is never dispatched again. Moving an escalated issue back to Ready therefore does not re-run it while that item exists, although the API shows it as AI-ready.
+Known gap: when an enqueue fails and Linear cannot take the rollback either, the issue stays In Progress with no queue item. Only the daemon log says so.
+
+### Requirement: Retry of a dead attempt
+Moving an escalated AI issue back to Ready is a retry. At dispatch, once capacity allows it, Tick drops the old `plan-<key>` item ([Autopilot](/hexokit/operator-autopilot.md#requirement-dropping-a-dead-attempt)) and queues the issue again under the same id. With a live pane it repairs the claim instead, and a dry run drops nothing.
+
+- The new attempt MAY reuse only the worktree or branch its own workspace's engine recorded for the dropped one, and never a worktree in which a pane of any tmux server works or whose setup failed. Every other dispatch asks for a new worktree.
+- Tick checks the drop before it claims the issue. A refusal only a human can clear (an interrupted spawn, unfinished dependents) moves the issue to Needs Input with the reason and the commands that clear it. A busy queue or unreadable panes leave it Ready with a warning in the daemon log.
+
+#### Scenario: interrupted spawn
+- **GIVEN** a daemon killed while a worker's tab opened, and a human who chose Retry
+- **WHEN** the next ticks run
+- **THEN** the issue goes to Needs Input once, with one comment, and nothing is dispatched
+- **AND** after `xk operator autopilot rm plan-<key>` a retry dispatches it
+
+### Requirement: Pushes to the human
+Each pass sends at most one push: the plan completed, a blocker is new on the human frontier, or the plan reached HITL Quiescence (only human blockers are left and no agent runs). It names the top blocker and its unlock count and links to `/<workspace>?plan=queue`. Each event is announced once and forgotten when it ends, so a blocker that returns and a new quiescent spell are announced again. The record is in memory for the daemon's lifetime.
 
 ### Requirement: Tick triggers
 The daemon runs the tick as `operatorloop.PlanTickHook`, inside the [operator-loop cron entry](/hexokit/cron.md) of a bound workspace. An unbound workspace makes no Linear call, and a fire skipped because an operator run is live runs no tick. A plan write wakes the loop with a cron wake marker: `plan-tick:<slug>`, `plan-result:<KEY>` (`xk plan result`), `plan-answer:<KEY>`, `plan-state:<KEY>`, `plan-bind`. Binding creates no cron entry, so a workspace without an unmuted operator-loop entry records the marker and nothing consumes it. A tick that changes Linear also drops the cached graph and announces the plan.
+
+After a successful `answer` or `state` the daemon also starts a background tick in each bound workspace, after the marker is on disk; the response does not wait for it. At most one tick per workspace runs and one more is queued. A muted loop or a disabled cron ticker suppresses it, and a missing loop entry does not. A per-workspace lock keeps these ticks and the cron ones from overlapping. `xk plan tick` run by hand is outside that lock and relies on the claim check.
 
 ### Requirement: HTTP join
 `/api/plans` routes (catalogue: [api-and-sockets](/hexokit/api-and-sockets.md#api-layer)) join the cached graph, workspace bindings, plan tabs and the PR snapshot per request. The join MUST NOT run `gh`.
 
 - `GET /api/plans` lists only plans bound to a live workspace. A plan that cannot be read is a row with `error`.
-- `GET /api/plans/{id}` returns the project, bound workspaces, issues (bucket, blockers, `## Result`, tabs with agent state, PR) and the ranked `human_queue`.
+- `GET /api/plans/{id}` returns the project, bound workspaces, issues (bucket, blockers, `## Result`, tabs with agent state, PR), the ranked `human_queue`, and `clear_queue`, one blocker card per entry in the same order.
 - An issue's PR is its tab's PR only for a `build` in a linked worktree; otherwise it is the cached PR whose title or head branch carries the issue key as a whole token, preferring merged, then open, then closed. Only the viewer's own PRs are cached.
 - A workspace whose binding or tabs cannot be read is left out of a `GET` without saying so.
 - `POST /api/plans/{id}/refresh` refetches from Linear, starts a PR status refresh, returns the detail and announces the plan.
@@ -82,6 +100,30 @@ Known gap: where an issue's repo root is itself a linked worktree, a `build` tab
 Workspace reads run concurrently, at most 8 at a time with a 5s deadline each, so a hung tmux server costs only its own read. Linear work is detached from the request's cancellation (30s for reads, 60s for writes) so a disconnect cannot cut a write sequence short.
 
 Status codes: `400` invalid input, `403` a tab or binding in `rk-daemon`, `404` unknown plan or issue (or, for bind, a workspace that is not running), `409` not applicable, `500` a tmux or local failure, `502` Linear failed, `503` no key. Request bodies are capped at 64 KiB.
+
+### Requirement: Blocker cards
+`planmachine.ClearQueue` MUST be the one source of cards for the API and the CLI. A card has a type (`decision`, `gate`, `stuck_agent`, `canceled_edge`, `scope_exception`), the actions it allows (`answer`, `retry`, `cancel`, `chart`), a question, options and the direct upstream results. The question is the description's `## Question`, else the description, else the title.
+
+Options are read only for cards that take an answer, first match wins:
+
+1. the list items under `## Options` in the description
+2. the same section in a direct upstream `## Result`
+3. a `Recommendation:` line in either
+4. for a `gate`, the single option `Approve`
+
+An item is `**Label** — detail`, with `(recommended)` as a mark. `BuildContextPacket` tells a `research` or `prototype` worker whose issue blocks a decision to end its result this way.
+
+At most one option is `recommended`, and only when the marks and `Recommendation:` lines agree. A line names an option by its whole label. A line that names none counts as disagreement, except the marked label followed by a reason (because, since, due to). A description that recommends outranks upstream results for its own list. An option read from a line alone, and `Approve`, are never recommended. `TBD` and similar are never options; `None`, `Pending` or `Unknown` are, when the list gives them a detail.
+
+#### Scenario: conflicting advice
+- **GIVEN** two upstream results that recommend different options of the list
+- **WHEN** the card is built
+- **THEN** every option is offered and none is recommended
+
+### Requirement: CLI sweep
+`xk plan inbox` lists the cards, `answer <KEY>` records one, `chart <KEY>` opens a tab, and `clear` steps through them in a terminal. `clear` needs a TTY and names `inbox --json` and `answer` as the script path; it re-reads the queue before each card and carries on after a failed write.
+
+`answer` goes to the daemon. It writes to Linear itself, with the same `planmachine.RecordAnswer`, only when the daemon cannot take the write (no listener, no plan routes, no key), and never after a timeout, since that write may have happened. `chart` needs the daemon.
 
 ### Requirement: Human writes
 `POST …/answer` MUST apply only to `decision` and `gate` issues that are not terminal, read fresh from Linear. It writes, in order, the `## Result` comment, the decision bullet under `## Decisions So Far` (decisions only; `gist` defaults to the result's first content line, cut to 300 bytes), then Done. A failure leaves the issue open, and a retry finishes it without a second comment. Answers are serialized per plan.
@@ -127,6 +169,30 @@ Known gaps:
 - When the last client leaves, a running probe is forgotten but not cancelled, and each reconnect can start another beside it.
 
 ## Design Decisions
+
+### Cards are computed on the server
+**Decision**: `planmachine.ClearQueue` builds the cards, and the API and CLI serve the same value.
+**Why**: types and options come from Markdown and graph rules, and two parsers would drift.
+**Rejected**: parsing in the frontend, which the CLI could not share.
+*Introduced by*: 261226-n47q-plan-clear-queue-hitl-clearing
+
+### No recommendation over a wrong one
+**Decision**: conflicting or free-text recommendations preselect nothing.
+**Why**: a preselected option is one key from being recorded as the decision and marking the issue Done, and free text cannot be told from a hedge reliably.
+**Rejected**: preselecting the first or most recent recommendation.
+*Introduced by*: 261226-n47q-plan-clear-queue-hitl-clearing
+
+### Marker first, then a tick in the daemon
+**Decision**: a human write leaves the durable wake marker and also starts a coalesced background tick.
+**Why**: the marker survives a crash but waits for the cron ticker; the tick releases work at once, and `Tick` is idempotent, so both may run.
+**Rejected**: a shorter cron interval, which speeds up every workspace's idle work.
+*Introduced by*: 261226-n47q-plan-clear-queue-hitl-clearing
+
+### Ready plus a dead escalated item means retry
+**Decision**: Tick infers a retry from the state; there is no retry route.
+**Why**: Tick moves escalated issues to Needs Input itself, so only a human puts one back in Ready, in HexoKit or in Linear.
+**Rejected**: a retry endpoint, which leaves a move made in Linear stuck.
+*Introduced by*: 261226-n47q-plan-clear-queue-hitl-clearing
 
 ### Invalidate over the state socket, refetch over HTTP
 **Decision**: `event: plans` carries a generation and plan slugs only; clients refetch with `GET`.

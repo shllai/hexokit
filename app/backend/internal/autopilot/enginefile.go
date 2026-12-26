@@ -18,34 +18,39 @@ const engineFileSuffix = ".autopilot.yaml"
 
 // engineItem is one queue item's durable intent.
 type engineItem struct {
-	ID        string                 `yaml:"id" json:"id"`
-	Queue     string                 `yaml:"queue,omitempty" json:"queue,omitempty"`
-	Repo      string                 `yaml:"repo,omitempty" json:"repo,omitempty"`
-	Change    string                 `yaml:"change,omitempty" json:"change,omitempty"`
-	Task      string                 `yaml:"task,omitempty" json:"task,omitempty"`
-	Plain     bool                   `yaml:"plain,omitempty" json:"plain,omitempty"`
-	Base      string                 `yaml:"base,omitempty" json:"base,omitempty"`
-	Group     string                 `yaml:"group,omitempty" json:"group,omitempty"`
-	Bare      bool                   `yaml:"bare,omitempty" json:"bare,omitempty"`
-	Branch    string                 `yaml:"branch,omitempty" json:"branch,omitempty"`
-	Worktree  string                 `yaml:"worktree,omitempty" json:"worktree,omitempty"`
-	BaseSHA   string                 `yaml:"base_sha,omitempty" json:"base_sha,omitempty"`
-	MergeMode string                 `yaml:"merge_mode,omitempty" json:"merge_mode,omitempty"`
-	StopStage string                 `yaml:"stop_stage,omitempty" json:"stop_stage,omitempty"`
-	DependsOn []string               `yaml:"depends_on" json:"depends_on"`
-	Paused    bool                   `yaml:"paused,omitempty" json:"paused,omitempty"`
-	Spawning  string                 `yaml:"spawning,omitempty" json:"spawning,omitempty"`
-	Respawned bool                   `yaml:"respawned,omitempty" json:"respawned,omitempty"`
-	Skipped   bool                   `yaml:"skipped,omitempty" json:"skipped,omitempty"`
-	Pane      string                 `yaml:"pane,omitempty" json:"pane,omitempty"`
-	Session   string                 `yaml:"session,omitempty" json:"session,omitempty"`
-	Projected bool                   `yaml:"projected,omitempty" json:"projected,omitempty"`
-	PRTracked string                 `yaml:"pr_tracked,omitempty" json:"pr_tracked,omitempty"`
-	DoneAt    *string                `yaml:"done_at" json:"done_at"`
-	Escalated map[string]interface{} `yaml:"escalated" json:"escalated"`
-	AddedAt   string                 `yaml:"added_at,omitempty" json:"added_at,omitempty"`
-	UpdatedAt string                 `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
-	SpawnedBy string                 `yaml:"spawned_by,omitempty" json:"spawned_by,omitempty"`
+	ID       string `yaml:"id" json:"id"`
+	Queue    string `yaml:"queue,omitempty" json:"queue,omitempty"`
+	Repo     string `yaml:"repo,omitempty" json:"repo,omitempty"`
+	Change   string `yaml:"change,omitempty" json:"change,omitempty"`
+	Task     string `yaml:"task,omitempty" json:"task,omitempty"`
+	Plain    bool   `yaml:"plain,omitempty" json:"plain,omitempty"`
+	Base     string `yaml:"base,omitempty" json:"base,omitempty"`
+	Group    string `yaml:"group,omitempty" json:"group,omitempty"`
+	Bare     bool   `yaml:"bare,omitempty" json:"bare,omitempty"`
+	Branch   string `yaml:"branch,omitempty" json:"branch,omitempty"`
+	Worktree string `yaml:"worktree,omitempty" json:"worktree,omitempty"`
+	// ReuseWorktree and ReuseBranch are what the dropped attempt left.
+	ReuseWorktree string `yaml:"reuse_worktree,omitempty" json:"reuse_worktree,omitempty"`
+	ReuseBranch   string `yaml:"reuse_branch,omitempty" json:"reuse_branch,omitempty"`
+	// FailedWorktree is a worktree whose init failed.
+	FailedWorktree string                 `yaml:"failed_worktree,omitempty" json:"failed_worktree,omitempty"`
+	BaseSHA        string                 `yaml:"base_sha,omitempty" json:"base_sha,omitempty"`
+	MergeMode      string                 `yaml:"merge_mode,omitempty" json:"merge_mode,omitempty"`
+	StopStage      string                 `yaml:"stop_stage,omitempty" json:"stop_stage,omitempty"`
+	DependsOn      []string               `yaml:"depends_on" json:"depends_on"`
+	Paused         bool                   `yaml:"paused,omitempty" json:"paused,omitempty"`
+	Spawning       string                 `yaml:"spawning,omitempty" json:"spawning,omitempty"`
+	Respawned      bool                   `yaml:"respawned,omitempty" json:"respawned,omitempty"`
+	Skipped        bool                   `yaml:"skipped,omitempty" json:"skipped,omitempty"`
+	Pane           string                 `yaml:"pane,omitempty" json:"pane,omitempty"`
+	Session        string                 `yaml:"session,omitempty" json:"session,omitempty"`
+	Projected      bool                   `yaml:"projected,omitempty" json:"projected,omitempty"`
+	PRTracked      string                 `yaml:"pr_tracked,omitempty" json:"pr_tracked,omitempty"`
+	DoneAt         *string                `yaml:"done_at" json:"done_at"`
+	Escalated      map[string]interface{} `yaml:"escalated" json:"escalated"`
+	AddedAt        string                 `yaml:"added_at,omitempty" json:"added_at,omitempty"`
+	UpdatedAt      string                 `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+	SpawnedBy      string                 `yaml:"spawned_by,omitempty" json:"spawned_by,omitempty"`
 }
 
 // engineState is the complete single-writer engine file. Item order is
@@ -206,8 +211,10 @@ func engineItemFromTracked(it operator.TrackedItem, projected bool) engineItem {
 		Repo:   operator.ScopeString(it.Scope, "repo"),
 		Change: operator.ScopeString(it.Scope, "change"), Task: operator.ScopeString(it.Scope, scopeTask), Bare: isBare(it),
 		Plain: scopeBool(it, scopePlain), Base: operator.ScopeString(it.Scope, scopeBase),
-		Group:  operator.ScopeString(it.Scope, scopeGroup),
-		Branch: operator.ScopeString(it.Scope, "branch"), MergeMode: operator.ScopeString(it.Scope, scopeMergeMode), StopStage: operator.ScopeString(it.Scope, "stop_stage"),
+		Group:         operator.ScopeString(it.Scope, scopeGroup),
+		ReuseWorktree: operator.ScopeString(it.Scope, scopeReuseWorktree), ReuseBranch: operator.ScopeString(it.Scope, scopeReuseBranch),
+		FailedWorktree: operator.ScopeString(it.Scope, scopeFailedWorktree),
+		Branch:         operator.ScopeString(it.Scope, "branch"), MergeMode: operator.ScopeString(it.Scope, scopeMergeMode), StopStage: operator.ScopeString(it.Scope, "stop_stage"),
 		DependsOn: append([]string{}, it.DependsOn...), Paused: it.Paused, Spawning: operator.ScopeString(it.Scope, scopeSpawning),
 		Respawned: scopeBool(it, scopeRespawned), Skipped: skipped(it), Pane: operator.ScopeString(it.Scope, "pane"),
 		Session: operator.ScopeString(it.Scope, "session"), Projected: projected, PRTracked: operator.ScopeString(it.Scope, scopePRTracked),
@@ -247,6 +254,15 @@ func (it engineItem) tracked() operator.TrackedItem {
 	}
 	if it.Group != "" {
 		scope[scopeGroup] = it.Group
+	}
+	if it.ReuseWorktree != "" {
+		scope[scopeReuseWorktree] = it.ReuseWorktree
+	}
+	if it.ReuseBranch != "" {
+		scope[scopeReuseBranch] = it.ReuseBranch
+	}
+	if it.FailedWorktree != "" {
+		scope[scopeFailedWorktree] = it.FailedWorktree
 	}
 	if it.PRTracked != "" {
 		scope[scopePRTracked] = it.PRTracked

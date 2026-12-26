@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
@@ -39,6 +40,12 @@ type Env struct {
 	QueueSnapshot func(ctx context.Context) ([]autopilot.QueueSnapshotItem, error)
 	Enqueue       func(ctx context.Context, entries []autopilot.Entry, mode string) error
 	StepAutopilot func(ctx context.Context) error
+	// CheckDead reports why DropDead would refuse an item, a StuckError when
+	// only a human can change that. DropDead removes a queue item whose agent is
+	// gone, so its id can be queued again, and returns the worktree and branch it
+	// left. Both are set, or neither.
+	CheckDead func(ctx context.Context, itemID string) error
+	DropDead  func(ctx context.Context, itemID string) (autopilot.Leftover, error)
 
 	// Live tmux pane view and tab binding helpers.
 	LivePanes func(ctx context.Context) (map[string]operator.PaneInfo, error)
@@ -48,8 +55,9 @@ type Env struct {
 	// GitHub PR/CI evidence probe.
 	PR PRProbe
 
-	// Out-of-band notification and operator wake hooks.
-	Notify func(ctx context.Context, title, body string)
+	// Out-of-band notification and operator wake hooks. link is a path into
+	// the dashboard.
+	Notify func(ctx context.Context, title, body, link string)
 	Dedupe *NotifyDedupe
 	Wake   func(ctx context.Context, reason string)
 }
@@ -62,7 +70,8 @@ type Env struct {
 //  3. PROMOTE    — move unblocked Human decision/gate issues to Needs Input
 //  4. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
 //  5. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
-//  6. QUIESCE    — deduped HITL notify, plan-complete signal, wake if chained
+//  6. QUIESCE    — deduped HITL and quiescence notify, plan-complete signal,
+//     wake if chained
 func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (TickResult, error) {
 	if env.Linear == nil {
 		return TickResult{}, errors.New("planmachine: Linear client is required")
@@ -105,10 +114,19 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		}
 	}
 
+	// An unreadable snapshot leaves panes empty, which looks like every agent
+	// is gone: panesKnown keeps that from dropping an attempt.
 	panes := map[string]operator.PaneInfo{}
+	panesKnown := false
 	if env.LivePanes != nil {
-		if p, pErr := env.LivePanes(ctx); pErr == nil && p != nil {
-			panes = p
+		p, pErr := env.LivePanes(ctx)
+		if pErr != nil {
+			res.Warnings = append(res.Warnings, "live panes: "+pErr.Error())
+		} else {
+			panesKnown = true
+			if p != nil {
+				panes = p
+			}
 		}
 	}
 
@@ -153,12 +171,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	}
 
 	// ── 2. RECONCILE & VERIFY EVIDENCE ───────────────────────────────────────
+	// retries holds the issues whose dead attempt dispatch is to replace.
+	retries := map[string]bool{}
 	for i := range g.Issues {
 		iss := &g.Issues[i]
 		if iss.CanonicalState == linear.StateDone || iss.CanonicalState == linear.StateCanceled || iss.CanonicalState == linear.StateDuplicate {
-			if env.Dedupe != nil {
-				env.Dedupe.Clear(hitlKey(g.Project.SlugID, iss.Identifier))
-			}
 			continue
 		}
 
@@ -170,6 +187,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done && (paneAlive(apItem, panes) || len(apItem.EscalatedKeys) == 0) {
 			tabURL := stampAndResolveTab(ctx, env, apItem.Pane, iss.Identifier, opts.DryRun)
 			transitionIssue(i, linear.StateInProgress, "", ActionRepairClaim, "repaired Linear state to In Progress (existing autopilot attempt)", "", tabURL)
+			continue
+		}
+
+		if isRetry(*iss, apItem, hasAP, panes) {
+			// The attempt is dropped only at dispatch: until then its record of
+			// the worktree must survive.
+			switch {
+			case !panesKnown:
+				res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
+			case opts.DryRun || env.DropDead != nil:
+				retries[iss.Identifier] = true
+			}
 			continue
 		}
 
@@ -301,7 +330,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
 		itemID := AutopilotItemID(iss.Identifier)
-		if _, exists := queueByID[itemID]; exists {
+		if _, exists := queueByID[itemID]; exists && !retries[iss.Identifier] {
 			continue
 		}
 		if reason := capacity.Hold(iss.Kind); reason != "" {
@@ -361,6 +390,22 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
+		// A retry that cannot start must not touch the claim: the next tick would
+		// claim and release the issue again, with nobody told.
+		if retries[iss.Identifier] {
+			var stuck *autopilot.StuckError
+			err := env.CheckDead(ctx, itemID)
+			if errors.As(err, &stuck) {
+				note := fmt.Sprintf("Escalated by Plan Machine: the retry cannot start in workspace `%s`. %s. Then retry.", env.Workspace, stuck)
+				transitionIssue(idx, linear.StateNeedsInput, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
+				continue
+			}
+			if err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, err))
+				continue
+			}
+		}
+
 		// Transition Linear to In Progress first (claim guard), then enqueue.
 		stID, ok := schema.FindStateID(linear.StateInProgress)
 		if !ok {
@@ -371,13 +416,22 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim In Progress: %v", iss.Identifier, uErr))
 			continue
 		}
+		if retries[iss.Identifier] {
+			left, dErr := env.DropDead(ctx, itemID)
+			if dErr != nil {
+				releaseClaim(ctx, env, schema, iss, &res)
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+				continue
+			}
+			entry.Leftover = left
+		}
 		if env.Enqueue != nil {
 			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMode); qErr != nil {
-				// Roll back Linear claim to Ready so the next pass can retry cleanly.
-				if readyID, rOK := schema.FindStateID(linear.StateReady); rOK {
-					_, _ = env.Linear.UpdateIssueState(ctx, iss.ID, readyID)
-				}
+				releaseClaim(ctx, env, schema, iss, &res)
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
+				if entry.Leftover.Worktree != "" {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: remove the earlier worktree %s before the next attempt", iss.Identifier, entry.Leftover.Worktree))
+				}
 				continue
 			}
 		}
@@ -418,43 +472,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	res.HITLQuiescent = finalFrontier.HITLQuiescent
 	res.PlanComplete = finalFrontier.PlanComplete
 
-	if finalFrontier.PlanComplete {
-		key := fmt.Sprintf("plan-complete:%s", g.Project.SlugID)
-		if env.Dedupe == nil || env.Dedupe.Mark(key) {
-			res.Actions = append(res.Actions, Action{
-				Kind:    ActionPlanComplete,
-				Detail:  fmt.Sprintf("all %d plan issues verified Done", len(finalFrontier.Done)),
-				Applied: !opts.DryRun,
-			})
-			if !opts.DryRun && env.Notify != nil {
-				env.Notify(ctx, "Plan Complete: "+g.Project.Name, fmt.Sprintf("All %d issues verified Done. Ready for goal-level check.", len(finalFrontier.Done)))
-			}
-		}
-	} else if len(finalFrontier.HumanFrontier) > 0 {
-		var newlySurfaced []linear.ClassifiedIssue
-		for _, ci := range finalFrontier.HumanFrontier {
-			k := hitlKey(g.Project.SlugID, ci.Issue.Identifier)
-			if env.Dedupe == nil || env.Dedupe.Mark(k) {
-				newlySurfaced = append(newlySurfaced, ci)
-			}
-		}
-		if len(newlySurfaced) > 0 {
-			top := newlySurfaced[0]
-			detail := fmt.Sprintf("%d human blocker(s); top: %s (unlocks %d)", len(finalFrontier.HumanFrontier), top.Issue.Identifier, top.UnlockCount)
-			if finalFrontier.HITLQuiescent {
-				detail += " — HITL Quiescent (0 AI running)"
-			}
-			res.Actions = append(res.Actions, Action{
-				Kind:     ActionNotifyHITL,
-				IssueKey: top.Issue.Identifier,
-				Detail:   detail,
-				Applied:  !opts.DryRun,
-			})
-			if !opts.DryRun && env.Notify != nil {
-				env.Notify(ctx, fmt.Sprintf("Needs You (%d): %s", len(finalFrontier.HumanFrontier), g.Project.Name), detail)
-			}
-		}
-	}
+	notifyHuman(ctx, env, g, &res, opts.DryRun)
 
 	// If any issue moved to Done and newly unblocked work may need a follow-up
 	// pass (e.g. after auto-merge or dispatch), wake the operator loop cleanly.
@@ -463,6 +481,51 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	}
 
 	return res, nil
+}
+
+// isRetry reports a Ready AI issue whose escalated attempt has no pane. Tick
+// moves escalated issues to Needs Input itself, so only a human puts one back
+// in Ready.
+func isRetry(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) bool {
+	return iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI &&
+		hasAP && !ap.Done && len(ap.EscalatedKeys) > 0 && !paneAlive(ap, panes)
+}
+
+// claimReleaseTimeout bounds the rollback of a claim, within the five seconds a
+// daemon shutdown waits for a tick. A failed read is tried again: a claim left
+// behind hides the issue.
+const (
+	claimReleaseTimeout = 3 * time.Second
+	claimReleaseReads   = 3
+	claimReleasePause   = 200 * time.Millisecond
+)
+
+// releaseClaim moves a claimed issue back to Ready. It outlives ctx: a claim
+// left by a cancelled tick has no queue item, so nothing would dispatch the
+// issue again or show it to a human. A state set by someone else since the claim
+// stays.
+func releaseClaim(ctx context.Context, env Env, schema linear.TeamSchema, iss linear.Issue, res *TickResult) {
+	readyID, ok := schema.FindStateID(linear.StateReady)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimReleaseTimeout)
+	defer cancel()
+	fresh, err := env.Linear.GetIssue(ctx, iss.ID)
+	for try := 1; err != nil && try < claimReleaseReads && ctx.Err() == nil; try++ {
+		time.Sleep(claimReleasePause)
+		fresh, err = env.Linear.GetIssue(ctx, iss.ID)
+	}
+	if err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s is still In Progress with no agent, move it to Ready by hand: release claim: %v", iss.Identifier, err))
+		return
+	}
+	if fresh.CanonicalState != linear.StateInProgress {
+		return
+	}
+	if _, err := env.Linear.UpdateIssueState(ctx, iss.ID, readyID); err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s release claim: %v", iss.Identifier, err))
+	}
 }
 
 func resolvePrimaryTeamID(g *linear.PlanGraph) string {
@@ -518,8 +581,4 @@ func stampAndResolveTab(ctx context.Context, env Env, paneID, issueKey string, d
 		return env.TabURL(ctx, paneID)
 	}
 	return ""
-}
-
-func hitlKey(slug, issueKey string) string {
-	return "hitl:" + slug + ":" + issueKey
 }

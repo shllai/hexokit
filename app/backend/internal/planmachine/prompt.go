@@ -3,6 +3,7 @@ package planmachine
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"hexokit/internal/linear"
@@ -112,6 +113,9 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 		fmt.Fprintf(&b, "- Record your concise (<10 lines) findings via `xk plan result %s -`, then exit cleanly.\n",
 			iss.Identifier)
 	}
+	if iss.Kind != linear.KindBuild && blocksDecision(g, iss) {
+		fmt.Fprintf(&b, "- A human decides from your `## Result`: end it with an `## Options` list of the options you considered, one `- **Label** — detail` item each, then a `Recommendation: <Label>` line.\n")
+	}
 
 	return strings.TrimSpace(b.String())
 }
@@ -128,6 +132,14 @@ func writeIssueBrief(b *strings.Builder, iss linear.Issue) {
 	if desc := strings.TrimSpace(iss.Description); desc != "" {
 		fmt.Fprintf(b, "\n%s\n", desc)
 	}
+}
+
+// blocksDecision reports whether a decision of the plan waits on iss.
+func blocksDecision(g *linear.PlanGraph, iss linear.Issue) bool {
+	return slices.ContainsFunc(g.Issues, func(it linear.Issue) bool {
+		return it.Kind == linear.KindDecision &&
+			(slices.Contains(iss.Blocks, it.Identifier) || slices.Contains(it.BlockedBy, iss.Identifier))
+	})
 }
 
 // directUpstream returns the issues that directly block iss and are in the plan.

@@ -3784,3 +3784,165 @@ export async function cloneHopWorkspace(
   if (!res.ok) await throwOnError(res);
   return res.json();
 }
+
+// ---- Plans -----------------------------------------------------------------
+
+export type BlockerType =
+  | "decision"
+  | "gate"
+  | "stuck_agent"
+  | "canceled_edge"
+  | "scope_exception";
+
+export type BlockerAction = "answer" | "retry" | "cancel" | "chart";
+
+export interface BlockerOption {
+  label: string;
+  detail: string;
+  recommended: boolean;
+  source: string;
+}
+
+export interface UpstreamResult {
+  key: string;
+  title: string;
+  url: string;
+  result: string;
+}
+
+/** One human blocker with everything needed to clear it (`clear_queue`). */
+export interface BlockerCard {
+  key: string;
+  title: string;
+  url: string;
+  kind: string;
+  type: BlockerType;
+  unlock_count: number;
+  reason: string;
+  question: string;
+  options: BlockerOption[];
+  upstream: UpstreamResult[];
+  actions: BlockerAction[];
+}
+
+export interface PlanCounts {
+  needs_you: number;
+  ai_ready: number;
+  running: number;
+  in_review: number;
+  waiting_capacity: number;
+  blocked: number;
+  backlog: number;
+  done: number;
+}
+
+/** One bound plan. The summary fields are absent when the plan could not be
+ *  read: no Linear key, or `error` says why. */
+export interface PlanRow {
+  slug_id: string;
+  workspaces: string[];
+  name?: string;
+  url?: string;
+  counts?: PlanCounts;
+  hitl_quiescent?: boolean;
+  plan_complete?: boolean;
+  fetched_at?: string;
+  error?: string;
+}
+
+export interface PlanList {
+  configured: boolean;
+  plans: PlanRow[];
+}
+
+export interface PlanTab {
+  server: string;
+  session: string;
+  window_id: string;
+  name: string;
+}
+
+export interface PlanIssue {
+  identifier: string;
+  title: string;
+  url: string;
+  kind: string;
+  canonical_state: string;
+  tabs: PlanTab[];
+  pr: { number: number; url: string; state: string } | null;
+}
+
+export interface PlanDetail {
+  project: { slug_id: string; name: string; url: string };
+  workspaces: string[];
+  issues: PlanIssue[];
+  clear_queue: BlockerCard[];
+  hitl_quiescent: boolean;
+  plan_complete: boolean;
+}
+
+/** Who a write woke. `loop: false` means nothing will consume the wake. */
+export interface PlanWakes {
+  woke: { workspace: string; loop: boolean }[];
+  unreadable: string[];
+}
+
+export interface PlanChartTab {
+  server: string;
+  session: string;
+  window_id: string;
+  created: boolean;
+}
+
+/** Plain `fetch`, not the deduplicated one: a refetch after a `plans` event
+ *  must not be handed the response of a request sent before the change. */
+async function getPlanJSON<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export function listPlans(): Promise<PlanList> {
+  return getPlanJSON<PlanList>("/api/plans");
+}
+
+export function getPlan(slug: string): Promise<PlanDetail> {
+  return getPlanJSON<PlanDetail>(`/api/plans/${encodeURIComponent(slug)}`);
+}
+
+async function postPlanIssue<T>(slug: string, key: string, verb: string, body: object): Promise<T> {
+  const res = await fetch(
+    `/api/plans/${encodeURIComponent(slug)}/issues/${encodeURIComponent(key)}/${verb}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export function answerPlanIssue(
+  slug: string,
+  key: string,
+  answer: { result: string; gist: string },
+): Promise<PlanWakes> {
+  return postPlanIssue<PlanWakes>(slug, key, "answer", answer);
+}
+
+export function movePlanIssue(
+  slug: string,
+  key: string,
+  state: "Ready" | "Canceled",
+): Promise<PlanWakes> {
+  return postPlanIssue<PlanWakes>(slug, key, "state", { state });
+}
+
+export function chartPlanIssue(
+  slug: string,
+  key: string,
+  target: { server: string; session?: string },
+): Promise<PlanChartTab> {
+  return postPlanIssue<PlanChartTab>(slug, key, "chart", target);
+}

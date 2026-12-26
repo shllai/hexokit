@@ -977,6 +977,12 @@ set after startup needs no restart. It never appears in a response or log.
 - `unreadable`, beside `woke`, lists the workspaces whose binding could not be
   read, sorted, `[]` when none. They may or may not be bound to the plan and are
   not woken; the write itself succeeded.
+- After `answer` or `state` writes its markers, the daemon also starts one plan
+  tick per woken workspace in the background, so released work does not wait for
+  the cron ticker. The response does not wait for it. Ticks of one workspace
+  never overlap, and at most one more is queued behind a running one. None
+  starts while the workspace's operator-loop entry is muted or `cron_ticker` is
+  off; a workspace without a loop entry still gets it.
 
 #### `GET /api/plans`
 
@@ -1017,11 +1023,39 @@ carries only `slug_id` and `workspaces`. A plan that fails to load carries
            "checks": "pending", "review": "none"}
   }],
   "human_queue": ["SHL-14"],
+  "clear_queue": [{
+    "key": "SHL-14", "title": "...", "url": "...", "kind": "decision",
+    "type": "decision", "unlock_count": 2, "reason": "needs human input",
+    "question": "Which switching model should SHL-15 implement?",
+    "options": [{"label": "Ship both", "detail": "badges and Cmd+K",
+                 "recommended": true, "source": "SHL-14"}],
+    "upstream": [{"key": "SHL-11", "title": "...", "url": "...", "result": "## Result ..."}],
+    "actions": ["answer", "chart"]
+  }],
   "hitl_quiescent": false, "plan_complete": false, "fetched_at": "..."
 }
 ```
 
 - `human_queue` is already ranked; clients do not re-sort it.
+- `clear_queue` is one card per `human_queue` entry, in the same order, `[]`
+  when nothing waits. `options`, `upstream` and `actions` are never `null`.
+- A card's `type` is `decision`, `gate`, `stuck_agent` (an AI issue in Needs
+  Input), `canceled_edge` (a blocker is Canceled or Duplicate; wins over the
+  others) or `scope_exception` (a `build` under `authority: explore`).
+  `actions` holds `answer` (`/answer`), `retry` (`/state` with `Ready`),
+  `cancel` (`/state` with `Canceled`) and `chart` (`/chart`). Skipping writes
+  nothing and is always allowed. A Needs Input issue without a kind has no
+  `retry`.
+- `question` is the description's `## Question` section, else the description,
+  else the title.
+- `options` is filled only for cards that take `answer`, first match wins: the
+  list items of an `## Options` section in the description; the same section in
+  a direct upstream `## Result`; a `Recommendation:` line in either; for a
+  `gate`, the single option `Approve`. `source` is the key of the issue the
+  option was read from. At most one option is `recommended`: the one marked
+  `(recommended)`, or named by a `Recommendation:` line. An option made from
+  such a line alone is never `recommended`; its `detail` says which issue
+  recommends it.
 - `bucket` is one of `AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `HITL_ACTIONABLE`,
   `WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`, `CONTAINER`, `DONE`, `CANCELED`.
 - `result` is `{comment_id, body, hash, updated_at}` or `null`. Other comments

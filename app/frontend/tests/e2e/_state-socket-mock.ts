@@ -76,6 +76,13 @@ export function emitTailscale(payload: unknown): void {
   for (const ws of liveSockets) ws.send(frame);
 }
 
+/** Push a `plans` global event to every live mocked state socket — the
+ *  backend's "refetch these plans" signal. */
+export function emitPlans(gen: number, projects: string[]): void {
+  const frame = JSON.stringify({ op: "event", kind: "global", type: "plans", data: { gen, projects } });
+  for (const ws of liveSockets) ws.send(frame);
+}
+
 export function emitAnnouncements(payload: unknown): void {
   const frame = JSON.stringify({ op: "event", kind: "global", type: "announcements", data: payload });
   for (const ws of liveSockets) ws.send(frame);

@@ -207,6 +207,10 @@ Backed by the shared `useSplitPane()` hook (`hooks/use-split-pane.ts`) — the O
 
 The **Theme: Select Theme** palette action opens `ThemeSelector`, a modal over the shared `ThemePickerList`. `useFocusTrap` keeps Tab and Shift+Tab in the modal. Escape from any control cancels preview and closes. Its **Theme settings** footer closes the selector, cancels preview and opens `appearance/theme`. The direct palette entry is **Settings: Theme**. (3n73)
 
+### Plan pill (`components/plan-clear-queue/plan-pill.tsx`)
+
+`Plan · Needs You (N)` is the `plan` entry of the right-cluster registry, in `terminal` and `server` modes, for a workspace with a bound [plan](/hexokit/plan-machine.md); an unbound one shows nothing. It is amber when `N > 0` and green at `0`. An unknown count shows a neutral `?` with the reason in its name and tooltip, never green. Under width pressure it compacts to `Needs You (N)` and then `◆N`, and it is the last entry to fold into the menu (`dropLast`), which keeps it reachable at 375px. It opens the [Clear Queue drawer](/hexokit/ui/dialogs-and-state.md#clear-queue-drawer).
+
 ### Open split-button (`open-button.tsx`)
 
 The Open popover and its overflow-menu rows offer **Set SSH host** when the current SSH host is blank and a deeplink target exists. The action closes the source menu and opens `hosts/ssh-host`. **Settings: SSH host** is its palette entry. (3n73)
