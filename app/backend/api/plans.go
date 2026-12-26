@@ -5,6 +5,7 @@ package api
 // daemon stores nothing of its own beyond the in-memory Linear cache.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,14 @@ const (
 	// planReadTimeout and planWriteTimeout bound the Linear work of one request.
 	planReadTimeout  = 30 * time.Second
 	planWriteTimeout = 60 * time.Second
+	// planWorkspaceTimeout bounds one tmux read of one workspace, well inside
+	// a watcher pass; planWorkspaceReads bounds how many run at once.
+	planWorkspaceTimeout = 5 * time.Second
+	planWorkspaceReads   = 8
 	// maxPlanBodyBytes bounds every plan request body.
 	maxPlanBodyBytes = 64 * 1024
+	// maxPlanGistBytes bounds the one-line bullet an answer adds to the map.
+	maxPlanGistBytes = 300
 
 	planAnswerWakePrefix = "plan-answer:"
 	planStateWakePrefix  = "plan-state:"
@@ -64,8 +71,12 @@ type planDeps struct {
 	boundProject func(ctx context.Context, server string) (string, error)
 	bindProject  func(ctx context.Context, server, slug string) error
 	issueWindows func(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error)
-	stampIssue   func(ctx context.Context, server, windowID, key string) error
 	operatorRoot func(ctx context.Context, server string) (string, error)
+	paneWindow   func(ctx context.Context, server, paneID string) (string, error)
+	listServers  func(ctx context.Context) ([]string, error)
+
+	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
+	workspaceTimeout time.Duration
 
 	cacheOnce sync.Once
 	cache     *linear.HostCache
@@ -156,18 +167,27 @@ func (s *Server) planIssueWindows(ctx context.Context, server string) ([]tmux.Pl
 	return tmux.ListPlanIssueWindows(ctx, server)
 }
 
-func (s *Server) planStampIssue(ctx context.Context, server, windowID, key string) error {
-	if s.plans.stampIssue != nil {
-		return s.plans.stampIssue(ctx, server, windowID, key)
-	}
-	return tmux.SetWindowPlanIssue(ctx, server, windowID, key)
-}
-
 func (s *Server) planOperatorRoot(ctx context.Context, server string) (string, error) {
 	if s.plans.operatorRoot != nil {
 		return s.plans.operatorRoot(ctx, server)
 	}
 	return tmux.GetOperatorRoot(ctx, server)
+}
+
+func (s *Server) planPaneWindow(ctx context.Context, server, paneID string) (string, error) {
+	if s.plans.paneWindow != nil {
+		return s.plans.paneWindow(ctx, server, paneID)
+	}
+	return tmux.WindowIDForPane(ctx, paneID, server)
+}
+
+// planListServers lists the live workspaces strictly: an unreadable socket
+// directory is an error, not an empty fleet that unbinds every plan.
+func (s *Server) planListServers(ctx context.Context) ([]string, error) {
+	if s.plans.listServers != nil {
+		return s.plans.listServers(ctx)
+	}
+	return tmux.ListServersStrict(ctx)
 }
 
 func (s *Server) planPRs() planPRSource {
@@ -183,23 +203,49 @@ func (s *Server) planPRs() planPRSource {
 // planBindings maps each live workspace to the project it is bound to. A
 // workspace whose option cannot be read is left out and reported in failed.
 func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, failed []string, err error) {
-	servers, err := s.tmux.ListServers(ctx)
+	servers, err := s.planListServers(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list workspaces: %w", err)
 	}
+	bound := make([]string, len(servers))
+	errs := make([]error, len(servers))
+	s.eachWorkspace(ctx, servers, func(ctx context.Context, i int, server string) {
+		bound[i], errs[i] = s.planBoundProject(ctx, server)
+	})
 	bindings = map[string]string{}
-	for _, server := range servers {
-		bound, err := s.planBoundProject(ctx, server)
-		if err != nil {
-			s.logger.Warn("plan binding unreadable", "server", server, "err", err)
+	for i, server := range servers {
+		if errs[i] != nil {
+			s.logger.Warn("plan binding unreadable", "server", server, "err", errs[i])
 			failed = append(failed, server)
 			continue
 		}
-		if ref := linear.ExtractProjectSlug(bound); ref != "" {
+		if ref := linear.ExtractProjectSlug(bound[i]); ref != "" {
 			bindings[server] = ref
 		}
 	}
 	return bindings, failed, nil
+}
+
+// eachWorkspace calls read for every workspace, at most planWorkspaceReads at a
+// time, and returns when all have. Each call has its own deadline, so a hung
+// tmux server costs only its own read. Callers store results by i, which keeps
+// completion order out of them.
+func (s *Server) eachWorkspace(ctx context.Context, workspaces []string, read func(ctx context.Context, i int, server string)) {
+	timeout := cmp.Or(s.plans.workspaceTimeout, planWorkspaceTimeout)
+	slots := make(chan struct{}, planWorkspaceReads)
+	var wg sync.WaitGroup
+	for i, server := range workspaces {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			read(ctx, i, server)
+		}()
+	}
+	wg.Wait()
 }
 
 // planWorkspaces lists the workspaces bound to the project, sorted.
@@ -214,12 +260,15 @@ func planWorkspaces(bindings map[string]string, p linear.Project) []string {
 	return out
 }
 
-func (s *Server) boundWorkspaces(ctx context.Context, p linear.Project) ([]string, error) {
-	bindings, _, err := s.planBindings(ctx)
+// boundWorkspaces lists the workspaces bound to the project and those whose
+// binding could not be read, which may be bound to it too. Both are sorted.
+func (s *Server) boundWorkspaces(ctx context.Context, p linear.Project) (bound, unreadable []string, err error) {
+	bindings, failed, err := s.planBindings(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return planWorkspaces(bindings, p), nil
+	slices.Sort(failed)
+	return planWorkspaces(bindings, p), failed, nil
 }
 
 // planError is a failure with a chosen status. Any other error reaching
@@ -327,6 +376,13 @@ type planWake struct {
 	Loop      bool   `json:"loop"`
 }
 
+// planWakes reports who was woken after a write. Unreadable workspaces are not
+// woken: they may belong to no plan.
+type planWakes struct {
+	Woke       []planWake `json:"woke"`
+	Unreadable []string   `json:"unreadable"`
+}
+
 // wakePlanWorkspaces writes each workspace's cron wake marker. The Linear write
 // it follows is already durable, so a failure here is only logged.
 func (s *Server) wakePlanWorkspaces(servers []string, reason string) []planWake {
@@ -344,20 +400,24 @@ func (s *Server) wakePlanWorkspaces(servers []string, reason string) []planWake 
 		if werr != nil {
 			s.logger.Warn("plan wake marker not written", "server", server, "err", werr)
 		} else {
-			wake.Loop = hasOperatorLoop(dir, server)
+			wake.Loop = hasOperatorLoop(dir, server, s.now())
 		}
 		out = append(out, wake)
 	}
 	return out
 }
 
-func hasOperatorLoop(dir, server string) bool {
+// hasOperatorLoop reports a loop entry the cron evaluator would run; it skips
+// muted ones.
+func hasOperatorLoop(dir, server string, now time.Time) bool {
 	path, err := cron.EntriesPath(dir, server)
 	if err != nil {
 		return false
 	}
 	entries, _ := cron.LoadEntries(path)
-	return slices.ContainsFunc(entries, cron.Entry.IsLoop)
+	return slices.ContainsFunc(entries, func(e cron.Entry) bool {
+		return e.IsLoop() && !e.EffectivelyMuted(now)
+	})
 }
 
 type planBindBody struct {
@@ -406,7 +466,7 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string) (planBindRes
 		return planBindResponse{}, err
 	}
 	// Setting an option would start a server that is not running.
-	live, err := s.tmux.ListServers(ctx)
+	live, err := s.planListServers(ctx)
 	if err != nil {
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "list workspaces: %v", err)
 	}
@@ -463,7 +523,7 @@ type planAnswerResponse struct {
 	Issue  string               `json:"issue"`
 	State  string               `json:"state"`
 	Result *linear.ResultRecord `json:"result"`
-	Woke   []planWake           `json:"woke"`
+	planWakes
 }
 
 // handlePlanAnswer serves POST /api/plans/{id}/issues/{key}/answer.
@@ -503,15 +563,15 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	woke := s.wakeBoundWorkspaces(ctx, g.Project, planAnswerWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
-	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateDone, Result: record, Woke: woke})
+	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateDone, Result: record, planWakes: woke})
 }
 
-func (s *Server) wakeBoundWorkspaces(ctx context.Context, p linear.Project, reason string) []planWake {
-	servers, err := s.boundWorkspaces(ctx, p)
+func (s *Server) wakeBoundWorkspaces(ctx context.Context, p linear.Project, reason string) planWakes {
+	servers, unreadable, err := s.boundWorkspaces(ctx, p)
 	if err != nil {
 		s.logger.Warn("plan wake skipped", "project", p.SlugID, "err", err)
 	}
-	return s.wakePlanWorkspaces(servers, reason)
+	return planWakes{Woke: s.wakePlanWorkspaces(servers, reason), Unreadable: append([]string{}, unreadable...)}
 }
 
 // recordPlanAnswer writes the answer in an order where any failure leaves the
@@ -534,6 +594,7 @@ func (s *Server) recordPlanAnswer(ctx context.Context, client PlanLinear, slug, 
 		if gist == "" {
 			gist = firstContentLine(body.Result)
 		}
+		gist = truncatePushField(gist, maxPlanGistBytes)
 		if err := recordPlanDecision(ctx, client, slug, issue, gist); err != nil {
 			return nil, err
 		}
@@ -665,9 +726,9 @@ type planStateBody struct {
 }
 
 type planStateResponse struct {
-	Issue string     `json:"issue"`
-	State string     `json:"state"`
-	Woke  []planWake `json:"woke"`
+	Issue string `json:"issue"`
+	State string `json:"state"`
+	planWakes
 }
 
 // handlePlanState serves POST /api/plans/{id}/issues/{key}/state.
@@ -705,5 +766,5 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	}
 	woke := s.wakeBoundWorkspaces(ctx, g.Project, planStateWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
-	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), Woke: woke})
+	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), planWakes: woke})
 }

@@ -9,6 +9,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
+	"strings"
 
 	"hexokit/internal/linear"
 	"hexokit/internal/planmachine"
@@ -83,7 +85,7 @@ func (s *Server) chartPlanIssue(ctx context.Context, slug, key string, body plan
 	}
 	unlock := s.plans.locks.lock("chart:" + g.Project.SlugID + ":" + key)
 	defer unlock()
-	bound, err := s.boundWorkspaces(ctx, g.Project)
+	bound, unreadable, err := s.boundWorkspaces(ctx, g.Project)
 	if err != nil {
 		return planChartResponse{}, planErrorf(http.StatusInternalServerError, "%v", err)
 	}
@@ -91,9 +93,12 @@ func (s *Server) chartPlanIssue(ctx context.Context, slug, key string, body plan
 	if existing := tabs[key]; len(existing) > 0 {
 		return s.focusPlanTab(ctx, existing[0].view)
 	}
-	// An unlisted workspace may already hold the tab.
-	if len(unlisted) > 0 {
-		return planChartResponse{}, planErrorf(http.StatusInternalServerError, "cannot list the tabs of workspace %q", unlisted[0])
+	// A workspace that cannot be read may already hold the tab.
+	if blind := slices.Concat(unreadable, unlisted); len(blind) > 0 {
+		slices.Sort(blind)
+		return planChartResponse{}, planErrorf(http.StatusInternalServerError,
+			"cannot read workspace %s, which may already hold a tab for %s, so none was opened; retry once its tmux server responds, or stop that server",
+			`"`+strings.Join(blind, `", "`)+`"`, key)
 	}
 	server, err := chartWorkspace(bound, body.Server)
 	if err != nil {
@@ -141,7 +146,7 @@ func (s *Server) chartSession(ctx context.Context, server, named string) (string
 		return "", planErrorf(http.StatusInternalServerError, "list sessions: %v", err)
 	}
 	for _, session := range sessions {
-		if tmux.IsUserSession(session.Name) {
+		if tmux.SessionRole(session.Name) == tmux.SessionRoleUser {
 			return session.Name, nil
 		}
 	}
@@ -160,8 +165,10 @@ func (s *Server) chartRepoRoot(ctx context.Context, server string, project linea
 }
 
 // spawnPlanTab opens the tab in the repo checkout (charting writes no code, so
-// it gets no worktree) and links it to the issue. A tab that cannot be linked
-// is killed, so no unlinked chart tab survives.
+// it gets no worktree). The engine links it to the issue as it creates it, so a
+// tab outliving a spawn that returned no ids is found and focused by the next
+// request. A failed spawn or link, or a tab that cannot be identified, is
+// killed.
 func (s *Server) spawnPlanTab(ctx context.Context, server string, g *linear.PlanGraph, issue linear.Issue, body planChartBody) (planChartResponse, error) {
 	var none planChartResponse
 	if server == daemonServerName {
@@ -190,22 +197,37 @@ func (s *Server) spawnPlanTab(ctx context.Context, server string, g *linear.Plan
 		Task:        planmachine.BuildChartPacket(g, issue),
 		Where:       "checkout",
 		AgentPreset: body.AgentPreset,
+		PlanIssue:   issue.Identifier,
 	})
 	if err != nil {
+		s.removeChartTab(server, res)
 		return none, planErrorf(riffStatusForError(err), "%v", err)
 	}
-	// The window id lookup is best-effort in the engine; the pane id targets
-	// the same window.
+	// The window id lookup is best-effort in the engine, and a client needs the
+	// id to open the tab.
+	if res.WindowID == "" {
+		res.WindowID, err = s.planPaneWindow(ctx, server, res.PaneID)
+		if err != nil {
+			s.removeChartTab(server, res)
+			return none, planErrorf(http.StatusInternalServerError, "find the new tab: %v", err)
+		}
+	}
+	s.NotifyPlansChanged(g.Project.SlugID)
+	return planChartResponse{Server: res.Server, Session: res.Session, WindowID: res.WindowID, Created: true}, nil
+}
+
+// removeChartTab kills the window a failed spawn opened. A result naming
+// neither a window nor a pane has none: an empty target would hit the current
+// window.
+func (s *Server) removeChartTab(server string, res riff.Result) {
 	target := res.WindowID
 	if target == "" {
 		target = res.PaneID
 	}
-	if err := s.planStampIssue(ctx, server, target, issue.Identifier); err != nil {
-		if kerr := s.tmux.KillWindow(target, server); kerr != nil {
-			s.logger.Error("unlinked chart tab left behind", "server", server, "window", target, "err", kerr)
-		}
-		return none, planErrorf(http.StatusInternalServerError, "link the tab to %s: %v", issue.Identifier, err)
+	if target == "" {
+		return
 	}
-	s.NotifyPlansChanged(g.Project.SlugID)
-	return planChartResponse{Server: res.Server, Session: res.Session, WindowID: res.WindowID, Created: true}, nil
+	if err := s.tmux.KillWindow(target, server); err != nil {
+		s.logger.Error("unlinked chart tab left behind", "server", server, "window", target, "err", err)
+	}
 }

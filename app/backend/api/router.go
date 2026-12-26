@@ -1105,21 +1105,29 @@ func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Con
 		)
 	})
 	watch := newPlanWatcher(s)
-	det.SetOnChange(func(ctx context.Context, changed []prstatus.DetectedChange) {
-		urls := make([]string, 0, len(changed))
-		for _, ch := range changed {
-			urls = append(urls, ch.URL)
-		}
-		pc.RefreshNow(ctx)
-		prstatus.DefaultBranchRefresher.RefreshURLs(ctx, urls)
-		s.wakeAllSSE()
-		watch.pass(ctx)
-	})
+	det.SetOnChange(s.onPRChange(watch))
 	s.initSSEHub()
 	go s.sseHub.poll(ctx)
 	det.Start(ctx)
 	go watch.run(ctx)
 	return s.buildRouter(), s
+}
+
+// onPRChange is the PR detector's handler: it re-derives the changed PRs, wakes
+// the hub, then has the plan watcher announce the plans affected.
+func (s *Server) onPRChange(watch *planWatcher) func(context.Context, []prstatus.DetectedChange) {
+	return func(ctx context.Context, changed []prstatus.DetectedChange) {
+		urls := make([]string, 0, len(changed))
+		for _, ch := range changed {
+			urls = append(urls, ch.URL)
+		}
+		if s.refreshCollectorFn != nil {
+			s.refreshCollectorFn(ctx)
+		}
+		prstatus.DefaultBranchRefresher.RefreshURLs(ctx, urls)
+		s.wakeAllSSE()
+		watch.pass(ctx)
+	}
 }
 
 // NewTestRouter creates a chi router with injectable dependencies for testing.

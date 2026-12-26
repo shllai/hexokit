@@ -96,6 +96,28 @@ func IsWorktree(cwd string) bool {
 	return root != "" && strings.Contains(root, "worktrees")
 }
 
+// IsLinkedWorktree reports whether root is the top of a linked worktree: its
+// .git is a file pointing into a repository's worktrees directory. A main
+// checkout has a .git directory, and a submodule's file points into modules.
+func IsLinkedWorktree(root string) bool {
+	if root == "" {
+		return false
+	}
+	gitDir, ok := readGitDirFile(filepath.Join(root, ".git"))
+	return ok && filepath.Base(filepath.Dir(gitDir)) == "worktrees"
+}
+
+// readGitDirFile returns the directory a "gitdir: <path>" .git file names, as
+// written. ok is false for a directory or any other content.
+func readGitDirFile(path string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	rest, ok := bytes.CutPrefix(bytes.TrimSpace(data), []byte("gitdir:"))
+	return string(bytes.TrimSpace(rest)), ok
+}
+
 // resolveGitBranchFromHead reads .git/HEAD directly (no subprocess).
 // Handles both normal repos and worktrees (where .git is a file pointing to the
 // real gitdir). detached reports a READABLE HEAD that is not a ref — the
@@ -119,15 +141,10 @@ func resolveGitBranchFromHead(cwd string) (branch string, detached, ok bool) {
 		headPath = filepath.Join(gitPath, "HEAD")
 	} else {
 		// Worktree: .git is a file containing "gitdir: <path>"
-		data, err := os.ReadFile(gitPath)
-		if err != nil {
+		gitDir, ok := readGitDirFile(gitPath)
+		if !ok {
 			return "", false, false
 		}
-		data = bytes.TrimSpace(data)
-		if !bytes.HasPrefix(data, []byte("gitdir:")) {
-			return "", false, false
-		}
-		gitDir := string(bytes.TrimSpace(data[7:]))
 		if !filepath.IsAbs(gitDir) {
 			gitDir = filepath.Join(cwd, gitDir)
 		}

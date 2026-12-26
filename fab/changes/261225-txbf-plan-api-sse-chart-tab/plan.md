@@ -76,7 +76,7 @@ SHALL return the projects bound to at least one live workspace, with the fields 
 - **THEN** the response is `200` with one full row and one row carrying `error`
 
 #### R9: `GET /api/plans/{id}`
-SHALL return the joined detail in intake § 3: project and policy, bound workspaces, issues with bucket, `unlock_count`, blockers, description and result, live tabs, and PR overlay, plus `human_queue` in `ComputeFrontier` rank order. Raw comments MUST be omitted. The request path MUST spawn no `gh`. A tmux failure on one workspace MUST degrade that workspace's tabs, not fail the request.
+SHALL return the joined detail in intake § 3: project and policy, bound workspaces, issues with bucket, `unlock_count`, blockers, description and result, live tabs, and PR overlay, plus `human_queue` in `ComputeFrontier` rank order. Raw comments MUST be omitted. The request path MUST spawn no `gh`. A tmux failure on one workspace MUST degrade that workspace's tabs, not fail the request. A tab's own PR MUST be attributed only to `build` issues and only from a tab running in a linked worktree: a chart tab sits in the repo checkout and carries whatever PR that checkout's branch has.
 
 - **GIVEN** a bound plan with a decision ready, a running build with a live tab and an open PR
 - **WHEN** the detail is requested
@@ -92,7 +92,7 @@ SHALL return the joined detail in intake § 3: project and policy, bound workspa
 - **THEN** the option holds B's `slugId`, the response reports A, and a `plans` event is sent
 
 #### R11: Answer
-`POST .../answer` SHALL follow intake § 6: only `decision` and `gate`; comment, then map (decisions only, from freshly read project content), then `Done`, then invalidate, wake and broadcast. The issue state MUST be read fresh from Linear, not from the cache. A failed step MUST stop the sequence, and a retry MUST complete it without a duplicate comment or bullet. The cache MUST be invalidated after a partial failure too.
+`POST .../answer` SHALL follow intake § 6: only `decision` and `gate`; comment, then map (decisions only, from freshly read project content), then `Done`, then invalidate, wake and broadcast. The issue state MUST be read fresh from Linear, not from the cache. A failed step MUST stop the sequence, and a retry MUST complete it without a duplicate comment or bullet. The cache MUST be invalidated after a partial failure too. Workspaces whose binding cannot be read MUST be named in the response as `unreadable` instead of being dropped silently; they are not woken, because they may belong to no plan. The same applies to `/state`.
 
 - **GIVEN** a decision whose map update fails after the comment was posted
 - **WHEN** the same answer is sent again
@@ -107,7 +107,7 @@ SHALL return the joined detail in intake § 3: project and policy, bound workspa
 - **THEN** the response is `400` naming `/answer` and Linear is not written
 
 #### R13: Chart
-`POST .../chart` SHALL focus an existing live tab for the issue, or spawn one through the riff engine in the repo checkout with the chart packet, stamp it, and return `{server, session, window_id, created}`, following intake § 8. Focus and spawn MUST be serialized per issue. A failed stamp MUST kill the new window and return `500`. A disconnecting client MUST NOT leave an unstamped tab.
+`POST .../chart` SHALL focus an existing live tab for the issue, or spawn one through the riff engine in the repo checkout with the chart packet, stamp it, and return `{server, session, window_id, created}`, following intake § 8. Focus and spawn MUST be serialized per issue. When no visible tab holds the issue and any workspace's binding or tabs cannot be read, the request MUST fail with an error naming that workspace and open nothing, because the tab may be there; this holds even if the workspace turns out to be unrelated. A visible tab is still focused. A failed stamp MUST kill the new window and return `500`. A disconnecting client MUST NOT leave an unstamped tab, and neither may a spawn that fails after creating its window, including when `new-window` itself times out after tmux created the window. The issue key MUST therefore be set in the same tmux command that creates the window, so a surviving tab is already linked and a retry focuses it. A success response MUST carry a non-empty `window_id`.
 
 - **GIVEN** no tab for the issue
 - **WHEN** two chart requests arrive together
@@ -124,7 +124,7 @@ The hub SHALL broadcast `{"gen": N, "projects": [slug]}` as a host-global `plans
 - **THEN** the client receives one `plans` event naming the project
 
 #### R15: Producers and watcher
-Events SHALL come from every successful mutation, from the daemon's own `Tick` when `Changed` (cache invalidated first), from PR changes, and from a watcher. The watcher MUST make no tmux or Linear calls while no state socket is connected, MUST compare a deterministic fingerprint of bindings, tabs and PR overlays every 10 s, MUST probe Linear at most every 30 s per project, MUST broadcast only on a difference, and MUST stop with the daemon context. Its first pass MUST set the baseline without broadcasting. A failed read MUST NOT count as a change.
+Events SHALL come from every successful mutation, from the daemon's own `Tick` when `Changed` (cache invalidated first), from PR changes, and from a watcher. The watcher MUST make no tmux or Linear calls while no state socket is connected, MUST compare a deterministic fingerprint of bindings, tabs and PR overlays every 10 s, MUST probe Linear at most every 30 s per project, MUST broadcast only on a difference, and MUST stop with the daemon context. State the watcher has not observed since the first client connected counts as a difference: the first successful read of a plan's Linear graph, or of a workspace's tabs, MUST be announced, because a client may already have fetched something older. An unreadable workspace MUST NOT hold back events for the plan's other workspaces, and a slow or unresponsive Linear MUST NOT hold back tab events for any plan. PR events MAY wait until the plan's graph has first been read since a client connected. A failed read MUST NOT count as a change, including reads that tmux helpers report as an empty result with no error.
 
 - **GIVEN** a connected client and a bound plan
 - **WHEN** a plan tab opens, or a PR's checks flip
@@ -181,15 +181,15 @@ Events SHALL come from every successful mutation, from the daemon's own `Tick` w
 - [x] T007 Move `resolvePlanRepoRoot` from `app/backend/cmd/xk/plan_tick.go` to a shared internal package with tests, and update the CLI caller <!-- R4 -->
 - [x] T008 Add the `plans` event in `app/backend/api/sse.go` and `Server.NotifyPlansChanged` in `api/router.go`, with hub tests <!-- R14 -->
 - [x] T009 Add the plan backend seam (Linear interface, lazily keyed client, shared `HostCache`, injectable tmux/hop functions) on `Server` in new `app/backend/api/plans.go`, with common validation and error mapping <!-- R7 -->
-- [x] T010 Build the join and `GET /api/plans`, `GET /api/plans/{id}` in `app/backend/api/plans_view.go`; register routes in `api/router.go` <!-- R8 R9 -->
+- [x] T010 Build the join and `GET /api/plans`, `GET /api/plans/{id}` in `app/backend/api/plans_view.go`; register routes in `api/router.go` <!-- R8 R9 --> <!-- rework: PR attribution; unread workspace detection --> <!-- rework 3: read workspaces concurrently -->
 - [x] T011 Implement `bind` and `refresh`, reusing the throttled PR refresh from `api/status_refresh.go` through one shared function <!-- R10 -->
-- [x] T012 Implement `answer` with ordered, retry-safe steps, and the shared wake helper reporting `loop` from the cron store <!-- R11 -->
+- [x] T012 Implement `answer` with ordered, retry-safe steps, and the shared wake helper reporting `loop` from the cron store <!-- R11 --> <!-- rework: muted loop reports loop:true --> <!-- rework 4: report unreadable workspaces -->
 - [x] T013 Implement `state` with its closed type and `Parse` function <!-- R12 -->
-- [x] T014 Implement `chart` in `app/backend/api/plans_chart.go`: focus, spawn, stamp, rollback and per-issue lock <!-- R13 -->
+- [x] T014 Implement `chart` in `app/backend/api/plans_chart.go`: focus, spawn, stamp, rollback and per-issue lock <!-- R13 --> <!-- rework: empty window_id; orphan window on spawn error --> <!-- rework 2: unlinked tab after new-window timeout --> <!-- rework 4: refuse to spawn while a workspace is unreadable -->
 
 ### Phase 3: Integration & Edge Cases
 
-- [x] T015 Add the gated watcher in `app/backend/api/plans_watch.go`; hook the PR detector's `SetOnChange` <!-- R15 -->
+- [x] T015 Add the gated watcher in `app/backend/api/plans_watch.go`; hook the PR detector's `SetOnChange` <!-- R15 --> <!-- rework: empty tmux reads count as change; late baseline --> <!-- rework 2: announce first observation; per-workspace reads --> <!-- rework 3: hung tmux server blocks the watcher and the plan routes --> <!-- rework 4: unresponsive Linear stops tab and PR events -->
 - [x] T016 Wire production dependencies in `app/backend/cmd/xk/serve.go`, and make the daemon's `runBoundWorkspacePlanTick` invalidate and broadcast when `Changed` <!-- R15 -->
 - [x] T017 Add HTTP integration tests in `app/backend/api/plans_test.go` over a fake Linear GraphQL server, covering every route's success and 400/403/404/409/502/503 paths, answer retries at each step, and chart concurrency and rollback <!-- R7 R8 R9 R10 R11 R12 R13 -->
 - [x] T018 Add `/ws/state` integration tests in `app/backend/api/plans_events_test.go`: answer, tab change, PR change, daemon tick, and silence when idle or with no client <!-- R14 R15 -->
@@ -198,6 +198,9 @@ Events SHALL come from every successful mutation, from the daemon's own `Tick` w
 
 - [x] T019 Document the routes and event in `docs/specs/api.md` <!-- R16 -->
 - [x] T020 Run `gofmt` on touched files, `just lint` for the backend, and the affected backend packages including race checks, through `just` recipes <!-- R7 -->
+- [x] T021 Announce the first observation of each plan and workspace after a first connection, in `app/backend/api/plans_watch.go`, and remove the first-connection signal from `api/sse.go` if nothing else needs it, with tests <!-- R15 --> <!-- rework 2: superseded by announcing the first observation -->
+- [x] T022 Restrict tab PR attribution to `build` issues in linked worktrees, in `app/backend/api/plans_view.go`, with tests for a decision and a build charted from the checkout <!-- R9 -->
+- [x] T023 Cover the `SetOnChange` path from PR detector to `plans` event with a test through the wired function, in `app/backend/api/` <!-- R15 -->
 
 ## Execution Order
 
@@ -209,58 +212,65 @@ Events SHALL come from every successful mutation, from the daemon's own `Tick` w
 
 ### Functional Completeness
 
-- [ ] A-001 R1: An issue or comment edit with an unchanged project timestamp triggers a refetch; the query shape was confirmed against live Linear
-- [ ] A-002 R2: `Tick` and the detail endpoint use the same capacity helper and agree
-- [ ] A-003 R3: The chart packet has the four sections in order and stays under the named cap
-- [ ] A-004 R4: One repo-resolution function serves the CLI and the API
-- [ ] A-005 R5: `ListPlanIssueWindows` returns each stamped user window once
-- [ ] A-006 R6: PR lookup matches whole tokens only and spawns no subprocess
-- [ ] A-007 R7: Invalid input is rejected before any subprocess or Linear call
-- [ ] A-008 R8: `GET /api/plans` returns bound plans with the specified fields
-- [ ] A-009 R9: `GET /api/plans/{id}` returns the specified join without raw comments
-- [ ] A-010 R10: Bind and refresh behave as specified
-- [ ] A-011 R11: Answer writes in the specified order and wakes every bound workspace
-- [ ] A-012 R12: Only the four permitted states and the `Todo` alias are accepted
-- [ ] A-013 R13: Chart focuses an existing tab or spawns and stamps one
-- [ ] A-014 R14: `plans` reaches state-socket clients with an increasing `gen` and no plan data
-- [ ] A-015 R15: Mutations, daemon ticks, PR changes and the watcher all produce events
-- [ ] A-016 R16: `docs/specs/api.md` covers all seven routes and the event; `spec-plan-machine.md` is unchanged
+- [x] A-001 R1: An issue or comment edit with an unchanged project timestamp triggers a refetch; the query shape was confirmed against live Linear
+- [x] A-002 R2: `Tick` and the detail endpoint use the same capacity helper and agree
+- [x] A-003 R3: The chart packet has the four sections in order and stays under the named cap
+- [x] A-004 R4: One repo-resolution function serves the CLI and the API
+- [x] A-005 R5: `ListPlanIssueWindows` returns each stamped user window once
+- [x] A-006 R6: PR lookup matches whole tokens only and spawns no subprocess
+- [x] A-007 R7: Invalid input is rejected before any subprocess or Linear call
+- [x] A-008 R8: `GET /api/plans` returns bound plans with the specified fields
+- [x] A-009 R9: `GET /api/plans/{id}` returns the specified join without raw comments
+- [x] A-010 R10: Bind and refresh behave as specified
+- [x] A-011 R11: Answer writes in the specified order and wakes every bound workspace
+- [x] A-012 R12: Only the four permitted states and the `Todo` alias are accepted
+- [x] A-013 R13: Chart focuses an existing tab or spawns and stamps one
+- [x] A-014 R14: `plans` reaches state-socket clients with an increasing `gen` and no plan data
+- [x] A-015 R15: Mutations, daemon ticks, PR changes and the watcher all produce events
+- [x] A-016 R16: `docs/specs/api.md` covers all seven routes and the event; `spec-plan-machine.md` is unchanged
 
 ### Behavioral Correctness
 
-- [ ] A-017 R2: Existing `Tick` tests pass unmodified
-- [ ] A-018 R3: `BuildContextPacket` output is unchanged
+- [x] A-017 R2: Existing `Tick` tests pass unmodified
+- [x] A-018 R3: `BuildContextPacket` output is unchanged
 
 ### Scenario Coverage
 
-- [ ] A-019 R11: Tests fail each answer step in turn, retry, and find one comment and one bullet
-- [ ] A-020 R13: A concurrent double request spawns exactly one window
-- [ ] A-021 R14: An integration test uses a real `/ws/state` client
-- [ ] A-022 R15: Tests cover a tab change, a PR change, and silence when nothing changed
+- [x] A-019 R11: Tests fail each answer step in turn, retry, and find one comment and one bullet
+- [x] A-020 R13: A concurrent double request spawns exactly one window
+- [x] A-021 R14: An integration test uses a real `/ws/state` client
+- [x] A-022 R15: Tests cover a tab change, a PR change, and silence when nothing changed
 
 ### Edge Cases & Error Handling
 
-- [ ] A-023 R7: A key added after startup works without a restart
-- [ ] A-024 R8: One failing project does not fail the list
-- [ ] A-025 R9: One unreachable workspace does not fail the detail
-- [ ] A-026 R13: A stamp failure leaves no window behind
-- [ ] A-027 R15: No tmux or Linear calls occur while no client is connected, and a failed read produces no event
+- [x] A-023 R7: A key added after startup works without a restart
+- [x] A-024 R8: One failing project does not fail the list
+- [x] A-025 R9: One unreachable workspace does not fail the detail
+- [x] A-026 R13: A stamp failure leaves no window behind
+- [x] A-027 R15: No tmux or Linear calls occur while no client is connected, and a failed read produces no event
+- [x] A-038 R9: A chart tab's checkout PR is never shown on the issue
+- [x] A-039 R13: A spawn that fails after creating its window leaves no unlinked tab, and success always returns a window id
+- [x] A-040 R15: A change made right after the first client connects produces an event, even while Linear is slow or the client was served a cached graph
+- [x] A-041 R15: With one workspace unreadable, a tab change in another workspace bound to the same plan still produces an event, whether its read fails or its tmux server hangs
+- [x] A-042 R13: With a hung or unreadable workspace and no visible tab, chart opens nothing and names the workspace; a visible tab is still focused
+- [x] A-043 R11: Answer and state responses name workspaces whose binding could not be read
+- [x] A-044 R15: With Linear unresponsive, a tab change in any bound plan still produces an event
 
 ### Security
 
-- [ ] A-028 R7: The Linear key is absent from every response and log line
-- [ ] A-029 R3: Linear text reaches the agent only as an argv element, never through a shell string
+- [x] A-028 R7: The Linear key is absent from every response and log line
+- [x] A-029 R3: Linear text reaches the agent only as an argv element, never through a shell string — riff passes it as one `shellq`-quoted word, the same path as every other spawn
 
 ### Code Quality
 
-- [ ] A-030 Pattern consistency: New code follows the naming, seam and error-handling patterns of surrounding handlers
-- [ ] A-031 No unnecessary duplication: Existing helpers in `internal/tmux`, `internal/linear`, `internal/planmachine`, `internal/cron` and `api` are reused
-- [ ] A-032 Focused functions: No handler or helper is a god function without a clear reason
-- [ ] A-033 Subprocess safety: Every subprocess uses `exec.CommandContext` with a timeout and argument slices, and tmux goes through `internal/tmux`
-- [ ] A-034 Closed sets: New closed sets are named types with constants and a `Parse` function; new switches pass `exhaustive`
-- [ ] A-035 Durable writes: Every mutation is stored in Linear or tmux before the response reports success
-- [ ] A-036 Comments: Comments state constraints only, with no narration, change IDs or PR numbers
-- [ ] A-037 Tests: New behavior is covered by tests run through `just` recipes
+- [x] A-030 Pattern consistency: New code follows the naming, seam and error-handling patterns of surrounding handlers
+- [x] A-031 No unnecessary duplication: Existing helpers in `internal/tmux`, `internal/linear`, `internal/planmachine`, `internal/cron` and `api` are reused
+- [x] A-032 Focused functions: No handler or helper is a god function without a clear reason
+- [x] A-033 Subprocess safety: Every subprocess uses `exec.CommandContext` with a timeout and argument slices, and tmux goes through `internal/tmux`
+- [x] A-034 Closed sets: New closed sets are named types with constants and a `Parse` function; new switches pass `exhaustive`
+- [x] A-035 Durable writes: Every mutation is stored in Linear or tmux before the response reports success
+- [x] A-036 Comments: Comments state constraints only, with no narration, change IDs or PR numbers
+- [x] A-037 Tests: New behavior is covered by tests run through `just` recipes
 
 ## Notes
 
@@ -268,13 +278,27 @@ Events SHALL come from every successful mutation, from the daemon's own `Tick` w
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
 
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
+
+## Deferred Findings
+
+- accepted by the user — `app/backend/api/plans_watch.go` (`observeGraph`, `localFingerprint`) — PR changes are not announced while Linear has not answered since the first client connected; R15 was narrowed to match
+- should-fix — `app/backend/internal/tmux/tmux.go` (`classifyProbe`, via `ListServersStrict`) — a liveness probe that fails fast for a transient reason drops a live workspace from the listing, which the watcher announces as an unbind
+- should-fix — `app/backend/api/plans_view.go` (`planIssuePR`) — a `build` charted where the resolved repo root is itself a linked worktree still shows that checkout's PR
+- scope — `app/backend/internal/riff/riff.go` (`spawnRiffReturningName`) — after a `new-window` timeout the surviving tab has no recorded agent preset, and a CLI that takes no opening prompt (kimi, gemini) never receives the chart packet; a retry focuses that bare tab
+- should-fix — `app/backend/internal/tmux/cmdpipe.go:519` (`run`) — a deadline that fires just as a call succeeds can kill the pipe under the next call, which then runs twice (predates this change)
+- should-fix — `app/backend/api/plans.go:569` (`wakeBoundWorkspaces`) — when the workspaces cannot be listed at all, answer and state return `woke: []` and `unreadable: []`, which reads as nothing bound and nothing unreadable; only the log says the wake was skipped
+- should-fix — `app/backend/api/plans_watch.go:106` (`pass`, reset with no client) — a running probe is forgotten but not cancelled, so it can still send Linear requests for up to 30s after the last client leaves, and each reconnect starts another beside it (a pass in progress had the same tail before)
+
 ## Assumptions
 
 | # | Grade | Decision | Rationale | Scores |
 |---|-------|----------|-----------|--------|
 | 1 | Certain | An unknown `plans` event is harmless to the current frontend | `handleGlobalEvent` and `StateSocket` ignore unknown types | S:80 R:90 A:95 D:90 |
 | 2 | Confident | `bind` rejects a server that is not live | `set-option` must not birth a server; the CLI targets live workspaces too | S:55 R:85 A:80 D:75 |
-| 3 | Confident | The watcher's first pass only sets a baseline | Clients fetch on connect, so an initial event adds a redundant refetch | S:50 R:90 A:80 D:70 |
+| 3 | Confident | The watcher announces each bound plan once after the first client connects | A silent baseline can hide a change made after the client's fetch or behind a cached graph; the cost is one extra refetch | S:55 R:90 A:85 D:75 |
 | 4 | Confident | `answer` reads the issue fresh from Linear | The cache can be 20 s old and external edits win (Constitution II) | S:65 R:80 A:90 D:80 |
 | 5 | Confident | Handlers split into `plans.go`, `plans_view.go`, `plans_chart.go` and `plans_watch.go` | Matches the per-domain handler files in `api/` | S:50 R:95 A:80 D:60 |
 

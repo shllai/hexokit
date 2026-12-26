@@ -33,22 +33,13 @@ func parsePlanIssueWindows(lines []string) []PlanIssueWindow {
 			continue
 		}
 		id, session, key := parts[0], parts[1], strings.TrimSpace(parts[2])
-		if key == "" || seen[id] || !IsUserSession(session) {
+		if key == "" || seen[id] || SessionRole(session) != SessionRoleUser {
 			continue
 		}
 		seen[id] = true
 		out = append(out, PlanIssueWindow{WindowID: id, Session: session, Name: parts[3], IssueKey: key})
 	}
 	return out
-}
-
-// IsUserSession excludes rk's own link, anchor and operator sessions.
-func IsUserSession(name string) bool {
-	switch name {
-	case ControlAnchorSessionName, OperatorSessionName, ConductorSessionName:
-		return false
-	}
-	return !IsHiddenLinkSession(name)
 }
 
 // ListPlanIssueWindows returns the windows carrying PlanIssueOption on the

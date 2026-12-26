@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestClient_GetProjectGraph_PaginatedAndComplexitySafe(t *testing.T) {
@@ -171,5 +172,32 @@ func TestClient_GetProjectRevision_NewestOfProjectIssueComment(t *testing.T) {
 	// Issues stay a top-level connection (query complexity).
 	if !strings.Contains(query, "issues(filter:") || strings.Contains(query, "project(id: $id) { updatedAt issues") {
 		t.Errorf("unexpected probe shape: %s", query)
+	}
+}
+
+// A proxy's error page reaches logs and responses, so only its start is kept,
+// with the key redacted even where the cut would split it.
+func TestClient_NonJSONErrorBodyIsTruncated(t *testing.T) {
+	const key = "lin_api_test_123456"
+	page := strings.Repeat("x", maxErrorBodyBytes-5) + key + strings.Repeat("é", 4000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(page))
+	}))
+	defer srv.Close()
+	c, err := NewClient(key, WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = c.Viewer(context.Background())
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "linear HTTP 502: xxx") || len(msg) > maxErrorBodyBytes+40 || !utf8.ValidString(msg) {
+		t.Errorf("error of %d bytes: %s", len(msg), msg)
+	}
+	if strings.Contains(msg, "lin_a") {
+		t.Errorf("part of the key survived: %s", msg)
 	}
 }

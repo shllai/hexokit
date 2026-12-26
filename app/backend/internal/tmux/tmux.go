@@ -5227,8 +5227,20 @@ func SetWindowPlanIssue(ctx context.Context, server, windowID, issueKey string) 
 	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
 	defer cancel()
 
-	_, err := tmuxExecRawServer(ctx, server, "set-option", "-w", "-t", windowID, PlanIssueOption, issueKey)
+	_, err := tmuxExecRawServer(ctx, server, SetWindowPlanIssueArgv(windowID, issueKey)...)
 	return err
+}
+
+// SetWindowPlanIssueArgv is the argv that links a window to a plan issue. An
+// empty target names the current window of the command sequence, which after a
+// `new-window` without -d in that sequence is the window just created; with -d
+// it is the window that was already current.
+func SetWindowPlanIssueArgv(target, issueKey string) []string {
+	argv := []string{"set-option", "-w"}
+	if target != "" {
+		argv = append(argv, "-t", target)
+	}
+	return append(argv, PlanIssueOption, issueKey)
 }
 
 // ClearWindowPlanIssue unsets @rk_win_plan_issue on windowID. Already-unset is success.

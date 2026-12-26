@@ -44,6 +44,10 @@ type fakeLinearAPI struct {
 	fail     map[string]bool
 	requests int
 	writes   []string
+	// onRequest runs once, before the next request is answered.
+	onRequest func()
+	// silent makes every request wait until it closes or the client gives up.
+	silent chan struct{}
 }
 
 func newFakeLinearAPI() *fakeLinearAPI {
@@ -206,6 +210,21 @@ func (f *fakeLinearAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	f.mu.Lock()
+	hook := f.onRequest
+	f.onRequest = nil
+	silent := f.silent
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if silent != nil {
+		select {
+		case <-silent:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests++
 	for marker := range f.fail {
@@ -231,7 +250,6 @@ type planTmux struct {
 	bindings map[string]string
 	windows  map[string][]tmux.PlanIssueWindow
 	listErr  map[string]error
-	stampErr error
 }
 
 func (p *planTmux) setWindows(server string, w ...tmux.PlanIssueWindow) {
@@ -244,6 +262,9 @@ type planSpawner struct {
 	mu    sync.Mutex
 	tmux  *planTmux
 	calls []riff.Options
+	// result and err replace the default success when result is set.
+	result *riff.Result
+	err    error
 }
 
 func (p *planSpawner) Spawn(_ context.Context, opts riff.Options) (riff.Result, error) {
@@ -252,6 +273,18 @@ func (p *planSpawner) Spawn(_ context.Context, opts riff.Options) (riff.Result, 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, opts)
+	if p.result != nil && p.err != nil {
+		return *p.result, p.err
+	}
+	// The engine links the window to the plan issue as it creates it.
+	if opts.PlanIssue != "" {
+		p.tmux.mu.Lock()
+		p.tmux.windows[opts.Server] = append(p.tmux.windows[opts.Server], tmux.PlanIssueWindow{WindowID: "@9", Session: "main", Name: "riff-x", IssueKey: opts.PlanIssue})
+		p.tmux.mu.Unlock()
+	}
+	if p.result != nil {
+		return *p.result, nil
+	}
 	return riff.Result{Server: opts.Server, Session: opts.Session, WindowName: "riff-x", WindowID: "@9", PaneID: "%9"}, nil
 }
 
@@ -339,15 +372,8 @@ func newPlanRig(t *testing.T) *planRig {
 		defer rig.tmux.mu.Unlock()
 		return slices.Clone(rig.tmux.windows[server]), rig.tmux.listErr[server]
 	}
-	srv.plans.stampIssue = func(_ context.Context, server, windowID, key string) error {
-		rig.tmux.mu.Lock()
-		defer rig.tmux.mu.Unlock()
-		if rig.tmux.stampErr != nil {
-			return rig.tmux.stampErr
-		}
-		rig.tmux.windows[server] = append(rig.tmux.windows[server], tmux.PlanIssueWindow{WindowID: windowID, Session: "main", Name: "riff-x", IssueKey: key})
-		return nil
-	}
+	srv.plans.listServers = rig.ops.ListServers
+	srv.plans.paneWindow = func(context.Context, string, string) (string, error) { return "@9", nil }
 	srv.plans.operatorRoot = func(context.Context, string) (string, error) { return "/op/root", nil }
 	srv.plans.prs = prstatus.NewCollector(time.Hour)
 	return rig

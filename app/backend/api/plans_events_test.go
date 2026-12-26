@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,32 +130,30 @@ func TestPlanWatcher(t *testing.T) {
 	rig.srv.nowFn = func() time.Time { return now }
 	tab := tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "viewport", IssueKey: "SHL-2"}
 	url := "https://github.com/x/y/pull/7"
-	window := tmux.WindowInfo{WindowID: "@3", PrURL: &url}
+	window := tabWindow("@3", linkedWorktree(t))
+	window.PrURL = &url
 	rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{window}}}
-	prs := func(checks string) *prstatus.Collector {
-		c := prstatus.NewCollector(0)
-		c.Seed(map[string]prstatus.PRStatus{url: {Number: 7, URL: url, State: "open", Checks: checks}}, nil)
-		return c
-	}
+	prs := func(checks string) *prstatus.Collector { return planPRChecks(url, checks) }
 	rig.srv.plans.prs = prs("pending")
 	watch := newPlanWatcher(rig.srv)
 	pass := func() { watch.pass(context.Background()) }
 
 	// No state socket: no reads at all.
 	rig.srv.initSSEHub()
-	reads := 0
+	var reads atomic.Int32
 	inner := rig.srv.plans.boundProject
 	rig.srv.plans.boundProject = func(ctx context.Context, server string) (string, error) {
-		reads++
+		reads.Add(1)
 		return inner(ctx, server)
 	}
 	pass()
-	if _, _, requests := rig.linear.snapshot(); reads != 0 || requests != 0 {
-		t.Fatalf("idle watcher read tmux %d times and Linear %d times", reads, requests)
+	if _, _, requests := rig.linear.snapshot(); reads.Load() != 0 || requests != 0 {
+		t.Fatalf("idle watcher read tmux %d times and Linear %d times", reads.Load(), requests)
 	}
 
 	sock := dialPlanSocket(t, rig)
-	pass() // baseline
+	pass() // the first observation
+	sock.expect(planSlug)
 	pass()
 	sock.expectSilence()
 
@@ -198,12 +202,276 @@ func TestPlanWatcher(t *testing.T) {
 	sock.expect(planSlug)
 }
 
+func planPRChecks(url, checks string) *prstatus.Collector {
+	c := prstatus.NewCollector(0)
+	c.Seed(map[string]prstatus.PRStatus{url: {Number: 7, URL: url, State: "open", Checks: checks}}, nil)
+	return c
+}
+
+// planSnapshot is a session snapshot holding the windows.
+func planSnapshot(windows ...tmux.WindowInfo) []sessions.ProjectSession {
+	return []sessions.ProjectSession{{Name: "main", Windows: windows}}
+}
+
+// tmux helpers report most failed reads as an empty result with no error.
+func TestPlanWatcherIgnoresEmptyTmuxReads(t *testing.T) {
+	rig := newPlanRig(t)
+	window := tabWindow("@3", linkedWorktree(t))
+	window.AgentState = tmux.AgentState("active")
+	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: "SHL-2"})
+	rig.fetcher.result = planSnapshot(window)
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	pass := func() { watch.pass(context.Background()) }
+	pass()
+	sock.expect(planSlug) // the first observation
+
+	// A failed list-windows: sessions with no windows. A failed list-panes:
+	// windows with no panes.
+	bare := window
+	bare.Panes, bare.AgentState = nil, ""
+	for _, empty := range [][]sessions.ProjectSession{planSnapshot(), planSnapshot(bare), {}} {
+		rig.fetcher.result = empty
+		pass()
+		rig.fetcher.result = planSnapshot(window)
+		pass()
+	}
+	sock.expectSilence()
+
+	// The window closes between the tab listing and the snapshot: announced
+	// once a listing no longer has it.
+	rig.fetcher.result = planSnapshot()
+	pass()
+	sock.expectSilence()
+	rig.tmux.setWindows("work")
+	pass()
+	sock.expect(planSlug)
+}
+
+// An unreadable socket directory lists no server and no error through the
+// lenient listing, which would read as every plan being unbound.
+func TestPlanWatcherIgnoresAnUnreadableSocketDir(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	rig := newPlanRig(t)
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	watch.pass(context.Background())
+	sock.expect(planSlug) // the first observation
+
+	base := t.TempDir()
+	t.Setenv("TMUX_TMPDIR", base)
+	dir := tmux.SocketDir()
+	if err := os.Mkdir(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if servers, err := tmux.ListServers(context.Background()); err != nil || len(servers) != 0 {
+		t.Fatalf("lenient listing = %v, %v; want the empty-result shape", servers, err)
+	}
+	rig.srv.plans.listServers = nil // the production listing
+	if _, _, err := rig.srv.planBindings(context.Background()); err == nil {
+		t.Fatal("an unreadable socket directory must be an error")
+	}
+	watch.pass(context.Background())
+	sock.expectSilence()
+}
+
+// The tab opens while the first pass is waiting on a slow Linear, after the
+// client's fetch: the client must still be told.
+func TestPlanWatcherAnnouncesATabOpenedDuringTheProbe(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.fetcher.result = planSnapshot(tabWindow("@3", ""))
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	_, before := rig.do(t, http.MethodGet, planPath, "")
+	if tabs := detailIssue(t, before, "SHL-2")["tabs"].([]any); len(tabs) != 0 {
+		t.Fatalf("tabs before = %v", tabs)
+	}
+	rig.linear.mu.Lock()
+	rig.linear.onRequest = func() {
+		time.Sleep(300 * time.Millisecond)
+		rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: "SHL-2"})
+	}
+	rig.linear.mu.Unlock()
+
+	watch.pass(context.Background())
+	sock.expect(planSlug)
+	_, after := rig.do(t, http.MethodGet, planPath, "")
+	if tabs := detailIssue(t, after, "SHL-2")["tabs"].([]any); len(tabs) != 1 {
+		t.Fatalf("tabs after = %v", tabs)
+	}
+	watch.pass(context.Background())
+	sock.expectSilence()
+}
+
+func TestPlanWatcherAnnouncesOverAStaleCachedGraph(t *testing.T) {
+	rig := newPlanRig(t)
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	rig.do(t, http.MethodGet, planPath, "")
+	rig.linear.setState("SHL-3", "In Progress") // edited in Linear
+	_, stale := rig.do(t, http.MethodGet, planPath, "")
+	if got := detailIssue(t, stale, "SHL-3")["canonical_state"]; got != "Ready" {
+		t.Fatalf("the client was served %v, want the cached Ready", got)
+	}
+
+	watch.pass(context.Background())
+	sock.expect(planSlug)
+	_, fresh := rig.do(t, http.MethodGet, planPath, "")
+	if got := detailIssue(t, fresh, "SHL-3")["canonical_state"]; got != "In Progress" {
+		t.Errorf("state after the event = %v", got)
+	}
+	watch.pass(context.Background())
+	sock.expectSilence()
+}
+
+// What could not be read on the first pass is announced when it first is.
+func TestPlanWatcherAnnouncesLateFirstReads(t *testing.T) {
+	rig := newPlanRig(t)
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	rig.srv.nowFn = func() time.Time { return now }
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	pass := func() { watch.pass(context.Background()) }
+
+	// Neither Linear nor the tabs can be read: nothing was observed.
+	rig.linear.failNext("")
+	rig.tmux.listErr["work"] = errors.New("boom")
+	pass()
+	sock.expectSilence()
+
+	delete(rig.tmux.listErr, "work")
+	pass()
+	sock.expect(planSlug)
+	pass()
+	sock.expectSilence()
+
+	now = now.Add(planProbeInterval)
+	pass()
+	sock.expect(planSlug)
+	now = now.Add(planProbeInterval)
+	pass()
+	sock.expectSilence()
+}
+
+func TestPlanWatcherAnnouncesAgainForNewClients(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.srv.initSSEHub()
+	watch := newPlanWatcher(rig.srv)
+	for i := range 2 {
+		conn := newTestStateConn(rig.srv.sseHub, fmt.Sprintf("plans-%d", i), 16)
+		rig.srv.sseHub.replayGlobalSlots(conn)
+		watch.pass(context.Background())
+		watch.pass(context.Background())
+		if got := plansFrames(t, conn); len(got) != 1 {
+			t.Fatalf("client %d got %+v, want one event", i, got)
+		}
+		rig.srv.sseHub.dropStateConn(conn)
+		watch.pass(context.Background()) // no client: forget what was read
+	}
+}
+
+func TestPlanWatcherUnreadableWorkspaceDoesNotHoldBackOthers(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.tmux.bindings["spare"] = planSlug
+	rig.fetcher.result = planSnapshot(tabWindow("@3", ""), tabWindow("@4", ""), tabWindow("@5", ""))
+	tab := func(id, key string) tmux.PlanIssueWindow {
+		return tmux.PlanIssueWindow{WindowID: id, Session: "main", Name: "t", IssueKey: key}
+	}
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	pass := func() { watch.pass(context.Background()) }
+
+	// Unreadable from the start.
+	rig.tmux.listErr["spare"] = errors.New("boom")
+	pass()
+	sock.expect(planSlug)
+	rig.tmux.setWindows("work", tab("@3", "SHL-1"))
+	pass()
+	sock.expect(planSlug)
+	pass()
+	sock.expectSilence()
+
+	delete(rig.tmux.listErr, "spare")
+	rig.tmux.setWindows("spare", tab("@4", "SHL-2"))
+	pass()
+	sock.expect(planSlug)
+
+	// Unreadable after being read: its last tabs stand, so losing and regaining
+	// it says nothing while a change elsewhere still does.
+	rig.tmux.listErr["spare"] = errors.New("boom")
+	pass()
+	sock.expectSilence()
+	rig.tmux.setWindows("work", tab("@3", "SHL-1"), tab("@5", "SHL-3"))
+	pass()
+	sock.expect(planSlug)
+	delete(rig.tmux.listErr, "spare")
+	pass()
+	sock.expectSilence()
+}
+
+func TestPlanPRChangeAnnounces(t *testing.T) {
+	rig := newPlanRig(t)
+	url := "https://github.com/x/y/pull/7"
+	window := tabWindow("@3", linkedWorktree(t))
+	window.PrURL = &url
+	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: "SHL-2"})
+	rig.fetcher.result = planSnapshot(window)
+	rig.srv.plans.prs = planPRChecks(url, "pending")
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+	watch.pass(context.Background())
+	sock.expect(planSlug) // the first observation
+
+	rig.srv.refreshCollectorFn = func(context.Context) { rig.srv.plans.prs = planPRChecks(url, "fail") }
+	rig.srv.onPRChange(watch)(context.Background(), []prstatus.DetectedChange{{URL: url}})
+	sock.expect(planSlug)
+}
+
+// A real snapshot must hold panes for every listed tab, or the watcher would
+// treat the workspace as unread for good.
+func TestPlanTabsReadRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	server := testSocketName("plan-tabs")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	t.Cleanup(func() { _ = tmux.KillServer(server) })
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "tmux", append([]string{"-L", server, "-f", "/dev/null"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	id := run("new-session", "-dP", "-F", "#{window_id}", "-s", "home")
+	run("new-session", "-d", "-t", "home", "-s", "grouped")
+	iso, _ := tmux.IsoSessionName(id)
+	run("new-session", "-d", "-s", iso)
+	run("link-window", "-s", id, "-t", iso+":")
+	if err := tmux.SetWindowPlanIssue(ctx, server, id, "SHL-2"); err != nil {
+		t.Fatalf("stamp: %v", err)
+	}
+
+	s := &Server{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), sessions: &prodSessionFetcher{}}
+	tabs, unlisted, unread := s.planTabs(ctx, []string{server})
+	if len(unlisted) != 0 || len(unread) != 0 || len(tabs["SHL-2"]) != 1 {
+		t.Fatalf("tabs = %+v, unlisted = %v, unread = %v", tabs, unlisted, unread)
+	}
+}
+
 func TestPlanWatcherRunsUntilCancelled(t *testing.T) {
 	rig := newPlanRig(t)
+	rig.fetcher.result = planSnapshot(tabWindow("@3", ""))
 	sock := dialPlanSocket(t, rig)
 	watch := newPlanWatcher(rig.srv)
 	watch.interval = 5 * time.Millisecond
 	watch.pass(context.Background())
+	sock.expect(planSlug) // the first observation
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

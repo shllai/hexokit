@@ -6,10 +6,12 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
 
+	"hexokit/internal/gitinfo"
 	"hexokit/internal/linear"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
@@ -221,7 +223,7 @@ func (s *Server) handlePlanGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetail, error) {
-	workspaces, err := s.boundWorkspaces(ctx, g.Project)
+	workspaces, _, err := s.boundWorkspaces(ctx, g.Project)
 	if err != nil {
 		return planDetail{}, planErrorf(http.StatusInternalServerError, "%v", err)
 	}
@@ -251,7 +253,7 @@ func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetai
 		for _, tab := range issueTabs {
 			view.Tabs = append(view.Tabs, tab.view)
 		}
-		view.PR = planIssuePR(iss.Identifier, issueTabs, prs, snapshot)
+		view.PR = planIssuePR(iss.Identifier, iss.Kind, issueTabs, prs, snapshot)
 		detail.Issues = append(detail.Issues, view)
 	}
 	return detail, nil
@@ -285,39 +287,85 @@ type planTab struct {
 	window *tmux.WindowInfo
 }
 
-// planTabs lists the plan tabs of the workspaces by issue key. A workspace
-// that cannot be listed contributes none and is reported in unlisted; one whose
-// sessions cannot be read is reported in unread and keeps its tabs without
-// window state.
+// workspaceTabs is one read of a workspace's plan tabs by issue key. A
+// workspace that cannot be listed is unlisted and has none; one whose window
+// state cannot be read in full is unread and keeps its tabs, with whatever
+// state was read.
+type workspaceTabs struct {
+	tabs             map[string][]planTab
+	unlisted, unread bool
+}
+
+// readWorkspaceTabs reads the workspaces concurrently; result i is workspace i.
+func (s *Server) readWorkspaceTabs(ctx context.Context, workspaces []string) []workspaceTabs {
+	reads := make([]workspaceTabs, len(workspaces))
+	s.eachWorkspace(ctx, workspaces, func(ctx context.Context, i int, server string) {
+		reads[i] = s.readPlanTabs(ctx, server)
+	})
+	return reads
+}
+
+func (s *Server) readPlanTabs(ctx context.Context, server string) workspaceTabs {
+	read := workspaceTabs{tabs: map[string][]planTab{}}
+	stamped, err := s.planIssueWindows(ctx, server)
+	if err != nil {
+		s.logger.Warn("plan tabs unreadable", "server", server, "err", err)
+		read.unlisted = true
+		return read
+	}
+	if len(stamped) == 0 {
+		return read
+	}
+	windows, err := s.windowsByID(ctx, server)
+	if err == nil {
+		err = tabStateGap(stamped, windows)
+	}
+	if err != nil {
+		s.logger.Warn("plan tab state unreadable", "server", server, "err", err)
+		read.unread = true
+	}
+	for _, w := range stamped {
+		tab := planTab{
+			view:   planTabView{Server: server, Session: w.Session, WindowID: w.WindowID, Name: w.Name},
+			window: windows[w.WindowID],
+		}
+		if tab.window != nil {
+			tab.view.AgentState = tab.window.AgentState
+		}
+		read.tabs[w.IssueKey] = append(read.tabs[w.IssueKey], tab)
+	}
+	return read
+}
+
+// planTabs merges the plan tabs of the workspaces, in their order, and names
+// those that were unlisted or unread.
 func (s *Server) planTabs(ctx context.Context, workspaces []string) (tabs map[string][]planTab, unlisted, unread []string) {
 	tabs = map[string][]planTab{}
-	for _, server := range workspaces {
-		stamped, err := s.planIssueWindows(ctx, server)
-		if err != nil {
-			s.logger.Warn("plan tabs unreadable", "server", server, "err", err)
-			unlisted = append(unlisted, server)
-			continue
+	for i, read := range s.readWorkspaceTabs(ctx, workspaces) {
+		if read.unlisted {
+			unlisted = append(unlisted, workspaces[i])
 		}
-		if len(stamped) == 0 {
-			continue
+		if read.unread {
+			unread = append(unread, workspaces[i])
 		}
-		windows, err := s.windowsByID(ctx, server)
-		if err != nil {
-			s.logger.Warn("plan tab state unreadable", "server", server, "err", err)
-			unread = append(unread, server)
-		}
-		for _, w := range stamped {
-			tab := planTab{
-				view:   planTabView{Server: server, Session: w.Session, WindowID: w.WindowID, Name: w.Name},
-				window: windows[w.WindowID],
-			}
-			if tab.window != nil {
-				tab.view.AgentState = tab.window.AgentState
-			}
-			tabs[w.IssueKey] = append(tabs[w.IssueKey], tab)
+		for key, found := range read.tabs {
+			tabs[key] = append(tabs[key], found...)
 		}
 	}
 	return tabs, unlisted, unread
+}
+
+// tabStateGap reports a listed tab whose window state is missing. tmux helpers
+// return most failed reads as an empty result rather than an error, so an
+// absent window or one with no pane was not read. A window that closed between
+// the two reads looks the same until the next listing drops it.
+func tabStateGap(stamped []tmux.PlanIssueWindow, windows map[string]*tmux.WindowInfo) error {
+	for _, w := range stamped {
+		if state := windows[w.WindowID]; state == nil || len(state.Panes) == 0 {
+			return fmt.Errorf("no window state for tab %s", w.WindowID)
+		}
+	}
+	return nil
 }
 
 func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tmux.WindowInfo, error) {
@@ -338,9 +386,15 @@ func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tm
 // planIssuePR resolves an issue's PR without running gh: the PR already derived
 // for a live tab, else a cached PR naming the issue key. snapshot supplies the
 // freshest status for the URL.
-func planIssuePR(key string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
+//
+// A tab's PR counts only for a build in a linked worktree: a tab in the repo
+// checkout, such as a chart tab, carries whatever PR that checkout's branch has.
+func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
 	var view *planPRView
 	for _, tab := range tabs {
+		if kind != linear.KindBuild || tab.window == nil || !gitinfo.IsLinkedWorktree(tab.window.GitRoot) {
+			continue
+		}
 		if view = windowPR(tab.window); view != nil {
 			break
 		}

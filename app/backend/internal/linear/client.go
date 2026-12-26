@@ -78,6 +78,10 @@ func (c *Client) redact(s string) string {
 	return strings.ReplaceAll(s, c.apiKey, "[redacted]")
 }
 
+// maxErrorBodyBytes bounds how much of a non-JSON error body, such as a proxy's
+// HTML page, is carried in an error.
+const maxErrorBodyBytes = 300
+
 type gqlRequest struct {
 	Query     string         `json:"query"`
 	Variables map[string]any `json:"variables,omitempty"`
@@ -118,7 +122,12 @@ func (c *Client) do(ctx context.Context, query string, vars map[string]any, out 
 	var parsed gqlResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		if resp.StatusCode >= 400 {
-			return fmt.Errorf("linear HTTP %d: %s", resp.StatusCode, c.redact(strings.TrimSpace(string(body))))
+			// Redacted before the cut, which could otherwise split the key.
+			text := c.redact(strings.TrimSpace(string(body)))
+			if len(text) > maxErrorBodyBytes {
+				text = strings.ToValidUTF8(text[:maxErrorBodyBytes], "") + "…"
+			}
+			return fmt.Errorf("linear HTTP %d: %s", resp.StatusCode, text)
 		}
 		return fmt.Errorf("decode linear response: %w", err)
 	}

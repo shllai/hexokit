@@ -972,8 +972,11 @@ set after startup needs no restart. It never appears in a response or log.
   `503` no Linear key.
 - Request bodies are capped at 64 KiB. All mutations are `POST`.
 - `woke` lists `{"workspace", "loop"}` for each bound workspace whose cron wake
-  marker was requested. `loop: false` means no operator-loop cron entry will
-  consume it.
+  marker was requested. `loop: false` means no unmuted operator-loop cron entry
+  will consume it.
+- `unreadable`, beside `woke`, lists the workspaces whose binding could not be
+  read, sorted, `[]` when none. They may or may not be bound to the plan and are
+  not woken; the write itself succeeded.
 
 #### `GET /api/plans`
 
@@ -992,7 +995,7 @@ listed.
 
 Without a key the response is `200` with `configured: false`, and each row
 carries only `slug_id` and `workspaces`. A plan that fails to load carries
-`error` on its own row.
+`error` on its own row. `500` when the workspaces cannot be listed.
 
 #### `GET /api/plans/{id}`
 
@@ -1024,7 +1027,9 @@ carries only `slug_id` and `workspaces`. A plan that fails to load carries
 - `result` is `{comment_id, body, hash, updated_at}` or `null`. Other comments
   are not returned.
 - `pr` comes from the issue's live tab, else from a cached PR naming the issue
-  key in its title or head branch, or is `null`. No `gh` call is made. The cache
+  key in its title or head branch, or is `null`. A tab supplies it only for a
+  `build` issue and only from a linked worktree, so a tab in the repo checkout
+  never lends the issue that checkout's PR. No `gh` call is made. The cache
   covers the viewer's own PRs, so another author's PR shows only while its tab
   is live.
 - A workspace whose tabs cannot be listed contributes no tabs.
@@ -1047,16 +1052,17 @@ Body `{"result": "<markdown>", "gist": "<optional one line>"}`. For `decision`
 and `gate` issues only; other kinds, and issues already Done, Canceled or
 Duplicate, return `409`. In order: post the `## Result` comment (skipped when
 the current one already matches), add the `## Decisions So Far` bullet
-(decisions only; `gist` defaults to the result's first content line), move the
+(decisions only; `gist` defaults to the result's first content line and is
+capped at 300 bytes), move the
 issue to Done, then wake the bound workspaces. A failed step stops the sequence
 with the issue still open, and repeating the request completes it. `200`:
-`{"issue", "state": "Done", "result": {...}, "woke": [...]}`.
+`{"issue", "state": "Done", "result": {...}, "woke": [...], "unreadable": [...]}`.
 
 #### `POST /api/plans/{id}/issues/{key}/state`
 
 Body `{"state": "Backlog" | "Ready" | "Needs Input" | "Canceled"}` (`Todo` is
 `Ready`). `Done` returns `400` pointing at `/answer`; `In Progress` and
-`In Review` return `400`. `200`: `{"issue", "state", "woke"}`.
+`In Review` return `400`. `200`: `{"issue", "state", "woke", "unreadable"}`.
 
 #### `POST /api/plans/{id}/issues/{key}/chart`
 
@@ -1070,8 +1076,15 @@ until the human confirms. `200`: `{"server", "session", "window_id", "created"}`
   `400`; an unbound one, or no bound workspace, is `409`.
 - `session` defaults to the workspace's first user session.
 - `409` also when no repo can be resolved for the issue.
-- `500` when a bound workspace's tabs cannot be listed, or the new tab cannot be
-  linked (it is killed).
+- `500`, naming the workspaces and opening nothing, when no visible tab holds
+  the issue and any workspace's binding or tabs cannot be read: the tab may be
+  there. This applies whatever `server` names, and even to a workspace that
+  proves unrelated; retry once its tmux server responds, or stop that server.
+  A visible tab is focused regardless.
+- `500` also when the new tab cannot be identified or linked (it is killed). A spawn that fails after opening its
+  window kills that window too. Success always carries a `window_id`.
+- The link is made as the window is created, so if tmux times out after creating
+  it, the surviving tab is linked and repeating the request focuses it.
 
 The spawn may exceed the 5s tmux bound, like `POST /api/riff`.
 
@@ -1086,8 +1099,14 @@ An invalidation only: clients fetch on connect and refetch the named plans.
 may be announced twice. It follows every successful mutation and refresh, a
 daemon tick that wrote to Linear, and any difference a watcher finds in
 bindings, plan tabs or PR status (checked every 10s) or in Linear itself
-(probed at most every 30s per plan). The watcher reads nothing while no state
-socket is connected.
+(probed at most every 30s per plan). A check waits at most 5s on Linear; a
+slower answer is picked up by a later one. The watcher reads nothing while no state
+socket is connected. After one connects, its first read of each plan and of each
+bound workspace is announced, so expect one event per bound plan even when
+nothing changed. A failed read is never a change, and an unreadable workspace
+keeps its last read tabs without holding back the others. Workspaces are read
+concurrently; a tmux server that does not answer within 5s counts as
+unreadable.
 
 ---
 

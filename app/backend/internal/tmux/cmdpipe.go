@@ -381,6 +381,15 @@ func (p *cmdPipe) closeFiles() {
 	})
 }
 
+// abort ends a call whose context expired. A hung server keeps the client's
+// stdio open after the client is killed, so only closing our ends unblocks the
+// read. Use it only where the context error is what the caller returns: closing
+// discards replies not yet read.
+func (p *cmdPipe) abort() {
+	p.kill()
+	p.closeFiles()
+}
+
 // killAndClose terminates the child, waits for reap, and closes fds.
 // Caller must ensure no concurrent reader/writer is using stdinW/stdoutR.
 func (p *cmdPipe) killAndClose() {
@@ -497,7 +506,7 @@ func (p *cmdPipe) drainInitialAttach(parentCtx context.Context) error {
 	ctx, cancel := context.WithTimeout(parentCtx, cmdPipeStartupTimeout)
 	defer cancel()
 
-	stopWatch := context.AfterFunc(ctx, p.kill)
+	stopWatch := context.AfterFunc(ctx, p.abort)
 	defer stopWatch()
 
 	_, err := readControlBlock(p.reader, controlFlagsAsync)
@@ -508,7 +517,7 @@ func (p *cmdPipe) drainInitialAttach(parentCtx context.Context) error {
 // response blocks, skipping any interleaved flags=0 async hook blocks.
 // Caller holds the owning slot's semaphore.
 func (p *cmdPipe) run(ctx context.Context, cmdLine string, cmdCount int) (string, error) {
-	stopWatch := context.AfterFunc(ctx, p.kill)
+	stopWatch := context.AfterFunc(ctx, p.abort)
 	defer stopWatch()
 
 	if _, err := io.WriteString(p.stdinW, cmdLine+"\n"); err != nil {

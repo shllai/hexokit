@@ -183,13 +183,23 @@ func buildSpawnArgvs(worktreePath, resolvedName string, spec EffectiveSpec) [][]
 	return argvs
 }
 
+// planIssueStampShell links the pane's own window before its command starts.
+// tmux discards the rest of a command sequence when its client dies while an
+// after-new-window hook is still running, so the chained set-option alone can
+// be lost.
+func planIssueStampShell(issueKey string) string {
+	return fmt.Sprintf(`%s set-option -w -t "$TMUX_PANE" %s %s; `,
+		shellq.Quote(tmux.Binary()), tmux.PlanIssueOption, shellq.Quote(issueKey))
+}
+
 // buildNewWindowCaptureArgs returns the argv for
 // `tmux new-window -P -F '#{pane_id}' …` for the first pane. The `-P -F` capture
 // prints the new pane id (e.g. `%87`) so the caller can target the final
 // select-pane by pane id rather than a hardcoded `.0` index. On the daemon path
 // it carries `-t =<session>:` (exact-match session form) so the window is
 // created in the requested session; on the CLI path (empty Session) the target
-// is unscoped. Pure.
+// is unscoped. With a plan issue, the pane command and a second tmux command in
+// the same sequence both link the new window to it.
 func buildNewWindowCaptureArgs(worktreePath, resolvedName string, spec EffectiveSpec) []string {
 	argv := []string{
 		"new-window",
@@ -203,7 +213,12 @@ func buildNewWindowCaptureArgs(worktreePath, resolvedName string, spec Effective
 		argv = append(argv, "-t", t)
 	}
 	argv = append(argv, "-n", resolvedName, "-c", worktreePath)
-	return append(argv, taskPaneShellString(spec, spec.Panes[0]))
+	command := taskPaneShellString(spec, spec.Panes[0])
+	if spec.PlanIssue == "" {
+		return append(argv, command)
+	}
+	argv = append(argv, planIssueStampShell(spec.PlanIssue)+command, ";")
+	return append(argv, tmux.SetWindowPlanIssueArgv("", spec.PlanIssue)...)
 }
 
 // parsePaneID parses the stdout of `tmux new-window -P -F '#{pane_id}'` (a single

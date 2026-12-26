@@ -1,16 +1,22 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"hexokit/internal/cron"
 	"hexokit/internal/prstatus"
+	"hexokit/internal/riff"
 	"hexokit/internal/sessions"
 	"hexokit/internal/tmux"
 )
@@ -40,13 +46,36 @@ func asJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
+// linkedWorktree and mainCheckout are repo roots a tab can run in.
+func linkedWorktree(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: /repo/.git/worktrees/wt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func mainCheckout(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func tabWindow(id, root string) tmux.WindowInfo {
+	return tmux.WindowInfo{WindowID: id, GitRoot: root, Panes: []tmux.PaneInfo{{PaneID: "%3", Cwd: root, IsActive: true}}}
+}
+
 func TestPlanGet(t *testing.T) {
 	rig := newPlanRig(t)
 	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "viewport", IssueKey: "SHL-2"})
 	url, number := "https://github.com/x/y/pull/7", 7
-	rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{
-		{WindowID: "@3", AgentState: tmux.AgentState("active"), PrURL: &url, PrNumber: &number, PrState: "open", PrIsDraft: true},
-	}}}
+	window := tabWindow("@3", linkedWorktree(t))
+	window.AgentState, window.PrURL, window.PrNumber, window.PrState, window.PrIsDraft = tmux.AgentState("active"), &url, &number, "open", true
+	rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{window}}}
 	prs := prstatus.NewCollector(0)
 	prs.Seed(map[string]prstatus.PRStatus{url: {Number: 7, URL: url, State: "open", Checks: "pending", ReviewDecision: "none"}}, nil)
 	rig.srv.plans.prs = prs
@@ -361,7 +390,7 @@ func TestPlanChart(t *testing.T) {
 		t.Fatalf("spawned %d windows", len(spawned))
 	}
 	opts := spawned[0]
-	if opts.Where != "checkout" || opts.RepoRoot != "/op/root" || opts.Session != "main" || !strings.HasPrefix(opts.Task, "# Chart: SHL-1") {
+	if opts.PlanIssue != "SHL-1" || opts.Where != "checkout" || opts.RepoRoot != "/op/root" || opts.Session != "main" || !strings.HasPrefix(opts.Task, "# Chart: SHL-1") {
 		t.Errorf("spawn options = %+v", opts)
 	}
 	if !rig.ops.selectWindowInSessionCalled || rig.ops.selectWindowInSessionWindowID != "@9" {
@@ -381,15 +410,94 @@ func TestPlanChartSeveralWorkspaces(t *testing.T) {
 	}
 }
 
-func TestPlanChartRollsBackAnUnstampedTab(t *testing.T) {
+func TestPlanChartResolvesAnEmptyWindowID(t *testing.T) {
 	rig := newPlanRig(t)
-	rig.tmux.stampErr = errors.New("set-option failed")
-	code, out := rig.do(t, "POST", planPath+"/issues/SHL-1/chart", `{"session":"main"}`)
-	if code != http.StatusInternalServerError {
-		t.Fatalf("status %d: %v", code, out)
+	rig.riff.result = &riff.Result{Server: "work", Session: "main", PaneID: "%9"}
+	chart := planPath + "/issues/SHL-1/chart"
+	code, out := rig.do(t, "POST", chart, `{"session":"main"}`)
+	if code != http.StatusOK || out["window_id"] != "@9" {
+		t.Fatalf("%d %v", code, out)
 	}
-	if !rig.ops.killWindowCalled || rig.ops.killWindowID != "@9" {
-		t.Errorf("window not killed: called=%v id=%q", rig.ops.killWindowCalled, rig.ops.killWindowID)
+	if rig.ops.killWindowCalled {
+		t.Error("a resolved tab must survive")
+	}
+
+	rig = newPlanRig(t)
+	rig.riff.result = &riff.Result{Server: "work", Session: "main", PaneID: "%9"}
+	rig.srv.plans.paneWindow = func(context.Context, string, string) (string, error) { return "", errors.New("no such pane") }
+	code, out = rig.do(t, "POST", chart, `{"session":"main"}`)
+	if code != http.StatusInternalServerError || rig.ops.killWindowID != "%9" {
+		t.Fatalf("%d %v killed %q", code, out, rig.ops.killWindowID)
+	}
+}
+
+func TestPlanChartRemovesTheWindowOfAFailedSpawn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		result riff.Result
+		killed string
+	}{
+		// A failed link or a failed later step both report the pane.
+		"failed after new-window": {riff.Result{PaneID: "%9"}, "%9"},
+		// An empty kill target would hit the current window.
+		"failed before new-window": {riff.Result{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rig := newPlanRig(t)
+			rig.riff.result, rig.riff.err = &tc.result, errors.New("select-pane timed out")
+			code, out := rig.do(t, "POST", planPath+"/issues/SHL-1/chart", `{"session":"main"}`)
+			if code != http.StatusInternalServerError {
+				t.Fatalf("%d %v", code, out)
+			}
+			if rig.ops.killWindowID != tc.killed || rig.ops.killWindowCalled != (tc.killed != "") {
+				t.Errorf("killed %q (called %v), want %q", rig.ops.killWindowID, rig.ops.killWindowCalled, tc.killed)
+			}
+		})
+	}
+}
+
+// The cron evaluator skips a muted loop, so its wake marker is never consumed.
+func TestPlanAnswerReportsAMutedLoop(t *testing.T) {
+	rig := newPlanRig(t)
+	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
+		t.Fatal(err)
+	}
+	path, err := cron.EntriesPath(rig.cronDir, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := cron.LoadEntries(path)
+	i := slices.IndexFunc(entries, cron.Entry.IsLoop)
+	if i < 0 {
+		t.Fatal("no loop entry seeded")
+	}
+	mutes := map[string]func() (bool, error){
+		"muted": func() (bool, error) { return cron.SetMuted(rig.cronDir, "work", entries[i].ID, true) },
+		"leased": func() (bool, error) {
+			return cron.SetMuteLease(rig.cronDir, "work", entries[i].ID, rig.srv.now().Add(time.Hour).Unix())
+		},
+	}
+	for name, mute := range mutes {
+		if ok, err := mute(); !ok || err != nil {
+			t.Fatalf("%s: %v %v", name, ok, err)
+		}
+		_, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Ready"}`)
+		if got := asJSON(t, out["woke"]); got != `[{"loop":false,"workspace":"work"}]` {
+			t.Errorf("%s: woke = %s", name, got)
+		}
+	}
+}
+
+func TestPlanAnswerCapsTheGist(t *testing.T) {
+	rig := newPlanRig(t)
+	long := strings.Repeat("é", 1000)
+	code, out := rig.do(t, "POST", answerPath, `{"result":"WebGL.","gist":"`+long+`"}`)
+	if code != http.StatusOK {
+		t.Fatalf("%d %v", code, out)
+	}
+	content, _, _ := rig.linear.snapshot()
+	bullet := content[strings.Index(content, "SHL-1"):]
+	if n := strings.Count(bullet, "é"); n == 0 || n*len("é") > maxPlanGistBytes || !utf8.ValidString(content) {
+		t.Errorf("map carries %d runes of the gist: %q", n, content)
 	}
 }
 
@@ -399,6 +507,91 @@ func TestPlanChartRefusesWhenTabsCannotBeListed(t *testing.T) {
 	code, out := rig.do(t, "POST", planPath+"/issues/SHL-1/chart", `{"session":"main"}`)
 	if code != http.StatusInternalServerError || len(rig.riff.spawned()) != 0 {
 		t.Fatalf("%d %v spawned=%d", code, out, len(rig.riff.spawned()))
+	}
+}
+
+// unreadableBinding makes one workspace's binding fail to read.
+func unreadableBinding(rig *planRig, hidden string) {
+	bound := rig.srv.plans.boundProject
+	rig.srv.plans.boundProject = func(ctx context.Context, server string) (string, error) {
+		if server == hidden {
+			return "", errors.New("boom")
+		}
+		return bound(ctx, server)
+	}
+}
+
+func TestPlanChartRefusesWithAnUnreadableBinding(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.ops.resolveWindowSessionResult = "main"
+	unreadableBinding(rig, "spare")
+	chart := planPath + "/issues/SHL-1/chart"
+	for _, body := range []string{`{"session":"main"}`, `{"session":"main","server":"work"}`, `{"session":"main","server":"spare"}`} {
+		code, out := rig.do(t, "POST", chart, body)
+		msg, _ := out["error"].(string)
+		if code != http.StatusInternalServerError || !strings.Contains(msg, `"spare"`) || len(rig.riff.spawned()) != 0 {
+			t.Errorf("%s: %d %v spawned=%d", body, code, out, len(rig.riff.spawned()))
+		}
+	}
+
+	// A tab in sight is focused whatever else cannot be read.
+	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: "SHL-1"})
+	code, out := rig.do(t, "POST", chart, `{"session":"main"}`)
+	if code != http.StatusOK || out["created"] != false || out["window_id"] != "@3" {
+		t.Fatalf("visible tab: %d %v", code, out)
+	}
+}
+
+func TestPlanWritesNameUnreadableWorkspaces(t *testing.T) {
+	rig := newPlanRig(t)
+	code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/state", `{"state":"Backlog"}`)
+	if code != http.StatusOK || asJSON(t, out["unreadable"]) != `[]` {
+		t.Fatalf("all readable: %d %v", code, out)
+	}
+	unreadableBinding(rig, "spare")
+	for path, body := range map[string]string{
+		"/issues/SHL-4/state":  `{"state":"Todo"}`,
+		"/issues/SHL-1/answer": `{"result":"WebGL."}`,
+	} {
+		code, out := rig.do(t, "POST", planPath+path, body)
+		if code != http.StatusOK || asJSON(t, out["unreadable"]) != `["spare"]` {
+			t.Fatalf("%s: %d %v", path, code, out)
+		}
+		if got := asJSON(t, out["woke"]); got != `[{"loop":false,"workspace":"work"}]` {
+			t.Errorf("%s: woke = %s", path, got)
+		}
+	}
+}
+
+// A tab's PR is the issue's only for a build running in a linked worktree: a
+// chart tab sits in the repo checkout and carries that checkout's PR.
+func TestPlanGetAttributesTabPRs(t *testing.T) {
+	url := "https://github.com/x/y/pull/7"
+	for name, tc := range map[string]struct {
+		issue string
+		root  func(*testing.T) string
+		want  bool
+	}{
+		"build in a worktree":         {"SHL-2", linkedWorktree, true},
+		"build charted from checkout": {"SHL-2", mainCheckout, false},
+		"decision in the checkout":    {"SHL-1", mainCheckout, false},
+		"decision in a worktree":      {"SHL-1", linkedWorktree, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rig := newPlanRig(t)
+			rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: tc.issue})
+			window := tabWindow("@3", tc.root(t))
+			window.PrURL = &url
+			rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{window}}}
+			_, detail := rig.do(t, http.MethodGet, planPath, "")
+			iss := detailIssue(t, detail, tc.issue)
+			if got := iss["pr"] != nil; got != tc.want {
+				t.Errorf("pr = %v, want one: %v", iss["pr"], tc.want)
+			}
+			if len(iss["tabs"].([]any)) != 1 {
+				t.Errorf("tabs = %v", iss["tabs"])
+			}
+		})
 	}
 }
 

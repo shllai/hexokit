@@ -17,6 +17,7 @@ func TestParsePlanIssueWindows(t *testing.T) {
 		"@4\t_rk-operator\tSHL-9\toperator",
 		"@5\t_rk-iso-5\tSHL-9\tiso only",
 		"@6\tdev\tSHL-9\tname\twith tab",
+		"@7\t_rk-later\tSHL-9\tunknown reserved session",
 		"short line",
 	})
 	want := []PlanIssueWindow{
