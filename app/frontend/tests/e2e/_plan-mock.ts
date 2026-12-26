@@ -192,7 +192,7 @@ export async function mockPlan(
   await page.route("**/api/servers", (route) =>
     route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
   );
-  await page.route("**/api/plans", (route) =>
+  await page.route(/\/api\/plans(\?.*)?$/, (route) =>
     route.fulfill({
       json: {
         configured: true,
