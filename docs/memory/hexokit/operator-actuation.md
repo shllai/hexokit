@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Operator messaging over three lanes (direct chat, templated chat, queued requests), registry, Conductor plan handoff, fact derivation, delivery conflicts, auto-name dispatch, `xk operator request`, federated `xk operator fleet` peer sweep over `hosts.yaml` + `/mcp`, and multi-host rules in `xk skill operator`."
+description: "Operator messaging over three lanes (direct chat, templated chat, queued requests), Host-Operator-first resolution on rk-daemon with explicit -L cross-server prompts and queue drain, closed 9-template registry, fact derivation, delivery conflicts, auto-name dispatch, `xk operator request`, federated `xk operator fleet` peer sweep over `hosts.yaml` + `/mcp`, and multi-host rules in `xk skill operator`."
 ---
 # Operator Actuation
 
@@ -88,7 +88,6 @@ composer hold queues it (202, drain on idle).
   reachable.
 - **Request**: the templated work-item seam described above — fully
   server-rendered, busy ⇒ enqueue ⇒ `202 {"queued": true}`.
-  The Conductor hands over plans through the same lane with `conductor-plan`.
 
 The request lane's CLI door is `xk operator request` (the Requirement below): a
 thin client over the two routes via `resolveOrigin` — a pane agent (and the MCP
@@ -114,16 +113,14 @@ the window-scoped `POST /api/windows/{windowId}/operator-request?server={server}
 window the request is about — and the server-scoped
 `POST /api/operator-request?server={server}` (`handleServerOperatorRequest`),
 which takes NO subject window. The shared JSON body is
-`{"template": "<id>", "text": "<optional client string>", "session": "<optional session name>", "mode": "<optional merge mode>"}`.
+`{"template": "<id>", "text": "<optional client string>", "session": "<optional session name>"}`.
 The template id is
 checked against the closed in-code registry `operatorTemplates`
 (`map[string]operatorTemplate` — each entry declaring a
 `requiresAgentSessionRef` fact requirement, an `acceptsText` client-text
 admission, a `serverScoped` scope discriminator, a `requiresWaiting`
 zero-waiting precondition, an
-`acceptsSession` session-scope admission, an `acceptsMode` merge-mode
-admission, a `chatDelivery` chat-delivery admission (the chat lane below),
-an optional template-specific `checkText`, and a PURE render
+`acceptsSession` session-scope admission, a `chatDelivery` chat-delivery admission (the chat lane below), and a PURE render
 func for its scope — `render
 func(operatorFacts) string` window-scoped, `renderServer
 func(serverOperatorFacts) string` server-scoped — plain string composition, no
@@ -132,12 +129,7 @@ key-allowlist posture), and each route 400s ids of the OTHER scope — each
 route serves exactly its own template species. Client-supplied `text` reaches
 a rendered prompt ONLY on templates declaring `acceptsText` (the acceptsText
 lane below); the closed posture is the DEFAULT — on every other template any
-non-empty `text` is a 400 (Constitution I). Both handlers return 400 for
-a non-empty `mode` unless the template declares `acceptsMode`. On the
-declaring template, `operator.ValidMergeMode` checks the mode against
-`operator.MergeModes` before any session fetch. Invalid values return 400
-naming `cherry-pick-ladder`, `stacked-prs`, and `merge-auto`. Empty means the
-caller leaves the mode unspecified. The window-scoped handler MUST
+non-empty `text` is a 400 (Constitution I). The window-scoped handler MUST
 validate `{windowId}` via `parseWindowID` (400 on malformed) and reject an
 undecodable body (400).
 
@@ -151,24 +143,23 @@ undecodable body (400).
 **Server-initiated, subject-addressed sends.** `operatorTemplates` contains the client-selectable request IDs published by `OperatorTemplateList()` and `xk operator request --list`. The [PR nudge tracker](/hexokit/pr-nudge.md) is a sibling of the registry. It composes facts as plain strings, resolves the subject window's agent pane, checks idle state, and submits through the shared `injectIntoPane` adapter. Its source is the live PR observation. The operator-request registry and queue serve requests addressed to the operator window. (h1vs)
 
 ### Requirement: The `xk operator request` verb — the CLI door onto the request lane
-`xk operator request <template> [--window @N] [--text <t>] [--session <s>] [--mode <mode>] [-L <server>] [--json] | --list [--json]`
+`xk operator request <template> [--window @N] [--text <t>] [--session <s>] [-L <server>] [--json] | --list [--json]`
 (`cmd/xk/operator_request.go`) is a client over the two operator-request
 routes via `resolveOrigin`. The verb's handler runs pre-flight before the
 daemon POST. It requires a single positional template id from
 `api.OperatorTemplateList()` except for `--list`, and validates the window
 and server label. A window-scoped template requires `--window` and a
-server-scoped template rejects it. Non-empty `--text`, `--session`, and
-`--mode` each require their corresponding registry flag. A supplied mode
-must be in `operator.MergeModes`. Pre-flight failures exit 2.
+server-scoped template rejects it. Non-empty `--text` and `--session`
+each require their corresponding registry flag. Pre-flight failures exit 2.
 With root `--host`, dispatch validates the MCP inputs and forwards the verb
-through `operator_request`, including `--mode` as `mode`. The receiving
+through `operator_request`. The receiving
 machine's handler applies registry pre-flight before its daemon POST.
 Route selection:
 window-scoped ⇒ `POST /api/windows/{@N}/operator-request`, server-scoped ⇒
 `POST /api/operator-request`, with `?server=` filled from `-L` else the
 caller's own tmux server label (the `$TMUX` socket basename via
-`cliServerLabel`, else `default`), a JSON body `{"template": "<id>"}` carrying
-`text`/`session`/`mode` only when non-empty, and the POST bounded by
+`cliServerLabel`, falling back to `default` when unset or inside `rk-daemon`), a JSON body `{"template": "<id>"}` carrying
+`text`/`session` only when non-empty, and the POST bounded by
 `operatorRequestTimeout` (20 s, a test-shrinkable var — well under the MCP
 `ToolTimeoutCap`). The receipt (spec § Receipts) is exactly
 `{"template", "window"?, "queued"}` — `window` present iff the request was
@@ -182,10 +173,9 @@ unreachable daemon carrying the hint `start it with xk daemon start`. Unlike
 `notify`/`tab wake` the verb is NOT fail-silent. Under `--json`, stdout carries
 exactly one envelope document via the shared `outputSink` helper
 (`JSONResult`/`JSONError` — [cli](/hexokit/architecture/cli.md) § CLI
-Subcommands). `--list` prints the registry (id, scope word, declared flags; or
+Subcommands). `--list` prints the registry (9 templates: id, scope word, declared flags; or
 `--json` descriptors under a `templates` key) and never contacts the daemon.
-The human flag order places `acceptsMode` after `acceptsSession`. The JSON
-descriptor names the field `acceptsMode`. The registry descriptor is
+The registry descriptor is
 exported read-only through `OperatorTemplateInfo` (id and declared flags) and
 `OperatorTemplateList()` (sorted by id) — while the `operatorTemplates` map
 itself stays unexported and the daemon remains the enforcer. The MCP door onto
@@ -212,7 +202,6 @@ BEFORE any `FetchSessions` call: non-empty `text` on a template not declaring
 `acceptsText` ⇒ 400 naming the closed template; an `acceptsText` template with
 empty or whitespace-only `text` (`strings.TrimSpace`) ⇒ 400; `text` over the
 4096-byte cap (the `operatorTextLimit` named constant) ⇒ 400.
-`conductor-plan` applies its declared path check and renders a quoted path.
 Free-text templates pass the admitted string to the render func as an opaque
 value inside a backtick fence composed by `fenceUserText` as
 `max(3, longest backtick run in the text + 1)`, so no text can close its own
@@ -303,13 +292,11 @@ gate unchanged.
 
 ### Requirement: Server-scoped route over the shared delivery seam
 `handleServerOperatorRequest` SHALL check registry membership and scope,
-validate text and mode, check session-scope admission, and run any declared
-text check before its one `s.sessions.FetchSessions` pass. The
-operator window resolves via the shared `findOperatorWindow` helper
-(`Role == "operator"` over the already-fetched slice; absent ⇒ 404
+validate text, and check session-scope admission before its `s.sessions.FetchSessions` pass on `subjectServer` (`?server=`). The
+operator window resolves via `resolveOperatorTarget`: checking `daemon.ServerSocket` (`rk-daemon`) FIRST via `findOperatorWindow`, and falling back to `findOperatorWindow(subjectSess)` on `subjectServer` only when no Host Operator is running on `rk-daemon` (absent on both ⇒ 404
 `"no operator on this server"` — the UI hides the action in that state, so the
-error is the race backstop), and `buildServerOperatorFacts` pre-derives the
-server fact tables from the same fetch (Constitution X) — every non-operator
+error is the race backstop). `buildServerOperatorFacts` pre-derives the
+server fact tables from `subjectServer`'s fetch (Constitution X) and stamps `Server` and `OperatorServer` on `serverOperatorFacts`; when `operatorServer != subjectServer`, prompts carry workspace framing (`on workspace "<ws>"`) and explicit `-L <ws>` flags on tmux/xk actuation commands (`fix-tab-name`, `spawn-task`, `brief-me`, `whats-stuck`, `color-tabs`, `update-annotations`, `annotate-tab`, `user-message`). Every non-operator
 window into the routing table as a digest-grade row (session, `@N`, name,
 worktree, rolled-up agent state + duration, fab change/stage when non-empty,
 the PR rollup `PrState`/`PrChecks`/`PrReview` filled only when `PrURL` is
@@ -355,21 +342,10 @@ maps to `500`.
   `waiting`, **THEN** 409 `"nothing is waiting on this server"` and no
   injection.
 
-### Requirement: Single-FetchSessions resolution of subject + operator
-The handler SHALL resolve everything server-side from ONE
-`s.sessions.FetchSessions(ctx, server)` call: the subject window by `WindowID`
-and the operator window as the window with `Role == "operator"` (the
-server-scoped radio; the shared `findOperatorWindow` helper over the
-already-fetched slice). A `FetchSessions` error maps to `500` (an infrastructure
+### Requirement: Resolution of subject + Host Operator
+The window-scoped handler SHALL fetch `subjectServer`'s sessions once (`s.sessions.FetchSessions(ctx, server)`) to resolve the subject window by `WindowID`, and resolve the target operator via `resolveOperatorTarget(ctx, server, sess)` — checking `daemon.ServerSocket` (`"rk-daemon"`) first via `findOperatorWindow` and falling back to `findOperatorWindow(sess)` on `subjectServer` only when no Host Operator is running on `rk-daemon`. A `FetchSessions` error on `subjectServer` maps to `500` (an infrastructure
 fault, mirroring the send endpoint); an absent subject maps to `404`; no
-operator window on the server maps to `404` with `"no operator on this
-server"` — the UI hides the action in that state (degrade to absent), so the
-error is the race backstop. The handler MUST NOT issue a second `FetchSessions`
-for pane resolution; it reuses
-`sessions.ResolveAgentPane` on the already-fetched windows. Subject and operator
-are then handed ALREADY RESOLVED to the shared delivery core
-(`deliverOperatorRequest`), which performs no fetch of its own — the auto-name
-caller passes windows straight from the tick's sessions snapshot.
+operator window on either `rk-daemon` or `subjectServer` maps to `404` with `"no operator on this server"`. Subject and operator (`subjectServer`, `operatorServer`, `subject`, `operator`) are then handed ALREADY RESOLVED to `deliverOperatorRequest`, which performs no fetch of its own and renders cross-server `-L <subjectServer>` commands whenever `operatorServer != subjectServer`.
 
 #### Scenario: No operator on the server
 - **GIVEN** a server whose sessions contain no window with `Role == "operator"`
@@ -551,11 +527,12 @@ sweep. The tracker detects **busy → idle** transitions in each window's
 rolled-up `AgentState`
 (busy = `active` or `waiting`; idle = exactly `idle`; empty/unknown is neither
 — a window with no agent hooks never triggers, and a first-ever observation or
-a `""`→`idle` tick is not a transition). A candidate SHALL be dropped unless
-ALL hold, derived from the same tick's snapshot with NO second `FetchSessions`:
-the server HAS an operator window (`Role == "operator"`), the subject is NOT
+a `""`→`idle` tick is not a transition). When `rk-daemon` is polled, `autoNameTracker.decide` caches its `RoleOperator` window in `t.hostOperator` (cleared by `retain` when `rk-daemon` has no live windows) and prefers `(daemon.ServerSocket, t.hostOperator)` over any local `RoleOperator` on non-daemon workspaces, recording `operatorServer` explicitly on `autoNameCandidate` (`{subject, operator, operatorServer}`). A candidate SHALL be dropped unless
+ALL hold, derived from the same tick's snapshot:
+an operator window exists (`t.hostOperator` or local `Role == "operator"`), the subject is NOT
 the operator window, and the subject carries an agent session ref or a live
 agent pane.
+`autoNameDeliver` re-verifies `daemon.ServerSocket` first on cross-server deliveries and never reuses `rk-daemon`'s `WindowInfo` against `subjectServer` when `FetchSessions("rk-daemon")` fails or reports no `RoleOperator` (checking `FetchSessions(subjectServer)` for a verified local `RoleOperator` before falling back, else returning `404`).
 Rate
 limits: a 15-minute per-window cooldown (`autoNameCooldown`), a 60-second
 per-server min-gap (`autoNameMinGap` — the operator's `AgentState` lags a
@@ -620,11 +597,10 @@ delivery closure. Test hubs can track the queue with a nil deliver closure.
 Entries and cooldowns live in process memory, so a restart forgets them.
 See [tmux-sessions](/hexokit/tmux-sessions.md) § SSE Poll-Set Lifecycle. (cynh)
 
-Entries store `{template, windowID, text, session, mode, enqueuedAt}`. Enqueue
-deduplicates by `(template, windowID/session, mode, SHA-256(text))`, so two modes
-for the same plan remain distinct. An exact repeat coalesces into the
+Entries store `{subjectServer, template, windowID, text, session, enqueuedAt}` and are enqueued under `operatorServer` (`"rk-daemon"` for the Host Operator, or `subjectServer` for legacy fallback). Enqueue
+deduplicates by `(subjectServer, template, windowID/session, SHA-256(text))`, so queued requests for `@1` on `work` and `@1` on `play` under `"rk-daemon"` remain distinct. An exact repeat coalesces into the
 existing entry (the caller sees the same queued outcome) and keeps the original
-`enqueuedAt` (no TTL extension by re-tapping). Depth is capped at 8 per server
+`enqueuedAt` (no TTL extension by re-tapping). Depth is capped at 8 per `operatorServer`
 (`operatorQueueCap`); overflow refuses with a queue-full signal the handler
 maps to `409 "operator queue is full"`. Order is FIFO (oldest first), and the
 one entry reserved for detached delivery still counts toward the cap and the
@@ -644,79 +620,39 @@ are dropped quietly at tick time (debug log only), independent of operator
 state — an operator parked in `waiting` for hours must not deliver stale
 intents.
 
-The detached delivery goroutine checks registry membership, validates the
-stored mode, and repeats any declared text check before fetching sessions.
-It re-derives facts from its own fresh `FetchSessions` result and retains no
-reference to the tick's shared sessions slice (later cache-hit ticks mutate
-it, an unsynchronized read/write race). From the fresh result it re-runs the same gates the live
+The detached delivery goroutine checks registry membership before fetching sessions.
+It fetches `operatorServer` (resolving `operator` on `rk-daemon`) and, when `subjectServer != operatorServer`, also fetches `subjectServer` for fresh subject/server facts (retaining no reference to the tick's shared sessions slice, since later cache-hit ticks mutate it). From the fresh results it re-runs the same gates the live
 path runs (subject window alive and not the operator; agent session ref
 its chat locatable (`Locates`) and resolvable via `locator.Path` for `requiresAgentSessionRef` templates;
 `requiresWaiting` still satisfied; `session` scope still names a live session;
 operator window present with a resolvable agent pane), re-renders via the
 entry's registry render func
-over freshly built facts (the same consumer-side session filtering as the
-handler), and delivers through `deliverOperatorPrompt` — whose busy gate,
+over freshly built facts (with `Server: subjectServer`, `OperatorServer: operatorServer` so cross-server `-L <subjectServer>` flags stay intact), and delivers through `deliverOperatorPrompt` — whose busy gate,
 reading fresh state, checks busy status again. The queue puts the entry back
 at its head on a busy rejection, a pre-paste composer hold, or a
 `FetchSessions` error. Other failures drop the entry with a debug log,
-including a failed input recheck, `ComposerChanged`, and `SubmitUnverified`.
+including `ComposerChanged` and `SubmitUnverified`.
 
 #### Scenario: Drain on idle, one entry per observation
-- **GIVEN** two queued entries and an operator observed `idle` with the min-gap
+- **GIVEN** two queued entries under `rk-daemon` (`subjectServer: "work"`) and `rk-daemon`'s Host Operator observed `idle` with the min-gap
   elapsed
 - **WHEN** the tick advances the tracker
 - **THEN** exactly one entry is popped and handed to the fresh-fetch deliver
-  closure; the second entry waits for a later idle observation.
+  closure (rendering `-L work` prompts and delivering to `rk-daemon`'s Host Operator); the second entry waits for a later idle observation.
 - **AND GIVEN** the operator turned `active` before the goroutine's fresh
   fetch, **THEN** the busy gate rejects on fresh state and the entry is back at
   the head of the queue, draining on a later idle observation.
 - **AND GIVEN** a popped entry whose subject window no longer exists, **THEN**
   it is dropped with a debug log and no injection runs.
-- **AND GIVEN** a queued `conductor-plan` whose path is missing at drain,
-  **THEN** the entry is dropped without delivery.
 - **AND GIVEN** an entry enqueued 31 minutes ago behind a `waiting` operator,
   **THEN** the next tick drops it (debug log only) without delivering.
 
 #### Scenario: Coalesce and cap
-- **GIVEN** a queued `{fix-tab-name, @5}` entry
+- **GIVEN** a queued `{work, fix-tab-name, @5}` entry
 - **WHEN** the same request is enqueued again
 - **THEN** the queue still holds one entry with the original `enqueuedAt`.
 - **AND GIVEN** a queue already holding 8 entries, **WHEN** a distinct request
   arrives, **THEN** enqueue is refused queue-full.
-
-### Requirement: The `conductor-plan` template
-
-`conductor-plan` declares `serverScoped`, `acceptsText`, and `acceptsMode`.
-The registry exposes it on every server. After the common text checks, its
-registry-declared check requires a single line with no control characters
-and an absolute path to an existing regular file on the operator's machine.
-The daemon cleans the path with `filepath.Clean` and follows symlinks with
-`os.Stat`. A malformed path or non-regular file returns 400. A missing file
-returns 404 with `plan file not found: <path>`. Validation failures never queue.
-
-`renderConductorPlan` frames the `[hexokit request]` as a handoff from the
-machine's Conductor. It renders the cleaned path with `%q` and includes
-the supplied mode when present. The prompt directs the operator to use the
-plan file's slug as the group, dry-run the queue, then use the same entries
-and mode in one live `xk operator autopilot queue` call without waiting for
-group, step, or mode confirmation. When the mode is omitted, the dry-run
-resolves it from `operator.merge_mode`, falling back to `cherry-pick-ladder`,
-and the live call uses that mode explicitly.
-
-The prompt grants confirmation to queue the plan. Held modes
-(`cherry-pick-ladder` and `stacked-prs`) require the user's word to
-merge. `merge-auto` merges green PRs. If another decision is needed, the
-operator leaves the plan unqueued, explains the question in its pane, and
-sends one `xk notify` to the user. It checks the full queue listing with
-`xk operator autopilot status --json` and skips the handoff if its group
-already has a queue. The operator sends no reply to the Conductor. The
-group's `plan-done` event is the outcome signal.
-
-#### Scenario: A queued plan retains its merge mode
-- **GIVEN** an active operator and a valid plan path with mode `stacked-prs`
-- **WHEN** the request arrives and the queue later drains on idle
-- **THEN** the route returns 202, and the drain injects the quoted plan path
-  and `Merge mode: stacked-prs` into the operator's pane.
 
 ### Requirement: The `spawn-task` template (server-scoped)
 The registry's `spawn-task` entry (`serverScoped: true`, `acceptsText: true`)
@@ -1051,23 +987,11 @@ inspect/cancel affordance (Constitution IV) — and no SSE payload change.
 
 ## Design Decisions
 
-### Plan merge mode is a declared input
-**Decision**: `conductor-plan` takes the mode as `--mode` and body `mode` under `acceptsMode`. The CLI handler and daemon validate it against the operator's merge-mode set.
-**Why**: Closed-set validation catches misspellings before delivery, including for a mode that can merge without confirmation.
-**Rejected**: Mode embedded in free text, where the operator would have to interpret it from prose.
-*Introduced by*: 261206-jegn-conductor-plan-operator-request
-
-### The daemon validates the absolute plan path
-**Decision**: `conductor-plan` text is an absolute path to a regular file on the receiving machine. The daemon checks it at request time and again at drain.
-**Why**: A relative path is ambiguous across working directories and hosts. The caller needs synchronous feedback because the request lane has no reply channel.
-**Rejected**: Free text that puts validation failures in the operator pane and client-side path resolution that depends on the CLI process's working directory.
-*Introduced by*: 261206-jegn-conductor-plan-operator-request
-
-### Conductor plan handoff is available on every server
-**Decision**: The closed registry serves `conductor-plan` regardless of whether a Conductor is running.
-**Why**: The template identifies the claimed sender. A role-presence check cannot authenticate the caller on an authless daemon and would refuse work during a respawn or from a remote Conductor.
-**Rejected**: A runtime 409 when no Conductor role window exists.
-*Introduced by*: 261206-jegn-conductor-plan-operator-request
+### Host-Operator-first resolution on HTTP operator routes with explicit `-L <ws>` prompts
+**Decision**: `POST /api/operator-request`, `POST /api/windows/{windowId}/operator-request`, and `auto_name.go` resolve `@rk_win_role=operator` on `rk-daemon` first (falling back to a verified local workspace operator if absent), render explicit `-L <ws>` workspace flags on actuation commands when `operatorServer != subjectServer`, and queue busy requests under `operatorServer` carrying `subjectServer` (while `autoNameCandidate` tracks `operatorServer` explicitly so a missing or unreachable `rk-daemon` Host Operator never causes wrong-pane injection on `subjectServer`).
+**Why**: Allows all existing workspace-scoped dashboard actions, CLI `xk operator request`, and auto-name triggers to actuate safely through the singleton Host Operator on `rk-daemon`.
+**Rejected**: Requiring callers to pass `-L rk-daemon` (loses subject workspace facts) or letting `autoNameDeliver` reuse `rk-daemon`'s `WindowInfo` on `subjectServer`.
+*Introduced by*: 261226-kgra-singleton-host-operator-launcher-skill
 
 ### Dedicated `update-annotations` template instead of a brief-me fold
 **Decision**: a dedicated server-scoped template writes/refreshes per-tab
@@ -1309,13 +1233,10 @@ failure indiscriminately.
 *Introduced by*: 261206-lx0f-inject-delivery-robustness
 
 ### Queue the request, render at drain
-**Decision**: queue entries carry `{template, windowID, text, session, mode,
-enqueuedAt}`; facts re-derive and the prompt re-renders at drain from a fresh
-sessions fetch inside the detached worker.
-**Why**: fact tables (agent states, PR rollups, transcript paths) go stale in
-minutes; a queued prompt would deliver stale facts as instructions.
+**Decision**: queue entries carry `{subjectServer, template, windowID, text, session, enqueuedAt}`; facts re-derive and the prompt re-renders at drain from fresh sessions fetches (`operatorServer` and `subjectServer`) inside the detached worker.
+**Why**: fact tables (agent states, PR rollups, transcript paths) go stale in minutes; a queued prompt would deliver stale facts as instructions.
 **Rejected**: queueing the rendered prompt string.
-*Introduced by*: 260902-4km4-operator-request-queue-drain-on-idle
+*Introduced by*: 260902-4km4-operator-request-queue-drain-on-idle; 261226-kgra-singleton-host-operator-launcher-skill
 
 ### Human surface vs the agent-messaging Conversation row
 **Decision**: the quake terminal is documented as a HUMAN surface driving
