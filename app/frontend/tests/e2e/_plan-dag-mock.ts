@@ -8,7 +8,7 @@
  * `event: plans` invalidations.
  */
 import type { Page } from "@playwright/test";
-import type { BlockerCard, PlanIssue } from "../../src/api/client";
+import type { BlockerCard, PlanBucket, PlanIssue } from "../../src/api/client";
 import { emitPlans, mockStateSocket } from "./_state-socket-mock";
 
 export const PLAN_ID = "573761b6c268";
@@ -38,7 +38,10 @@ export type PlanDagStub = {
   refreshes: number;
 };
 
-export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
+export async function mockPlanDag(
+  page: Page,
+  options?: { excludeBuckets?: readonly PlanBucket[] },
+): Promise<PlanDagStub> {
   let gen = 7;
   const stub: PlanDagStub = {
     policyPatches: [],
@@ -55,7 +58,7 @@ export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
     default_repo: "hexokit",
   };
 
-  const issues: PlanIssue[] = [
+  const allIssues: PlanIssue[] = [
     {
       identifier: "SHL-6",
       title: "internal/linear Go client & host cache",
@@ -444,6 +447,9 @@ export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
     },
   ];
 
+  const excluded = new Set<string>(options?.excludeBuckets ?? []);
+  const issues: PlanIssue[] = allIssues.filter((i) => !i.bucket || !excluded.has(i.bucket));
+
   const recomputeReactive = () => {
     const shl7 = issues.find((i) => i.identifier === "SHL-7");
     if (shl7 && shl7.canonical_state === "Ready") {
@@ -481,8 +487,8 @@ export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
 
   const buildClearQueue = (): BlockerCard[] => {
     const queue: BlockerCard[] = [];
-    const shl14 = issues.find((i) => i.identifier === "SHL-14")!;
-    if (shl14.bucket === "HITL_ACTIONABLE") {
+    const shl14 = issues.find((i) => i.identifier === "SHL-14");
+    if (shl14?.bucket === "HITL_ACTIONABLE") {
       queue.push({
         key: "SHL-14",
         title: shl14.title,
@@ -511,8 +517,8 @@ export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
         actions: ["answer", "chart"],
       });
     }
-    const shl13 = issues.find((i) => i.identifier === "SHL-13")!;
-    if (shl13.bucket === "HITL_ACTIONABLE") {
+    const shl13 = issues.find((i) => i.identifier === "SHL-13");
+    if (shl13?.bucket === "HITL_ACTIONABLE") {
       queue.push({
         key: "SHL-13",
         title: shl13.title,
@@ -528,8 +534,8 @@ export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
         actions: ["retry", "cancel", "chart"],
       });
     }
-    const shl18 = issues.find((i) => i.identifier === "SHL-18")!;
-    if (shl18.bucket === "HITL_ACTIONABLE") {
+    const shl18 = issues.find((i) => i.identifier === "SHL-18");
+    if (shl18?.bucket === "HITL_ACTIONABLE") {
       queue.push({
         key: "SHL-18",
         title: shl18.title,
@@ -552,8 +558,8 @@ export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
         actions: ["answer", "reject", "chart"],
       });
     }
-    const shl17 = issues.find((i) => i.identifier === "SHL-17")!;
-    if (shl17.bucket === "HITL_ACTIONABLE") {
+    const shl17 = issues.find((i) => i.identifier === "SHL-17");
+    if (shl17?.bucket === "HITL_ACTIONABLE") {
       queue.push({
         key: "SHL-17",
         title: shl17.title,

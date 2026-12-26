@@ -25,8 +25,20 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", () => ({
   useParams: () => mocks.params,
   useNavigate: () => mocks.navigate,
-  Link: ({ children, to }: { children: ReactNode; to?: string }) => (
-    <a href={to ?? "/"}>{children}</a>
+  Link: ({
+    children,
+    to,
+    params: _params,
+    ...rest
+  }: {
+    children: ReactNode;
+    to?: string;
+    params?: Record<string, string>;
+    [key: string]: unknown;
+  }) => (
+    <a href={to ?? "/"} {...rest}>
+      {children}
+    </a>
   ),
 }));
 
@@ -293,33 +305,166 @@ afterEach(() => {
 });
 
 describe("PlanPage", () => {
-  it("renders all 10 buckets, CONTAINER progress, WAITING_CAPACITY, and capacity pill", async () => {
+  it("sets gridArea content on <main>, cleans up plan-header, and groups 9 status buckets without CONTAINER", async () => {
     render(<PlanPage />);
     await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
 
-    expect(screen.getByText("@rk_srv_plan_project · plan-to-plan")).toBeInTheDocument();
+    const main = screen.getByRole("main");
+    expect(main.style.gridArea).toBe("content");
+
+    const header = screen.getByTestId("plan-header");
+    expect(within(header).queryByText(/@rk_srv_plan_project/)).toBeNull();
+    expect(within(header).queryByText("Plan:")).toBeNull();
+    expect(within(header).queryByRole("heading")).toBeNull();
+
+    const wsChip = within(header).getByTestId("plan-workspace-chip-plan-to-plan");
+    expect(wsChip).toHaveTextContent("plan-to-plan");
+    expect(wsChip).toHaveAttribute("title", "Bound workspace plan-to-plan (@rk_srv_plan_project)");
+
     expect(screen.getByTestId("plan-authority-badge")).toHaveTextContent("authority: build");
+    expect(screen.getByTestId("plan-header-needs-you")).toHaveClass("text-signal-yellow");
     expect(screen.getByTestId("plan-capacity-pill")).toHaveTextContent(
       "Workers 1/4 · Review Cap 1/2",
     );
 
-    for (const bk of [
-      "HITL_ACTIONABLE",
-      "AI_READY",
-      "AI_RUNNING",
-      "IN_REVIEW",
-      "WAITING_CAPACITY",
-      "BLOCKED",
-      "CONTAINER",
-      "BACKLOG",
-      "DONE",
-      "CANCELED",
-    ]) {
-      expect(screen.getByTestId(`bucket-chip-${bk}`)).toBeInTheDocument();
-    }
+    // CONTAINER is excluded from the status filter strip; all 9 status buckets render in 3 tiers.
+    expect(screen.queryByTestId("bucket-chip-CONTAINER")).toBeNull();
+    expect(screen.queryByTestId("frontier-empty-toggle")).toBeNull();
 
+    const activeGroup = screen.getByTestId("frontier-group-active");
+    const queuedGroup = screen.getByTestId("frontier-group-queued");
+    const terminalGroup = screen.getByTestId("frontier-group-terminal");
+    expect(
+      within(activeGroup)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("data-testid")),
+    ).toEqual([
+      "bucket-chip-HITL_ACTIONABLE",
+      "bucket-chip-AI_RUNNING",
+      "bucket-chip-IN_REVIEW",
+      "bucket-chip-AI_READY",
+    ]);
+    expect(
+      within(queuedGroup)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("data-testid")),
+    ).toEqual([
+      "bucket-chip-WAITING_CAPACITY",
+      "bucket-chip-BLOCKED",
+      "bucket-chip-BACKLOG",
+    ]);
+    expect(
+      within(terminalGroup)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("data-testid")),
+    ).toEqual(["bucket-chip-DONE", "bucket-chip-CANCELED"]);
+    expect(screen.getAllByTestId("frontier-group-divider")).toHaveLength(2);
+
+    // Filtering by a sub-issue bucket keeps its parent CONTAINER frame visible (un-dimmed).
+    fireEvent.click(screen.getByTestId("bucket-chip-DONE"));
+    expect(screen.getByTestId("bucket-chip-DONE")).toHaveAttribute("aria-pressed", "true");
     const cont = screen.getByTestId("container-frame-SHL-9");
     expect(cont).toHaveTextContent("1/2 sub-issues Done");
+    expect(cont).toHaveClass("opacity-100");
+  });
+
+  it("hides zero-count buckets behind +N empty, preserves selected zero-count chip, and tones down Needs You (0)", async () => {
+    const sparseDetail: PlanDetail = {
+      ...sampleDetail("merge-auto"),
+      issues: [
+        makeIssue("SHL-12", { canonical_state: "In Progress", bucket: "AI_RUNNING" }),
+        makeIssue("SHL-6", { canonical_state: "Done", bucket: "DONE" }),
+        makeIssue("SHL-9", {
+          canonical_state: "In Progress",
+          bucket: "CONTAINER",
+          has_sub_issues: true,
+        }),
+      ],
+      human_queue: [],
+      clear_queue: [],
+    };
+    mocks.getPlan.mockResolvedValue(sparseDetail);
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("frontier-strip")).toBeInTheDocument());
+
+    // Needs You (0) uses quiet neutral styling rather than green accent.
+    const needsYouBtn = screen.getByTestId("plan-header-needs-you");
+    expect(needsYouBtn).toHaveTextContent("Needs You (0)");
+    expect(needsYouBtn).toHaveClass("border-border", "text-text-secondary");
+    expect(needsYouBtn).not.toHaveClass("text-accent-green");
+
+    // Only Active (AI_RUNNING) and Terminal (DONE) groups render, with 1 divider between them.
+    expect(screen.getByTestId("bucket-chip-AI_RUNNING")).toBeInTheDocument();
+    expect(screen.getByTestId("bucket-chip-DONE")).toBeInTheDocument();
+    expect(screen.queryByTestId("frontier-group-queued")).toBeNull();
+    expect(screen.queryByTestId("bucket-chip-BLOCKED")).toBeNull();
+    expect(screen.queryByTestId("bucket-chip-CONTAINER")).toBeNull();
+    expect(screen.getAllByTestId("frontier-group-divider")).toHaveLength(1);
+
+    const toggle = screen.getByTestId("frontier-empty-toggle");
+    expect(toggle).toHaveTextContent("+7 empty");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // Expanding reveals all 7 zero-count status buckets in their semantic tiers (2 dividers).
+    fireEvent.click(toggle);
+    expect(toggle).toHaveTextContent("Hide empty");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("frontier-group-queued")).toBeInTheDocument();
+    expect(screen.getByTestId("bucket-chip-BLOCKED")).toBeInTheDocument();
+    expect(screen.getAllByTestId("frontier-group-divider")).toHaveLength(2);
+    expect(screen.queryByTestId("bucket-chip-CONTAINER")).toBeNull();
+
+    // Selecting a zero-count bucket and collapsing keeps the selected chip visible.
+    fireEvent.click(screen.getByTestId("bucket-chip-BLOCKED"));
+    expect(screen.getByTestId("bucket-chip-BLOCKED")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("bucket-chip-BLOCKED")).toBeInTheDocument();
+    expect(screen.queryByTestId("bucket-chip-BACKLOG")).toBeNull();
+    expect(screen.getByTestId("frontier-empty-toggle")).toHaveTextContent("+6 empty");
+    expect(screen.getAllByTestId("frontier-group-divider")).toHaveLength(2);
+  });
+
+  it("keeps the selected filterBucket visible when its count drops to 0 on refetch", async () => {
+    const initial = sampleDetail("merge-auto");
+    mocks.getPlan.mockResolvedValueOnce(initial);
+
+    const { rerender } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("bucket-chip-AI_RUNNING")).toBeInTheDocument());
+
+    // Select AI_RUNNING (initially count 1)
+    fireEvent.click(screen.getByTestId("bucket-chip-AI_RUNNING"));
+    expect(screen.getByTestId("bucket-chip-AI_RUNNING")).toHaveAttribute("aria-pressed", "true");
+
+    // Next refetch removes AI_RUNNING issues (count drops to 0)
+    mocks.getPlan.mockResolvedValueOnce({
+      ...initial,
+      issues: initial.issues.filter((i) => i.bucket !== "AI_RUNNING"),
+    });
+    mocks.plansGen = 1;
+    rerender(<PlanPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("bucket-chip-AI_RUNNING")).toHaveTextContent("Running 0"),
+    );
+    expect(screen.getByTestId("bucket-chip-AI_RUNNING")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("tones down mobile Needs You (0) to neutral styling", async () => {
+    mocks.isMobile = true;
+    mocks.getPlan.mockResolvedValue({
+      ...sampleDetail("merge-auto"),
+      human_queue: [],
+      clear_queue: [],
+    });
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-pill")).toBeInTheDocument());
+
+    const pill = screen.getByTestId("mobile-plan-pill");
+    expect(pill).toHaveTextContent("Needs You (0)");
+    expect(pill).toHaveClass("border-border", "text-text-secondary");
+    expect(pill).not.toHaveClass("text-accent-green");
   });
 
   it("updates merge_mode via POST /policy and reverts with an alert on failure", async () => {
