@@ -349,7 +349,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment", "", "")
 				continue
 			}
-			resultWorkerDone := hasAP && (apItem.Done || (panesKnown && workerIdleOrGone(apItem, panes)))
+			resultWorkerDone := hasAP && (apItem.Done || (panesKnown && apItem.Pane != "" && !paneAlive(apItem, panes)))
 			if iss.Result == nil && resultWorkerDone {
 				note := "Escalated by Plan Machine: worker finished without posting a ## Result comment. Post ## Result or move to Ready to retry."
 				transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "worker finished without ## Result", "", "")
@@ -474,6 +474,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		var needsCodeFrom []string
 		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
 			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, g, iss, policy, repoPath, queueByID)
+			if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 1 {
+				stackStrategy = autopilot.StackStrategyCherryPick
+			}
 		}
 		entry := autopilot.Entry{
 			ID:              itemID,

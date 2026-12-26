@@ -139,18 +139,18 @@ Add/update committed demo inputs under `app/backend/tests/demo/` and `app/fronte
 ### Phase 1: Autopilot Orthogonal Contract & Operator Merge Rules
 
 - [x] T001 Define closed-set types (`RunnerKind`, `DeliverableKind`, `StackStrategy` with `Parse*`), add decoupled fields (`Runner`, `Deliverable`, `NeedsCodeFrom`, `StackStrategy`, `AutoMerge *bool`) to `Entry`, `engineItem`, `QueueSnapshotItem`, `StatusItem`, and `operator.QueueEntry`, and implement backwards-compatible validation/mapping for legacy `plain` and `--mode` in `app/backend/internal/autopilot/queue.go`, `enginefile.go`, `step.go`, and `app/backend/internal/operator/brief.go` <!-- R1 -->
-- [x] T002 Implement `deliverable == "result"` handling (verbatim prompt without draft-PR suffix, pane exit/idle completion without `plainAgentDone`, skip `trackPR` via `needsPRTrack`) in `app/backend/internal/autopilot/spawn.go`, `observe.go`, `gate.go`, `rules.go`, and `execute.go` with unit tests <!-- R2 -->
+- [x] T002 Implement `deliverable == "result"` handling (verbatim prompt without draft-PR suffix, pane exit/idle completion without `plainAgentDone`, skip `trackPR` via `needsPRTrack`) in `app/backend/internal/autopilot/spawn.go`, `observe.go`, `gate.go`, `rules.go`, and `execute.go` with unit tests <!-- R2 --> <!-- rework: exclude DeliverableResult predecessor from mergeAutoBarrier and depPRExists in gate.go/status.go -->
 - [x] T003 Implement `needs_code_from` (`git fetch origin` + `git merge-base --is-ancestor origin/<ref> origin/<base>` skip, `stacked` single-ref base/PR target with merged fallback, `cherry-pick` 1..N refs onto `base` in `prepareWorktree` with conflict abort) in `app/backend/internal/autopilot/spawn.go` and `repo.go` with real-git integration tests in `app/backend/internal/autopilot/spawn_test.go` and `queue_test.go` <!-- R3 -->
 - [x] T004 Gate PR projection `then` on `effectiveAutoMerge` in `app/backend/internal/autopilot/prtrack.go`, render `auto_merge` in `app/backend/internal/operator/brief.go`, update `app/backend/internal/operator/brief_rules.md`, and update tests/golden files (`prtrack_test.go`, `brief_test.go`, `testdata/brief_golden.md`) <!-- R4 -->
 
 ### Phase 2: Explainability & Gate Rejection (Backend Core, API, CLI)
 
 - [x] T005 [P] Add `Explanation { Why, NextToRun }` to `linear.ClassifiedIssue` across all buckets in `app/backend/internal/linear/frontier.go` (+ `frontier_test.go`), add capacity-hold explanation helper in `app/backend/internal/planmachine/capacity.go`, wire into `planmachine.BlockerCard` (`blocker.go`), `GET /api/plans/{id}` (`app/backend/api/plans_view.go`), and render in `xk plan show` / `xk plan frontier` (`app/backend/cmd/xk/plan.go`, `plan_test.go`) <!-- R8 -->
-- [x] T006 Implement `planmachine.RecordReject` and `BlockerReject` in `app/backend/internal/planmachine/answer.go` and `blocker.go` (+ `answer_test.go`, `blocker_test.go`), add `POST /api/plans/{id}/issues/{key}/reject` in `app/backend/api/router.go` and `plans.go` (+ `plans_test.go`), and add `xk plan reject` + `[d] reject` sweep action in `app/backend/cmd/xk/plan.go`, `plan_clear.go`, `plan_clear_daemon.go`, `plan_clear_sweep.go` (+ `plan_clear_test.go`, `plan_clear_sweep_test.go`) <!-- R5 -->
+- [x] T006 Implement `planmachine.RecordReject` and `BlockerReject` in `app/backend/internal/planmachine/answer.go` and `blocker.go` (+ `answer_test.go`, `blocker_test.go`), add `POST /api/plans/{id}/issues/{key}/reject` in `app/backend/api/router.go` and `plans.go` (+ `plans_test.go`), and add `xk plan reject` + `[d] reject` sweep action in `app/backend/cmd/xk/plan.go`, `plan_clear.go`, `plan_clear_daemon.go`, `plan_clear_sweep.go` (+ `plan_clear_test.go`, `plan_clear_sweep_test.go`) <!-- R5 --> <!-- rework: handlePlanReject must lock "content:" + g.Project.SlugID (shared with handlePlanAnswer and handlePlanPolicy) -->
 
 ### Phase 3: Crash-Safe Dispatch, Orphan Guard & Frontend Clear Queue
 
-- [x] T007 Refactor `planmachine.Tick` (`app/backend/internal/planmachine/tick.go`, `cmd/xk/plan_tick.go`) to dispatch with orthogonal `autopilot.Entry` fields (`runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge: authority == deliver && kind == build`) in crash-safe Autopilot-first order (retiring `releaseClaim`), add `PlanTabs` orphan `In Progress` safeguard, escalate `research`/`prototype` workers finishing without `## Result`, and add comprehensive tests in `tick_test.go` and `tick_retry_test.go` <!-- R6, R7 -->
+- [x] T007 Refactor `planmachine.Tick` (`app/backend/internal/planmachine/tick.go`, `cmd/xk/plan_tick.go`) to dispatch with orthogonal `autopilot.Entry` fields (`runner`, `deliverable`, `needs_code_from`, `stack_strategy`, `auto_merge: authority == deliver && kind == build`) in crash-safe Autopilot-first order (retiring `releaseClaim`), add `PlanTabs` orphan `In Progress` safeguard, escalate `research`/`prototype` workers finishing without `## Result`, and add comprehensive tests in `tick_test.go` and `tick_retry_test.go` <!-- R6, R7 --> <!-- rework: fix resultWorkerDone false-escalating Pane == "" via workerIdleOrGone, add unspawned research test, and fall back stacked-prs diamond DAG (>1 needs_code_from) to cherry-pick -->
 - [x] T008 [P] Update frontend Clear Queue API client and components (`app/frontend/src/api/client.ts`, `client.plans.test.ts`, `app/frontend/src/components/plan-clear-queue/card-view.tsx`, `drawer.tsx`, `use-sweep.ts`, `sweep.ts`, `drawer.test.tsx`, `sweep.test.ts`) to expose `rejectPlanIssue` + Reject button with denial-reason prompt on `gate` cards and render `Explanation` (`why` / `next_to_run`) on cards <!-- R5, R8 -->
 
 ### Phase 4: Demo Specs & Full Verification
@@ -169,49 +169,53 @@ Add/update committed demo inputs under `app/backend/tests/demo/` and `app/fronte
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `RunnerKind`, `DeliverableKind`, `StackStrategy` closed-set types with `Parse*` and `NeedsCodeFrom`, `AutoMerge *bool` exist on `autopilot.Entry`, `engineItem`, `StatusItem`, `QueueSnapshotItem`, and `operator.QueueEntry`, with backwards-compatible mapping for legacy `plain` and `--mode`
-- [ ] A-002 R2: `deliverable: "result"` spawns with verbatim task prompt (no `/fab-new`, no draft-PR suffix), completes on pane exit/idle without calling `plainAgentDone`, and skips `trackPR`
-- [ ] A-003 R3: `needs_code_from` fetches `origin`, skips already-merged refs via `git merge-base --is-ancestor`, stacks from single ref (`len <= 1`, falling back to `base` if merged), and cherry-picks 1..N refs onto `base` with abort/rollback on conflict
-- [ ] A-004 R4: `prtrack.go` gates `prTrackThen` strictly on `effectiveAutoMerge`, `brief.go` renders `auto_merge` on the `queue:` line, and `brief_rules.md` forbids unattended auto-merge when `auto_merge` is `false` (including under `authority: build`)
-- [ ] A-005 R5: `planmachine.RecordReject`, `POST /api/plans/{id}/issues/{key}/reject`, `xk plan reject <KEY> "<reason>"`, `BlockerReject`, `xk plan clear` `[d] reject`, and Clear Queue UI Reject button on `gate` cards write `## Result` before marking `Canceled` (never `Done`) and trigger fail-closed on dependents
-- [ ] A-006 R6: `planmachine.Tick` persists `plan-<key>` via `Enqueue` before calling Linear `UpdateIssueState(In Progress)`, passes orthogonal `Entry` fields (`auto_merge: false` under `authority: build`), leaves Linear untouched on `Enqueue` failure, and repairs crash-interrupted claims via `ActionRepairClaim` without duplicate spawns
-- [ ] A-007 R7: `planmachine.Tick` escalates orphaned AI `In Progress` issues (no `plan-<key>`, no live `@rk_win_plan_issue` tab, no open PR) to `Needs Input` when all probes succeed, never false-escalates on probe errors, and escalates `research`/`prototype` workers finishing without `## Result`
-- [ ] A-008 R8: `linear.ClassifiedIssue` carries `Explanation { Why, NextToRun }` populated for every bucket (including `WAITING_CAPACITY`), exposed on `GET /api/plans/{id}` (`issues[]` and `clear_queue[]`), rendered in `xk plan show` and `xk plan frontier`, and displayed in Clear Queue cards
-- [ ] A-009 R9: Committed CLI demo and web UI demo specs exist and pass on the isolated rig
+- [x] A-001 R1: `RunnerKind`, `DeliverableKind`, `StackStrategy` closed-set types with `Parse*` and `NeedsCodeFrom`, `AutoMerge *bool` exist on `autopilot.Entry`, `engineItem`, `StatusItem`, `QueueSnapshotItem`, and `operator.QueueEntry`, with backwards-compatible mapping for legacy `plain` and `--mode`
+- [x] A-002 R2: `deliverable: "result"` spawns with verbatim task prompt (no `/fab-new`, no draft-PR suffix), completes on pane exit/idle without calling `plainAgentDone`, and skips `trackPR`
+- [x] A-003 R3: `needs_code_from` fetches `origin`, skips already-merged refs via `git merge-base --is-ancestor`, stacks from single ref (`len <= 1`, falling back to `base` if merged), and cherry-picks 1..N refs onto `base` with abort/rollback on conflict
+- [x] A-004 R4: `prtrack.go` gates `prTrackThen` strictly on `effectiveAutoMerge`, `brief.go` renders `auto_merge` on the `queue:` line, and `brief_rules.md` forbids unattended auto-merge when `auto_merge` is `false` (including under `authority: build`)
+- [x] A-005 R5: `planmachine.RecordReject`, `POST /api/plans/{id}/issues/{key}/reject`, `xk plan reject <KEY> "<reason>"`, `BlockerReject`, `xk plan clear` `[d] reject`, and Clear Queue UI Reject button on `gate` cards write `## Result` before marking `Canceled` (never `Done`) and trigger fail-closed on dependents
+- [x] A-006 R6: `planmachine.Tick` persists `plan-<key>` via `Enqueue` before calling Linear `UpdateIssueState(In Progress)`, passes orthogonal `Entry` fields (`auto_merge: false` under `authority: build`), leaves Linear untouched on `Enqueue` failure, and repairs crash-interrupted claims via `ActionRepairClaim` without duplicate spawns
+- [x] A-007 R7: `planmachine.Tick` escalates orphaned AI `In Progress` issues (no `plan-<key>`, no live `@rk_win_plan_issue` tab, no open PR) to `Needs Input` when all probes succeed, never false-escalates on probe errors, and escalates `research`/`prototype` workers finishing without `## Result`
+- [x] A-008 R8: `linear.ClassifiedIssue` carries `Explanation { Why, NextToRun }` populated for every bucket (including `WAITING_CAPACITY`), exposed on `GET /api/plans/{id}` (`issues[]` and `clear_queue[]`), rendered in `xk plan show` and `xk plan frontier`, and displayed in Clear Queue cards
+- [x] A-009 R9: Committed CLI demo and web UI demo specs exist and pass on the isolated rig
 
 ### Behavioral Correctness
 
-- [ ] A-010 R1: Standalone `xk operator autopilot queue` with legacy `plain: true` and `--mode merge-auto|stacked-prs|cherry-pick-ladder` retains existing behavior and existing tests pass
-- [ ] A-011 R4: A Plan Machine `build` issue under `authority: build` + `merge_mode: merge-auto` enqueues `auto_merge: false` and projects a `watch:` PR ledger item (never `merge-auto:`)
-- [ ] A-012 R5: Rejecting a `gate` transitions it to `Canceled` (never `Done`) with a `## Result` comment, and the subsequent `Tick` moves its dependent to `Needs Input` (`ActionFailClosed`)
+- [x] A-010 R1: Standalone `xk operator autopilot queue` with legacy `plain: true` and `--mode merge-auto|stacked-prs|cherry-pick-ladder` retains existing behavior and existing tests pass
+- [x] A-011 R4: A Plan Machine `build` issue under `authority: build` + `merge_mode: merge-auto` enqueues `auto_merge: false` and projects a `watch:` PR ledger item (never `merge-auto:`)
+- [x] A-012 R5: Rejecting a `gate` transitions it to `Canceled` (never `Done`) with a `## Result` comment, and the subsequent `Tick` moves its dependent to `Needs Input` (`ActionFailClosed`)
 
 ### Scenario Coverage
 
-- [ ] A-013 R2: Unit/integration test proves `deliverable: "result"` emits no draft-PR prompt suffix and makes zero `gh pr view` calls across spawn, observe, and recordDone
-- [ ] A-014 R3: Real-git integration tests cover `needs_code_from` stacked branch, `is-ancestor` skip when already merged, multi-ref cherry-pick, and cherry-pick conflict rollback
-- [ ] A-015 R6: Unit tests cover Autopilot-first crash recovery (`Enqueue` succeeds, Linear fails → next tick repairs claim with 0 extra enqueues) and `ErrQueueBusy` leaving Linear untouched
-- [ ] A-016 R7: Unit tests cover orphan `In Progress` escalation when all 3 probes are negative and non-escalation when any probe errors
+- [x] A-013 R2: Unit/integration test proves `deliverable: "result"` emits no draft-PR prompt suffix and makes zero `gh pr view` calls across spawn, observe, and recordDone
+- [x] A-014 R3: Real-git integration tests cover `needs_code_from` stacked branch, `is-ancestor` skip when already merged, multi-ref cherry-pick, and cherry-pick conflict rollback
+- [x] A-015 R6: Unit tests cover Autopilot-first crash recovery (`Enqueue` succeeds, Linear fails → next tick repairs claim with 0 extra enqueues) and `ErrQueueBusy` leaving Linear untouched
+- [x] A-016 R7: Unit tests cover orphan `In Progress` escalation when all 3 probes are negative and non-escalation when any probe errors
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R1: Invalid `runner`, `deliverable`, `stack_strategy`, contradictory `plain: true` + `runner: "fab"`, unsafe `needs_code_from` branch ref, `stacked` with >1 ref, or `none` with >=1 ref are rejected with `*InvalidError` before any file write
-- [ ] A-018 R5: `POST .../reject` returns `400` on empty reason and `409` on AI-owned or already-terminal issues without writing comments or changing Linear state
+- [x] A-017 R1: Invalid `runner`, `deliverable`, `stack_strategy`, contradictory `plain: true` + `runner: "fab"`, unsafe `needs_code_from` branch ref, `stacked` with >1 ref, or `none` with >=1 ref are rejected with `*InvalidError` before any file write
+- [x] A-018 R5: `POST .../reject` returns `400` on empty reason and `409` on AI-owned or already-terminal issues without writing comments or changing Linear state
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New Go closed sets use named types with `Parse*` and pass `exhaustive` (`just lint`); no raw conversions outside defining packages; no `exec.Command` without context/timeout or shell strings
-- [ ] A-020 No unnecessary duplication: Reuses existing `safeBranch`, `isAncestor`, `postResult`, `MoveIssue`, `keyedLocks`, `wakeBoundWorkspaces`, and `Control`/`INPUT_COARSE`/`INPUT_FOCUS` frontend primitives
-- [ ] A-021 Frontend type safety & test intent: Type narrowing over `as` casts; Playwright demo spec carries JSDoc **Proves:** and **Steps:** intent comments per Constitution
+- [x] A-019 Pattern consistency: New Go closed sets use named types with `Parse*` and pass `exhaustive` (`just lint`); no raw conversions outside defining packages; no `exec.Command` without context/timeout or shell strings
+- [x] A-020 No unnecessary duplication: Reuses existing `safeBranch`, `isAncestor`, `postResult`, `MoveIssue`, `keyedLocks`, `wakeBoundWorkspaces`, and `Control`/`INPUT_COARSE`/`INPUT_FOCUS` frontend primitives
+- [x] A-021 Frontend type safety & test intent: Type narrowing over `as` casts; Playwright demo spec carries JSDoc **Proves:** and **Steps:** intent comments per Constitution
 
 ### Security
 
-- [ ] A-022 R3: Every `needs_code_from` ref passes `safeBranch` (rejecting leading `-`, `..`, control chars, spaces) before reaching `git` argv slices
+- [x] A-022 R3: Every `needs_code_from` ref passes `safeBranch` (rejecting leading `-`, `..`, control chars, spaces) before reaching `git` argv slices
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality and already removed the retired `releaseClaim` rollback helper without making other existing code redundant.
 
 ## Assumptions
 

@@ -536,3 +536,26 @@ func TestDeliverableResult_VerbatimPromptAndCompletionWithoutGH(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliverableResult_PredecessorDoesNotBlockOnPR(t *testing.T) {
+	for _, mode := range []string{operator.MergeModeMergeAuto, operator.MergeModeCherryPickLadder} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t)
+			foo := newRepo(t, "foo")
+			h.queue(mode,
+				Entry{ID: "res", Repo: foo.Dir, Task: "research", Runner: RunnerPlain, Deliverable: DeliverableResult},
+				Entry{ID: "bld", Repo: foo.Dir, Task: "build", Runner: RunnerPlain, Deliverable: DeliverablePR},
+			)
+			h.setDone("res")
+			h.run.reset()
+
+			ok, why := gateOf(t, h, "bld")
+			if !ok {
+				t.Fatalf("successor held by %q after deliverable=result predecessor completed", why)
+			}
+			if n := h.run.called("gh pr"); n != 0 {
+				t.Fatalf("expected 0 gh pr calls for result predecessor, got %d: %v", n, h.run.calls)
+			}
+		})
+	}
+}

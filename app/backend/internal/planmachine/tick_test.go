@@ -662,6 +662,40 @@ func TestTick_OrthogonalDispatchFieldsAndNeedsCodeFrom(t *testing.T) {
 			t.Fatalf("needs_code_from = %v, want [feat-shl-1 feat-shl-2]", enqueued[0].NeedsCodeFrom)
 		}
 	})
+
+	t.Run("stacked-prs diamond DAG (>1 In Review same-repo blockers) falls back to cherry-pick", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeStackedPRs, ReviewCap: 3, DefaultRepo: "hexokit"},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Pred A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Pred B", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Diamond Child", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1", "SHL-2"}},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{
+					{ID: "plan-shl-1", Branch: "feat-shl-1"},
+					{ID: "plan-shl-2", Branch: "feat-shl-2"},
+				}, nil
+			},
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(enqueued) != 1 || enqueued[0].StackStrategy != autopilot.StackStrategyCherryPick {
+			t.Fatalf("expected StackStrategyCherryPick fallback, got %+v", enqueued)
+		}
+		if strings.Join(enqueued[0].NeedsCodeFrom, ",") != "feat-shl-1,feat-shl-2" {
+			t.Fatalf("needs_code_from = %v, want [feat-shl-1 feat-shl-2]", enqueued[0].NeedsCodeFrom)
+		}
+	})
 }
 
 func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) {
@@ -753,6 +787,32 @@ func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) 
 		}
 		if len(fl.comments["i50"]) != 1 || !strings.Contains(fl.comments["i50"][0], "## Result") {
 			t.Fatalf("comments = %v", fl.comments["i50"])
+		}
+	})
+
+	t.Run("unspawned research item (Pane empty, Done false) is NOT escalated without ## Result", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i51", Identifier: "SHL-51", Title: "Pending Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+		)
+		env := Env{
+			Linear: fl,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{{ID: "plan-shl-51", Pane: "", Done: false}}, nil
+			},
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+				return map[string]operator.PaneInfo{}, nil
+			},
+		}
+		res, err := Tick(context.Background(), env, "abc", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+			t.Fatalf("unspawned research false-escalated to %s (actions=%+v)", fl.graph.Issues[0].CanonicalState, res.Actions)
+		}
+		if len(fl.comments["i51"]) != 0 {
+			t.Fatalf("unexpected comments on unspawned research: %v", fl.comments["i51"])
 		}
 	})
 }

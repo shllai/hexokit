@@ -749,3 +749,27 @@ func TestPlanReject(t *testing.T) {
 		t.Errorf("re-reject: %d %v", code, out)
 	}
 }
+
+func TestPlanRejectSharesContentLock(t *testing.T) {
+	rig := newPlanRig(t)
+	// Warm the cache so handlePlanReject blocks specifically on the per-plan content lock.
+	rig.do(t, http.MethodGet, planPath, "")
+
+	unlock := rig.srv.plans.locks.lock("content:" + planSlug)
+	done := make(chan int, 1)
+	go func() {
+		code, _ := rig.do(t, http.MethodPost, planPath+"/issues/SHL-4/reject", `{"reason":"Blocked by lock"}`)
+		done <- code
+	}()
+
+	select {
+	case code := <-done:
+		unlock()
+		t.Fatalf("handlePlanReject completed (%d) while content:%s lock was held", code, planSlug)
+	case <-time.After(25 * time.Millisecond):
+	}
+	unlock()
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("handlePlanReject after lock release = %d, want 200", code)
+	}
+}

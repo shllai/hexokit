@@ -11,10 +11,13 @@ import (
 	"hexokit/internal/operator"
 )
 
-// mergeAutoBarrier reports whether dep is a merge-auto queue item the
-// dependent must wait on until its PR merge is verified.
+// mergeAutoBarrier reports whether dep is a merge-auto PR queue item the
+// dependent must wait on until its PR merge is verified. Result-deliverable
+// predecessors produce no PR and never block on a PR merge.
 func mergeAutoBarrier(st *operator.State, it, dep operator.TrackedItem) bool {
-	return legacyQueueItem(st, it) && legacyQueueItem(st, dep) && modeOf(it) == operator.MergeModeMergeAuto && modeOf(dep) == operator.MergeModeMergeAuto
+	return legacyQueueItem(st, it) && legacyQueueItem(st, dep) &&
+		deliverableOf(dep) != DeliverableResult &&
+		modeOf(it) == operator.MergeModeMergeAuto && modeOf(dep) == operator.MergeModeMergeAuto
 }
 
 func fabPresent(repo string) (bool, error) {

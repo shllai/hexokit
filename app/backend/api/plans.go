@@ -633,7 +633,8 @@ func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	unlock := s.plans.locks.lock("answer:" + g.Project.SlugID)
+	// Share the per-project content lock with handlePlanAnswer and handlePlanPolicy.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
 	defer unlock()
 	record, err := planmachine.RecordReject(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, body.Reason)
 	s.planCache().InvalidateGraph(g.Project.SlugID)
