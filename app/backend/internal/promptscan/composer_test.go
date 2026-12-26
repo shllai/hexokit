@@ -344,6 +344,65 @@ func TestPiGlyphlessDividerComposer(t *testing.T) {
 	}
 }
 
+// Captured live (pi 1.9.1, width 145): pi's wordWrapLine keeps trailing
+// whitespace attached to the preceding word and overflows when
+// row + space + nextWord + trailingSpace > width-1 (here 140+1+3+1 = 145 > 144
+// on row 1, and 131+1+12+1 = 145 > 144 on row 3). MatchesInput must recognize
+// this exact soft wrap without accepting modified or appended text.
+func TestPiTrailingSpaceWordWrapMatchesInput(t *testing.T) {
+	const width = 145
+	divider := strings.Repeat("─", width)
+	rows := []string{
+		"SHL-9 -> release -> SHL-7 tracker (10m wakeup; hard stop at 2026-12-26 13:52:52 IST / epoch 1798273372 — if current epoch >= 1798273372, run",
+		"`xk cron rm` on this entry named 'shl9-release-shl7' and report status). Advance through the next pending step: (1) Check PR #1529 (SHL-9): if",
+		"OPEN, non-draft, and all required CI checks pass, merge with `gh pr merge 1529 --squash --delete-branch`; if CI failed, inspect and",
+		"report/nudge p2p/%90. (2) Once #1529 is MERGED, if no patch tag covers it yet, fetch origin/main and run `just release patch` from a branch at",
+		"origin/main. (3) Once the patch release workflow succeeds (GitHub Release assets live), run `xk update` and verify `xk --version`. (4) Once",
+		"updated, verify SHL-9 is Done, flip SHL-7 to Ready (`xk plan issue state SHL-7 Ready`), wake p2p (`xk operator wake -L p2p --reason 'start",
+		"SHL-7'`), verify SHL-7 spawns on p2p, then remove this cron entry (`xk cron rm`) and send `xk notify`.",
+	}
+	source := strings.Join(rows, " ")
+	footer := "\n~/code/shllai/hexokit.worktrees/mighty-barracuda (release-v4.0.16)\n↑1.2M ↓247k 44.1%/1.0M (auto)  gemini-4-neon • high"
+	frame := divider + "\n" + strings.Join(rows[:len(rows)-1], "\n") + "\n" + rows[len(rows)-1] + "\x1b[7m\x1b[39m \x1b[0m\n" + divider + footer
+
+	c := ScanComposerAtCursor(frame, 0, len(rows))
+	if !c.Found || c.Ghost {
+		t.Fatalf("expected live pi composer, got %+v", c)
+	}
+	if !c.MatchesInput(source, width) {
+		t.Fatal("MatchesInput failed on live 7-row pi wordWrapLine capture (trailing-space wrap at exact width-1)")
+	}
+	if c.MatchesInput(source+" extra", width) {
+		t.Fatal("MatchesInput accepted source with missing trailing text")
+	}
+	// Extra text typed into the composer after paste must still be rejected.
+	dirtyFrame := divider + "\n" + strings.Join(rows[:len(rows)-1], "\n") + "\n" + rows[len(rows)-1] + " oops\x1b[7m\x1b[39m \x1b[0m\n" + divider + footer
+	dirty := ScanComposerAtCursor(dirtyFrame, 0, len(rows))
+	if dirty.MatchesInput(source, width) {
+		t.Fatal("MatchesInput accepted unexpected text appended in composer")
+	}
+}
+
+func TestPiScrolledTopBorderMatchesInput(t *testing.T) {
+	const width = 40
+	scrollTop := strings.Repeat("─", 14) + " ↑ 2 more " + strings.Repeat("─", 16)
+	bottom := strings.Repeat("─", width)
+	footer := "\n~/code/shllai/hexokit (main)\n↑21k 2.0%/1.0M (auto)  gemini-4-neon"
+
+	source := "first hidden line\nsecond hidden line\nthird visible line\nfourth visible line"
+	frame := scrollTop + "\nthird visible line\nfourth visible line\x1b[7m\x1b[39m \x1b[0m\n" + bottom + footer
+
+	c := ScanComposerAtCursor(frame, 0, 2)
+	if !c.Found || !c.MatchesInput(source, width) {
+		t.Fatalf("scrolled pi composer did not match source suffix: %+v", c)
+	}
+	// Foreign text appended inside scrolled viewport must still fail.
+	dirtyFrame := scrollTop + "\nthird visible line\nfourth visible line extra\x1b[7m\x1b[39m \x1b[0m\n" + bottom + footer
+	if dirty := ScanComposerAtCursor(dirtyFrame, 0, 2); dirty.MatchesInput(source, width) {
+		t.Fatal("scrolled pi composer accepted unexpected appended text")
+	}
+}
+
 func TestClaudeNamedDividerComposer(t *testing.T) {
 	top := strings.Repeat("─", 68) + " conductor ─"
 	bottom := strings.Repeat("─", 80)

@@ -22,10 +22,11 @@ type Composer struct {
 	// rawRows keeps each input row untrimmed: blank cells tmux preserves
 	// at the right edge are observable input unless the renderer pads.
 	rawRows   []string
-	inputRow  int
-	inputCol  int
-	wrapWidth int
-	lastRow   int
+	inputRow    int
+	inputCol    int
+	wrapWidth   int
+	lastRow     int
+	scrolledTop bool
 }
 
 // LastInputRow is the final row of an identified composer in the capture.
@@ -578,6 +579,7 @@ func scanBorderedComposer(rows []composerRow, boxed, nearBottom bool, bottomAfte
 					c.layout = dividerComposer
 					c.wrapWidth = width - layout.WrapMargin
 					c.lastRow = len(rows) - 1
+					c.scrolledTop = allowScroll && scrollDivider(line, "↑")
 					return c
 				}
 			}
@@ -770,6 +772,28 @@ func (c Composer) MatchesInput(source string, paneWidth int) bool {
 		width = paneWidth - margin
 	}
 	offsets := map[int]bool{0: true}
+	if c.scrolledTop && len(c.inputRows) > 0 && c.inputRows[0] != "" {
+		// When a scroll-bordered composer (e.g. pi's `─── ↑ N more ───`) hides
+		// leading wrapped rows above the viewport, the first visible row may
+		// begin at a later offset in source while the visible rows must still
+		// match the exact wrapped suffix of source through its end.
+		offsets = make(map[int]bool)
+		first := c.inputRows[0]
+		for start := 0; start <= len(source); {
+			idx := strings.Index(source[start:], first)
+			if idx < 0 {
+				break
+			}
+			pos := start + idx
+			if pos == 0 || source[pos-1] == '\n' || source[pos-1] == ' ' {
+				offsets[pos] = true
+			}
+			start = pos + 1
+		}
+		if len(offsets) == 0 {
+			return false
+		}
+	}
 	for i, row := range c.inputRows {
 		next := make(map[int]bool)
 		for offset := range offsets {
@@ -801,12 +825,19 @@ func (c Composer) MatchesInput(source string, paneWidth int) bool {
 			}
 			if gap > 0 && len(word) > 0 {
 				end := strings.IndexFunc(word, unicode.IsSpace)
+				trail := 0
 				if end >= 0 {
+					after := word[end:]
+					for trail < len(after) && after[trail] == ' ' {
+						trail++
+					}
 					word = word[:end]
 				}
-				// Word wrap omits the inter-word spacing only when the
-				// next word and its separator cannot fit on this row.
-				if gap+uniseg.StringWidth(word) > room {
+				// Word wrap omits the inter-word spacing when the next word
+				// (plus any trailing space attached by a trailing-space
+				// wrapper such as pi's wordWrapLine) and its separator cannot
+				// fit on this row.
+				if gap+uniseg.StringWidth(word)+trail > room {
 					next[at+gap] = true
 				}
 			}
