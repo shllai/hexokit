@@ -35,7 +35,7 @@ import {
 import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { DagCanvas } from "./dag-canvas";
-import { computeDagLayout } from "./dag-layout";
+import { computeDagLayout, filterVisiblePlanIssues } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { MobilePlanView } from "./mobile-plan-view";
 import {
@@ -124,6 +124,7 @@ function PlanPageContent({ planId }: { planId: string }) {
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [filterBucket, setFilterBucket] = useState<PlanBucket | "ALL">("ALL");
+  const [showCanceled, setShowCanceled] = useState(false);
   const [showEmptyBuckets, setShowEmptyBuckets] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
@@ -133,20 +134,75 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [refreshing, setRefreshing] = useState(false);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
 
-  // Keep selectedKey valid and default to first clear_queue/human_queue item.
+  const visibleIssues = useMemo(
+    () => filterVisiblePlanIssues(detail?.issues ?? [], showCanceled),
+    [detail?.issues, showCanceled],
+  );
+
+  const visibleIssueKeys = useMemo(
+    () => new Set(visibleIssues.map((i) => i.identifier)),
+    [visibleIssues],
+  );
+
+  const layout = useMemo(
+    () => computeDagLayout(detail?.issues ?? [], detail?.project.policy, { showCanceled }),
+    [detail?.issues, detail?.project.policy, showCanceled],
+  );
+
+  const counts = useMemo(
+    () => computeBucketCounts(detail?.issues ?? []),
+    [detail?.issues],
+  );
+
+  const canceledCount = counts.CANCELED;
+  const hiddenCanceledCount = showCanceled
+    ? 0
+    : Math.max(0, (detail?.issues.length ?? 0) - visibleIssues.length);
+
+  // Keep selectedKey valid against visible issues and default to first clear_queue/human_queue item.
   const selectedIssue = useMemo(() => {
-    if (!detail || detail.issues.length === 0) return null;
+    if (!detail || visibleIssues.length === 0) return null;
     if (selectedKey) {
-      const match = detail.issues.find((i) => i.identifier === selectedKey);
+      const match = visibleIssues.find((i) => i.identifier === selectedKey);
       if (match) return match;
     }
     const firstHumanKey = detail.clear_queue[0]?.key ?? detail.human_queue?.[0];
     if (firstHumanKey) {
-      const match = detail.issues.find((i) => i.identifier === firstHumanKey);
+      const match = visibleIssues.find((i) => i.identifier === firstHumanKey);
       if (match) return match;
     }
-    return detail.issues[0];
-  }, [detail, selectedKey]);
+    return visibleIssues[0];
+  }, [detail, selectedKey, visibleIssues]);
+
+  const handleSelectIssue = useCallback(
+    (key: string) => {
+      if (
+        !showCanceled &&
+        detail?.issues.some((i) => i.identifier === key) &&
+        !visibleIssueKeys.has(key)
+      ) {
+        setShowCanceled(true);
+      }
+      setSelectedKey(key);
+    },
+    [detail?.issues, showCanceled, visibleIssueKeys],
+  );
+
+  const handleToggleShowCanceled = useCallback(() => {
+    if (showCanceled) {
+      const nextVisible = filterVisiblePlanIssues(detail?.issues ?? [], false);
+      const nextVisibleKeys = new Set(nextVisible.map((i) => i.identifier));
+      if (selectedKey && !nextVisibleKeys.has(selectedKey)) {
+        setSelectedKey(null);
+      }
+      if (filterBucket === "CANCELED") {
+        setFilterBucket("ALL");
+      }
+      setShowCanceled(false);
+    } else {
+      setShowCanceled(true);
+    }
+  }, [detail?.issues, filterBucket, selectedKey, showCanceled]);
 
   const handleRefresh = useCallback(() => {
     if (refreshing) return;
@@ -260,6 +316,8 @@ function PlanPageContent({ planId }: { planId: string }) {
       buildPlanPageActions({
         onToggleMap: () => setMapOpen((v) => !v),
         onFitDag: () => setFitSignal((n) => n + 1),
+        onToggleCanceled:
+          detail && canceledCount > 0 ? handleToggleShowCanceled : undefined,
         onSetMergeMode: (mode) => handleChangeMergeMode(mode),
         onDiscuss: detail && selectedIssue && !queueOpen ? handleDiscussSelected : undefined,
         onPreviewArtifact:
@@ -268,9 +326,11 @@ function PlanPageContent({ planId }: { planId: string }) {
             : undefined,
       }),
     [
+      canceledCount,
       detail,
       handleChangeMergeMode,
       handleDiscussSelected,
+      handleToggleShowCanceled,
       queueOpen,
       selectedArtifacts,
       selectedIssue,
@@ -287,16 +347,6 @@ function PlanPageContent({ planId }: { planId: string }) {
   useEffect(() => {
     setPreviewArtifact(null);
   }, [selectedIssue?.identifier]);
-
-  const layout = useMemo(
-    () => computeDagLayout(detail?.issues ?? [], detail?.project.policy),
-    [detail?.issues, detail?.project.policy],
-  );
-
-  const counts = useMemo(
-    () => computeBucketCounts(detail?.issues ?? []),
-    [detail?.issues],
-  );
 
   const emptyBucketCount = useMemo(
     () =>
@@ -451,13 +501,17 @@ function PlanPageContent({ planId }: { planId: string }) {
               )}
               <MobilePlanView
                 detail={detail}
+                visibleIssues={visibleIssues}
+                canceledCount={canceledCount}
+                showCanceled={showCanceled}
+                onToggleShowCanceled={handleToggleShowCanceled}
                 layout={layout}
                 selectedIssue={selectedIssue}
                 mergeModeOptions={mergeModeOptions}
                 currentMergeMode={currentMergeMode}
                 savingPolicy={savingPolicy}
                 onChangeMergeMode={handleChangeMergeMode}
-                onSelectIssue={setSelectedKey}
+                onSelectIssue={handleSelectIssue}
                 onOpenClearQueue={openQueue}
                 onMutated={refetchQuietly}
                 onPreviewArtifact={setPreviewArtifact}
@@ -577,21 +631,21 @@ function PlanPageContent({ planId }: { planId: string }) {
               {/* Frontier Filter Strip + Capacity Pill */}
               <div
                 data-testid="frontier-strip"
-                className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 border-b border-border bg-bg-card px-2.5 py-1.5"
+                className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 border-b border-border bg-bg-card px-2 py-1.5"
               >
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-0.5">
                   <button
                     type="button"
                     aria-pressed={filterBucket === "ALL"}
                     onClick={() => setFilterBucket("ALL")}
-                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] tracking-[-0.02em] transition-colors ${
+                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors ${
                       filterBucket === "ALL"
                         ? "border-accent-green bg-bg-well text-text-primary"
                         : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
                     }`}
                   >
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-primary" />
-                    All <strong>{detail.issues.length}</strong>
+                    All <strong>{visibleIssues.length}</strong>
                   </button>
                   {visibleFilterGroups.map((group, groupIdx) => (
                     <Fragment key={group.id}>
@@ -606,7 +660,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                         role="group"
                         aria-label={`${group.label} status filters`}
                         data-testid={`frontier-group-${group.id}`}
-                        className="inline-flex flex-wrap items-center gap-1"
+                        className="inline-flex flex-wrap items-center gap-0.5"
                       >
                         {group.buckets.map((bk) => {
                           const meta = BUCKET_META[bk];
@@ -618,8 +672,17 @@ function PlanPageContent({ planId }: { planId: string }) {
                               type="button"
                               data-testid={`bucket-chip-${bk}`}
                               aria-pressed={active}
-                              onClick={() => setFilterBucket(active ? "ALL" : bk)}
-                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] tracking-[-0.02em] transition-colors ${
+                              onClick={() => {
+                                if (active) {
+                                  setFilterBucket("ALL");
+                                  return;
+                                }
+                                if (bk === "CANCELED" && !showCanceled) {
+                                  setShowCanceled(true);
+                                }
+                                setFilterBucket(bk);
+                              }}
+                              className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors ${
                                 active
                                   ? "border-accent-green bg-bg-well text-text-primary"
                                   : isZero
@@ -649,16 +712,31 @@ function PlanPageContent({ planId }: { planId: string }) {
                           : `Show ${emptyBucketCount} empty status buckets`
                       }
                       onClick={() => setShowEmptyBuckets((v) => !v)}
-                      className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-border bg-bg-inset px-1.5 py-0.5 font-mono text-[10px] tracking-[-0.02em] text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
+                      className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-border bg-bg-inset px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
                     >
                       {showEmptyBuckets ? "Hide empty" : `+${emptyBucketCount} empty`}
+                    </button>
+                  )}
+                  {canceledCount > 0 && (
+                    <button
+                      type="button"
+                      data-testid="frontier-show-canceled-toggle"
+                      aria-pressed={showCanceled}
+                      onClick={handleToggleShowCanceled}
+                      className={controlClass({
+                        variant: "toggle",
+                        base: "inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors",
+                        pressed: showCanceled,
+                      })}
+                    >
+                      Show canceled ({canceledCount})
                     </button>
                   )}
                 </div>
 
                 <div
                   data-testid="plan-capacity-pill"
-                  className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[-0.02em] ${
+                  className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
                     capFull
                       ? "border-marker-ink text-marker-ink"
                       : "border-border text-text-secondary"
@@ -677,8 +755,9 @@ function PlanPageContent({ planId }: { planId: string }) {
                   layout={layout}
                   selectedKey={selectedIssue?.identifier ?? null}
                   filterBucket={filterBucket}
-                  onSelectIssue={setSelectedKey}
+                  onSelectIssue={handleSelectIssue}
                   fitSignal={fitSignal}
+                  hiddenCanceledCount={hiddenCanceledCount}
                 />
                 <aside
                   aria-label="Issue Inspector"
@@ -689,7 +768,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                     <IssueInspector
                       detail={detail}
                       issue={selectedIssue}
-                      onSelectIssue={setSelectedKey}
+                      onSelectIssue={handleSelectIssue}
                       onOpenClearQueue={openQueue}
                       onMutated={refetchQuietly}
                       onPreviewArtifact={setPreviewArtifact}

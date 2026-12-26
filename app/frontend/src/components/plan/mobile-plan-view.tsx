@@ -31,6 +31,10 @@ const MOBILE_BUCKET_ORDER: readonly PlanBucket[] = [
 
 export function MobilePlanView({
   detail,
+  visibleIssues,
+  canceledCount,
+  showCanceled,
+  onToggleShowCanceled,
   layout,
   selectedIssue,
   mergeModeOptions,
@@ -44,6 +48,10 @@ export function MobilePlanView({
   onPreviewArtifact,
 }: {
   detail: PlanDetail;
+  visibleIssues: readonly PlanIssue[];
+  canceledCount: number;
+  showCanceled: boolean;
+  onToggleShowCanceled: () => void;
   layout: DagLayoutResult;
   selectedIssue: PlanIssue | null;
   mergeModeOptions: readonly string[];
@@ -181,6 +189,22 @@ export function MobilePlanView({
             Needs You ({needsYouCount})
           </button>
         </div>
+
+        {canceledCount > 0 && (
+          <button
+            type="button"
+            data-testid="mobile-show-canceled-toggle"
+            aria-pressed={showCanceled}
+            onClick={onToggleShowCanceled}
+            className={controlClass({
+              variant: "toggle",
+              base: "inline-flex min-h-[28px] coarse:min-h-[36px] items-center gap-1 whitespace-nowrap rounded border px-2 font-mono text-[10.5px] font-semibold transition-colors",
+              pressed: showCanceled,
+            })}
+          >
+            Show canceled ({canceledCount})
+          </button>
+        )}
       </div>
 
       {/* Scrollable tab body */}
@@ -290,7 +314,7 @@ export function MobilePlanView({
 
             {/* Remaining buckets */}
             {MOBILE_BUCKET_ORDER.map((bk) => {
-              const list = detail.issues.filter((i) => normalizeBucket(i) === bk);
+              const list = visibleIssues.filter((i) => normalizeBucket(i) === bk);
               if (list.length === 0) return null;
               const bm = BUCKET_META[bk];
               return (
@@ -346,6 +370,14 @@ export function MobilePlanView({
             <p className="font-mono text-[10.5px] text-text-secondary">
               Tap any node to inspect · edges follow <code>{currentMergeMode}</code>
             </p>
+            {layout.nodes.length === 0 &&
+              layout.containers.length === 0 &&
+              !showCanceled &&
+              canceledCount > 0 && (
+                <p className="rounded-lg border border-border bg-bg-card p-3 font-mono text-xs text-text-secondary">
+                  All issues in this plan are canceled. Enable Show canceled to view them.
+                </p>
+              )}
             {layout.containers.length > 0 && (
               <div className="rounded-lg border border-dashed border-signal-purple/60 bg-bg-card p-2">
                 <div className="mb-1.5 font-mono text-[9.5px] font-bold uppercase tracking-wider text-signal-purple">

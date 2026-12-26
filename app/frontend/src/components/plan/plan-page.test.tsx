@@ -819,4 +819,149 @@ describe("PlanPage", () => {
       "Next to run: merge or close an open PR to free review capacity",
     );
   });
+
+  it("hides CANCELED issues by default, toggles via Show canceled (N), auto-reveals on Canceled chip and Inspector links, and falls back selection", async () => {
+    const base = sampleDetail("merge-auto");
+    // Link SHL-6 (Done) -> SHL-19 (Canceled) via blocked_by so SHL-19 is hidden by default
+    // (terminal-only dependent) yet clickable from SHL-6's Blocked By section in Inspector.
+    const shl6 = base.issues.find((i) => i.identifier === "SHL-6")!;
+    shl6.blocked_by = ["SHL-19"];
+    const shl19 = base.issues.find((i) => i.identifier === "SHL-19")!;
+    shl19.blocks = ["SHL-6"];
+    mocks.getPlan.mockResolvedValue(base);
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("frontier-strip")).toBeInTheDocument());
+
+    // Hidden by default; Show canceled (1) rendered with aria-pressed="false".
+    expect(screen.queryByTestId("dag-node-SHL-19")).toBeNull();
+    const toggle = screen.getByTestId("frontier-show-canceled-toggle");
+    expect(toggle).toHaveTextContent("Show canceled (1)");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    // Toggle on -> SHL-19 appears; select SHL-19 -> toggle off -> selection falls back to visible issue.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("dag-node-SHL-19")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("dag-node-SHL-19"));
+    expect(screen.getByTestId("issue-inspector")).toHaveTextContent("SHL-19");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("dag-node-SHL-19")).toBeNull();
+    expect(screen.getByTestId("issue-inspector")).toHaveTextContent("SHL-14");
+
+    // Clicking the Canceled bucket filter chip auto-enables showCanceled.
+    fireEvent.click(screen.getByTestId("bucket-chip-CANCELED"));
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("bucket-chip-CANCELED")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("dag-node-SHL-19")).toBeInTheDocument();
+
+    // Toggling Show canceled off while filtered to CANCELED resets filterBucket to ALL.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("bucket-chip-CANCELED")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("dag-node-SHL-19")).toBeNull();
+
+    // Clicking a hidden canceled reference in Inspector Blocked By auto-enables showCanceled and selects it.
+    fireEvent.click(screen.getByTestId("dag-node-SHL-6"));
+    const inspector = screen.getByTestId("issue-inspector");
+    fireEvent.click(within(inspector).getByRole("button", { name: /SHL-19 · Canceled/ }));
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("dag-node-SHL-19")).toBeInTheDocument();
+    expect(screen.getByTestId("issue-inspector")).toHaveTextContent("Title SHL-19");
+  });
+
+  it("omits Show canceled toggle when no canceled issues exist and handles all-canceled plans cleanly", async () => {
+    const noCanceled: PlanDetail = {
+      ...sampleDetail("merge-auto"),
+      issues: [
+        makeIssue("SHL-6", { canonical_state: "Done", bucket: "DONE" }),
+      ],
+      human_queue: [],
+      clear_queue: [],
+    };
+    mocks.getPlan.mockResolvedValueOnce(noCanceled);
+
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("frontier-strip")).toBeInTheDocument());
+    expect(screen.queryByTestId("frontier-show-canceled-toggle")).toBeNull();
+    unmount();
+
+    const allCanceled: PlanDetail = {
+      ...sampleDetail("merge-auto"),
+      issues: [
+        makeIssue("SHL-19", { canonical_state: "Canceled", bucket: "CANCELED" }),
+      ],
+      human_queue: [],
+      clear_queue: [],
+    };
+    mocks.getPlan.mockResolvedValueOnce(allCanceled);
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("frontier-strip")).toBeInTheDocument());
+    expect(
+      screen.getByText("All issues in this plan are canceled. Enable Show canceled to view them."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("frontier-show-canceled-toggle"));
+    expect(screen.getByTestId("dag-node-SHL-19")).toBeInTheDocument();
+  });
+
+  it("keeps fail-closed CANCELED blockers visible by default and mirrors Show canceled (N) on mobile", async () => {
+    const failClosedDetail: PlanDetail = {
+      ...sampleDetail("merge-auto"),
+      issues: [
+        makeIssue("SHL-18", {
+          kind: "gate",
+          canonical_state: "Canceled",
+          bucket: "CANCELED",
+          blocks: ["SHL-17"],
+        }),
+        makeIssue("SHL-17", {
+          canonical_state: "Needs Input",
+          bucket: "HITL_ACTIONABLE",
+          blocked_by: ["SHL-18"],
+          canceled_blockers: ["SHL-18"],
+        }),
+        makeIssue("SHL-19", {
+          canonical_state: "Canceled",
+          bucket: "CANCELED",
+        }),
+      ],
+      human_queue: ["SHL-17"],
+      clear_queue: [],
+    };
+    mocks.getPlan.mockResolvedValue(failClosedDetail);
+
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("frontier-strip")).toBeInTheDocument());
+    // Fail-closed SHL-18 stays visible while unlinked SHL-19 is hidden.
+    expect(screen.getByTestId("dag-node-SHL-18")).toBeInTheDocument();
+    expect(screen.queryByTestId("dag-node-SHL-19")).toBeNull();
+    expect(screen.getByTestId("frontier-show-canceled-toggle")).toHaveTextContent(
+      "Show canceled (2)",
+    );
+    unmount();
+
+    // Mobile mirrors Show canceled (2) across Frontier and Graph tabs.
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-view")).toBeInTheDocument());
+    const mobileToggle = screen.getByTestId("mobile-show-canceled-toggle");
+    expect(mobileToggle).toHaveTextContent("Show canceled (2)");
+    expect(mobileToggle).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Title SHL-18")).toBeInTheDocument();
+    expect(screen.queryByText("Title SHL-19")).toBeNull();
+
+    fireEvent.click(mobileToggle);
+    expect(mobileToggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Title SHL-19")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Graph" }));
+    expect(screen.getByText(/SHL-19 ·/)).toBeInTheDocument();
+
+    fireEvent.click(mobileToggle);
+    expect(screen.queryByText(/SHL-19 ·/)).toBeNull();
+  });
 });

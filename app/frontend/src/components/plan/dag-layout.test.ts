@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { PlanIssue, PlanProjectPolicy } from "@/api/client";
-import { classifyBlockerEdge, computeDagLayout } from "./dag-layout";
+import {
+  classifyBlockerEdge,
+  computeDagLayout,
+  filterVisiblePlanIssues,
+} from "./dag-layout";
 import { computeBucketCounts, normalizeBucket } from "./plan-buckets";
 
 function makeIssue(
@@ -152,6 +156,117 @@ describe("computeDagLayout", () => {
     expect(classifyBlockerEdge(inReviewBuild, depBuild, autoPolicy)).toBe("pending");
     expect(classifyBlockerEdge(inReviewBuild, depBuild, stackedPolicy)).toBe("stacked");
     expect(classifyBlockerEdge(inReviewBuild, otherRepoBuild, stackedPolicy)).toBe("pending");
+  });
+
+  it("hides non-blocking CANCELED issues, compacts waves, and prunes canceled-only CONTAINER frames when showCanceled is false", () => {
+    const issues = [
+      makeIssue("SHL-1", { canonical_state: "Canceled", bucket: "CANCELED" }),
+      makeIssue("SHL-2", {
+        canonical_state: "Done",
+        bucket: "DONE",
+        blocked_by: ["SHL-1"],
+      }),
+      makeIssue("SHL-3", {
+        canonical_state: "Ready",
+        bucket: "AI_READY",
+        blocked_by: ["SHL-2"],
+      }),
+      makeIssue("SHL-19", { canonical_state: "Canceled", bucket: "CANCELED" }),
+      makeIssue("SHL-30", {
+        canonical_state: "In Progress",
+        bucket: "CONTAINER",
+        has_sub_issues: true,
+      }),
+      makeIssue("SHL-31", {
+        parent_key: "SHL-30",
+        canonical_state: "Canceled",
+        bucket: "CANCELED",
+      }),
+      makeIssue("SHL-40", {
+        canonical_state: "In Progress",
+        bucket: "CONTAINER",
+        has_sub_issues: true,
+      }),
+      makeIssue("SHL-41", {
+        parent_key: "SHL-40",
+        canonical_state: "Done",
+        bucket: "DONE",
+      }),
+      makeIssue("SHL-42", {
+        parent_key: "SHL-40",
+        canonical_state: "Canceled",
+        bucket: "CANCELED",
+      }),
+      makeIssue("SHL-50", {
+        canonical_state: "In Progress",
+        bucket: "CONTAINER",
+        has_sub_issues: true,
+      }),
+    ];
+
+    const hidden = computeDagLayout(issues, undefined, { showCanceled: false });
+    const nodeKeys = hidden.nodes.map((n) => n.issue.identifier).sort();
+    expect(nodeKeys).toEqual(["SHL-2", "SHL-3", "SHL-41"]);
+    expect(hidden.containers.map((c) => c.issue.identifier).sort()).toEqual(["SHL-40", "SHL-50"]);
+
+    const shl40 = hidden.containers.find((c) => c.issue.identifier === "SHL-40")!;
+    expect(shl40.childKeys).toEqual(["SHL-41"]);
+    expect(shl40.doneCount).toBe(1);
+    expect(shl40.totalCount).toBe(1);
+
+    // SHL-2 compacts from wave 1 to wave 0 with no dangling edge from hidden SHL-1.
+    const byKey = new Map(hidden.nodes.map((n) => [n.issue.identifier, n]));
+    expect(byKey.get("SHL-2")?.wave).toBe(0);
+    expect(byKey.get("SHL-3")?.wave).toBe(1);
+    expect(hidden.waves.map((w) => w.wave)).toEqual([0, 1]);
+    expect(hidden.edges.map((e) => e.id)).toEqual(["SHL-2->SHL-3"]);
+
+    // Default (omitted options) and explicit showCanceled: true keep all canceled nodes and containers.
+    const shownDefault = computeDagLayout(issues);
+    const shownExplicit = computeDagLayout(issues, undefined, { showCanceled: true });
+    expect(shownDefault.nodes.map((n) => n.issue.identifier).sort()).toEqual([
+      "SHL-1",
+      "SHL-19",
+      "SHL-2",
+      "SHL-3",
+      "SHL-31",
+      "SHL-41",
+      "SHL-42",
+    ]);
+    expect(shownExplicit.containers.map((c) => c.issue.identifier).sort()).toEqual([
+      "SHL-30",
+      "SHL-40",
+      "SHL-50",
+    ]);
+  });
+
+  it("retains fail-closed CANCELED blockers of open non-terminal issues when showCanceled is false", () => {
+    const issues = [
+      makeIssue("SHL-18", {
+        kind: "gate",
+        canonical_state: "Canceled",
+        bucket: "CANCELED",
+        blocks: ["SHL-17"],
+      }),
+      makeIssue("SHL-17", {
+        canonical_state: "Needs Input",
+        bucket: "HITL_ACTIONABLE",
+        blocked_by: ["SHL-18"],
+        canceled_blockers: ["SHL-18"],
+      }),
+      makeIssue("SHL-19", { canonical_state: "Canceled", bucket: "CANCELED" }),
+    ];
+
+    expect(filterVisiblePlanIssues(issues, false).map((i) => i.identifier)).toEqual([
+      "SHL-18",
+      "SHL-17",
+    ]);
+
+    const res = computeDagLayout(issues, undefined, { showCanceled: false });
+    expect(res.nodes.map((n) => n.issue.identifier)).toEqual(["SHL-18", "SHL-17"]);
+    expect(res.edges).toHaveLength(1);
+    expect(res.edges[0].id).toBe("SHL-18->SHL-17");
+    expect(res.edges[0].status).toBe("canceled");
   });
 });
 

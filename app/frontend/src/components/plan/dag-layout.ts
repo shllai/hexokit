@@ -61,6 +61,88 @@ export interface DagLayoutResult {
   height: number;
 }
 
+export interface ComputeDagLayoutOptions {
+  /** When false, hides non-blocking CANCELED issues and canceled-only CONTAINER frames. Defaults to true. */
+  showCanceled?: boolean;
+}
+
+function isOpenNonTerminal(issue: PlanIssue): boolean {
+  const bucket = normalizeBucket(issue);
+  if (bucket === "DONE" || bucket === "CANCELED") return false;
+  return (
+    issue.canonical_state !== "Done" &&
+    issue.canonical_state !== "Canceled" &&
+    issue.canonical_state !== "Duplicate"
+  );
+}
+
+/**
+ * Filter plan issues for display when CANCELED issues are hidden.
+ * Retains any CANCELED issue blocking an open non-terminal issue (fail-closed
+ * `canceled_edge`) and prunes CONTAINER parents whose only children in the
+ * graph are hidden canceled issues.
+ */
+export function filterVisiblePlanIssues(
+  issues: readonly PlanIssue[],
+  showCanceled: boolean,
+): PlanIssue[] {
+  if (showCanceled || issues.length === 0) {
+    return [...issues];
+  }
+
+  const byKey = new Map<string, PlanIssue>();
+  for (const issue of issues) {
+    byKey.set(issue.identifier, issue);
+  }
+
+  const retainedCanceledKeys = new Set<string>();
+  for (const issue of issues) {
+    if (!isOpenNonTerminal(issue)) continue;
+    for (const blockerKey of issue.blocked_by ?? []) {
+      const blocker = byKey.get(blockerKey);
+      if (blocker && normalizeBucket(blocker) === "CANCELED") {
+        retainedCanceledKeys.add(blockerKey);
+      }
+    }
+    for (const blockerKey of issue.canceled_blockers ?? []) {
+      const blocker = byKey.get(blockerKey);
+      if (blocker && normalizeBucket(blocker) === "CANCELED") {
+        retainedCanceledKeys.add(blockerKey);
+      }
+    }
+  }
+
+  const hiddenKeys = new Set<string>();
+  for (const issue of issues) {
+    if (normalizeBucket(issue) === "CANCELED" && !retainedCanceledKeys.has(issue.identifier)) {
+      hiddenKeys.add(issue.identifier);
+    }
+  }
+
+  const rawChildrenByParent = new Map<string, PlanIssue[]>();
+  for (const issue of issues) {
+    if (issue.parent_key && byKey.has(issue.parent_key) && issue.parent_key !== issue.identifier) {
+      const list = rawChildrenByParent.get(issue.parent_key) ?? [];
+      list.push(issue);
+      rawChildrenByParent.set(issue.parent_key, list);
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [parentKey, children] of rawChildrenByParent.entries()) {
+      if (hiddenKeys.has(parentKey)) continue;
+      if (children.length > 0 && children.every((child) => hiddenKeys.has(child.identifier))) {
+        hiddenKeys.add(parentKey);
+        changed = true;
+      }
+    }
+  }
+
+  return issues.filter((issue) => !hiddenKeys.has(issue.identifier));
+}
+
 type Interval = [number, number];
 
 function effectiveRepo(issue: PlanIssue, policy?: PlanProjectPolicy): string {
@@ -156,18 +238,20 @@ function buildEdgePath(from: DagNodeLayout, to: DagNodeLayout): string {
 export function computeDagLayout(
   issues: readonly PlanIssue[],
   policy?: PlanProjectPolicy,
+  options?: ComputeDagLayoutOptions,
 ): DagLayoutResult {
-  if (issues.length === 0) {
+  const visibleIssues = filterVisiblePlanIssues(issues, options?.showCanceled ?? true);
+  if (visibleIssues.length === 0) {
     return { nodes: [], containers: [], edges: [], waves: [], width: 0, height: 0 };
   }
 
   const byKey = new Map<string, PlanIssue>();
-  for (const issue of issues) {
+  for (const issue of visibleIssues) {
     byKey.set(issue.identifier, issue);
   }
 
   const childrenByParent = new Map<string, PlanIssue[]>();
-  for (const issue of issues) {
+  for (const issue of visibleIssues) {
     if (issue.parent_key && byKey.has(issue.parent_key) && issue.parent_key !== issue.identifier) {
       const list = childrenByParent.get(issue.parent_key) ?? [];
       list.push(issue);
@@ -176,7 +260,7 @@ export function computeDagLayout(
   }
 
   const containerKeys = new Set<string>();
-  for (const issue of issues) {
+  for (const issue of visibleIssues) {
     const bucket = normalizeBucket(issue);
     if (
       bucket === "CONTAINER" ||
@@ -210,7 +294,7 @@ export function computeDagLayout(
     return wave;
   };
 
-  for (const issue of issues) {
+  for (const issue of visibleIssues) {
     computeWave(issue.identifier);
   }
 
@@ -221,7 +305,7 @@ export function computeDagLayout(
 
   // 1. Place parent CONTAINER frames and their enclosed sub-issues first so
   //    every sub-issue sits strictly inside its parent frame without overlap.
-  const sortedContainers = issues
+  const sortedContainers = visibleIssues
     .filter((i) => containerKeys.has(i.identifier))
     .sort((a, b) => {
       const aKids = childrenByParent.get(a.identifier) ?? [];
@@ -320,7 +404,7 @@ export function computeDagLayout(
   }
 
   // 2. Place standalone leaf nodes in their topological wave column.
-  const standaloneLeaves = issues
+  const standaloneLeaves = visibleIssues
     .filter((i) => !containerKeys.has(i.identifier) && !nodeByKey.has(i.identifier))
     .sort((a, b) => {
       const wa = waveMemo.get(a.identifier) ?? 0;

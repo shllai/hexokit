@@ -77,15 +77,17 @@ describe("buildPlanGlobalActions", () => {
 });
 
 describe("buildPlanPageActions", () => {
-  it("registers /plan/$id map, fit, merge-mode, discuss, and preview actions", () => {
+  it("registers /plan/$id map, fit, toggle-canceled, merge-mode, discuss, and preview actions", () => {
     const onToggleMap = vi.fn();
     const onFitDag = vi.fn();
+    const onToggleCanceled = vi.fn();
     const onSetMergeMode = vi.fn();
     const onDiscuss = vi.fn();
     const onPreviewArtifact = vi.fn();
     const actions = buildPlanPageActions({
       onToggleMap,
       onFitDag,
+      onToggleCanceled,
       onSetMergeMode,
       onDiscuss,
       onPreviewArtifact,
@@ -93,6 +95,7 @@ describe("buildPlanPageActions", () => {
     expect(actions.map((a) => a.label)).toEqual([
       "Plan: Toggle project map",
       "Plan: Fit DAG",
+      "Plan: Toggle canceled issues",
       "Plan: Discuss with Operator",
       "Plan: Preview artifact",
       "Plan: Set merge mode → merge-auto",
@@ -103,11 +106,21 @@ describe("buildPlanPageActions", () => {
     actions[1].onSelect();
     actions[2].onSelect();
     actions[3].onSelect();
-    actions[5].onSelect();
+    actions[4].onSelect();
+    actions[6].onSelect();
     expect(onToggleMap).toHaveBeenCalledTimes(1);
     expect(onFitDag).toHaveBeenCalledTimes(1);
+    expect(onToggleCanceled).toHaveBeenCalledTimes(1);
     expect(onDiscuss).toHaveBeenCalledTimes(1);
     expect(onPreviewArtifact).toHaveBeenCalledTimes(1);
     expect(onSetMergeMode).toHaveBeenCalledWith("stacked-prs");
+
+    // Omitting onToggleCanceled omits Plan: Toggle canceled issues cleanly.
+    const withoutCanceled = buildPlanPageActions({
+      onToggleMap,
+      onFitDag,
+      onSetMergeMode,
+    });
+    expect(withoutCanceled.map((a) => a.id)).not.toContain("plan-toggle-canceled");
   });
 });

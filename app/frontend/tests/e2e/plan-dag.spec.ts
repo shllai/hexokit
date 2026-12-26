@@ -594,6 +594,85 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(plansToggle).toHaveAttribute("aria-pressed", "true");
     await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible();
   });
+
+  /**
+   * Proves: desktop `/plan/$id` hides unlinked `CANCELED` issues (`SHL-19`) by
+   * default behind the `Show canceled (N)` toggle (`aria-pressed`), keeps the
+   * Frontier Strip single-row at `1280x800`, auto-reveals via the `Canceled`
+   * bucket chip and `Cmd+K` (`Plan: Toggle canceled issues`), falls back
+   * Inspector selection on toggle-off, and keeps fail-closed canceled blockers
+   * (`SHL-18` after rejection) visible while `Show canceled` is off.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` at `1280x800` and assert `dag-node-SHL-19` is
+   *    hidden while `frontier-show-canceled-toggle` shows `Show canceled (1)`
+   *    with `aria-pressed="false"` on the same row as `All` and `plan-capacity-pill`.
+   * 2. Toggle `Show canceled (1)` on, assert `dag-node-SHL-19` appears, select
+   *    `SHL-19` in the Inspector, then toggle off and assert `dag-node-SHL-19`
+   *    disappears and Inspector selection falls back to a visible issue.
+   * 3. Click `bucket-chip-CANCELED` to auto-enable `Show canceled`, then invoke
+   *    `Plan: Toggle canceled issues` via `Cmd+K` to toggle it back off and
+   *    reset `filterBucket` from `CANCELED` to `ALL`.
+   * 4. Reject gate `SHL-18` (blocking open `SHL-17`) while `Show canceled` is
+   *    off, asserting `dag-node-SHL-18` remains visible fail-closed and the
+   *    toggle count updates to `Show canceled (2)`.
+   */
+  test("hides CANCELED issues by default behind Show canceled toggle across Frontier Strip, Cmd+K, and fail-closed reject", async ({
+    page,
+  }) => {
+    await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const toggle = page.getByTestId("frontier-show-canceled-toggle");
+    await expect(toggle).toBeVisible({ timeout: 10_000 });
+    await expect(toggle).toHaveText("Show canceled (1)");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("dag-node-SHL-19")).toHaveCount(0);
+
+    const allBox = await page
+      .getByTestId("frontier-strip")
+      .getByRole("button", { name: /^All / })
+      .boundingBox();
+    const capBox = await page.getByTestId("plan-capacity-pill").boundingBox();
+    expect(allBox).not.toBeNull();
+    expect(capBox).not.toBeNull();
+    expect(Math.abs(capBox!.y - allBox!.y)).toBeLessThan(10);
+
+    // Toggle on -> SHL-19 visible; select it -> toggle off -> selection falls back.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("dag-node-SHL-19")).toBeVisible();
+    await page.getByTestId("dag-node-SHL-19").click();
+    await expect(page.getByTestId("issue-inspector")).toContainText("SHL-19");
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("dag-node-SHL-19")).toHaveCount(0);
+    await expect(page.getByTestId("issue-inspector")).not.toContainText("SHL-19");
+
+    // Clicking the Canceled bucket chip auto-enables Show canceled.
+    await page.getByTestId("bucket-chip-CANCELED").click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("bucket-chip-CANCELED")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("dag-node-SHL-19")).toBeVisible();
+
+    // Cmd+K Plan: Toggle canceled issues toggles it back off and clears CANCELED filter.
+    await (await openPalette(page)).fill("Plan: Toggle canceled issues");
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("bucket-chip-CANCELED")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("dag-node-SHL-19")).toHaveCount(0);
+
+    // Rejecting gate SHL-18 keeps SHL-18 visible fail-closed while Show canceled is off.
+    await page.getByTestId("dag-node-SHL-18").click();
+    await page.getByTestId("inspector-reject-btn").click();
+    await page.getByPlaceholder("Why is this gate denied?").fill("Blocked by policy review");
+    await page.getByRole("button", { name: "Confirm Reject" }).click();
+    await expect(page.getByTestId("dag-node-SHL-18")).toContainText("Canceled");
+    await expect(toggle).toHaveText("Show canceled (2)");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("dag-node-SHL-19")).toHaveCount(0);
+  });
 });
 
 test.describe("Plan DAG Mobile (375x812)", () => {
@@ -771,5 +850,50 @@ test.describe("Plan DAG Mobile (375x812)", () => {
       );
       expect(overflow).toBe(false);
     });
+  });
+
+  /**
+   * Proves: at `375x812` mobile viewport, `MobilePlanView` mirrors the
+   * `Show canceled (N)` toggle (`aria-pressed`), hides unlinked `CANCELED`
+   * issues (`SHL-19`) by default across both `Frontier` and `Graph` tabs,
+   * reveals them on toggle, and maintains zero horizontal page overflow.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` at `375x812` and assert
+   *    `mobile-show-canceled-toggle` shows `Show canceled (1)` with
+   *    `aria-pressed="false"` while `SHL-19` is hidden in `Frontier`.
+   * 2. Tap `mobile-show-canceled-toggle` and assert `aria-pressed="true"` and
+   *    `SHL-19` becomes visible in `Frontier`.
+   * 3. Switch to `Graph`, assert `SHL-19` is visible, then toggle off and
+   *    assert `SHL-19` disappears with zero horizontal overflow.
+   */
+  test("mirrors Show canceled (N) toggle across 375px Frontier and Graph without overflow", async ({
+    page,
+  }) => {
+    await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const mobileView = page.getByTestId("mobile-plan-view");
+    await expect(mobileView).toBeVisible({ timeout: 10_000 });
+    const mobileToggle = mobileView.getByTestId("mobile-show-canceled-toggle");
+    await expect(mobileToggle).toHaveText("Show canceled (1)");
+    await expect(mobileToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(mobileView.getByRole("button", { name: /SHL-19/ })).toHaveCount(0);
+
+    await mobileToggle.click();
+    await expect(mobileToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(mobileView.getByRole("button", { name: /SHL-19/ })).toBeVisible();
+
+    await page.getByRole("tab", { name: "Graph" }).click();
+    await expect(mobileView.getByRole("button", { name: /SHL-19 ·/ })).toBeVisible();
+
+    await mobileToggle.click();
+    await expect(mobileToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(mobileView.getByRole("button", { name: /SHL-19 ·/ })).toHaveCount(0);
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
   });
 });

@@ -79,6 +79,7 @@ export function buildPlanGlobalActions(
 export function buildPlanPageActions(opts: {
   onToggleMap: () => void;
   onFitDag: () => void;
+  onToggleCanceled?: () => void;
   onSetMergeMode: (mode: PlanMergeMode) => void;
   onDiscuss?: () => void;
   onPreviewArtifact?: () => void;
@@ -94,6 +95,15 @@ export function buildPlanPageActions(opts: {
       label: "Plan: Fit DAG",
       onSelect: opts.onFitDag,
     },
+    ...(opts.onToggleCanceled
+      ? [
+          {
+            id: "plan-toggle-canceled",
+            label: "Plan: Toggle canceled issues",
+            onSelect: opts.onToggleCanceled,
+          },
+        ]
+      : []),
     ...(opts.onDiscuss
       ? [
           {

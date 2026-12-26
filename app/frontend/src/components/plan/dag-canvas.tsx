@@ -13,12 +13,14 @@ export function DagCanvas({
   filterBucket,
   onSelectIssue,
   fitSignal = 0,
+  hiddenCanceledCount = 0,
 }: {
   layout: DagLayoutResult;
   selectedKey: string | null;
   filterBucket: PlanBucket | "ALL";
   onSelectIssue: (key: string) => void;
   fitSignal?: number;
+  hiddenCanceledCount?: number;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
@@ -124,7 +126,9 @@ export function DagCanvas({
     >
       {layout.nodes.length === 0 && layout.containers.length === 0 ? (
         <div className="flex h-full min-h-[420px] items-center justify-center p-6 text-xs text-text-secondary">
-          No issues found in this plan.
+          {hiddenCanceledCount > 0
+            ? "All issues in this plan are canceled. Enable Show canceled to view them."
+            : "No issues found in this plan."}
         </div>
       ) : (
         <div
