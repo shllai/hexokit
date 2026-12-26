@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Operator messaging over three lanes: direct chat, templated chat with operator context, and templated requests that queue on a busy or held composer and drain on idle. Covers the registry, Conductor plan handoff, fact derivation with transcript fill, the `conversationAvailable` gate, delivery conflicts, auto-name dispatch, and `xk operator request`."
+description: "Operator messaging over three lanes (direct chat, templated chat, queued requests), registry, Conductor plan handoff, fact derivation, delivery conflicts, auto-name dispatch, `xk operator request`, federated `xk operator fleet` peer sweep over `hosts.yaml` + `/mcp`, and multi-host rules in `xk skill operator`."
 ---
 # Operator Actuation
 
@@ -1046,6 +1046,9 @@ inspect/cancel affordance (Constitution IV) — and no SSE payload change.
   `"Queued for operator — will be delivered when it is idle"`; with an idle
   operator the delivered copy is unchanged.
 
+### Requirement: Federated peer sweep (`xk operator fleet`) and multi-host skill rules
+`xk operator fleet [--timeout 5s] [--json]` (`app/backend/cmd/xk/operator_fleet.go`) performs one bounded, on-demand federated sweep across `self` (direct local tmux inventory via `collectMuxInventoryServers` + best-effort local `GET /api/plans`) and every non-self peer in `hosts.yaml` (deduped via `hosts.IsSelf`, sorted by name, max 8 concurrent peers). Each peer runs under `--timeout` (`100ms..45s`, exit `2` on invalid values) over `/mcp` (`inventory` tool via `mcpclient.Client` with `Timeout`, omitting `HTTPClient` so `errMethodDeadline` classifies connected stalls as `*mcpclient.TimeoutError`) followed by best-effort `GET <peerOrigin>/api/plans` (redirects refused, body capped at 512 KiB) within the remaining wall-clock budget. Per-host status uses the closed-set type `fleetHostStatus` (`ok`, `timeout`, `unreachable`, `error` with `parseFleetHostStatus`). Remote waiting tabs derive or rewrite loopback URLs against the peer's canonical origin (`tabaddr.FormatCanonicalURL`). Sleeping, unreachable, or timed-out peers return `partial: true` and exit `0` while preserving all healthy hosts' canonical HTTPS tab URLs and `Needs You` counts (`waiting_agents`, `plan_needs_you`, combined `needs_you`). `xk operator fleet` is excluded from `internal/mcp/policy.go`'s `Table` and refuses execution with exit `2` when `RK_MCP_TOOL_CHILD=1` or `mcp.IsToolChild(ctx)` is set. `docs/site/skill/operator.md` (`## Multi-host federation`, synced to `app/backend/cmd/xk/skill/operator.md` and pinned by `TestOperatorMultiHostFederationRules`) documents on-demand fleet triage, `owner_host` / `--takeover` placement fencing, and strict 1-hop delegation rules. (fx4e)
+
 ## Design Decisions
 
 ### Plan merge mode is a declared input
@@ -1391,3 +1394,15 @@ spec § Envelope requires `ok:false` on failure.
 **Rejected**: the fail-silent posture (it would report success for undelivered
 work).
 *Introduced by*: 260911-sjs1-rk-operator-request-verb
+
+### Keep `xk operator fleet` out of `mcp.Table` and fail closed under `RK_MCP_TOOL_CHILD=1`
+**Decision**: Exclude `operator fleet` from `internal/mcp/policy.go`'s `Table` and fail closed with exit `2` inside `RK_MCP_TOOL_CHILD=1` / `mcp.IsToolChild(ctx)`.
+**Why**: Enforces the 1-hop delegation invariant structurally so a peer invoked over `/mcp` can never fan out a transitive second hop across the fleet.
+**Rejected**: Exposing `fleet` as an MCP tool (invites transitive A→B→C loops and timeout amplification).
+*Introduced by*: 261226-fx4e-multi-host-operator-federation-fencing
+
+### Reuse `/mcp` `inventory` + best-effort `GET /api/plans` for `xk operator fleet`
+**Decision**: Sweep peers using the existing `/mcp` `inventory` tool paired with best-effort `GET <peerOrigin>/api/plans` within the same per-peer timeout budget.
+**Why**: Adds zero new MCP tools or daemon endpoints, works against peers without Linear auth configured (fail-soft `plans_error` keeps `status: "ok"`), and avoids background WAN polling.
+**Rejected**: Adding a dedicated `/api/fleet` route or MCP tool (expands surface area and fails on older peers).
+*Introduced by*: 261226-fx4e-multi-host-operator-federation-fencing

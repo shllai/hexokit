@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "Plan Machine: a Linear project run as an issue dependency graph. Covers the in-memory Linear cache and change probe, frontier and capacity rules with Explainability, Autopilot-first `xk plan tick` and orphan safeguards, upstream `## Result` drift detection, retry of dead attempts, workspace bindings, `/api/plans` join, contained artifact serving, stuck-agent pane tails, policy and rejection APIs, blocker cards, answers/rejections, CLI verbs, chart tabs, and `event: plans`."
+description: "Plan Machine: Linear project as an issue DAG. Covers the host Linear cache and probe, frontier/capacity Explainability, Autopilot-first `xk plan tick` with `owner_host` single-owner fencing and orphan safeguards, upstream `## Result` drift, dead-attempt retry, workspace bindings (`bind`/`unbind`/`--takeover`), `/api/plans` join, artifact serving, stuck pane tails, policy/reject APIs, blocker cards, CLI verbs, and `event: plans`."
 ---
 # Plan Machine
 
@@ -46,13 +46,15 @@ All viewers and workspaces share one `linear.HostCache`: project lists (`ListPro
 - Needs Input, unblocked human-owned kinds, and `build` issues under `authority: explore` are `HITL_ACTIONABLE`. Other unblocked issues are `AI_READY`.
 - Both frontiers rank by the number of open issues each one transitively unlocks.
 
-Project policy comes from the `## Policy` (or legacy `## Defaults`) section of the project content. Defaults are authority `build`, merge mode `cherry-pick-ladder`, review cap 3. `linear.ParseAuthority` (`explore`, `build`, `deliver`), `linear.ParseMergeMode` (`cherry-pick-ladder`, `stacked-prs`, `merge-auto`, `integration-branch`, `plain`), and `linear.PolicyPatch.Validate` enforce closed-set policy inputs, and `linear.UpdateProjectPolicy` partial-merges patched keys into `## Policy` (inserting the section after `## Goal`, or at the top when `## Goal` is absent, and removing `default_repo` when patched to `""`) while preserving other sections and unpatched bullets.
+Project policy comes from the `## Policy` (or legacy `## Defaults`) section of the project content. Defaults are authority `build`, merge mode `cherry-pick-ladder`, review cap 3. `linear.ParseAuthority` (`explore`, `build`, `deliver`), `linear.ParseMergeMode` (`cherry-pick-ladder`, `stacked-prs`, `merge-auto`, `integration-branch`, `plain`), and `linear.PolicyPatch.Validate` enforce closed-set policy inputs (including optional `owner_host`, rejecting raw whitespace, newlines, or backticks while accepting `""` to clear), and `linear.UpdateProjectPolicy` partial-merges patched keys into `## Policy` (inserting the section after `## Goal`, or at the top when `## Goal` is absent, and removing `default_repo` or `owner_host` when patched to `""`) while preserving other sections and unpatched bullets. (fx4e)
 
 ### Requirement: Capacity holds
 `planmachine.Capacity` MUST be the one rule for Tick and the API. An AI-ready issue is held when the plan's In Progress count reaches the worker cap (4 by default; `xk plan tick --max-workers` changes it for that run), or, for a `build`, when In Review builds reach the policy's review cap. The API reports held issues as `WAITING_CAPACITY` with the reason and `planmachine.CapacityExplanation(reason)` (`Why` naming the cap, `NextToRun` naming what frees a slot). (vw1l)
 
 ### Requirement: Deterministic tick
 `xk plan tick` makes no LLM call. One pass reconciles Linear against evidence, promotes unblocked human issues from Ready to Needs Input, moves dependents of a canceled blocker to Needs Input, and dispatches AI-ready issues. `--dry-run` writes nothing.
+
+**Single-owner fencing (`owner_host`)**: `planmachine.Env` carries `SelfHost` and `IsSelfHost` (wired by `defaultPlanMachineEnv` from `resolveLocalHostIdentity` and `hosts.MatchesOwnerHost`). Immediately after fetching the Linear `PlanGraph`, if `Policy.OwnerHost` is non-empty and does not match this host, `Tick` performs zero Linear mutations, Autopilot calls, PR probes, or notifications, populates read-only `Frontier` / `HITLQuiescent` / `PlanComplete`, returns `TickResult{OwnerHost, Skipped: true, SkipReason: "... --takeover ..."}` with `Changed: false` (exit `0`), prints the skip diagnostic in `renderPlanTick`, and logs at INFO in `runBoundWorkspacePlanTick`. Unowned plans (`owner_host == ""`) tick normally, and read/view/Clear Queue operations (`show`, `frontier`, `inbox`, `clear`, `answer`, `reject`, `policy`, `GET /api/plans*`, `POST .../answer|reject|state|policy`) remain unfenced from any host. (fx4e)
 
 | Evidence | Transition |
 |----------|------------|
@@ -146,13 +148,13 @@ At most one option is `recommended`, and only when the marks and `Recommendation
 
 `POST /api/plans/{id}/issues/{key}/reject` (`planmachine.RecordReject`) MUST accept `{"reason": "..."}` (`400` on empty reason), verify the issue is an open `gate` or `decision` (`409` on AI-owned or already-terminal issues), share the `"content:" + slug` per-project lock with `answer` and `policy`, write the canonical `## Result` comment first (formatting single-line reasons as `- **Rejected:** <reason>`, idempotent via `sameMarkdown`), and move the issue to `Canceled` (never `Done`). Downstream dependents are caught fail-closed by `ComputeFrontier` / `Tick` (`ActionFailClosed` → `Needs Input`). (vw1l)
 
-`POST /api/plans/{id}/policy` MUST accept a strict partial-merge `linear.PolicyPatch` JSON body (`authority`, `merge_mode`, `review_cap`, `default_repo`; capped at 64 KiB, unknown fields and empty patches rejected `400`). It shares a per-project content lock (`"content:" + slug`) with `POST …/answer` and `POST …/reject` so concurrent `## Policy` and `## Decisions So Far` mutations never clobber `Project.content`. On success it invalidates the host cache, wakes bound workspaces with `plan-policy:<slug>` and kicks background ticks, broadcasts `event: plans`, and returns `{project_slug, policy, woke, unreadable}`.
+`POST /api/plans/{id}/policy` MUST accept a strict partial-merge `linear.PolicyPatch` JSON body (`authority`, `merge_mode`, `review_cap`, `default_repo`, `owner_host`; capped at 64 KiB, unknown fields and empty patches rejected `400`). It shares a per-project content lock (`"content:" + slug`) with `POST …/answer`, `POST …/reject`, and `POST …/bind` so concurrent `## Policy` and `## Decisions So Far` mutations never clobber `Project.content`. On success it invalidates the host cache, wakes bound workspaces with `plan-policy:<slug>` and kicks background ticks, broadcasts `event: plans`, and returns `{project_slug, policy, woke, unreadable}`.
 
 `POST …/state` accepts Backlog, Ready (or `Todo`), Needs Input and Canceled. Done comes only from an answer or from evidence; In Progress and In Review are claims the tick owns. The route does not check the issue's current state or kind.
 
 `answer`, `reject`, `state`, and `policy` return `woke: [{workspace, loop}]` and `unreadable`; `loop` is false when nothing will consume the marker. When the workspaces cannot be listed at all, both arrays are empty and only the log says the wake was skipped.
 
-`bind` refuses `rk-daemon` (`403`) and a server that is not running, since setting an option would start one.
+`xk plan bind <project-id-or-url> [--takeover] [-L <ws>] [--json]` and `POST /api/plans/{id}/bind` (`{"server", "takeover"?}`) stamp this host's canonical normalized short name into Linear `## Policy` `owner_host` (daemon-first via `POST /api/plans/{slug}/policy` with direct Linear fallback on CLI; under the `"content:" + slug` lock on the API) before setting `@rk_srv_plan_project`. When the plan is owned by another host and `--takeover` / `takeover: true` is absent, bind refuses without mutating Linear or tmux (exit `1` on CLI, `409 Conflict` on API); with takeover, it transfers `owner_host` and reports `previous_owner`. When Linear auth is unconfigured, `xk plan bind` still sets `@rk_srv_plan_project` with a non-fatal stderr note. `xk plan unbind [-L <ws>] [--json]` clears `@rk_srv_plan_project` and removes `owner_host` only when no other live local workspace remains bound to the plan and the stamped owner matches self (never clobbering another host's ownership). `xk plan policy` exposes `--owner-host` and displays `owner_host`, and `xk plan show` includes `owner_host` on its `Policy:` line. `bind` refuses `rk-daemon` (`403`) and a server that is not running, since setting an option would start one. (fx4e)
 
 #### Scenario: an AI issue cannot be answered
 - **GIVEN** an open `build` issue
@@ -311,3 +313,9 @@ Known gaps:
 **Why**: Preserves 100% compatibility with existing bound-plan API consumers and tests while giving the Sidebar and Host Overview immediate unbound discovery with live `Needs You` counts in one request.
 **Rejected**: Changing default `GET /api/plans` unconditionally (breaks bound-only assumptions in existing callers and tests) or adding a separate `/api/plans/unbound` endpoint (forces two client fetches and duplicate workspace-binding joins).
 *Introduced by*: 261226-a36s-plans-sidebar-unbound-discovery
+
+### Normalize `owner_host` to canonical short host names with multi-alias self matching
+**Decision**: Stamp `owner_host` using the host's canonical normalized short name (`hosts.DeriveName` / `resolveLocalHostIdentity`) and evaluate ownership via `hosts.MatchesOwnerHost` against all self aliases, FQDNs, canonical URL, and local origins.
+**Why**: Works identically on Tailscale and local-only machines, matches `hosts.yaml` peer names, stays concise inside Linear `## Policy` Markdown, and tolerates hand-edited FQDNs or URLs.
+**Rejected**: Requiring a `*.ts.net` canonical URL in `owner_host` (breaks local-only hosts and is noisy in Linear Markdown).
+*Introduced by*: 261226-fx4e-multi-host-operator-federation-fencing

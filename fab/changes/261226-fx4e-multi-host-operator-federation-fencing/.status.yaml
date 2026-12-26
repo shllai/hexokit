@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-26T15:26:48Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T15:33:07Z", first_started_at: "2026-12-26T15:26:48Z", active_s: 116}
     apply: {started_at: "2026-12-26T15:59:24Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T16:04:11Z", first_started_at: "2026-12-26T15:33:07Z", active_s: 1077}
     review: {started_at: "2026-12-26T16:04:11Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T16:06:17Z", first_started_at: "2026-12-26T15:46:17Z", active_s: 913}
-    hydrate: {started_at: "2026-12-26T16:06:17Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T16:06:17Z"}
+    hydrate: {started_at: "2026-12-26T16:06:17Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T16:07:53Z", first_started_at: "2026-12-26T16:06:17Z", active_s: 96}
+    ship: {started_at: "2026-12-26T16:07:53Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T16:07:53Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 2368
-    deleted: 50
-    net: 2318
+    added: 2501
+    deleted: 71
+    net: 2430
     excluding:
-        added: 1780
-        deleted: 48
-        net: 1732
+        added: 1893
+        deleted: 69
+        net: 1824
     tests:
-        added: 758
+        added: 859
         deleted: 12
-        net: 746
-    computed_at: "2026-12-26T16:04:11Z"
-    computed_at_stage: apply
+        net: 847
+    computed_at: "2026-12-26T16:07:53Z"
+    computed_at_stage: hydrate
+summary: Add Linear owner_host single-owner fencing, xk operator fleet peer sweep, and multi-host skill rules
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-26T16:06:17Z
+last_updated: 2026-12-26T16:07:53Z
