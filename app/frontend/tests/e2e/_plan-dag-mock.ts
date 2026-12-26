@@ -1,11 +1,14 @@
 /**
  * Stateful Plan Machine stub for `/plan/$id` DAG E2E and demo specs.
- * Exposes all 10 Plan Machine buckets, a parent CONTAINER (`SHL-9` wrapping
- * `SHL-15` and `SHL-16`), a `WAITING_CAPACITY` leaf (`SHL-22`), a same-repo
- * build dependency (`SHL-8 -> SHL-7`) reactive to `merge_mode`, and live
- * `/ws/state` `event: plans` invalidations.
+ * Exposes all 10 Plan Machine buckets, `explanation` (`why` + `next_to_run`) on
+ * issues and cards, a parent CONTAINER (`SHL-9` wrapping `SHL-15` and `SHL-16`),
+ * a `WAITING_CAPACITY` leaf (`SHL-22`), a gate (`SHL-18` blocking `SHL-17`) with
+ * `POST .../reject` fail-closed cascading, a same-repo build dependency
+ * (`SHL-8 -> SHL-7`) reactive to `merge_mode`, and live `/ws/state`
+ * `event: plans` invalidations.
  */
 import type { Page } from "@playwright/test";
+import type { BlockerCard, PlanIssue } from "../../src/api/client";
 import { emitPlans, mockStateSocket } from "./_state-socket-mock";
 
 export const PLAN_ID = "573761b6c268";
@@ -30,19 +33,17 @@ const SESSIONS = JSON.stringify([
 export type PlanDagStub = {
   policyPatches: Array<{ merge_mode?: string; authority?: string }>;
   answers: Array<{ key: string; result: string }>;
+  rejects: Array<{ key: string; reason: string }>;
   moves: Array<{ key: string; state: string }>;
   refreshes: number;
 };
 
-export async function mockPlanDag(
-  page: Page,
-  opts: { failPolicy?: string } = {},
-): Promise<PlanDagStub> {
+export async function mockPlanDag(page: Page): Promise<PlanDagStub> {
   let gen = 7;
-  let policyFailure = opts.failPolicy;
   const stub: PlanDagStub = {
     policyPatches: [],
     answers: [],
+    rejects: [],
     moves: [],
     refreshes: 0,
   };
@@ -54,7 +55,7 @@ export async function mockPlanDag(
     default_repo: "hexokit",
   };
 
-  const issues = [
+  const issues: PlanIssue[] = [
     {
       identifier: "SHL-6",
       title: "internal/linear Go client & host cache",
@@ -67,6 +68,10 @@ export async function mockPlanDag(
       bucket: "DONE",
       unlock_count: 0,
       reason: "",
+      explanation: {
+        why: "terminal state Done",
+        next_to_run: "completed",
+      },
       blocks: ["SHL-8", "SHL-22"],
       blocked_by: [],
       unmet_blockers: [],
@@ -99,6 +104,10 @@ export async function mockPlanDag(
       bucket: "IN_REVIEW",
       unlock_count: 1,
       reason: "",
+      explanation: {
+        why: "PR #1518 open in review",
+        next_to_run: "merge PR #1518 or wait for authority=deliver auto-merge",
+      },
       blocks: ["SHL-7"],
       blocked_by: ["SHL-6"],
       unmet_blockers: [],
@@ -134,6 +143,10 @@ export async function mockPlanDag(
       bucket: "BLOCKED",
       unlock_count: 0,
       reason: "blocked by SHL-8",
+      explanation: {
+        why: "waiting on SHL-8 under merge-auto",
+        next_to_run: "merge SHL-8 or switch merge_mode to stacked-prs",
+      },
       blocks: [],
       blocked_by: ["SHL-8"],
       unmet_blockers: ["SHL-8"],
@@ -154,6 +167,10 @@ export async function mockPlanDag(
       bucket: "AI_RUNNING",
       unlock_count: 0,
       reason: "",
+      explanation: {
+        why: "agent actively executing in @2",
+        next_to_run: "wait for PR or worker completion",
+      },
       blocks: [],
       blocked_by: [],
       unmet_blockers: [],
@@ -189,6 +206,10 @@ export async function mockPlanDag(
       bucket: "HITL_ACTIONABLE",
       unlock_count: 2,
       reason: "unblocked decision (ready for human)",
+      explanation: {
+        why: "unblocked decision awaiting human choice",
+        next_to_run: "human answers via Clear Queue or xk plan answer",
+      },
       blocks: ["SHL-15"],
       blocked_by: [],
       unmet_blockers: [],
@@ -209,9 +230,61 @@ export async function mockPlanDag(
       bucket: "HITL_ACTIONABLE",
       unlock_count: 1,
       reason: "needs human input (escalated worker)",
+      explanation: {
+        why: "AI worker escalated into Needs Input",
+        next_to_run: "human retries via Clear Queue or xk plan retry SHL-13",
+      },
       blocks: [],
       blocked_by: [],
       unmet_blockers: [],
+      canceled_blockers: [],
+      result: null,
+      tabs: [],
+      pr: null,
+    },
+    {
+      identifier: "SHL-18",
+      title: "Gate: Approve Constitution IV /plan/$id route amendment",
+      url: "https://linear.app/shllai/issue/SHL-18",
+      description: "## Question\nConfirm admitting /plan/$id to Constitution Principle IV?",
+      kind: "gate",
+      actor: "human",
+      repo: "",
+      canonical_state: "Ready",
+      bucket: "HITL_ACTIONABLE",
+      unlock_count: 1,
+      reason: "unblocked gate (ready for human)",
+      explanation: {
+        why: "unblocked gate awaiting human authorization",
+        next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
+      },
+      blocks: ["SHL-17"],
+      blocked_by: [],
+      unmet_blockers: [],
+      canceled_blockers: [],
+      result: null,
+      tabs: [],
+      pr: null,
+    },
+    {
+      identifier: "SHL-17",
+      title: "Ship /plan/$id route & production build",
+      url: "https://linear.app/shllai/issue/SHL-17",
+      description: "Gated behind SHL-18 authorization.",
+      kind: "build",
+      actor: "ai",
+      repo: "hexokit",
+      canonical_state: "Ready",
+      bucket: "BLOCKED",
+      unlock_count: 0,
+      reason: "blocked by SHL-18",
+      explanation: {
+        why: "waiting on gate SHL-18",
+        next_to_run: "approve or reject SHL-18",
+      },
+      blocks: [],
+      blocked_by: ["SHL-18"],
+      unmet_blockers: ["SHL-18"],
       canceled_blockers: [],
       result: null,
       tabs: [],
@@ -229,6 +302,10 @@ export async function mockPlanDag(
       bucket: "WAITING_CAPACITY",
       unlock_count: 0,
       reason: "review_cap 1 reached",
+      explanation: {
+        why: "held by review_cap 1 reached",
+        next_to_run: "merge or close an open PR to free review capacity",
+      },
       blocks: [],
       blocked_by: ["SHL-6"],
       unmet_blockers: [],
@@ -249,6 +326,10 @@ export async function mockPlanDag(
       bucket: "AI_READY",
       unlock_count: 0,
       reason: "unblocked research",
+      explanation: {
+        why: "unblocked research leaf ready for dispatch",
+        next_to_run: "xk plan tick dispatches to Autopilot",
+      },
       blocks: [],
       blocked_by: [],
       unmet_blockers: [],
@@ -270,6 +351,10 @@ export async function mockPlanDag(
       bucket: "CONTAINER",
       unlock_count: 0,
       reason: "parent container (1/2 sub-issues Done — never dispatched)",
+      explanation: {
+        why: "parent container (1/2 sub-issues Done)",
+        next_to_run: "complete remaining sub-issues under SHL-9",
+      },
       blocks: [],
       blocked_by: [],
       unmet_blockers: [],
@@ -291,6 +376,10 @@ export async function mockPlanDag(
       bucket: "DONE",
       unlock_count: 0,
       reason: "",
+      explanation: {
+        why: "terminal state Done",
+        next_to_run: "completed",
+      },
       blocks: ["SHL-16"],
       blocked_by: ["SHL-14"],
       unmet_blockers: [],
@@ -317,6 +406,10 @@ export async function mockPlanDag(
       bucket: "BACKLOG",
       unlock_count: 0,
       reason: "",
+      explanation: {
+        why: "parked in Backlog",
+        next_to_run: "move to Ready to enter frontier",
+      },
       blocks: [],
       blocked_by: ["SHL-15"],
       unmet_blockers: [],
@@ -337,6 +430,10 @@ export async function mockPlanDag(
       bucket: "CANCELED",
       unlock_count: 0,
       reason: "",
+      explanation: {
+        why: "terminal state Canceled",
+        next_to_run: "closed",
+      },
       blocks: [],
       blocked_by: [],
       unmet_blockers: [],
@@ -355,11 +452,35 @@ export async function mockPlanDag(
       shl7.bucket = stacked ? "AI_READY" : "BLOCKED";
       shl7.unmet_blockers = stacked ? [] : ["SHL-8"];
       shl7.reason = stacked ? "unblocked build (stacked)" : "blocked by SHL-8";
+      shl7.explanation = stacked
+        ? {
+            why: "unblocked build (SHL-8 In Review under stacked mode)",
+            next_to_run: "xk plan tick dispatches to Autopilot",
+          }
+        : {
+            why: "waiting on SHL-8 under merge-auto",
+            next_to_run: "merge SHL-8 or switch merge_mode to stacked-prs",
+          };
+    }
+
+    const shl18 = issues.find((i) => i.identifier === "SHL-18");
+    const shl17 = issues.find((i) => i.identifier === "SHL-17");
+    if (shl18 && shl17 && shl17.canonical_state === "Ready") {
+      if (shl18.canonical_state === "Canceled" || shl18.canonical_state === "Duplicate") {
+        shl17.bucket = "HITL_ACTIONABLE";
+        shl17.unmet_blockers = [];
+        shl17.canceled_blockers = ["SHL-18"];
+        shl17.reason = "fail-closed: blocker canceled (SHL-18)";
+        shl17.explanation = {
+          why: "fail-closed: blocker canceled (SHL-18)",
+          next_to_run: "human resolves canceled blocker via Clear Queue",
+        };
+      }
     }
   };
 
-  const buildClearQueue = () => {
-    const queue = [];
+  const buildClearQueue = (): BlockerCard[] => {
+    const queue: BlockerCard[] = [];
     const shl14 = issues.find((i) => i.identifier === "SHL-14")!;
     if (shl14.bucket === "HITL_ACTIONABLE") {
       queue.push({
@@ -369,7 +490,8 @@ export async function mockPlanDag(
         kind: "decision",
         type: "decision",
         unlock_count: 2,
-        reason: shl14.reason,
+        reason: shl14.reason ?? "",
+        explanation: shl14.explanation,
         question: "Lock the /plan/$id DAG design mock for SHL-9?",
         options: [
           {
@@ -398,11 +520,53 @@ export async function mockPlanDag(
         kind: "build",
         type: "stuck_agent",
         unlock_count: 1,
-        reason: shl13.reason,
+        reason: shl13.reason ?? "",
+        explanation: shl13.explanation,
         question: "Worker escalated after test failure; retry or inspect.",
         options: [],
         upstream: [],
         actions: ["retry", "cancel", "chart"],
+      });
+    }
+    const shl18 = issues.find((i) => i.identifier === "SHL-18")!;
+    if (shl18.bucket === "HITL_ACTIONABLE") {
+      queue.push({
+        key: "SHL-18",
+        title: shl18.title,
+        url: shl18.url,
+        kind: "gate",
+        type: "gate",
+        unlock_count: 1,
+        reason: shl18.reason ?? "",
+        explanation: shl18.explanation,
+        question: "Confirm admitting /plan/$id to Constitution Principle IV?",
+        options: [
+          {
+            label: "Approve",
+            detail: "Mark gate Done and release downstream work",
+            recommended: false,
+            source: "SHL-18",
+          },
+        ],
+        upstream: [],
+        actions: ["answer", "reject", "chart"],
+      });
+    }
+    const shl17 = issues.find((i) => i.identifier === "SHL-17")!;
+    if (shl17.bucket === "HITL_ACTIONABLE") {
+      queue.push({
+        key: "SHL-17",
+        title: shl17.title,
+        url: shl17.url,
+        kind: "build",
+        type: "canceled_edge",
+        unlock_count: 0,
+        reason: shl17.reason ?? "",
+        explanation: shl17.explanation,
+        question: shl17.description ?? shl17.title,
+        options: [],
+        upstream: [],
+        actions: ["cancel", "chart"],
       });
     }
     return queue;
@@ -474,12 +638,6 @@ export async function mockPlanDag(
     return route.fulfill({ json: payload });
   });
   await page.route(`**/api/plans/${PLAN_ID}/policy`, async (route) => {
-    if (policyFailure) {
-      const msg = policyFailure;
-      policyFailure = undefined;
-      await route.fulfill({ status: 502, json: { error: msg } });
-      return;
-    }
     const patch = route.request().postDataJSON() as { merge_mode?: string; authority?: string };
     stub.policyPatches.push(patch);
     policy = { ...policy, ...patch };
@@ -511,6 +669,39 @@ export async function mockPlanDag(
     }
     await route.fulfill({
       json: { woke: [{ workspace: PLAN_SERVER, loop: true }], unreadable: [] },
+    });
+    emitPlans(++gen, [PLAN_ID]);
+  });
+  await page.route(`**/api/plans/${PLAN_ID}/issues/*/reject`, async (route) => {
+    const key = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    const body = route.request().postDataJSON() as { reason?: string };
+    const reason = (body.reason ?? "").trim();
+    if (!reason) {
+      await route.fulfill({ status: 400, json: { error: "reason is required" } });
+      return;
+    }
+    const iss = issues.find((i) => i.identifier === key);
+    if (!iss || iss.kind !== "gate" || iss.bucket === "DONE" || iss.bucket === "CANCELED") {
+      await route.fulfill({ status: 409, json: { error: "issue is not an open gate" } });
+      return;
+    }
+    stub.rejects.push({ key, reason });
+    iss.canonical_state = "Canceled";
+    iss.bucket = "CANCELED";
+    iss.result = {
+      comment_id: `c-reject-${key}`,
+      body: `## Result\nGate rejected: ${reason}`,
+      hash: "cafebabe",
+      updated_at: "2026-12-26T10:06:00Z",
+    };
+    recomputeReactive();
+    await route.fulfill({
+      json: {
+        issue: key,
+        state: "Canceled",
+        woke: [{ workspace: PLAN_SERVER, loop: true }],
+        unreadable: [],
+      },
     });
     emitPlans(++gen, [PLAN_ID]);
   });

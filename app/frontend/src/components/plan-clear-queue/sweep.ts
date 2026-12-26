@@ -192,14 +192,21 @@ function bullet(name: string, text: string): string {
   return `- **${name}:** ${text.split("\n").join("\n  ")}`;
 }
 
-/** What saving the card records, or `null` while there is nothing to say. */
-export function answerFor(card: BlockerCard, draft: Draft | undefined): { result: string; gist: string } | null {
-  const option = selectedOption(card, draft);
-  const text = draft?.text.trim() ?? "";
+/** Format an option + optional note (or custom text) as `## Result` markdown + gist. */
+export function formatAnswer(
+  option: BlockerOption | null,
+  rawText: string,
+): { result: string; gist: string } | null {
+  const text = rawText.trim();
   if (option) {
     const notes = text ? `\n${bullet("Notes", text)}` : "";
     return { result: `${bullet("Outcome", option.label)}${notes}`, gist: option.label };
   }
   if (!text) return null;
   return { result: bullet("Outcome", text), gist: text.split("\n")[0].trim() };
+}
+
+/** What saving the card records, or `null` while there is nothing to say. */
+export function answerFor(card: BlockerCard, draft: Draft | undefined): { result: string; gist: string } | null {
+  return formatAnswer(selectedOption(card, draft), draft?.text ?? "");
 }

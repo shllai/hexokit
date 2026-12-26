@@ -61,10 +61,20 @@ const closeQueue = vi.fn();
 
 let controller: SweepController;
 
-function Harness({ data, slug = "abc" }: { data: PlanDetail; slug?: string | null }) {
+function Harness({
+  data,
+  slug = "abc",
+  isOpen = true,
+  focusKey = null,
+}: {
+  data: PlanDetail;
+  slug?: string | null;
+  isOpen?: boolean;
+  focusKey?: string | null;
+}) {
   const row = slug === null ? null : { slug_id: slug, workspaces: ["p2p"], counts };
   const shown = slug === null ? null : data;
-  const sweep = useSweep({ row, detail: shown, server: "p2p", isOpen: true, currentSession: "work" });
+  const sweep = useSweep({ row, detail: shown, server: "p2p", isOpen, focusKey, currentSession: "work" });
   controller = sweep;
   const plan: PlanQueueState = {
     row,
@@ -72,12 +82,12 @@ function Harness({ data, slug = "abc" }: { data: PlanDetail; slug?: string | nul
     detail: shown,
     detailError: null,
     server: "p2p",
-    isOpen: true,
+    isOpen,
     openQueue: vi.fn(),
     closeQueue,
     sweep,
   };
-  return <ClearQueueDrawer plan={plan} sweep={sweep} />;
+  return isOpen ? <ClearQueueDrawer plan={plan} sweep={sweep} /> : null;
 }
 
 const mount = (...cards: BlockerCard[]) => render(<Harness data={detail(cards)} />);
@@ -320,5 +330,24 @@ describe("ClearQueueDrawer", () => {
     fireEvent.click(button("Keep"));
     expect(rejectPlanIssue).not.toHaveBeenCalled();
     expect(button("Reject")).toBeTruthy();
+  });
+
+  it("repopulates order and applies focusKey when reopened with the same cached detail", () => {
+    const cached = detail([card("X-1"), card("X-2"), card("X-3")]);
+    const view = render(<Harness data={cached} isOpen={true} />);
+    expect(heading()).toBe("X-1 X-1 title");
+
+    // Close with cached detail unchanged
+    view.rerender(<Harness data={cached} isOpen={false} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Reopen without focusKey -> X-1 shows (never "Nothing needs you")
+    view.rerender(<Harness data={cached} isOpen={true} />);
+    expect(heading()).toBe("X-1 X-1 title");
+
+    // Close and reopen targeting X-2 -> X-2 shows first
+    view.rerender(<Harness data={cached} isOpen={false} />);
+    view.rerender(<Harness data={cached} isOpen={true} focusKey="X-2" />);
+    expect(heading()).toBe("X-2 X-2 title");
   });
 });

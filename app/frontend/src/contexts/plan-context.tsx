@@ -4,7 +4,7 @@ import type { PlanDetail, PlanRow } from "@/api/client";
 import { useSweep, type SweepController } from "@/components/plan-clear-queue/use-sweep";
 import { useSessionContext } from "@/contexts/session-context";
 import {
-  NO_LINEAR_KEY_REASON,
+  unknownReason as deriveUnknownReason,
   usePlanDetail,
   usePlanList,
   type WorkspacePlan,
@@ -62,13 +62,10 @@ export function PlanProvider({ children, onOpenRequest }: {
     return null;
   }, [boundPlans, planId, server]);
 
-  const unknownReason = useMemo(() => {
-    if (!row || !list) return null;
-    if (listError) return listError;
-    if (!list.configured) return NO_LINEAR_KEY_REASON;
-    if (row.error) return row.error;
-    return row.counts ? null : "The plan could not be read";
-  }, [list, listError, row]);
+  const unknownReason = useMemo(
+    () => (row && list ? deriveUnknownReason(list, row, listError) : null),
+    [list, listError, row],
+  );
 
   const activeSlug = planId ?? row?.slug_id ?? null;
   const {

@@ -77,7 +77,7 @@ export function DagCanvas({
   }, [filterBucket, layout.containers, layout.nodes]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
+    const target = e.target instanceof Element ? e.target : null;
     if (target?.closest("[data-dag-interactive]")) return;
     dragRef.current = {
       active: true,

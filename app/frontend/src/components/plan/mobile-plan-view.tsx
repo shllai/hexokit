@@ -1,27 +1,20 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   chartPlanIssue,
   movePlanIssue,
-  type BlockerType,
   type PlanBucket,
   type PlanDetail,
   type PlanIssue,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
+import { TYPE_LABELS } from "@/components/plan-clear-queue/card-view";
 import { useToast } from "@/components/toast";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { useOccludes } from "@/hooks/use-occludes";
 import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { BUCKET_META, describePRPill, normalizeBucket } from "./plan-buckets";
-
-const BLOCKER_TYPE_LABELS: Record<BlockerType, string> = {
-  decision: "Decision",
-  gate: "Gate",
-  stuck_agent: "Stuck agent",
-  upstream_drift: "Upstream drift",
-  canceled_edge: "Canceled dependency",
-  scope_exception: "Scope exception",
-};
 
 const MOBILE_BUCKET_ORDER: readonly PlanBucket[] = [
   "AI_RUNNING",
@@ -60,8 +53,13 @@ export function MobilePlanView({
 }) {
   const [tab, setTab] = useState<"frontier" | "graph">("frontier");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const { addToast } = useToast();
+
+  const sheetActive = inspectorOpen && selectedIssue !== null;
+  useOccludes("modal", sheetActive);
+  useFocusTrap(sheetRef, sheetActive, () => setInspectorOpen(false));
 
   const byKey = new Map(detail.issues.map((i) => [i.identifier, i]));
   const needsYouCount = detail.clear_queue.length;
@@ -213,42 +211,50 @@ export function MobilePlanView({
                   {detail.clear_queue.map((card) => (
                     <div
                       key={card.key}
-                      onClick={() => openIssueSheet(card.key)}
-                      className="cursor-pointer rounded-md border border-border border-l-[3px] border-l-signal-yellow bg-bg-card p-2"
+                      className="rounded-md border border-border border-l-[3px] border-l-signal-yellow bg-bg-card p-2"
                     >
-                      <div className="mb-0.5 flex items-center justify-between font-mono text-[10px] text-text-secondary">
-                        <span>
-                          {card.key} · {BLOCKER_TYPE_LABELS[card.type]}
-                        </span>
-                        <span className="text-signal-yellow">unlocks {card.unlock_count}</span>
-                      </div>
-                      <div className="mb-1.5 text-xs font-semibold text-text-primary">
-                        {card.title}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openIssueSheet(card.key)}
+                        className="w-full text-left focus-visible:outline-2 focus-visible:outline-accent"
+                      >
+                        <div className="mb-0.5 flex items-center justify-between font-mono text-[10px] text-text-secondary">
+                          <span>
+                            {card.key} · {TYPE_LABELS[card.type]}
+                          </span>
+                          <span className="text-signal-yellow">unlocks {card.unlock_count}</span>
+                        </div>
+                        <div className="mb-1.5 text-xs font-semibold text-text-primary">
+                          {card.title}
+                        </div>
+                      </button>
                       <div className="flex items-center justify-between gap-2">
                         <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-text-secondary">
-                          {card.reason}
+                          {card.explanation?.why || card.reason}
                         </span>
                         <div className="flex shrink-0 gap-1">
                           {card.actions.includes("answer") && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenClearQueue(card.key);
-                              }}
+                              onClick={() => onOpenClearQueue(card.key)}
                               className="min-h-[26px] coarse:min-h-[36px] rounded border border-accent-green/60 bg-bg-inset px-2 font-mono text-[10px] font-semibold text-accent-green"
                             >
-                              Answer
+                              {card.type === "gate" ? "Approve" : "Answer"}
+                            </button>
+                          )}
+                          {card.actions.includes("reject") && (
+                            <button
+                              type="button"
+                              onClick={() => openIssueSheet(card.key)}
+                              className="min-h-[26px] coarse:min-h-[36px] rounded border border-signal-red/60 bg-bg-inset px-2 font-mono text-[10px] font-semibold text-signal-red"
+                            >
+                              Reject
                             </button>
                           )}
                           {card.actions.includes("retry") && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                quickRetry(card.key);
-                              }}
+                              onClick={() => quickRetry(card.key)}
                               className="min-h-[26px] coarse:min-h-[36px] rounded border border-signal-blue/60 bg-bg-inset px-2 font-mono text-[10px] font-semibold text-signal-blue"
                             >
                               Retry
@@ -257,10 +263,7 @@ export function MobilePlanView({
                           {card.actions.includes("chart") && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                quickChart(card.key);
-                              }}
+                              onClick={() => quickChart(card.key)}
                               className="min-h-[26px] coarse:min-h-[36px] rounded border border-marker-ink/60 bg-bg-inset px-2 font-mono text-[10px] font-semibold text-marker-ink"
                             >
                               Chart
@@ -316,7 +319,7 @@ export function MobilePlanView({
                         <div className="text-xs font-semibold text-text-primary">{iss.title}</div>
                         <div className="flex w-full flex-wrap items-center justify-between gap-1">
                           <span className="truncate font-mono text-[10px] text-text-secondary">
-                            {iss.reason || iss.canonical_state}
+                            {iss.explanation?.why || iss.reason || iss.canonical_state}
                           </span>
                           {prInfo && (
                             <span
@@ -393,13 +396,15 @@ export function MobilePlanView({
       </div>
 
       {/* Full-screen Mobile Issue Inspector Sheet */}
-      {inspectorOpen && selectedIssue && (
+      {sheetActive && selectedIssue && (
         <div
+          ref={sheetRef}
           role="dialog"
           aria-modal="true"
           aria-label={`Inspect ${selectedIssue.identifier}`}
+          tabIndex={-1}
           data-testid="mobile-issue-inspector"
-          className="fixed inset-0 z-30 flex flex-col bg-bg-primary pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+          className="fixed inset-0 z-30 flex flex-col bg-bg-primary outline-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         >
           <header className="flex items-center justify-between gap-2 border-b border-border bg-bg-chrome px-3 py-2 font-mono">
             <span className="truncate text-xs font-bold text-text-primary">

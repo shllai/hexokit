@@ -39,6 +39,18 @@ import {
 } from "./plan-buckets";
 import { PlanMapDrawer } from "./plan-map-drawer";
 
+const ALL_MERGE_MODES: readonly PlanMergeMode[] = [
+  "merge-auto",
+  "stacked-prs",
+  "cherry-pick-ladder",
+  "integration-branch",
+  "plain",
+];
+
+function isPlanMergeMode(value: string): value is PlanMergeMode {
+  return (ALL_MERGE_MODES as readonly string[]).includes(value);
+}
+
 const STANDARD_MERGE_MODES: readonly PlanMergeMode[] = [
   "merge-auto",
   "stacked-prs",
@@ -153,12 +165,14 @@ function PlanPageContent({ planId }: { planId: string }) {
 
   const handleChangeMergeMode = useCallback(
     (nextMode: string) => {
-      if (!detail || savingPolicy || nextMode === currentMergeMode) return;
+      if (!detail || savingPolicy || nextMode === currentMergeMode || !isPlanMergeMode(nextMode)) {
+        return;
+      }
       setSavingPolicy(true);
       setPolicyError(null);
       setOptimisticMergeMode(nextMode);
 
-      void updatePlanPolicy(planId, { merge_mode: nextMode as PlanMergeMode })
+      void updatePlanPolicy(planId, { merge_mode: nextMode })
         .then((res) => {
           setDetail({
             ...detail,

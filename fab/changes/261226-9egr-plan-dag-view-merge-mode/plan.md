@@ -132,6 +132,23 @@ The change MUST ship with passing Go tests (`plans_test.go`), Vitest unit tests 
 - **THEN** all backend, frontend, and Playwright E2E assertions pass on desktop (`1280×800`) and mobile (`375×812`) with zero console/page errors
 - **AND** `just demo plan-dag` produces desktop and mobile recordings under `.demo/`
 
+### Frontend: SHL-15 Explainability & Gate Rejection Integration
+
+#### R12: Principle #7 Explainability (`issue.explanation`) in `/plan/$id` Inspector
+`app/frontend/src/components/plan/issue-inspector.tsx` and `mobile-plan-view.tsx` MUST render `issue.explanation.why` and `issue.explanation.next_to_run` from `GET /api/plans/{id}` inside the Issue Inspector (desktop drawer and mobile sheet) whenever `issue.explanation` is present, falling back to `issue.reason` if `explanation` is absent.
+
+- **GIVEN** an issue returned by `GET /api/plans/{id}` with `explanation: { why: "review_cap 2 reached", next_to_run: "merge or close an open PR to free review capacity" }`
+- **WHEN** the viewer selects that issue on `/plan/$id` (desktop or mobile)
+- **THEN** the Inspector displays both the `Why` text (`review_cap 2 reached`) and the `Next to run` text (`merge or close an open PR to free review capacity`)
+
+#### R13: Distinct Gate Approve (`answer`) vs Reject (`reject`) in Inspector & Clear Queue
+Non-terminal `gate` issues MUST expose distinct **Approve** (`POST /api/plans/{id}/issues/{key}/answer` → `Done`) and **Reject** (`POST /api/plans/{id}/issues/{key}/reject` with a required non-empty `reason` → `Canceled`, fail-closed on dependents) actions in both the `/plan/$id` Issue Inspector (`issue-inspector.tsx`) and the integrated Clear Queue drawer (`drawer.tsx` / `use-sweep.ts`).
+
+- **GIVEN** a non-terminal `gate` issue (`SHL-18`) open on `/plan/$id`
+- **WHEN** the viewer selects `SHL-18` in the Inspector (or opens it in the Clear Queue drawer) and clicks **Reject**, enters a denial reason, and confirms
+- **THEN** the UI posts `{"reason":"<denial reason>"}` to `POST /api/plans/{id}/issues/SHL-18/reject`
+- **AND** on success the gate transitions to `Canceled` (fail-closed for dependents), distinct from clicking **Approve** which posts to `POST /api/plans/{id}/issues/SHL-18/answer` → `Done`
+
 ### Non-Goals
 - No click-to-cycle mutation of `authority` or `review_cap` in the `/plan/$id` header — SHL-9 scopes UI policy mutation to the explicit `merge_mode` `<select>` (`xk plan policy` remains the full CLI mutator, avoiding accidental one-click auto-merge escalation to `deliver`).
 - No third-party DAG layout/graph library (`dagre`, `elkjs`, `reactflow`) — pure TypeScript layout keeps bundle size minimal and guarantees exact `CONTAINER` bounding frames.
@@ -167,7 +184,7 @@ The change MUST ship with passing Go tests (`plans_test.go`), Vitest unit tests 
 
 ### Phase 2: Core Data Layer, Routing & DAG Engine
 
-- [x] T004 Extend `app/frontend/src/hooks/use-plan.ts` with `usePlanList()` and `usePlanDetail(slug)` (driven by `usePlansGen()`, zero polling) and update `app/frontend/src/contexts/plan-context.tsx` + `app/frontend/src/components/plan-clear-queue/use-sweep.ts` to support `/plan/$id`, shared bound plans, and optional `focusKey` on `openQueue`; add/update tests in `app/frontend/src/hooks/use-plan.test.tsx` <!-- R3, R4 -->
+- [x] T004 Extend `app/frontend/src/hooks/use-plan.ts` with `usePlanList()` and `usePlanDetail(slug)` (driven by `usePlansGen()`, zero polling) and update `app/frontend/src/contexts/plan-context.tsx` + `app/frontend/src/components/plan-clear-queue/use-sweep.ts` to support `/plan/$id`, shared bound plans, and optional `focusKey` on `openQueue`; add/update tests in `app/frontend/src/hooks/use-plan.test.tsx` <!-- R3, R4 --> <!-- rework: fix use-sweep.ts close->reopen bug on /plan/$id (re-run refetch when isOpen transitions to true before focusKey), share unknownReason from use-plan.ts, and fix plan-pill.tsx fallback on unbound /plan/$id -->
 - [x] T005 Register lazy `/plan/$id` route in `app/frontend/src/router.tsx`, add `"plan"` to `TopBarMode` in `app/frontend/src/components/top-bar.tsx`, update `app/frontend/src/hooks/use-top-bar-mode.ts` (`planId`), and wire `RootTopBar` in `app/frontend/src/app.tsx`; update `app/frontend/src/hooks/use-top-bar-mode.test.tsx` <!-- R5 -->
 - [x] T006 [P] Build pure bucket metadata and deterministic topological DAG layout engine in `app/frontend/src/components/plan/plan-buckets.ts` and `app/frontend/src/components/plan/dag-layout.ts` (wave assignment, cycle safety, `CONTAINER` bounding frames, edge semantic states under `merge_mode`) with thorough unit tests in `app/frontend/src/components/plan/dag-layout.test.ts` <!-- R6, R7 -->
 
@@ -184,6 +201,9 @@ The change MUST ship with passing Go tests (`plans_test.go`), Vitest unit tests 
 - [x] T012 Write Playwright E2E spec `app/frontend/tests/e2e/plan-dag.spec.ts` (with full Constitution § Test Intent Comments JSDoc headers) covering desktop (`1280×800`) and mobile (`375×812`) navigation, 10 buckets, `CONTAINER`, `WAITING_CAPACITY`, `merge_mode` POST mutation, Inspector guards, Clear Queue drawer, `Cmd+K`, and mobile `Frontier | Graph` toggle <!-- R11 -->
 - [x] T013 Write PR-evidence demo spec `app/frontend/tests/demo/plan-dag.demo.ts`, run `just test-backend`, `just test-frontend`, `just pw test plan-dag`, `just lint`, and `just demo plan-dag` to verify all checks and recordings pass <!-- R11 -->
 
+- [x] T014 Render `issue.explanation` (`why` and `next_to_run`) from `GET /api/plans/{id}` inside `app/frontend/src/components/plan/issue-inspector.tsx` and `app/frontend/src/components/plan/mobile-plan-view.tsx`, and address Inspector/Mobile review polish (reuse shared `answerFor`/bullet formatter from `sweep.ts`, share `TYPE_LABELS` from `card-view.tsx`, add keyboard semantics on mobile Clear Queue cards and `useFocusTrap`+`useOccludes` on the Mobile Inspector dialog, and replace `as` casts in `plan-page.tsx`/`dag-canvas.tsx` with type guards) <!-- R8, R9, R12 -->
+- [x] T015 Wire `POST /api/plans/{id}/issues/{key}/reject` (`rejectPlanIssue`) on non-terminal `gate` issues in `app/frontend/src/components/plan/issue-inspector.tsx` (distinct `Approve` → `/answer` vs `Reject` → `/reject` with inline denial-reason prompt, fail-closed note) and verify Clear Queue drawer parity; update `_plan-dag-mock.ts`, `plan-page.test.tsx`, `use-sweep` / `drawer` tests, `plan-dag.spec.ts`, and `plan-dag.demo.ts`, then run full verification (`just test-backend`, `just test-frontend`, `just lint`, `tsc`, `vite build`, `just test-e2e plan-dag`, `just test-e2e plan-clear-queue`, `just demo plan-dag`) <!-- R4, R11, R12, R13 -->
+
 ## Execution Order
 
 - T001, T002, T003 can execute in parallel in Phase 1.
@@ -197,48 +217,56 @@ The change MUST ship with passing Go tests (`plans_test.go`), Vitest unit tests 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `fab/project/constitution.md` Principle IV lists `/plan/$id` in the fixed route set and Governance shows version `3.4.0` (`Last Amended: 2026-12-26`).
-- [ ] A-002 R2: `GET /api/plans/{id}` serializes `parent_key`, `has_sub_issues`, and `mode` (`omitempty`) from `linear.Issue`, covered by `app/backend/api/plans_test.go`.
-- [ ] A-003 R3: `app/frontend/src/api/client.ts` exposes full `PlanDetail`/`PlanIssue`/`PlanPolicyPatch` types plus `refreshPlan`, `updatePlanPolicy`, and widened `movePlanIssue`; `usePlanList` and `usePlanDetail` refetch on `usePlansGen()` with zero polling.
-- [ ] A-004 R4: `PlanProvider` works on `/plan/$id` as well as workspace routes, opening `ClearQueueDrawer` via `?plan=queue` with optional `focusKey` targeting.
-- [ ] A-005 R5: `/plan/$id` is registered as a lazy route under `appLayoutRoute` with `"plan"` `TopBarMode`, rendering `Plan: <project name>` in `TopBar` and `PlanPage` inside `Shell` + `Sidebar`.
-- [ ] A-006 R6: `/plan/$id` renders bound workspace chips, interactive `merge_mode` `<select>` (`merge-auto`, `stacked-prs`, `cherry-pick-ladder` → `POST /api/plans/{id}/policy`), display-only `authority` badge, `Needs You (N)` pill, collapsible `☰ Map` drawer, `↻ Refresh`, `Linear ↗`, all 10 bucket filter chips, and the capacity pill.
-- [ ] A-007 R7: `dag-layout.ts` and `dag-canvas.tsx` render left-to-right topological waves, dashed purple `CONTAINER` frames with sub-issue progress, `WAITING_CAPACITY` badges, live-styled Bézier edges (`Done`, `Stacked`, `Canceled`, `Pending`), and working pan/zoom/Fit controls.
-- [ ] A-008 R8: `issue-inspector.tsx` renders complete issue details and enforces backend action guards (`Answer` strictly on non-terminal `decision`/`gate`, `Retry` on escalated AI cards, `Chart in Tab`/`Focus`, `Ready ↔ Backlog`, 2-step `Cancel`, `CONTAINER` sub-issue list without leaf dispatch controls).
-- [ ] A-009 R9: At 375px mobile viewport, `/plan/$id` defaults to Frontier-first Clear Queue + bucket groups, offers a `Frontier | Graph` segmented toggle, keeps `merge_mode` editable without horizontal overflow, and opens a full-screen Mobile Inspector sheet on node tap.
-- [ ] A-010 R10: Bound workspaces show a sidebar `Plan` link + `Needs You` badge, Host Overview renders a conditional `Plans` section, and `Cmd+K` includes global `Plan: Open <name>` plus `/plan/$id` actions (`Toggle project map`, `Fit DAG`, `Set merge mode → …`, `Refresh from Linear`).
+- [x] A-001 R1: `fab/project/constitution.md` Principle IV lists `/plan/$id` in the fixed route set and Governance shows version `3.4.0` (`Last Amended: 2026-12-26`).
+- [x] A-002 R2: `GET /api/plans/{id}` serializes `parent_key`, `has_sub_issues`, and `mode` (`omitempty`) from `linear.Issue`, covered by `app/backend/api/plans_test.go`.
+- [x] A-003 R3: `app/frontend/src/api/client.ts` exposes full `PlanDetail`/`PlanIssue`/`PlanPolicyPatch` types plus `refreshPlan`, `updatePlanPolicy`, and widened `movePlanIssue`; `usePlanList` and `usePlanDetail` refetch on `usePlansGen()` with zero polling.
+- [x] A-004 R4: `PlanProvider` works on `/plan/$id` as well as workspace routes, opening `ClearQueueDrawer` via `?plan=queue` with optional `focusKey` targeting.
+- [x] A-005 R5: `/plan/$id` is registered as a lazy route under `appLayoutRoute` with `"plan"` `TopBarMode`, rendering `Plan: <project name>` in `TopBar` and `PlanPage` inside `Shell` + `Sidebar`.
+- [x] A-006 R6: `/plan/$id` renders bound workspace chips, interactive `merge_mode` `<select>` (`merge-auto`, `stacked-prs`, `cherry-pick-ladder` → `POST /api/plans/{id}/policy`), display-only `authority` badge, `Needs You (N)` pill, collapsible `☰ Map` drawer, `↻ Refresh`, `Linear ↗`, all 10 bucket filter chips, and the capacity pill.
+- [x] A-007 R7: `dag-layout.ts` and `dag-canvas.tsx` render left-to-right topological waves, dashed purple `CONTAINER` frames with sub-issue progress, `WAITING_CAPACITY` badges, live-styled Bézier edges (`Done`, `Stacked`, `Canceled`, `Pending`), and working pan/zoom/Fit controls.
+- [x] A-008 R8: `issue-inspector.tsx` renders complete issue details and enforces backend action guards (`Answer` strictly on non-terminal `decision`/`gate`, `Retry` on escalated AI cards, `Chart in Tab`/`Focus`, `Ready ↔ Backlog`, 2-step `Cancel`, `CONTAINER` sub-issue list without leaf dispatch controls).
+- [x] A-009 R9: At 375px mobile viewport, `/plan/$id` defaults to Frontier-first Clear Queue + bucket groups, offers a `Frontier | Graph` segmented toggle, keeps `merge_mode` editable without horizontal overflow, and opens a full-screen Mobile Inspector sheet on node tap.
+- [x] A-010 R10: Bound workspaces show a sidebar `Plan` link + `Needs You` badge, Host Overview renders a conditional `Plans` section, and `Cmd+K` includes global `Plan: Open <name>` plus `/plan/$id` actions (`Toggle project map`, `Fit DAG`, `Set merge mode → …`, `Refresh from Linear`).
+- [x] A-025 R12: Desktop `IssueInspector` (`issue-inspector.tsx`) and Mobile Inspector sheet (`mobile-plan-view.tsx`) render `issue.explanation.why` and `issue.explanation.next_to_run` whenever `issue.explanation` is present on `GET /api/plans/{id}`.
+- [x] A-026 R13: Non-terminal `gate` issues in `/plan/$id` `IssueInspector` and `ClearQueueDrawer` expose distinct **Approve** (`POST .../answer`) and **Reject** (`POST .../reject` with required non-empty reason → `Canceled`, fail-closed on dependents) actions.
 
 ### Behavioral Correctness
 
-- [ ] A-011 R6: Changing `merge_mode` via the `/plan/$id` `<select>` sends `POST /api/plans/{id}/policy` with `{"merge_mode":"<value>"}` and updates same-repo `In Review` build edges between muted pending (`merge-auto`) and cyan dashed stacked (`stacked-prs`/`cherry-pick-ladder`).
-- [ ] A-012 R8: Selecting an AI-owned (`build`/`research`/`prototype`) or terminal (`DONE`/`CANCELED`) issue in the Inspector does not render an `Answer` control, preventing invalid `409` submissions.
-- [ ] A-013 R3: Receiving a `/ws/state` `event: plans` update triggers an HTTP refetch of `GET /api/plans/{id}` and updates the rendered DAG/Inspector/Host Overview without polling timers.
+- [x] A-011 R6: Changing `merge_mode` via the `/plan/$id` `<select>` sends `POST /api/plans/{id}/policy` with `{"merge_mode":"<value>"}` and updates same-repo `In Review` build edges between muted pending (`merge-auto`) and cyan dashed stacked (`stacked-prs`/`cherry-pick-ladder`).
+- [x] A-012 R8: Selecting an AI-owned (`build`/`research`/`prototype`) or terminal (`DONE`/`CANCELED`) issue in the Inspector does not render an `Answer` control, preventing invalid `409` submissions.
+- [x] A-013 R3: Receiving a `/ws/state` `event: plans` update triggers an HTTP refetch of `GET /api/plans/{id}` and updates the rendered DAG/Inspector/Host Overview without polling timers.
+- [x] A-027 R4: Closing and reopening `ClearQueueDrawer` on `/plan/$id` (including via Inspector's `Clear Queue` with `focusKey`) without an intervening refetch repopulates `state.order` from the cached `detail.clear_queue` and presents the targeted card.
+- [x] A-028 R13: Confirming Reject on a `gate` issue in `/plan/$id` Inspector sends `POST /api/plans/{id}/issues/{key}/reject` with `{"reason": "..."}` and rejects empty reasons before submission.
 
 ### Scenario Coverage
 
-- [ ] A-014 R11: Go backend tests (`just test-backend`) and linter (`just lint`) pass with the new `plans_test.go` hierarchy serialization test.
-- [ ] A-015 R11: Vitest suite (`just test-frontend`) passes including `dag-layout.test.ts`, `plan-page.test.tsx`, `client.plans.test.ts`, `use-plan.test.tsx`, `palette/plan.test.ts`, `host-overview-page.test.tsx`, and sidebar tests.
-- [ ] A-016 R11: Playwright E2E spec `app/frontend/tests/e2e/plan-dag.spec.ts` passes on desktop and mobile viewports (`just pw test plan-dag`) and conforms to Constitution § Test Intent Comments.
-- [ ] A-017 R11: `just demo plan-dag` succeeds and produces desktop and mobile `.demo/plan-dag-*.webm` recordings.
+- [x] A-014 R11: Go backend tests (`just test-backend`) and linter (`just lint`) pass with the new `plans_test.go` hierarchy serialization test. — *Verified*: `just test-backend -run TestPlan ./api/...`, `internal/linear`, `internal/planmachine`, and `just lint` (0 issues) all pass; unrelated pre-existing darwin `/var`→`/private/var`, unix `sun_path`, and Linux-GUI test failures occur in untouched packages on macOS.
+- [x] A-015 R11: Vitest suite (`just test-frontend`) passes including `dag-layout.test.ts`, `plan-page.test.tsx`, `client.plans.test.ts`, `use-plan.test.tsx`, `palette/plan.test.ts`, `host-overview-page.test.tsx`, and sidebar tests. — *Verified*: 359/359 files, 7652/7652 tests across both shards.
+- [x] A-016 R11: Playwright E2E spec `app/frontend/tests/e2e/plan-dag.spec.ts` passes on desktop and mobile viewports (`just pw test plan-dag`) and conforms to Constitution § Test Intent Comments. — *Verified*: `just test-e2e plan-dag` (4/4 passed) and `just test-e2e plan-clear-queue` (14/14 passed).
+- [x] A-017 R11: `just demo plan-dag` succeeds and produces desktop and mobile `.demo/plan-dag-*.webm` recordings. — *Verified*: `.demo/plan-dag-desktop.webm` (3.99 MB) and `.demo/plan-dag-mobile.webm` (698 KB) present.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-018 R7: `computeDagLayout` handles empty graphs, disconnected components, cyclic `blocked_by` references, and missing `parent_key` references without throwing or infinite-looping.
-- [ ] A-019 R6: When `POST /api/plans/{id}/policy` fails (e.g., 400/502/503), the `merge_mode` selector reverts to the last confirmed value and displays an accessible error alert.
-- [ ] A-020 R5: When `GET /api/plans/{id}` returns 404/503/network error (or `configured: false` with no Linear key), `/plan/$id` renders a clear, recoverable error state with Retry/Refresh and navigation back to `/`.
-- [ ] A-021 R10: When `GET /api/plans` returns zero bound plans, Host Overview omits the `Plans` section cleanly and Sidebar adds no plan links.
+- [x] A-018 R7: `computeDagLayout` handles empty graphs, disconnected components, cyclic `blocked_by` references, and missing `parent_key` references without throwing or infinite-looping.
+- [x] A-019 R6: When `POST /api/plans/{id}/policy` fails (e.g., 400/502/503), the `merge_mode` selector reverts to the last confirmed value and displays an accessible error alert.
+- [x] A-020 R5: When `GET /api/plans/{id}` returns 404/503/network error (or `configured: false` with no Linear key), `/plan/$id` renders a clear, recoverable error state with Retry/Refresh and navigation back to `/`.
+- [x] A-021 R10: When `GET /api/plans` returns zero bound plans, Host Overview omits the `Plans` section cleanly and Sidebar adds no plan links.
 
 ### Code Quality
 
-- [ ] A-022 Pattern consistency: New Go and TypeScript code follows existing HexoKit conventions (type narrowing over `as` casts, `controlClass` tokens, `SectionHeading`, `useIsMobile`, `usePlansGen`, no `setInterval` polling).
-- [ ] A-023 No unnecessary duplication: Existing `ClearQueueDrawer`, `useSweep`, `PlanPill`, `Shell`, `Sidebar`, and `TopBar` primitives are reused rather than duplicated.
-- [ ] A-024 Frontend build & types: `pnpm --dir app/frontend exec tsc --noEmit` and production Vite build (`pnpm --dir app/frontend run build`) succeed with zero errors.
+- [x] A-022 Pattern consistency: New Go and TypeScript code follows existing HexoKit conventions (type narrowing over `as` casts, `controlClass` tokens, `SectionHeading`, `useIsMobile`, `usePlansGen`, no `setInterval` polling).
+- [x] A-023 No unnecessary duplication: Existing `ClearQueueDrawer`, `useSweep`, `PlanPill`, `Shell`, `Sidebar`, and `TopBar` primitives are reused rather than duplicated.
+- [x] A-024 Frontend build & types: `pnpm --dir app/frontend exec tsc --noEmit` and production Vite build (`pnpm --dir app/frontend run build`) succeed with zero errors.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/hooks/use-plan.ts:179` (`usePlan`) — `PlanProvider` migrated to `usePlanList` + `usePlanDetail` directly; `usePlan` now has zero production call sites and is referenced only by `app/frontend/src/hooks/use-plan.test.tsx`.
 
 ## Assumptions
 

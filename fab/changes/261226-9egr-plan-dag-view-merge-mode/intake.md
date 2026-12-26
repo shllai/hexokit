@@ -102,9 +102,10 @@ Implements the human-approved `docs/specs/plan-to-plan/design-mock.html` layout 
 - **Persistent Right-Side Issue Inspector (`issue-inspector.tsx`):**
   - Displays selected issue (defaults to first `human_queue` / `clear_queue` item, else first issue; clicking any node or container frame selects it).
   - Header & metadata: identifier, bucket badge, title, `kind`, `canonical_state`, `repo`, `unlock_count`, clickable `parent: <KEY>` jump button, live tab chip(s) (clicking navigates to `/$server/$window`), PR/CI link badge.
-  - Bucket reason box (`reason`, red for canceled blockers, amber for `WAITING_CAPACITY`).
+  - Bucket reason & **Explainability (`issue.explanation`)** box (Principle #7): renders `explanation.why` and `explanation.next_to_run` from `GET /api/plans/{id}` (falling back to `reason` when `explanation` is absent; red for canceled blockers, amber for `WAITING_CAPACITY`).
   - **Actions (strictly enforcing backend contracts):**
-    - `✓ Answer`: shown **only** for non-terminal `decision` and `gate` issues (never AI-owned or terminal issues, enforcing the `409` rule). Toggles an inline answer form with option buttons (from the matching `clear_queue` card when present) + markdown textarea → `POST /api/plans/{id}/issues/{key}/answer`.
+    - `✓ Answer` (on `decision`) / `✓ Approve` (on `gate`): shown **only** for non-terminal `decision` and `gate` issues (never AI-owned or terminal issues, enforcing the `409` rule). Toggles an inline answer/approval form with option buttons (from the matching `clear_queue` card when present) + markdown textarea → `POST /api/plans/{id}/issues/{key}/answer`.
+    - `✕ Reject`: shown on non-terminal `gate` issues (and any card advertising `"reject"`): opens an inline denial-reason prompt and calls `POST /api/plans/{id}/issues/{key}/reject` (`{"reason": "..."}`), recording `## Result` and transitioning the gate to `Canceled` (fail-closed on dependents). Clear Queue drawer shares the same distinct `Approve` (`answer`) vs `Reject` (`reject`) actions for gates.
     - `◆ Clear Queue`: shown when the issue is in `clear_queue`; opens the integrated `SHL-12` Clear Queue drawer focused on this issue.
     - `↺ Retry`: shown for escalated AI issues in `clear_queue` (`stuck_agent` / `upstream_drift`); calls `POST /api/plans/{id}/issues/{key}/state` with `{"state":"Ready"}`.
     - `◆ Chart in Tab` / `↗ Focus @N`: shown on non-terminal issues; navigates to existing live tab or calls `POST /api/plans/{id}/issues/{key}/chart` (using `workspaces[0]`) and navigates to the returned `/$server/$window`.

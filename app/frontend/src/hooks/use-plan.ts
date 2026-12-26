@@ -44,7 +44,7 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function unknownReason(list: PlanList, row: PlanRow, loadError: string | null): string | null {
+export function unknownReason(list: PlanList, row: PlanRow, loadError: string | null): string | null {
   if (loadError) return loadError;
   if (!list.configured) return NO_LINEAR_KEY_REASON;
   if (row.error) return row.error;

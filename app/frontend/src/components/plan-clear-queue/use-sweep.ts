@@ -108,8 +108,10 @@ export function useSweep(input: SweepInput): SweepController {
     }
   }, [isOpen]);
   useEffect(() => {
-    if (detail) dispatch({ type: "refetch", cards: detail.clear_queue, issues: detail.issues });
-  }, [detail]);
+    if (isOpen && detail) {
+      dispatch({ type: "refetch", cards: detail.clear_queue, issues: detail.issues });
+    }
+  }, [isOpen, detail]);
   useEffect(() => {
     if (isOpen && focusKey) {
       dispatch({ type: "focus", key: focusKey });

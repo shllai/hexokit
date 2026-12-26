@@ -7,7 +7,16 @@ type Pill = { count: string; tone: string; name: string; hint: string };
 
 /** An unknown count is neutral: green would claim nothing is waiting. */
 function describePill(plan: PlanQueueState): Pill | null {
-  if (!plan.row) return null;
+  if (!plan.row) {
+    if (!plan.detail) return null;
+    const count = plan.detail.clear_queue.length;
+    return {
+      count: String(count),
+      tone: count > 0 ? "border-signal-yellow text-signal-yellow" : "border-accent-green text-accent-green",
+      name: `Plan · Needs You (${count})`,
+      hint: plan.detail.project.name || "Plan",
+    };
+  }
   const known = plan.unknownReason === null ? plan.row.counts?.needs_you : undefined;
   if (known === undefined) {
     const reason = plan.unknownReason ?? "The plan could not be read";

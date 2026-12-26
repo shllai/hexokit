@@ -4,6 +4,7 @@ import {
   answerPlanIssue,
   chartPlanIssue,
   movePlanIssue,
+  rejectPlanIssue,
   safeHttpUrl,
   type BlockerCard,
   type BlockerOption,
@@ -13,6 +14,7 @@ import {
 import { controlClass } from "@/components/control";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import { Markdown } from "@/components/plan-clear-queue/markdown";
+import { formatAnswer } from "@/components/plan-clear-queue/sweep";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS, normalizeBucket } from "./plan-buckets";
 
 const BTN = `${controlClass({ variant: "wide" })} px-2.5 text-[11px]`;
@@ -34,6 +36,8 @@ export function IssueInspector({
   const [answerOpen, setAnswerOpen] = useState(false);
   const [selectedOptLabel, setSelectedOptLabel] = useState<string | null>(null);
   const [answerNote, setAnswerNote] = useState("");
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -43,6 +47,8 @@ export function IssueInspector({
     setAnswerOpen(false);
     setSelectedOptLabel(null);
     setAnswerNote("");
+    setRejectOpen(false);
+    setRejectReason("");
     setConfirmCancel(false);
     setActionError(null);
   }, [issue.identifier]);
@@ -61,13 +67,18 @@ export function IssueInspector({
   const isContainer =
     bucket === "CONTAINER" || Boolean(issue.has_sub_issues) || subIssues.length > 0;
   const isTerminal = bucket === "DONE" || bucket === "CANCELED";
+  const isGate = issue.kind === "gate";
   const card: BlockerCard | undefined = detail.clear_queue.find(
     (c) => c.key === issue.identifier,
   );
   const canAnswer =
     !isContainer &&
     !isTerminal &&
-    (issue.kind === "decision" || issue.kind === "gate");
+    (issue.kind === "decision" || isGate);
+  const canReject =
+    !isContainer &&
+    !isTerminal &&
+    (isGate || Boolean(card?.actions.includes("reject")));
   const isEscalated =
     Boolean(card) &&
     (card?.actions.includes("retry") ||
@@ -81,7 +92,7 @@ export function IssueInspector({
 
   const inlineOptions: BlockerOption[] = useMemo(() => {
     if (card && card.options.length > 0) return card.options;
-    if (issue.kind === "gate") {
+    if (isGate) {
       return [
         {
           label: "Approve",
@@ -92,7 +103,7 @@ export function IssueInspector({
       ];
     }
     return [];
-  }, [card, issue.identifier, issue.kind]);
+  }, [card, isGate, issue.identifier]);
 
   const runMutation = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -100,6 +111,8 @@ export function IssueInspector({
     try {
       await fn();
       setAnswerOpen(false);
+      setRejectOpen(false);
+      setRejectReason("");
       setConfirmCancel(false);
       onMutated?.();
     } catch (err: unknown) {
@@ -109,23 +122,40 @@ export function IssueInspector({
     }
   };
 
+  const handleOpenAnswer = () => {
+    setRejectOpen(false);
+    setConfirmCancel(false);
+    setAnswerOpen((prev) => {
+      const next = !prev;
+      if (next && isGate && selectedOptLabel === null && inlineOptions.length > 0) {
+        setSelectedOptLabel(inlineOptions[0].label);
+      }
+      return next;
+    });
+  };
+
   const handleAnswerSubmit = () => {
-    const trimmed = answerNote.trim();
     const opt = selectedOptLabel
       ? inlineOptions.find((o) => o.label === selectedOptLabel) ?? null
       : null;
-    if (!opt && !trimmed) {
+    const formatted = formatAnswer(opt, answerNote);
+    if (!formatted) {
       setActionError("Enter an answer or choose an option before saving.");
       return;
     }
-    const result = opt
-      ? trimmed
-        ? `- **Outcome:** ${opt.label}\n- **Notes:** ${trimmed.split("\n").join("\n  ")}`
-        : `- **Outcome:** ${opt.label}${opt.detail ? ` — ${opt.detail}` : ""}`
-      : `- **Outcome:** ${trimmed}`;
-    const gist = opt ? opt.label : trimmed.split("\n")[0].trim();
     void runMutation(() =>
-      answerPlanIssue(detail.project.slug_id, issue.identifier, { result, gist }),
+      answerPlanIssue(detail.project.slug_id, issue.identifier, formatted),
+    );
+  };
+
+  const handleRejectSubmit = () => {
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      setActionError("Enter a denial reason before rejecting this gate.");
+      return;
+    }
+    void runMutation(() =>
+      rejectPlanIssue(detail.project.slug_id, issue.identifier, trimmed),
     );
   };
 
@@ -172,6 +202,19 @@ export function IssueInspector({
   const unmetSet = new Set(issue.unmet_blockers ?? []);
   const doneSubCount = subIssues.filter((s) => normalizeBucket(s) === "DONE").length;
   const kindCls = KIND_BADGE_CLASS[issue.kind] ?? "text-text-secondary border-border bg-bg-inset";
+
+  const hasExplanation = Boolean(
+    issue.explanation && (issue.explanation.why || issue.explanation.next_to_run),
+  );
+  const showDistinctReason =
+    Boolean(issue.reason) &&
+    (!hasExplanation || issue.reason !== issue.explanation?.why);
+  const explanationToneClass =
+    canceledSet.size > 0
+      ? "text-signal-red"
+      : bucket === "WAITING_CAPACITY"
+        ? "text-marker-ink"
+        : "text-text-primary";
 
   return (
     <div className="flex flex-col gap-3 text-xs">
@@ -258,20 +301,36 @@ export function IssueInspector({
         </div>
       )}
 
-      {/* Bucket reason */}
-      {issue.reason && (
+      {/* Principle #7 Explainability (why + next_to_run) */}
+      {hasExplanation && issue.explanation && (
+        <div data-testid="inspector-explanation">
+          <div className="mb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+            Explainability ({detail.project.policy?.merge_mode ?? "default"})
+          </div>
+          <div className="flex flex-col gap-1 rounded-md border border-border bg-bg-inset px-2.5 py-2 font-mono text-[11px]">
+            {issue.explanation.why && (
+              <p className={`break-words ${explanationToneClass}`}>
+                <span className="text-text-secondary">Why:</span> {issue.explanation.why}
+              </p>
+            )}
+            {issue.explanation.next_to_run && (
+              <p className="break-words text-text-primary">
+                <span className="text-text-secondary">Next to run:</span>{" "}
+                {issue.explanation.next_to_run}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bucket reason fallback / extra detail */}
+      {showDistinctReason && issue.reason && (
         <div>
           <div className="mb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-text-secondary">
             Bucket Reason ({detail.project.policy?.merge_mode ?? "default"})
           </div>
           <div
-            className={`rounded-md border border-border bg-bg-inset px-2.5 py-2 font-mono text-[11px] ${
-              canceledSet.size > 0
-                ? "text-signal-red"
-                : bucket === "WAITING_CAPACITY"
-                  ? "text-marker-ink"
-                  : "text-text-primary"
-            }`}
+            className={`rounded-md border border-border bg-bg-inset px-2.5 py-2 font-mono text-[11px] ${explanationToneClass}`}
           >
             {issue.reason}
           </div>
@@ -284,14 +343,14 @@ export function IssueInspector({
         </p>
       )}
 
-      {/* Inline Answer Composer */}
+      {/* Inline Answer / Approve Composer */}
       {answerOpen && canAnswer && (
         <div
           data-testid="inspector-answer-form"
           className="flex flex-col gap-2 rounded-md border border-signal-yellow/60 bg-bg-inset p-2.5"
         >
           <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-signal-yellow">
-            Record Answer → Done
+            {isGate ? "Approve Gate → Done" : "Record Answer → Done"}
           </div>
           {inlineOptions.length > 0 && (
             <div className="flex flex-wrap gap-1">
@@ -322,7 +381,9 @@ export function IssueInspector({
             placeholder={
               selectedOptLabel
                 ? `Optional note on "${selectedOptLabel}"…`
-                : "Record ## Result markdown (writes comment + Decisions So Far + Done)…"
+                : isGate
+                  ? "Record approval note…"
+                  : "Record ## Result markdown (writes comment + Decisions So Far + Done)…"
             }
             className={`w-full resize-y rounded border border-border bg-bg-primary px-2 py-1.5 text-xs text-text-primary ${INPUT_COARSE} ${INPUT_FOCUS}`}
           />
@@ -333,7 +394,7 @@ export function IssueInspector({
               onClick={handleAnswerSubmit}
               className={`${BTN} border-accent-green/60 text-accent-green`}
             >
-              {busy ? "Saving…" : "Save Answer → Done"}
+              {busy ? "Saving…" : isGate ? "Confirm Approve → Done" : "Save Answer → Done"}
             </button>
             <button
               type="button"
@@ -347,8 +408,54 @@ export function IssueInspector({
         </div>
       )}
 
+      {/* Inline Gate Reject Composer */}
+      {rejectOpen && canReject && (
+        <div
+          role="group"
+          aria-label="Reject gate"
+          data-testid="inspector-reject-form"
+          className="flex flex-col gap-2 rounded-md border border-signal-red/60 bg-bg-inset p-2.5"
+        >
+          <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-signal-red">
+            Reject {issue.identifier} → Canceled
+          </div>
+          <p className="text-[11px] text-text-secondary">
+            Rejecting sets this gate to <code>Canceled</code> and pauses downstream dependents
+            (fail-closed).
+          </p>
+          <textarea
+            rows={2}
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="Why is this gate denied?"
+            className={`w-full resize-y rounded border border-border bg-bg-primary px-2 py-1.5 text-xs text-text-primary ${INPUT_COARSE} ${INPUT_FOCUS}`}
+          />
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setRejectOpen(false);
+                setRejectReason("");
+              }}
+              className={BTN}
+            >
+              Keep
+            </button>
+            <button
+              type="button"
+              disabled={busy || rejectReason.trim() === ""}
+              onClick={handleRejectSubmit}
+              className={`${BTN} border-signal-red/60 text-signal-red disabled:opacity-45`}
+            >
+              {busy ? "Rejecting…" : "Confirm Reject"}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 2-step Cancel confirmation */}
-      {confirmCancel && !isContainer && !isTerminal && (
+      {confirmCancel && !isContainer && !isTerminal && !isGate && (
         <div
           role="group"
           aria-label="Confirm cancel"
@@ -391,10 +498,25 @@ export function IssueInspector({
             <button
               type="button"
               disabled={busy}
-              onClick={() => setAnswerOpen((v) => !v)}
+              onClick={handleOpenAnswer}
               className={`${BTN} border-accent-green/60 text-accent-green`}
             >
-              ✓ Answer
+              {isGate ? "✓ Approve" : "✓ Answer"}
+            </button>
+          )}
+          {canReject && !rejectOpen && (
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="inspector-reject-btn"
+              onClick={() => {
+                setAnswerOpen(false);
+                setConfirmCancel(false);
+                setRejectOpen(true);
+              }}
+              className={`${BTN} border-signal-red/60 text-signal-red`}
+            >
+              ✕ Reject
             </button>
           )}
           {card && (
@@ -461,7 +583,7 @@ export function IssueInspector({
               ⏸ Ready → Backlog
             </button>
           )}
-          {!isContainer && !isTerminal && !confirmCancel && (
+          {!isContainer && !isTerminal && !isGate && !confirmCancel && (
             <button
               type="button"
               disabled={busy}

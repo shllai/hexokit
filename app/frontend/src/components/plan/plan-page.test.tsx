@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   refreshPlan: vi.fn(),
   updatePlanPolicy: vi.fn(),
   answerPlanIssue: vi.fn(),
+  rejectPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
   chartPlanIssue: vi.fn(),
 }));
@@ -35,6 +36,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
   refreshPlan: mocks.refreshPlan,
   updatePlanPolicy: mocks.updatePlanPolicy,
   answerPlanIssue: mocks.answerPlanIssue,
+  rejectPlanIssue: mocks.rejectPlanIssue,
   movePlanIssue: mocks.movePlanIssue,
   chartPlanIssue: mocks.chartPlanIssue,
 }));
@@ -220,6 +222,23 @@ function sampleDetail(mergeMode = "merge-auto"): PlanDetail {
         canonical_state: "Ready",
         bucket: "WAITING_CAPACITY",
         reason: "review_cap 2 reached",
+        explanation: {
+          why: "held by review_cap 2 reached",
+          next_to_run: "merge or close an open PR to free review capacity",
+        },
+      }),
+      makeIssue("SHL-18", {
+        kind: "gate",
+        actor: "human",
+        repo: "",
+        canonical_state: "Ready",
+        bucket: "HITL_ACTIONABLE",
+        unlock_count: 1,
+        reason: "unblocked gate (ready for human)",
+        explanation: {
+          why: "unblocked gate awaiting human authorization",
+          next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
+        },
       }),
       makeIssue("SHL-21", { kind: "research", canonical_state: "Ready", bucket: "AI_READY" }),
       makeIssue("SHL-9", {
@@ -264,6 +283,7 @@ beforeEach(() => {
     unreadable: [],
   });
   mocks.answerPlanIssue.mockResolvedValue({ woke: [], unreadable: [] });
+  mocks.rejectPlanIssue.mockResolvedValue({ woke: [], unreadable: [] });
   mocks.movePlanIssue.mockResolvedValue({ woke: [], unreadable: [] });
 });
 
@@ -343,7 +363,7 @@ describe("PlanPage", () => {
     fireEvent.click(within(inspector).getByText("Save Answer → Done"));
     await waitFor(() =>
       expect(mocks.answerPlanIssue).toHaveBeenCalledWith("573761b6c268", "SHL-14", {
-        result: "- **Outcome:** Approve & build — Proceed",
+        result: "- **Outcome:** Approve & build",
         gist: "Approve & build",
       }),
     );
@@ -358,6 +378,45 @@ describe("PlanPage", () => {
     expect(within(inspector).getByText("Sub-Issues (1/2 Done)")).toBeInTheDocument();
     expect(within(inspector).queryByText("✓ Answer")).toBeNull();
     expect(within(inspector).queryByText("✕ Cancel")).toBeNull();
+  });
+
+  it("renders issue.explanation (why + next_to_run) and wires gate Approve vs Reject", async () => {
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("issue-inspector")).toBeInTheDocument());
+    const inspector = screen.getByTestId("issue-inspector");
+
+    // Select WAITING_CAPACITY node SHL-22 -> renders Why and Next to run
+    fireEvent.click(screen.getByTestId("dag-node-SHL-22"));
+    const exp = within(inspector).getByTestId("inspector-explanation");
+    expect(exp).toHaveTextContent("Why: held by review_cap 2 reached");
+    expect(exp).toHaveTextContent(
+      "Next to run: merge or close an open PR to free review capacity",
+    );
+
+    // Select gate SHL-18 -> shows distinct Approve and Reject, omits redundant Cancel
+    fireEvent.click(screen.getByTestId("dag-node-SHL-18"));
+    expect(within(inspector).getByText("✓ Approve")).toBeInTheDocument();
+    expect(within(inspector).getByTestId("inspector-reject-btn")).toBeInTheDocument();
+    expect(within(inspector).queryByText("✕ Cancel")).toBeNull();
+
+    // Open Reject form, validate non-empty reason requirement, then submit
+    fireEvent.click(within(inspector).getByTestId("inspector-reject-btn"));
+    const rejectForm = within(inspector).getByTestId("inspector-reject-form");
+    const confirmBtn = within(rejectForm).getByRole("button", { name: "Confirm Reject" });
+    expect(confirmBtn).toBeDisabled();
+
+    fireEvent.change(within(rejectForm).getByPlaceholderText("Why is this gate denied?"), {
+      target: { value: "Scope exceeds budget" },
+    });
+    expect(confirmBtn).toBeEnabled();
+    fireEvent.click(confirmBtn);
+    await waitFor(() =>
+      expect(mocks.rejectPlanIssue).toHaveBeenCalledWith(
+        "573761b6c268",
+        "SHL-18",
+        "Scope exceeds budget",
+      ),
+    );
   });
 
   it("toggles Project Map drawer and refetches on /ws/state event: plans without polling", async () => {
@@ -395,9 +454,18 @@ describe("PlanPage", () => {
     expect(screen.getByTestId("mobile-graph-waves")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText(/SHL-14 ·/));
-    expect(screen.getByTestId("mobile-issue-inspector")).toBeInTheDocument();
+    const sheet = screen.getByTestId("mobile-issue-inspector");
+    expect(sheet).toBeInTheDocument();
+    // Gate SHL-18 / SHL-22 explanation also renders inside Mobile Inspector
     fireEvent.click(screen.getByLabelText("Close inspector"));
     await act(async () => {});
     expect(screen.queryByTestId("mobile-issue-inspector")).toBeNull();
+
+    // Verify explanation renders in Mobile Inspector when tapping SHL-22
+    fireEvent.click(screen.getByText(/SHL-22 ·/));
+    const mobileSheet = screen.getByTestId("mobile-issue-inspector");
+    expect(within(mobileSheet).getByTestId("inspector-explanation")).toHaveTextContent(
+      "Next to run: merge or close an open PR to free review capacity",
+    );
   });
 });
