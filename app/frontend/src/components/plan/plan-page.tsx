@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   getPlan,
@@ -34,8 +34,8 @@ import { MobilePlanView } from "./mobile-plan-view";
 import {
   BUCKET_META,
   computeBucketCounts,
+  FRONTIER_FILTER_GROUPS,
   normalizeBucket,
-  PLAN_BUCKETS_ORDER,
 } from "./plan-buckets";
 import { PlanMapDrawer } from "./plan-map-drawer";
 
@@ -117,6 +117,7 @@ function PlanPageContent({ planId }: { planId: string }) {
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [filterBucket, setFilterBucket] = useState<PlanBucket | "ALL">("ALL");
+  const [showEmptyBuckets, setShowEmptyBuckets] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
   const [savingPolicy, setSavingPolicy] = useState(false);
@@ -252,6 +253,27 @@ function PlanPageContent({ planId }: { planId: string }) {
     [detail?.issues],
   );
 
+  const emptyBucketCount = useMemo(
+    () =>
+      FRONTIER_FILTER_GROUPS.reduce(
+        (acc, group) =>
+          acc + group.buckets.filter((bk) => counts[bk] === 0 && filterBucket !== bk).length,
+        0,
+      ),
+    [counts, filterBucket],
+  );
+
+  const visibleFilterGroups = useMemo(
+    () =>
+      FRONTIER_FILTER_GROUPS.map((group) => ({
+        ...group,
+        buckets: group.buckets.filter(
+          (bk) => showEmptyBuckets || counts[bk] > 0 || filterBucket === bk,
+        ),
+      })).filter((group) => group.buckets.length > 0),
+    [counts, filterBucket, showEmptyBuckets],
+  );
+
   const openReviewPRs = useMemo(
     () =>
       (detail?.issues ?? []).filter(
@@ -333,11 +355,12 @@ function PlanPageContent({ planId }: { planId: string }) {
         }
       >
         <main
+          style={{ gridArea: "content" }}
           className={`flex h-full min-h-0 flex-col ${
             !isMobile
               ? "overflow-hidden rounded-md rk-card-border bg-bg-primary"
               : "overflow-hidden bg-bg-primary"
-          }`}
+          }${sidebarResizing ? " pointer-events-none select-none" : ""}`}
         >
           {loading && !detail ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-xs text-text-secondary">
@@ -402,19 +425,18 @@ function PlanPageContent({ planId }: { planId: string }) {
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-chrome px-3 py-1.5 font-mono text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-text-secondary">Plan:</span>
-                  <h1 className="text-[12.5px] font-bold text-text-primary">
-                    {detail.project.name}
-                  </h1>
                   {detail.workspaces.length > 0 ? (
                     detail.workspaces.map((ws) => (
                       <Link
                         key={ws}
                         to="/$server"
                         params={{ server: ws }}
-                        className="rounded-full border border-accent-green/55 bg-accent-green/10 px-2 py-0.5 text-[10.5px] font-semibold text-accent-green hover:border-accent-green"
+                        data-testid={`plan-workspace-chip-${ws}`}
+                        title={`Bound workspace ${ws} (@rk_srv_plan_project)`}
+                        className="inline-flex items-center gap-1 rounded-full border border-accent-green/55 bg-accent-green/10 px-2 py-0.5 text-[10.5px] font-semibold text-accent-green hover:border-accent-green"
                       >
-                        @rk_srv_plan_project · {ws}
+                        <span aria-hidden="true">⊞</span>
+                        {ws}
                       </Link>
                     ))
                   ) : (
@@ -456,7 +478,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                     className={`${controlClass({ variant: "wide" })} px-2.5 text-[11px] font-bold ${
                       needsYouCount > 0
                         ? "border-signal-yellow text-signal-yellow"
-                        : "border-accent-green text-accent-green"
+                        : "border-border text-text-secondary"
                     }`}
                   >
                     Needs You ({needsYouCount})
@@ -509,51 +531,88 @@ function PlanPageContent({ planId }: { planId: string }) {
               {/* Frontier Filter Strip + Capacity Pill */}
               <div
                 data-testid="frontier-strip"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-card px-3 py-1.5"
+                className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 border-b border-border bg-bg-card px-2.5 py-1.5"
               >
                 <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     aria-pressed={filterBucket === "ALL"}
                     onClick={() => setFilterBucket("ALL")}
-                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10.5px] transition-colors ${
+                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] tracking-[-0.02em] transition-colors ${
                       filterBucket === "ALL"
                         ? "border-accent-green bg-bg-well text-text-primary"
                         : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
                     }`}
                   >
-                    <span className="h-1.5 w-1.5 rounded-full bg-text-primary" />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-primary" />
                     All <strong>{detail.issues.length}</strong>
                   </button>
-                  {PLAN_BUCKETS_ORDER.map((bk) => {
-                    const meta = BUCKET_META[bk];
-                    const active = filterBucket === bk;
-                    return (
-                      <button
-                        key={bk}
-                        type="button"
-                        data-testid={`bucket-chip-${bk}`}
-                        aria-pressed={active}
-                        onClick={() => setFilterBucket(active ? "ALL" : bk)}
-                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10.5px] transition-colors ${
-                          active
-                            ? "border-accent-green bg-bg-well text-text-primary"
-                            : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
-                        }`}
-                      >
+                  {visibleFilterGroups.map((group, groupIdx) => (
+                    <Fragment key={group.id}>
+                      {groupIdx > 0 && (
                         <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{ background: meta.color }}
+                          aria-hidden="true"
+                          data-testid="frontier-group-divider"
+                          className="mx-0.5 h-3.5 shrink-0 border-l border-border"
                         />
-                        {meta.short} <strong>{counts[bk]}</strong>
-                      </button>
-                    );
-                  })}
+                      )}
+                      <div
+                        role="group"
+                        aria-label={`${group.label} status filters`}
+                        data-testid={`frontier-group-${group.id}`}
+                        className="inline-flex flex-wrap items-center gap-1"
+                      >
+                        {group.buckets.map((bk) => {
+                          const meta = BUCKET_META[bk];
+                          const active = filterBucket === bk;
+                          const isZero = counts[bk] === 0;
+                          return (
+                            <button
+                              key={bk}
+                              type="button"
+                              data-testid={`bucket-chip-${bk}`}
+                              aria-pressed={active}
+                              onClick={() => setFilterBucket(active ? "ALL" : bk)}
+                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] tracking-[-0.02em] transition-colors ${
+                                active
+                                  ? "border-accent-green bg-bg-well text-text-primary"
+                                  : isZero
+                                    ? "border-border/70 bg-bg-card text-text-secondary opacity-65 hover:border-accent hover:text-text-primary hover:opacity-100"
+                                    : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
+                              }`}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ background: meta.color }}
+                              />
+                              {meta.short} <strong>{counts[bk]}</strong>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </Fragment>
+                  ))}
+                  {emptyBucketCount > 0 && (
+                    <button
+                      type="button"
+                      data-testid="frontier-empty-toggle"
+                      aria-expanded={showEmptyBuckets}
+                      aria-label={
+                        showEmptyBuckets
+                          ? "Hide empty status buckets"
+                          : `Show ${emptyBucketCount} empty status buckets`
+                      }
+                      onClick={() => setShowEmptyBuckets((v) => !v)}
+                      className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-border bg-bg-inset px-1.5 py-0.5 font-mono text-[10px] tracking-[-0.02em] text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
+                    >
+                      {showEmptyBuckets ? "Hide empty" : `+${emptyBucketCount} empty`}
+                    </button>
+                  )}
                 </div>
 
                 <div
                   data-testid="plan-capacity-pill"
-                  className={`rounded border border-dashed bg-bg-inset px-2 py-1 font-mono text-[10.5px] font-semibold ${
+                  className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-[-0.02em] ${
                     capFull
                       ? "border-marker-ink text-marker-ink"
                       : "border-border text-text-secondary"

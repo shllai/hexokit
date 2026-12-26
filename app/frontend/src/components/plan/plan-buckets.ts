@@ -13,6 +13,31 @@ export const PLAN_BUCKETS_ORDER: readonly PlanBucket[] = [
   "CANCELED",
 ] as const;
 
+export interface FrontierBucketGroup {
+  id: "active" | "queued" | "terminal";
+  label: string;
+  buckets: readonly PlanBucket[];
+}
+
+/** Semantic status tiers for the desktop Frontier Filter Strip (excludes structural CONTAINER frames). */
+export const FRONTIER_FILTER_GROUPS: readonly FrontierBucketGroup[] = [
+  {
+    id: "active",
+    label: "Active",
+    buckets: ["HITL_ACTIONABLE", "AI_RUNNING", "IN_REVIEW", "AI_READY"],
+  },
+  {
+    id: "queued",
+    label: "Queued",
+    buckets: ["WAITING_CAPACITY", "BLOCKED", "BACKLOG"],
+  },
+  {
+    id: "terminal",
+    label: "Terminal",
+    buckets: ["DONE", "CANCELED"],
+  },
+] as const;
+
 export interface BucketMeta {
   bucket: PlanBucket;
   label: string;
