@@ -524,7 +524,8 @@ func TestPool_UnsupportedFallbackAndAutoUpgrade(t *testing.T) {
 			binPath := installFakeBinary(t, dir, bin, mode)
 			t.Setenv("PATH", dir)
 
-			p := NewPool(Options{HandshakeTimeout: 60 * time.Millisecond})
+			// Allow headroom for -race binary startup on loaded CI runners (still well under unsupported-hang's 5s sleep).
+			p := NewPool(Options{HandshakeTimeout: 500 * time.Millisecond})
 			t.Cleanup(func() { _ = p.Close() })
 
 			// First call probes, fails handshake, caches unsupported, and falls back to cold exec.
