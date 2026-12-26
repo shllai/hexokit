@@ -1363,7 +1363,7 @@ $ <span class="k">xk plan clear</span>
       (1) Agent tab exits / escalates → <code>xk operator wake</code> ·
       (2) PR opens / CI greens / merges → operator check wakes <code>tick</code> ·
       (3) Human runs <code>xk plan clear/answer</code> or clicks Web Inbox → immediate wake ·
-      (4) Human edits directly in Linear web/phone → 1 cheap <code>project.updatedAt</code> check on the operator clock.
+      (4) Human edits directly in Linear web/phone → 1 cheap revision probe (<code>max(project, newest issue, newest comment updatedAt)</code>) on the operator clock.
     </div>
   </section>
 
