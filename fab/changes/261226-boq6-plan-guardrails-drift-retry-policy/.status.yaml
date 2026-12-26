@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-26T03:06:42Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T03:13:55Z", first_started_at: "2026-12-26T03:06:42Z", active_s: 135}
     apply: {started_at: "2026-12-26T03:13:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:34:36Z", first_started_at: "2026-12-26T03:13:55Z", active_s: 1241}
     review: {started_at: "2026-12-26T03:34:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:47:50Z", first_started_at: "2026-12-26T03:34:36Z", active_s: 794}
-    hydrate: {started_at: "2026-12-26T03:47:50Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T03:47:50Z"}
+    hydrate: {started_at: "2026-12-26T03:47:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:49:44Z", first_started_at: "2026-12-26T03:47:50Z", active_s: 114}
+    ship: {started_at: "2026-12-26T03:49:44Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T03:49:44Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 2968
+    deleted: 116
+    net: 2852
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 2381
+        deleted: 116
+        net: 2265
     tests:
-        added: 0
+        added: 1106
         deleted: 0
-        net: 0
-    computed_at: "2026-12-26T03:34:36Z"
-    computed_at_stage: apply
+        net: 1106
+    computed_at: "2026-12-26T03:49:44Z"
+    computed_at_stage: hydrate
+summary: Add Plan Machine xk plan propose, upstream Result drift pause, extended retry/xk plan retry, and POST /api/plans/{id}/policy
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-26T03:47:50Z
+last_updated: 2026-12-26T03:49:44Z

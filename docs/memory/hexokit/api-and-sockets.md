@@ -176,6 +176,7 @@ never makes its first control-plane poll.
 | `/api/plans/{id}` | GET | One plan: project, bound workspaces, issues with bucket, blockers, `## Result`, tabs and PR, the ranked `human_queue`, and `clear_queue`, its blocker cards |
 | `/api/plans/{id}/bind` | POST | Bind a running workspace: body `{"server"}` → `{workspace, slug_id, name, previous}`; `403` for `rk-daemon`, `404` for a server that is not running |
 | `/api/plans/{id}/refresh` | POST | Refetch the plan from Linear, start a PR status refresh, return the plan detail |
+| `/api/plans/{id}/policy` | POST | Partial-merge `Project.content ## Policy` (`authority`, `merge_mode`, `review_cap`, `default_repo`, strict JSON) under the shared per-project content lock, invalidate cache, announce `event: plans`, wake/tick bound workspaces → `{project_slug, policy, woke, unreadable}` |
 | `/api/plans/{id}/issues/{key}/answer` | POST | Answer an open `decision` or `gate`: body `{"result", "gist"?}` → `{issue, state, result, woke, unreadable}`; `409` otherwise. Like `state`, it starts a background plan tick in each bound workspace |
 | `/api/plans/{id}/issues/{key}/state` | POST | Body `{"state"}`: `Backlog`, `Ready` (or `Todo`), `Needs Input` or `Canceled` → `{issue, state, woke, unreadable}` |
 | `/api/plans/{id}/issues/{key}/chart` | POST | Focus the issue's tab or open a charting tab: optional body `{"server"?, "session"?, "agent_preset"?}` → `{server, session, window_id, created}` |
