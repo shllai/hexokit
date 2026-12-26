@@ -170,7 +170,7 @@ export function MobilePlanView({
             className={`${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] shrink-0 px-2 font-mono text-[10.5px] font-bold ${
               needsYouCount > 0
                 ? "border-signal-yellow text-signal-yellow"
-                : "border-accent-green text-accent-green"
+                : "border-border text-text-secondary"
             }`}
           >
             Needs You ({needsYouCount})

@@ -18,9 +18,11 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
 
   /**
    * Proves: Host Overview and Sidebar expose navigation into `/plan/$id`, and
-   * `/plan/$id` renders the Plan TopBar heading, all 10 Plan Machine bucket
-   * chips, the `SHL-9` `CONTAINER` frame with live sub-issue progress, and
-   * `WAITING_CAPACITY` treatment.
+   * `/plan/$id` renders the Plan TopBar heading, cleaned-up Plan Header, the
+   * 9-bucket Option A Frontier Strip (grouped into Active/Queued/Terminal with
+   * no `CONTAINER` filter chip and single-row fit at 1280px), the `SHL-9`
+   * `CONTAINER` frame with live sub-issue progress, and `WAITING_CAPACITY`
+   * treatment.
    *
    * Steps:
    * 1. Mock the Plan Machine APIs and open `/` (Host Overview).
@@ -28,10 +30,14 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    *    navigate to `/plan/573761b6c268`.
    * 3. Assert the TopBar renders `Plan: Plan to Plan`, the Sidebar shows the
    *    active `Plan` link (`aria-current="page"`) and `Needs You (3)` badge,
-   *    all 10 bucket filter chips render, `SHL-9` shows `1/2 sub-issues Done`,
-   *    and `SHL-22` appears in `WAITING_CAPACITY`.
+   *    and `plan-header` shows the clean workspace chip without `@rk_srv_plan_project`
+   *    or duplicate `Plan:` heading.
+   * 4. Assert the 9 status bucket filter chips render in 3 semantic tiers with
+   *    2 dividers, `bucket-chip-CONTAINER` is absent, `plan-capacity-pill` shares
+   *    the same row as `All`, `SHL-9` shows `1/2 sub-issues Done`, and `SHL-22`
+   *    appears in `WAITING_CAPACITY`.
    */
-  test("navigates from Host Overview and renders 10-bucket DAG with CONTAINER and WAITING_CAPACITY", async ({
+  test("navigates from Host Overview and renders grouped 9-bucket DAG with CONTAINER and WAITING_CAPACITY", async ({
     page,
   }) => {
     await mockPlanDag(page);
@@ -52,14 +58,26 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     );
     await expect(page.getByTestId(`sidebar-plan-needs-${PLAN_SERVER}`)).toHaveText("Needs You (3)");
 
+    const header = page.getByTestId("plan-header");
+    await expect(header).not.toContainText("@rk_srv_plan_project");
+    await expect(header.getByRole("heading")).toHaveCount(0);
+    await expect(header.getByTestId(`plan-workspace-chip-${PLAN_SERVER}`)).toContainText(
+      PLAN_SERVER,
+    );
+
+    await expect(page.getByTestId("bucket-chip-CONTAINER")).toHaveCount(0);
+    await expect(page.getByTestId("frontier-group-active")).toBeVisible();
+    await expect(page.getByTestId("frontier-group-queued")).toBeVisible();
+    await expect(page.getByTestId("frontier-group-terminal")).toBeVisible();
+    await expect(page.getByTestId("frontier-group-divider")).toHaveCount(2);
+
     for (const bk of [
       "HITL_ACTIONABLE",
-      "AI_READY",
       "AI_RUNNING",
       "IN_REVIEW",
+      "AI_READY",
       "WAITING_CAPACITY",
       "BLOCKED",
-      "CONTAINER",
       "BACKLOG",
       "DONE",
       "CANCELED",
@@ -67,8 +85,158 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       await expect(page.getByTestId(`bucket-chip-${bk}`)).toBeVisible();
     }
 
+    const allBox = await page
+      .getByTestId("frontier-strip")
+      .getByRole("button", { name: /^All / })
+      .boundingBox();
+    const capBox = await page.getByTestId("plan-capacity-pill").boundingBox();
+    expect(allBox).not.toBeNull();
+    expect(capBox).not.toBeNull();
+    expect(Math.abs(capBox!.y - allBox!.y)).toBeLessThan(10);
+
     await expect(page.getByTestId("container-frame-SHL-9")).toContainText("1/2 sub-issues Done");
     await expect(page.getByTestId("dag-node-SHL-22")).toContainText("Wait Cap");
+  });
+
+  /**
+   * Proves: collapsing and re-expanding the desktop sidebar on `/plan/$id` keeps
+   * `<main>`, `[data-testid="dag-viewport"]`, and `[data-testid="issue-inspector"]`
+   * visible with non-zero bounding width and expands `<main>` and the DAG
+   * viewport to fill the freed horizontal space.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` at `1280x800` with the sidebar open and record
+   *    the bounding widths of `<main>`, `dag-viewport`, and `issue-inspector`.
+   * 2. Click `Toggle navigation` to collapse the sidebar and wait for the
+   *    sidebar aside to unmount and the layout transition to settle.
+   * 3. Assert `<main>`, `dag-viewport`, and `issue-inspector` remain visible with
+   *    non-zero widths and that `<main>` and `dag-viewport` expanded by >150px.
+   * 4. Click `Toggle navigation` to re-expand the sidebar and assert all three
+   *    remain visible and `<main>` returns to its initial open-sidebar width.
+   */
+  test("keeps /plan/$id visible and expands to fill freed space when sidebar collapses and re-expands", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("hexokit-sidebar-open", "true");
+    });
+    await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const main = page.locator("main");
+    const viewport = page.getByTestId("dag-viewport");
+    const inspector = page.getByTestId("issue-inspector");
+    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+
+    await expect(sidebar).toBeVisible({ timeout: 10_000 });
+    await expect(viewport).toBeVisible();
+    await expect(inspector).toBeVisible();
+
+    const openMain = await main.boundingBox();
+    const openViewport = await viewport.boundingBox();
+    const openInspector = await inspector.boundingBox();
+    expect(openMain && openMain.width).toBeGreaterThan(800);
+    expect(openViewport && openViewport.width).toBeGreaterThan(400);
+    expect(openInspector && openInspector.width).toBeGreaterThan(250);
+
+    await page.getByRole("button", { name: "Toggle navigation" }).click();
+    await expect(sidebar).toBeHidden();
+
+    // Wait for Shell's 150ms grid-template-columns collapse transition to complete.
+    await expect
+      .poll(async () => (await main.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(openMain!.width + 150);
+
+    await expect(main).toBeVisible();
+    await expect(viewport).toBeVisible();
+    await expect(inspector).toBeVisible();
+
+    const collapsedViewport = await viewport.boundingBox();
+    const collapsedInspector = await inspector.boundingBox();
+    expect(collapsedViewport && collapsedViewport.width).toBeGreaterThan(
+      openViewport!.width + 150,
+    );
+    expect(collapsedInspector && collapsedInspector.width).toBeGreaterThan(250);
+
+    await page.getByRole("button", { name: "Toggle navigation" }).click();
+    await expect(sidebar).toBeVisible();
+
+    await expect
+      .poll(async () => Math.abs(((await main.boundingBox())?.width ?? 0) - openMain!.width))
+      .toBeLessThan(8);
+    await expect(viewport).toBeVisible();
+    await expect(inspector).toBeVisible();
+  });
+
+  /**
+   * Proves: when buckets have zero issues, the Option A Frontier Strip folds
+   * them behind `+N empty` (`aria-expanded`), keeps a single row with
+   * `plan-capacity-pill` at 1280px, reveals them inline in their semantic tiers
+   * on click, preserves a selected zero-count chip on collapse, and renders
+   * `Needs You (0)` in quiet neutral styling.
+   *
+   * Steps:
+   * 1. Mock a sparse plan with zero issues in `HITL_ACTIONABLE`,
+   *    `WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`, and `CANCELED`, and open
+   *    `/plan/573761b6c268`.
+   * 2. Assert `plan-header-needs-you` renders `Needs You (0)` without green
+   *    accent, only Active and Terminal groups render with 1 divider, `+5 empty`
+   *    is collapsed, and `plan-capacity-pill` stays on the same row as `All`.
+   * 3. Click `+5 empty` and assert Queued group + all zero-count chips appear
+   *    with 2 dividers and `aria-expanded="true"`.
+   * 4. Select `BLOCKED` and click `Hide empty`, asserting `bucket-chip-BLOCKED`
+   *    stays rendered while other zero-count chips hide (`+4 empty`).
+   */
+  test("folds zero-count buckets behind +N empty, preserves selected empty chip, and tones down Needs You (0)", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, {
+      excludeBuckets: [
+        "HITL_ACTIONABLE",
+        "WAITING_CAPACITY",
+        "BLOCKED",
+        "BACKLOG",
+        "CANCELED",
+      ],
+    });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const strip = page.getByTestId("frontier-strip");
+    await expect(strip).toBeVisible({ timeout: 10_000 });
+
+    const needsYou = page.getByTestId("plan-header-needs-you");
+    await expect(needsYou).toHaveText("Needs You (0)");
+    await expect(needsYou).not.toHaveClass(/text-accent-green/);
+
+    await expect(page.getByTestId("frontier-group-active")).toBeVisible();
+    await expect(page.getByTestId("frontier-group-queued")).toHaveCount(0);
+    await expect(page.getByTestId("frontier-group-terminal")).toBeVisible();
+    await expect(page.getByTestId("frontier-group-divider")).toHaveCount(1);
+    await expect(page.getByTestId("bucket-chip-CONTAINER")).toHaveCount(0);
+
+    const toggle = page.getByTestId("frontier-empty-toggle");
+    await expect(toggle).toHaveText("+5 empty");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    const allBox = await strip.getByRole("button", { name: /^All / }).boundingBox();
+    const capBox = await page.getByTestId("plan-capacity-pill").boundingBox();
+    expect(allBox).not.toBeNull();
+    expect(capBox).not.toBeNull();
+    expect(Math.abs(capBox!.y - allBox!.y)).toBeLessThan(10);
+
+    await toggle.click();
+    await expect(toggle).toHaveText("Hide empty");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("frontier-group-queued")).toBeVisible();
+    await expect(page.getByTestId("frontier-group-divider")).toHaveCount(2);
+    await expect(page.getByTestId("bucket-chip-BLOCKED")).toBeVisible();
+
+    await page.getByTestId("bucket-chip-BLOCKED").click();
+    await expect(page.getByTestId("bucket-chip-BLOCKED")).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect(page.getByTestId("bucket-chip-BLOCKED")).toBeVisible();
+    await expect(page.getByTestId("bucket-chip-BACKLOG")).toHaveCount(0);
+    await expect(toggle).toHaveText("+4 empty");
   });
 
   /**

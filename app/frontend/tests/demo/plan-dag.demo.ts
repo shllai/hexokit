@@ -18,10 +18,10 @@ import { mockPlanDag, PLAN_ID } from "../e2e/_plan-dag-mock";
 const READY_TIMEOUT = 30_000;
 
 /**
- * Proves: Host Overview navigates into `/plan/$id`, desktop shows the
- * 10-bucket DAG with `CONTAINER` frames, changing `merge_mode` updates
- * stacked edges live, Inspector shows explainability & gate Reject alongside
- * Clear Queue, and 375px mobile provides `Frontier | Graph` + Mobile Inspector.
+ * Proves: Host Overview navigates into `/plan/$id`, desktop shows the grouped
+ * Option A DAG with `CONTAINER` frames, changing `merge_mode` updates stacked
+ * edges live, Inspector shows explainability & gate Reject alongside Clear
+ * Queue, and 375px mobile provides `Frontier | Graph` + Mobile Inspector.
  *
  * Steps:
  * 1. Mock the Plan Machine APIs and open `/` (Host Overview); on desktop
