@@ -174,12 +174,6 @@ func fingerprintExcludingSet(states map[string]string, exclude map[string]bool) 
 	return Fingerprint(view)
 }
 
-// ActionableTransition reports whether a pane moving from prev to cur (cur ""
-// = the pane vanished) needs the wake target's attention.
-func ActionableTransition(prev, cur string) bool {
-	return actionableTransition(prev, cur)
-}
-
 // actionableTransition reports whether a pane moving from prev to cur (cur ""
 // = the pane vanished) needs the wake target's attention. `active` is the one
 // state an agent enters on its own without needing anyone; every other value
@@ -189,12 +183,6 @@ func actionableTransition(prev, cur string) bool {
 		return false
 	}
 	return cur != tmux.AgentStateActive.String()
-}
-
-// ClassifyDiff reports whether any pane in the union of two fingerprints
-// underwent an actionable transition.
-func ClassifyDiff(prevFP, curFP string) bool {
-	return classifyDiff(prevFP, curFP)
 }
 
 // classifyDiff reports whether any pane in the union of two fingerprints

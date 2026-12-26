@@ -9,10 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/cron"
 	"hexokit/internal/fsatomic"
 	"hexokit/internal/validate"
 )
@@ -27,10 +26,10 @@ const (
 
 	// DefaultWakeReason is used when no wake reason is supplied or a stored
 	// wake reason cannot be normalized.
-	DefaultWakeReason = "manual"
+	DefaultWakeReason = cron.DefaultWakeReason
 
 	// MaxWakeReasonRunes bounds a wake trigger reason.
-	MaxWakeReasonRunes = 120
+	MaxWakeReasonRunes = cron.MaxWakeReasonRunes
 )
 
 // WakeEntry is one pending workspace (or HostScope) trigger inside host.wake.
@@ -52,22 +51,10 @@ func HostWakePath() (string, error) {
 	return filepath.Join(root, stateSubdir, HostWakeFileName), nil
 }
 
-// NormalizeWakeReason trims reason, maps empty to DefaultWakeReason, and
-// rejects control characters or strings exceeding MaxWakeReasonRunes.
+// NormalizeWakeReason delegates to cron.NormalizeWakeReason so wake reason
+// validation has a single source of truth.
 func NormalizeWakeReason(reason string) (string, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return DefaultWakeReason, nil
-	}
-	for _, r := range reason {
-		if unicode.IsControl(r) {
-			return "", errors.New("wake reason must not contain control characters")
-		}
-	}
-	if utf8.RuneCountInString(reason) > MaxWakeReasonRunes {
-		return "", fmt.Errorf("wake reason must be at most %d characters", MaxWakeReasonRunes)
-	}
-	return reason, nil
+	return cron.NormalizeWakeReason(reason)
 }
 
 func normalizeWakeScope(workspace string) (string, error) {

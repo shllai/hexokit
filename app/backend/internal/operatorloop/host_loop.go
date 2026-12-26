@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -78,12 +79,13 @@ type HostLoop struct {
 	wakeCh chan struct{}
 	stepMu sync.Mutex
 
-	wsMu         sync.Mutex
-	wsLocks      map[string]*sync.Mutex
-	sweptLegacy  map[string]bool
-	pendingWakes map[string]operator.WakeEntry
-	lastCheckAt  time.Time
-	nextCheckAt  time.Time
+	wsMu          sync.Mutex
+	wsLocks       map[string]*sync.Mutex
+	sweptLegacy   map[string]bool
+	pendingWakes  map[string]operator.WakeEntry
+	pendingPasses map[string]*PassRecord
+	lastCheckAt   time.Time
+	nextCheckAt   time.Time
 
 	startOnce sync.Once
 	doneCh    chan struct{}
@@ -158,13 +160,14 @@ func NewHostLoop(deps HostLoopDeps) *HostLoop {
 		deps.CheckMax = HostLoopMax
 	}
 	return &HostLoop{
-		deps:         deps,
-		createdAt:    deps.Now().UTC(),
-		wakeCh:       make(chan struct{}, 1),
-		wsLocks:      map[string]*sync.Mutex{},
-		sweptLegacy:  map[string]bool{},
-		pendingWakes: map[string]operator.WakeEntry{},
-		doneCh:       make(chan struct{}),
+		deps:          deps,
+		createdAt:     deps.Now().UTC(),
+		wakeCh:        make(chan struct{}, 1),
+		wsLocks:       map[string]*sync.Mutex{},
+		sweptLegacy:   map[string]bool{},
+		pendingWakes:  map[string]operator.WakeEntry{},
+		pendingPasses: map[string]*PassRecord{},
+		doneCh:        make(chan struct{}),
 	}
 }
 
@@ -251,23 +254,36 @@ func (h *HostLoop) Step(ctx context.Context) {
 	h.step(ctx, true, true)
 }
 
+func (h *HostLoop) deferNextCheck(now time.Time) {
+	next := now.Add(h.deps.CheckMin)
+	if next.After(h.nextCheckAt) {
+		h.nextCheckAt = next
+	}
+}
+
 func (h *HostLoop) step(ctx context.Context, runDeterministic, wakeTriggered bool) {
 	h.stepMu.Lock()
 	defer h.stepMu.Unlock()
 
-	if ctx.Err() != nil || !h.deps.CronTicker() {
+	if ctx.Err() != nil {
+		return
+	}
+	now := h.deps.Now().UTC()
+	if !h.deps.CronTicker() {
+		h.deferNextCheck(now)
 		return
 	}
 
-	now := h.deps.Now().UTC()
 	statePath, err := h.deps.StatePath()
 	if err != nil {
 		slog.Warn("host loop: state path unavailable", "err", err)
+		h.deferNextCheck(now)
 		return
 	}
 	logPath, err := h.deps.LogPath()
 	if err != nil {
 		slog.Warn("host loop: loop log path unavailable", "err", err)
+		h.deferNextCheck(now)
 		return
 	}
 
@@ -284,6 +300,7 @@ func (h *HostLoop) step(ctx context.Context, runDeterministic, wakeTriggered boo
 	liveWorkspaces, listErr := h.discoverLiveWorkspaces(ctx)
 	if listErr != nil {
 		slog.Warn("host loop: listing servers failed; skipping GC and workspace passes", "err", listErr)
+		h.deferNextCheck(now)
 		return
 	}
 
@@ -296,26 +313,22 @@ func (h *HostLoop) step(ctx context.Context, runDeterministic, wakeTriggered boo
 	}
 
 	// Phase 1: Deterministic PlanTick + unbound Autopilot Step (never blocked by LLM runs).
-	var passByWorkspace map[string]*PassRecord
 	if runDeterministic || len(h.pendingWakes) > 0 {
-		passByWorkspace = h.runDeterministicPhase(ctx, statePath, liveWorkspaces)
+		h.mergePendingPasses(h.runDeterministicPhase(ctx, statePath, liveWorkspaces))
 	}
 
 	// Phase 2: Query live run windows on rk-daemon once, drain Queued: true records.
 	liveWins, winErr := h.deps.ListRunWindows(ctx, h.deps.HostServer)
 	if winErr != nil {
 		slog.Warn("host loop: listing run windows failed", "host", h.deps.HostServer, "err", winErr)
+		h.deferNextCheck(now)
 		return
 	}
 	activeScopes := map[string]string{}
-	activeRunPanes := map[string]bool{}
 	for _, w := range liveWins {
 		scope := h.resolveWindowScope(statePath, w)
 		if scope != "" && activeScopes[scope] == "" {
 			activeScopes[scope] = w.RunID
-		}
-		for _, p := range w.PaneIDs {
-			activeRunPanes[p] = true
 		}
 	}
 	activeCount := len(liveWins)
@@ -330,7 +343,39 @@ func (h *HostLoop) step(ctx context.Context, runDeterministic, wakeTriggered boo
 	}
 
 	// Phase 3: Evaluate check readiness & run one CheckHost sweep.
-	h.runCheckAndTriagePhase(ctx, statePath, logPath, liveWorkspaces, activeScopes, activeRunPanes, &activeCount, maxConcurrent, passByWorkspace, now)
+	h.runCheckAndTriagePhase(ctx, statePath, logPath, liveWorkspaces, activeScopes, &activeCount, maxConcurrent, now)
+}
+
+func (h *HostLoop) mergePendingPasses(passes map[string]*PassRecord) {
+	for ws, p := range passes {
+		if p == nil {
+			continue
+		}
+		cur := h.pendingPasses[ws]
+		if cur == nil {
+			cp := *p
+			cp.Escalations = append([]string(nil), p.Escalations...)
+			h.pendingPasses[ws] = &cp
+			continue
+		}
+		cur.Actions += p.Actions
+		cur.Busy = p.Busy
+		cur.Error = p.Error
+		for _, esc := range p.Escalations {
+			if !slices.Contains(cur.Escalations, esc) {
+				cur.Escalations = append(cur.Escalations, esc)
+			}
+		}
+	}
+}
+
+func (h *HostLoop) hasPendingEscalations(eligibleServers []string) bool {
+	for _, ws := range eligibleServers {
+		if p := h.pendingPasses[ws]; p != nil && len(p.Escalations) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *HostLoop) effectiveMaxConcurrentRuns() int {
@@ -554,7 +599,6 @@ func (h *HostLoop) resolveWindowScope(statePath string, w tmux.RunWindow) string
 	if w.Workspace != "" {
 		return w.Workspace
 	}
-	// Legacy fallback if @rk_win_operator_workspace is missing.
 	scopes, err := ListRunScopes(RunsRootDir(statePath))
 	if err != nil {
 		return ""
@@ -679,15 +723,32 @@ func (h *HostLoop) drainQueuedRuns(
 	}
 }
 
+type checkScheduleInputs struct {
+	statesByServer      map[string]map[string]string
+	excludeByServer     map[string]map[string]bool
+	lastCheckByServer   map[string]time.Time
+	earliestIdleRecheck time.Time
+}
+
+type pendingTriage struct {
+	scope      string
+	fireID     string
+	reason     string
+	woken      bool
+	checkRes   operator.CheckResult
+	changes    []ChangeRecord
+	judgment   []operator.ChangedItem
+	suppressed []Suppression
+	pass       *PassRecord
+}
+
 func (h *HostLoop) runCheckAndTriagePhase(
 	ctx context.Context,
 	statePath, logPath string,
 	liveWorkspaces []string,
 	activeScopes map[string]string,
-	activeRunPanes map[string]bool,
 	activeCount *int,
 	maxConcurrent int,
-	passByWorkspace map[string]*PassRecord,
 	now time.Time,
 ) {
 	queuedScopes := map[string]bool{}
@@ -710,56 +771,113 @@ func (h *HostLoop) runCheckAndTriagePhase(
 	st, err := operator.Load(statePath)
 	if err != nil {
 		slog.Warn("host loop: loading state for check failed", "err", err)
+		h.deferNextCheck(now)
 		return
 	}
 
-	// Gather window/pane snapshots once across eligible servers for both
-	// agent-state wake edge detection and idle-floor recheck calculation.
-	windowsByServer := map[string][]tmux.WindowInfo{}
-	statesByServer := map[string]map[string]string{}
-	excludeByServer := map[string]map[string]bool{}
-	lastCheckByServer := map[string]time.Time{}
-	var earliestIdleRecheck time.Time
+	inputs := h.collectWorkspaceSnapshots(ctx, st, eligibleServers)
+	due, agentWoken := h.evaluateCheckSchedule(logPath, eligibleServers, skipHostWide, inputs, now)
+	if !due {
+		return
+	}
 
+	ignoreIdleServers, consumedWakes := h.consumeEligibleWakes(eligibleServers, skipHostWide)
+	hostRes, err := h.deps.CheckHost(ctx, statePath, eligibleServers, operator.CheckOptions{
+		SkipHostWide:           skipHostWide,
+		IgnoreIdleFloorServers: ignoreIdleServers,
+	})
+	if err != nil {
+		slog.Warn("host loop: CheckHost failed", "err", err)
+		_ = AppendHostLog(logPath, HostLogLine{
+			TS:      now.Unix(),
+			Server:  operator.HostScope,
+			Reason:  string(cron.FireSchedule),
+			Outcome: cron.OutcomeCheckFailed(firstLine(err.Error())),
+		})
+		h.lastCheckAt = now
+		h.updateNextCheckAtFromLog(logPath, now)
+		h.deferNextCheck(now)
+		return
+	}
+	h.lastCheckAt = now
+
+	postState, err := operator.Load(statePath)
+	if err != nil {
+		slog.Warn("host loop: loading post-check state failed", "err", err)
+		h.deferNextCheck(now)
+		return
+	}
+
+	checkedScopes := make([]string, 0, len(eligibleServers)+1)
+	checkedScopes = append(checkedScopes, eligibleServers...)
+	if !skipHostWide {
+		checkedScopes = append(checkedScopes, operator.HostScope)
+	}
+
+	toLaunch := h.partitionCheckResults(statePath, logPath, checkedScopes, hostRes, consumedWakes, agentWoken, postState, now)
+	h.dispatchTriageRuns(ctx, statePath, logPath, toLaunch, activeScopes, activeCount, maxConcurrent, now)
+	h.updateNextCheckAtFromLog(logPath, now)
+}
+
+func (h *HostLoop) collectWorkspaceSnapshots(ctx context.Context, st *operator.State, eligibleServers []string) checkScheduleInputs {
+	inputs := checkScheduleInputs{
+		statesByServer:    map[string]map[string]string{},
+		excludeByServer:   map[string]map[string]bool{},
+		lastCheckByServer: map[string]time.Time{},
+	}
 	for _, ws := range eligibleServers {
 		wins, werr := h.deps.ListWindows(ctx, ws)
 		if werr != nil {
 			continue
 		}
-		windowsByServer[ws] = wins
 		states := map[string]string{}
+		excludePanes := map[string]bool{}
 		for _, w := range wins {
+			// Exclude only run windows hosted directly on ws itself; never
+			// use rk-daemon's pane IDs, which live in a different tmux server.
+			if w.Role == tmux.RoleOperatorRun {
+				for _, p := range w.Panes {
+					excludePanes[p.PaneID] = true
+				}
+				continue
+			}
 			for _, p := range w.Panes {
 				if p.AgentState != tmux.AgentStateUnknown {
 					states[p.PaneID] = p.AgentState.String()
 				}
 			}
 		}
-		statesByServer[ws] = states
-		excludeByServer[ws] = activeRunPanes
+		inputs.statesByServer[ws] = states
+		inputs.excludeByServer[ws] = excludePanes
 		if ts, terr := time.Parse(time.RFC3339, st.WorkspaceLastCheckAt[ws]); terr == nil {
-			lastCheckByServer[ws] = ts
+			inputs.lastCheckByServer[ws] = ts
 		}
 		if recheck := operator.PendingIdleRecheck(st, ws, wins); !recheck.IsZero() {
-			if earliestIdleRecheck.IsZero() || recheck.Before(earliestIdleRecheck) {
-				earliestIdleRecheck = recheck
+			if inputs.earliestIdleRecheck.IsZero() || recheck.Before(inputs.earliestIdleRecheck) {
+				inputs.earliestIdleRecheck = recheck
 			}
 		}
 	}
+	return inputs
+}
 
-	// Agent-state wake edge detection via single host-cursor.yaml.
-	agentWoken := map[string]bool{}
+func (h *HostLoop) evaluateCheckSchedule(
+	logPath string,
+	eligibleServers []string,
+	skipHostWide bool,
+	inputs checkScheduleInputs,
+	now time.Time,
+) (due bool, agentWoken map[string]bool) {
+	agentWoken = map[string]bool{}
 	if cursorPath, cerr := h.deps.CursorPath(); cerr == nil {
 		cursor, _ := ReadHostCursor(cursorPath)
 		var nextCursor HostCursor
-		agentWoken, nextCursor = EvaluateAgentWakeEdges(cursor, eligibleServers, statesByServer, excludeByServer, lastCheckByServer, DefaultWakeDebounce, now)
+		agentWoken, nextCursor = EvaluateAgentWakeEdges(cursor, eligibleServers, inputs.statesByServer, inputs.excludeByServer, inputs.lastCheckByServer, DefaultWakeDebounce, now)
 		if werr := WriteHostCursor(cursorPath, nextCursor); werr != nil {
 			slog.Warn("host loop: writing host wake cursor failed", "err", werr)
 		}
 	}
 
-	// Host backoff ladder from loop.log (anchored no earlier than lastCheckAt so
-	// sweeps that launch runs without writing loop.log yet never busy-spin).
 	logLines := ReadHostLog(logPath)
 	ladder := HostLoopLadder(logLines, h.deps.CheckMin, h.deps.CheckMax, h.createdAt)
 	gap := ladder.NextFire(h.deps.CheckMin, h.deps.CheckMax).Sub(ladder.Anchor)
@@ -769,12 +887,11 @@ func (h *HostLoop) runCheckAndTriagePhase(
 	}
 	ladderDeadline := anchor.Add(gap)
 	nextCheck := ladderDeadline
-	if !earliestIdleRecheck.IsZero() && earliestIdleRecheck.Before(nextCheck) {
-		nextCheck = earliestIdleRecheck
+	if !inputs.earliestIdleRecheck.IsZero() && inputs.earliestIdleRecheck.Before(nextCheck) {
+		nextCheck = inputs.earliestIdleRecheck
 	}
 	h.nextCheckAt = nextCheck
 
-	// Check eligible wake triggers.
 	hasWakeForEligible := false
 	for _, ws := range eligibleServers {
 		if _, ok := h.pendingWakes[ws]; ok {
@@ -789,64 +906,41 @@ func (h *HostLoop) runCheckAndTriagePhase(
 	}
 
 	ladderDue := !now.Before(ladderDeadline)
-	recheckDue := !earliestIdleRecheck.IsZero() && !now.Before(earliestIdleRecheck)
-	if !hasWakeForEligible && len(agentWoken) == 0 && !ladderDue && !recheckDue {
-		return
-	}
+	recheckDue := !inputs.earliestIdleRecheck.IsZero() && !now.Before(inputs.earliestIdleRecheck)
+	due = hasWakeForEligible || len(agentWoken) > 0 || ladderDue || recheckDue || h.hasPendingEscalations(eligibleServers)
+	return due, agentWoken
+}
 
-	// Build CheckOptions and consume eligible pending wakes.
-	ignoreIdleServers := map[string]bool{}
-	consumedWakes := map[string]operator.WakeEntry{}
+func (h *HostLoop) consumeEligibleWakes(eligibleServers []string, skipHostWide bool) (ignoreIdle map[string]bool, consumed map[string]operator.WakeEntry) {
+	ignoreIdle = map[string]bool{}
+	consumed = map[string]operator.WakeEntry{}
 	for _, ws := range eligibleServers {
 		if entry, ok := h.pendingWakes[ws]; ok {
-			consumedWakes[ws] = entry
+			consumed[ws] = entry
 			if entry.Reason == operator.DefaultWakeReason {
-				ignoreIdleServers[ws] = true
+				ignoreIdle[ws] = true
 			}
 			delete(h.pendingWakes, ws)
 		}
 	}
 	if !skipHostWide {
 		if entry, ok := h.pendingWakes[operator.HostScope]; ok {
-			consumedWakes[operator.HostScope] = entry
+			consumed[operator.HostScope] = entry
 			delete(h.pendingWakes, operator.HostScope)
 		}
 	}
+	return ignoreIdle, consumed
+}
 
-	hostRes, err := h.deps.CheckHost(ctx, statePath, eligibleServers, operator.CheckOptions{
-		SkipHostWide:           skipHostWide,
-		IgnoreIdleFloorServers: ignoreIdleServers,
-	})
-	if err != nil {
-		slog.Warn("host loop: CheckHost failed", "err", err)
-		return
-	}
-	h.lastCheckAt = now
-
-	// Reload post-check state once for judgmentSet across all scopes.
-	postState, err := operator.Load(statePath)
-	if err != nil {
-		slog.Warn("host loop: loading post-check state failed", "err", err)
-		return
-	}
-
-	checkedScopes := make([]string, 0, len(eligibleServers)+1)
-	checkedScopes = append(checkedScopes, eligibleServers...)
-	if !skipHostWide {
-		checkedScopes = append(checkedScopes, operator.HostScope)
-	}
-
-	type pendingTriage struct {
-		scope      string
-		fireID     string
-		reason     string
-		woken      bool
-		checkRes   operator.CheckResult
-		changes    []ChangeRecord
-		judgment   []operator.ChangedItem
-		suppressed []Suppression
-		pass       *PassRecord
-	}
+func (h *HostLoop) partitionCheckResults(
+	statePath, logPath string,
+	checkedScopes []string,
+	hostRes operator.HostCheckResult,
+	consumedWakes map[string]operator.WakeEntry,
+	agentWoken map[string]bool,
+	postState *operator.State,
+	now time.Time,
+) []pendingTriage {
 	var toLaunch []pendingTriage
 
 	for _, scope := range checkedScopes {
@@ -879,22 +973,10 @@ func (h *HostLoop) runCheckAndTriagePhase(
 
 		fireID, idErr := h.deps.NewRunID(now)
 		dir, dirErr := DirForStatePath(statePath, scope)
-		if !checkRes.Changed {
-			if idErr == nil && dirErr == nil {
-				_ = WriteCheckRecord(dir, fireID, newCheckRecord(FormatTime(now), reason, checkRes, ""))
-			}
-			_ = AppendHostLog(logPath, HostLogLine{
-				TS:      now.Unix(),
-				Server:  scope,
-				Reason:  reason,
-				Outcome: cron.OutcomeNoChange,
-				Fire:    fireID,
-			})
-			continue
-		}
-
 		changes := changeRecords(checkRes.Changes)
-		wsPass := passByWorkspace[scope]
+		wsPass := h.pendingPasses[scope]
+		delete(h.pendingPasses, scope)
+
 		judgment, suppressed := judgmentSet(changes, wsPass, postState, scope)
 		if len(judgment) == 0 {
 			actions := 0
@@ -945,7 +1027,15 @@ func (h *HostLoop) runCheckAndTriagePhase(
 		}
 
 		if idErr != nil || dirErr != nil {
-			NoteFailure(statePath, changedIDs(changes), "launch: unable to allocate run id")
+			errMsg := "launch: unable to allocate run id"
+			NoteFailure(statePath, changedIDs(changes), errMsg)
+			_ = AppendHostLog(logPath, HostLogLine{
+				TS:      now.Unix(),
+				Server:  scope,
+				Reason:  reason,
+				Outcome: cron.OutcomeRunLost(errMsg),
+				Fire:    fireID,
+			})
 			continue
 		}
 		toLaunch = append(toLaunch, pendingTriage{
@@ -960,7 +1050,18 @@ func (h *HostLoop) runCheckAndTriagePhase(
 			pass:       wsPass,
 		})
 	}
+	return toLaunch
+}
 
+func (h *HostLoop) dispatchTriageRuns(
+	ctx context.Context,
+	statePath, logPath string,
+	toLaunch []pendingTriage,
+	activeScopes map[string]string,
+	activeCount *int,
+	maxConcurrent int,
+	now time.Time,
+) {
 	// Deterministic dispatch order: woken scopes first, then sorted scope name.
 	sort.Slice(toLaunch, func(i, j int) bool {
 		if toLaunch[i].woken != toLaunch[j].woken {
@@ -969,14 +1070,26 @@ func (h *HostLoop) runCheckAndTriagePhase(
 		return toLaunch[i].scope < toLaunch[j].scope
 	})
 
+	recordPreLaunchFailure := func(item pendingTriage, err error) {
+		detail := "launch: " + firstLine(err.Error())
+		NoteFailure(statePath, changedIDs(item.changes), detail)
+		_ = AppendHostLog(logPath, HostLogLine{
+			TS:      now.Unix(),
+			Server:  item.scope,
+			Reason:  item.reason,
+			Outcome: cron.OutcomeRunLost(detail),
+			Fire:    item.fireID,
+		})
+	}
+
 	for _, item := range toLaunch {
 		dir, err := DirForStatePath(statePath, item.scope)
 		if err != nil {
-			NoteFailure(statePath, changedIDs(item.changes), "launch: "+firstLine(err.Error()))
+			recordPreLaunchFailure(item, err)
 			continue
 		}
 		if err := EnsureDir(dir); err != nil {
-			NoteFailure(statePath, changedIDs(item.changes), "launch: "+firstLine(err.Error()))
+			recordPreLaunchFailure(item, err)
 			continue
 		}
 		rec := Record{
@@ -985,7 +1098,7 @@ func (h *HostLoop) runCheckAndTriagePhase(
 			Entry:      hostLoopEntryID,
 			FiredAt:    FormatTime(now),
 			Reason:     item.reason,
-			Changed:    changedIDs(item.changes),
+			Changed:    triageRecordChangedIDs(item.changes, item.judgment),
 			Changes:    item.changes,
 			Pass:       item.pass,
 			Judgment:   judgmentRecords(item.judgment),
@@ -994,13 +1107,13 @@ func (h *HostLoop) runCheckAndTriagePhase(
 		}
 		recPath, err := RecordPath(dir, item.fireID)
 		if err != nil {
-			NoteFailure(statePath, rec.Changed, "launch: "+firstLine(err.Error()))
+			recordPreLaunchFailure(item, err)
 			continue
 		}
 		if *activeCount >= maxConcurrent {
 			rec.Queued = true
 			if err := WriteRecord(recPath, rec); err != nil {
-				NoteFailure(statePath, rec.Changed, "launch: "+firstLine(err.Error()))
+				recordPreLaunchFailure(item, err)
 				continue
 			}
 			_ = WriteCheckRecord(dir, item.fireID, newCheckRecord(FormatTime(now), item.reason, item.checkRes, item.fireID))
@@ -1008,7 +1121,7 @@ func (h *HostLoop) runCheckAndTriagePhase(
 		}
 
 		if err := WriteRecord(recPath, rec); err != nil {
-			NoteFailure(statePath, rec.Changed, "launch: "+firstLine(err.Error()))
+			recordPreLaunchFailure(item, err)
 			continue
 		}
 		_ = WriteCheckRecord(dir, item.fireID, newCheckRecord(FormatTime(now), item.reason, item.checkRes, item.fireID))
@@ -1021,9 +1134,9 @@ func (h *HostLoop) runCheckAndTriagePhase(
 		activeScopes[item.scope] = item.fireID
 		*activeCount++
 	}
+}
 
-	// Recompute nextCheckAt from updated loop.log so CheckHost waits at least
-	// CheckMin after a fresh sweep.
+func (h *HostLoop) updateNextCheckAtFromLog(logPath string, now time.Time) {
 	updatedLines := ReadHostLog(logPath)
 	updatedLadder := HostLoopLadder(updatedLines, h.deps.CheckMin, h.deps.CheckMax, now)
 	updatedGap := updatedLadder.NextFire(h.deps.CheckMin, h.deps.CheckMax).Sub(updatedLadder.Anchor)
@@ -1032,6 +1145,16 @@ func (h *HostLoop) runCheckAndTriagePhase(
 		updatedAnchor = h.lastCheckAt
 	}
 	h.nextCheckAt = updatedAnchor.Add(updatedGap)
+}
+
+func triageRecordChangedIDs(changes []ChangeRecord, judgment []operator.ChangedItem) []string {
+	ids := changedIDs(changes)
+	for _, j := range judgment {
+		if j.ID != "" && !slices.Contains(ids, j.ID) {
+			ids = append(ids, j.ID)
+		}
+	}
+	return ids
 }
 
 func hostRunWindowName(scope, runID string) string {

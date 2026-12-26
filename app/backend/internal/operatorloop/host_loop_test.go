@@ -461,3 +461,281 @@ func TestHostLoopConcurrentStartWakeAndStepsRace(t *testing.T) {
 	cancel()
 	hl.Wait()
 }
+
+func TestHostLoopErrorPathsAdvanceNextCheckAt(t *testing.T) {
+	cases := []struct {
+		name      string
+		setup     func(r *hostLoopRig, deps *HostLoopDeps)
+		wantLog   string
+	}{
+		{
+			name: "CronTicker off",
+			setup: func(_ *hostLoopRig, deps *HostLoopDeps) {
+				deps.CronTicker = func() bool { return false }
+			},
+		},
+		{
+			name: "ListServers error",
+			setup: func(_ *hostLoopRig, deps *HostLoopDeps) {
+				deps.ListServers = func(context.Context) ([]string, error) { return nil, errors.New("servers down") }
+			},
+		},
+		{
+			name: "ListRunWindows error",
+			setup: func(_ *hostLoopRig, deps *HostLoopDeps) {
+				deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+				deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, errors.New("windows down") }
+			},
+		},
+		{
+			name: "corrupt state.yaml load error",
+			setup: func(r *hostLoopRig, deps *HostLoopDeps) {
+				if err := os.WriteFile(r.statePath, []byte(":::bad"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+				deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+			},
+		},
+		{
+			name: "CheckHost error logs check-failed and advances nextCheckAt",
+			setup: func(r *hostLoopRig, deps *HostLoopDeps) {
+				r.seedState(func(st *operator.State) {})
+				deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+				deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+				deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+					return operator.HostCheckResult{}, errors.New("probe exploded")
+				}
+			},
+			wantLog: "check-failed: probe exploded",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newHostLoopRig(t)
+			deps := r.baseDeps()
+			tc.setup(r, &deps)
+			hl := NewHostLoop(deps)
+			r.now = r.now.Add(HostLoopMin)
+			hl.Step(context.Background())
+
+			if !hl.nextCheckAt.After(r.now) {
+				t.Fatalf("nextCheckAt = %v, want strictly after now=%v (otherwise checkTimer spins at 50ms)", hl.nextCheckAt, r.now)
+			}
+			if tc.wantLog != "" {
+				lines := ReadHostLog(r.logPath)
+				if len(lines) == 0 || lines[len(lines)-1].Outcome != tc.wantLog {
+					t.Fatalf("loop.log = %+v, want outcome %q", lines, tc.wantLog)
+				}
+			}
+		})
+	}
+}
+
+func TestHostLoopRkDaemonPaneIDDoesNotCollideWithWorkspacePaneID(t *testing.T) {
+	r := newHostLoopRig(t)
+	r.seedState(func(st *operator.State) {
+		st.WorkspaceLastCheckAt["ws1"] = r.now.Format(time.RFC3339)
+		st.Watches = []operator.Watch{
+			{ID: "w1", Workspace: "ws1", Kind: operator.WatchKindPane, Probe: operator.ProbeSpec{Mode: "pane"}, Scope: map[string]interface{}{"pane": "%0"}},
+		}
+	})
+	if err := WriteHostCursor(r.cursorPath, HostCursor{
+		Workspaces: map[string]cron.WakeObservation{
+			"ws1": {Fingerprint: "%0=active\n", ObservedAt: r.now.Unix()},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance past 60s debounce, but still BEFORE CheckMin (3m) so ONLY the
+	// agent-state wake edge on ws1's %0 can trigger CheckHost.
+	r.now = r.now.Add(70 * time.Second)
+	checkCalls := 0
+	deps := r.baseDeps()
+	deps.ListServers = func(context.Context) ([]string, error) { return []string{"other-ws", "ws1"}, nil }
+	// rk-daemon holds a live run window for other-ws whose pane is ALSO "%0"!
+	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) {
+		return []tmux.RunWindow{{WindowID: "@1", RunID: runA, Workspace: "other-ws", PaneIDs: []string{"%0"}}}, nil
+	}
+	deps.ListWindows = func(_ context.Context, srv string) ([]tmux.WindowInfo, error) {
+		if srv == "ws1" {
+			return []tmux.WindowInfo{{WindowID: "@1", Panes: []tmux.PaneInfo{{PaneID: "%0", AgentState: tmux.AgentStateWaiting}}}}, nil
+		}
+		return nil, nil
+	}
+	deps.CheckHost = func(_ context.Context, _ string, servers []string, _ operator.CheckOptions) (operator.HostCheckResult, error) {
+		checkCalls++
+		return operator.HostCheckResult{}, nil
+	}
+
+	hl := NewHostLoop(deps)
+	hl.Step(context.Background())
+
+	if checkCalls != 1 {
+		t.Fatalf("checkCalls = %d, want 1 (rk-daemon pane %%0 must not collide with ws1 pane %%0)", checkCalls)
+	}
+}
+
+func TestHostLoopUnboundEscalationAndUnansweredNoteTriggerTriageOnUnchangedCheck(t *testing.T) {
+	t.Run("escalation triggers triage when CheckHost reports Changed=false", func(t *testing.T) {
+		r := newHostLoopRig(t)
+		r.seedState(func(st *operator.State) {
+			st.Attempts = []operator.Attempt{
+				{ID: "a-unbound", Workspace: "ws1", Repo: "/repo", Escalated: map[string]interface{}{}},
+			}
+		})
+
+		var launched []string
+		deps := r.baseDeps()
+		deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+		deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+		deps.AutopilotStep = func(context.Context, string) (*PassRecord, error) {
+			return &PassRecord{Escalations: []string{"a-unbound"}}, nil
+		}
+		deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+			return operator.HostCheckResult{Changed: false}, nil
+		}
+		deps.LaunchWindow = func(_ context.Context, _, ws, _, _, _, runID string) (tmux.WindowBirth, error) {
+			launched = append(launched, ws+":"+runID)
+			return tmux.WindowBirth{WindowID: "@9"}, nil
+		}
+
+		// Step immediately (before CheckMin): pending escalation triggers check & triage!
+		hl := NewHostLoop(deps)
+		hl.Step(context.Background())
+
+		if len(launched) != 1 {
+			t.Fatalf("launched = %v, want 1 triage run for unbound escalation", launched)
+		}
+		dir, _ := DirForStatePath(r.statePath, "ws1")
+		_, runID, _ := strings.Cut(launched[0], ":")
+		recPath, _ := RecordPath(dir, runID)
+		rec, err := ReadRecord(recPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.Judgment) != 1 || rec.Judgment[0].ID != "a-unbound" || rec.Judgment[0].Reasons[0] != "mechanical pass escalation" {
+			t.Errorf("record judgment = %+v, want a-unbound mechanical pass escalation", rec.Judgment)
+		}
+	})
+
+	t.Run("escalation from deterministic tick while busy is preserved until eligible", func(t *testing.T) {
+		r := newHostLoopRig(t)
+		r.seedState(func(st *operator.State) {
+			st.Attempts = []operator.Attempt{
+				{ID: "a-unbound", Workspace: "ws1", Repo: "/repo", Escalated: map[string]interface{}{}},
+			}
+		})
+
+		busy := true
+		var launched []string
+		deps := r.baseDeps()
+		deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+		deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) {
+			if busy {
+				return []tmux.RunWindow{{WindowID: "@1", RunID: runA, Workspace: "ws1"}}, nil
+			}
+			return nil, nil
+		}
+		deps.AutopilotStep = func(context.Context, string) (*PassRecord, error) {
+			return &PassRecord{Escalations: []string{"a-unbound"}}, nil
+		}
+		deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+			return operator.HostCheckResult{Changed: false}, nil
+		}
+		deps.LaunchWindow = func(_ context.Context, _, ws, _, _, _, runID string) (tmux.WindowBirth, error) {
+			launched = append(launched, ws+":"+runID)
+			return tmux.WindowBirth{WindowID: "@9"}, nil
+		}
+
+		hl := NewHostLoop(deps)
+		// Tick 1 (deterministic): ws1 is busy so CheckHost excludes ws1, but escalation is preserved.
+		hl.Step(context.Background())
+		if len(launched) != 0 {
+			t.Fatalf("unexpected launch while busy: %v", launched)
+		}
+
+		// Tick 2 (non-deterministic check timer): ws1 is now free; preserved escalation triggers triage!
+		busy = false
+		r.now = r.now.Add(5 * time.Second)
+		hl.step(context.Background(), false, false)
+		if len(launched) != 1 {
+			t.Fatalf("launched = %v, want preserved escalation to launch triage once free", launched)
+		}
+	})
+
+	t.Run("unanswered ByUser note triggers triage when CheckHost reports Changed=false", func(t *testing.T) {
+		r := newHostLoopRig(t)
+		r.seedState(func(st *operator.State) {
+			st.Watches = []operator.Watch{
+				{
+					ID: "w-note", Workspace: "ws1", Kind: operator.WatchKindNote, Probe: operator.ProbeSpec{Mode: "none"},
+					Notes: []operator.Note{{At: r.now.Format(time.RFC3339), By: operator.ByUser, Text: "please look"}},
+				},
+			}
+		})
+
+		var launched []string
+		deps := r.baseDeps()
+		deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+		deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+		deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+			return operator.HostCheckResult{Changed: false}, nil
+		}
+		deps.LaunchWindow = func(_ context.Context, _, ws, _, _, _, runID string) (tmux.WindowBirth, error) {
+			launched = append(launched, ws+":"+runID)
+			return tmux.WindowBirth{WindowID: "@9"}, nil
+		}
+
+		hl := NewHostLoop(deps)
+		r.now = r.now.Add(HostLoopMin)
+		hl.Step(context.Background())
+		if len(launched) != 1 {
+			t.Fatalf("launched = %v, want 1 triage run for unanswered note", launched)
+		}
+	})
+}
+
+func TestHostLoopPreRecordLaunchFailureLogsRunLost(t *testing.T) {
+	r := newHostLoopRig(t)
+	r.seedState(func(st *operator.State) {
+		st.Watches = []operator.Watch{
+			{ID: "w1", Workspace: "ws1", Kind: operator.WatchKindNote, Probe: operator.ProbeSpec{Mode: "none"}},
+		}
+	})
+	// Block EnsureDir(runs/ws1) by creating a regular file at runs.
+	runsPath := filepath.Join(filepath.Dir(r.statePath), runsSubdir)
+	if err := os.WriteFile(runsPath, []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := r.baseDeps()
+	deps.ListServers = func(context.Context) ([]string, error) { return []string{"ws1"}, nil }
+	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+	deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+		return operator.HostCheckResult{
+			Changed: true,
+			ByServer: map[string]operator.CheckResult{
+				"ws1": {Changed: true, Changes: []operator.CheckDelta{{Kind: operator.DeltaNote, ID: "w1", At: r.now.Format(time.RFC3339)}}},
+			},
+		}, nil
+	}
+
+	hl := NewHostLoop(deps)
+	r.now = r.now.Add(HostLoopMin)
+	hl.Step(context.Background())
+
+	lines := HostLogForServer(ReadHostLog(r.logPath), "ws1")
+	if len(lines) != 1 || !strings.HasPrefix(lines[0].Outcome, "run-lost: launch:") || lines[0].Fire == "" {
+		t.Fatalf("ws1 loop.log = %+v, want run-lost: launch: with Fire ID", lines)
+	}
+	st, err := operator.Load(r.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Watches[0].Notes) == 0 || !strings.HasPrefix(st.Watches[0].Notes[0].Text, operator.FailureNotePrefix+"launch:") {
+		t.Errorf("notes = %+v, want run failed: launch: note", st.Watches[0].Notes)
+	}
+}
