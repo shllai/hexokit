@@ -1,0 +1,121 @@
+/**
+ * The stub behind the Clear Queue spec and demo: a stateful plan of three
+ * decision blockers on workspace `default`, with a `home-win` tab and the
+ * `chart-win` tab Chart in Tab returns. An accepted answer removes its card and
+ * pushes a `plans` event, as the backend does.
+ */
+import type { Page } from "@playwright/test";
+import { emitPlans, mockStateSocket } from "./_state-socket-mock";
+
+export const SERVER = "default";
+
+function tmuxWindow(n: number, name: string) {
+  return {
+    windowId: `@${n}`,
+    index: n - 1,
+    name,
+    worktreePath: "/tmp/plan",
+    activity: "idle",
+    isActiveWindow: n === 1,
+    activityTimestamp: 0,
+  };
+}
+
+const SESSIONS = JSON.stringify([
+  { name: "dev", windows: [tmuxWindow(1, "home-win"), tmuxWindow(2, "chart-win")] },
+]);
+
+type UpstreamStub = { key: string; title: string; url: string; result: string };
+
+function card(key: string, question: string, options: string[], upstream: UpstreamStub[] = []) {
+  return {
+    key,
+    title: question,
+    url: `https://linear.app/fake/issue/${key}`,
+    kind: "decision",
+    type: "decision",
+    unlock_count: 2,
+    reason: "",
+    question,
+    options: options.map((label, i) => ({ label, detail: "", recommended: i === 0, source: key })),
+    upstream,
+    actions: ["answer", "chart"],
+  };
+}
+
+export type PlanStub = { answers: { key: string; result: string }[]; chartBodies: unknown[] };
+
+/** `failFirst` rejects the first answer with that message. */
+export async function mockPlan(page: Page, failFirst?: string): Promise<PlanStub> {
+  let cards = [
+    card("X-1", "Where should the queue live?", ["Top bar", "Sidebar"], [
+      {
+        key: "X-0",
+        title: "Research the placement",
+        url: "https://linear.app/fake/issue/X-0",
+        result: "**Finding:** the top bar is visible on every route.",
+      },
+    ]),
+    card("X-2", "Which key skips a card?", ["S", "Tab"]),
+    card("X-3", "Who signs off the launch?", []),
+  ];
+  let failure = failFirst;
+  let gen = 0;
+  const stub: PlanStub = { answers: [], chartBodies: [] };
+  const counts = () => ({
+    needs_you: cards.length,
+    ai_ready: 0,
+    running: 1,
+    in_review: 0,
+    waiting_capacity: 0,
+    blocked: 2,
+    backlog: 0,
+    done: 0,
+  });
+  const project = { slug_id: "abc", name: "Fake plan", url: "https://linear.app/fake" };
+
+  await page.routeWebSocket(/\/ws\/terminals/, () => {});
+  await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
+  await page.route("**/api/servers", (route) =>
+    route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
+  );
+  await page.route("**/api/plans", (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        plans: [{ slug_id: "abc", workspaces: [SERVER], name: project.name, counts: counts() }],
+      },
+    }),
+  );
+  await page.route("**/api/plans/abc", (route) =>
+    route.fulfill({
+      json: {
+        project,
+        workspaces: [SERVER],
+        issues: [],
+        clear_queue: cards,
+        hitl_quiescent: false,
+        plan_complete: false,
+      },
+    }),
+  );
+  await page.route("**/api/plans/abc/issues/*/answer", async (route) => {
+    const key = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    if (failure) {
+      const error = failure;
+      failure = undefined;
+      await route.fulfill({ status: 502, json: { error } });
+      return;
+    }
+    stub.answers.push({ key, result: route.request().postDataJSON().result });
+    cards = cards.filter((c) => c.key !== key);
+    await route.fulfill({ json: { woke: [{ workspace: SERVER, loop: true }], unreadable: [] } });
+    emitPlans(++gen, ["abc"]);
+  });
+  await page.route("**/api/plans/abc/issues/*/chart", async (route) => {
+    stub.chartBodies.push(route.request().postDataJSON());
+    await route.fulfill({ json: { server: SERVER, session: "dev", window_id: "@2", created: true } });
+  });
+  await mockStateSocket(page, { sessions: SESSIONS });
+  return stub;
+}

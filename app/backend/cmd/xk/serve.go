@@ -432,6 +432,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		router, apiServer := api.NewRouterAndServer(ctx, logger, cfg, allowBackgroundActuation)
 		apiServer.SetPlanLinear(servePlanLinear)
 		planTickChangedFn = apiServer.PlanChanged
+		apiServer.SetPlanKick(ctx, kickBoundWorkspacePlanTick)
 		// Settings > Agents > Refresh models also reloads the agent-CLI facts.
 		apiServer.SetGigFactsRefresher(refreshGigFacts)
 		// Chats and capabilities from gig, both derived server-side from the
@@ -655,6 +656,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			slog.Error("shutdown error", "err", err)
 		}
+		// Kicked ticks use the tmux pipes and the stdio pool closed below.
+		apiServer.StopPlanKicks(shutdownCtx)
 		// Close async ChatStats workers before tearing down tmux command pipes
 		// and stdioexec pools so in-flight calls drain cleanly.
 		chatStatsWorker.Close()

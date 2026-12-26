@@ -182,6 +182,12 @@ func (e *engine) spawnItem(ctx context.Context, st *operator.State, it operator.
 			return e.prepareWorktree(ctx, wt, id, change, base, mode, ladder, recordBase)
 		},
 	}
+	if scopeBool(it, scopeReuseWorktree) {
+		if err := e.reuseLeftover(ctx, &req); err != nil {
+			e.escalate(id, err.Error())
+			return
+		}
+	}
 	e.launch(ctx, it, fp, req, ActSpawned, false)
 }
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"hexokit/api"
@@ -174,8 +175,11 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		TabURL: func(uCtx context.Context, paneID string) string {
 			return ""
 		},
-		PR:     planmachine.GHPRProbe{},
-		Notify: func(nCtx context.Context, title, body string) { sendNotify(nCtx, title, body) },
+		PR: planmachine.GHPRProbe{},
+		DropDead: func(dCtx context.Context, itemID string) error {
+			return autopilot.RemoveDead(dCtx, apEnv, itemID)
+		},
+		Notify: func(nCtx context.Context, title, body, link string) { sendNotifyWithURL(nCtx, title, body, link) },
 		Dedupe: hostPlanNotifyDedupe,
 		Wake: func(_ context.Context, reason string) {
 			wakeWorkspacePlanLoop(server, reason)
@@ -238,6 +242,29 @@ func servePlanLinear() (api.PlanLinear, error) {
 	return client, nil
 }
 
+// planTickGates holds one single-slot channel per workspace.
+var planTickGates sync.Map
+
+// lockPlanTick waits until no other tick of this workspace runs in the process.
+// Two at once can claim one Ready issue: the second Enqueue fails on the
+// duplicate id and its rollback moves a running issue back to Ready.
+func lockPlanTick(ctx context.Context, server string) (unlock func(), err error) {
+	v, _ := planTickGates.LoadOrStore(server, make(chan struct{}, 1))
+	gate := v.(chan struct{})
+	select {
+	case gate <- struct{}{}:
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the running plan tick: %w", ctx.Err())
+	}
+}
+
+// kickBoundWorkspacePlanTick is the daemon's tick after a human write. The tick
+// logs its own failures, and the wake marker covers a lost one.
+func kickBoundWorkspacePlanTick(ctx context.Context, server string) {
+	_, _ = runBoundWorkspacePlanTick(ctx, server, "")
+}
+
 // runBoundWorkspacePlanTick is wired as operatorloop.PlanTickHook on the
 // daemon. Unbound workspaces (no @rk_srv_plan_project) return immediately with
 // zero Linear API calls.
@@ -246,6 +273,12 @@ func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, err
 	if err != nil || slug == "" {
 		return false, nil
 	}
+	unlock, err := lockPlanTick(ctx, server)
+	if err != nil {
+		slog.Warn("plan machine tick skipped", "server", server, "project", slug, "err", err)
+		return false, err
+	}
+	defer unlock()
 	env, err := planEnvFn(ctx, server, false)
 	if err != nil {
 		slog.Warn("plan machine tick skipped", "server", server, "project", slug, "err", err)

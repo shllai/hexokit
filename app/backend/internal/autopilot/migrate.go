@@ -9,6 +9,7 @@ import (
 var engineScopeKeys = []string{
 	scopeQueue, scopeMergeMode, scopeSpawning, scopeRespawned, scopeSkipped,
 	scopeEscalated, scopeTask, scopeBare, scopeProjected, scopePRTracked, "worktree",
+	scopeReuseWorktree,
 }
 
 // legacyQueueItem is only the migration predicate. Runtime queue membership

@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 
 	"hexokit/internal/cron"
 	"hexokit/internal/linear"
+	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -37,7 +37,7 @@ const (
 	// maxPlanBodyBytes bounds every plan request body.
 	maxPlanBodyBytes = 64 * 1024
 	// maxPlanGistBytes bounds the one-line bullet an answer adds to the map.
-	maxPlanGistBytes = 300
+	maxPlanGistBytes = planmachine.MaxGistBytes
 
 	planAnswerWakePrefix = "plan-answer:"
 	planStateWakePrefix  = "plan-state:"
@@ -77,6 +77,10 @@ type planDeps struct {
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
 	workspaceTimeout time.Duration
+
+	// kicker is nil until SetPlanKick: without it a write only leaves markers.
+	kicker     *planKicker
+	cronTicker func() bool
 
 	cacheOnce sync.Once
 	cache     *linear.HostCache
@@ -285,10 +289,16 @@ func planErrorf(status int, format string, args ...any) error {
 }
 
 func planErrorStatus(err error) (int, string) {
-	var pe *planError
+	var (
+		pe            *planError
+		notAnswerable *planmachine.NotAnswerableError
+		missingState  *planmachine.MissingStateError
+	)
 	switch {
 	case errors.As(err, &pe):
 		return pe.status, pe.msg
+	case errors.As(err, &notAnswerable), errors.As(err, &missingState):
+		return http.StatusConflict, err.Error()
 	case errors.Is(err, linear.ErrNoAPIKey):
 		return http.StatusServiceUnavailable, linear.ErrNoAPIKey.Error()
 	case errors.Is(err, linear.ErrProjectNotFound):
@@ -384,9 +394,10 @@ type planWakes struct {
 }
 
 // wakePlanWorkspaces writes each workspace's cron wake marker. The Linear write
-// it follows is already durable, so a failure here is only logged.
-func (s *Server) wakePlanWorkspaces(servers []string, reason string) []planWake {
-	out := []planWake{}
+// it follows is already durable, so a failure here is only logged. muted names
+// the workspaces whose loop the user muted.
+func (s *Server) wakePlanWorkspaces(servers []string, reason string) (out []planWake, muted map[string]bool) {
+	out, muted = []planWake{}, map[string]bool{}
 	dir, err := s.cronDir()
 	if err == nil {
 		err = cron.EnsureDir(dir)
@@ -397,27 +408,37 @@ func (s *Server) wakePlanWorkspaces(servers []string, reason string) []planWake 
 		if werr == nil {
 			werr = cron.WriteWakeMarker(dir, server, reason, s.now())
 		}
+		running, stopped := operatorLoop(dir, server, s.now())
 		if werr != nil {
 			s.logger.Warn("plan wake marker not written", "server", server, "err", werr)
 		} else {
-			wake.Loop = hasOperatorLoop(dir, server, s.now())
+			wake.Loop = running
 		}
+		muted[server] = stopped
 		out = append(out, wake)
 	}
-	return out
+	return out, muted
 }
 
-// hasOperatorLoop reports a loop entry the cron evaluator would run; it skips
-// muted ones.
-func hasOperatorLoop(dir, server string, now time.Time) bool {
+// operatorLoop reports a loop entry the cron evaluator would run, and whether
+// there is none only because every loop entry is muted. A workspace without a
+// loop entry is neither.
+func operatorLoop(dir, server string, now time.Time) (running, muted bool) {
 	path, err := cron.EntriesPath(dir, server)
 	if err != nil {
-		return false
+		return false, false
 	}
 	entries, _ := cron.LoadEntries(path)
-	return slices.ContainsFunc(entries, func(e cron.Entry) bool {
-		return e.IsLoop() && !e.EffectivelyMuted(now)
-	})
+	for _, e := range entries {
+		if !e.IsLoop() {
+			continue
+		}
+		if !e.EffectivelyMuted(now) {
+			return true, false
+		}
+		muted = true
+	}
+	return false, muted
 }
 
 type planBindBody struct {
@@ -536,8 +557,9 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	if !decodePlanBody(w, r, &body, false) {
 		return
 	}
-	if firstContentLine(body.Result) == "" {
-		writeError(w, http.StatusBadRequest, "result must not be empty")
+	answer := planmachine.Answer{Result: body.Result, Gist: body.Gist}
+	if err := answer.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
@@ -554,7 +576,7 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	// back whole, and a double submit must find the first comment.
 	unlock := s.plans.locks.lock("answer:" + g.Project.SlugID)
 	defer unlock()
-	record, err := s.recordPlanAnswer(ctx, client, g.Project.SlugID, key, body)
+	record, err := planmachine.RecordAnswer(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, answer)
 	// Dropped on failure too: earlier steps may already be written.
 	s.planCache().InvalidateGraph(g.Project.SlugID)
 	if err != nil {
@@ -571,125 +593,21 @@ func (s *Server) wakeBoundWorkspaces(ctx context.Context, p linear.Project, reas
 	if err != nil {
 		s.logger.Warn("plan wake skipped", "project", p.SlugID, "err", err)
 	}
-	return planWakes{Woke: s.wakePlanWorkspaces(servers, reason), Unreadable: append([]string{}, unreadable...)}
+	woke, muted := s.wakePlanWorkspaces(servers, reason)
+	for _, w := range woke {
+		s.kickPlanTick(w.Workspace, muted[w.Workspace])
+	}
+	return planWakes{Woke: woke, Unreadable: append([]string{}, unreadable...)}
 }
 
-// recordPlanAnswer writes the answer in an order where any failure leaves the
-// issue open and a retry finishes it: the Result comment, the map bullet, then
-// Done. The issue is read from Linear, not the cache.
-func (s *Server) recordPlanAnswer(ctx context.Context, client PlanLinear, slug, key string, body planAnswerBody) (*linear.ResultRecord, error) {
-	issue, err := client.GetIssue(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkAnswerable(issue); err != nil {
-		return nil, err
-	}
-	record, err := postPlanResult(ctx, client, issue, linear.FormatResultComment(body.Result))
-	if err != nil {
-		return nil, err
-	}
-	if issue.Kind == linear.KindDecision {
-		gist := strings.Join(strings.Fields(body.Gist), " ")
-		if gist == "" {
-			gist = firstContentLine(body.Result)
-		}
-		gist = truncatePushField(gist, maxPlanGistBytes)
-		if err := recordPlanDecision(ctx, client, slug, issue, gist); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.movePlanIssue(ctx, client, issue, linear.StateDone); err != nil {
-		return nil, err
-	}
-	return record, nil
+// planAnswerClient serves team schemas from the shared cache.
+type planAnswerClient struct {
+	PlanLinear
+	s *Server
 }
 
-// checkAnswerable limits answers to human-owned kinds: an AI kind completes
-// only on its own evidence, such as a merged PR.
-func checkAnswerable(issue linear.Issue) error {
-	if issue.Kind != linear.KindDecision && issue.Kind != linear.KindGate {
-		return planErrorf(http.StatusConflict, "%s is not a decision or gate", issue.Identifier)
-	}
-	switch issue.CanonicalState {
-	case linear.StateDone, linear.StateCanceled, linear.StateDuplicate:
-		return planErrorf(http.StatusConflict, "%s is already %s", issue.Identifier, issue.CanonicalState)
-	}
-	return nil
-}
-
-func postPlanResult(ctx context.Context, client PlanLinear, issue linear.Issue, comment string) (*linear.ResultRecord, error) {
-	if issue.Result != nil && sameMarkdown(issue.Result.Body, comment) {
-		return issue.Result, nil
-	}
-	c, err := client.CreateComment(ctx, issue.ID, comment)
-	if err != nil {
-		return nil, err
-	}
-	c.Body = comment
-	return linear.ExtractResult([]linear.Comment{c}), nil
-}
-
-// sameMarkdown compares ignoring whitespace runs and the list marker, which
-// Linear rewrites when it stores a body.
-func sameMarkdown(a, b string) bool {
-	canonical := func(s string) string {
-		lines := strings.Split(s, "\n")
-		out := []string{}
-		for _, line := range lines {
-			fields := strings.Fields(line)
-			if len(fields) == 0 {
-				continue
-			}
-			if fields[0] == "-" || fields[0] == "+" {
-				fields[0] = "*"
-			}
-			out = append(out, strings.Join(fields, " "))
-		}
-		return strings.Join(out, "\n")
-	}
-	return canonical(a) == canonical(b)
-}
-
-// firstContentLine is the first line that is neither blank nor a heading,
-// without its list marker.
-func firstContentLine(markdown string) string {
-	for _, line := range strings.Split(markdown, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		for _, marker := range []string{"- ", "* ", "+ "} {
-			line = strings.TrimPrefix(line, marker)
-		}
-		return strings.TrimSpace(line)
-	}
-	return ""
-}
-
-func recordPlanDecision(ctx context.Context, client PlanLinear, slug string, issue linear.Issue, gist string) error {
-	project, err := client.GetProject(ctx, slug)
-	if err != nil {
-		return err
-	}
-	content := linear.AppendDecisionToMap(project.Content, issue.Identifier, issue.Title, issue.URL, gist)
-	if content == project.Content {
-		return nil
-	}
-	return client.UpdateProjectContent(ctx, project.ID, content)
-}
-
-func (s *Server) movePlanIssue(ctx context.Context, client PlanLinear, issue linear.Issue, state string) error {
-	schema, err := s.planCache().GetTeamSchema(ctx, issue.TeamID)
-	if err != nil {
-		return err
-	}
-	stateID, ok := schema.FindStateID(state)
-	if !ok {
-		return planErrorf(http.StatusConflict, "team %s has no %q state; run `xk plan init`", issue.TeamKey, state)
-	}
-	_, err = client.UpdateIssueState(ctx, issue.ID, stateID)
-	return err
+func (c planAnswerClient) GetTeamSchema(ctx context.Context, teamID string) (linear.TeamSchema, error) {
+	return c.s.planCache().GetTeamSchema(ctx, teamID)
 }
 
 // planTargetState is the closed set of states a human may move an issue to.
@@ -758,7 +676,7 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	err = s.movePlanIssue(ctx, client, issue, string(target))
+	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, issue, string(target))
 	s.planCache().InvalidateGraph(g.Project.SlugID)
 	if err != nil {
 		s.writePlanError(w, err)

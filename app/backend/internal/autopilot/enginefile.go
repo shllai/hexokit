@@ -29,6 +29,7 @@ type engineItem struct {
 	Bare      bool                   `yaml:"bare,omitempty" json:"bare,omitempty"`
 	Branch    string                 `yaml:"branch,omitempty" json:"branch,omitempty"`
 	Worktree  string                 `yaml:"worktree,omitempty" json:"worktree,omitempty"`
+	Reuse     bool                   `yaml:"reuse_worktree,omitempty" json:"reuse_worktree,omitempty"`
 	BaseSHA   string                 `yaml:"base_sha,omitempty" json:"base_sha,omitempty"`
 	MergeMode string                 `yaml:"merge_mode,omitempty" json:"merge_mode,omitempty"`
 	StopStage string                 `yaml:"stop_stage,omitempty" json:"stop_stage,omitempty"`
@@ -206,7 +207,7 @@ func engineItemFromTracked(it operator.TrackedItem, projected bool) engineItem {
 		Repo:   operator.ScopeString(it.Scope, "repo"),
 		Change: operator.ScopeString(it.Scope, "change"), Task: operator.ScopeString(it.Scope, scopeTask), Bare: isBare(it),
 		Plain: scopeBool(it, scopePlain), Base: operator.ScopeString(it.Scope, scopeBase),
-		Group:  operator.ScopeString(it.Scope, scopeGroup),
+		Group: operator.ScopeString(it.Scope, scopeGroup), Reuse: scopeBool(it, scopeReuseWorktree),
 		Branch: operator.ScopeString(it.Scope, "branch"), MergeMode: operator.ScopeString(it.Scope, scopeMergeMode), StopStage: operator.ScopeString(it.Scope, "stop_stage"),
 		DependsOn: append([]string{}, it.DependsOn...), Paused: it.Paused, Spawning: operator.ScopeString(it.Scope, scopeSpawning),
 		Respawned: scopeBool(it, scopeRespawned), Skipped: skipped(it), Pane: operator.ScopeString(it.Scope, "pane"),
@@ -247,6 +248,9 @@ func (it engineItem) tracked() operator.TrackedItem {
 	}
 	if it.Group != "" {
 		scope[scopeGroup] = it.Group
+	}
+	if it.Reuse {
+		scope[scopeReuseWorktree] = true
 	}
 	if it.PRTracked != "" {
 		scope[scopePRTracked] = it.PRTracked

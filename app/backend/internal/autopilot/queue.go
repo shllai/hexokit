@@ -35,6 +35,8 @@ const (
 	scopeEscalated = "escalated"
 	scopeMergeMode = "merge_mode"
 	scopeProjected = "projected"
+	// scopeReuseWorktree is Entry.ReuseWorktree.
+	scopeReuseWorktree = "reuse_worktree"
 	// scopePRTracked records that a queue item's PR was handled: the id of
 	// the ledger item that tracks it, or the PR's terminal state.
 	scopePRTracked = "pr_tracked"
@@ -62,6 +64,10 @@ type Entry struct {
 	// Paused queues the entry held: the spawn gate skips it until
 	// `autopilot resume` — a plan step behind a user gate.
 	Paused bool `json:"paused,omitempty"`
+	// ReuseWorktree starts the item in the worktree or on the branch an earlier
+	// item of the same id left behind, instead of failing on the name. It is for
+	// callers whose ids are deterministic, so it is not part of the stdin form.
+	ReuseWorktree bool `json:"-"`
 }
 
 // ParseEntries decodes the stdin document: a JSON array of entries, strictly.
@@ -321,6 +327,9 @@ func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []E
 		}
 		if group != "" {
 			scope[scopeGroup] = group
+		}
+		if en.ReuseWorktree {
+			scope[scopeReuseWorktree] = true
 		}
 		if en.StopStage != nil && *en.StopStage != "" {
 			scope["stop_stage"] = *en.StopStage

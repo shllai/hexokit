@@ -164,7 +164,7 @@ func TestTick_MultiWaveChainUntilHITLQuiescence(t *testing.T) {
 		TabURL: func(_ context.Context, paneID string) string { return "https://host/plan-ws/#" + paneID },
 		PR:     prProbe,
 		Dedupe: dedupe,
-		Notify: func(_ context.Context, title, body string) { notifications = append(notifications, title+": "+body) },
+		Notify: func(_ context.Context, title, body, _ string) { notifications = append(notifications, title+": "+body) },
 	}
 
 	// Pass 1: Dispatches SHL-1 (research -> plain=true, depends_on=[]).

@@ -1,6 +1,7 @@
 package planmachine
 
 import (
+	"strings"
 	"testing"
 
 	"hexokit/internal/linear"
@@ -38,5 +39,29 @@ func TestBuildContextPacketOutput(t *testing.T) {
 		"- Record your concise (<10 lines) findings via `xk plan result SHL-3 -`, then exit cleanly."
 	if got := BuildContextPacket(g, g.Issues[2]); got != want {
 		t.Fatalf("BuildContextPacket =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestBuildContextPacketAsksForOptionsWhenADecisionWaits(t *testing.T) {
+	const ask = "Recommendation: <Label>"
+	tests := []struct {
+		kind, dependent string
+		want            bool
+	}{
+		{linear.KindResearch, linear.KindDecision, true},
+		{linear.KindPrototype, linear.KindDecision, true},
+		{linear.KindBuild, linear.KindDecision, false},
+		{linear.KindResearch, linear.KindGate, false},
+		{linear.KindResearch, linear.KindBuild, false},
+	}
+	for _, tc := range tests {
+		g := packetGraph()
+		g.Issues = []linear.Issue{
+			{Identifier: "SHL-1", Kind: tc.kind, Blocks: []string{"SHL-2"}},
+			{Identifier: "SHL-2", Kind: tc.dependent, BlockedBy: []string{"SHL-1"}},
+		}
+		if got := strings.Contains(BuildContextPacket(g, g.Issues[0]), ask); got != tc.want {
+			t.Errorf("%s blocking %s: asks = %v, want %v", tc.kind, tc.dependent, got, tc.want)
+		}
 	}
 }

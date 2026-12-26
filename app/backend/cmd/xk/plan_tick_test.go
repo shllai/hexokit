@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
@@ -145,4 +148,70 @@ func TestRunBoundWorkspacePlanTick_ReportsOnlyChanges(t *testing.T) {
 	if len(told) != 1 || told[0] != "573761b6c268" {
 		t.Fatalf("plan changes reported = %v, want one", told)
 	}
+}
+
+func TestRunBoundWorkspacePlanTick_SerializesPerWorkspace(t *testing.T) {
+	origGet, origEnv, origTick := planGetBindingFn, planEnvFn, planTickFn
+	t.Cleanup(func() { planGetBindingFn, planEnvFn, planTickFn = origGet, origEnv, origTick })
+	planGetBindingFn = func(context.Context, string) (string, error) { return "573761b6c268", nil }
+	planEnvFn = func(_ context.Context, server string, _ bool) (planmachine.Env, error) {
+		return planmachine.Env{Workspace: server}, nil
+	}
+	started := make(chan string, 4)
+	release := map[string]chan struct{}{"one": make(chan struct{}, 4), "two": make(chan struct{}, 4)}
+	planTickFn = func(_ context.Context, env planmachine.Env, _ string, _ planmachine.TickOptions) (planmachine.TickResult, error) {
+		started <- env.Workspace
+		<-release[env.Workspace]
+		return planmachine.TickResult{}, nil
+	}
+
+	var wg sync.WaitGroup
+	run := func(server string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := runBoundWorkspacePlanTick(context.Background(), server, ""); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	next := func() string {
+		select {
+		case server := <-started:
+			return server
+		case <-time.After(time.Second):
+			return ""
+		}
+	}
+
+	run("one")
+	if got := next(); got != "one" {
+		t.Fatalf("started %q", got)
+	}
+	run("one")
+	select {
+	case <-started:
+		t.Fatal("two ticks of one workspace overlapped")
+	case <-time.After(50 * time.Millisecond):
+	}
+	// Another workspace is not held up.
+	run("two")
+	if got := next(); got != "two" {
+		t.Fatalf("started %q, want two", got)
+	}
+
+	// A waiter gives up with its context.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := runBoundWorkspacePlanTick(ctx, "one", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+
+	release["one"] <- struct{}{}
+	if got := next(); got != "one" {
+		t.Fatalf("the waiting tick did not run: %q", got)
+	}
+	release["one"] <- struct{}{}
+	release["two"] <- struct{}{}
+	wg.Wait()
 }

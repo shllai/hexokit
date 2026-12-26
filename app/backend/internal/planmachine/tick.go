@@ -39,6 +39,9 @@ type Env struct {
 	QueueSnapshot func(ctx context.Context) ([]autopilot.QueueSnapshotItem, error)
 	Enqueue       func(ctx context.Context, entries []autopilot.Entry, mode string) error
 	StepAutopilot func(ctx context.Context) error
+	// DropDead removes a queue item whose agent is gone, so its id can be
+	// queued again.
+	DropDead func(ctx context.Context, itemID string) error
 
 	// Live tmux pane view and tab binding helpers.
 	LivePanes func(ctx context.Context) (map[string]operator.PaneInfo, error)
@@ -48,8 +51,9 @@ type Env struct {
 	// GitHub PR/CI evidence probe.
 	PR PRProbe
 
-	// Out-of-band notification and operator wake hooks.
-	Notify func(ctx context.Context, title, body string)
+	// Out-of-band notification and operator wake hooks. link is a path into
+	// the dashboard.
+	Notify func(ctx context.Context, title, body, link string)
 	Dedupe *NotifyDedupe
 	Wake   func(ctx context.Context, reason string)
 }
@@ -62,7 +66,8 @@ type Env struct {
 //  3. PROMOTE    — move unblocked Human decision/gate issues to Needs Input
 //  4. CLASSIFY   — partition into AI_READY / HITL_ACTIONABLE / BLOCKED / ...
 //  5. DISPATCH   — claim-before-spawn & enqueue AI_READY leaves (depends_on: [])
-//  6. QUIESCE    — deduped HITL notify, plan-complete signal, wake if chained
+//  6. QUIESCE    — deduped HITL and quiescence notify, plan-complete signal,
+//     wake if chained
 func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (TickResult, error) {
 	if env.Linear == nil {
 		return TickResult{}, errors.New("planmachine: Linear client is required")
@@ -105,10 +110,19 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		}
 	}
 
+	// An unreadable snapshot leaves panes empty, which looks like every agent
+	// is gone: panesKnown keeps that from dropping an attempt.
 	panes := map[string]operator.PaneInfo{}
+	panesKnown := false
 	if env.LivePanes != nil {
-		if p, pErr := env.LivePanes(ctx); pErr == nil && p != nil {
-			panes = p
+		p, pErr := env.LivePanes(ctx)
+		if pErr != nil {
+			res.Warnings = append(res.Warnings, "live panes: "+pErr.Error())
+		} else {
+			panesKnown = true
+			if p != nil {
+				panes = p
+			}
 		}
 	}
 
@@ -156,9 +170,6 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	for i := range g.Issues {
 		iss := &g.Issues[i]
 		if iss.CanonicalState == linear.StateDone || iss.CanonicalState == linear.StateCanceled || iss.CanonicalState == linear.StateDuplicate {
-			if env.Dedupe != nil {
-				env.Dedupe.Clear(hitlKey(g.Project.SlugID, iss.Identifier))
-			}
 			continue
 		}
 
@@ -170,6 +181,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done && (paneAlive(apItem, panes) || len(apItem.EscalatedKeys) == 0) {
 			tabURL := stampAndResolveTab(ctx, env, apItem.Pane, iss.Identifier, opts.DryRun)
 			transitionIssue(i, linear.StateInProgress, "", ActionRepairClaim, "repaired Linear state to In Progress (existing autopilot attempt)", "", tabURL)
+			continue
+		}
+
+		if isRetry(*iss, apItem, hasAP, panes) {
+			if dropDeadAttempt(ctx, env, &res, iss.Identifier, panesKnown, opts.DryRun) {
+				delete(queueByID, apItem.ID)
+			}
 			continue
 		}
 
@@ -345,6 +363,9 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			Task:      packet,
 			Plain:     plain,
 			DependsOn: &emptyDeps,
+			// The id is the issue's own, so a second attempt meets the first
+			// one's worktree and branch.
+			ReuseWorktree: true,
 		}
 		effMode := effectiveIssueMode(iss, policy)
 
@@ -418,43 +439,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	res.HITLQuiescent = finalFrontier.HITLQuiescent
 	res.PlanComplete = finalFrontier.PlanComplete
 
-	if finalFrontier.PlanComplete {
-		key := fmt.Sprintf("plan-complete:%s", g.Project.SlugID)
-		if env.Dedupe == nil || env.Dedupe.Mark(key) {
-			res.Actions = append(res.Actions, Action{
-				Kind:    ActionPlanComplete,
-				Detail:  fmt.Sprintf("all %d plan issues verified Done", len(finalFrontier.Done)),
-				Applied: !opts.DryRun,
-			})
-			if !opts.DryRun && env.Notify != nil {
-				env.Notify(ctx, "Plan Complete: "+g.Project.Name, fmt.Sprintf("All %d issues verified Done. Ready for goal-level check.", len(finalFrontier.Done)))
-			}
-		}
-	} else if len(finalFrontier.HumanFrontier) > 0 {
-		var newlySurfaced []linear.ClassifiedIssue
-		for _, ci := range finalFrontier.HumanFrontier {
-			k := hitlKey(g.Project.SlugID, ci.Issue.Identifier)
-			if env.Dedupe == nil || env.Dedupe.Mark(k) {
-				newlySurfaced = append(newlySurfaced, ci)
-			}
-		}
-		if len(newlySurfaced) > 0 {
-			top := newlySurfaced[0]
-			detail := fmt.Sprintf("%d human blocker(s); top: %s (unlocks %d)", len(finalFrontier.HumanFrontier), top.Issue.Identifier, top.UnlockCount)
-			if finalFrontier.HITLQuiescent {
-				detail += " — HITL Quiescent (0 AI running)"
-			}
-			res.Actions = append(res.Actions, Action{
-				Kind:     ActionNotifyHITL,
-				IssueKey: top.Issue.Identifier,
-				Detail:   detail,
-				Applied:  !opts.DryRun,
-			})
-			if !opts.DryRun && env.Notify != nil {
-				env.Notify(ctx, fmt.Sprintf("Needs You (%d): %s", len(finalFrontier.HumanFrontier), g.Project.Name), detail)
-			}
-		}
-	}
+	notifyHuman(ctx, env, g, &res, opts.DryRun)
 
 	// If any issue moved to Done and newly unblocked work may need a follow-up
 	// pass (e.g. after auto-merge or dispatch), wake the operator loop cleanly.
@@ -463,6 +448,33 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	}
 
 	return res, nil
+}
+
+// isRetry reports a Ready AI issue whose escalated attempt has no pane. Tick
+// moves escalated issues to Needs Input itself, so only a human puts one back
+// in Ready.
+func isRetry(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) bool {
+	return iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI &&
+		hasAP && !ap.Done && len(ap.EscalatedKeys) > 0 && !paneAlive(ap, panes)
+}
+
+// dropDeadAttempt clears the way for a retry and reports whether dispatch may
+// queue the issue again. A dry run only says that it may.
+func dropDeadAttempt(ctx context.Context, env Env, res *TickResult, issueKey string, panesKnown, dryRun bool) bool {
+	switch {
+	case !panesKnown:
+		res.Warnings = append(res.Warnings, issueKey+" retry: live panes are unreadable, the earlier attempt is kept")
+		return false
+	case dryRun:
+		return true
+	case env.DropDead == nil:
+		return false
+	}
+	if err := env.DropDead(ctx, AutopilotItemID(issueKey)); err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", issueKey, err))
+		return false
+	}
+	return true
 }
 
 func resolvePrimaryTeamID(g *linear.PlanGraph) string {
@@ -518,8 +530,4 @@ func stampAndResolveTab(ctx context.Context, env Env, paneID, issueKey string, d
 		return env.TabURL(ctx, paneID)
 	}
 	return ""
-}
-
-func hitlKey(slug, issueKey string) string {
-	return "hitl:" + slug + ":" + issueKey
 }

@@ -386,6 +386,10 @@ const TailscaleContext = createContext<TailscaleSignal | null | undefined>(undef
 // Hosts generation counter from the host-global `event: hosts` signal.
 const HostsGenContext = createContext<number | undefined>(undefined);
 
+// Plans generation counter: the host-global `event: plans` signal, and every
+// socket reconnect (the event has no replay).
+const PlansGenContext = createContext<number | undefined>(undefined);
+
 /** One entry of the host-global `event: gui` payload (the backend's
  *  gui.StreamEntry). The payload is a LIST (forward-compat for per-session
  *  displays); consumers select the `id === "host"` entry. Reachability and
@@ -544,6 +548,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
   const [tailscale, setTailscale] = useState<TailscaleSignal | null>(null);
   // Monotonic hosts.yaml generation counter from the `hosts` global event.
   const [hostsGen, setHostsGen] = useState(0);
+  const [plansGen, setPlansGen] = useState(0);
   // Latest host-global gui signal (the `gui` event) — the `id:"host"` entry of
   // the payload list, narrowed field-by-field. `null` until the first event.
   const [gui, setGui] = useState<GuiSignal | null>(null);
@@ -1208,6 +1213,10 @@ export function SessionProvider({ children }: SessionProviderProps) {
           setHostsGen((prev) => (gen !== null && gen > prev ? gen : prev + 1));
           break;
         }
+        case "plans": {
+          setPlansGen((prev) => prev + 1);
+          break;
+        }
         case "server-order": {
           const d = data as { order?: string[] };
           if (Array.isArray(d.order)) applyServerOrder(d.order);
@@ -1382,6 +1391,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           applyServerConnected();
           if (sawDisconnectRef.current) {
             sawDisconnectRef.current = false;
+            setPlansGen((prev) => prev + 1);
             awaitingReconnectSnapshotRef.current = true;
             clearReconnectTimers();
             reconnectGraceTimerRef.current = setTimeout(() => {
@@ -1630,9 +1640,11 @@ export function SessionProvider({ children }: SessionProviderProps) {
                 <OpenAIMCPContext.Provider value={openAIMCP}>
                   <TailscaleContext.Provider value={tailscale}>
                     <HostsGenContext.Provider value={hostsGen}>
-                      <AnnouncementSlotContext.Provider value={announcementSlot}>
-                        {children}
-                      </AnnouncementSlotContext.Provider>
+                      <PlansGenContext.Provider value={plansGen}>
+                        <AnnouncementSlotContext.Provider value={announcementSlot}>
+                          {children}
+                        </AnnouncementSlotContext.Provider>
+                      </PlansGenContext.Provider>
                     </HostsGenContext.Provider>
                   </TailscaleContext.Provider>
                 </OpenAIMCPContext.Provider>
@@ -1909,6 +1921,12 @@ export function useGui(): GuiSignal | null {
   return ctx;
 }
 
+/** Counts `plans` events and socket reconnects: plan data read before the
+ *  latest value may be stale. Returns `0` outside SessionProvider. */
+export function usePlansGen(): number {
+  return useContext(PlansGenContext) ?? 0;
+}
+
 // Standalone provider for tests and storybook — supplies a `null` or fake
 // metrics value without requiring the full SessionProvider (which opens the
 // state socket).
@@ -1944,6 +1962,7 @@ export function StandaloneSessionContextProvider({
   openAIMCP = null,
   tailscale = null,
   hostsGen = 0,
+  plansGen = 0,
   children,
 }: {
   value: Partial<SessionContextType>;
@@ -1955,6 +1974,8 @@ export function StandaloneSessionContextProvider({
   tailscale?: TailscaleSignal | null;
   /** The hosts generation counter read by `useHostsGen` (default `0`). */
   hostsGen?: number;
+  /** The plans generation counter read by `usePlansGen` (default `0`). */
+  plansGen?: number;
   children: React.ReactNode;
 }) {
   const fullValue: SessionContextType = {
@@ -2001,7 +2022,9 @@ export function StandaloneSessionContextProvider({
     <SessionContext.Provider value={fullValue}>
       <OpenAIMCPContext.Provider value={openAIMCP}>
         <TailscaleContext.Provider value={tailscale}>
-          <HostsGenContext.Provider value={hostsGen}>{children}</HostsGenContext.Provider>
+          <HostsGenContext.Provider value={hostsGen}>
+            <PlansGenContext.Provider value={plansGen}>{children}</PlansGenContext.Provider>
+          </HostsGenContext.Provider>
         </TailscaleContext.Provider>
       </OpenAIMCPContext.Provider>
     </SessionContext.Provider>

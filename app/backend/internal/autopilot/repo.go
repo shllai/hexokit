@@ -184,6 +184,35 @@ func (e *engine) worktreeForBranch(ctx context.Context, repo, branch string) (st
 	return "", nil
 }
 
+// reuseLeftover points req at what an earlier item of the same id left: its
+// worktree, else its branch. Neither is prepared again, so the earlier work and
+// its dependency commits stay as they are. With no leftover req is unchanged.
+func (e *engine) reuseLeftover(ctx context.Context, req *SpawnRequest) error {
+	out, err := e.run(ctx, req.Repo, "git", "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return fmt.Errorf("git worktree list failed: %w", err)
+	}
+	for _, wt := range gitinfo.ParseWorktrees(out, "\x00").Worktrees {
+		if filepath.Base(wt.Path) != req.WorktreeName || safeBranch(wt.Branch) == "" {
+			continue
+		}
+		if info, err := os.Stat(wt.Path); err == nil && info.IsDir() {
+			req.ExistingWorktree = wt.Path
+			req.BaseRef, req.NewBranch, req.Prepare = "", "", nil
+			return nil
+		}
+	}
+	_, err = e.git(ctx, req.Repo, "rev-parse", "--verify", "-q", "refs/heads/"+req.WorktreeName)
+	switch {
+	case err == nil:
+		req.CheckoutBranch = req.WorktreeName
+		req.BaseRef, req.NewBranch, req.Prepare = "", "", nil
+	case !exitCode(err, 1):
+		return fmt.Errorf("git ref lookup for %s failed: %w", req.WorktreeName, err)
+	}
+	return nil
+}
+
 // resolveRef returns the commit-ish for a branch: the local head, else the
 // remote-tracking one.
 func (e *engine) resolveRef(ctx context.Context, dir, branch string) (string, error) {

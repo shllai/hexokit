@@ -202,6 +202,8 @@ import { ThemeProvider, useTheme, useThemeActions } from "@/contexts/theme-conte
 import { InstanceAccentProvider, useInstanceAccent } from "@/contexts/instance-accent-context";
 import { InstanceNameProvider, useInstanceName, useOptionalInstanceName } from "@/contexts/instance-name-context";
 import { SettingsDialogProvider, useSettingsDialog } from "@/contexts/settings-dialog-context";
+import { PlanProvider, usePlanQueue } from "@/contexts/plan-context";
+import { ClearQueueHost } from "@/components/plan-clear-queue/host";
 import { GuiOffRequestProvider, useGuiOffRequest, type GuiOffRequest } from "@/contexts/gui-off-context";
 import { GuiOffDialog } from "@/components/gui-off-dialog";
 import { GuiRestartRequestProvider, type GuiRestartRequest } from "@/contexts/gui-restart-context";
@@ -466,7 +468,9 @@ export function AppLayout() {
             <MajorUpdateConfirmProvider>
               <ModifierHintsProvider>
                 <ShellHostsProvider>
-                  <AppLayoutContent />
+                  <PlanProvider onOpenRequest={dismissMobileNavigation}>
+                    <AppLayoutContent />
+                  </PlanProvider>
                 </ShellHostsProvider>
               </ModifierHintsProvider>
             </MajorUpdateConfirmProvider>
@@ -1030,6 +1034,7 @@ function AppLayoutContent() {
         <Suspense fallback={null}>
           <SettingsDialog />
         </Suspense>
+        <ClearQueueHost />
         {!popoutChromeless && preview && previewPlacement === "card" && (
           <AnnouncementPreview post={preview} placement="card" onRead={readPreview} onDismiss={dismissPreview} />
         )}
@@ -4104,8 +4109,9 @@ function AppShell() {
   // The server create/kill open-state comes from the layout-owned
   // `server-dialogs-context` — the dialogs mount in AppLayout, but this route's
   // URL writeback is still suppressed while one is up.
+  const planQueueOpen = usePlanQueue()?.isOpen ?? false;
   const otherModalOpen =
-    settingsOpen || dialogs.showRenameSessionDialog || dialogs.showKillConfirm || dialogs.showKillSessionConfirm || killServerTarget != null || adoptServerTarget != null || newSheetOpen || showTmuxCommands || showCreateIframeDialog || spawnAgentTarget != null || sessionNamePrompt != null || operatorComposeMode != null || noteTarget != null;
+    settingsOpen || planQueueOpen || dialogs.showRenameSessionDialog || dialogs.showKillConfirm || dialogs.showKillSessionConfirm || killServerTarget != null || adoptServerTarget != null || newSheetOpen || showTmuxCommands || showCreateIframeDialog || spawnAgentTarget != null || sessionNamePrompt != null || operatorComposeMode != null || noteTarget != null;
   const anyModalOverlay = useSyncExternalStore(subscribeOverlay, isModalOpen, () => false);
   const externalModalOpen = otherModalOpen || (anyModalOverlay && !launcherActive);
   const dialogOpen = otherModalOpen || launcherActive;

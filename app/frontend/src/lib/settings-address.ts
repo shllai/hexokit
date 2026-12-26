@@ -1,4 +1,5 @@
 import { PRESET_NONE } from "@/lib/agent-presets-editor";
+import { validatePlanSearch } from "@/lib/plan-address";
 
 export const SETTINGS_SEARCH_KEY = "settings";
 export const AGENT_PRESET_SELECT_ID = "agent-preset-select";
@@ -127,8 +128,9 @@ export function settingsAnchorPath(address: SettingsAddress): string | undefined
   return address.item ? `${section}/${encodeURIComponent(address.item)}` : section;
 }
 
-export function validateAppLayoutSearch(search: Record<string, unknown>): { settings?: string } {
-  if (!(SETTINGS_SEARCH_KEY in search)) return {};
+export function validateAppLayoutSearch(search: Record<string, unknown>): { settings?: string; plan?: "queue" } {
+  const plan = validatePlanSearch(search);
+  if (!(SETTINGS_SEARCH_KEY in search)) return plan;
   const value = search[SETTINGS_SEARCH_KEY];
-  return { [SETTINGS_SEARCH_KEY]: typeof value === "string" ? value : SETTINGS_PLACES.general.tab };
+  return { ...plan, [SETTINGS_SEARCH_KEY]: typeof value === "string" ? value : SETTINGS_PLACES.general.tab };
 }

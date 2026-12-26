@@ -68,6 +68,8 @@ import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { buildCanonicalTabUrl } from "@/lib/tab-ref";
 import { copyToClipboard } from "@/lib/clipboard";
 import { LayoutChip, LayoutMenuRows } from "@/components/layout-chip";
+import { PlanMenuRow, PlanPill } from "@/components/plan-clear-queue/plan-pill";
+import { usePlanQueue } from "@/contexts/plan-context";
 import { QuakeLauncher, QuakeLauncherFocusCapture } from "@/components/quake-launcher";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -919,6 +921,7 @@ export function TopBar({
   // unmounts when the menu closes on click.
   const [restartOpen, setRestartOpen] = useState(false);
   const isMobile = useIsMobile();
+  const planBound = usePlanQueue()?.row != null;
 
   // Brand-crumb logo hover: the white glow "detach, orbit, land" sweep over
   // the ring segments (JS-driven, logo-spinner.tsx). Triggered from the whole
@@ -1127,6 +1130,18 @@ export function TopBar({
   // + the `Board: Unpin Focused Pane` palette action. The split is absent when
   // the board is empty (no `focusedPane`); the Kill row is disabled then.
   const rightItems: RegistryEntry[] = [
+    {
+      id: "plan",
+      modes: ["terminal", "server"],
+      menuGroup: "app",
+      hidden: !planBound,
+      dropLast: true,
+      barRender: (probe) => <PlanPill probe={probe} />,
+      compactBarRenders: (["label", "glyph"] as const).map((form) => (probe?: boolean) => (
+        <PlanPill form={form} probe={probe} />
+      )),
+      menuRender: () => <PlanMenuRow />,
+    },
     {
       id: "new-split",
       modes: ["terminal", "board", "server", "host"],

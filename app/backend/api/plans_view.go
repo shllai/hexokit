@@ -98,13 +98,15 @@ type planIssueView struct {
 }
 
 type planDetail struct {
-	Project       planProjectView `json:"project"`
-	Workspaces    []string        `json:"workspaces"`
-	Issues        []planIssueView `json:"issues"`
-	HumanQueue    []string        `json:"human_queue"`
-	HITLQuiescent bool            `json:"hitl_quiescent"`
-	PlanComplete  bool            `json:"plan_complete"`
-	FetchedAt     time.Time       `json:"fetched_at"`
+	Project    planProjectView `json:"project"`
+	Workspaces []string        `json:"workspaces"`
+	Issues     []planIssueView `json:"issues"`
+	HumanQueue []string        `json:"human_queue"`
+	// ClearQueue is HumanQueue as cards, in the same order.
+	ClearQueue    []planmachine.BlockerCard `json:"clear_queue"`
+	HITLQuiescent bool                      `json:"hitl_quiescent"`
+	PlanComplete  bool                      `json:"plan_complete"`
+	FetchedAt     time.Time                 `json:"fetched_at"`
 }
 
 // planBoard is a plan's frontier with capacity holds applied, indexed by issue.
@@ -240,6 +242,7 @@ func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetai
 		Workspaces:    workspaces,
 		Issues:        make([]planIssueView, 0, len(g.Issues)),
 		HumanQueue:    []string{},
+		ClearQueue:    planmachine.ClearQueue(g),
 		HITLQuiescent: board.frontier.HITLQuiescent,
 		PlanComplete:  board.frontier.PlanComplete,
 		FetchedAt:     g.FetchedAt,

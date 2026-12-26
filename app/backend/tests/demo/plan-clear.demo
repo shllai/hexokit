@@ -1,0 +1,25 @@
+# Clearing a plan's human blockers from the CLI, against a fake Linear: the
+# rig's xk is linked to it, no daemon is running, and no live service is used.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s linear "python3 -I '$DEMO_FIXTURES/plan-clear-linear.py' $DEMO_LINEAR_PORT"
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$DEMO_LINEAR_PORT/" && break; sleep 0.1; done
+printf 'demo-key-not-a-real-one' | xk plan auth set - >/dev/null
+xk plan bind 573761b6c268 -L "$DEMO_TMUX_SERVER"
+
+# What is waiting on a human, ranked by what it unlocks.
+xk plan inbox -L "$DEMO_TMUX_SERVER"
+
+# Take the decision's first option: the comment, the map and Done in one step.
+xk plan answer DEMO-105 --option 1 -L "$DEMO_TMUX_SERVER"
+xk plan inbox -L "$DEMO_TMUX_SERVER"
+
+# The interactive sweep, in a terminal: a custom answer to the gate.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s sweep -x 100 -y 40 "xk plan clear -L '$DEMO_TMUX_SERVER'; sleep 600"
+sleep 1; tmux -L "$DEMO_TMUX_SERVER" send-keys -t sweep e Enter
+sleep 1; tmux -L "$DEMO_TMUX_SERVER" send-keys -t sweep 'Approved for Monday' Enter
+sleep 2; tmux -L "$DEMO_TMUX_SERVER" capture-pane -p -t sweep | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+xk plan inbox -L "$DEMO_TMUX_SERVER"
+
+# Without a terminal the sweep refuses and names the scripted way.
+xk plan clear -L "$DEMO_TMUX_SERVER"
+# Stop the fake; the rig stops its tmux server, which the sweep's pane keeps up.
+tmux -L "$DEMO_TMUX_SERVER" kill-session -t linear

@@ -614,3 +614,33 @@ func TestPlanGetPRByIssueKey(t *testing.T) {
 		t.Error("SHL-2 has no PR")
 	}
 }
+
+func TestPlanDetailClearQueue(t *testing.T) {
+	rig := newPlanRig(t)
+	for _, req := range [][2]string{{http.MethodGet, planPath}, {http.MethodPost, planPath + "/refresh"}} {
+		code, detail := rig.do(t, req[0], req[1], "")
+		if code != http.StatusOK {
+			t.Fatalf("%s %s: %d %v", req[0], req[1], code, detail)
+		}
+		var keys []string
+		for _, raw := range detail["clear_queue"].([]any) {
+			keys = append(keys, raw.(map[string]any)["key"].(string))
+		}
+		if got := asJSON(t, keys); got != asJSON(t, detail["human_queue"]) || len(keys) != 2 {
+			t.Fatalf("clear_queue keys = %s, human_queue = %v", got, detail["human_queue"])
+		}
+		want := `{"actions":["answer","chart"],"key":"SHL-1","kind":"decision","options":[],"question":"About Pick renderer",` +
+			`"reason":"unblocked decision (ready for human)","title":"Pick renderer","type":"decision","unlock_count":0,` +
+			`"upstream":[],"url":"https://linear.app/x/issue/SHL-1"}`
+		if got := asJSON(t, detail["clear_queue"].([]any)[0]); got != want {
+			t.Errorf("card = %s\nwant %s", got, want)
+		}
+	}
+
+	rig.linear.setState("SHL-1", "Done")
+	rig.linear.setState("SHL-4", "Done")
+	_, detail := rig.do(t, http.MethodPost, planPath+"/refresh", "")
+	if got := asJSON(t, detail["clear_queue"]); got != `[]` {
+		t.Errorf("empty clear_queue = %s", got)
+	}
+}
