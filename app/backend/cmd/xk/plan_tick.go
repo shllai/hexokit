@@ -126,9 +126,11 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		Run:       run,
 		Spawn:     autopilot.RiffSpawner{Server: server, Run: run},
 		Panes:     autopilotPanes{server: server},
-		Session: func(sCtx context.Context, repo string) (string, error) {
-			session, _, _, err := resolveLandingSession(sCtx, "", server, repo)
-			return strings.TrimPrefix(session, "="), err
+		Session: func(_ context.Context, repo string) (string, error) {
+			if grp := planRepoGroup(repo); grp != "" {
+				return grp, nil
+			}
+			return server, nil
 		},
 		DryRun: dryRun,
 		Notify: func(nCtx context.Context, title, body string) { sendNotify(nCtx, title, body) },
@@ -182,20 +184,20 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 }
 
 // resolvePlanQueueGroup picks the tmux group session for a Plan Machine
-// Autopilot enqueue so fresh workspaces (like `xk mux new p2p`) auto-create
-// the repo's landing session via RiffSpawner's EnsureSession path instead of
-// failing when the session does not yet exist.
-func resolvePlanQueueGroup(ctx context.Context, server string, entries []autopilot.Entry) string {
-	if len(entries) == 0 || strings.TrimSpace(entries[0].Repo) == "" {
+// Autopilot enqueue directly from the target repo's basename (e.g. "hexokit").
+// It deliberately does NOT call resolveLandingSession, which inspects the
+// caller's own $TMUX session and would leak "rk-daemon" when invoked from
+// inside `xk serve`'s operator loop. Passing a valid group enables
+// RiffSpawner's EnsureSessionOnServer path on fresh workspaces.
+func resolvePlanQueueGroup(_ context.Context, _ string, entries []autopilot.Entry) string {
+	if len(entries) == 0 {
 		return ""
 	}
-	session, _, _, err := resolveLandingSession(ctx, "", server, entries[0].Repo)
-	if err == nil {
-		if cleaned := strings.TrimPrefix(strings.TrimSpace(session), "="); cleaned != "" && validate.ValidateNewName(cleaned, "group") == "" {
-			return cleaned
-		}
-	}
-	base := filepath.Base(strings.TrimSpace(entries[0].Repo))
+	return planRepoGroup(entries[0].Repo)
+}
+
+func planRepoGroup(repo string) string {
+	base := filepath.Base(strings.TrimSpace(repo))
 	if base != "" && base != "." && base != "/" && validate.ValidateNewName(base, "group") == "" {
 		return base
 	}
