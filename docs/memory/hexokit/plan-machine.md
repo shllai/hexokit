@@ -162,7 +162,7 @@ At most one option is `recommended`, and only when the marks and `Recommendation
 
 The route MUST refuse with `500`, naming the workspaces, when no tab is found and any workspace's binding, or any bound workspace's tab list, cannot be read; this holds even when `server` names a readable one.
 
-The tab is linked in the same tmux command sequence that creates it, and the pane command stamps itself as a backstop for a client that dies mid-sequence. A failed link, or a tab whose window id cannot be found, is killed. The prompt (`BuildChartPacket`: project map, issue brief, direct upstream results, chart rule) stays within 12 KiB of quoted command line by shortening long bodies, never the rule. The rule forbids any record before the human confirms, and forbids moving an AI-owned issue to Done.
+The tab is linked in the same tmux command sequence that creates it, and the pane command stamps itself as a backstop for a client that dies mid-sequence. A failed link, or a tab whose window id cannot be found, is killed. The prompt (`BuildChartPacket`: project map, issue brief, direct upstream results, chart rule) stays within 12 KiB of quoted command line by shortening long bodies, never the rule. The rule opens with a pointer to `xk skill plan`, forbids any record before the human confirms, and forbids moving an AI-owned issue to Done. (991r)
 
 Charting claims nothing: a Ready AI issue with a chart tab is still dispatched by the tick.
 
@@ -172,6 +172,9 @@ Known gap: when `new-window` times out, the surviving linked tab has no recorded
 - **GIVEN** two bound workspaces, one not answering, and no tab for the issue in the other
 - **WHEN** a client charts the issue
 - **THEN** the response names the unreadable workspace and no tab is opened
+
+### Requirement: Plan skill topic
+`xk skill plan` serves the static Plan Machine topic page (canonical `docs/site/skill/plan.md`, ≤ 250 lines, synced byte-identical to `app/backend/cmd/xk/skill/plan.md` by `scripts/sync-skill.sh`, indexed in `docs/site/skill.md` § Topics, registered in `skillTopics["plan"]`, and mirrored in `internal/mcp/policy.go`'s `skillTopicIDs` for `skill_topic(topic: "plan")`). It teaches every agent CLI plan drafting (`Project.content` Goal + Policy, single-owner `kind`s, `1 build leaf = 1 repo = 1 PR` via Parent → Sub-Issues, `blocks` edges), Chart in Tab (`## Result` / `## Options`, confirmation guardrails, never marking AI-owned issues `Done`), fog graduation (`xk plan propose`, `Backlog`-only), upstream drift + `xk plan retry`, the full `xk plan` CLI surface, and `/plan/$id` + `/<workspace>?plan=queue` URLs. `TestSkillTopicCommandsResolve` resolves every fenced `xk plan` command and flag against `newRootCmd()`, and `TestPlanTopicRules` pins the core workflow rules. (991r)
 
 ### Requirement: Dedicated `/plan/$id` DAG view & policy switcher
 `/plan/$id` (`PlanPage`, lazy route under `Shell` + `Sidebar` — Constitution IV's fifth fixed route) renders a live topological graph surface driven exclusively by `usePlansGen()` (`/ws/state` `event: plans` and reconnect) with zero client polling. (9egr)
@@ -267,6 +270,12 @@ Known gaps:
 **Why**: Prevents transient probe errors or unspawned pending attempts from false-escalating live work, and allows diamond DAG dependencies under `stacked-prs` to dispatch without failing `Enqueue`'s single-parent stacked limit.
 **Rejected**: Escalating when any probe errored or `Pane == ""` (false-escalates healthy work), or rejecting diamond DAGs under `stacked-prs` at enqueue time.
 *Introduced by*: 261226-vw1l-plan-autopilot-contract-reject-explainability
+
+### Register `plan` inside the existing `skillTopics` and `skillTopicIDs` tables
+**Decision**: Embed `docs/site/skill/plan.md` via `scripts/sync-skill.sh` into `app/backend/cmd/xk/skill/plan.md`, register it in `skillTopics`, mirror `"plan"` in `internal/mcp/policy.go`'s `skillTopicIDs`, and pin every fenced command via `TestSkillTopicCommandsResolve`.
+**Why**: Reuses HexoKit's established static skill-topic pipeline (drift guard, 250-line budget guard, Cobra command/flag resolution test, and MCP `skill_topic` parity test) with zero bespoke plumbing.
+**Rejected**: Shipping an unverified standalone markdown file or a custom `xk plan skill` subcommand (would bypass `shll standards skill`, `xk skill topics`, and MCP `skill_topic`).
+*Introduced by*: 261226-991r-plan-charting-skill
 
 ### Pure TypeScript Topological Wave & Container Layout
 **Decision**: Implement `computeDagLayout` directly in `app/frontend/src/components/plan/dag-layout.ts` using longest-path wave columns, cycle-safe DFS, and parent `CONTAINER` bounding-box packing around sub-issues.
