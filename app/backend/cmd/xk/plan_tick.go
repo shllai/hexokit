@@ -15,6 +15,7 @@ import (
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/tmux"
+	"hexokit/internal/validate"
 
 	"github.com/spf13/cobra"
 )
@@ -143,10 +144,15 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 			return autopilot.SnapshotQueue(statePath)
 		},
 		Enqueue: func(eCtx context.Context, entries []autopilot.Entry, mode string) error {
-			_, err := autopilot.Enqueue(eCtx, apEnv, entries, autopilot.QueueOptions{
+			qOpts := autopilot.QueueOptions{
 				Mode:    mode,
 				ModeSet: mode != "",
-			}, autopilotSettingsFn())
+			}
+			if grp := resolvePlanQueueGroup(eCtx, server, entries); grp != "" {
+				qOpts.Group = grp
+				qOpts.GroupSet = true
+			}
+			_, err := autopilot.Enqueue(eCtx, apEnv, entries, qOpts, autopilotSettingsFn())
 			return err
 		},
 		StepAutopilot: func(sCtx context.Context) error {
@@ -169,6 +175,27 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 			wakeWorkspacePlanLoop(server, reason)
 		},
 	}, nil
+}
+
+// resolvePlanQueueGroup picks the tmux group session for a Plan Machine
+// Autopilot enqueue so fresh workspaces (like `xk mux new p2p`) auto-create
+// the repo's landing session via RiffSpawner's EnsureSession path instead of
+// failing when the session does not yet exist.
+func resolvePlanQueueGroup(ctx context.Context, server string, entries []autopilot.Entry) string {
+	if len(entries) == 0 || strings.TrimSpace(entries[0].Repo) == "" {
+		return ""
+	}
+	session, _, _, err := resolveLandingSession(ctx, "", server, entries[0].Repo)
+	if err == nil {
+		if cleaned := strings.TrimPrefix(strings.TrimSpace(session), "="); cleaned != "" && validate.ValidateNewName(cleaned, "group") == "" {
+			return cleaned
+		}
+	}
+	base := filepath.Base(strings.TrimSpace(entries[0].Repo))
+	if base != "" && base != "." && base != "/" && validate.ValidateNewName(base, "group") == "" {
+		return base
+	}
+	return ""
 }
 
 // resolvePlanRepoRoot maps a Linear `repo:<name>` label (or project

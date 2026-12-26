@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
 	"hexokit/internal/planmachine"
 )
@@ -108,5 +109,17 @@ func TestRunBoundWorkspacePlanTick_SkipsUnboundWorkspace(t *testing.T) {
 	changed, err = runBoundWorkspacePlanTick(context.Background(), "bound-ws", "wake")
 	if err != nil || !changed || tickCalls != 1 {
 		t.Fatalf("bound workspace should run tick: changed=%v err=%v calls=%d", changed, err, tickCalls)
+	}
+}
+
+func TestResolvePlanQueueGroup_FallsBackToRepoBasename(t *testing.T) {
+	got := resolvePlanQueueGroup(context.Background(), "nonexistent-test-server-xyz", []autopilot.Entry{
+		{ID: "plan-shl-8", Repo: "/Users/sahil/code/shllai/hexokit"},
+	})
+	if got != "hexokit" {
+		t.Fatalf("expected group \"hexokit\", got %q", got)
+	}
+	if empty := resolvePlanQueueGroup(context.Background(), "nonexistent-test-server-xyz", nil); empty != "" {
+		t.Fatalf("expected empty group for nil entries, got %q", empty)
 	}
 }
