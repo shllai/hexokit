@@ -16,6 +16,24 @@ import (
 
 const engineFileSuffix = ".autopilot.yaml"
 
+// UpstreamResultSnapshot persists a direct upstream issue's ## Result SHA-256
+// hash and clipped summary on a dispatched Plan Machine queue item.
+type UpstreamResultSnapshot struct {
+	Hash    string `yaml:"hash" json:"hash"`
+	Summary string `yaml:"summary,omitempty" json:"summary,omitempty"`
+}
+
+func cloneUpstreamResults(src map[string]UpstreamResultSnapshot) map[string]UpstreamResultSnapshot {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]UpstreamResultSnapshot, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
 // engineItem is one queue item's durable intent.
 type engineItem struct {
 	ID       string `yaml:"id" json:"id"`
@@ -46,11 +64,12 @@ type engineItem struct {
 	Session        string                 `yaml:"session,omitempty" json:"session,omitempty"`
 	Projected      bool                   `yaml:"projected,omitempty" json:"projected,omitempty"`
 	PRTracked      string                 `yaml:"pr_tracked,omitempty" json:"pr_tracked,omitempty"`
-	DoneAt         *string                `yaml:"done_at" json:"done_at"`
-	Escalated      map[string]interface{} `yaml:"escalated" json:"escalated"`
-	AddedAt        string                 `yaml:"added_at,omitempty" json:"added_at,omitempty"`
-	UpdatedAt      string                 `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
-	SpawnedBy      string                 `yaml:"spawned_by,omitempty" json:"spawned_by,omitempty"`
+	DoneAt          *string                           `yaml:"done_at" json:"done_at"`
+	Escalated       map[string]interface{}            `yaml:"escalated" json:"escalated"`
+	UpstreamResults map[string]UpstreamResultSnapshot `yaml:"upstream_results,omitempty" json:"upstream_results,omitempty"`
+	AddedAt         string                            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
+	UpdatedAt       string                            `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+	SpawnedBy       string                            `yaml:"spawned_by,omitempty" json:"spawned_by,omitempty"`
 }
 
 // engineState is the complete single-writer engine file. Item order is
@@ -112,16 +131,17 @@ func normalizeEngineItem(it *engineItem) {
 // exposed to orchestrators such as internal/planmachine without leaking the
 // engine file's internal YAML representation.
 type QueueSnapshotItem struct {
-	ID            string
-	Repo          string
-	Branch        string
-	Pane          string
-	Session       string
-	Plain         bool
-	Respawned     bool
-	Done          bool
-	EscalatedKeys []string
-	PRTracked     string
+	ID              string
+	Repo            string
+	Branch          string
+	Pane            string
+	Session         string
+	Plain           bool
+	Respawned       bool
+	Done            bool
+	EscalatedKeys   []string
+	PRTracked       string
+	UpstreamResults map[string]UpstreamResultSnapshot
 }
 
 // SnapshotQueue reads the server's autopilot engine file read-only and returns
@@ -139,16 +159,17 @@ func SnapshotQueue(statePath string) ([]QueueSnapshotItem, error) {
 			keys = append(keys, k)
 		}
 		out = append(out, QueueSnapshotItem{
-			ID:            it.ID,
-			Repo:          it.Repo,
-			Branch:        it.Branch,
-			Pane:          it.Pane,
-			Session:       it.Session,
-			Plain:         it.Plain,
-			Respawned:     it.Respawned,
-			Done:          it.DoneAt != nil && strings.TrimSpace(*it.DoneAt) != "",
-			EscalatedKeys: keys,
-			PRTracked:     it.PRTracked,
+			ID:              it.ID,
+			Repo:            it.Repo,
+			Branch:          it.Branch,
+			Pane:            it.Pane,
+			Session:         it.Session,
+			Plain:           it.Plain,
+			Respawned:       it.Respawned,
+			Done:            it.DoneAt != nil && strings.TrimSpace(*it.DoneAt) != "",
+			EscalatedKeys:   keys,
+			PRTracked:       it.PRTracked,
+			UpstreamResults: cloneUpstreamResults(it.UpstreamResults),
 		})
 	}
 	return out, nil
@@ -226,6 +247,9 @@ func engineItemFromTracked(it operator.TrackedItem, projected bool) engineItem {
 			out.Escalated[k] = v
 		}
 	}
+	if snaps, ok := it.Scope[scopeUpstreamResults].(map[string]UpstreamResultSnapshot); ok {
+		out.UpstreamResults = cloneUpstreamResults(snaps)
+	}
 	return out
 }
 
@@ -270,6 +294,9 @@ func (it engineItem) tracked() operator.TrackedItem {
 	if it.StopStage != "" {
 		scope["stop_stage"] = it.StopStage
 	}
+	if len(it.UpstreamResults) > 0 {
+		scope[scopeUpstreamResults] = cloneUpstreamResults(it.UpstreamResults)
+	}
 	return operator.TrackedItem{
 		ID: it.ID, Kind: operator.KindPane, Probe: operator.ProbeSpec{Mode: "pane"},
 		DependsOn: append([]string{}, it.DependsOn...), Scope: scope, Last: map[string]interface{}{},
@@ -282,6 +309,9 @@ func applyEngineItem(dst *engineItem, src operator.TrackedItem, projected bool) 
 	updated.Worktree = dst.Worktree
 	updated.BaseSHA = dst.BaseSHA
 	updated.Paused = dst.Paused
+	if len(updated.UpstreamResults) == 0 && len(dst.UpstreamResults) > 0 {
+		updated.UpstreamResults = cloneUpstreamResults(dst.UpstreamResults)
+	}
 	*dst = updated
 }
 

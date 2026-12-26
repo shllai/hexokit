@@ -1,0 +1,10 @@
+# Plan Machine guardrails & policy CLI surface: help output and local validation.
+xk plan propose --help
+xk plan retry --help
+xk plan policy --help
+
+# Local validation fails fast with usage exit code 2 without contacting Linear.
+xk plan propose 573761b6c268
+xk plan propose 573761b6c268 --title "Split parser" --blocks SHL-12 --blocked-by SHL-12
+xk plan policy 573761b6c268 --authority yolo
+xk plan policy 573761b6c268 --review-cap -1

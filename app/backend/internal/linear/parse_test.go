@@ -114,3 +114,136 @@ func TestAppendDecisionToMap_InsertAndReplace(t *testing.T) {
 		t.Fatalf("expected single updated SHL-10 bullet:\n%s", replaced)
 	}
 }
+
+func TestParseAuthorityAndMergeMode(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Authority
+	}{
+		{"explore", AuthorityExplore},
+		{" BUILD ", AuthorityBuild},
+		{"Deliver", AuthorityDeliver},
+	} {
+		got, err := ParseAuthority(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseAuthority(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	if _, err := ParseAuthority("yolo"); err == nil {
+		t.Error("expected error for invalid authority")
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want MergeMode
+	}{
+		{"cherry-pick-ladder", MergeModeCherryPickLadder},
+		{" STACKED-PRS ", MergeModeStackedPRs},
+		{"merge-auto", MergeModeMergeAuto},
+		{"integration-branch", MergeModeIntegrationBranch},
+		{"plain", MergeModePlain},
+	} {
+		got, err := ParseMergeMode(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ParseMergeMode(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	if _, err := ParseMergeMode("fast-forward"); err == nil {
+		t.Error("expected error for invalid merge_mode")
+	}
+}
+
+func TestPolicyPatchValidate(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	intPtr := func(n int) *int { return &n }
+
+	if err := (PolicyPatch{}).Validate(); err == nil {
+		t.Error("expected error for empty patch")
+	}
+	if err := (PolicyPatch{Authority: strPtr("bogus")}).Validate(); err == nil {
+		t.Error("expected error for invalid authority")
+	}
+	if err := (PolicyPatch{MergeMode: strPtr("bogus")}).Validate(); err == nil {
+		t.Error("expected error for invalid merge_mode")
+	}
+	if err := (PolicyPatch{ReviewCap: intPtr(-1)}).Validate(); err == nil {
+		t.Error("expected error for negative review_cap")
+	}
+	if err := (PolicyPatch{DefaultRepo: strPtr("bad`repo")}).Validate(); err == nil {
+		t.Error("expected error for backtick in default_repo")
+	}
+	if err := (PolicyPatch{Authority: strPtr(" DELIVER "), ReviewCap: intPtr(0), DefaultRepo: strPtr("")}).Validate(); err != nil {
+		t.Errorf("valid patch rejected: %v", err)
+	}
+}
+
+func TestUpdateProjectPolicy(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	intPtr := func(n int) *int { return &n }
+
+	t.Run("partial merge preserves sections and unpatched bullets", func(t *testing.T) {
+		in := "## Goal\nShip Plan Machine.\n\n## Policy\n* **authority:** `build`\n* **review_cap:** `3`\n* **default_repo:** `hexokit`\n\n## Decisions So Far\n* SHL-1: ok\n"
+		out := UpdateProjectPolicy(in, PolicyPatch{
+			MergeMode: strPtr("merge-auto"),
+			ReviewCap: intPtr(5),
+		})
+		if !strings.Contains(out, "## Goal\nShip Plan Machine.") || !strings.Contains(out, "## Decisions So Far\n* SHL-1: ok") {
+			t.Fatalf("other sections altered:\n%s", out)
+		}
+		pol := ParseProjectPolicy(out)
+		if pol.Authority != AuthorityBuild || pol.MergeMode != MergeModeMergeAuto || pol.ReviewCap != 5 || pol.DefaultRepo != "hexokit" {
+			t.Fatalf("round-trip policy = %+v", pol)
+		}
+	})
+
+	t.Run("inserts Policy after Goal when absent", func(t *testing.T) {
+		in := "## Goal\nShip it.\n\n## Fog\n* TBD\n"
+		out := UpdateProjectPolicy(in, PolicyPatch{Authority: strPtr("deliver"), MergeMode: strPtr("stacked-prs")})
+		goalIdx := strings.Index(out, "## Goal")
+		polIdx := strings.Index(out, "## Policy")
+		fogIdx := strings.Index(out, "## Fog")
+		if !(goalIdx < polIdx && polIdx < fogIdx) {
+			t.Fatalf("section order wrong:\n%s", out)
+		}
+		pol := ParseProjectPolicy(out)
+		if pol.Authority != AuthorityDeliver || pol.MergeMode != MergeModeStackedPRs {
+			t.Fatalf("round-trip policy = %+v", pol)
+		}
+	})
+
+	t.Run("inserts Policy at top when Goal absent", func(t *testing.T) {
+		in := "## Decisions So Far\n* SHL-1: ok\n"
+		out := UpdateProjectPolicy(in, PolicyPatch{ReviewCap: intPtr(7)})
+		if !strings.HasPrefix(out, "## Policy\n- **review_cap:** `7`\n\n## Decisions So Far") {
+			t.Fatalf("unexpected top insertion:\n%s", out)
+		}
+		if pol := ParseProjectPolicy(out); pol.ReviewCap != 7 {
+			t.Fatalf("round-trip policy = %+v", pol)
+		}
+	})
+
+	t.Run("empty content", func(t *testing.T) {
+		out := UpdateProjectPolicy("", PolicyPatch{Authority: strPtr("explore")})
+		if pol := ParseProjectPolicy(out); pol.Authority != AuthorityExplore {
+			t.Fatalf("round-trip policy = %+v", pol)
+		}
+	})
+
+	t.Run("legacy Defaults and CRLF and clearing default_repo", func(t *testing.T) {
+		in := "## Goal\r\nLegacy.\r\n\r\n## Defaults\r\n- **authority:** `build`\r\n- **default_repo:** `hexokit`\r\n\r\n## Out of Scope\r\n* None\r\n"
+		out := UpdateProjectPolicy(in, PolicyPatch{
+			Authority:   strPtr("deliver"),
+			DefaultRepo: strPtr(""),
+		})
+		if strings.Contains(out, "\r\n") {
+			t.Fatalf("CRLF left in output:\n%q", out)
+		}
+		if strings.Contains(out, "default_repo") {
+			t.Fatalf("default_repo not removed:\n%s", out)
+		}
+		pol := ParseProjectPolicy(out)
+		if pol.Authority != AuthorityDeliver || pol.DefaultRepo != "" {
+			t.Fatalf("round-trip policy = %+v", pol)
+		}
+	})
+}

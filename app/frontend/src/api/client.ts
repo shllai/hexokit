@@ -3791,6 +3791,7 @@ export type BlockerType =
   | "decision"
   | "gate"
   | "stuck_agent"
+  | "upstream_drift"
   | "canceled_edge"
   | "scope_exception";
 

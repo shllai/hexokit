@@ -46,6 +46,9 @@ const (
 	// scopeEngineDone distinguishes the engine file's own done_at from an
 	// overlaid projection timestamp in the decision snapshot.
 	scopeEngineDone = "engine_done_at"
+	// scopeUpstreamResults carries direct upstream ## Result snapshots recorded
+	// when a Plan Machine issue is dispatched.
+	scopeUpstreamResults = "upstream_results"
 )
 
 var itemIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -71,6 +74,9 @@ type Entry struct {
 	// attempt it replaces (RemoveDead). Only that record makes a worktree safe to
 	// enter, so it is not part of the stdin form.
 	Leftover Leftover `json:"-"`
+	// UpstreamResults stores direct upstream ## Result SHA-256 snapshots at
+	// dispatch for Plan Machine drift detection. Programmatic-only like Leftover.
+	UpstreamResults map[string]UpstreamResultSnapshot `json:"-"`
 }
 
 // ParseEntries decodes the stdin document: a JSON array of entries, strictly.
@@ -339,6 +345,9 @@ func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []E
 		}
 		if en.StopStage != nil && *en.StopStage != "" {
 			scope["stop_stage"] = *en.StopStage
+		}
+		if len(en.UpstreamResults) > 0 {
+			scope[scopeUpstreamResults] = cloneUpstreamResults(en.UpstreamResults)
 		}
 		it, err := operator.NewPaneItem(en.ID, deps, scope)
 		if err != nil {

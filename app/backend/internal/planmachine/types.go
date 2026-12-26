@@ -43,10 +43,15 @@ const (
 	ActionPromoteHITL  ActionKind = "promote_hitl"
 	ActionFailClosed   ActionKind = "fail_closed"
 	ActionEscalate     ActionKind = "escalate"
+	ActionDriftPause   ActionKind = "drift_pause"
 	ActionDispatch     ActionKind = "dispatch"
 	ActionNotifyHITL   ActionKind = "notify_hitl"
 	ActionPlanComplete ActionKind = "plan_complete"
 )
+
+// DriftCommentPrefix begins every Plan Machine upstream-drift pause comment so
+// ClearQueue can distinguish drift pauses from generic stuck-agent escalations.
+const DriftCommentPrefix = "Upstream ## Result drift detected by Plan Machine:"
 
 // Action records a single transition or dispatch chosen by Tick.
 type Action struct {

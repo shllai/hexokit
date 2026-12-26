@@ -39,6 +39,7 @@ const (
 
 	planAnswerWakePrefix = "plan-answer:"
 	planStateWakePrefix  = "plan-state:"
+	planPolicyWakePrefix = "plan-policy:"
 	planBindWakeReason   = "plan-bind"
 )
 
@@ -354,6 +355,23 @@ func decodePlanBody(w http.ResponseWriter, r *http.Request, dst any, optional bo
 	return false
 }
 
+// decodePlanBodyStrict reads a size-bounded JSON object strictly, rejecting
+// unknown fields and trailing data.
+func decodePlanBodyStrict(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPlanBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: unexpected trailing data")
+		return false
+	}
+	return true
+}
+
 // loadPlan returns a client and the cached graph. The client is checked first
 // so a removed key is not masked by cached data.
 func (s *Server) loadPlan(ctx context.Context, slug string) (PlanLinear, *linear.PlanGraph, error) {
@@ -570,9 +588,9 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	// One answer per project at a time: the map is read, edited and written
-	// back whole, and a double submit must find the first comment.
-	unlock := s.plans.locks.lock("answer:" + g.Project.SlugID)
+	// One content write per project at a time: ## Decisions So Far and ## Policy
+	// share Project.content and are written back whole.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
 	defer unlock()
 	record, err := planmachine.RecordAnswer(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, answer)
 	// Dropped on failure too: earlier steps may already be written.
@@ -683,4 +701,58 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	woke := s.wakeBoundWorkspaces(ctx, g.Project, planStateWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planStateResponse{Issue: key, State: string(target), planWakes: woke})
+}
+
+type planPolicyResponse struct {
+	ProjectSlug string               `json:"project_slug"`
+	Policy      linear.ProjectPolicy `json:"policy"`
+	planWakes
+}
+
+// handlePlanPolicy serves POST /api/plans/{id}/policy.
+func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
+	slug, ok := planIDParam(w, r)
+	if !ok {
+		return
+	}
+	var patch linear.PolicyPatch
+	if !decodePlanBodyStrict(w, r, &patch) {
+		return
+	}
+	if err := patch.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	client, g, err := s.loadPlan(ctx, slug)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	// Share the per-project content lock with handlePlanAnswer so concurrent
+	// ## Policy and ## Decisions So Far edits never clobber each other.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
+	defer unlock()
+
+	proj, err := client.GetProject(ctx, g.Project.SlugID)
+	if err != nil {
+		s.planCache().InvalidateGraph(g.Project.SlugID)
+		s.writePlanError(w, err)
+		return
+	}
+	updated := linear.UpdateProjectPolicy(proj.Content, patch)
+	err = client.UpdateProjectContent(ctx, proj.ID, updated)
+	s.planCache().InvalidateGraph(g.Project.SlugID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, proj, planPolicyWakePrefix+proj.SlugID)
+	s.NotifyPlansChanged(proj.SlugID)
+	writeJSON(w, http.StatusOK, planPolicyResponse{
+		ProjectSlug: proj.SlugID,
+		Policy:      linear.ParseProjectPolicy(updated),
+		planWakes:   woke,
+	})
 }

@@ -60,7 +60,7 @@ func (e *StuckError) Error() string { return e.reason }
 
 // CheckDead reports why RemoveDead would refuse id now, and changes nothing.
 func CheckDead(ctx context.Context, env Env, id string) error {
-	_, err := dropDead(ctx, env, id, true)
+	_, err := dropAttempt(ctx, env, id, true, false)
 	return err
 }
 
@@ -70,10 +70,26 @@ func CheckDead(ctx context.Context, env Env, id string) error {
 // cannot be known: the pane snapshot failed, or a spawn left no pane to look
 // for. It runs no pass, and a held pass lock is ErrQueueBusy.
 func RemoveDead(ctx context.Context, env Env, id string) (Leftover, error) {
-	return dropDead(ctx, env, id, false)
+	return dropAttempt(ctx, env, id, false, false)
 }
 
-func dropDead(ctx context.Context, env Env, id string, checkOnly bool) (Leftover, error) {
+// CheckRetryable reports why RemoveRetryable would refuse id now, and changes
+// nothing. Unlike CheckDead, it permits dead finished attempts (DoneAt != nil).
+func CheckRetryable(ctx context.Context, env Env, id string) error {
+	_, err := dropAttempt(ctx, env, id, true, true)
+	return err
+}
+
+// RemoveRetryable drops a dead attempt (including a finished one whose PR closed
+// unmerged or whose upstream drifted) so the same id can be queued again. For
+// finished items it returns an empty Leftover so retries start in a fresh
+// worktree. Safety guards (live pane, interrupted spawn, unfinished dependents,
+// unreadable panes) still apply.
+func RemoveRetryable(ctx context.Context, env Env, id string) (Leftover, error) {
+	return dropAttempt(ctx, env, id, false, true)
+}
+
+func dropAttempt(ctx context.Context, env Env, id string, checkOnly, allowDone bool) (Leftover, error) {
 	var left Leftover
 	res, err := passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
@@ -86,19 +102,21 @@ func dropDead(ctx context.Context, env Env, id string, checkOnly bool) (Leftover
 			if !ok {
 				return operatorInvalid("unknown autopilot item %s", id)
 			}
-			if err := checkDead(env.Server, st, *item, panes); err != nil {
+			if err := checkDead(env.Server, st, *item, panes, allowDone); err != nil {
 				return err
 			}
 			if checkOnly {
 				return operator.ErrNoWrite
 			}
-			// An attempt that never opened a window still holds what it was given.
-			left = Leftover{
-				Worktree: cmp.Or(item.Worktree, item.ReuseWorktree),
-				Branch:   cmp.Or(item.Branch, item.ReuseBranch),
-			}
-			if samePath(left.Worktree, item.FailedWorktree) {
-				left.Worktree = ""
+			if item.DoneAt == nil {
+				// An attempt that never opened a window still holds what it was given.
+				left = Leftover{
+					Worktree: cmp.Or(item.Worktree, item.ReuseWorktree),
+					Branch:   cmp.Or(item.Branch, item.ReuseBranch),
+				}
+				if samePath(left.Worktree, item.FailedWorktree) {
+					left.Worktree = ""
+				}
 			}
 			st.remove(id)
 			return nil
@@ -120,8 +138,8 @@ func dropDead(ctx context.Context, env Env, id string, checkOnly bool) (Leftover
 }
 
 // checkDead reports why item is not a dead attempt that may be dropped.
-func checkDead(server string, st *engineState, item engineItem, panes map[string]operator.PaneInfo) error {
-	if item.DoneAt != nil {
+func checkDead(server string, st *engineState, item engineItem, panes map[string]operator.PaneInfo, allowDone bool) error {
+	if !allowDone && item.DoneAt != nil {
 		return operatorInvalid("%s is done", item.ID)
 	}
 	if item.Pane == "" && item.Spawning != "" {

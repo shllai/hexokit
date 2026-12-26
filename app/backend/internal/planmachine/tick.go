@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
 	"hexokit/internal/operator"
+	"hexokit/internal/textclip"
 )
 
 // LinearClient is the minimal Linear API surface required by Tick.
@@ -44,8 +46,10 @@ type Env struct {
 	// only a human can change that. DropDead removes a queue item whose agent is
 	// gone, so its id can be queued again, and returns the worktree and branch it
 	// left. Both are set, or neither.
-	CheckDead func(ctx context.Context, itemID string) error
-	DropDead  func(ctx context.Context, itemID string) (autopilot.Leftover, error)
+	CheckDead      func(ctx context.Context, itemID string) error
+	DropDead       func(ctx context.Context, itemID string) (autopilot.Leftover, error)
+	CheckRetryable func(ctx context.Context, itemID string) error
+	DropRetryable  func(ctx context.Context, itemID string) (autopilot.Leftover, error)
 
 	// Live tmux pane view and tab binding helpers.
 	LivePanes func(ctx context.Context) (map[string]operator.PaneInfo, error)
@@ -172,7 +176,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 	// ── 2. RECONCILE & VERIFY EVIDENCE ───────────────────────────────────────
 	// retries holds the issues whose dead attempt dispatch is to replace.
-	retries := map[string]bool{}
+	retries := map[string]retryKind{}
 	for i := range g.Issues {
 		iss := &g.Issues[i]
 		if iss.CanonicalState == linear.StateDone || iss.CanonicalState == linear.StateCanceled || iss.CanonicalState == linear.StateDuplicate {
@@ -181,23 +185,32 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		apItem, hasAP := queueByID[AutopilotItemID(iss.Identifier)]
 
-		// Crash recovery: if a Ready AI issue already has an active Autopilot
-		// entry (daemon died between Enqueue and Linear UpdateIssueState),
+		// Crash recovery: if a Ready AI issue already has an active or unspawned
+		// Autopilot entry (daemon died between Enqueue and Linear UpdateIssueState),
 		// repair Linear to In Progress without spawning a duplicate tab.
-		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done && (paneAlive(apItem, panes) || len(apItem.EscalatedKeys) == 0) {
+		// When live panes are known and the spawned pane is gone, fall through
+		// to retry instead of repairing a dead attempt.
+		if iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI && hasAP && !apItem.Done &&
+			(paneAlive(apItem, panes) ||
+				(apItem.Pane == "" && len(apItem.EscalatedKeys) == 0) ||
+				(env.LivePanes == nil && len(apItem.EscalatedKeys) == 0)) {
 			tabURL := stampAndResolveTab(ctx, env, apItem.Pane, iss.Identifier, opts.DryRun)
 			transitionIssue(i, linear.StateInProgress, "", ActionRepairClaim, "repaired Linear state to In Progress (existing autopilot attempt)", "", tabURL)
 			continue
 		}
 
-		if isRetry(*iss, apItem, hasAP, panes) {
+		if rk := retryKindFor(*iss, apItem, hasAP, panes); rk != retryNone {
 			// The attempt is dropped only at dispatch: until then its record of
 			// the worktree must survive.
 			switch {
 			case !panesKnown:
 				res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
-			case opts.DryRun || env.DropDead != nil:
-				retries[iss.Identifier] = true
+			case opts.DryRun:
+				retries[iss.Identifier] = rk
+			case rk == retryDead && env.DropDead != nil:
+				retries[iss.Identifier] = rk
+			case rk == retryFinished && env.DropRetryable != nil:
+				retries[iss.Identifier] = rk
 			}
 			continue
 		}
@@ -213,7 +226,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 		}
 
-		// Reconcile AI `build` issues directly against GitHub PR/CI truth.
+		// Probe GitHub PR truth first so an already-merged PR still completes
+		// as Done (immutable history), while open/unmerged work pauses on drift.
+		var (
+			pr    PRInfo
+			prErr error
+			hasPR bool
+		)
 		if iss.Kind == linear.KindBuild && env.PR != nil {
 			repoDir := ""
 			if hasAP && apItem.Repo != "" {
@@ -227,54 +246,76 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			if hasAP {
 				branch = apItem.Branch
 			}
-			pr, prErr := env.PR.FindIssuePR(ctx, repoDir, branch, iss.Identifier)
+			pr, prErr = env.PR.FindIssuePR(ctx, repoDir, branch, iss.Identifier)
+			hasPR = true
 			if prErr != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s PR probe: %v", iss.Identifier, prErr))
-			} else {
-				switch pr.State {
-				case PRMerged:
-					var fallbackComment string
-					if iss.Result == nil {
-						fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
-					}
-					transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d verified merged on GitHub", pr.Number), pr.URL, "")
-					continue
-
-				case PROpen:
-					effMode := effectiveIssueMode(*iss, policy)
-					if policy.Authority == linear.AuthorityDeliver && effMode == linear.MergeModeMergeAuto && !pr.IsDraft && pr.ChecksGreen {
-						if !opts.DryRun {
-							if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
-								res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
-							} else {
-								var fallbackComment string
-								if iss.Result == nil {
-									fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
-								}
-								res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("auto-merged green PR #%d", pr.Number), Applied: true, PRURL: pr.URL})
-								transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + merge-auto)", pr.Number), pr.URL, "")
-								continue
-							}
-						} else {
-							res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("would auto-merge green PR #%d", pr.Number), Applied: false, PRURL: pr.URL})
-							res.Changed = true
-						}
-					}
-					if iss.CanonicalState != linear.StateInReview {
-						if _, hasInReview := schema.FindStateID(linear.StateInReview); hasInReview {
-							transitionIssue(i, linear.StateInReview, "", ActionMarkInReview, fmt.Sprintf("PR #%d open on GitHub", pr.Number), pr.URL, "")
-						}
-					}
-					continue
-
-				case PRClosed:
-					note := fmt.Sprintf("Escalated by Plan Machine: PR #%d (%s) closed without merging.", pr.Number, pr.URL)
-					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, fmt.Sprintf("PR #%d closed unmerged", pr.Number), pr.URL, "")
-					continue
-
-				case PRNone:
-					// No PR opened yet; fall through to check worker escalation below.
+			} else if pr.State == PRMerged {
+				var fallbackComment string
+				if iss.Result == nil {
+					fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
 				}
+				transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d verified merged on GitHub", pr.Number), pr.URL, "")
+				continue
+			}
+		}
+
+		// Detect direct upstream ## Result drift BEFORE auto-merging an open PR
+		// or marking research/prototype Done, pausing only this dependent.
+		if hasAP && len(apItem.UpstreamResults) > 0 {
+			if drifts := detectUpstreamDrift(g, apItem.UpstreamResults); len(drifts) > 0 {
+				note := formatDriftComment(iss.Identifier, drifts)
+				detail := formatDriftDetail(drifts)
+				transitionIssue(i, linear.StateNeedsInput, note, ActionDriftPause, detail, pr.URL, "")
+				continue
+			}
+		}
+
+		// Reconcile remaining GitHub PR states (PROpen / PRClosed).
+		if hasPR && prErr == nil {
+			repoDir := ""
+			if hasAP && apItem.Repo != "" {
+				repoDir = apItem.Repo
+			} else if env.ResolveRepo != nil {
+				if r, rErr := env.ResolveRepo(ctx, iss.Repo, policy.DefaultRepo); rErr == nil {
+					repoDir = r
+				}
+			}
+			switch pr.State {
+			case PROpen:
+				effMode := effectiveIssueMode(*iss, policy)
+				if policy.Authority == linear.AuthorityDeliver && effMode == linear.MergeModeMergeAuto && !pr.IsDraft && pr.ChecksGreen {
+					if !opts.DryRun {
+						if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
+							res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
+						} else {
+							var fallbackComment string
+							if iss.Result == nil {
+								fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
+							}
+							res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("auto-merged green PR #%d", pr.Number), Applied: true, PRURL: pr.URL})
+							transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + merge-auto)", pr.Number), pr.URL, "")
+							continue
+						}
+					} else {
+						res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("would auto-merge green PR #%d", pr.Number), Applied: false, PRURL: pr.URL})
+						res.Changed = true
+					}
+				}
+				if iss.CanonicalState != linear.StateInReview {
+					if _, hasInReview := schema.FindStateID(linear.StateInReview); hasInReview {
+						transitionIssue(i, linear.StateInReview, "", ActionMarkInReview, fmt.Sprintf("PR #%d open on GitHub", pr.Number), pr.URL, "")
+					}
+				}
+				continue
+
+			case PRClosed:
+				note := fmt.Sprintf("Escalated by Plan Machine: PR #%d (%s) closed without merging.", pr.Number, pr.URL)
+				transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, fmt.Sprintf("PR #%d closed unmerged", pr.Number), pr.URL, "")
+				continue
+
+			case PRNone, PRMerged:
+				// PRNone: no PR opened yet; PRMerged already handled above.
 			}
 		}
 
@@ -330,7 +371,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
 		itemID := AutopilotItemID(iss.Identifier)
-		if _, exists := queueByID[itemID]; exists && !retries[iss.Identifier] {
+		rk := retries[iss.Identifier]
+		if _, exists := queueByID[itemID]; exists && rk == retryNone {
 			continue
 		}
 		if reason := capacity.Hold(iss.Kind); reason != "" {
@@ -369,11 +411,12 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		plain := IsPlainIssue(iss, repoPath, env.HasFab)
 		emptyDeps := []string{}
 		entry := autopilot.Entry{
-			ID:        itemID,
-			Repo:      repoPath,
-			Task:      packet,
-			Plain:     plain,
-			DependsOn: &emptyDeps,
+			ID:              itemID,
+			Repo:            repoPath,
+			Task:            packet,
+			Plain:           plain,
+			DependsOn:       &emptyDeps,
+			UpstreamResults: captureUpstreamResults(g, iss),
 		}
 		effMode := effectiveIssueMode(iss, policy)
 
@@ -392,9 +435,14 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		// A retry that cannot start must not touch the claim: the next tick would
 		// claim and release the issue again, with nobody told.
-		if retries[iss.Identifier] {
+		if rk != retryNone {
+			var err error
+			if rk == retryFinished && env.CheckRetryable != nil {
+				err = env.CheckRetryable(ctx, itemID)
+			} else if rk == retryDead && env.CheckDead != nil {
+				err = env.CheckDead(ctx, itemID)
+			}
 			var stuck *autopilot.StuckError
-			err := env.CheckDead(ctx, itemID)
 			if errors.As(err, &stuck) {
 				note := fmt.Sprintf("Escalated by Plan Machine: the retry cannot start in workspace `%s`. %s. Then retry.", env.Workspace, stuck)
 				transitionIssue(idx, linear.StateNeedsInput, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
@@ -416,7 +464,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim In Progress: %v", iss.Identifier, uErr))
 			continue
 		}
-		if retries[iss.Identifier] {
+		if rk == retryFinished {
+			if _, dErr := env.DropRetryable(ctx, itemID); dErr != nil {
+				releaseClaim(ctx, env, schema, iss, &res)
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+				continue
+			}
+		} else if rk == retryDead {
 			left, dErr := env.DropDead(ctx, itemID)
 			if dErr != nil {
 				releaseClaim(ctx, env, schema, iss, &res)
@@ -483,12 +537,141 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	return res, nil
 }
 
-// isRetry reports a Ready AI issue whose escalated attempt has no pane. Tick
-// moves escalated issues to Needs Input itself, so only a human puts one back
-// in Ready.
-func isRetry(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) bool {
-	return iss.CanonicalState == linear.StateReady && iss.Actor == linear.ActorAI &&
-		hasAP && !ap.Done && len(ap.EscalatedKeys) > 0 && !paneAlive(ap, panes)
+type retryKind int
+
+const (
+	retryNone retryKind = iota
+	retryDead
+	retryFinished
+)
+
+// retryKindFor classifies a Ready AI issue whose existing Autopilot attempt has
+// no live pane so Tick can reset the stale entry and re-dispatch it.
+func retryKindFor(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes map[string]operator.PaneInfo) retryKind {
+	if iss.CanonicalState != linear.StateReady || iss.Actor != linear.ActorAI || !hasAP {
+		return retryNone
+	}
+	if paneAlive(ap, panes) {
+		return retryNone
+	}
+	if ap.Done {
+		return retryFinished
+	}
+	if len(ap.EscalatedKeys) > 0 || ap.Pane != "" {
+		return retryDead
+	}
+	return retryNone
+}
+
+type driftDiff struct {
+	upKey      string
+	oldHash    string
+	newHash    string
+	oldSummary string
+	newSummary string
+}
+
+func captureUpstreamResults(g *linear.PlanGraph, iss linear.Issue) map[string]autopilot.UpstreamResultSnapshot {
+	deps := directUpstream(g, iss)
+	if len(deps) == 0 {
+		return nil
+	}
+	var out map[string]autopilot.UpstreamResultSnapshot
+	for _, dep := range deps {
+		if dep.Result == nil || dep.Result.Hash == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]autopilot.UpstreamResultSnapshot)
+		}
+		out[dep.Identifier] = autopilot.UpstreamResultSnapshot{
+			Hash:    dep.Result.Hash,
+			Summary: clipDriftSummary(dep.Result.Body),
+		}
+	}
+	return out
+}
+
+func clipDriftSummary(body string) string {
+	trimmed := strings.TrimSpace(body)
+	if first, rest, ok := strings.Cut(trimmed, "\n"); ok && strings.EqualFold(strings.TrimSpace(first), "## result") {
+		if r := strings.TrimSpace(rest); r != "" {
+			trimmed = r
+		}
+	}
+	return textclip.Truncate(trimmed, MaxGistBytes)
+}
+
+func detectUpstreamDrift(g *linear.PlanGraph, recorded map[string]autopilot.UpstreamResultSnapshot) []driftDiff {
+	byKey := make(map[string]linear.Issue, len(g.Issues))
+	for _, it := range g.Issues {
+		byKey[it.Identifier] = it
+	}
+	keys := make([]string, 0, len(recorded))
+	for k := range recorded {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	var diffs []driftDiff
+	for _, upKey := range keys {
+		snap := recorded[upKey]
+		up, ok := byKey[upKey]
+		if !ok || up.Result == nil {
+			diffs = append(diffs, driftDiff{
+				upKey:      upKey,
+				oldHash:    shortDriftHash(snap.Hash),
+				newHash:    "(removed)",
+				oldSummary: fallbackSummary(snap.Summary),
+				newSummary: "(no ## Result present)",
+			})
+			continue
+		}
+		if up.Result.Hash != snap.Hash {
+			diffs = append(diffs, driftDiff{
+				upKey:      upKey,
+				oldHash:    shortDriftHash(snap.Hash),
+				newHash:    shortDriftHash(up.Result.Hash),
+				oldSummary: fallbackSummary(snap.Summary),
+				newSummary: fallbackSummary(clipDriftSummary(up.Result.Body)),
+			})
+		}
+	}
+	return diffs
+}
+
+func shortDriftHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+func fallbackSummary(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "(empty)"
+	}
+	return s
+}
+
+func formatDriftComment(issueKey string, diffs []driftDiff) string {
+	var b strings.Builder
+	b.WriteString(DriftCommentPrefix)
+	b.WriteString("\n\n")
+	for _, d := range diffs {
+		fmt.Fprintf(&b, "- **%s**: `%s` -> `%s`\n  - Before: %s\n  - Now: %s\n",
+			d.upKey, d.oldHash, d.newHash, d.oldSummary, d.newSummary)
+	}
+	fmt.Fprintf(&b, "\nRun `xk plan retry %s` to restart with the updated upstream `## Result`, or cancel this issue.", issueKey)
+	return b.String()
+}
+
+func formatDriftDetail(diffs []driftDiff) string {
+	keys := make([]string, 0, len(diffs))
+	for _, d := range diffs {
+		keys = append(keys, fmt.Sprintf("%s (%s -> %s)", d.upKey, d.oldHash, d.newHash))
+	}
+	return "upstream ## Result drifted: " + strings.Join(keys, ", ")
 }
 
 // claimReleaseTimeout bounds the rollback of a claim, within the five seconds a

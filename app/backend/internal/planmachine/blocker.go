@@ -15,6 +15,7 @@ const (
 	BlockerDecision       BlockerType = "decision"
 	BlockerGate           BlockerType = "gate"
 	BlockerStuckAgent     BlockerType = "stuck_agent"
+	BlockerUpstreamDrift  BlockerType = "upstream_drift"
 	BlockerCanceledEdge   BlockerType = "canceled_edge"
 	BlockerScopeException BlockerType = "scope_exception"
 )
@@ -22,7 +23,7 @@ const (
 // ParseBlockerType accepts exactly the wire values.
 func ParseBlockerType(raw string) (BlockerType, error) {
 	switch t := BlockerType(raw); t {
-	case BlockerDecision, BlockerGate, BlockerStuckAgent, BlockerCanceledEdge, BlockerScopeException:
+	case BlockerDecision, BlockerGate, BlockerStuckAgent, BlockerUpstreamDrift, BlockerCanceledEdge, BlockerScopeException:
 		return t, nil
 	}
 	return "", fmt.Errorf("unknown blocker type %q", raw)
@@ -134,9 +135,28 @@ func blockerType(policy linear.ProjectPolicy, ci linear.ClassifiedIssue) Blocker
 	// A retry would only return here while the authority forbids builds.
 	case iss.Kind == linear.KindBuild && policy.Authority == linear.AuthorityExplore:
 		return BlockerScopeException
+	case iss.CanonicalState == linear.StateNeedsInput && linear.ActorForKind(iss.Kind) == linear.ActorAI && hasLatestDriftComment(iss.Comments):
+		return BlockerUpstreamDrift
 	default:
 		return BlockerStuckAgent
 	}
+}
+
+func hasLatestDriftComment(comments []linear.Comment) bool {
+	var latest *linear.Comment
+	for i := range comments {
+		c := &comments[i]
+		body := strings.TrimSpace(c.Body)
+		if !strings.HasPrefix(body, DriftCommentPrefix) &&
+			!strings.HasPrefix(body, "Escalated by Plan Machine:") &&
+			!strings.HasPrefix(body, "Fail-closed by Plan Machine:") {
+			continue
+		}
+		if latest == nil || (!c.UpdatedAt.Before(latest.UpdatedAt) && (!c.UpdatedAt.Equal(latest.UpdatedAt) || !c.CreatedAt.Before(latest.CreatedAt))) {
+			latest = c
+		}
+	}
+	return latest != nil && strings.HasPrefix(strings.TrimSpace(latest.Body), DriftCommentPrefix)
 }
 
 func blockerActions(t BlockerType, iss linear.Issue) []BlockerAction {
@@ -146,7 +166,7 @@ func blockerActions(t BlockerType, iss linear.Issue) []BlockerAction {
 		return []BlockerAction{BlockerAnswer, BlockerChart}
 	case BlockerGate:
 		return []BlockerAction{BlockerAnswer, BlockerCancel, BlockerChart}
-	case BlockerStuckAgent:
+	case BlockerStuckAgent, BlockerUpstreamDrift:
 		// Nothing dispatches an issue without a kind, so a retry would not run.
 		if linear.ActorForKind(iss.Kind) != linear.ActorAI {
 			return []BlockerAction{BlockerCancel, BlockerChart}
