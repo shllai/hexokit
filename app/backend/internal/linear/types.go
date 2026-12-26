@@ -2,12 +2,18 @@ package linear
 
 import "time"
 
+// Authority is a closed-set Plan Machine project authority preset.
+type Authority string
+
 // Authority presets set at the Linear Project level (Project.content ## Policy).
 const (
 	AuthorityExplore = "explore"
 	AuthorityBuild   = "build"
 	AuthorityDeliver = "deliver"
 )
+
+// MergeMode is a closed-set Plan Machine merge strategy preset.
+type MergeMode string
 
 // Merge modes controlling same-repo build blocker satisfaction.
 const (
@@ -96,6 +102,16 @@ type ProjectPolicy struct {
 	MergeMode   string `json:"merge_mode"`
 	ReviewCap   int    `json:"review_cap"`
 	DefaultRepo string `json:"default_repo,omitempty"`
+}
+
+// PolicyPatch carries partial-merge updates to Project.content `## Policy`.
+// Nil fields leave the corresponding policy key untouched; setting DefaultRepo
+// to "" clears `default_repo`.
+type PolicyPatch struct {
+	Authority   *string `json:"authority,omitempty"`
+	MergeMode   *string `json:"merge_mode,omitempty"`
+	ReviewCap   *int    `json:"review_cap,omitempty"`
+	DefaultRepo *string `json:"default_repo,omitempty"`
 }
 
 // ProjectSummary is one row returned by ListProjects.

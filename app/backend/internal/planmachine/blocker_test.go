@@ -3,6 +3,7 @@ package planmachine
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"hexokit/internal/linear"
 )
@@ -82,6 +83,23 @@ func TestClearQueueTypesAndActions(t *testing.T) {
 		{"canceled edge on a build", "", planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput, blockedBy("SHL-1")), BlockerCanceledEdge, []BlockerAction{BlockerCancel, BlockerChart}},
 		{"build under explore", linear.AuthorityExplore, planIssue("SHL-2", linear.KindBuild, linear.StateReady), BlockerScopeException, []BlockerAction{BlockerCancel, BlockerChart}},
 		{"stuck build under explore", linear.AuthorityExplore, planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput), BlockerScopeException, []BlockerAction{BlockerCancel, BlockerChart}},
+		{"upstream drift on build", "", planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput, func(i *linear.Issue) {
+			i.Comments = []linear.Comment{{Body: DriftCommentPrefix + "\n- SHL-1 changed"}}
+		}), BlockerUpstreamDrift, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}},
+		{"older drift superseded by escalation", "", planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput, func(i *linear.Issue) {
+			t1 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+			t2 := t1.Add(time.Minute)
+			i.Comments = []linear.Comment{
+				{Body: DriftCommentPrefix + "\n- SHL-1 changed", CreatedAt: t1, UpdatedAt: t1},
+				{Body: "Escalated by Plan Machine: PR closed.", CreatedAt: t2, UpdatedAt: t2},
+			}
+		}), BlockerStuckAgent, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}},
+		{"drift under explore still reports scope exception", linear.AuthorityExplore, planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput, func(i *linear.Issue) {
+			i.Comments = []linear.Comment{{Body: DriftCommentPrefix + "\n- SHL-1 changed"}}
+		}), BlockerScopeException, []BlockerAction{BlockerCancel, BlockerChart}},
+		{"drift on canceled edge still reports canceled edge", "", planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput, blockedBy("SHL-1"), func(i *linear.Issue) {
+			i.Comments = []linear.Comment{{Body: DriftCommentPrefix + "\n- SHL-1 changed"}}
+		}), BlockerCanceledEdge, []BlockerAction{BlockerCancel, BlockerChart}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,6 +145,9 @@ func TestClearQueueEmptyAndUpstream(t *testing.T) {
 func TestBlockerParsers(t *testing.T) {
 	if got, err := ParseBlockerType("canceled_edge"); err != nil || got != BlockerCanceledEdge {
 		t.Fatalf("ParseBlockerType = %q, %v", got, err)
+	}
+	if got, err := ParseBlockerType("upstream_drift"); err != nil || got != BlockerUpstreamDrift {
+		t.Fatalf("ParseBlockerType(upstream_drift) = %q, %v", got, err)
 	}
 	if _, err := ParseBlockerType("review"); err == nil {
 		t.Fatal("unknown type accepted")

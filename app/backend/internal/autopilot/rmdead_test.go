@@ -128,6 +128,78 @@ func TestRemoveDead(t *testing.T) {
 	})
 }
 
+func TestRemoveRetryable(t *testing.T) {
+	ctx := context.Background()
+	t.Run("dead finished item is dropped with empty leftover while RemoveDead refuses", func(t *testing.T) {
+		h, _ := queuedPlanItem(t)
+		h.setDone("plan-shl-1")
+		h.panes.panes = map[string]operator.PaneInfo{}
+
+		if _, err := RemoveDead(ctx, h.env, "plan-shl-1"); err == nil || !h.has("plan-shl-1") {
+			t.Fatalf("RemoveDead must continue refusing finished item: %v", err)
+		}
+		if err := CheckRetryable(ctx, h.env, "plan-shl-1"); err != nil || !h.has("plan-shl-1") {
+			t.Fatalf("CheckRetryable mutated or refused finished dead item: %v", err)
+		}
+		left, err := RemoveRetryable(ctx, h.env, "plan-shl-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left != (Leftover{}) {
+			t.Fatalf("leftover = %+v, want empty Leftover for finished item", left)
+		}
+		if h.has("plan-shl-1") {
+			t.Fatal("item kept after RemoveRetryable")
+		}
+		st, err := operator.Load(h.env.StatePath)
+		if err != nil || operator.IndexOf(st.Tracked, "plan-shl-1") >= 0 {
+			t.Fatalf("projection kept: %v %v", st.Tracked, err)
+		}
+	})
+	t.Run("live finished pane is refused", func(t *testing.T) {
+		h, _ := queuedPlanItem(t)
+		h.setDone("plan-shl-1")
+		h.livePanes()
+		if _, err := RemoveRetryable(ctx, h.env, "plan-shl-1"); err == nil || !h.has("plan-shl-1") {
+			t.Fatalf("live finished item was dropped: %v", err)
+		}
+	})
+	t.Run("unreadable panes is refused", func(t *testing.T) {
+		h, _ := queuedPlanItem(t)
+		h.setDone("plan-shl-1")
+		h.env.Panes = faultPanes{Panes: h.panes, snapshotErr: errors.New("tmux hung")}
+		if _, err := RemoveRetryable(ctx, h.env, "plan-shl-1"); err == nil || !h.has("plan-shl-1") {
+			t.Fatalf("unreadable item was dropped: %v", err)
+		}
+	})
+	t.Run("interrupted spawn returns StuckError", func(t *testing.T) {
+		h, _ := queuedPlanItem(t)
+		e := newEngine(h.env)
+		if err := e.mutateEngine(func(st *engineState) error {
+			item, _ := st.find("plan-shl-1")
+			item.Pane, item.Spawning = "", "2026-12-26T00:00:00Z"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var stuck *StuckError
+		if err := CheckRetryable(ctx, h.env, "plan-shl-1"); !errors.As(err, &stuck) {
+			t.Fatalf("CheckRetryable = %v, want StuckError", err)
+		}
+	})
+	t.Run("unfinished dependents returns StuckError", func(t *testing.T) {
+		h, repo := queuedPlanItem(t)
+		deps := []string{"plan-shl-1"}
+		h.queue(operator.MergeModeCherryPickLadder, Entry{ID: "after", Repo: repo, Task: "next", Plain: true, DependsOn: &deps})
+		h.setDone("plan-shl-1")
+		h.panes.panes = map[string]operator.PaneInfo{}
+		var stuck *StuckError
+		if err := CheckRetryable(ctx, h.env, "plan-shl-1"); !errors.As(err, &stuck) || !strings.Contains(err.Error(), "after") {
+			t.Fatalf("CheckRetryable = %v, want StuckError naming dependent", err)
+		}
+	})
+}
+
 // leftoverWorktree is a repo with an earlier attempt's worktree and branch.
 func leftoverWorktree(t *testing.T) (repo, path string) {
 	t.Helper()

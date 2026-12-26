@@ -65,3 +65,21 @@ func TestBuildContextPacketAsksForOptionsWhenADecisionWaits(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildContextPacketBuildUsesPlanPropose(t *testing.T) {
+	g := packetGraph()
+	build := linear.Issue{
+		Identifier: "SHL-4",
+		Title:      "Implement parser",
+		Kind:       linear.KindBuild,
+		Repo:       "hexokit",
+		URL:        "https://linear.app/i/SHL-4",
+	}
+	pkt := BuildContextPacket(g, build)
+	if !strings.Contains(pkt, "xk plan propose abc123def456 --parent SHL-4") {
+		t.Fatalf("expected xk plan propose guidance in build packet:\n%s", pkt)
+	}
+	if strings.Contains(pkt, "xk plan issue create") {
+		t.Fatalf("stale xk plan issue create reference in build packet:\n%s", pkt)
+	}
+}

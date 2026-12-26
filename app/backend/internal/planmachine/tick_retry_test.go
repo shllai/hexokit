@@ -322,3 +322,120 @@ func TestTickReleaseKeepsAStateSetMeanwhile(t *testing.T) {
 		t.Fatalf("state = %s, want Canceled", got)
 	}
 }
+
+func TestTickRetriesNonEscalatedDeadAndFinishedAttempts(t *testing.T) {
+	t.Run("dead spawned pane without EscalatedKeys retries via DropDead", func(t *testing.T) {
+		fl := newFakeLinear(linear.DefaultPolicy(),
+			planIssue("SHL-0", linear.KindResearch, linear.StateDone, func(i *linear.Issue) {
+				i.Result = &linear.ResultRecord{Body: "## Result\nFresh upstream", Hash: "freshhash1234"}
+			}),
+			planIssue("SHL-1", linear.KindBuild, linear.StateReady, blockedBy("SHL-0")),
+		)
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan-shl-1", Pane: "%9"}}
+		var entries []autopilot.Entry
+		env := retryEnv(fl, &queue, &entries)
+
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(queue) != 0 || len(entries) != 1 {
+			t.Fatalf("queue=%+v entries=%+v, want dropped & re-dispatched", queue, entries)
+		}
+		if entries[0].Leftover.Worktree != "/repo.worktrees/plan-shl-1" {
+			t.Fatalf("leftover = %+v, want reused worktree", entries[0].Leftover)
+		}
+		if entries[0].UpstreamResults["SHL-0"].Hash != "freshhash1234" {
+			t.Fatalf("upstream snapshot = %+v, want fresh hash", entries[0].UpstreamResults)
+		}
+		if fl.graph.Issues[1].CanonicalState != linear.StateInProgress || len(res.Actions) != 1 || res.Actions[0].Kind != ActionDispatch {
+			t.Fatalf("state=%s actions=%+v", fl.graph.Issues[1].CanonicalState, res.Actions)
+		}
+	})
+
+	t.Run("dead finished attempt retries via DropRetryable with fresh worktree", func(t *testing.T) {
+		fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan-shl-1", Pane: "%9", Done: true}}
+		var entries []autopilot.Entry
+		env := retryEnv(fl, &queue, &entries)
+		checkedRetryable, droppedRetryable := false, false
+		env.CheckRetryable = func(context.Context, string) error {
+			checkedRetryable = true
+			return nil
+		}
+		env.DropRetryable = func(context.Context, string) (autopilot.Leftover, error) {
+			droppedRetryable = true
+			queue = nil
+			return autopilot.Leftover{}, nil
+		}
+
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !checkedRetryable || !droppedRetryable {
+			t.Fatalf("checked=%v dropped=%v, want CheckRetryable & DropRetryable called", checkedRetryable, droppedRetryable)
+		}
+		if len(entries) != 1 || entries[0].Leftover != (autopilot.Leftover{}) {
+			t.Fatalf("entries = %+v, want fresh worktree (empty Leftover)", entries)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || len(res.Actions) != 1 || res.Actions[0].Kind != ActionDispatch {
+			t.Fatalf("state=%s actions=%+v", fl.graph.Issues[0].CanonicalState, res.Actions)
+		}
+	})
+
+	t.Run("finished attempt StuckError returns issue to Needs Input without claiming", func(t *testing.T) {
+		ctx := context.Background()
+		statePath := filepath.Join(t.TempDir(), "work.yaml")
+		engine := `version: 1
+migrated: true
+queue:
+  - id: plan-shl-1
+    repo: /repo
+    task: do it
+    depends_on: []
+    done_at: "2026-12-26T00:00:00Z"
+    spawning: "2026-12-26T00:00:00Z"
+`
+		if err := os.WriteFile(strings.TrimSuffix(statePath, ".yaml")+".autopilot.yaml", []byte(engine), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		apEnv := autopilot.Env{Server: "p2p", StatePath: statePath, Panes: noPanes{}}
+		fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
+		var queue []autopilot.QueueSnapshotItem
+		var entries []autopilot.Entry
+		env := retryEnv(fl, &queue, &entries)
+		env.QueueSnapshot = func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return autopilot.SnapshotQueue(statePath)
+		}
+		env.CheckRetryable = func(ctx context.Context, id string) error { return autopilot.CheckRetryable(ctx, apEnv, id) }
+		env.DropRetryable = func(ctx context.Context, id string) (autopilot.Leftover, error) {
+			return autopilot.RemoveRetryable(ctx, apEnv, id)
+		}
+
+		if _, err := Tick(ctx, env, "abc123def456", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput || fl.stateCalls != 1 || len(entries) != 0 {
+			t.Fatalf("state=%s writes=%d entries=%d", fl.graph.Issues[0].CanonicalState, fl.stateCalls, len(entries))
+		}
+	})
+
+	t.Run("unspawned pending attempt still repairs claim without duplicate spawn", func(t *testing.T) {
+		fl := newFakeLinear(linear.DefaultPolicy(), planIssue("SHL-1", linear.KindBuild, linear.StateReady))
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan-shl-1", Pane: ""}}
+		var entries []autopilot.Entry
+		env := retryEnv(fl, &queue, &entries)
+
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 || len(queue) != 1 {
+			t.Fatalf("entries=%+v queue=%+v, want claim repair only", entries, queue)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress || len(res.Actions) != 1 || res.Actions[0].Kind != ActionRepairClaim {
+			t.Fatalf("state=%s actions=%+v", fl.graph.Issues[0].CanonicalState, res.Actions)
+		}
+	})
+}

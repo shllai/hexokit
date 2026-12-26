@@ -190,6 +190,22 @@ describe("ClearQueueDrawer", () => {
     expect(heading()).toBe("X-1 X-1 title");
   });
 
+  it("renders upstream_drift label and retries it", async () => {
+    vi.mocked(movePlanIssue).mockResolvedValue(woke());
+    const drift = card("X-4", {
+      kind: "build",
+      type: "upstream_drift",
+      reason: "Upstream SHL-1 changed",
+      options: [],
+      actions: ["retry", "cancel", "chart"],
+    });
+    mount(drift, card("X-1"));
+    await ready();
+    expect(screen.getByText(/Upstream drift/)).toBeTruthy();
+    await act(async () => void fireEvent.click(button("Retry")));
+    expect(movePlanIssue).toHaveBeenCalledWith("abc", "X-4", "Ready");
+  });
+
   it("answers one card per gesture", async () => {
     mount(card("X-1"), card("X-2"), card("X-3"));
     await ready();

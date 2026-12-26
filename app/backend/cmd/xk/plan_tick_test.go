@@ -241,3 +241,18 @@ func TestRunBoundWorkspacePlanTick_SerializesPerWorkspace(t *testing.T) {
 	release["two"] <- struct{}{}
 	wg.Wait()
 }
+
+func TestDefaultPlanMachineEnvWiresRetryableHooks(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
+	origSock := operatorSocketPathFn
+	t.Cleanup(func() { operatorSocketPathFn = origSock })
+	operatorSocketPathFn = func(context.Context, string) string { return "/tmp/tmux-test/work" }
+
+	env, err := defaultPlanMachineEnv(context.Background(), "work", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.CheckDead == nil || env.DropDead == nil || env.CheckRetryable == nil || env.DropRetryable == nil {
+		t.Fatalf("missing dead/retryable hooks in defaultPlanMachineEnv: %+v", env)
+	}
+}

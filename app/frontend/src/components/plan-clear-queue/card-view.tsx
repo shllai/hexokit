@@ -7,6 +7,7 @@ const TYPE_LABELS: Record<BlockerType, string> = {
   decision: "Decision",
   gate: "Gate",
   stuck_agent: "Stuck agent",
+  upstream_drift: "Upstream drift",
   canceled_edge: "Canceled dependency",
   scope_exception: "Scope exception",
 };

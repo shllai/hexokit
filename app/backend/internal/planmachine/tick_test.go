@@ -404,3 +404,164 @@ func TestTick_ReviewCapAndDeliverAutoMergeAndDryRun(t *testing.T) {
 		t.Fatalf("expected PR #77 auto-merged and PlanComplete, got merged=%v state=%s complete=%v", prp.merged, flDeliver.graph.Issues[0].CanonicalState, resDel.PlanComplete)
 	}
 }
+
+func TestTick_UpstreamResultDriftDetection(t *testing.T) {
+	t.Run("pauses only drifted dependent while parallel branch continues and ignores initially empty upstream", func(t *testing.T) {
+		up1 := linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateDone}
+		up2 := linear.Issue{ID: "i4", Identifier: "SHL-4", Title: "Stacked base", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview}
+		dep := linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Dependent", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1", "SHL-4"}}
+		parallel := linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Parallel", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInProgress}
+
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeStackedPRs, ReviewCap: 5, DefaultRepo: "hexokit"},
+			up1, up2, dep, parallel,
+		)
+		_, _ = fl.CreateComment(context.Background(), "i1", "## Result\nUse chi router v5.")
+		initialHash := fl.graph.Issues[0].Result.Hash
+
+		queue := []autopilot.QueueSnapshotItem{{ID: "plan-shl-3", Repo: "/repo", Pane: "%3"}}
+		var enqueued []autopilot.Entry
+		panes := map[string]operator.PaneInfo{
+			"%3": {PaneID: "%3", AgentState: "working"},
+		}
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(context.Context, string, string) (string, error) { return "/repo", nil },
+			HasFab:      func(string) bool { return true },
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return append([]autopilot.QueueSnapshotItem(nil), queue...), nil
+			},
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				for _, e := range entries {
+					enqueued = append(enqueued, e)
+					queue = append(queue, autopilot.QueueSnapshotItem{
+						ID:              e.ID,
+						Repo:            e.Repo,
+						Pane:            "%2",
+						UpstreamResults: e.UpstreamResults,
+					})
+					panes["%2"] = operator.PaneInfo{PaneID: "%2", AgentState: "working"}
+				}
+				return nil
+			},
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) { return panes, nil },
+		}
+
+		// Dispatch SHL-2: captures SHL-1 hash, ignores empty SHL-4.
+		if _, err := Tick(context.Background(), env, "abc123def456", TickOptions{}); err != nil {
+			t.Fatalf("dispatch Tick: %v", err)
+		}
+		if len(enqueued) != 1 || len(enqueued[0].UpstreamResults) != 1 {
+			t.Fatalf("expected 1 recorded upstream snapshot for SHL-2, got %+v", enqueued)
+		}
+		snap := enqueued[0].UpstreamResults["SHL-1"]
+		if snap.Hash != initialHash || !strings.Contains(snap.Summary, "Use chi router v5.") {
+			t.Fatalf("unexpected snapshot: %+v", snap)
+		}
+
+		// Adding initial ## Result to SHL-4 (which had none at dispatch) must NOT trigger drift.
+		_, _ = fl.CreateComment(context.Background(), "i4", "## Result\nStacked base PR merged.")
+		resNoDrift, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("no-drift Tick: %v", err)
+		}
+		if fl.graph.Issues[2].CanonicalState != linear.StateInProgress || resNoDrift.Changed {
+			t.Fatalf("unexpected drift on initially empty upstream: state=%s res=%+v", fl.graph.Issues[2].CanonicalState, resNoDrift)
+		}
+
+		// Edit SHL-1 ## Result -> pauses ONLY SHL-2, leaving SHL-3 running.
+		_, _ = fl.CreateComment(context.Background(), "i1", "## Result\nSwitch to stdlib http.ServeMux.")
+		newHash := fl.graph.Issues[0].Result.Hash
+		resDrift, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("drift Tick: %v", err)
+		}
+		if fl.graph.Issues[2].CanonicalState != linear.StateNeedsInput {
+			t.Fatalf("SHL-2 state = %s, want Needs Input", fl.graph.Issues[2].CanonicalState)
+		}
+		if fl.graph.Issues[3].CanonicalState != linear.StateInProgress {
+			t.Fatalf("parallel SHL-3 state = %s, want In Progress untouched", fl.graph.Issues[3].CanonicalState)
+		}
+		if len(resDrift.Actions) == 0 || resDrift.Actions[0].Kind != ActionDriftPause || resDrift.Actions[0].IssueKey != "SHL-2" {
+			t.Fatalf("actions = %+v, want ActionDriftPause for SHL-2", resDrift.Actions)
+		}
+		comments := fl.comments["i2"]
+		if len(comments) == 0 || !strings.HasPrefix(comments[len(comments)-1], DriftCommentPrefix) {
+			t.Fatalf("expected drift comment on SHL-2, got %v", comments)
+		}
+		note := comments[len(comments)-1]
+		for _, want := range []string{initialHash[:12], newHash[:12], "Use chi router v5.", "Switch to stdlib http.ServeMux.", "xk plan retry SHL-2"} {
+			if !strings.Contains(note, want) {
+				t.Fatalf("drift comment missing %q:\n%s", want, note)
+			}
+		}
+	})
+
+	t.Run("pauses open green PR before deliver auto-merge but completes merged PR normally", func(t *testing.T) {
+		up := linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Decision", Kind: linear.KindDecision, Actor: linear.ActorHuman, CanonicalState: linear.StateDone}
+		depOpen := linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Open PR build", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, BlockedBy: []string{"SHL-1"}}
+		depMerged := linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Merged PR build", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, BlockedBy: []string{"SHL-1"}}
+
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 5},
+			up, depOpen, depMerged,
+		)
+		_, _ = fl.CreateComment(context.Background(), "i1", "## Result\nUpdated answer.")
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-2": {Number: 51, URL: "https://github.com/org/repo/pull/51", Title: "Open", State: PROpen, ChecksGreen: true, IsDraft: false},
+			"SHL-3": {Number: 52, URL: "https://github.com/org/repo/pull/52", Title: "Merged", State: PRMerged},
+		}}
+		queue := []autopilot.QueueSnapshotItem{
+			{ID: "plan-shl-2", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash000000", Summary: "Old answer."}}},
+			{ID: "plan-shl-3", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash000000", Summary: "Old answer."}}},
+		}
+		env := Env{
+			Linear: fl,
+			PR:     prp,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return queue, nil
+			},
+		}
+
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if len(prp.merged) != 0 {
+			t.Fatalf("drifted open PR #51 must NOT be auto-merged, got merged=%v", prp.merged)
+		}
+		if fl.graph.Issues[1].CanonicalState != linear.StateNeedsInput {
+			t.Fatalf("SHL-2 state = %s, want Needs Input", fl.graph.Issues[1].CanonicalState)
+		}
+		if fl.graph.Issues[2].CanonicalState != linear.StateDone {
+			t.Fatalf("already-merged SHL-3 state = %s, want Done", fl.graph.Issues[2].CanonicalState)
+		}
+		_ = res
+	})
+
+	t.Run("deleting recorded upstream result triggers drift", func(t *testing.T) {
+		up := linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateDone}
+		dep := linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Dependent", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress, BlockedBy: []string{"SHL-1"}}
+		fl := newFakeLinear(linear.DefaultPolicy(), up, dep)
+		env := Env{
+			Linear: fl,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{
+					{ID: "plan-shl-2", Pane: "%2", UpstreamResults: map[string]autopilot.UpstreamResultSnapshot{"SHL-1": {Hash: "oldhash123456", Summary: "Was here"}}},
+				}, nil
+			},
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+				return map[string]operator.PaneInfo{"%2": {PaneID: "%2", AgentState: "working"}}, nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc123def456", TickOptions{}); err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if fl.graph.Issues[1].CanonicalState != linear.StateNeedsInput {
+			t.Fatalf("SHL-2 state = %s, want Needs Input on deleted upstream result", fl.graph.Issues[1].CanonicalState)
+		}
+		if !strings.Contains(fl.comments["i2"][0], "(removed)") {
+			t.Fatalf("expected (removed) in drift note, got %q", fl.comments["i2"][0])
+		}
+	})
+}

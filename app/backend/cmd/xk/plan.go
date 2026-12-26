@@ -102,6 +102,9 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanClearCmd())
 	cmd.AddCommand(newPlanResultCmd())
 	cmd.AddCommand(newPlanIssueCmd())
+	cmd.AddCommand(newPlanProposeCmd())
+	cmd.AddCommand(newPlanRetryCmd())
+	cmd.AddCommand(newPlanPolicyCmd())
 	cmd.AddCommand(newPlanMapCmd())
 	return cmd
 }

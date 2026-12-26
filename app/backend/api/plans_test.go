@@ -184,6 +184,14 @@ func TestPlanErrors(t *testing.T) {
 		{"unknown plan", "GET", "/api/plans/ffffffffffff", "", 404},
 		{"unknown plan refresh", "POST", "/api/plans/ffffffffffff/refresh", "", 404},
 		{"unknown plan bind", "POST", "/api/plans/ffffffffffff/bind", `{"server":"work"}`, 404},
+		{"unknown plan policy", "POST", "/api/plans/ffffffffffff/policy", `{"authority":"deliver"}`, 404},
+		{"policy bad json", "POST", planPath + "/policy", `{`, 400},
+		{"policy unknown field", "POST", planPath + "/policy", `{"authority":"deliver","extra":1}`, 400},
+		{"policy empty patch", "POST", planPath + "/policy", `{}`, 400},
+		{"policy bad authority", "POST", planPath + "/policy", `{"authority":"root"}`, 400},
+		{"policy bad merge_mode", "POST", planPath + "/policy", `{"merge_mode":"rebase"}`, 400},
+		{"policy negative review_cap", "POST", planPath + "/policy", `{"review_cap":-1}`, 400},
+		{"policy oversized body", "POST", planPath + "/policy", `{"default_repo":"` + strings.Repeat("a", maxPlanBodyBytes) + `"}`, 400},
 		{"unknown issue", "POST", planPath + "/issues/SHL-99/answer", `{"result":"x"}`, 404},
 		{"unknown issue state", "POST", planPath + "/issues/SHL-99/state", `{"state":"Ready"}`, 404},
 		{"unknown issue chart", "POST", planPath + "/issues/SHL-99/chart", ``, 404},
@@ -212,6 +220,7 @@ func TestPlanKeyAndUpstreamFailures(t *testing.T) {
 		{"GET", planPath, ""},
 		{"POST", planPath + "/bind", `{"server":"work"}`},
 		{"POST", planPath + "/refresh", ""},
+		{"POST", planPath + "/policy", `{"authority":"deliver"}`},
 		{"POST", answerPath, `{"result":"x"}`},
 		{"POST", planPath + "/issues/SHL-1/state", `{"state":"Backlog"}`},
 		{"POST", planPath + "/issues/SHL-1/chart", ""},
@@ -643,5 +652,69 @@ func TestPlanDetailClearQueue(t *testing.T) {
 	_, detail := rig.do(t, http.MethodPost, planPath+"/refresh", "")
 	if got := asJSON(t, detail["clear_queue"]); got != `[]` {
 		t.Errorf("empty clear_queue = %s", got)
+	}
+}
+
+func TestPlanPolicy(t *testing.T) {
+	rig := newPlanRig(t)
+	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
+		t.Fatal(err)
+	}
+	sock := dialPlanSocket(t, rig)
+	// Warm the graph cache so we prove policy invalidates it.
+	rig.do(t, http.MethodGet, planPath, "")
+
+	code, out := rig.do(t, http.MethodPost, planPath+"/policy", `{"authority":"deliver","merge_mode":"merge-auto","review_cap":5}`)
+	if code != http.StatusOK {
+		t.Fatalf("policy: %d %v", code, out)
+	}
+	if out["project_slug"] != planSlug {
+		t.Errorf("project_slug = %v", out["project_slug"])
+	}
+	wantPol := `{"authority":"deliver","default_repo":"hexokit","merge_mode":"merge-auto","review_cap":5}`
+	if got := asJSON(t, out["policy"]); got != wantPol {
+		t.Errorf("policy = %s, want %s", got, wantPol)
+	}
+	if got := asJSON(t, out["woke"]); got != `[{"loop":true,"workspace":"work"}]` {
+		t.Errorf("woke = %s", got)
+	}
+	assertWake(t, rig, "work", "plan-policy:"+planSlug)
+	sock.expect(planSlug)
+	sock.expectSilence()
+
+	// Cache was invalidated: GET reflects the updated policy and preserves ## Goal.
+	_, detail := rig.do(t, http.MethodGet, planPath, "")
+	if got := asJSON(t, detail["project"].(map[string]any)["policy"]); got != wantPol {
+		t.Errorf("cached policy after GET = %s, want %s", got, wantPol)
+	}
+	content, _, _ := rig.linear.snapshot()
+	if !strings.Contains(content, "## Goal\nShip it.") {
+		t.Errorf("goal lost from Project.content:\n%s", content)
+	}
+}
+
+func TestPlanPolicyAndAnswerShareContentLock(t *testing.T) {
+	rig := newPlanRig(t)
+	// Warm graph so both handlers hit the content lock cleanly.
+	rig.do(t, http.MethodGet, planPath, "")
+
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		codes[0], _ = rig.do(t, http.MethodPost, answerPath, `{"result":"- WebGL wins.","gist":"WebGL"}`)
+	}()
+	go func() {
+		defer wg.Done()
+		codes[1], _ = rig.do(t, http.MethodPost, planPath+"/policy", `{"authority":"deliver","review_cap":4}`)
+	}()
+	wg.Wait()
+	if codes[0] != http.StatusOK || codes[1] != http.StatusOK {
+		t.Fatalf("concurrent codes = %v", codes)
+	}
+	content, _, _ := rig.linear.snapshot()
+	if !strings.Contains(content, "SHL-1: Pick renderer") || !strings.Contains(content, "deliver") || !strings.Contains(content, "review_cap:") {
+		t.Fatalf("concurrent content writes clobbered each other:\n%s", content)
 	}
 }

@@ -3,12 +3,70 @@ package linear
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 )
+
+// ParseAuthority validates and normalizes a Plan Machine authority preset.
+func ParseAuthority(raw string) (Authority, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case AuthorityExplore:
+		return AuthorityExplore, nil
+	case AuthorityBuild:
+		return AuthorityBuild, nil
+	case AuthorityDeliver:
+		return AuthorityDeliver, nil
+	default:
+		return "", fmt.Errorf("invalid authority %q (valid: explore, build, deliver)", raw)
+	}
+}
+
+// ParseMergeMode validates and normalizes a Plan Machine merge_mode preset.
+func ParseMergeMode(raw string) (MergeMode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case MergeModeCherryPickLadder:
+		return MergeModeCherryPickLadder, nil
+	case MergeModeStackedPRs:
+		return MergeModeStackedPRs, nil
+	case MergeModeMergeAuto:
+		return MergeModeMergeAuto, nil
+	case MergeModeIntegrationBranch:
+		return MergeModeIntegrationBranch, nil
+	case MergeModePlain:
+		return MergeModePlain, nil
+	default:
+		return "", fmt.Errorf("invalid merge_mode %q (valid: cherry-pick-ladder, stacked-prs, merge-auto, integration-branch, plain)", raw)
+	}
+}
+
+// Validate checks that at least one policy field is set and all provided
+// values are valid.
+func (p PolicyPatch) Validate() error {
+	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil {
+		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo) is required")
+	}
+	if p.Authority != nil {
+		if _, err := ParseAuthority(*p.Authority); err != nil {
+			return err
+		}
+	}
+	if p.MergeMode != nil {
+		if _, err := ParseMergeMode(*p.MergeMode); err != nil {
+			return err
+		}
+	}
+	if p.ReviewCap != nil && *p.ReviewCap < 0 {
+		return fmt.Errorf("review_cap must be >= 0 (got %d)", *p.ReviewCap)
+	}
+	if p.DefaultRepo != nil && strings.ContainsAny(*p.DefaultRepo, "\r\n`") {
+		return errors.New("default_repo must be a single-line repository name without backticks")
+	}
+	return nil
+}
 
 // DefaultPolicy returns Plan Machine's safe defaults when a Project.content
 // omits fields.
@@ -73,14 +131,12 @@ func ParseProjectPolicy(content string) ProjectPolicy {
 		val := extractFirstToken(m[2])
 		switch key {
 		case "authority":
-			switch strings.ToLower(val) {
-			case AuthorityExplore, AuthorityBuild, AuthorityDeliver:
-				pol.Authority = strings.ToLower(val)
+			if a, err := ParseAuthority(val); err == nil {
+				pol.Authority = string(a)
 			}
 		case "merge_mode":
-			switch strings.ToLower(val) {
-			case MergeModeCherryPickLadder, MergeModeStackedPRs, MergeModeMergeAuto, MergeModeIntegrationBranch, MergeModePlain:
-				pol.MergeMode = strings.ToLower(val)
+			if m, err := ParseMergeMode(val); err == nil {
+				pol.MergeMode = string(m)
 			}
 		case "review_cap":
 			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
@@ -281,5 +337,162 @@ func AppendDecisionToMap(content, issueKey, title, issueURL, gist string) string
 	out = append(out, lines[:insertAt]...)
 	out = append(out, bullet)
 	out = append(out, lines[insertAt:]...)
+	return strings.Join(out, "\n")
+}
+
+// UpdateProjectPolicy partial-merges patch into `## Policy` (or legacy
+// `## Defaults`) inside Project.content Markdown, creating `## Policy` after
+// `## Goal` (or at the top) when absent. Other sections and unpatched bullets
+// remain untouched.
+func UpdateProjectPolicy(content string, patch PolicyPatch) string {
+	desired := policyPatchEntries(patch)
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+
+	secStart, secEnd := findMarkdownSection(lines, "policy", "defaults")
+	if secStart != -1 {
+		return applyPolicyInSection(lines, secStart, secEnd, desired)
+	}
+
+	var added []string
+	for _, kv := range desired {
+		if kv.present {
+			added = append(added, formatPolicyBullet(kv.key, kv.value))
+		}
+	}
+	if len(added) == 0 {
+		return normalized
+	}
+	block := append([]string{"## Policy"}, added...)
+
+	goalStart, goalEnd := findMarkdownSection(lines, "goal", "destination")
+	if goalStart != -1 {
+		insertAt := goalEnd
+		for insertAt > goalStart+1 && strings.TrimSpace(lines[insertAt-1]) == "" {
+			insertAt--
+		}
+		out := make([]string, 0, len(lines)+len(block)+2)
+		out = append(out, lines[:insertAt]...)
+		out = append(out, "")
+		out = append(out, block...)
+		trailing := lines[insertAt:]
+		if len(trailing) == 0 || strings.TrimSpace(trailing[0]) != "" {
+			out = append(out, "")
+		}
+		out = append(out, trailing...)
+		return strings.Join(out, "\n")
+	}
+
+	trimmed := strings.TrimLeft(normalized, "\n")
+	if strings.TrimSpace(trimmed) == "" {
+		return strings.Join(block, "\n") + "\n"
+	}
+	return strings.Join(block, "\n") + "\n\n" + trimmed
+}
+
+type policyPatchEntry struct {
+	key     string
+	value   string
+	present bool
+}
+
+func policyPatchEntries(patch PolicyPatch) []policyPatchEntry {
+	var out []policyPatchEntry
+	if patch.Authority != nil {
+		v := strings.ToLower(strings.TrimSpace(*patch.Authority))
+		if a, err := ParseAuthority(v); err == nil {
+			v = string(a)
+		}
+		out = append(out, policyPatchEntry{key: "authority", value: v, present: true})
+	}
+	if patch.MergeMode != nil {
+		v := strings.ToLower(strings.TrimSpace(*patch.MergeMode))
+		if m, err := ParseMergeMode(v); err == nil {
+			v = string(m)
+		}
+		out = append(out, policyPatchEntry{key: "merge_mode", value: v, present: true})
+	}
+	if patch.ReviewCap != nil {
+		out = append(out, policyPatchEntry{key: "review_cap", value: strconv.Itoa(*patch.ReviewCap), present: true})
+	}
+	if patch.DefaultRepo != nil {
+		v := strings.TrimSpace(*patch.DefaultRepo)
+		out = append(out, policyPatchEntry{key: "default_repo", value: v, present: v != ""})
+	}
+	return out
+}
+
+func formatPolicyBullet(key, value string) string {
+	return fmt.Sprintf("- **%s:** `%s`", key, value)
+}
+
+func findMarkdownSection(lines []string, names ...string) (start, end int) {
+	start = -1
+	end = len(lines)
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if !strings.HasPrefix(t, "## ") {
+			continue
+		}
+		h := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t, "## ")))
+		if start == -1 {
+			for _, name := range names {
+				if h == name {
+					start = i
+					break
+				}
+			}
+			continue
+		}
+		end = i
+		break
+	}
+	return start, end
+}
+
+func applyPolicyInSection(lines []string, secStart, secEnd int, desired []policyPatchEntry) string {
+	byKey := make(map[string]policyPatchEntry, len(desired))
+	for _, d := range desired {
+		byKey[d.key] = d
+	}
+	handled := make(map[string]bool, len(desired))
+
+	var sectionBody []string
+	for i := secStart + 1; i < secEnd; i++ {
+		raw := lines[i]
+		if m := policyLineRe.FindStringSubmatch(raw); len(m) == 3 {
+			key := strings.ToLower(strings.TrimSpace(m[1]))
+			if d, ok := byKey[key]; ok {
+				if handled[key] {
+					continue
+				}
+				handled[key] = true
+				if d.present {
+					sectionBody = append(sectionBody, formatPolicyBullet(key, d.value))
+				}
+				continue
+			}
+		}
+		sectionBody = append(sectionBody, raw)
+	}
+
+	// Insert missing patched bullets before trailing blank lines of the section.
+	insertAt := len(sectionBody)
+	for insertAt > 0 && strings.TrimSpace(sectionBody[insertAt-1]) == "" {
+		insertAt--
+	}
+	var additions []string
+	for _, d := range desired {
+		if !handled[d.key] && d.present {
+			additions = append(additions, formatPolicyBullet(d.key, d.value))
+		}
+	}
+
+	out := make([]string, 0, len(lines)+len(additions))
+	out = append(out, lines[:secStart+1]...)
+	out = append(out, sectionBody[:insertAt]...)
+	out = append(out, additions...)
+	out = append(out, sectionBody[insertAt:]...)
+	out = append(out, lines[secEnd:]...)
 	return strings.Join(out, "\n")
 }

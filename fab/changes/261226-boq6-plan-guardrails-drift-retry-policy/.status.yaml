@@ -1,0 +1,59 @@
+id: boq6
+name: 261226-boq6-plan-guardrails-drift-retry-policy
+created: 2026-12-26T03:06:42Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-13
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 10
+    acceptance_count: 24
+    acceptance_completed: 24
+confidence:
+    certain: 5
+    confident: 3
+    tentative: 0
+    unresolved: 0
+    score: 4.9
+    fuzzy: true
+    dimensions:
+        signal: 79.4
+        reversibility: 85.0
+        competence: 88.1
+        disambiguation: 83.8
+stage_metrics:
+    intake: {started_at: "2026-12-26T03:06:42Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T03:13:55Z", first_started_at: "2026-12-26T03:06:42Z", active_s: 135}
+    apply: {started_at: "2026-12-26T03:13:55Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:34:36Z", first_started_at: "2026-12-26T03:13:55Z", active_s: 1241}
+    review: {started_at: "2026-12-26T03:34:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:47:50Z", first_started_at: "2026-12-26T03:34:36Z", active_s: 794}
+    hydrate: {started_at: "2026-12-26T03:47:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:49:44Z", first_started_at: "2026-12-26T03:47:50Z", active_s: 114}
+    ship: {started_at: "2026-12-26T03:49:44Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T03:51:50Z", first_started_at: "2026-12-26T03:49:44Z", active_s: 126}
+prs:
+    - https://github.com/shllai/hexokit/pull/1525
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 3030
+    deleted: 138
+    net: 2892
+    excluding:
+        added: 2381
+        deleted: 116
+        net: 2265
+    tests:
+        added: 1106
+        deleted: 0
+        net: 1106
+    computed_at: "2026-12-26T03:51:50Z"
+    computed_at_stage: ship
+summary: Add Plan Machine xk plan propose, upstream Result drift pause, extended retry/xk plan retry, and POST /api/plans/{id}/policy
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T03:51:50Z

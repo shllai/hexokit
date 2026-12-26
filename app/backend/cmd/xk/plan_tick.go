@@ -183,6 +183,12 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		DropDead: func(dCtx context.Context, itemID string) (autopilot.Leftover, error) {
 			return autopilot.RemoveDead(dCtx, apEnv, itemID)
 		},
+		CheckRetryable: func(dCtx context.Context, itemID string) error {
+			return autopilot.CheckRetryable(dCtx, apEnv, itemID)
+		},
+		DropRetryable: func(dCtx context.Context, itemID string) (autopilot.Leftover, error) {
+			return autopilot.RemoveRetryable(dCtx, apEnv, itemID)
+		},
 		Notify: func(nCtx context.Context, title, body, link string) { sendNotifyWithURL(nCtx, title, body, link) },
 		Dedupe: hostPlanNotifyDedupe,
 		Wake: func(_ context.Context, reason string) {

@@ -192,3 +192,47 @@ func TestQueueEntriesCarryPlainAndBase(t *testing.T) {
 		t.Errorf("entry = %+v", e)
 	}
 }
+
+func TestUpstreamResultSnapshotPersistenceAndSnapshotQueue(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	snaps := map[string]UpstreamResultSnapshot{
+		"SHL-10": {Hash: "abc123456789", Summary: "Use chi router"},
+	}
+	h.queue("", Entry{
+		ID:              "plan-shl-11",
+		Repo:            foo.Dir,
+		Task:            "build route",
+		Plain:           true,
+		UpstreamResults: snaps,
+	})
+	// Mutate caller's map after Enqueue to ensure defensive copy.
+	snaps["SHL-10"] = UpstreamResultSnapshot{Hash: "mutated"}
+
+	items, err := SnapshotQueue(h.env.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	got := items[0].UpstreamResults["SHL-10"]
+	if got != (UpstreamResultSnapshot{Hash: "abc123456789", Summary: "Use chi router"}) {
+		t.Fatalf("SnapshotQueue UpstreamResults = %+v", items[0].UpstreamResults)
+	}
+
+	// Ensure applyEngineItem preserves UpstreamResults across engine passes.
+	st, err := loadEngineFile(h.env.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := st.Queue[0].tracked()
+	applyEngineItem(&st.Queue[0], it, true)
+	if st.Queue[0].UpstreamResults["SHL-10"] != got {
+		t.Fatalf("applyEngineItem lost UpstreamResults: %+v", st.Queue[0].UpstreamResults)
+	}
+	// Ensure ParseEntries still rejects unknown JSON field upstream_results.
+	if _, err := ParseEntries([]byte(`[{"id":"x","repo":"/tmp","task":"t","upstream_results":{}}]`)); err == nil {
+		t.Fatal("ParseEntries accepted programmatic-only upstream_results from stdin JSON")
+	}
+}
