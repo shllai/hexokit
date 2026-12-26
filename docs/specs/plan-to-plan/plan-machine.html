@@ -870,7 +870,7 @@
       <div>Plan Machine <small>· HexoKit × Linear Spec Proposal</small></div>
     </div>
     <nav>
-      <a href="#principles">6 Principles</a>
+      <a href="#principles">7 Principles</a>
       <a href="#simulator">Live Simulator</a>
       <a href="#state-machine">State Machine</a>
       <a href="#clear-mode">Batch Clear</a>
@@ -976,8 +976,16 @@
           <span class="p-num">P6</span>
           <span class="p-mech">Batch Check-In</span>
         </div>
-        <h3>Clear All Human Blocks</h3>
-        <p>Return to one ranked <strong>Clear Queue</strong> (sorted by downstream unlock count). Clearing block #1 already launches new AI tabs while you clear #2.</p>
+        <h3>Clear Each Human Block Fast</h3>
+        <p>Return to one ranked <strong>Clear Queue</strong> (sorted by downstream unlock count). Step through individual decisions &amp; gates rapidly — no blanket rubber-stamping.</p>
+      </div>
+      <div class="principle" style="grid-column: 1 / -1;">
+        <div class="principle-head">
+          <span class="p-num">P7</span>
+          <span class="p-mech">Explainability</span>
+        </div>
+        <h3>Always Explain Why &amp; What Unlocks Next</h3>
+        <p>Every issue in CLI, API, Clear Queue, and <code>/plan/$id</code> must answer three questions unambiguously: <strong>why</strong> it is running, <strong>why</strong> it isn't running, and <strong>what concrete event or action</strong> will allow it to run next.</p>
       </div>
     </div>
   </section>
@@ -1362,9 +1370,69 @@ $ <span class="k">xk plan clear</span>
       <strong>Event Triggers (How the Loop Stays Alive Without Polling Spam):</strong>
       (1) Agent tab exits / escalates → <code>xk operator wake</code> ·
       (2) PR opens / CI greens / merges → operator check wakes <code>tick</code> ·
-      (3) Human runs <code>xk plan clear/answer</code> or clicks Web Inbox → immediate wake ·
-      (4) Human edits directly in Linear web/phone → 1 cheap revision probe (<code>max(project, newest issue, newest comment updatedAt)</code>) on the operator clock.
+      (3) Human runs <code>xk plan clear/answer/reject</code> or clicks Web Inbox → immediate wake ·
+      (4) Human edits directly in Linear web/phone → 1 cheap revision probe (<code>max(project, newest issue, newest comment updatedAt)</code>) on the operator clock. Realtime UI invalidations broadcast payload-free <code>event: plans</code> over <code>/ws/state</code>.
     </div>
+
+    <h3 style="margin:32px 0 12px;">Orthogonal Execution Contract (<code>Plan Machine → Autopilot</code>)</h3>
+    <p style="color:var(--muted);margin:0 0 14px;font-size:14.5px;">
+      Three distinct components: <strong>Plan Machine</strong> (project scheduler), <strong>Autopilot</strong> (worker executor + durable active-attempt bookkeeping in <code>&lt;ws&gt;.autopilot.yaml</code>), and <strong>Operator</strong> (workspace coordinator). Every contract key controls one orthogonal axis — zero overloading:
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Axis</th>
+          <th>Key</th>
+          <th>Values</th>
+          <th>Contract</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Identity</td><td><code>id</code></td><td><code>"plan-shl-12"</code></td><td>Deterministic attempt ID written to <code>&lt;ws&gt;.autopilot.yaml</code> <strong>before</strong> Linear <code>In Progress</code> (crash-safe)</td></tr>
+        <tr><td>Target</td><td><code>repo</code></td><td><code>"/abs/path"</code></td><td>Local git root resolved via <code>internal/hop</code></td></tr>
+        <tr><td>Work</td><td><code>task</code> / <code>change</code></td><td>string</td><td>4-part Context Packet prompt (or existing fab change)</td></tr>
+        <tr><td>Agent workflow</td><td><code>runner</code></td><td><code>"fab"</code> | <code>"plain"</code></td><td>How the agent works inside the tab (<code>/fab-new</code> vs raw prompt)</td></tr>
+        <tr><td>Deliverable</td><td><code>deliverable</code></td><td><code>"pr"</code> | <code>"result"</code></td><td><code>"pr"</code> = PR required; <code>"result"</code> = <strong>no</strong> draft-PR prompt suffix &amp; <strong>no</strong> <code>gh pr view</code> check</td></tr>
+        <tr><td>Scheduling barrier</td><td><code>depends_on</code></td><td><code>[]string</code></td><td>Pure start-order wait inside Autopilot (<code>[]</code> for Plan Machine; standalone queues unchanged)</td></tr>
+        <tr><td>Target base</td><td><code>base</code></td><td><code>"main"</code></td><td>Integration branch worktree cuts from and PR targets</td></tr>
+        <tr><td>Unmerged code</td><td><code>needs_code_from</code></td><td><code>[]string</code> *(branch refs)*</td><td>Open predecessor branches needed before merge; auto-skipped if already merged into <code>origin/&lt;base&gt;</code></td></tr>
+        <tr><td>Code inheritance</td><td><code>stack_strategy</code></td><td><code>"none"</code> | <code>"stacked"</code> | <code>"cherry-pick"</code></td><td><code>none</code> (empty), <code>stacked</code> (≤1 ref, targets that branch), <code>cherry-pick</code> (1..N refs onto <code>base</code>)</td></tr>
+        <tr><td>Merge authority</td><td><code>auto_merge</code></td><td><code>bool</code></td><td><code>false</code> (<code>authority: build</code>) = human merges; <code>true</code> (<code>authority: deliver</code>) = Operator merges green PRs</td></tr>
+        <tr><td>Landing session</td><td><code>group</code></td><td><code>"hexokit"</code></td><td>Target tmux session (<code>EnsureSessionOnServer</code> auto-creates; never derived from <code>rk-daemon</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin:28px 0 12px;"><code>decision</code> vs. <code>gate</code> Storage &amp; Semantics in Linear</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Kind</th>
+          <th>Human Action</th>
+          <th>Stored in Linear (Crash-Safe Write Order)</th>
+          <th>Downstream Effect</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>decision</code> <span style="color:var(--muted);font-size:12px;">(Information)</span></td>
+          <td><strong>Answer</strong></td>
+          <td>(1) <code>## Result</code> comment (SHA-256 hashed) → (2) bullet in <code>Project.content ## Decisions So Far</code> → (3) state <code>Done</code></td>
+          <td>Releases downstream work with full <code>## Result</code> injected</td>
+        </tr>
+        <tr>
+          <td><code>gate</code> <span style="color:var(--muted);font-size:12px;">(Authorization)</span></td>
+          <td><strong>Approve</strong></td>
+          <td>(1) <code>## Result</code> comment (grant bounds) → (2) state <code>Done</code></td>
+          <td>Releases dependent work with grant bounds injected</td>
+        </tr>
+        <tr>
+          <td><code>gate</code> <span style="color:var(--muted);font-size:12px;">(Authorization)</span></td>
+          <td><strong>Reject</strong></td>
+          <td>(1) <code>## Result</code> comment (denial reason) → (2) state <strong><code>Canceled</code></strong></td>
+          <td><strong>Fail-closed:</strong> dependent work holds in <code>Needs Input</code> for replanning or cancellation</td>
+        </tr>
+      </tbody>
+    </table>
   </section>
 
   <!-- SYNTHESIS MATRIX -->
@@ -1753,7 +1821,19 @@ $ <span class="k">xk plan clear</span>
       n.state = 'Ready';
       n.escalated = false;
       n.hitlReason = null;
-      addLog(`HUMAN CLEAR · ${id}`, `Sent retry hint: "${resolutionText}". Waking state-machine loop…`, '');
+      addLog(`HUMAN RETRY · ${id}`, `Reset attempt with hint: "${resolutionText}". Waking state-machine loop…`, '');
+    } else if (actionType === 'reject') {
+      n.state = 'Canceled';
+      n.escalated = false;
+      n.hitlReason = null;
+      n.result = `REJECTED: ${resolutionText}`;
+      addLog(`GATE REJECTED · ${id}`, `Recorded denial in ## Result & marked Canceled → dependents fail-closed into Needs Input…`, '');
+    } else if (actionType === 'cancel-dep') {
+      n.state = 'Canceled';
+      n.escalated = false;
+      n.hitlReason = null;
+      n.result = 'Canceled after upstream gate rejection.';
+      addLog(`HUMAN CANCELED · ${id}`, `Marked ${id} Canceled. Waking tick…`, '');
     } else if (actionType === 'remove-edge') {
       n.blockedBy = n.blockedBy.filter(bid => getNode(bid).state !== 'Canceled');
       n.state = 'Ready';
@@ -1770,7 +1850,7 @@ $ <span class="k">xk plan clear</span>
 
     render();
     // Immediately wake loop!
-    startAutoLoop(`human cleared ${id}`);
+    startAutoLoop(`human action on ${id}`);
   }
 
   function openChartTab(id) {
@@ -1779,36 +1859,27 @@ $ <span class="k">xk plan clear</span>
     render();
   }
 
-  function batchClearAll() {
-    const hitls = nodes
-      .filter(n => classifyNode(n) === 'HITL_ACTIONABLE')
-      .sort((a, b) => unlockCount(b.id) - unlockCount(a.id));
-    if (!hitls.length) return;
-
-    const cleared = [];
-    for (const n of hitls) {
-      chartTabs.delete(n.id);
-      if (n.escalated && n.blockedBy.some(bid => getNode(bid).state === 'Canceled')) {
-        n.blockedBy = n.blockedBy.filter(bid => getNode(bid).state !== 'Canceled');
-        n.state = 'Ready';
-        n.escalated = false;
-        n.hitlReason = null;
-        cleared.push(`${n.id} (edge cleaned)`);
-      } else if (n.escalated) {
-        n.state = 'Ready';
-        n.escalated = false;
-        n.hitlReason = null;
-        cleared.push(`${n.id} (retried)`);
-      } else {
-        n.state = 'Done';
-        n.result = n.recommendation || 'Approved by human.';
-        n.hitlReason = null;
-        cleared.push(`${n.id} (Done)`);
-      }
+  function explainNode(n, bucket) {
+    const unmet = n.blockedBy.filter(id => getNode(id).state !== 'Done' && getNode(id).state !== 'Canceled');
+    const canceled = n.blockedBy.filter(id => getNode(id).state === 'Canceled');
+    switch (bucket) {
+      case 'AI_RUNNING':
+        return { why: `Running in workspace tab @${n.tabNum} (attempt plan-${n.id.toLowerCase()}).`, next: n.kind === 'build' ? 'Open green PR & merge on GitHub.' : 'Post ## Result comment and exit.' };
+      case 'AI_READY':
+        return { why: 'Authorized, unblocked, and under capacity.', next: 'Next `xk plan tick` dispatches it immediately.' };
+      case 'HITL_ACTIONABLE':
+        if (canceled.length) return { why: `Fail-closed: upstream blocker ${canceled.join(', ')} is Canceled.`, next: 'Replan, remove canceled edge, or cancel this issue.' };
+        if (n.escalated) return { why: n.hitlReason || 'Worker escalated after 1 respawn.', next: 'Retry with hint or cancel in Clear Queue.' };
+        return { why: `All prerequisites are Done; awaiting human ${n.kind}.`, next: n.kind === 'gate' ? 'Approve gate (Done) or Reject gate (Canceled).' : 'Answer decision (writes ## Result + Map, marks Done).' };
+      case 'BLOCKED':
+        return { why: `Waiting on unmet blocker(s): ${unmet.join(', ')}.`, next: `Starts automatically once ${unmet.join(', ')} finish.` };
+      case 'DONE':
+        return { why: 'Verified complete with recorded ## Result.', next: 'Terminal — satisfies downstream edges.' };
+      case 'CANCELED':
+        return { why: 'Canceled / rejected.', next: 'Terminal — fail-closed on dependents.' };
+      default:
+        return { why: n.state, next: '—' };
     }
-    addLog(`BATCH CLEAR (${cleared.length} blocks)`, `Cleared: ${cleared.join(', ')}. Waking state-machine loop…`, '');
-    render();
-    startAutoLoop('batch clear');
   }
 
   function cancelSHL101() {
@@ -1983,14 +2054,10 @@ $ <span class="k">xk plan clear</span>
         return;
       }
 
-      let html = '';
-      if (hitls.length > 1) {
-        html += `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:4px;">
-            <span style="font-size:12.5px;color:#b7c3db;">Sorted by downstream unlock impact</span>
-            <button class="btn amber sm" id="btn-clear-all">⚡ Clear All (${hitls.length})</button>
-          </div>`;
-      }
+      let html = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:4px;">
+          <span style="font-size:12px;color:#b7c3db;">Sorted by unlock impact · review each item individually (no blanket approve)</span>
+        </div>`;
 
       for (const n of hitls) {
         const upstream = n.blockedBy.map(getNode).filter(b => b && b.result);
@@ -2002,14 +2069,21 @@ $ <span class="k">xk plan clear</span>
 
         let buttons = '';
         if (hasCanceledBlocker) {
-          buttons = `<button class="btn green sm" data-act="remove-edge" data-id="${n.id}">Remove Canceled Edge &amp; Run</button>`;
+          buttons = `
+            <button class="btn sm" data-act="cancel-dep" data-id="${n.id}">Cancel ${n.id}</button>
+            <button class="btn green sm" data-act="remove-edge" data-id="${n.id}">Remove Canceled Edge &amp; Run</button>`;
         } else if (n.escalated) {
           buttons = `
             <button class="btn green sm" data-act="retry" data-id="${n.id}">Retry w/ Software WebGL Flag</button>
             <button class="btn sm" data-act="chart" data-id="${n.id}">Chart in Tab</button>`;
+        } else if (n.kind === 'gate') {
+          buttons = `
+            <button class="btn green sm" data-act="rec" data-id="${n.id}">✓ Approve Gate</button>
+            ${n.altOption ? `<button class="btn amber sm" data-act="reject" data-id="${n.id}">✕ Reject Gate (Hold Dependents)</button>` : ''}
+            <button class="btn sm" data-act="chart" data-id="${n.id}">Chart in Tab</button>`;
         } else {
           buttons = `
-            <button class="btn green sm" data-act="rec" data-id="${n.id}">✓ ${n.kind === 'gate' ? 'Approve Gate' : 'Accept Recommendation'}</button>
+            <button class="btn green sm" data-act="rec" data-id="${n.id}">✓ Accept Recommendation</button>
             ${n.altOption ? `<button class="btn sm" data-act="alt" data-id="${n.id}">Pick Alternative</button>` : ''}
             <button class="btn sm" data-act="chart" data-id="${n.id}">Chart in Tab</button>`;
         }
@@ -2031,9 +2105,6 @@ $ <span class="k">xk plan clear</span>
 
       body.innerHTML = html;
 
-      const clearAllBtn = $('btn-clear-all');
-      if (clearAllBtn) clearAllBtn.addEventListener('click', batchClearAll);
-
       body.querySelectorAll('button[data-act]').forEach(btn => {
         btn.addEventListener('click', () => {
           const id = btn.dataset.id;
@@ -2041,6 +2112,8 @@ $ <span class="k">xk plan clear</span>
           const node = getNode(id);
           if (act === 'rec') clearHitl(id, node.recommendation, 'done');
           else if (act === 'alt') clearHitl(id, node.altOption, 'done');
+          else if (act === 'reject') clearHitl(id, node.altOption || 'Gate rejected by human.', 'reject');
+          else if (act === 'cancel-dep') clearHitl(id, 'Canceled after gate rejection.', 'cancel-dep');
           else if (act === 'retry') clearHitl(id, 'Use --enable-unsafe-swiftshader for headless WebGL CI.', 'retry');
           else if (act === 'remove-edge') clearHitl(id, 'Dropped canceled blocker', 'remove-edge');
           else if (act === 'chart') openChartTab(id);
@@ -2066,6 +2139,7 @@ $ <span class="k">xk plan clear</span>
           : `# Direct Upstream Results: (none — Wave 0)`
       ].join('\n');
 
+      const exp = explainNode(n, bucket);
       body.innerHTML = `
         <div class="inspector-box">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -2074,6 +2148,10 @@ $ <span class="k">xk plan clear</span>
           </div>
           <div style="font-size:12.5px;color:#9eb0d1;">
             Actor: <strong>${n.actor.toUpperCase()}</strong> · Kind: <code>${n.kind}</code> · Repo: <code>${n.repo}</code> · Linear State: <code>${n.state}</code>
+          </div>
+          <div class="hitl-evidence" style="border-color:#2b3b5e;">
+            <div><strong>Why:</strong> ${exp.why}</div>
+            <div style="margin-top:4px;color:#9ec0ff;"><strong>What unlocks next:</strong> ${exp.next}</div>
           </div>
           <div>
             <div style="font:650 11px/1 var(--mono);color:#8fa6ff;margin-bottom:6px;text-transform:uppercase;">Context Packet Injected on Dispatch</div>
