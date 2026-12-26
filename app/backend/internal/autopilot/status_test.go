@@ -153,3 +153,34 @@ func TestStatusShowsPlainAndBaseOnlyWhenSet(t *testing.T) {
 		t.Errorf("missing plain/base in %s", raw)
 	}
 }
+
+func TestStatusHostAggregatesAllWorkspaces(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	beta := h.env
+	beta.Server = "beta"
+	if _, err := enqueue(context.Background(), beta, []Entry{{ID: "b1", Repo: foo.Dir, Task: "beta work"}}, QueueOptions{}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	alpha := h.env
+	alpha.Server = "alpha"
+	if _, err := enqueue(context.Background(), alpha, []Entry{{ID: "a1", Repo: foo.Dir, Task: "alpha work"}}, QueueOptions{}, "", false); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := StatusHost(context.Background(), h.env.StatePath, func(ws string) (Env, error) {
+		e := h.env
+		e.Server = ws
+		return e, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 2 || res.Items[0].Workspace != "alpha" || res.Items[0].ID != "a1" ||
+		res.Items[1].Workspace != "beta" || res.Items[1].ID != "b1" {
+		t.Fatalf("StatusHost items = %+v, want [alpha/a1, beta/b1]", res.Items)
+	}
+	if res.Complete {
+		t.Errorf("Complete = true, want false for pending items")
+	}
+}

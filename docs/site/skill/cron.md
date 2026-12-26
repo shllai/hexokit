@@ -89,10 +89,10 @@ Run inside a tmux pane, the target defaults down a ladder — your window's role
 ### Deliver to an agent on another tmux server
 
 ```sh
-xk cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth --role conductor --target-server home -L work
+xk cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth --role operator --target-server rk-daemon -L work
 ```
 
-`--target-server` requires `--role`, `--session`, or `--pane`. Both tmux servers are on the same machine. `-L` selects the entry file, events, and log. The target above displays as `role:conductor@home`.
+`--target-server` requires `--role`, `--session`, or `--pane`. Both tmux servers are on the same machine. `-L` selects the entry file, events, and log. The target above displays as `role:operator@rk-daemon`.
 
 ## Delivery and absent-target policies
 
@@ -101,12 +101,12 @@ xk cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth -
 
 ### Restart a stale target
 
-Use `--fresh-after <duration>` on a one-shot with a role target and `--if-absent respawn` with a command. `1h` matches Claude Code's prompt-cache lifetime. Cron rechecks the idle epoch before closing a single-pane window, running the respawn argv, and logging a pending `respawned (fresh: idle …)`. The last window closes its session, and the last session closes its tmux server, so the command must recreate them as needed, as `xk conductor` does. Fires for the retired pane wait for the next tick to resolve the replacement. A changed state, another pane, a retirement error, or an earlier delivery attempt to the same pane sends the fire through its normal delivery policy.
+Use `--fresh-after <duration>` on a one-shot with a role target and `--if-absent respawn` with a command. `1h` matches Claude Code's prompt-cache lifetime. Cron rechecks the idle epoch before closing a single-pane window, running the respawn argv, and logging a pending `respawned (fresh: idle …)`. The last window closes its session, and the last session closes its tmux server, so the command must recreate them as needed, as `xk operator` does. Fires for the retired pane wait for the next tick to resolve the replacement. A changed state, another pane, a retirement error, or an earlier delivery attempt to the same pane sends the fire through its normal delivery policy.
 
 ```sh
 xk cron add "The auth plan finished." --once --wake-on plan-done --group auth \
-  --role conductor --target-server rk-daemon \
-  --if-absent respawn --respawn xk --respawn conductor --fresh-after 1h -L work
+  --role operator --target-server rk-daemon \
+  --if-absent respawn --respawn xk --respawn operator --fresh-after 1h -L work
 ```
 
 ## Managing entries

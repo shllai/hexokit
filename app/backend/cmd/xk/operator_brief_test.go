@@ -54,7 +54,7 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 	state := briefStateFile(t, operatorBriefStateYAML)
 	before, _ := os.ReadFile(state)
 
-	out, errOut, err := runBrief(t, "--state", state, "--changed", "a=merged", "--changed", "a=ci-green")
+	out, errOut, err := runBrief(t, "-L", "default", "--state", state, "--changed", "a=merged", "--changed", "a=ci-green")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +65,7 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 		t.Errorf("stdout should be the brief only, starts %q", out[:40])
 	}
 	for _, want := range []string{
+		"- server: default",
 		"- rendered: 2026-11-11T12:00:00Z",
 		"- a · github-pr · merged; ci-green\n",
 		"### a (github-pr)",
@@ -79,6 +80,18 @@ func TestOperatorBriefRendersFromStateFile(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(state); string(after) != string(before) {
 		t.Error("the state file changed")
+	}
+
+	// Omitting -L defaults to host-wide _rk-host brief.
+	hostOut, _, hostErr := runBrief(t, "--state", state, "--changed", "a=merged")
+	if hostErr != nil {
+		t.Fatal(hostErr)
+	}
+	if !strings.Contains(hostOut, "- server: host\n") || !strings.Contains(hostOut, "### a (github-pr)") {
+		t.Errorf("host brief = %q", hostOut)
+	}
+	if strings.Contains(hostOut, "- b · pane · pending") {
+		t.Errorf("host brief without --changed b must not include workspace default item b:\n%s", hostOut)
 	}
 }
 

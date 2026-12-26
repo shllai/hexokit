@@ -196,6 +196,11 @@ func TestOperatorAdoptUsageErrors(t *testing.T) {
 	wantExit(t, err, 2, "unknown flag")
 	_, _, err = adopt(t, "-L", "bad name")
 	wantExit(t, err, 2, "Server name")
+	_, _, err = adopt(t, "-L", "rk-daemon")
+	wantExit(t, err, 2, "rk-daemon")
+	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/rk-daemon,123,0" }
+	_, _, err = adopt(t)
+	wantExit(t, err, 2, "rk-daemon")
 }
 
 func TestOperatorAdoptUnparsableSourceIsOperational(t *testing.T) {

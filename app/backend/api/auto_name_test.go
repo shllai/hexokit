@@ -375,7 +375,7 @@ func TestAutoName_DeliverBusyOperatorSkipsInjection(t *testing.T) {
 	tr, _ := newTestAutoNameTracker()
 	results := make(chan error, 1)
 	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		err := s.deliverOperatorRequest(ctx, server, subject, operator, operatorTemplates["fix-tab-name"], "")
+		err := s.deliverOperatorRequest(ctx, server, server, subject, operator, operatorTemplates["fix-tab-name"], "")
 		results <- err
 		return err
 	}
@@ -415,7 +415,7 @@ func TestAutoName_DeliverIdleOperatorInjects(t *testing.T) {
 	tr, _ := newTestAutoNameTracker()
 	results := make(chan error, 1)
 	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		err := s.deliverOperatorRequest(ctx, server, subject, operator, operatorTemplates["fix-tab-name"], "")
+		err := s.deliverOperatorRequest(ctx, server, server, subject, operator, operatorTemplates["fix-tab-name"], "")
 		results <- err
 		return err
 	}
@@ -477,4 +477,53 @@ func TestAutoName_SettingGatesTracker(t *testing.T) {
 			t.Fatalf("deliver seam not wired with autoNameEnabled=true")
 		}
 	})
+}
+
+func TestAutoName_CrossServerResolvesHostOperatorOnDaemon(t *testing.T) {
+	fastAgentSendProbe(t)
+	hostSess := []sessions.ProjectSession{{
+		Name: "_rk-operator",
+		Windows: []tmux.WindowInfo{{
+			WindowID: "@9", Name: "operator", Role: "operator", AgentState: "idle",
+			Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, AgentProvider: "claude", AgentSessionRef: testTranscriptRef}},
+		}},
+	}}
+	workWin := &tmux.WindowInfo{
+		WindowID: "@7", Name: "work-tab", WorktreePath: "/src/work",
+		Panes:      []tmux.PaneInfo{{PaneID: "%7", IsActive: true, Command: "claude"}},
+		AgentState: "active",
+	}
+	sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
+		"rk-daemon": hostSess,
+		"work":      {{Name: "s1", Windows: []tmux.WindowInfo{*workWin}}},
+	}}
+	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
+	s := &Server{logger: slog.Default(), sessions: sf, tmux: ops, hostname: "host"}
+
+	tr, _ := newTestAutoNameTracker()
+	done := make(chan error, 1)
+	deliver := s.autoNameDeliver()
+	tr.deliver = func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
+		err := deliver(ctx, server, subject, operator)
+		done <- err
+		return err
+	}
+
+	// Observe Host Operator on rk-daemon, then busy -> idle on work.
+	tr.advance("rk-daemon", windowsInSessions(hostSess))
+	tr.advance("work", []*tmux.WindowInfo{workWin})
+	workWin.AgentState = "idle"
+	tr.advance("work", []*tmux.WindowInfo{workWin})
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("autoName cross-server deliver err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("autoName cross-server deliver was not called")
+	}
+	if !strings.Contains(ops.setAgentBufferText, "tmux -L work rename-window -t @7") {
+		t.Errorf("prompt missing -L work:\n%s", ops.setAgentBufferText)
+	}
 }

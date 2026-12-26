@@ -78,14 +78,24 @@ func TestOperatorWakeWritesMarkerWithDefaultReason(t *testing.T) {
 	}
 }
 
-func TestOperatorWakeReasonAndAmbientServer(t *testing.T) {
+func TestOperatorWakeReasonAndHostDefault(t *testing.T) {
 	path := wakeEnv(t)
 	if _, _, err := wake(t, "--reason", "  new note on pr-41  "); err != nil {
 		t.Fatal(err)
 	}
 	triggers, err := operator.ReadHostWake(path)
-	if err != nil || triggers["default"].Reason != "new note on pr-41" {
+	if err != nil || triggers[operator.HostScope].Reason != "new note on pr-41" {
 		t.Fatalf("host.wake = %+v err=%v", triggers, err)
+	}
+
+	// Even inside rk-daemon, omitting -L writes _rk-host rather than rk-daemon.
+	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/rk-daemon,123,0" }
+	out, _, err := wake(t, "--reason", "from daemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "wake queued for _rk-host: from daemon\n" {
+		t.Errorf("out = %q", out)
 	}
 }
 

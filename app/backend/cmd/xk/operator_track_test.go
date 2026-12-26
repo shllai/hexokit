@@ -291,7 +291,7 @@ func TestOperatorTrackExitCodes(t *testing.T) {
 
 func TestOperatorTrackAddRefusesAttemptID(t *testing.T) {
 	autopilotSandbox(t, "")
-	if _, err := autopilotCLI(t, queueJSON(t.TempDir()), "queue"); err != nil {
+	if _, err := autopilotCLI(t, queueJSON(t.TempDir()), "queue", "-L", "work"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := track(t, "add", "q1", "--kind", "note", "--text", "unrelated")
@@ -343,4 +343,45 @@ func TestOperatorTrackListWorkspaceScoping(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "w-a" || got[1].ID != "w-host" {
 		t.Fatalf("ws-a list = %+v", got)
 	}
+
+	// Host-wide default (no -L) returns all workspaces + host-wide watches.
+	all := listJSON(t)
+	if len(all) != 3 || all[0].ID != "w-a" || all[1].ID != "w-b" || all[2].ID != "w-host" {
+		t.Fatalf("host-wide list = %+v", all)
+	}
+	humanAll := mustTrack(t, "list")
+	if !strings.Contains(humanAll, "[ws-a]") || !strings.Contains(humanAll, "[ws-b]") {
+		t.Errorf("host-wide human list missing workspace attribution:\n%s", humanAll)
+	}
+}
+
+func TestOperatorTrackAddPaneWorkspaceRules(t *testing.T) {
+	t.Run("outside tmux without -L exits 2", func(t *testing.T) {
+		operatorSandbox(t)
+		_, err := track(t, "add", "p1", "--kind", "pane", "--pane", "%1")
+		wantExit(t, err, 2, "pass -L <workspace>")
+	})
+
+	t.Run("inside rk-daemon without -L exits 2", func(t *testing.T) {
+		operatorSandbox(t)
+		operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/rk-daemon,123,0" }
+		_, err := track(t, "add", "p1", "--kind", "pane", "--pane", "%1")
+		wantExit(t, err, 2, "pass -L <workspace>")
+	})
+
+	t.Run("explicit -L rk-daemon refused with exit 2", func(t *testing.T) {
+		operatorSandbox(t)
+		_, err := track(t, "add", "p1", "--kind", "pane", "--pane", "%1", "-L", "rk-daemon")
+		wantExit(t, err, 2, "rk-daemon")
+	})
+
+	t.Run("inside regular workspace without -L uses caller workspace", func(t *testing.T) {
+		operatorSandbox(t)
+		operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/work,123,0" }
+		mustTrack(t, "add", "p1", "--kind", "pane", "--pane", "%1")
+		got := listJSON(t)
+		if len(got) != 1 || got[0].Workspace != "work" {
+			t.Fatalf("pane watch = %+v, want workspace=work", got)
+		}
+	})
 }

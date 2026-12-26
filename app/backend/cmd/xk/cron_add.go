@@ -133,8 +133,8 @@ func newCronAddCmd() *cobra.Command {
   xk cron add "re-check the deploy and report" --in 20m --role operator
   xk cron add "standup in five" --at 2026-12-06T09:25:00+05:30
   xk cron add "Review the auth plan PRs" --once --wake-on plan-done --group auth --role operator
-  xk cron add "Review the auth plan PRs" --in 20m --role conductor --target-server home -L work
-  xk cron add "The auth plan finished." --once --wake-on plan-done --group auth --role conductor --target-server rk-daemon --if-absent respawn --respawn rk --respawn conductor --fresh-after 1h -L work
+  xk cron add "Review the auth plan PRs" --in 20m --role operator --target-server rk-daemon -L work
+  xk cron add "The auth plan finished." --once --wake-on plan-done --group auth --role operator --target-server rk-daemon --if-absent respawn --respawn xk --respawn operator --fresh-after 1h -L work
   xk cron add "anything waiting on me? one line" --backoff --min 3m --max 24m --wake-on agent-state-change --deliver skip-if-busy --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37 --if-absent respawn
   xk cron add "follow up" --every 2h --session 4fe2abc-1c3b-4f7e-9a2d-8b5c4e1f0a37`,
 		Args: usageArgs(cobra.ExactArgs(1)),

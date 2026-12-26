@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/gitinfo"
 	"hexokit/internal/sessions"
 	"hexokit/internal/validate"
@@ -158,25 +159,27 @@ func operatorStartDir(ctx context.Context, sess []sessions.ProjectSession, windo
 }
 
 // handleOperatorStart serves POST /api/operator/start?server= — start the
-// server's operator window by exec'ing this daemon's own binary as
-// `rk operator -L <server> --json`, responding once the receipt line parses.
-// POST per Constitution IX. The optional body {"window": "@N"} names the
-// window the user is viewing: its active-pane cwd (collapsed to the main
-// checkout) rides the argv as --dir, so the operator starts where the user
-// is. No window in the body (or one that cannot be resolved) keeps the bare
-// argv — the CLI's recorded-directory → home rule decides.
+// singleton Host Operator window on rk-daemon/_rk-operator by exec'ing this
+// daemon's own binary as `rk operator [--dir <dir>] --json`, responding once
+// the receipt line parses. POST per Constitution IX. The optional body
+// {"window": "@N"} names the window the user is viewing on ?server=: its
+// active-pane cwd (collapsed to the main checkout) rides the argv as --dir, so
+// the Host Operator starts where the user is. No window in the body (or one
+// that cannot be resolved) keeps the bare argv — the CLI's
+// <state>/operator/chat rule decides.
 //
-// POST /api/operator/start → 202 {"windowId","server"} | 400 {"error"} | 409 {code:operator_exists,windowId} | 500/502/504 {"error"}
+// POST /api/operator/start → 202 {"windowId","server":"rk-daemon"} | 400 {"error"} | 409 {code:operator_exists,windowId,server:"rk-daemon"} | 500/502/504 {"error"}
 func (s *Server) handleOperatorStart(w http.ResponseWriter, r *http.Request) {
-	server := serverFromRequest(r)
+	subjectServer := serverFromRequest(r)
+	hostServer := daemon.ServerSocket
 
-	sess, err := s.sessions.FetchSessions(r.Context(), server)
+	hostSess, err := s.sessions.FetchSessions(r.Context(), hostServer)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if op := findOperatorWindow(sess); op != nil {
-		writeOperatorExists(w, op.WindowID)
+	if op := findOperatorWindow(hostSess); op != nil {
+		writeOperatorExists(w, op.WindowID, hostServer)
 		return
 	}
 
@@ -191,18 +194,26 @@ func (s *Server) handleOperatorStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	argv := []string{selfPath, "operator", "-L", server, "--json"}
+	argv := []string{selfPath, "operator", "--json"}
 	if body.Window != "" {
+		subjectSess := hostSess
+		if subjectServer != hostServer {
+			if ss, serr := s.sessions.FetchSessions(r.Context(), subjectServer); serr == nil {
+				subjectSess = ss
+			} else {
+				subjectSess = nil
+			}
+		}
 		// The derivation outlives the request like the exec below it
 		// (runOperatorStartExec detaches): a client disconnect must not
 		// silently degrade the main-root collapse to the verbatim pane cwd.
-		if dir, ok := operatorStartDir(context.WithoutCancel(r.Context()), sess, body.Window); ok {
-			argv = []string{selfPath, "operator", "-L", server, "--dir", dir, "--json"}
+		if dir, ok := operatorStartDir(context.WithoutCancel(r.Context()), subjectSess, body.Window); ok {
+			argv = []string{selfPath, "operator", "--dir", dir, "--json"}
 		}
 	} else if body.Dir != "" {
-		argv = []string{selfPath, "operator", "-L", server, "--dir", body.Dir, "--json"}
+		argv = []string{selfPath, "operator", "--dir", body.Dir, "--json"}
 	}
-	receipt, stderr, err := operatorStartRunFn(r.Context(), argv, s.operatorKickoffExit(server))
+	receipt, stderr, err := operatorStartRunFn(r.Context(), argv, s.operatorKickoffExit(hostServer))
 	if err != nil {
 		if errors.Is(err, errOperatorStartTimeout) {
 			writeError(w, http.StatusGatewayTimeout, errOperatorStartTimeout.Error())
@@ -217,22 +228,31 @@ func (s *Server) handleOperatorStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if !receipt.Created {
 		// The singleton probe beat the pre-check — same 409 contract.
-		writeOperatorExists(w, receipt.Window)
+		writeOperatorExists(w, receipt.Window, hostServer)
 		return
 	}
 
+	respServer := receipt.Server
+	if respServer == "" {
+		respServer = hostServer
+	}
+
 	s.initSSEHub()
-	s.sseHub.wake(server)
-	writeJSON(w, http.StatusAccepted, map[string]string{"windowId": receipt.Window, "server": receipt.Server})
+	s.sseHub.wake(hostServer)
+	if subjectServer != "" && subjectServer != hostServer {
+		s.sseHub.wake(subjectServer)
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"windowId": receipt.Window, "server": respServer})
 }
 
 // writeOperatorExists is the shared 409 body for both operator-present
-// detections: writeErrorCode's shape plus the incumbent window id.
-func writeOperatorExists(w http.ResponseWriter, windowID string) {
+// detections: writeErrorCode's shape plus the incumbent window id and server.
+func writeOperatorExists(w http.ResponseWriter, windowID, server string) {
 	writeJSON(w, http.StatusConflict, map[string]string{
 		"error":    "operator already present",
 		"code":     "operator_exists",
 		"windowId": windowID,
+		"server":   server,
 	})
 }
 

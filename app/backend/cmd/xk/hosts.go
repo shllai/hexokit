@@ -136,8 +136,8 @@ func newHostsCmd() *cobra.Command {
 ~/.config/hexokit/hosts.yaml.
 
 The hosts store is shared across the hexokit CLI (including --host <name>),
-Conductors, the web dashboard (Settings -> Remote), and the Desktop Shell,
-without requiring a running local daemon.
+the Host Operator, the web dashboard (Settings -> Remote), and the Desktop
+Shell, without requiring a running local daemon.
 
 Subcommands:
   add        Register a direct or tailnet HexoKit host URL

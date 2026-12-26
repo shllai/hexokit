@@ -1,7 +1,7 @@
 # Canonical tab URLs in agent skills and operator run briefs (T4).
 hexokit skill | grep -n 'xk tab url'
 hexokit skill messaging | grep -A 12 '^## Paste-a-URL handoff pattern$'
-hexokit skill conductor | grep -A 2 '^## Executions$'
+hexokit skill operator | grep -n 'canonical tab URL'
 
 # Live pane tracked in an operator ledger renders `- tab_url:` in `operator brief`.
 tmux -L "$DEMO_TMUX_SERVER" new-session -d -s demo -n agent -x 80 -y 24

@@ -356,21 +356,20 @@ func TestMCPInProcessRunnerIsolation(t *testing.T) {
 		}
 	})
 
-	t.Run("operator ignores ambient $TMUX", func(t *testing.T) {
-		facts, err := gigfacts.Parse(gigfactstest.ClisFullT(t))
+	t.Run("operator ignores ambient $TMUX and probes rk-daemon", func(t *testing.T) {
+		tmpSockDir, err := os.MkdirTemp("/tmp", "rk-mcp-op-")
 		if err != nil {
 			t.Fatal(err)
 		}
-		origGigLoad := gigFactsLoadFn
-		gigFactsLoadFn = func(context.Context) (gigfacts.Facts, error) { return facts, nil }
-		t.Cleanup(func() { gigFactsLoadFn = origGigLoad })
+		t.Cleanup(func() { _ = os.RemoveAll(tmpSockDir) })
+		t.Setenv("TMUX_TMPDIR", tmpSockDir)
 
 		out := runner.Run(context.Background(), []string{"operator", "--json"}, "", 5*time.Second)
 		if out.ExitCode != 1 {
 			t.Fatalf("exit = %d, want 1 (stdout=%s stderr=%s)", out.ExitCode, out.Stdout, out.Stderr)
 		}
-		if !strings.Contains(string(out.Stdout), `"code": "operational"`) || !strings.Contains(string(out.Stdout), "$TMUX unset") {
-			t.Errorf("stdout = %s, want operational envelope naming $TMUX unset", out.Stdout)
+		if !strings.Contains(string(out.Stdout), `"code": "operational"`) || !strings.Contains(string(out.Stdout), "daemon is not running") {
+			t.Errorf("stdout = %s, want operational envelope naming daemon is not running", out.Stdout)
 		}
 	})
 

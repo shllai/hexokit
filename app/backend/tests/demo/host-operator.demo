@@ -1,0 +1,27 @@
+# Host Operator singleton launcher, deprecated Conductor shim, host-level CLI defaults, and skill.
+xk operator
+xk daemon start
+
+# Receipt prints immediately while kickoff waits in the background.
+(xk operator --json > op-receipt.json 2> op-kickoff.log; echo $? > op-exit) & for ((i=0; i<80; i++)); do [ -s op-receipt.json ] || [ -s op-exit ] && break; sleep 0.1; done; test -s op-receipt.json && cat op-receipt.json
+xk operator --json
+xk operator -L work --json
+xk conductor --json
+xk mux sessions --all -L rk-daemon
+window=$(sed -n 's/.*"window": "\(@[0-9][0-9]*\)".*/\1/p' op-receipt.json); test -n "$window" && xk tab show "$window" -L rk-daemon
+
+# Host-level defaults across track, wake, brief, and retired surfaces.
+xk operator track add w-host --kind note --text "host watch"
+xk operator track add w-work --kind pane --pane %1 -L work
+xk operator track list
+xk operator track list -L work
+xk operator wake --reason "demo check" --json
+xk operator brief --changed w-host | head -n 15
+xk skill topics
+xk skill conductor | head -n 5; exit "${PIPESTATUS[0]}"
+xk operator request --list
+
+# Close the rig-only operator session so the pending kickoff resolves promptly.
+tmux -L rk-daemon kill-session -t '=_rk-operator'
+for ((i=0; i<50; i++)); do [ -s op-exit ] && break; sleep 0.1; done; test -s op-exit && cat op-kickoff.log && exit "$(cat op-exit)"
+xk daemon stop

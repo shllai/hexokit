@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
 
 	"github.com/spf13/cobra"
@@ -70,7 +71,11 @@ func runOperatorAdopt(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	server, target, err := operatorStateTarget(cmd)
+	server, err := operatorAdoptWorkspace(cmd)
+	if err != nil {
+		return fail(err)
+	}
+	target, err := operator.HostStatePath()
 	if err != nil {
 		return fail(err)
 	}
@@ -118,4 +123,28 @@ func runOperatorAdopt(cmd *cobra.Command, args []string) error {
 		sink.Notef("warning: %s\n", w)
 	}
 	return nil
+}
+
+func operatorAdoptWorkspace(cmd *cobra.Command) (string, error) {
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
+	if err != nil {
+		return "", err
+	}
+	if explicit {
+		if ws == daemon.ServerSocket {
+			return "", usageError(fmt.Errorf("%s is the system server; pass -L <workspace>", daemon.ServerSocket))
+		}
+		return ws, nil
+	}
+	rawTMUX := operatorOriginalTMUXFor(operatorTrackContext(cmd))
+	if rawTMUX != "" {
+		caller := cliServerLabel(rawTMUX)
+		if caller == daemon.ServerSocket {
+			return "", usageError(fmt.Errorf("%s is the system server; pass -L <workspace>", daemon.ServerSocket))
+		}
+		if caller != "" {
+			return caller, nil
+		}
+	}
+	return operator.DefaultServer, nil
 }

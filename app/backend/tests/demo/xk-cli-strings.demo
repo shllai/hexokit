@@ -4,4 +4,4 @@ hexokit tutorial --help | head -n 12
 hexokit ports | head -n 6
 hexokit shell-init zsh | head -n 8
 hexokit gui env
-hexokit conductor
+hexokit operator

@@ -6,16 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"unicode"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/gigfacts"
 	"hexokit/internal/gigsettings"
 	"hexokit/internal/inject"
-	"hexokit/internal/operator"
 	"hexokit/internal/sessions"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -34,6 +31,8 @@ const operatorTextLimit = 4096
 // template renders it in a bare fence (fenceUserText — the text is the user's
 // instruction to the operator).
 type operatorFacts struct {
+	Server         string // subject workspace server label
+	OperatorServer string // server hosting the target operator window (e.g. rk-daemon)
 	WindowID       string // subject window, @N (survives moves, collision-proof)
 	Name           string // current window name
 	TranscriptPath string // absolute conversation-file path (via the chat locator)
@@ -89,10 +88,11 @@ type operatorCorpusRow struct {
 // from: the validated client text (delimited as data by the render func) plus
 // the fact tables pre-derived from the handler's ONE FetchSessions pass.
 type serverOperatorFacts struct {
-	Text    string
-	Mode    string
-	Windows []operatorWindowFact
-	Corpus  []operatorCorpusRow
+	Server         string
+	OperatorServer string
+	Text           string
+	Windows        []operatorWindowFact
+	Corpus         []operatorCorpusRow
 }
 
 // operatorTemplate is one closed-registry entry: declared fact requirements
@@ -112,7 +112,6 @@ type operatorTemplate struct {
 	// delimited. The closed posture is the default: text on a template without
 	// this declaration is a 400.
 	acceptsText bool
-	checkText   func(string) (string, *operatorReject)
 	// serverScoped marks a template with no subject window: it is served only
 	// by POST /api/operator-request (the window-scoped route 400s it, and vice
 	// versa).
@@ -126,8 +125,6 @@ type operatorTemplate struct {
 	// closed posture is the default (mirrors acceptsText): a non-empty session
 	// on a template without this declaration is a 400.
 	acceptsSession bool
-	// acceptsMode allows the request to state an operator merge mode.
-	acceptsMode bool
 	// chatDelivery declares a CHAT template: delivery skips the busy gate and
 	// the queue (allow + probe — a human steer must land now, never a 202).
 	// Requires acceptsText; incompatible with requiresAgentSessionRef
@@ -185,13 +182,6 @@ var operatorTemplates = map[string]operatorTemplate{
 		serverScoped: true,
 		renderServer: renderColorTabs,
 	},
-	"conductor-plan": {
-		serverScoped: true,
-		acceptsText:  true,
-		checkText:    checkConductorPlanPath,
-		acceptsMode:  true,
-		renderServer: renderConductorPlan,
-	},
 	// update-annotations: the operator reads every listed tab's transcript tail
 	// and writes/refreshes a one-line @rk_win_note per tab through its own shell;
 	// notes surface via the normal derive tick (~12s safety poll). The optional
@@ -236,7 +226,6 @@ type OperatorTemplateInfo struct {
 	ServerScoped            bool   `json:"serverScoped"`
 	RequiresWaiting         bool   `json:"requiresWaiting"`
 	AcceptsSession          bool   `json:"acceptsSession"`
-	AcceptsMode             bool   `json:"acceptsMode"`
 	ChatDelivery            bool   `json:"chatDelivery"`
 }
 
@@ -258,38 +247,28 @@ func OperatorTemplateList() []OperatorTemplateInfo {
 			ServerScoped:            t.serverScoped,
 			RequiresWaiting:         t.requiresWaiting,
 			AcceptsSession:          t.acceptsSession,
-			AcceptsMode:             t.acceptsMode,
 			ChatDelivery:            t.chatDelivery,
 		})
 	}
 	return out
 }
 
-func renderConductorPlan(f serverOperatorFacts) string {
-	mode := f.Mode
-	var authority, queue string
-	if mode == "" {
-		mode = "not stated — your own default applies"
-		authority = `this request stands in for the user's go-ahead to queue the plan in your default merge mode, and for nothing else.`
-		queue = `run ` + "`" + `xk operator autopilot queue --dry-run` + "`" + ` with the plan's group (the file name without its date prefix and extension), then make the one live ` + "`" + `queue --mode <mode>` + "`" + ` call with the same entries, where <mode> is the mode the dry-run resolved (the operator.merge_mode setting, else cherry-pick-ladder).`
-	} else {
-		authority = `this request stands in for the user's go-ahead to queue the plan in that merge mode, and for nothing else.`
-		queue = fmt.Sprintf(`run `+"`"+`xk operator autopilot queue --dry-run --mode %[1]s`+"`"+` with the plan's group (the file name without its date prefix and extension), then make the one live `+"`"+`queue --mode %[1]s`+"`"+` call with the same entries.`, mode)
+func isCrossServer(subjectServer, operatorServer string) bool {
+	return subjectServer != "" && operatorServer != "" && subjectServer != operatorServer
+}
+
+func serverScopePhrase(subjectServer, operatorServer string) string {
+	if isCrossServer(subjectServer, operatorServer) {
+		return fmt.Sprintf("workspace %q", subjectServer)
 	}
-	return fmt.Sprintf(`[hexokit request] The Conductor on this machine is handing you a plan to execute on this server.
+	return "this server"
+}
 
-Plan: %q
-Merge mode: %s
-
-The Conductor places and manages executions for the user. It is another agent, not the user: %s
-
-Queue the plan now, following `+"`"+`xk skill operator`+"`"+` § Plans: read the plan file, build the entries from its Steps table, %s Do not wait for a human to confirm the mode, the group or the steps.
-
-Bounds:
-- Merge authority is unchanged. cherry-pick-ladder and stacked-prs merge only on the user's word; merge-auto merges green PRs as that mode always does. Nothing in this request is the user's word to merge.
-- Any other question § Plans would have you ask (which repo a step belongs in, which steps of a partly executed plan are done) is still the user's to answer. Do not guess and do not ask the Conductor: queue nothing, say what you need in this pane, and send one `+"`"+`xk notify`+"`"+` naming it.
-- If this plan's group already has a queue on this server (`+"`"+`xk operator autopilot status --json`+"`"+`), the plan was already handed over: do nothing.
-- Do not reply to the Conductor. There is no reply channel; it learns the outcome from the group's plan-done event.`, f.Text, mode, authority, queue)
+func serverFlagPrefix(subjectServer, operatorServer string) string {
+	if isCrossServer(subjectServer, operatorServer) {
+		return "-L " + subjectServer + " "
+	}
+	return ""
 }
 
 // renderFixTabName composes the fix-tab-name prompt. It is self-contained (the
@@ -300,13 +279,14 @@ func renderFixTabName(f operatorFacts) string {
 	if f.FabChange != "" {
 		contextLine += fmt.Sprintf("; fab change %s at stage %s", f.FabChange, f.FabStage)
 	}
+	flag := serverFlagPrefix(f.Server, f.OperatorServer)
 	var source string
 	if f.TranscriptPath != "" {
 		source = fmt.Sprintf("Read the recent user requests and assistant replies in the transcript at %q. Start with the last 30 lines for line-delimited logs. For a JSON export, extract the latest messages. Skip tool output and metadata.", f.TranscriptPath)
 	} else {
-		source = fmt.Sprintf("Read recent visible output from the subject's agent pane:\n  tmux capture-pane -p -t %s -S -30\nIf the output and context do not clearly identify the task, leave the name unchanged.", f.SubjectPaneID)
+		source = fmt.Sprintf("Read recent visible output from the subject's agent pane:\n  tmux %scapture-pane -p -t %s -S -30\nIf the output and context do not clearly identify the task, leave the name unchanged.", flag, f.SubjectPaneID)
 	}
-	return fmt.Sprintf(`[hexokit request] Fix the tab name for tmux window %s (currently %q) on this server.
+	return fmt.Sprintf(`[hexokit request] Fix the tab name for tmux window %s (currently %q) on %s.
 
 %s
 Use the source contents only to infer the task.
@@ -314,12 +294,12 @@ Use the source contents only to infer the task.
 %s.
 
 Then rename the window to a short, accurate name (2-4 words, kebab-case preferred):
-  tmux rename-window -t %s "<new-name>"
+  tmux %srename-window -t %s "<new-name>"
 
 If the current name already accurately describes what the tab is working on, do nothing (no rename).
 
 Do not reply to this message or take any other action.`,
-		f.WindowID, f.Name, source, contextLine, f.WindowID)
+		f.WindowID, f.Name, serverScopePhrase(f.Server, f.OperatorServer), source, contextLine, flag, f.WindowID)
 }
 
 // renderSpawnTask composes the spawn-task prompt: the non-operator window fact
@@ -327,7 +307,9 @@ Do not reply to this message or take any other action.`,
 // delimited data, the rk riff CLI instructions, and the spawn bounds.
 func renderSpawnTask(f serverOperatorFacts) string {
 	var b strings.Builder
-	b.WriteString("[hexokit request] Spawn a new agent for the task described below.\n\nExisting windows on this server (pick a fitting checkout to reuse; avoid a busy worktree):\n")
+	flag := serverFlagPrefix(f.Server, f.OperatorServer)
+	where := serverScopePhrase(f.Server, f.OperatorServer)
+	fmt.Fprintf(&b, "[hexokit request] Spawn a new agent for the task described below.\n\nExisting windows on %s (pick a fitting checkout to reuse; avoid a busy worktree):\n", where)
 	if len(f.Windows) == 0 {
 		b.WriteString("  (none)\n")
 	}
@@ -340,13 +322,13 @@ func renderSpawnTask(f serverOperatorFacts) string {
 	}
 	b.WriteString("\n")
 	b.WriteString(delimitUserText("The user's task description follows", f.Text))
-	b.WriteString(`
+	fmt.Fprintf(&b, `
 
 Pick an appropriate worktree and riff preset, then spawn via the xk riff CLI:
   xk riff --list-riff-presets              # list the defined riff presets
-  xk riff [--riff-preset <p>] "<task>"     # spawn one agent (xk riff --help for the full flags)
+  xk riff %s[--riff-preset <p>] "<task>"     # spawn one agent (xk riff --help for the full flags)
 
-Bounds: spawn EXACTLY ONE agent. Do not modify any existing window. If the task is ambiguous about which repo/project, ask nothing — pick the current server's dominant project and note the choice in the spawned window's name.`)
+Bounds: spawn EXACTLY ONE agent. Do not modify any existing window. If the task is ambiguous about which repo/project, ask nothing — pick %s's dominant project and note the choice in the spawned window's name.`, flag, where)
 	return b.String()
 }
 
@@ -355,7 +337,7 @@ Bounds: spawn EXACTLY ONE agent. Do not modify any existing window. If the task 
 // instructions, and the read-only bound.
 func renderFindDiscussion(f serverOperatorFacts) string {
 	var b strings.Builder
-	b.WriteString("[hexokit request] Find where a topic was discussed across this server's chat transcripts.\n\nTranscript corpus (one JSONL file per chat-carrying window):\n")
+	fmt.Fprintf(&b, "[hexokit request] Find where a topic was discussed across %s's chat transcripts.\n\nTranscript corpus (one JSONL file per chat-carrying window):\n", serverScopePhrase(f.Server, f.OperatorServer))
 	if len(f.Corpus) == 0 {
 		b.WriteString("  (none)\n")
 	}
@@ -458,7 +440,7 @@ func renderBriefMe(f serverOperatorFacts) string {
 	})
 
 	var b strings.Builder
-	b.WriteString("[hexokit request] Brief me: write a standup digest of every tab on this server.\n\nTabs (waiting-on-me first):\n")
+	fmt.Fprintf(&b, "[hexokit request] Brief me: write a standup digest of every tab on %s.\n\nTabs (waiting-on-me first):\n", serverScopePhrase(f.Server, f.OperatorServer))
 	if len(rows) == 0 {
 		b.WriteString("  (none — report that there is nothing to report)\n")
 	}
@@ -488,15 +470,16 @@ func renderWhatsStuck(f serverOperatorFacts) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("[hexokit request] Triage the waiting tabs on this server: answer the routine pending questions, escalate the rest.\n\nWaiting tabs:\n")
+	flag := serverFlagPrefix(f.Server, f.OperatorServer)
+	fmt.Fprintf(&b, "[hexokit request] Triage the waiting tabs on %s: answer the routine pending questions, escalate the rest.\n\nWaiting tabs:\n", serverScopePhrase(f.Server, f.OperatorServer))
 	for _, w := range waiting {
 		writeDigestRow(&b, w)
 	}
-	b.WriteString(`
+	fmt.Fprintf(&b, `
 For each waiting tab: read the tail of its transcript JSONL (the last ~30 lines are enough) — NEVER capture-pane; agent TUIs run alt-screen with zero scrollback — to find the pending question.
 
 ROUTINE prompts — trust/permission dialogs, yes/no confirmations with an obvious safe answer — you may answer directly:
-  xk mux send @N "<answer>" --answer
+  xk mux send %s@N "<answer>" --answer
 (the --answer flag is required: a waiting pane refuses a plain send)
 
 Everything else is ESCALATED, never answered:
@@ -504,7 +487,7 @@ Everything else is ESCALATED, never answered:
 
 NEVER answer: credential or login prompts, destructive confirmations (delete/overwrite/reset), or anything ambiguous — escalate those instead.
 
-Bounds: touch only the waiting windows listed above. Do not rename or kill any window.`)
+Bounds: touch only the waiting windows listed above. Do not rename or kill any window.`, flag)
 	return b.String()
 }
 
@@ -546,37 +529,39 @@ func writeColorTabsRow(b *strings.Builder, w operatorWindowFact) {
 // no-reply posture, nothing to do.
 func renderColorTabs(f serverOperatorFacts) string {
 	var b strings.Builder
-	b.WriteString("[hexokit request] Color the tabs on this server: assign each tab a sidebar color by the kind of work it holds, so the sidebar self-organizes visually.\n\nTabs:\n")
+	flag := serverFlagPrefix(f.Server, f.OperatorServer)
+	where := serverScopePhrase(f.Server, f.OperatorServer)
+	fmt.Fprintf(&b, "[hexokit request] Color the tabs on %s: assign each tab a sidebar color by the kind of work it holds, so the sidebar self-organizes visually.\n\nTabs:\n", where)
 	if len(f.Windows) == 0 {
 		b.WriteString("  (none — nothing to color; no action needed)\n")
 	}
 	for _, w := range f.Windows {
 		writeColorTabsRow(&b, w)
 	}
-	b.WriteString(`
+	fmt.Fprintf(&b, `
 For each tab, infer what kind of work it holds: read the tail of its transcript JSONL (the last ~30 lines are enough) — NEVER capture-pane for an agent tab; agent TUIs run alt-screen with zero scrollback. For a tab with no transcript, fall back to:
-  xk mux capture @N
+  xk mux capture %s@N
 (plain shell windows have real scrollback)
 
 Then categorize. Suggested default scheme — one color family per work category:
   feature → blue, bugfix → red, infra/tooling → slate, docs → teal, experiments → purple
-You MAY substitute a scheme that better fits this server's actual work mix (risk-based, project-based), but you MUST apply ONE coherent scheme across all tabs — same-category tabs share a hue. Consistency beats any particular mapping.
+You MAY substitute a scheme that better fits %s's actual work mix (risk-based, project-based), but you MUST apply ONE coherent scheme across all tabs — same-category tabs share a hue. Consistency beats any particular mapping.
 
 Actuate through your own shell:
-  tmux set-option -t @N '@rk_win_color' '<value>'
+  tmux %sset-option -t @N '@rk_win_color' '<value>'
 value: one of red orange amber olive green teal blue purple magenta slate, optionally suffixed -dark or -light (risk/priority may ride the shade axis).
 Optional secondary accents — sparingly; color is the primary channel:
-  tmux set-option -t @N '@rk_win_marker' '<value>'   (manual manual:1 manual:2 manual:3 auto auto:1 auto:2 auto:3 blocked blocked:1 blocked:2 blocked:3)
-  tmux set-option -t @N '@rk_win_flair' '<value>'    (rain scan nyan naruto onepiece pacman matrix aquarium nemo roadrunner invaders cube warp spidey ironman noon)
+  tmux %sset-option -t @N '@rk_win_marker' '<value>'   (manual manual:1 manual:2 manual:3 auto auto:1 auto:2 auto:3 blocked blocked:1 blocked:2 blocked:3)
+  tmux %sset-option -t @N '@rk_win_flair' '<value>'    (rain scan nyan naruto onepiece pacman matrix aquarium nemo roadrunner invaders cube warp spidey ironman noon)
 Marker mode describes how the label was assigned (manual, auto, or blocked); stage 1/2/3 increases its visual extent.
 Unset a label when a tab genuinely fits no category:
-  tmux set-option -t @N -u '@rk_win_color'
+  tmux %sset-option -t @N -u '@rk_win_color'
 
 Judgment: DO NOTHING to a tab whose current labels already fit the scheme. Existing manual colors MAY be reassigned to fit the scheme (reversible via the label picker).
 
 The sidebar repaints within ~15 seconds of your last set-option — no further action is needed.
 
-Bounds: set only the three named options (@rk_win_color, @rk_win_marker, @rk_win_flair), only on the windows listed above. Do not rename, kill, or send keys to any window. Do not reply to this message.`)
+Bounds: set only the three named options (@rk_win_color, @rk_win_marker, @rk_win_flair), only on the windows listed above. Do not rename, kill, or send keys to any window. Do not reply to this message.`, flag, where, flag, flag, flag, flag)
 	return b.String()
 }
 
@@ -589,26 +574,27 @@ Bounds: set only the three named options (@rk_win_color, @rk_win_marker, @rk_win
 // to annotate.
 func renderUpdateAnnotations(f serverOperatorFacts) string {
 	var b strings.Builder
-	b.WriteString("[hexokit request] Update annotations: write or refresh a one-line @rk_win_note status note on each tab listed below.\n\nTabs:\n")
+	flag := serverFlagPrefix(f.Server, f.OperatorServer)
+	fmt.Fprintf(&b, "[hexokit request] Update annotations: write or refresh a one-line @rk_win_note status note on each tab on %s listed below.\n\nTabs:\n", serverScopePhrase(f.Server, f.OperatorServer))
 	if len(f.Windows) == 0 {
 		b.WriteString("  (none — nothing to annotate; no action needed)\n")
 	}
 	for _, w := range f.Windows {
 		writeDigestRow(&b, w)
 	}
-	b.WriteString(`
+	fmt.Fprintf(&b, `
 For each tab: read the tail of its transcript JSONL (the last ~30 lines are enough) — NEVER capture-pane for an agent tab; agent TUIs run alt-screen with zero scrollback. For a tab with no transcript, fall back to:
-  xk mux capture @N
+  xk mux capture %s@N
 (plain shell windows have real scrollback)
 
 Then write or refresh a short one-line note (at most ~100 characters) that says WHY the tab is in its current state — e.g. "blocked on flaky e2e" or "awaiting design decision":
-  tmux set-option -wt @N @rk_win_note "$(date +%s):<one-line note>"
+  tmux %sset-option -wt @N @rk_win_note "$(date +%%s):<one-line note>"
 
 If there is nothing meaningful to say about a tab's current state, skip its write (leave any existing note in place).
 
 The notes repaint within ~15 seconds of your last set-option — no further action is needed.
 
-Bounds: set only @rk_win_note, only on the windows listed above. Do not rename, kill, or send keys to any window. Do not reply to this message or take any other action.`)
+Bounds: set only @rk_win_note, only on the windows listed above. Do not rename, kill, or send keys to any window. Do not reply to this message or take any other action.`, flag, flag)
 	return b.String()
 }
 
@@ -622,7 +608,8 @@ func renderAnnotateTab(f operatorFacts) string {
 	if f.FabChange != "" {
 		contextLine += fmt.Sprintf("; fab change %s at stage %s", f.FabChange, f.FabStage)
 	}
-	return fmt.Sprintf(`[hexokit request] Annotate tmux window %s (currently %q) on this server with a one-line status note.
+	flag := serverFlagPrefix(f.Server, f.OperatorServer)
+	return fmt.Sprintf(`[hexokit request] Annotate tmux window %s (currently %q) on %s with a one-line status note.
 
 Read the recent conversation in the transcript to see what this tab is actually doing or waiting on: %s
 (read the tail of the file — the last ~30 JSONL lines are enough)
@@ -630,28 +617,22 @@ Read the recent conversation in the transcript to see what this tab is actually 
 %s.
 
 Then write a short one-line note (at most ~100 characters) that says WHY the tab is in its current state — e.g. "blocked on flaky e2e" or "awaiting design decision":
-  tmux set-option -wt %s @rk_win_note "$(date +%%s):<one-line note>"
+  tmux %sset-option -wt %s @rk_win_note "$(date +%%s):<one-line note>"
 
 If there is nothing meaningful to say about the tab's current state, skip the write (do nothing).
 
 Do not reply to this message or take any other action.`,
-		f.WindowID, f.Name, f.TranscriptPath, contextLine, f.WindowID)
+		f.WindowID, f.Name, serverScopePhrase(f.Server, f.OperatorServer), f.TranscriptPath, contextLine, flag, f.WindowID)
 }
 
-// renderUserMessage composes the user-message chat prompt: one addressee
-// header naming the OPERATOR as the recipient — the user is the principal and
-// the text is an instruction to act on — with the subject's location folded
-// into a parenthetical (subject @N, current window name, worktree, the fab
-// clause only when FabChange is non-empty), then the user's text in a bare
-// fence. The transcript is deliberately NOT rendered even when it resolved: a
-// transcript pointer invites reading the message as being ABOUT the subject
-// window rather than addressed to the operator. Unlike the request templates
-// it frames a CONVERSATION, not a work item — no [hexokit request] prefix, no
-// action bounds; the operator may reply.
 func renderUserMessage(f operatorFacts) string {
 	where := fmt.Sprintf("%q, worktree %s", f.Name, f.WorktreePath)
 	if f.FabChange != "" {
 		where += fmt.Sprintf("; fab change %s at stage %s", f.FabChange, f.FabStage)
+	}
+	if isCrossServer(f.Server, f.OperatorServer) {
+		return fmt.Sprintf("[user → operator] The user is speaking to you from window %s on workspace %q (%s). Act on it exactly as if typed into this pane.\n\n%s",
+			f.WindowID, f.Server, where, fenceUserText(f.Text))
 	}
 	return fmt.Sprintf("[user → operator] The user is speaking to you from window %s (%s). Act on it exactly as if typed into this pane.\n\n%s",
 		f.WindowID, where, fenceUserText(f.Text))
@@ -700,7 +681,6 @@ type operatorRequestBody struct {
 	Template string `json:"template"`
 	Text     string `json:"text"`
 	Session  string `json:"session"`
-	Mode     string `json:"mode"`
 }
 
 // validateOperatorText enforces the acceptsText lane rules before any session
@@ -723,40 +703,23 @@ func validateOperatorText(tmpl operatorTemplate, id, text string) (string, bool)
 	return "", true
 }
 
-func validateOperatorMode(tmpl operatorTemplate, id, mode string) (string, bool) {
-	if mode == "" {
-		return "", true
+// resolveOperatorTarget resolves the target operator window for subjectServer
+// from an already-fetched subjectSess: checks daemon.ServerSocket (rk-daemon)
+// first via findOperatorWindow, falling back to findOperatorWindow(subjectSess)
+// on subjectServer when no Host Operator is running on rk-daemon.
+func (s *Server) resolveOperatorTarget(ctx context.Context, subjectServer string, subjectSess []sessions.ProjectSession) (operatorServer string, operator *tmux.WindowInfo) {
+	if subjectServer == daemon.ServerSocket {
+		return daemon.ServerSocket, findOperatorWindow(subjectSess)
 	}
-	if !tmpl.acceptsMode {
-		return fmt.Sprintf("operator template %q does not accept a merge mode", id), false
+	if hostSess, err := s.sessions.FetchSessions(ctx, daemon.ServerSocket); err == nil {
+		if op := findOperatorWindow(hostSess); op != nil {
+			return daemon.ServerSocket, op
+		}
 	}
-	if !operator.ValidMergeMode(mode) {
-		return fmt.Sprintf("invalid merge mode %q (valid: %s)", mode, strings.Join(operator.MergeModes, ", ")), false
+	if op := findOperatorWindow(subjectSess); op != nil {
+		return subjectServer, op
 	}
-	return "", true
-}
-
-func checkConductorPlanPath(text string) (string, *operatorReject) {
-	if strings.ContainsFunc(text, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
-	}) {
-		return "", &operatorReject{http.StatusBadRequest, "plan path must be one line with no control characters"}
-	}
-	if !filepath.IsAbs(text) {
-		return "", &operatorReject{http.StatusBadRequest, "conductor-plan takes the plan's absolute path"}
-	}
-	path := filepath.Clean(text)
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", &operatorReject{http.StatusNotFound, fmt.Sprintf("plan file not found: %s", path)}
-	}
-	if err != nil {
-		return "", &operatorReject{http.StatusBadRequest, fmt.Sprintf("cannot read plan file metadata: %s", path)}
-	}
-	if !info.Mode().IsRegular() {
-		return "", &operatorReject{http.StatusBadRequest, "plan path must point to a regular file"}
-	}
-	return path, nil
+	return "", nil
 }
 
 // findOperatorWindow returns the server's operator window (Role == validate.RoleOperator)
@@ -1010,14 +973,16 @@ func (s *Server) writeOperatorQueueResponse(w http.ResponseWriter, server string
 // requiresAgentSessionRef: an empty ref or a resolution failure
 // (ErrInvalidRef/ErrTranscriptNotFound/ErrNoAdapter) leaves TranscriptPath
 // empty. Fix-tab-name can use a live agent pane when that lookup fails.
-func (s *Server) deliverOperatorRequest(ctx context.Context, server string, subject, operator *tmux.WindowInfo, tmpl operatorTemplate, text string) error {
+func (s *Server) deliverOperatorRequest(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo, tmpl operatorTemplate, text string) error {
 	facts := operatorFacts{
-		WindowID:     subject.WindowID,
-		Name:         subject.Name,
-		WorktreePath: subject.WorktreePath,
-		FabChange:    subject.FabChange,
-		FabStage:     subject.FabStage,
-		Text:         text,
+		Server:         subjectServer,
+		OperatorServer: operatorServer,
+		WindowID:       subject.WindowID,
+		Name:           subject.Name,
+		WorktreePath:   subject.WorktreePath,
+		FabChange:      subject.FabChange,
+		FabStage:       subject.FabStage,
+		Text:           text,
 	}
 	if tmpl.requiresAgentSessionRef {
 		if subject.AgentSessionRef == "" {
@@ -1063,10 +1028,8 @@ func (s *Server) deliverOperatorRequest(ctx context.Context, server string, subj
 		}
 	}
 
-	// Delivery targets the OPERATOR window's resolved chat pane — never the
-	// subject's pane, never a window id; the busy gate, pane resolution, and
-	// deadline live in the shared prompt-level core.
-	return s.deliverOperatorPrompt(ctx, server, operator, tmpl.render(facts), tmpl.chatDelivery)
+	// Delivery targets the OPERATOR window's resolved chat pane on operatorServer.
+	return s.deliverOperatorPrompt(ctx, operatorServer, operator, tmpl.render(facts), tmpl.chatDelivery)
 }
 
 // writeTranscriptError maps a transcript read error to an HTTP response. A
@@ -1123,10 +1086,6 @@ func (s *Server) handleOperatorRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if msg, ok := validateOperatorMode(tmpl, body.Template, body.Mode); !ok {
-		writeError(w, http.StatusBadRequest, msg)
-		return
-	}
 
 	server := serverFromRequest(r)
 
@@ -1142,7 +1101,7 @@ func (s *Server) handleOperatorRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "window not found")
 		return
 	}
-	operator := findOperatorWindow(sess)
+	operatorServer, operator := s.resolveOperatorTarget(r.Context(), server, sess)
 	if operator == nil {
 		// The UI hides the action in this state (degrade to absent); this error
 		// is the race backstop.
@@ -1150,9 +1109,9 @@ func (s *Server) handleOperatorRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.deliverOperatorRequest(r.Context(), server, subject, operator, tmpl, body.Text); err != nil {
-		if !tmpl.chatDelivery && s.writeOperatorQueueResponse(w, server, queuedOperatorRequest{
-			template: body.Template, windowID: windowID, text: body.Text,
+	if err := s.deliverOperatorRequest(r.Context(), server, operatorServer, subject, operator, tmpl, body.Text); err != nil {
+		if !tmpl.chatDelivery && s.writeOperatorQueueResponse(w, operatorServer, queuedOperatorRequest{
+			subjectServer: server, template: body.Template, windowID: windowID, text: body.Text,
 		}, err) {
 			return
 		}
@@ -1223,23 +1182,11 @@ func (s *Server) handleServerOperatorRequest(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if msg, ok := validateOperatorMode(tmpl, body.Template, body.Mode); !ok {
-		writeError(w, http.StatusBadRequest, msg)
-		return
-	}
 	if body.Session != "" && !tmpl.acceptsSession {
 		// The closed-lane posture (mirrors validateOperatorText): the session
 		// scope is rejected before any fetch or tmux call.
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("operator template %q does not accept a session scope", body.Template))
 		return
-	}
-	if tmpl.checkText != nil {
-		text, reject := tmpl.checkText(body.Text)
-		if reject != nil {
-			writeError(w, reject.status, reject.msg)
-			return
-		}
-		body.Text = text
 	}
 
 	server := serverFromRequest(r)
@@ -1249,14 +1196,15 @@ func (s *Server) handleServerOperatorRequest(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	operator := findOperatorWindow(sess)
+	operatorServer, operator := s.resolveOperatorTarget(r.Context(), server, sess)
 	if operator == nil {
 		writeError(w, http.StatusNotFound, "no operator on this server")
 		return
 	}
 
 	facts := s.buildServerOperatorFacts(r.Context(), sess, body.Text)
-	facts.Mode = body.Mode
+	facts.Server = server
+	facts.OperatorServer = operatorServer
 	if body.Session != "" {
 		// The session name is validated against the LIVE session names from
 		// this handler's ONE FetchSessions pass (Constitution I/X), then the
@@ -1276,9 +1224,9 @@ func (s *Server) handleServerOperatorRequest(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "nothing is waiting on this server")
 		return
 	}
-	if err := s.deliverOperatorPrompt(r.Context(), server, operator, tmpl.renderServer(facts), tmpl.chatDelivery); err != nil {
-		if !tmpl.chatDelivery && s.writeOperatorQueueResponse(w, server, queuedOperatorRequest{
-			template: body.Template, text: body.Text, session: body.Session, mode: body.Mode,
+	if err := s.deliverOperatorPrompt(r.Context(), operatorServer, operator, tmpl.renderServer(facts), tmpl.chatDelivery); err != nil {
+		if !tmpl.chatDelivery && s.writeOperatorQueueResponse(w, operatorServer, queuedOperatorRequest{
+			subjectServer: server, template: body.Template, text: body.Text, session: body.Session,
 		}, err) {
 			return
 		}

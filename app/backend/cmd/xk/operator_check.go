@@ -7,7 +7,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
+	"hexokit/internal/tmux"
 
 	"github.com/spf13/cobra"
 )
@@ -17,9 +19,13 @@ import (
 // and writes the baselines exactly as the daemon's call does, so a manual check
 // consumes the edges it reports.
 
-// operatorCheckFn is the operator.Check seam; tests stub it so no tmux server
-// or subprocess is reached.
-var operatorCheckFn = operator.Check
+// operatorCheckFn, operatorCheckHostFn, and operatorListServersFn are test
+// seams so no tmux server or subprocess is reached.
+var (
+	operatorCheckFn       = operator.Check
+	operatorCheckHostFn   = operator.CheckHost
+	operatorListServersFn = tmux.ListServers
+)
 
 // Row prefixes of the human output.
 const (
@@ -47,7 +53,7 @@ reported as new once, then listed as open until it clears. Notices (a single
 probe failure, a skipped probe) never count as a change.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    tmux workspace to check (default: host-wide across all live workspaces and host-wide watches)
   --json          machine-readable envelope on stdout
 
 Examples:
@@ -63,7 +69,7 @@ Exit codes:
 		RunE:         runOperatorCheck,
 	}
 	f := cmd.Flags()
-	f.StringP("server", "L", "", "tmux server whose operator state to check (default: the caller's own server from $TMUX, else default)")
+	f.StringP("server", "L", "", "tmux workspace to check (default: host-wide across all live workspaces)")
 	f.Bool("json", false, "emit the machine-readable envelope (exactly one JSON document on stdout)")
 	return cmd
 }
@@ -83,19 +89,85 @@ func runOperatorCheck(cmd *cobra.Command, args []string) error {
 	if err := loadGigFacts(cmd.Context(), "xk operator check"); err != nil {
 		return fail(err)
 	}
-	server, err := operatorServer(cmd)
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return fail(err)
 	}
-	res, err := operatorCheckFn(operatorTrackContext(cmd), server, operator.CheckOptions{})
+	ctx := operatorTrackContext(cmd)
+	if explicit {
+		target := ws
+		if target == operator.HostScope {
+			target = ""
+		}
+		res, err := operatorCheckFn(ctx, target, operator.CheckOptions{})
+		if err != nil {
+			return fail(operatorTrackError(err))
+		}
+		if asJSON {
+			return sink.Envelope(res, nil)
+		}
+		renderCheck(sink, res)
+		return nil
+	}
+
+	path, err := operator.HostStatePath()
+	if err != nil {
+		return fail(err)
+	}
+	rawServers, err := operatorListServersFn(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	seen := make(map[string]bool, len(rawServers))
+	var servers []string
+	for _, s := range rawServers {
+		if s == "" || s == daemon.ServerSocket || seen[s] {
+			continue
+		}
+		seen[s] = true
+		servers = append(servers, s)
+	}
+	sort.Strings(servers)
+
+	res, err := operatorCheckHostFn(ctx, path, servers, operator.CheckOptions{})
 	if err != nil {
 		return fail(operatorTrackError(err))
 	}
 	if asJSON {
 		return sink.Envelope(res, nil)
 	}
-	renderCheck(sink, res)
+	renderHostCheck(sink, res)
 	return nil
+}
+
+func renderHostCheck(sink outputSink, res operator.HostCheckResult) {
+	if len(res.ByServer) == 0 && len(res.ServerErrors) == 0 {
+		renderCheck(sink, res.HostWide)
+		return
+	}
+	servers := make([]string, 0, len(res.ByServer))
+	for srv := range res.ByServer {
+		servers = append(servers, srv)
+	}
+	sort.Strings(servers)
+	for _, srv := range servers {
+		sink.Dataf("[%s] ", srv)
+		renderCheck(sink, res.ByServer[srv])
+	}
+	if len(res.ServerErrors) > 0 {
+		errSrvs := make([]string, 0, len(res.ServerErrors))
+		for srv := range res.ServerErrors {
+			errSrvs = append(errSrvs, srv)
+		}
+		sort.Strings(errSrvs)
+		for _, srv := range errSrvs {
+			sink.Dataf("[%s] error: %s\n", srv, res.ServerErrors[srv])
+		}
+	}
+	if res.HostWide.Changed || len(res.HostWide.Open) > 0 || len(res.HostWide.Notices) > 0 {
+		sink.Dataf("[%s] ", operator.HostScope)
+		renderCheck(sink, res.HostWide)
+	}
 }
 
 // renderCheck prints the header and one aligned row per delta and notice.

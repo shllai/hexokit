@@ -14,7 +14,6 @@ import (
 
 	"hexokit/internal/cron"
 	"hexokit/internal/layoutspec"
-	"hexokit/internal/operator"
 	"hexokit/internal/tmux"
 )
 
@@ -197,7 +196,7 @@ const boardDescription = "List boards and pin/unpin/reorder windows on the cross
 // it to api.OperatorTemplateList(); a registry edit that forgets this list
 // fails the build.
 var operatorTemplateIDs = []string{
-	"annotate-tab", "brief-me", "color-tabs", "conductor-plan", "find-discussion", "fix-tab-name",
+	"annotate-tab", "brief-me", "color-tabs", "find-discussion", "fix-tab-name",
 	"spawn-task", "update-annotations", "user-message", "whats-stuck",
 }
 
@@ -205,7 +204,7 @@ var operatorTemplateIDs = []string{
 // model: the conditional-window rule and the acceptor postures are what a
 // model needs to call the tool correctly, and the queued receipt's meaning is
 // not obvious from a report word.
-const operatorRequestDescription = "Hand the server's operator agent a templated work item through HexoKit's operator-request lane (the same closed registry the dashboard's operator actions use). Window-scoped templates (fix-tab-name, annotate-tab, user-message) REQUIRE `window`; every other template is server-scoped and REJECTS it. `text` is accepted only by spawn-task, find-discussion, user-message, and conductor-plan; `session` only by update-annotations. conductor-plan hands the operator a plan as the machine's Conductor. Its `text` is the plan's absolute path on the operator's machine. Only conductor-plan accepts `mode`. A busy operator queues the request and the result reports `queued:true` — the work is not lost, it drains when the operator goes idle (user-message skips the gate and is never queued). whats-stuck refuses when nothing on the server is waiting. The verb's `--list` is the source of truth for the template set and its flags."
+const operatorRequestDescription = "Hand the Host Operator agent a templated work item through HexoKit's operator-request lane (the same closed registry the dashboard's operator actions use). Window-scoped templates (fix-tab-name, annotate-tab, user-message) REQUIRE `window`; every other template is server-scoped and REJECTS it. `text` is accepted only by spawn-task, find-discussion, and user-message; `session` only by update-annotations. A busy operator queues the request and the result reports `queued:true` — the work is not lost, it drains when the operator goes idle (user-message skips the gate and is never queued). whats-stuck refuses when nothing on the server is waiting. The verb's `--list` is the source of truth for the template set and its flags."
 
 // snapshotListDescription overrides `mux snapshot list`'s Cobra help: the verb
 // has no Long of its own, and the parent's help is terminal prose about the
@@ -230,7 +229,7 @@ const snapshotRestoreDescription = "Recreate a DEAD tmux server's layout from it
 // cmd/xk's TestSkillTopicEnumMatchesTopics pins it to skillTopicNames(); a
 // topic added without the mirror fails the build. The reserved `topics`
 // enumeration is not a page and stays out.
-var skillTopicIDs = []string{"address", "change", "code", "conductor", "context", "cron", "display", "gui", "messaging", "mux", "operator", "plan", "restore", "tutorial"}
+var skillTopicIDs = []string{"address", "change", "code", "context", "cron", "display", "gui", "messaging", "mux", "operator", "plan", "restore", "tutorial"}
 
 // skillTopicDescription overrides `skill`'s Cobra help, which documents the
 // bare core bundle and `topics` (neither is reachable through this row).
@@ -252,7 +251,7 @@ const (
 	riffDescription      = "Spawn a worktree + tmux window + agent pane set (optionally a named riff preset — HexoKit's `riff_presets`: built-ins `discuss`, `incognito`, `blank`, plus user additions in ~/.config/hexokit/config.yaml). Over MCP `server` and `repo` are REQUIRED (the executor strips $TMUX and its cwd is not the repo): `server` is the tmux server label, `repo` an absolute path that must be the git toplevel, `session` (=S exact form) defaults to the server's current session. `skill` items are slash commands (e.g. /fab-discuss) rendered for the resolved provider; repeatable, one pane per item in order. `--cmd` (shell panes) is NOT available over MCP. The receipt's `windows[]` entries carry id/name/panes/worktree/branch; panes[0] is the task pane."
 	newWindowDescription = "Open a new idle window (no command form over MCP) in the target session and return {session, session_rung, window_id, pane_id} — `session_rung` says why that session was chosen. `session` takes the =S exact form; without it the window lands in the caller's current session inside tmux (an _rk-* infrastructure caller instead picks a user session: sole user, else the one rooted at cwd's main worktree, else the most attached), else the target server's current session — over MCP the executor strips $TMUX, so that server rung is what applies. `cwd` sets the window's working directory."
 	newServerDescription = "Create a detached tmux server with one session named `name`. Returns {report:created, server, ephemeral}. A live name collision refuses without changing that server; this tool is not idempotent. For a durable large change leave ephemeral false, then call operator with the returned server and an explicit repository dir. ephemeral:true opts the server into scratch cleanup and out of layout snapshots. No daemon dependency; no command or inherited server input."
-	operatorDescription  = "Open (or ensure) the server's operator tab — a per-server singleton running the operator-tier agent. Idempotent: `created:false` means an operator already existed on that server (nothing is duplicated or relocated). Over MCP `server` is REQUIRED (the executor strips $TMUX). `dir` is an absolute existing directory for a new operator, normally the repository or integration worktree; it also selects repo-local agent configuration. Without dir the CLI uses the recorded server directory, then home, never the MCP process cwd. A new operator's receipt includes dir and dir_rung; an existing operator omits them, so verify its pane cwd with inventory before handing off work. The receipt confirms creation, not boot readiness or kickoff delivery; inspect inventory/capture before handoff. The 45s MCP cap can expire during the CLI's longer kickoff wait; inspect before retrying. `workers` sets FAB_AGENT_WORKERS for the launched agent."
+	operatorDescription  = "Start or locate the machine's singleton Host Operator tab on rk-daemon/_rk-operator — one orchestrator agent per host covering workspace lifecycle, Plan Machine coordination, and ad-hoc workspace triage. Idempotent: `created:false` means the Host Operator already existed on rk-daemon (nothing is duplicated or relocated). Requires no $TMUX environment; optional `server` provides workspace context without creating per-workspace chat windows. `dir` is an absolute existing directory for a new Host Operator (default: <state home>/operator/chat); does not relocate an existing singleton. A new operator's receipt includes dir and dir_rung; an existing operator omits them. The receipt confirms creation, not boot readiness or kickoff delivery; inspect inventory/capture before handoff. The 45s MCP cap can expire during the CLI's longer kickoff wait; inspect before retrying. `workers` sets FAB_AGENT_WORKERS for the launched agent."
 	cronAddDescription   = "Schedule a prompt for an agent on a tmux server. The prompt is TEXT TYPED INTO AN AGENT at fire time, never a command. Exactly ONE schedule input (every | idle_every | backoff | cron | in | at | once) and exactly ONE of role / pane / session are required (the verb enforces both and rejects a bad combination). Set target_server to resolve and deliver the target on another tmux server on the same machine. `in` and `at` make a one-shot: it fires once (late rather than never if its time passed while the daemon was down), then the entry is removed; its first logged outcome is final, and its deliver policy defaults to when-idle. With once:true and wake_on:plan-done, the prompt fires when every item of group finishes its pipeline (PRs ready for review, not merged). It appends [rk event] plan-done server=<server> group=<group> items=<n> prs=<urls|none>, with prs_omitted=<n> if more than 20 URLs are available. The receipt carries {id, name, schedule, target} — the id feeds cron_mute/cron_rm."
 	guiExecDescription   = "Start a GUI program on the HexoKit desktop's display. ALWAYS detached: the receipt is the started {pid, display}, not the command's output. `command` is resolved on PATH; `args` are its argv (dash-prefixed values are safe — they follow a literal `--`). Pair with gui_status (is the desktop up?) and gui_shot (screenshot) to observe the result."
 	killDescription      = "Kill a pane, gated on the pane's agent state and server protection: a pane whose agent is active or waiting (a pending human question) is REFUSED, as is any pane on a protected server — a refusal arrives as the verb's error. There is NO force path over MCP. `target` is %N (pane), @N (window — resolves to its agent pane), or =session:window (exact)."
@@ -387,9 +386,8 @@ var Table = []Row{
 			{Name: "window", Flag: "--window", Type: ArgString, Pattern: `^@\d+$`},
 			{Name: "text", Flag: "--text", Type: ArgString},
 			{Name: "session", Flag: "--session", Type: ArgString},
-			{Name: "mode", Flag: "--mode", Type: ArgString, Enum: operator.MergeModes},
 			{Name: "template", Positional: 1, Type: ArgString, Required: true, Enum: operatorTemplateIDs,
-				Description: "The operator template id (closed registry; see the tool description for which take window/text/session/mode)"},
+				Description: "The operator template id (closed registry; see the tool description for which take window/text/session)"},
 			jsonLiteral,
 		},
 		Result:      ResultJSON,
@@ -599,11 +597,11 @@ var Table = []Row{
 	{
 		Tool: "operator", Path: "operator",
 		Args: []Arg{
-			{Name: "server", Flag: "-L", Type: ArgString, Required: true, Pattern: `^[A-Za-z0-9_-]+$`,
-				Description: "The tmux server label whose operator to open"},
+			{Name: "server", Flag: "-L", Type: ArgString, Pattern: `^[A-Za-z0-9_-]+$`,
+				Description: "Optional workspace context (accepted and validated; always targets the singleton Host Operator on rk-daemon)"},
 			{Name: "workers", Flag: "--workers", Type: ArgString, Pattern: `^[A-Za-z0-9_-]+$`},
 			{Name: "dir", Flag: "--dir", Type: ArgString, Pattern: `^/`,
-				Description: "Absolute existing directory for a new operator; does not relocate an existing singleton"},
+				Description: "Absolute existing directory for a new Host Operator; does not relocate an existing singleton"},
 			jsonLiteral,
 		},
 		Result:      ResultJSON,

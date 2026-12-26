@@ -38,7 +38,7 @@ The reason is one line of text (at most 120 characters, no control characters)
 recorded on the loop's log line and run, e.g. note or pr:owner/repo#12:merged.
 
 Flags:
-  -L, --server    tmux server (default: the caller's own server from $TMUX)
+  -L, --server    workspace scope to wake (default: host-wide _rk-host)
   --reason        why the operator should look (default: manual)
   --json          machine-readable envelope on stdout
 
@@ -56,7 +56,7 @@ Exit codes:
 		RunE:         runOperatorWake,
 	}
 	f := cmd.Flags()
-	f.StringP("server", "L", "", "tmux server to wake the operator on (default: the caller's own server from $TMUX, else default)")
+	f.StringP("server", "L", "", "workspace scope to wake (default: host-wide _rk-host)")
 	f.String("reason", "", "why the operator should look, one line of at most 120 characters (default: manual)")
 	f.Bool("json", false, "emit the machine-readable envelope (exactly one JSON document on stdout)")
 	return cmd
@@ -78,9 +78,12 @@ func runOperatorWake(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	server, err := operatorServer(cmd)
+	server, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return fail(err)
+	}
+	if !explicit {
+		server = operator.HostScope
 	}
 	rawReason, _ := cmd.Flags().GetString("reason")
 	reason, err := operator.NormalizeWakeReason(rawReason)

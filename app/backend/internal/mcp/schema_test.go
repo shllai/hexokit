@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"hexokit/internal/operator"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -33,7 +31,6 @@ func syntheticTree() *cobra.Command {
 	request.Flags().String("window", "", "subject window id")
 	request.Flags().String("text", "", "client text")
 	request.Flags().String("session", "", "session scope")
-	request.Flags().String("mode", "", "plan merge mode")
 	request.Flags().Bool("json", false, "Emit the envelope")
 	operator.AddCommand(request)
 	root.AddCommand(mux, status, operator)
@@ -326,10 +323,8 @@ func TestInputSchemaOperatorRequest(t *testing.T) {
 	if !ok || !slices.Equal(enum, operatorTemplateIDs) {
 		t.Errorf("template enum = %v, want the mirrored registry ids", template["enum"])
 	}
-	mode, ok := props["mode"].(map[string]any)
-	modeEnum, hasModeEnum := mode["enum"].([]string)
-	if !ok || mode["type"] != "string" || !hasModeEnum || !slices.Equal(modeEnum, operator.MergeModes) {
-		t.Errorf("mode prop = %v, want a string enum for %v", mode, operator.MergeModes)
+	if _, hasMode := props["mode"]; hasMode {
+		t.Errorf("mode prop unexpectedly present: %v", props["mode"])
 	}
 	window := props["window"].(map[string]any)
 	if window["pattern"] != `^@\d+$` {
@@ -344,8 +339,8 @@ func TestInputSchemaOperatorRequest(t *testing.T) {
 	if !slices.Equal(required, []string{"template"}) {
 		t.Errorf("required = %v, want [template] (window is conditional, verb-enforced)", required)
 	}
-	argv := BuildArgv(row, map[string]any{"template": "conductor-plan", "text": "/abs/plan.md", "mode": "merge-auto"})
-	wantArgv := []string{"operator", "request", "--text", "/abs/plan.md", "--mode", "merge-auto", "conductor-plan", "--json"}
+	argv := BuildArgv(row, map[string]any{"template": "spawn-task", "text": "fix the poll"})
+	wantArgv := []string{"operator", "request", "--text", "fix the poll", "spawn-task", "--json"}
 	if !slices.Equal(argv, wantArgv) {
 		t.Errorf("argv = %q, want %q", argv, wantArgv)
 	}

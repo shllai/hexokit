@@ -542,53 +542,55 @@ func (s *Server) SetChatStatsObserver(obs ChatStatsObserver) {
 // worker, revalidates the queued request, renders current facts, and enters the
 // shared prompt-level delivery core.
 func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
-	return func(ctx context.Context, server string, request queuedOperatorRequest) error {
+	return func(ctx context.Context, operatorServer string, request queuedOperatorRequest) error {
 		tmpl, ok := operatorTemplates[request.template]
 		if !ok {
 			return fmt.Errorf("operator template %q is no longer registered", request.template)
 		}
-		if msg, ok := validateOperatorMode(tmpl, request.template, request.mode); !ok {
-			return errors.New(msg)
+		subjectServer := request.subjectServer
+		if subjectServer == "" {
+			subjectServer = operatorServer
 		}
-		if tmpl.checkText != nil {
-			text, reject := tmpl.checkText(request.text)
-			if reject != nil {
-				return reject
-			}
-			request.text = text
-		}
-		snapshot, err := s.sessions.FetchSessions(ctx, server)
+		opSnapshot, err := s.sessions.FetchSessions(ctx, operatorServer)
 		if err != nil {
 			return fmt.Errorf("%w: %v", errOperatorQueueFetch, err)
 		}
-		operator := findOperatorWindow(snapshot)
+		operator := findOperatorWindow(opSnapshot)
 		if operator == nil {
 			return &operatorReject{http.StatusNotFound, "no operator on this server"}
+		}
+		subjectSnapshot := opSnapshot
+		if subjectServer != operatorServer {
+			subjectSnapshot, err = s.sessions.FetchSessions(ctx, subjectServer)
+			if err != nil {
+				return fmt.Errorf("%w: %v", errOperatorQueueFetch, err)
+			}
 		}
 		if request.windowID != "" {
 			if tmpl.serverScoped {
 				return fmt.Errorf("operator template %q is not window-scoped", request.template)
 			}
-			subject := findOperatorSubject(snapshot, request.windowID)
+			subject := findOperatorSubject(subjectSnapshot, request.windowID)
 			if subject == nil {
 				return &operatorReject{http.StatusNotFound, "window not found"}
 			}
-			if subject.Role == "operator" || subject == operator {
+			if subject.Role == validate.RoleOperator || subject == operator {
 				return errors.New("operator window cannot be its own request subject")
 			}
-			return s.deliverOperatorRequest(ctx, server, subject, operator, tmpl, request.text)
+			return s.deliverOperatorRequest(ctx, subjectServer, operatorServer, subject, operator, tmpl, request.text)
 		}
 		if !tmpl.serverScoped {
 			return fmt.Errorf("operator template %q is not server-scoped", request.template)
 		}
-		facts := s.buildServerOperatorFacts(ctx, snapshot, request.text)
-		facts.Mode = request.mode
+		facts := s.buildServerOperatorFacts(ctx, subjectSnapshot, request.text)
+		facts.Server = subjectServer
+		facts.OperatorServer = operatorServer
 		if request.session != "" {
 			if !tmpl.acceptsSession {
 				return fmt.Errorf("operator template %q does not accept a session scope", request.template)
 			}
 			var known bool
-			facts, known = filterServerOperatorFacts(snapshot, facts, request.session)
+			facts, known = filterServerOperatorFacts(subjectSnapshot, facts, request.session)
 			if !known {
 				return fmt.Errorf("no session %s on this server", request.session)
 			}
@@ -596,18 +598,31 @@ func (s *Server) operatorQueueDeliver() operatorQueueDeliver {
 		if tmpl.requiresWaiting && !hasWaitingOperatorFacts(facts) {
 			return errors.New("nothing is waiting on this server")
 		}
-		return s.deliverOperatorPrompt(ctx, server, operator, tmpl.renderServer(facts), tmpl.chatDelivery)
+		return s.deliverOperatorPrompt(ctx, operatorServer, operator, tmpl.renderServer(facts), tmpl.chatDelivery)
 	}
 }
 
 // autoNameDeliver builds the auto-name delivery closure: the shared
 // operator-request delivery core (fact derivation, busy gate, pane resolution,
 // injection — the same path the HTTP endpoint takes), always with the
-// fix-tab-name template. The single builder keeps initSSEHub's startup apply
-// and the settings POST's live re-apply on identical wiring.
+// fix-tab-name template. Resolves the Host Operator on rk-daemon first,
+// falling back to the snapshot's local operator when rk-daemon has none.
 func (s *Server) autoNameDeliver() func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-	return func(ctx context.Context, server string, subject, operator *tmux.WindowInfo) error {
-		return s.deliverOperatorRequest(ctx, server, subject, operator, operatorTemplates["fix-tab-name"], "")
+	return func(ctx context.Context, subjectServer string, subject, operator *tmux.WindowInfo) error {
+		operatorServer := subjectServer
+		resolvedOp := operator
+		if subjectServer != daemon.ServerSocket {
+			if hostSess, err := s.sessions.FetchSessions(ctx, daemon.ServerSocket); err == nil {
+				if hostOp := findOperatorWindow(hostSess); hostOp != nil {
+					operatorServer = daemon.ServerSocket
+					resolvedOp = hostOp
+				}
+			}
+		}
+		if resolvedOp == nil {
+			return &operatorReject{http.StatusNotFound, "no operator on this server"}
+		}
+		return s.deliverOperatorRequest(ctx, subjectServer, operatorServer, subject, resolvedOp, operatorTemplates["fix-tab-name"], "")
 	}
 }
 

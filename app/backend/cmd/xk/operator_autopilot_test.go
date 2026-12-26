@@ -50,6 +50,7 @@ func (*cliPanes) PID(context.Context, string) (int, error) { return 123, nil }
 func autopilotSandbox(t *testing.T, setting string) (statePath string, runner *cliRunner) {
 	t.Helper()
 	statePath = operatorSandbox(t)
+	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/default,123,0" }
 	runner = &cliRunner{}
 	panes := &cliPanes{}
 	prevEnv, prevSetting := autopilotEnvFn, autopilotSettingsFn
@@ -246,6 +247,7 @@ func TestAutopilotHasSevenVerbsAndNoMerge(t *testing.T) {
 
 func TestAutopilotReportPlanDoneWritesCronEvent(t *testing.T) {
 	operatorSandbox(t)
+	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/default,123,0" }
 	cmd := &cobra.Command{}
 	env, err := autopilotEnvFn(cmd, operator.ByRun, false)
 	if err != nil {
@@ -267,4 +269,72 @@ func TestAutopilotReportPlanDoneWritesCronEvent(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != ev.ID || got[0].Kind != cron.EventPlanDone {
 		t.Fatalf("events = %+v, %v", got, err)
 	}
+}
+
+func TestAutopilotHostStatusAndMutationWorkspaceGuards(t *testing.T) {
+	t.Run("status without -L aggregates all workspaces even from rk-daemon or outside tmux", func(t *testing.T) {
+		_, _ = autopilotSandbox(t, "")
+		repo := t.TempDir()
+		if _, err := autopilotCLI(t, fmt.Sprintf(`[{"id":"b1","repo":%q,"task":"beta"}]`, repo), "queue", "-L", "beta"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := autopilotCLI(t, fmt.Sprintf(`[{"id":"a1","repo":%q,"task":"alpha"}]`, repo), "queue", "-L", "alpha"); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, tmuxVal := range []string{"", "/tmp/tmux-1000/rk-daemon,123,0"} {
+			operatorOriginalTMUXFn = func() string { return tmuxVal }
+			out, err := autopilotCLI(t, "", "status", "--json")
+			if err != nil {
+				t.Fatalf("status --json err = %v", err)
+			}
+			var doc struct {
+				OK     bool                   `json:"ok"`
+				Result autopilot.StatusResult `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(out), &doc); err != nil || !doc.OK {
+				t.Fatalf("envelope = %s (%v)", out, err)
+			}
+			if len(doc.Result.Items) != 2 || doc.Result.Items[0].Workspace != "alpha" || doc.Result.Items[1].Workspace != "beta" {
+				t.Fatalf("items = %+v, want [alpha, beta]", doc.Result.Items)
+			}
+			human, err := autopilotCLI(t, "", "status")
+			if err != nil || !strings.Contains(human, "[alpha]") || !strings.Contains(human, "[beta]") {
+				t.Fatalf("human status = %q err=%v", human, err)
+			}
+		}
+	})
+
+	t.Run("mutating verbs refuse outside workspace, inside rk-daemon, and -L rk-daemon", func(t *testing.T) {
+		path, _ := autopilotSandbox(t, "")
+		if _, err := autopilotCLI(t, queueJSON(t.TempDir()), "queue", "-L", "work"); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(path)
+
+		for _, tc := range []struct {
+			name string
+			tmux string
+			args []string
+		}{
+			{"outside tmux step", "", []string{"step"}},
+			{"inside rk-daemon step", "/tmp/tmux-1000/rk-daemon,123,0", []string{"step"}},
+			{"inside rk-daemon stop", "/tmp/tmux-1000/rk-daemon,123,0", []string{"stop"}},
+			{"inside rk-daemon pause", "/tmp/tmux-1000/rk-daemon,123,0", []string{"pause", "q1"}},
+			{"inside rk-daemon resume", "/tmp/tmux-1000/rk-daemon,123,0", []string{"resume", "q1"}},
+			{"inside rk-daemon rm", "/tmp/tmux-1000/rk-daemon,123,0", []string{"rm", "q1"}},
+			{"explicit -L rk-daemon step", "", []string{"step", "-L", "rk-daemon"}},
+			{"explicit -L rk-daemon queue", "", []string{"queue", "-L", "rk-daemon"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				operatorOriginalTMUXFn = func() string { return tc.tmux }
+				_, err := autopilotCLI(t, queueJSON(t.TempDir()), tc.args...)
+				wantExit(t, err, 2, "workspace")
+			})
+		}
+		after, _ := os.ReadFile(path)
+		if !bytes.Equal(before, after) {
+			t.Fatal("refused mutating autopilot verb modified state.yaml")
+		}
+	})
 }

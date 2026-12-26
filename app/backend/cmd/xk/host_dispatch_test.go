@@ -180,9 +180,9 @@ func TestHostDispatchArgv(t *testing.T) {
 		{name: "answer key", args: []string{"mux", "send", "%3", "--key", "Enter", "-L", "work", "--json", "--host", host}, want: "mux send -L work --key Enter %3 --json"},
 		{name: "board action", args: []string{"board", "pin", "main", "@3", "-L", "work", "--json", "--host", host}, want: "board -L work pin main @3 --json"},
 		{
-			name: "operator plan merge mode",
-			args: []string{"operator", "request", "conductor-plan", "-L", "work", "--text", "/abs/plan.md", "--mode", "merge-auto", "--json", "--host", host},
-			want: "operator request -L work --text /abs/plan.md --mode merge-auto conductor-plan --json",
+			name: "operator request spawn-task",
+			args: []string{"operator", "request", "spawn-task", "-L", "work", "--text", "fix-poll", "--json", "--host", host},
+			want: "operator request -L work --text fix-poll spawn-task --json",
 		},
 		{name: "tab web action", args: []string{"tab", "web", "rm", "@3/web/2", "-L", "work", "--json", "--host", host}, want: "tab web rm -L work @3/web/2 --json"},
 		{name: "tab web move", args: []string{"tab", "web", "mv", "@3/web/2", "1", "-L", "work", "--json", "--host", host}, want: "tab web mv -L work @3/web/2 1 --json"},

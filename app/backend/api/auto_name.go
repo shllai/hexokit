@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/sessions"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -58,13 +59,14 @@ const (
 // Guarded by its own mutex, independent of the hub lock (delivery fan-out runs
 // outside any hub critical section).
 type autoNameTracker struct {
-	mu        sync.Mutex
-	prev      map[string]tmux.AgentState // waitingKey(server, windowID) → last observed rollup AgentState
-	attempted map[string]time.Time       // waitingKey → last auto-request attempt (stamps even on busy-skip)
-	lastSent  map[string]time.Time       // server → last emitted auto-delivery candidate
-	cooldown  time.Duration
-	minGap    time.Duration
-	now       func() time.Time // clock seam for tests
+	mu           sync.Mutex
+	prev         map[string]tmux.AgentState // waitingKey(server, windowID) → last observed rollup AgentState
+	attempted    map[string]time.Time       // waitingKey → last auto-request attempt (stamps even on busy-skip)
+	lastSent     map[string]time.Time       // server → last emitted auto-delivery candidate
+	hostOperator *tmux.WindowInfo           // latest RoleOperator observed on rk-daemon (nil when absent)
+	cooldown     time.Duration
+	minGap       time.Duration
+	now          func() time.Time // clock seam for tests
 	// deliver is the delivery seam (waiting-push `notify` pattern), wired at hub
 	// construction over deliverOperatorRequest; nil in test hubs — tracking and
 	// live keys still advance, fan-out is skipped.
@@ -108,13 +110,21 @@ func (t *autoNameTracker) decide(server string, wins []*tmux.WindowInfo) *autoNa
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// The operator window comes from the same tick's snapshot — no fetch.
-	var operator *tmux.WindowInfo
+	// Resolve operator: local RoleOperator in this server's snapshot, or the
+	// cached Host Operator from rk-daemon when running cross-server.
+	var localOp *tmux.WindowInfo
 	for _, w := range wins {
 		if w.Role == validate.RoleOperator {
-			operator = w
+			localOp = w
 			break
 		}
+	}
+	if server == daemon.ServerSocket {
+		t.hostOperator = localOp
+	}
+	operator := t.hostOperator
+	if operator == nil || server == daemon.ServerSocket {
+		operator = localOp
 	}
 
 	var cand *autoNameCandidate
@@ -183,6 +193,19 @@ func (t *autoNameTracker) retain(live map[string]bool, polled map[string]bool) {
 	for server := range t.lastSent {
 		if polled[server] && !liveServers[server] {
 			delete(t.lastSent, server)
+		}
+	}
+	if polled[daemon.ServerSocket] {
+		hasDaemonWindows := false
+		for key := range live {
+			server, _, _ := strings.Cut(key, "\x00")
+			if server == daemon.ServerSocket {
+				hasDaemonWindows = true
+				break
+			}
+		}
+		if !hasDaemonWindows {
+			t.hostOperator = nil
 		}
 	}
 }

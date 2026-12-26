@@ -48,7 +48,6 @@ func TestSkillTopicsPrintByteIdentical(t *testing.T) {
 		{name: "display", topic: "display", want: skillDisplayTopic},
 		{name: "gui", topic: "gui", want: skillGuiTopic},
 		{name: "code", topic: "code", want: skillCodeTopic},
-		{name: "conductor", topic: "conductor", want: skillConductorTopic},
 		{name: "messaging", topic: "messaging", want: skillMessagingTopic},
 		{name: "mux", topic: "mux", want: skillMuxTopic},
 		{name: "operator", topic: "operator", want: skillOperatorTopic},
@@ -98,7 +97,6 @@ func TestSkillTopicsMatchCanonical(t *testing.T) {
 		{name: "display", embedded: skillDisplayTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "display.md")},
 		{name: "gui", embedded: skillGuiTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "gui.md")},
 		{name: "code", embedded: skillCodeTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "code.md")},
-		{name: "conductor", embedded: skillConductorTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "conductor.md")},
 		{name: "messaging", embedded: skillMessagingTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "messaging.md")},
 		{name: "mux", embedded: skillMuxTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "mux.md")},
 		{name: "operator", embedded: skillOperatorTopic, canonical: filepath.Join("..", "..", "..", "..", "docs", "site", "skill", "operator.md")},
@@ -145,7 +143,6 @@ func TestSkillTopicsWithinLineBudget(t *testing.T) {
 		{name: "display", content: skillDisplayTopic, budget: skillTopicLineBudget},
 		{name: "gui", content: skillGuiTopic, budget: skillTopicLineBudget},
 		{name: "code", content: skillCodeTopic, budget: skillTopicLineBudget},
-		{name: "conductor", content: skillConductorTopic, budget: skillTopicLineBudget},
 		{name: "messaging", content: skillMessagingTopic, budget: skillTopicLineBudget},
 		{name: "mux", content: skillMuxTopic, budget: skillTopicLineBudget},
 		{name: "operator", content: skillOperatorTopic, budget: skillTopicLineBudget},
@@ -280,7 +277,7 @@ func TestSkillUnknownTopicFailsFast(t *testing.T) {
 	if exitCode(err) != exitUsage {
 		t.Errorf("skill bogus exit code = %d, want %d (usage)", exitCode(err), exitUsage)
 	}
-	for _, want := range []string{"unknown topic", "address, change, code, conductor, context, cron, display, gui, messaging, mux, operator, plan, restore, " + tutorialTopicName} {
+	for _, want := range []string{"unknown topic", "address, change, code, context, cron, display, gui, messaging, mux, operator, plan, restore, " + tutorialTopicName} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("skill bogus error %q missing %q", err.Error(), want)
 		}
@@ -398,7 +395,7 @@ var skillTopicSeparators = []string{" #", " |", "&&", ";", ")", " >", " <"}
 
 // Fenced examples must name commands and flags from the live tree.
 func TestSkillTopicCommandsResolve(t *testing.T) {
-	for _, topic := range []string{"address", "restore", "context", "code", "conductor", "messaging", "display", "plan"} {
+	for _, topic := range []string{"address", "restore", "context", "code", "messaging", "display", "operator", "plan"} {
 		t.Run(topic, func(t *testing.T) {
 			assertSkillTopicExamples(t, skillTopics[topic])
 		})
@@ -411,15 +408,15 @@ func TestSkillTopicInvocationsKeepEveryFlag(t *testing.T) {
 	page := "```sh\n" +
 		"rk operator -L <slug> --dir <repo> --json   # comment\n" +
 		"rk cron add \"<wake text>\" -L <slug> --once \\\n" +
-		"  --role conductor --fresh-after 1h\n" +
-		"rk operator request conductor-plan --text <plan path> [--mode <mode>] --json\n" +
-		"rk context save --name conductor <<'EOF_NOTE'\n" +
+		"  --role operator --fresh-after 1h\n" +
+		"rk operator request spawn-task --text <task> [--session <s>] --json\n" +
+		"rk context save --name operator <<'EOF_NOTE'\n" +
 		"```\n"
 	want := []string{
 		"rk operator -L QUOTED --dir QUOTED --json",
-		"rk cron add QUOTED -L QUOTED --once   --role conductor --fresh-after 1h",
-		"rk operator request conductor-plan --text QUOTED --mode QUOTED --json",
-		"rk context save --name conductor",
+		"rk cron add QUOTED -L QUOTED --once   --role operator --fresh-after 1h",
+		"rk operator request spawn-task --text QUOTED --session QUOTED --json",
+		"rk context save --name operator",
 	}
 	if got := skillTopicInvocations([]byte(page)); !slices.Equal(got, want) {
 		t.Errorf("invocations = %q, want %q", got, want)
@@ -615,34 +612,61 @@ func TestOperatorTopicWorktreeCommands(t *testing.T) {
 	}
 }
 
-// The conductor topic keeps the commands and rules a Conductor depends on: the
-// plan-done subscription that wakes it on its home server, the hand-over lane,
-// its note, its notifications and the retire command. It never sets a
-// repeating entry (the Conductor is woken, it does not poll) and never types
-// into another agent's pane.
-func TestConductorTopicRules(t *testing.T) {
-	topic := string(skillTopics["conductor"])
+// TestSkillConductorDeprecatedRedirect pins the graceful deprecation shim for
+// `xk skill conductor`: stderr carries the deprecation notice, stdout emits the
+// Host Operator skill byte-identical, and exit code is 0.
+func TestSkillConductorDeprecatedRedirect(t *testing.T) {
+	stdout, stderr, err := runSkill(t, "conductor")
+	if err != nil {
+		t.Fatalf("skill conductor err = %v, want exit 0", err)
+	}
+	if !strings.Contains(stderr, "deprecated") || !strings.Contains(stderr, "xk skill operator") {
+		t.Errorf("stderr = %q, want deprecation pointer to xk skill operator", stderr)
+	}
+	if stdout != string(skillOperatorTopic) {
+		t.Errorf("stdout did not emit skillOperatorTopic")
+	}
+	if _, listed := skillTopics["conductor"]; listed {
+		t.Error("conductor must not remain in skillTopics")
+	}
+}
+
+// TestOperatorHostSkillRules pins the unified Host Operator skill contracts:
+// singleton on rk-daemon/_rk-operator, context memory, workspace lifecycle,
+// Plan Machine coordination, ad-hoc triage, and zero Conductor-era drift.
+func TestOperatorHostSkillRules(t *testing.T) {
+	topic := string(skillTopics["operator"])
 	for _, want := range []string{
-		"--once --wake-on plan-done --group <slug>",
-		"--role conductor --target-server rk-daemon",
-		"--if-absent respawn --respawn xk --respawn conductor --fresh-after 1h",
-		"xk operator request conductor-plan -L <slug>",
-		"**Subscribe before handing over.**",
-		"xk operator autopilot status -L <slug> --json",
-		"**An old queue blocks the plan.**",
-		"`kickoff: undelivered`",
-		"xk context load conductor",
-		"xk context save --name conductor",
-		"--title Conductor",
+		"rk-daemon",
+		"_rk-operator",
+		"xk context load operator",
+		"xk context save --name operator",
+		"xk mux new <workspace>",
+		"xk plan bind <project-id> -L <workspace> --json",
+		"xk plan unbind -L <workspace> --json",
+		"--role operator",
+		"--respawn xk --respawn operator --fresh-after 1h",
 		"tmux -L <workspace> kill-server",
+		"xk plan list --json",
+		"xk plan show <project-id> -L <workspace> --json",
+		"xk plan inbox -L <workspace> --json",
+		"xk plan answer <KEY>",
+		"xk plan reject <KEY>",
+		"xk plan propose",
+		"xk plan tick",
+		"xk operator track list --json",
+		"xk operator wake",
+		"xk operator brief",
+		"xk operator autopilot queue",
+		"xk operator autopilot status --json",
 	} {
 		if !strings.Contains(topic, want) {
-			t.Errorf("conductor topic missing %q", want)
+			t.Errorf("operator topic missing %q", want)
 		}
 	}
-	for _, banned := range []string{"--every", "--backoff", "--idle-every", "--cron", "xk mux send", "rk mux send"} {
+	for _, banned := range []string{"conductor-plan", "depends_on", "_rk-conductor", "xk conductor", "git worktree"} {
 		if strings.Contains(topic, banned) {
-			t.Errorf("conductor topic carries %q", banned)
+			t.Errorf("operator topic carries retired/banned %q", banned)
 		}
 	}
 }
@@ -726,11 +750,6 @@ func TestSkillCanonicalTabURLCoverage(t *testing.T) {
 			name:    "mux",
 			content: skillMuxTopic,
 			wants:   []string{"https://…/{server}/{N}[#%P]", "[host/]{server}/@N", "IsSelf"},
-		},
-		{
-			name:    "conductor",
-			content: skillConductorTopic,
-			wants:   []string{"| Workspace | Operator | Plan |", "canonical tab URL", "canonical tab `url`"},
 		},
 		{
 			name:    "operator",

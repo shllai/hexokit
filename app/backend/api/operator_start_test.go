@@ -73,7 +73,7 @@ func decodeOperatorStartBody(t *testing.T, rec *httptest.ResponseRecorder) map[s
 func TestOperatorStart_CreatedReturns202WakesHub(t *testing.T) {
 	server, tracker := newWakeSeamServer(t, &mockTmuxOps{})
 	gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-		return operatorStartReceipt{Window: "@7", Server: "default", Created: true}, "", nil
+		return operatorStartReceipt{Window: "@7", Server: "rk-daemon", Created: true}, "", nil
 	})
 
 	before := tracker.count.Load()
@@ -83,19 +83,18 @@ func TestOperatorStart_CreatedReturns202WakesHub(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 	}
-	if body := decodeOperatorStartBody(t, rec); body["windowId"] != "@7" || body["server"] != "default" {
-		t.Errorf("body = %v, want {windowId:@7, server:default}", body)
+	if body := decodeOperatorStartBody(t, rec); body["windowId"] != "@7" || body["server"] != "rk-daemon" {
+		t.Errorf("body = %v, want {windowId:@7, server:rk-daemon}", body)
 	}
-	if want := []string{"/fake/rk", "operator", "-L", "default", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
+	if want := []string{"/fake/rk", "operator", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 		t.Errorf("argv = %v, want %v", *gotArgv, want)
 	}
 	// The pre-check consumes one fetch synchronously inside ServeHTTP and the
-	// wake adds exactly one more. The baseline is taken before the request: the
-	// wake-driven pass can finish before ServeHTTP's caller reads the counter.
+	// wake adds a pass on default (rk-daemon is not subscribed on this client).
 	expectWake(t, tracker, before+1, "operator start")
 	time.Sleep(300 * time.Millisecond)
 	if got := tracker.count.Load(); got != before+2 {
-		t.Errorf("FetchSessions count = %d, want %d (pre-check + exactly one wake-driven pass)", got, before+2)
+		t.Errorf("FetchSessions count = %d, want %d (pre-check + wake-driven pass)", got, before+2)
 	}
 }
 
@@ -104,7 +103,7 @@ func TestOperatorStart_EmptyBodyKeepsBareArgv(t *testing.T) {
 	fetcher := &mockSessionFetcher{result: []sessions.ProjectSession{{Name: "s1"}}}
 	router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
 	gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-		return operatorStartReceipt{Window: "@7", Server: "default", Created: true}, "", nil
+		return operatorStartReceipt{Window: "@7", Server: "rk-daemon", Created: true}, "", nil
 	})
 
 	rec, req := operatorStartRequestBody("default", "")
@@ -113,7 +112,7 @@ func TestOperatorStart_EmptyBodyKeepsBareArgv(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 	}
-	if want := []string{"/fake/rk", "operator", "-L", "default", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
+	if want := []string{"/fake/rk", "operator", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 		t.Errorf("argv = %v, want %v", *gotArgv, want)
 	}
 }
@@ -166,7 +165,7 @@ func TestOperatorStart_ViewedWindowDerivesDir(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 	}
-	want := []string{"/fake/rk", "operator", "-L", "default", "--dir", mainRoot, "--json"}
+	want := []string{"/fake/rk", "operator", "--dir", mainRoot, "--json"}
 	if strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 		t.Errorf("argv = %v, want %v", *gotArgv, want)
 	}
@@ -183,7 +182,7 @@ func TestOperatorStart_ViewedWindowNonRepoUsesCwdVerbatim(t *testing.T) {
 	router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
 	stubOperatorStartMainRoot(t, map[string]string{})
 	gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-		return operatorStartReceipt{Window: "@9", Server: "default", Created: true}, "", nil
+		return operatorStartReceipt{Window: "@9", Server: "rk-daemon", Created: true}, "", nil
 	})
 
 	rec, req := operatorStartRequestBody("default", `{"window":"@1"}`)
@@ -192,7 +191,7 @@ func TestOperatorStart_ViewedWindowNonRepoUsesCwdVerbatim(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 	}
-	want := []string{"/fake/rk", "operator", "-L", "default", "--dir", cwd, "--json"}
+	want := []string{"/fake/rk", "operator", "--dir", cwd, "--json"}
 	if strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 		t.Errorf("argv = %v, want %v", *gotArgv, want)
 	}
@@ -217,7 +216,7 @@ func TestOperatorStart_UnresolvableWindowKeepsBareArgv(t *testing.T) {
 			router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
 			stubOperatorStartMainRoot(t, map[string]string{})
 			gotArgv := stubOperatorStartRun(t, func(ctx context.Context, argv []string, onExit operatorStartExitFn) (operatorStartReceipt, string, error) {
-				return operatorStartReceipt{Window: "@9", Server: "default", Created: true}, "", nil
+				return operatorStartReceipt{Window: "@9", Server: "rk-daemon", Created: true}, "", nil
 			})
 
 			rec, req := operatorStartRequestBody("default", tc.body)
@@ -226,7 +225,7 @@ func TestOperatorStart_UnresolvableWindowKeepsBareArgv(t *testing.T) {
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 			}
-			if want := []string{"/fake/rk", "operator", "-L", "default", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
+			if want := []string{"/fake/rk", "operator", "--json"}; strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 				t.Errorf("argv = %v, want %v", *gotArgv, want)
 			}
 		})
@@ -251,8 +250,8 @@ func TestOperatorStart_OperatorExistsPreCheck(t *testing.T) {
 		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
 	body := decodeOperatorStartBody(t, rec)
-	if body["code"] != "operator_exists" || body["windowId"] != "@3" {
-		t.Errorf("body = %v, want code=operator_exists with the incumbent windowId @3", body)
+	if body["code"] != "operator_exists" || body["windowId"] != "@3" || body["server"] != "rk-daemon" {
+		t.Errorf("body = %v, want code=operator_exists, windowId=@3, server=rk-daemon", body)
 	}
 }
 
@@ -716,7 +715,7 @@ func TestOperatorStart_ExplicitDir(t *testing.T) {
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 		}
-		want := []string{"/fake/rk", "operator", "-L", "fab-kit", "--dir", validDir, "--json"}
+		want := []string{"/fake/rk", "operator", "--dir", validDir, "--json"}
 		if strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 			t.Errorf("argv = %v, want %v", *gotArgv, want)
 		}
@@ -764,7 +763,7 @@ func TestOperatorStart_ExplicitDir(t *testing.T) {
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
 		}
-		want := []string{"/fake/rk", "operator", "-L", "fab-kit", "--dir", winDir, "--json"}
+		want := []string{"/fake/rk", "operator", "--dir", winDir, "--json"}
 		if strings.Join(*gotArgv, " ") != strings.Join(want, " ") {
 			t.Errorf("argv = %v, want %v", *gotArgv, want)
 		}

@@ -49,7 +49,7 @@ var gigSkillDirsFn = gigfacts.ReadSkillDirs
 
 // operatorSkillDescription is the frontmatter description: activation text for
 // a skill that should only ever run when typed explicitly.
-const operatorSkillDescription = "HexoKit operator chat: coordinate agents across tmux panes, keep the operator's tracked items and notes, and run autopilot queues. Use only when invoked as /operator in a HexoKit operator window (`xk operator` opens one); loads the chat skill from `xk skill operator`."
+const operatorSkillDescription = "HexoKit Host Operator chat: coordinate workspaces, Linear Plan Machine plans, tracked items, and ad-hoc triage on rk-daemon. Use only when invoked as /operator in the Host Operator window (`xk operator` opens it); loads the chat skill from `xk skill operator`."
 
 // operatorSkillBody is the shared Markdown body below the frontmatter.
 const operatorSkillBody = `# /operator

@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"hexokit/internal/cron"
 	"hexokit/internal/layoutspec"
-	"hexokit/internal/operator"
 	"slices"
 	"strings"
 	"testing"
@@ -282,8 +281,11 @@ func TestTableOperatorRequestRow(t *testing.T) {
 	if !slices.IsSorted(operatorTemplateIDs) {
 		t.Errorf("operatorTemplateIDs = %v, want sorted (mirrors the api list order)", operatorTemplateIDs)
 	}
-	if len(operatorTemplateIDs) != 10 {
-		t.Errorf("operatorTemplateIDs has %d ids, want the 10-entry registry", len(operatorTemplateIDs))
+	if len(operatorTemplateIDs) != 9 {
+		t.Errorf("operatorTemplateIDs has %d ids, want the 9-entry registry", len(operatorTemplateIDs))
+	}
+	if slices.Contains(operatorTemplateIDs, "conductor-plan") {
+		t.Errorf("operatorTemplateIDs must not contain retired conductor-plan: %v", operatorTemplateIDs)
 	}
 
 	window, ok := argsByName["window"]
@@ -293,14 +295,14 @@ func TestTableOperatorRequestRow(t *testing.T) {
 	if window.Pattern != `^@\d+$` {
 		t.Errorf("window pattern = %q, want ^@\\d+$", window.Pattern)
 	}
-	for _, name := range []string{"text", "session", "mode"} {
+	for _, name := range []string{"text", "session"} {
 		arg, ok := argsByName[name]
 		if !ok || arg.Flag != "--"+name || arg.Type != ArgString || arg.Required {
 			t.Errorf("%s arg = %+v (present %v), want an optional string flag", name, arg, ok)
 		}
 	}
-	if !slices.Equal(argsByName["mode"].Enum, operator.MergeModes) {
-		t.Errorf("mode enum = %v, want %v", argsByName["mode"].Enum, operator.MergeModes)
+	if _, hasMode := argsByName["mode"]; hasMode {
+		t.Errorf("operator_request must not expose retired --mode arg")
 	}
 	server, ok := argsByName["server"]
 	if !ok || server.Flag != "-L" || server.Required {
@@ -310,10 +312,34 @@ func TestTableOperatorRequestRow(t *testing.T) {
 		t.Errorf("literals = %v, want [--json]", literals)
 	}
 
-	for _, want := range []string{"fix-tab-name", "annotate-tab", "user-message", "conductor-plan", "absolute path", "mode", "queued", "--list"} {
+	for _, want := range []string{"fix-tab-name", "annotate-tab", "user-message", "queued", "--list"} {
 		if !strings.Contains(row.Description, want) {
 			t.Errorf("description missing %q: %q", want, row.Description)
 		}
+	}
+	for _, banned := range []string{"conductor-plan", "accepts `mode`"} {
+		if strings.Contains(row.Description, banned) {
+			t.Errorf("description carries retired %q: %q", banned, row.Description)
+		}
+	}
+}
+
+func TestTableOperatorRow(t *testing.T) {
+	row := findRow(t, "operator")
+	if row.Path != "operator" || row.Result != ResultJSON || !row.Annotations.Idempotent {
+		t.Errorf("operator row = %+v", row)
+	}
+	var serverArgFound *Arg
+	for i := range row.Args {
+		if row.Args[i].Name == "server" {
+			serverArgFound = &row.Args[i]
+		}
+	}
+	if serverArgFound == nil || serverArgFound.Flag != "-L" || serverArgFound.Required {
+		t.Errorf("operator server arg = %+v, want optional -L flag", serverArgFound)
+	}
+	if !strings.Contains(row.Description, "rk-daemon/_rk-operator") {
+		t.Errorf("operator description missing rk-daemon/_rk-operator: %q", row.Description)
 	}
 }
 
@@ -490,6 +516,9 @@ func TestTableSkillTopicRow(t *testing.T) {
 	}
 	if slices.Contains(topic.Enum, "topics") {
 		t.Errorf("skill_topic enum %v contains the reserved name topics", topic.Enum)
+	}
+	if slices.Contains(topic.Enum, "conductor") {
+		t.Errorf("skill_topic enum %v contains retired conductor topic", topic.Enum)
 	}
 	for _, other := range Table {
 		if other.Path == "skill" && other.Tool != "skill_topic" {

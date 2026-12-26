@@ -14,17 +14,37 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// stubCheck replaces the operator.Check seam and records the server it was
-// asked to check; no tmux server or state file is reached.
+// stubCheck replaces the operator.Check, operator.CheckHost, and
+// tmux.ListServers seams and records the server it was asked to check; no tmux
+// server or state file is reached.
 func stubCheck(t *testing.T, res operator.CheckResult, err error) *[]string {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var servers []string
 	prev := operatorCheckFn
 	operatorCheckFn = func(_ context.Context, server string, _ operator.CheckOptions) (operator.CheckResult, error) {
 		servers = append(servers, server)
 		return res, err
 	}
-	t.Cleanup(func() { operatorCheckFn = prev })
+	prevHost := operatorCheckHostFn
+	operatorCheckHostFn = func(_ context.Context, _ string, srvs []string, _ operator.CheckOptions) (operator.HostCheckResult, error) {
+		servers = append(servers, srvs...)
+		return operator.HostCheckResult{
+			CheckedAt: res.CheckedAt,
+			Changed:   res.Changed,
+			ByServer:  map[string]operator.CheckResult{},
+			HostWide:  res,
+		}, err
+	}
+	prevList := operatorListServersFn
+	operatorListServersFn = func(context.Context) ([]string, error) {
+		return nil, nil
+	}
+	t.Cleanup(func() {
+		operatorCheckFn = prev
+		operatorCheckHostFn = prevHost
+		operatorListServersFn = prevList
+	})
 	prevTmux := operatorOriginalTMUXFn
 	operatorOriginalTMUXFn = func() string { return "" }
 	t.Cleanup(func() { operatorOriginalTMUXFn = prevTmux })
@@ -173,7 +193,7 @@ func TestOperatorCheckDetailPerKind(t *testing.T) {
 
 func TestOperatorCheckJSONEnvelope(t *testing.T) {
 	stubCheck(t, richCheckResult(), nil)
-	out, _, err := check(t, "--json")
+	out, _, err := check(t, "-L", "work", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +230,7 @@ func TestOperatorCheckJSONEmptyListsMarshalAsArrays(t *testing.T) {
 		CheckedAt: "2026-11-11T12:00:00Z",
 		Changes:   []operator.CheckDelta{}, Open: []operator.CheckDelta{}, Notices: []operator.CheckNotice{},
 	}, nil)
-	out, _, err := check(t, "--json")
+	out, _, err := check(t, "-L", "work", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,14 +240,38 @@ func TestOperatorCheckJSONEmptyListsMarshalAsArrays(t *testing.T) {
 	}
 }
 
-func TestOperatorCheckUsesTheCallersServerWhenNoFlag(t *testing.T) {
-	servers := stubCheck(t, operator.CheckResult{}, nil)
+func TestOperatorCheckHostWideDefaultExcludesDaemon(t *testing.T) {
+	servers := stubCheck(t, operator.CheckResult{
+		CheckedAt: "2026-11-11T12:00:00Z",
+		Changes:   []operator.CheckDelta{}, Open: []operator.CheckDelta{}, Notices: []operator.CheckNotice{},
+	}, nil)
+	operatorListServersFn = func(context.Context) ([]string, error) {
+		return []string{"rk-daemon", "beta", "alpha", "beta"}, nil
+	}
 	operatorOriginalTMUXFn = func() string { return "/tmp/tmux-1000/mine,123,0" }
-	if _, _, err := check(t); err != nil {
+	out, _, err := check(t, "--json")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(*servers) != 1 || (*servers)[0] != "mine" {
-		t.Errorf("servers checked = %v, want [mine] from $TMUX", *servers)
+	if len(*servers) != 2 || (*servers)[0] != "alpha" || (*servers)[1] != "beta" {
+		t.Errorf("servers checked = %v, want [alpha beta] (excluding rk-daemon)", *servers)
+	}
+	var doc struct {
+		OK     bool                     `json:"ok"`
+		Result operator.HostCheckResult `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || !doc.OK {
+		t.Fatalf("host check JSON = %s (%v)", out, err)
+	}
+}
+
+func TestOperatorCheckHostScopeFlag(t *testing.T) {
+	servers := stubCheck(t, operator.CheckResult{}, nil)
+	if _, _, err := check(t, "-L", operator.HostScope); err != nil {
+		t.Fatal(err)
+	}
+	if len(*servers) != 1 || (*servers)[0] != "" {
+		t.Errorf("-L _rk-host passed server %v, want [\"\"]", *servers)
 	}
 }
 

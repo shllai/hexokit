@@ -22,19 +22,19 @@ var errOperatorQueueFull = errors.New("operator queue is full")
 var errOperatorQueueFetch = errors.New("operator queue session fetch failed")
 
 type queuedOperatorRequest struct {
-	template   string
-	windowID   string
-	text       string
-	session    string
-	mode       string
-	enqueuedAt time.Time
+	subjectServer string
+	template      string
+	windowID      string
+	text          string
+	session       string
+	enqueuedAt    time.Time
 }
 
 type operatorQueueKey struct {
-	template string
-	scope    string
-	mode     string
-	textHash [sha256.Size]byte
+	subjectServer string
+	template      string
+	scope         string
+	textHash      [sha256.Size]byte
 }
 
 func (r queuedOperatorRequest) key() operatorQueueKey {
@@ -43,10 +43,10 @@ func (r queuedOperatorRequest) key() operatorQueueKey {
 		scope = "window:" + r.windowID
 	}
 	return operatorQueueKey{
-		template: r.template,
-		scope:    scope,
-		mode:     r.mode,
-		textHash: sha256.Sum256([]byte(r.text)),
+		subjectServer: r.subjectServer,
+		template:      r.template,
+		scope:         scope,
+		textHash:      sha256.Sum256([]byte(r.text)),
 	}
 }
 

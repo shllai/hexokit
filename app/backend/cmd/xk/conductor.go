@@ -1,170 +1,49 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-
-	"hexokit/internal/apphome"
-	"hexokit/internal/daemon"
-	"hexokit/internal/filelock"
-	"hexokit/internal/inject"
-	"hexokit/internal/riff"
-	"hexokit/internal/tmux"
 
 	"github.com/spf13/cobra"
 )
 
-const (
-	conductorDirLeaf = "conductor"
-	conductorKickoff = "Run `xk skill conductor` and follow its output as your Conductor skill for this session. If the command fails, tell the user and stop."
-)
-
-type conductorReceipt struct {
-	Server  string `json:"server"`
-	Window  string `json:"window"`
-	Pane    string `json:"pane"`
-	Created bool   `json:"created"`
-	URL     string `json:"url"`
-}
-
 func newConductorCmd() *cobra.Command {
+	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "conductor [--json]",
-		Short: "Start or locate the machine's Conductor agent",
-		Long: `The Conductor places and manages work across workspaces on this machine.
-Operators execute the individual plans. The Conductor runs in the
-_rk-conductor session on the rk-daemon tmux server.
+		Short: "Start or locate the Host Operator agent (deprecated alias for `xk operator`)",
+		Long: `Deprecated alias for 'xk operator'.
 
-The command is idempotent. Repeating it reports the existing window and pane
-without switching your tmux client. The daemon must be running. Start it
-with 'xk daemon start'.
-
---json prints one standard receipt with server, window, pane, created, and url.
-The default output includes a dashboard link to the window.
-
-Exit codes
-  0  success, including an undelivered kickoff
-  1  daemon unavailable or local setup failure
-  2  usage error
-  3  tmux subprocess failure`,
-		Args: cobra.NoArgs,
-		RunE: runConductorWithExitCode,
+Conductor is unified into the singleton Host Operator in the _rk-operator
+session on the rk-daemon tmux server.`,
+		Hidden:     true,
+		Deprecated: "use `xk operator` instead (Conductor is unified into the Host Operator on rk-daemon)",
+		Args:       cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runOperatorWithExitCode(cmd, operatorOpts{asJSON: jsonOutput})
+		},
 	}
-	cmd.Flags().Bool("json", false, "Print one machine-readable receipt on stdout")
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print one machine-readable receipt on stdout")
+	cmd.SetOut(conductorAliasOutput{
+		cmd:     cmd,
+		warning: fmt.Sprintf("Command %q is deprecated, %s\n", cmd.Name(), cmd.Deprecated),
+	})
 	return cmd
 }
 
-var (
-	conductorHomeServer      = daemon.ServerSocket
-	conductorDaemonSessionFn = daemon.ProbeRunningSession
-	conductorFindFn          = tmux.FindConductorWindow
-	conductorLaunchFn        = tmux.LaunchConductorWindow
-	conductorResolvePresetFn = riff.ResolveAgentPreset
-	conductorResolveAgentFn  = resolveOperatorAgent
-	conductorDeliverFn       = operatorDeliverFn
-)
-
-func runConductorWithExitCode(cmd *cobra.Command, _ []string) error {
-	jsonOutput, _ := cmd.Flags().GetBool("json")
-	return reportRiffExitCode(cmd, runConductor(cmd), jsonOutput)
+// Cobra writes deprecation warnings to cmd.OutOrStdout(). Route the warning
+// to stderr so stdout remains a single clean JSON document under --json.
+type conductorAliasOutput struct {
+	cmd     *cobra.Command
+	warning string
 }
 
-func runConductor(cmd *cobra.Command) error {
-	parent := cmd.Context()
-	if parent == nil {
-		parent = context.Background()
+func (w conductorAliasOutput) Write(p []byte) (int, error) {
+	if string(p) == w.warning {
+		return w.cmd.ErrOrStderr().Write(p)
 	}
-	// The kickoff's unattended send identifies the agent's input from gig's
-	// screen facts; without them every composer reads as unrecognized.
-	if err := loadGigFacts(parent, "xk conductor"); err != nil {
-		return err
+	if parent := w.cmd.Parent(); parent != nil {
+		return parent.OutOrStdout().Write(p)
 	}
-	setupCtx, cancelSetup := context.WithTimeout(parent, operatorSetupTimeout)
-	defer cancelSetup()
-	daemonSession, err := conductorDaemonSessionFn(setupCtx, conductorHomeServer)
-	if err != nil {
-		return &riff.ExitCodeError{Code: riff.ExitSubprocess, Msg: fmt.Sprintf("xk conductor: probe daemon: %v", err)}
-	}
-	if daemonSession == "" {
-		return &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "xk conductor: daemon is not running. Start it with 'xk daemon start'."}
-	}
-	stateDir, err := apphome.StateDir()
-	if err != nil {
-		return fmt.Errorf("xk conductor: resolve state home: %w", err)
-	}
-	dir := filepath.Join(stateDir, conductorDirLeaf)
-	receipt, err := ensureConductor(setupCtx, conductorHomeServer, daemonSession, dir)
-	if err != nil {
-		return err
-	}
-	printConductorReceipt(setupCtx, cmd, receipt)
-	cancelSetup()
-	if receipt.Created {
-		deliverConductorKickoff(parent, cmd, receipt, dir)
-	}
-	return nil
-}
-
-func ensureConductor(ctx context.Context, server, daemonSession, dir string) (conductorReceipt, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return conductorReceipt{}, fmt.Errorf("xk conductor: create working directory: %w", err)
-	}
-	lock, err := os.Open(tmux.SocketDir())
-	if err != nil {
-		return conductorReceipt{}, fmt.Errorf("xk conductor: open tmux socket directory: %w", err)
-	}
-	defer lock.Close()
-	if err := filelock.Exclusive(ctx, lock); err != nil {
-		return conductorReceipt{}, fmt.Errorf("xk conductor: lock tmux socket directory: %w", err)
-	}
-	window, pane, err := conductorFindFn(ctx, server)
-	if err != nil {
-		return conductorReceipt{}, &riff.ExitCodeError{Code: riff.ExitSubprocess, Msg: fmt.Sprintf("xk conductor: find window: %v", err)}
-	}
-	if window != "" {
-		return conductorReceipt{Server: server, Window: window, Pane: pane}, nil
-	}
-
-	deadline, _ := ctx.Deadline()
-	lookupCtx, cancelLookup := context.WithDeadline(ctx, deadline.Add(-operatorCreateReserve))
-	preset := conductorResolvePresetFn(lookupCtx, "", server, tmux.ConductorSessionName, "")
-	agent, err := conductorResolveAgentFn(lookupCtx, "", preset)
-	cancelLookup()
-	if err != nil {
-		return conductorReceipt{}, &riff.ExitCodeError{Code: riff.ExitSubprocess, Msg: fmt.Sprintf("xk conductor: %v", err)}
-	}
-
-	birth, err := conductorLaunchFn(ctx, server, dir, riff.SkillPaneCommand(agent.Launcher, riff.StartPromptNone, ""), daemonSession)
-	if err != nil {
-		return conductorReceipt{}, &riff.ExitCodeError{Code: riff.ExitSubprocess, Msg: fmt.Sprintf("xk conductor: %v", err)}
-	}
-	return conductorReceipt{Server: server, Window: birth.WindowID, Pane: birth.PaneID, Created: true}, nil
-}
-
-func printConductorReceipt(ctx context.Context, cmd *cobra.Command, receipt conductorReceipt) {
-	receipt.URL = formatLocalTabURL(resolveCanonicalOrigin(ctx), receipt.Server, receipt.Window)
-	sink := newSink(cmd)
-	if jsonOutput, _ := cmd.Flags().GetBool("json"); jsonOutput {
-		sink.JSONResult(receipt)
-		return
-	}
-	message := "Conductor already running"
-	if receipt.Created {
-		message = "Started the Conductor"
-	}
-	sink.Dataf("%s: window %s, pane %s on %s.\n", message, receipt.Window, receipt.Pane, receipt.Server)
-	if receipt.URL != "" {
-		sink.Dataf("Open it: %s\n", receipt.URL)
-	}
-}
-
-func deliverConductorKickoff(ctx context.Context, cmd *cobra.Command, receipt conductorReceipt, dir string) {
-	opts := inject.ReadyOpts{Deadline: operatorServerDeliverDeadline, WaitThroughWalls: true, IsGone: isPaneGoneErr}
-	if err := deliverAgentKickoff(ctx, conductorDeliverFn, receipt.Server, receipt.Pane, conductorKickoff, opts, operatorCmdTimeout); err != nil {
-		stderr := cmd.ErrOrStderr()
-		fmt.Fprintf(stderr, "xk conductor: could not deliver the kickoff (%v). Paste this into the Conductor agent:\n  %s\n", err, conductorKickoff)
-		fmt.Fprintf(stderr, "kickoff: undelivered reason=%s prompt=%q dir=%q\n", kickoffReason(err), conductorKickoff, dir)
-	}
+	return os.Stdout.Write(p)
 }

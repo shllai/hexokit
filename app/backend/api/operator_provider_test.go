@@ -54,18 +54,20 @@ func TestOperatorRequestCodexSubject(t *testing.T) {
 
 func TestOperatorRequestCopilotSubjectUsesAgentPane(t *testing.T) {
 	fastAgentSendProbe(t)
-	sf := &mockSessionFetcher{result: []sessions.ProjectSession{
-		{Name: "s", Windows: []tmux.WindowInfo{
-			{WindowID: "@1", Name: "copilot", AgentProvider: "copilot", AgentSessionRef: "0dd0cf59-31dd-4565-9973-3b34f665b354",
-				Panes: []tmux.PaneInfo{
-					{PaneID: "%2", IsActive: true},
-					{PaneID: "%1", AgentProvider: "copilot", AgentSessionRef: "0dd0cf59-31dd-4565-9973-3b34f665b354", AltScreen: true},
-				}},
-		}},
-		{Name: "_rk-operator", Windows: []tmux.WindowInfo{
-			{WindowID: "@9", Role: "operator", AgentState: "idle",
-				Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, AgentProvider: "claude", AgentSessionRef: testTranscriptRef}}},
-		}},
+	sf := &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{
+		"default": {
+			{Name: "s", Windows: []tmux.WindowInfo{
+				{WindowID: "@1", Name: "copilot", AgentProvider: "copilot", AgentSessionRef: "0dd0cf59-31dd-4565-9973-3b34f665b354",
+					Panes: []tmux.PaneInfo{
+						{PaneID: "%2", IsActive: true},
+						{PaneID: "%1", AgentProvider: "copilot", AgentSessionRef: "0dd0cf59-31dd-4565-9973-3b34f665b354", AltScreen: true},
+					}},
+			}},
+			{Name: "_rk-operator", Windows: []tmux.WindowInfo{
+				{WindowID: "@9", Role: "operator", AgentState: "idle",
+					Panes: []tmux.PaneInfo{{PaneID: "%9", IsActive: true, AgentProvider: "claude", AgentSessionRef: testTranscriptRef}}},
+			}},
+		},
 	}}
 	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
 	router := NewTestRouter(slog.Default(), sf, ops, "host")
@@ -93,7 +95,7 @@ func TestOperatorRequestCodexSubjectWithNoHookMetadata(t *testing.T) {
 		{PaneID: "%1", Command: "codex"},
 	}
 	ops := &mockTmuxOps{capturePaneResults: []string{"❯ ", "❯ [Pasted text #1 +9 lines]", "working\n❯ "}}
-	router := NewTestRouter(slog.Default(), &mockSessionFetcher{result: all}, ops, "host")
+	router := NewTestRouter(slog.Default(), &perServerSessionFetcher{data: map[string][]sessions.ProjectSession{"default": all}}, ops, "host")
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, operatorReq(`{"template":"fix-tab-name"}`))

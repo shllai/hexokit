@@ -102,8 +102,9 @@ order. step --dry-run prints the chosen rows and runs nothing.
 
 Verbs: queue, step, stop, status, rm, resume, pause. Attempt state and inline
 PR tracking live directly in $XDG_STATE_HOME/hexokit/operator/state.yaml.
-Escalations become by: run notes and xk notify calls. Only status is a pure read.
-All verbs take -L/--server (default: the caller's own server from $TMUX).
+Escalations become by: run notes and xk notify calls. Only status is a pure read
+(defaulting to all workspaces when -L is omitted). Mutating verbs require
+-L/--server when run outside a workspace pane or inside rk-daemon.
 
 Every writing verb takes a per-workspace pass lock (pass-<ws>.lock) for the
 intent write and following pass. A second one that finds the lock held writes
@@ -285,7 +286,7 @@ Exit codes:
 		RunE:         runAutopilotStatus,
 	}
 
-	cmd.PersistentFlags().StringP("server", "L", "", "tmux server whose operator state to use (default: the caller's own server from $TMUX, else default)")
+	cmd.PersistentFlags().StringP("server", "L", "", "tmux workspace (required for mutations outside a workspace pane; status defaults to all workspaces)")
 
 	f := queueCmd.Flags()
 	f.String("mode", "", "merge mode: "+strings.Join(operator.MergeModes, ", ")+" (default: the operator.merge_mode setting, else cherry-pick-ladder)")
@@ -429,14 +430,40 @@ func runAutopilotStop(cmd *cobra.Command, args []string) error {
 }
 
 func runAutopilotStatus(cmd *cobra.Command, args []string) error {
-	env, err := autopilotEnvFn(cmd, operator.ByChat, false)
+	ws, explicit, err := operatorOptionalWorkspace(cmd)
 	if err != nil {
 		return autopilotFinish(cmd, nil, nil, err)
 	}
-	res, err := autopilot.Status(operatorTrackContext(cmd), env)
+	ctx := operatorTrackContext(cmd)
+	var res autopilot.StatusResult
+	if explicit {
+		if ws == "" {
+			return autopilotFinish(cmd, nil, nil, usageError(errors.New("pass -L <workspace> to select a target workspace")))
+		}
+		env, envErr := autopilotEnvFn(cmd, operator.ByChat, false)
+		if envErr != nil {
+			return autopilotFinish(cmd, nil, nil, envErr)
+		}
+		res, err = autopilot.Status(ctx, env)
+	} else {
+		path, pathErr := operator.HostStatePath()
+		if pathErr != nil {
+			return autopilotFinish(cmd, nil, nil, pathErr)
+		}
+		res, err = autopilot.StatusHost(ctx, path, func(workspace string) (autopilot.Env, error) {
+			wsCmd := &cobra.Command{}
+			wsCmd.SetContext(ctx)
+			wsCmd.Flags().StringP("server", "L", workspace, "")
+			_ = wsCmd.Flags().Set("server", workspace)
+			return autopilotEnvFn(wsCmd, operator.ByChat, false)
+		})
+	}
 	return autopilotFinish(cmd, res, func(s outputSink) {
 		for _, it := range res.Items[:autopilotShown(cmd, len(res.Items))] {
 			line := fmt.Sprintf("%s · %s · %s · %s", it.ID, it.State, it.Mode, it.Repo)
+			if !explicit && it.Workspace != "" {
+				line = fmt.Sprintf("[%s] %s", it.Workspace, line)
+			}
 			if it.Branch != "" {
 				line += " · " + it.Branch
 			}

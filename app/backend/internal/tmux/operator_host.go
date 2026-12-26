@@ -10,32 +10,38 @@ import (
 	"hexokit/internal/validate"
 )
 
-const conductorWindowName = "conductor"
+const hostOperatorWindowName = "operator"
 
-const conductorPanesFormat = "#{window_id}" + listDelim + "#{" + RoleOption + "}" +
+const hostOperatorPanesFormat = "#{window_id}" + listDelim + "#{" + RoleOption + "}" +
 	listDelim + "#{pane_id}" + listDelim + "#{pane_index}"
 
-// FindConductorWindow returns the first window carrying the conductor role
-// and its lowest-index pane. Empty ids indicate a miss.
-func FindConductorWindow(ctx context.Context, server string) (windowID, paneID string, err error) {
+// FindHostOperatorWindow returns the first window carrying strictly
+// validate.RoleOperator (ignoring RoleOperatorRun and all other roles) and its
+// lowest-index pane. Empty ids indicate a miss.
+func FindHostOperatorWindow(ctx context.Context, server string) (windowID, paneID string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
 	defer cancel()
-	lines, err := tmuxExecServer(ctx, server, "list-panes", "-a", "-F", conductorPanesFormat)
+	out, err := runHostOperatorTmux(ctx, server, "list-panes", "-a", "-F", hostOperatorPanesFormat)
 	if err != nil {
 		return "", "", err
+	}
+	raw := strings.Trim(string(out), "\n\r ")
+	var lines []string
+	if raw != "" {
+		lines = strings.Split(raw, "\n")
 	}
 	if err := checkDelimited(lines); err != nil {
 		return "", "", err
 	}
-	windowID, paneID = parseConductorPanes(lines)
+	windowID, paneID = parseHostOperatorPanes(lines)
 	return windowID, paneID, nil
 }
 
-func parseConductorPanes(lines []string) (windowID, paneID string) {
+func parseHostOperatorPanes(lines []string) (windowID, paneID string) {
 	var lowestIndex int
 	for _, line := range lines {
 		fields := strings.Split(line, listDelim)
-		if len(fields) != 4 || fields[1] != validate.RoleConductor.String() {
+		if len(fields) != 4 || fields[1] != validate.RoleOperator.String() {
 			continue
 		}
 		window, pane := fields[0], fields[2]
@@ -54,23 +60,24 @@ func parseConductorPanes(lines []string) (windowID, paneID string) {
 }
 
 const windowBirthFormat = "#{pid}" + listDelim + "#{session_name}" + listDelim + "#{window_id}" + listDelim + "#{pane_id}"
-const conductorRoleFormat = "#{==:#{" + RoleOption + "}," + string(validate.RoleConductor) + "}"
+const hostOperatorRoleFormat = "#{==:#{" + RoleOption + "}," + string(validate.RoleOperator) + "}"
 
-type conductorLaunchWindow struct {
+type hostOperatorLaunchWindow struct {
 	id, session string
 	index       int
 	hasRole     bool
 	serverPID   int
 }
 
-// LaunchConductorWindow creates a detached, role-stamped window. If supplied,
-// requiredSession must still exist when tmux runs the creation batch.
-func LaunchConductorWindow(ctx context.Context, server, cwd, shellCmd, requiredSession string) (WindowBirth, error) {
+// LaunchHostOperatorWindow creates a detached, role-stamped Host Operator
+// window in OperatorSessionName (_rk-operator). If supplied, requiredSession
+// must still exist when tmux runs the creation batch.
+func LaunchHostOperatorWindow(ctx context.Context, server, cwd, shellCmd, requiredSession string) (WindowBirth, error) {
 	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
 	defer cancel()
-	windows, err := listConductorLaunchWindows(ctx, server)
+	windows, err := listHostOperatorLaunchWindows(ctx, server)
 	if err != nil {
-		return WindowBirth{}, fmt.Errorf("inspect conductor session: %w", err)
+		return WindowBirth{}, fmt.Errorf("inspect operator session: %w", err)
 	}
 	before := make(map[string]bool, len(windows))
 	for _, window := range windows {
@@ -81,12 +88,12 @@ func LaunchConductorWindow(ctx context.Context, server, cwd, shellCmd, requiredS
 	if requiredSession != "" {
 		args = []string{"has-session", "-t", "=" + requiredSession, ";"}
 	}
-	args = append(args, buildConductorWindowArgs(conductorBirthTarget(windows), cwd, shellCmd)...)
-	out, runErr := runConductorTmux(ctx, server, args...)
-	birth, serverPID, birthErr := parseConductorBirth(string(out))
+	args = append(args, buildHostOperatorWindowArgs(hostOperatorBirthTarget(windows), cwd, shellCmd)...)
+	out, runErr := runHostOperatorTmux(ctx, server, args...)
+	birth, serverPID, birthErr := parseHostOperatorBirth(string(out))
 	err = errors.Join(runErr, birthErr)
 	if err == nil {
-		err = verifyConductorBirth(ctx, server, birth.WindowID, serverPID)
+		err = verifyHostOperatorBirth(ctx, server, birth.WindowID, serverPID)
 	}
 	if err == nil {
 		return birth, nil
@@ -97,20 +104,20 @@ func LaunchConductorWindow(ctx context.Context, server, cwd, shellCmd, requiredS
 	if serverPID == 0 && len(windows) != 0 {
 		serverPID = windows[0].serverPID
 	}
-	cleanupErr := cleanupConductorWindow(ctx, server, birth.WindowID, serverPID, before)
-	return WindowBirth{}, fmt.Errorf("create conductor window: %w", errors.Join(err, cleanupErr))
+	cleanupErr := cleanupHostOperatorWindow(ctx, server, birth.WindowID, serverPID, before)
+	return WindowBirth{}, fmt.Errorf("create operator window: %w", errors.Join(err, cleanupErr))
 }
 
-var conductorLaunchWindowsFormat = strings.Join([]string{
-	"#{pid}", "#{window_id}", "#{window_index}", conductorRoleFormat, "#{session_name}",
+var hostOperatorLaunchWindowsFormat = strings.Join([]string{
+	"#{pid}", "#{window_id}", "#{window_index}", hostOperatorRoleFormat, "#{session_name}",
 }, listDelim)
 
-func listConductorLaunchWindows(ctx context.Context, server string) ([]conductorLaunchWindow, error) {
-	out, err := runConductorTmux(ctx, server, "list-windows", "-a", "-F", conductorLaunchWindowsFormat)
+func listHostOperatorLaunchWindows(ctx context.Context, server string) ([]hostOperatorLaunchWindow, error) {
+	out, err := runHostOperatorTmux(ctx, server, "list-windows", "-a", "-F", hostOperatorLaunchWindowsFormat)
 	if err != nil {
 		return nil, err
 	}
-	var windows []conductorLaunchWindow
+	var windows []hostOperatorLaunchWindow
 	for _, line := range strings.Split(string(out), "\n") {
 		if line == "" {
 			continue
@@ -127,7 +134,7 @@ func listConductorLaunchWindows(ctx context.Context, server string) ([]conductor
 		if err != nil || index < 0 {
 			return nil, fmt.Errorf("invalid tmux window index %q", fields[2])
 		}
-		windows = append(windows, conductorLaunchWindow{
+		windows = append(windows, hostOperatorLaunchWindow{
 			serverPID: serverPID, id: fields[1], index: index, hasRole: fields[3] == "1", session: fields[4],
 		})
 	}
@@ -135,10 +142,10 @@ func listConductorLaunchWindows(ctx context.Context, server string) ([]conductor
 }
 
 // The socket-directory lock serializes allocation of a window index.
-func conductorBirthTarget(windows []conductorLaunchWindow) string {
+func hostOperatorBirthTarget(windows []hostOperatorLaunchWindow) string {
 	occupied := make(map[int]bool)
 	for _, window := range windows {
-		if window.session == ConductorSessionName {
+		if window.session == OperatorSessionName {
 			occupied[window.index] = true
 		}
 	}
@@ -149,28 +156,28 @@ func conductorBirthTarget(windows []conductorLaunchWindow) string {
 	for occupied[index] {
 		index++
 	}
-	return exactWindowInSession(ConductorSessionName, strconv.Itoa(index))
+	return exactWindowInSession(OperatorSessionName, strconv.Itoa(index))
 }
 
-func buildConductorWindowArgs(target, cwd, shellCmd string) []string {
+func buildHostOperatorWindowArgs(target, cwd, shellCmd string) []string {
 	args := []string{"new-window", "-d", "-P", "-F", windowBirthFormat, "-t", target}
 	if target == "" {
-		args = []string{"new-session", "-d", "-P", "-F", windowBirthFormat, "-s", ConductorSessionName}
-		target = ExactSessionTarget(ConductorSessionName)
+		args = []string{"new-session", "-d", "-P", "-F", windowBirthFormat, "-s", OperatorSessionName}
+		target = ExactSessionTarget(OperatorSessionName)
 	}
-	args = append(args, "-n", conductorWindowName, "-c", cwd)
+	args = append(args, "-n", hostOperatorWindowName, "-c", cwd)
 	if shellCmd != "" {
 		args = append(args, shellCmd)
 	}
-	return appendOptionOps(args, target, []WindowOptionOp{RoleOp(validate.RoleConductor)})
+	return appendOptionOps(args, target, []WindowOptionOp{RoleOp(validate.RoleOperator)})
 }
 
-func parseConductorBirth(out string) (WindowBirth, int, error) {
+func parseHostOperatorBirth(out string) (WindowBirth, int, error) {
 	for _, line := range strings.Split(out, "\n") {
 		pidText, row, _ := strings.Cut(line, listDelim)
 		serverPID, pidErr := strconv.Atoi(pidText)
 		birth, err := parseWindowBirth(row)
-		if err == nil && birth.Session == ConductorSessionName &&
+		if err == nil && birth.Session == OperatorSessionName &&
 			ValidWindowID(birth.WindowID) && ValidPaneID(birth.PaneID) && pidErr == nil && serverPID > 0 {
 			return birth, serverPID, nil
 		}
@@ -178,40 +185,40 @@ func parseConductorBirth(out string) (WindowBirth, int, error) {
 	return WindowBirth{}, 0, fmt.Errorf("tmux creation returned no valid window receipt")
 }
 
-func verifyConductorBirth(ctx context.Context, server, windowID string, serverPID int) error {
-	format := "#{pid}" + listDelim + "#{window_id}" + listDelim + "#{session_name}" + listDelim + conductorRoleFormat
+func verifyHostOperatorBirth(ctx context.Context, server, windowID string, serverPID int) error {
+	format := "#{pid}" + listDelim + "#{window_id}" + listDelim + "#{session_name}" + listDelim + hostOperatorRoleFormat
 	// A grouped or linked window has the same ID in each session.
-	target := exactWindowInSession(ConductorSessionName, windowID)
-	out, err := runConductorTmux(ctx, server, "display-message", "-p", "-t", target, format)
+	target := exactWindowInSession(OperatorSessionName, windowID)
+	out, err := runHostOperatorTmux(ctx, server, "display-message", "-p", "-t", target, format)
 	if err != nil {
-		return fmt.Errorf("verify conductor window %s in %s: %w", windowID, ConductorSessionName, err)
+		return fmt.Errorf("verify operator window %s in %s: %w", windowID, OperatorSessionName, err)
 	}
 	fields := strings.Split(strings.TrimSpace(string(out)), listDelim)
-	if len(fields) != 4 || fields[1] != windowID || fields[2] != ConductorSessionName {
-		return fmt.Errorf("tmux did not return conductor window %s in %s", windowID, ConductorSessionName)
+	if len(fields) != 4 || fields[1] != windowID || fields[2] != OperatorSessionName {
+		return fmt.Errorf("tmux did not return operator window %s in %s", windowID, OperatorSessionName)
 	}
 	if fields[0] != strconv.Itoa(serverPID) {
-		return fmt.Errorf("tmux server changed before verification of conductor window %s", windowID)
+		return fmt.Errorf("tmux server changed before verification of operator window %s", windowID)
 	}
 	if fields[3] != "1" {
-		return fmt.Errorf("conductor role missing from window %s", windowID)
+		return fmt.Errorf("operator role missing from window %s", windowID)
 	}
 	return nil
 }
 
-func cleanupConductorWindow(ctx context.Context, server, windowID string, serverPID int, before map[string]bool) error {
+func cleanupHostOperatorWindow(ctx context.Context, server, windowID string, serverPID int, before map[string]bool) error {
 	if serverPID <= 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), TmuxTimeout)
 	defer cancel()
-	windows, listErr := listConductorLaunchWindows(ctx, server)
+	windows, listErr := listHostOperatorLaunchWindows(ctx, server)
 	var cleanupErr error
 	matchPID := fmt.Sprintf("#{==:#{pid},%d}", serverPID)
-	for _, args := range conductorCleanupActions(windows, windowID, before) {
+	for _, args := range hostOperatorCleanupActions(windows, windowID, before) {
 		// tmux evaluates the PID and executes the command in one request.
 		// The inner argv contains only validated IDs and fixed option names.
-		if _, err := runConductorTmux(ctx, server, "if-shell", "-F", matchPID, strings.Join(args, " ")); err != nil && !IsServerGone(err) {
+		if _, err := runHostOperatorTmux(ctx, server, "if-shell", "-F", matchPID, strings.Join(args, " ")); err != nil && !IsServerGone(err) {
 			cleanupErr = errors.Join(cleanupErr, err)
 		}
 	}
@@ -219,12 +226,12 @@ func cleanupConductorWindow(ctx context.Context, server, windowID string, server
 		cleanupErr = errors.Join(cleanupErr, listErr)
 	}
 	if cleanupErr != nil {
-		return fmt.Errorf("clean up conductor launch: %w", cleanupErr)
+		return fmt.Errorf("clean up operator launch: %w", cleanupErr)
 	}
 	return nil
 }
 
-func conductorCleanupActions(windows []conductorLaunchWindow, receiptID string, before map[string]bool) [][]string {
+func hostOperatorCleanupActions(windows []hostOperatorLaunchWindow, receiptID string, before map[string]bool) [][]string {
 	var actions [][]string
 	handled := make(map[string]bool)
 	if receiptID != "" && !before[receiptID] {
@@ -249,7 +256,7 @@ func conductorCleanupActions(windows []conductorLaunchWindow, receiptID string, 
 
 // Retain stdout on failure. Tmux writes the birth receipt before running hooks
 // and later commands in the batch.
-func runConductorTmux(ctx context.Context, server string, args ...string) ([]byte, error) {
+func runHostOperatorTmux(ctx context.Context, server string, args ...string) ([]byte, error) {
 	prefix := append([]string{"-N"}, serverArgs(server)...)
 	return runOutput(ctx, append(prefix, args...), RunOpts{})
 }

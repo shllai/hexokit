@@ -209,6 +209,11 @@ func TestCronRespawnSessionResumesAndDeliversPayload(t *testing.T) {
 	}
 }
 
+const (
+	operatorTestPane   = "%42"
+	operatorTestWindow = "@42"
+)
+
 func TestCronRespawnSessionUsesForeignTargetServer(t *testing.T) {
 	s := stubCronSessionRespawnSeams(t)
 	s.deliverErr = errors.New("paste failed")
