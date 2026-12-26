@@ -70,7 +70,7 @@ func (s *Server) handleOpenURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	target, err := present.ParseTargetWithOrigins(arg, "", []string{requestOrigin(r)})
+	target, err := present.ParseTargetWithOrigins(arg, "", s.webTargetOrigins(r))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -115,7 +115,7 @@ func (s *Server) handleOpenURL(w http.ResponseWriter, r *http.Request) {
 // not kept: present serves files by path and owns their query for its
 // cache-buster, which it re-parses on refresh and slot comparison.
 func restoreBrowserURLParts(webURL string, original *url.URL) string {
-	if original.Fragment != "" {
+	if original.Fragment != "" && !strings.Contains(webURL, "#") {
 		webURL += "#" + original.EscapedFragment()
 	}
 	return webURL

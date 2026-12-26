@@ -789,6 +789,57 @@ func TestTabWebAddPrintsAddressAndShowGrowsLayout(t *testing.T) {
 	}
 }
 
+func TestTabWebAddSelfOriginCanonicalAndPeerURLs(t *testing.T) {
+	env := withTabTestServer(t)
+	stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{
+		CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net",
+	}, true, "mac-mini", "")
+
+	// Self canonical Tailscale URL rewrites to same-origin path with query + fragment.
+	stdout, stderr, err := runTabCmd(t, "web", "add", env.bootID, "https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28")
+	if err != nil {
+		t.Fatalf("web add self canonical: %v", err)
+	}
+	const wantSelf = "/plan/7ecdbd410aff?tab=graph#SHL-28"
+	if stdout != env.bootID+"/web/1\n" {
+		t.Errorf("stdout = %q, want %s/web/1", stdout, env.bootID)
+	}
+	if !strings.Contains(stderr, "url: "+wantSelf) {
+		t.Errorf("stderr = %q, want url: %s", stderr, wantSelf)
+	}
+	if got := tabWindowOption(t, env.server, env.bootID, tmux.WebTabOption(1)); got != wantSelf {
+		t.Errorf("@rk_win_web_1 = %q, want %q", got, wantSelf)
+	}
+
+	// Self loopback alias rewrites to same-origin path too.
+	stdout, _, err = runTabCmd(t, "web", "add", env.bootID, "http://localhost:6123/board/work#top")
+	if err != nil {
+		t.Fatalf("web add loopback alias: %v", err)
+	}
+	if stdout != env.bootID+"/web/2\n" {
+		t.Errorf("stdout = %q, want %s/web/2", stdout, env.bootID)
+	}
+	if got := tabWindowOption(t, env.server, env.bootID, tmux.WebTabOption(2)); got != "/board/work#top" {
+		t.Errorf("@rk_win_web_2 = %q, want /board/work#top", got)
+	}
+
+	// Remote peer Tailscale URL stays verbatim external.
+	const peerURL = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"
+	stdout, stderr, err = runTabCmd(t, "web", "add", env.bootID, peerURL)
+	if err != nil {
+		t.Fatalf("web add peer URL: %v", err)
+	}
+	if stdout != env.bootID+"/web/3\n" {
+		t.Errorf("stdout = %q, want %s/web/3", stdout, env.bootID)
+	}
+	if !strings.Contains(stderr, "url: "+peerURL) {
+		t.Errorf("stderr = %q, want url: %s", stderr, peerURL)
+	}
+	if got := tabWindowOption(t, env.server, env.bootID, tmux.WebTabOption(3)); got != peerURL {
+		t.Errorf("@rk_win_web_3 = %q, want verbatim %q", got, peerURL)
+	}
+}
+
 func TestTabWebAddIdempotent(t *testing.T) {
 	env := withTabTestServer(t)
 	port := tabTestListener(t)

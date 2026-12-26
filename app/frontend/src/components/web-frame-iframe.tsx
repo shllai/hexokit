@@ -1,6 +1,7 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { checkFrame } from "@/api/client";
-import { classifyAddress, proxyPortOf, toProxySrc } from "@/lib/web-url";
+import { useTabLinkContext } from "@/hooks/use-tab-link-context";
+import { classifyAddress, proxyPortOf, rewriteSelfOriginUrl, toProxySrc, webTileSelfOrigins } from "@/lib/web-url";
 import {
   applyHighlights,
   clearHighlights,
@@ -72,6 +73,11 @@ export function WebFrameIframe({
   const [probeNonce, setProbeNonce] = useState(0);
   const onLoadRef = useRef(onLoad);
   onLoadRef.current = onLoad;
+  const { canonicalUrl, windowOrigin } = useTabLinkContext();
+  const effectiveUrl = useMemo(
+    () => rewriteSelfOriginUrl(url, webTileSelfOrigins(canonicalUrl, windowOrigin)),
+    [url, canonicalUrl, windowOrigin],
+  );
 
   // The capability report derives from the same-origin attach probe: an
   // embeddable iframe answers yes to history/find/meta/zoom gestures; it
@@ -337,18 +343,18 @@ export function WebFrameIframe({
   // proxy's 502 (nothing listening). Probe results RENDER OVER the iframe
   // area; the iframe stays mounted (hidden) so its listeners survive and a
   // Retry needs no remount. Present/relative kinds never probe.
-  const addressKind = classifyAddress(url);
+  const addressKind = classifyAddress(effectiveUrl);
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
     if (addressKind === "external") {
-      let host = url;
+      let host = effectiveUrl;
       try {
-        host = new URL(url).host;
+        host = new URL(effectiveUrl).host;
       } catch {
         /* displayForm posture — degrade to raw */
       }
-      checkFrame(url).then((res) => {
+      checkFrame(effectiveUrl).then((res) => {
         if (cancelled) return;
         if (!res.reachable) {
           setTileError({ kind: "unreachable", host, reason: res.reason });
@@ -361,10 +367,10 @@ export function WebFrameIframe({
         }
       });
     } else if (addressKind === "proxy") {
-      const port = proxyPortOf(url);
+      const port = proxyPortOf(effectiveUrl);
       // A same-origin fetch failure is the app server itself being down —
       // not a dead upstream — so it leaves the iframe alone.
-      fetch(toProxySrc(url))
+      fetch(toProxySrc(effectiveUrl))
         .then((res) => {
           if (cancelled) return;
           if (res.status === 502 && port !== null) {
@@ -383,7 +389,7 @@ export function WebFrameIframe({
     return () => {
       cancelled = true;
     };
-  }, [url, active, addressKind, probeNonce]);
+  }, [effectiveUrl, active, addressKind, probeNonce]);
 
   // Real reload (R6): same-origin frames reload their CURRENT location
   // (in-page state and the navigated-to page survive — no reset to the stored
@@ -451,7 +457,7 @@ export function WebFrameIframe({
   return (
     <iframe
       ref={iframeRef}
-      src={toProxySrc(url)}
+      src={toProxySrc(effectiveUrl)}
       hidden={!active}
       className={`border-0 ${active && tileError ? "hidden" : ""}`}
       style={

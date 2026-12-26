@@ -34,6 +34,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hexokit/internal/hosts"
 )
 
 // Kind classifies a parsed target.
@@ -117,21 +119,17 @@ func ParseTargetWithOrigins(arg, cwd string, origins []string) (Target, error) {
 		return Target{Kind: KindPort, Port: port, Name: fmt.Sprintf("port-%d", port)}, nil
 	}
 
-	if strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "https://") {
+	if isHTTPURL(arg) {
 		u, err := url.Parse(arg)
 		if err != nil || u.Host == "" {
 			return Target{}, fmt.Errorf("invalid URL %q", arg)
 		}
-		if matchesOrigin(u, origins) {
-			pathQuery := u.RequestURI()
-			if pathQuery == "" || pathQuery[0] != '/' {
-				pathQuery = "/" + pathQuery
-			}
+		if hosts.IsSelf(arg, "", "", origins) {
 			name := "site"
 			if first := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")[0]; first != "" {
 				name = first
 			}
-			return Target{Kind: KindSiteRelative, PathQuery: pathQuery, Name: name}, nil
+			return Target{Kind: KindSiteRelative, PathQuery: relativeRequestURI(u), Name: name}, nil
 		}
 		// Only plaintext http on a localhost host rewrites to the relative
 		// proxy form; https (even to localhost) and any remote host attach
@@ -150,7 +148,7 @@ func ParseTargetWithOrigins(arg, cwd string, origins []string) (Target, error) {
 			return Target{
 				Kind:      KindLocalURL,
 				Port:      port,
-				PathQuery: u.RequestURI(),
+				PathQuery: relativeRequestURI(u),
 				Name:      fmt.Sprintf("port-%d", port),
 			}, nil
 		}
@@ -182,16 +180,20 @@ func ParseTargetWithOrigins(arg, cwd string, origins []string) (Target, error) {
 	return Target{Kind: KindFile, Root: filepath.Dir(abs), Name: filepath.Base(abs)}, nil
 }
 
-func matchesOrigin(target *url.URL, origins []string) bool {
-	for _, raw := range origins {
-		origin, err := url.Parse(raw)
-		if err == nil && origin.Host != "" &&
-			strings.EqualFold(target.Scheme, origin.Scheme) &&
-			strings.EqualFold(target.Host, origin.Host) {
-			return true
-		}
+func isHTTPURL(arg string) bool {
+	lower := strings.ToLower(arg)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func relativeRequestURI(u *url.URL) string {
+	pq := u.RequestURI()
+	if pq == "" || pq[0] != '/' {
+		pq = "/" + pq
 	}
-	return false
+	if u.Fragment != "" {
+		pq += "#" + u.EscapedFragment()
+	}
+	return pq
 }
 
 // parsePort validates a decimal port string.

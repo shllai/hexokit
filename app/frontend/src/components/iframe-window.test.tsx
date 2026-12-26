@@ -3,6 +3,7 @@ import { act, render, cleanup, fireEvent, screen, waitFor, within } from "@testi
 import { IframeWindow } from "./iframe-window";
 import { TIP_OPEN_DELAY_MS } from "./tip";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
+import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 
 // Mock the API client. The engine mounted under `IframeWindow` probes
 // external URLs through `checkFrame` (default embeddable so existing tests
@@ -1645,5 +1646,35 @@ describe("IframeWindow content zoom (260823-cwvv R2–R5, R8)", () => {
     // 1.822 snaps to 1.75 (nearest), then steps in → 2.
     fireEvent.click(screen.getByLabelText("Zoom in"));
     expect(readout().textContent).toBe("200%");
+  });
+
+  it("normalizes self canonical Tailscale URLs on address-bar write while keeping remote peers external", () => {
+    const onWriteUrl = vi.fn().mockResolvedValue(undefined);
+    const selfCanonical = "https://hk-mac-mini.bat-ordinal.ts.net";
+    const instanceValue = {
+      hostname: "mac-mini",
+      instanceName: null,
+      displayName: "mac-mini",
+      canonicalUrl: selfCanonical,
+      setInstanceName: () => {},
+    };
+    render(
+      <InstanceNameValueProvider value={instanceValue}>
+        {iframeElement({ tabs: ["/plan/initial"], onWriteUrl }, "runkit")}
+      </InstanceNameValueProvider>,
+    );
+    const input = screen.getByLabelText("URL") as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.change(input, {
+      target: { value: `${selfCanonical}/plan/7ecdbd410aff?tab=graph#SHL-28` },
+    });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onWriteUrl).toHaveBeenCalledWith("/plan/7ecdbd410aff?tab=graph#SHL-28");
+
+    const peerUrl = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28";
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: peerUrl } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onWriteUrl).toHaveBeenLastCalledWith(peerUrl);
   });
 });

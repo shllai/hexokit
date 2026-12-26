@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from "vitest";
 import { act, render, cleanup, screen } from "@testing-library/react";
 import { TileDragContext, type TileDragPosture } from "@/lib/tile-drag-context";
+import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 import { _resetForTests, acquire } from "@/lib/overlay-presence";
 import { WebFrameNative, WEB_FRAME_NATIVE_DEFAULT_CAPABILITIES } from "./web-frame-native";
 import type {
@@ -474,6 +475,63 @@ describe("WebFrameNative host web mode", () => {
       canGoForward: false,
     });
     expect(rig.states.get(rig.url)?.trackedLocation).toBe("/present/runKit/abc/other.html?q=1#frag");
+  });
+
+  it("rewrites self canonical Tailscale URLs to daemon loopback in proxy mode while leaving remote peer URLs verbatim", async () => {
+    installModeBridge(() => Promise.resolve({ ok: true, mode: "proxy" }));
+    const selfCanonical = "https://hk-mac-mini.bat-ordinal.ts.net";
+    const instanceValue = {
+      hostname: "mac-mini",
+      instanceName: null,
+      displayName: "mac-mini",
+      canonicalUrl: selfCanonical,
+      setInstanceName: () => {},
+    };
+    const selfUrl = `${selfCanonical}/plan/7ecdbd410aff?tab=graph#SHL-28`;
+    const states = new Map<string, FrameChromeState>();
+    const baseProps: WebFrameEngineProps = {
+      url: selfUrl,
+      active: true,
+      zoom: 1,
+      wireGestureListeners: () => () => {},
+      onState: (u, s) => states.set(u, s),
+      onLoad: () => {},
+      registerHandle: () => {},
+      unregisterHandle: () => {},
+      interactRef: { current: undefined },
+      reclaimRef: { current: undefined },
+    };
+    render(
+      <InstanceNameValueProvider value={instanceValue}>
+        <WebFrameNative {...baseProps} />
+      </InstanceNameValueProvider>,
+    );
+    await flushMount();
+    expect(bridge.create).toHaveBeenCalledWith(
+      expect.any(String),
+      "http://127.0.0.1:3000/plan/7ecdbd410aff?tab=graph#SHL-28",
+      undefined,
+    );
+    const createdTabKey = bridge.create.mock.calls[0]?.[0] as string;
+    deliver({
+      tabKey: createdTabKey,
+      kind: "url",
+      url: `${selfCanonical}/plan/7ecdbd410aff?tab=frontier#done`,
+      canGoBack: true,
+      canGoForward: false,
+    });
+    expect(states.get(selfUrl)?.trackedLocation).toBe("/plan/7ecdbd410aff?tab=frontier#done");
+
+    cleanup();
+    vi.clearAllMocks();
+    const peerUrl = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28";
+    render(
+      <InstanceNameValueProvider value={instanceValue}>
+        <WebFrameNative {...baseProps} url={peerUrl} />
+      </InstanceNameValueProvider>,
+    );
+    await flushMount();
+    expect(bridge.create).toHaveBeenCalledWith(expect.any(String), peerUrl, undefined);
   });
 
   it("legacy mode loads byte-identical to today's behavior: the host-absolute /proxy path", async () => {

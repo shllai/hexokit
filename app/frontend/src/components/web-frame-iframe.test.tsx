@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach, type Mock } from "vitest";
 import { act, render, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { WebFrameIframe } from "./web-frame-iframe";
+import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 import type {
   FrameChromeState,
   WebFrameEngineHandle,
@@ -611,5 +612,46 @@ describe("find engine behind the handle", () => {
     expect(rig.states.get(rig.url)!.supports.find).toBe(false);
     act(() => rig.handles.get(rig.url)!.find("foo", { forward: true, findNext: false }));
     expect(rig.states.get(rig.url)!.find).toBeNull();
+  });
+
+  it("rewrites self canonical Tailscale URLs to same-origin relative src without calling checkFrame, leaving remote peers external", () => {
+    vi.mocked(checkFrame).mockClear();
+    const selfCanonical = "https://hk-mac-mini.bat-ordinal.ts.net";
+    const instanceValue = {
+      hostname: "mac-mini",
+      instanceName: null,
+      displayName: "mac-mini",
+      canonicalUrl: selfCanonical,
+      setInstanceName: () => {},
+    };
+    const selfUrl = `${selfCanonical}/plan/7ecdbd410aff?tab=graph#SHL-28`;
+    const props: WebFrameEngineProps = {
+      url: selfUrl,
+      active: true,
+      zoom: 1,
+      wireGestureListeners: () => () => {},
+      onState: () => {},
+      onLoad: () => {},
+      registerHandle: () => {},
+      unregisterHandle: () => {},
+      interactRef: { current: undefined },
+      reclaimRef: { current: undefined },
+    };
+    const view = render(
+      <InstanceNameValueProvider value={instanceValue}>
+        <WebFrameIframe {...props} />
+      </InstanceNameValueProvider>,
+    );
+    expect(getIframe().getAttribute("src")).toBe("/plan/7ecdbd410aff?tab=graph#SHL-28");
+    expect(checkFrame).not.toHaveBeenCalled();
+
+    const peerUrl = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28";
+    view.rerender(
+      <InstanceNameValueProvider value={instanceValue}>
+        <WebFrameIframe {...props} url={peerUrl} />
+      </InstanceNameValueProvider>,
+    );
+    expect(getIframe().getAttribute("src")).toBe(peerUrl);
+    expect(checkFrame).toHaveBeenCalledWith(peerUrl);
   });
 });

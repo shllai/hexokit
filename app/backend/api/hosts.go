@@ -138,6 +138,22 @@ func (s *Server) selfOrigins() []string {
 	}
 }
 
+// webTargetOrigins collects every origin that resolves to this daemon for
+// present/web-tab URL normalization: the inbound request's origin, the
+// canonical Tailscale HTTPS origin (when ready), and local loopback aliases.
+func (s *Server) webTargetOrigins(r *http.Request) []string {
+	local := s.selfOrigins()
+	origins := make([]string, 0, 2+len(local))
+	if reqOrig := requestOrigin(r); reqOrig != "" {
+		origins = append(origins, reqOrig)
+	}
+	if canonical := s.canonicalURL(); canonical != "" {
+		origins = append(origins, canonical)
+	}
+	origins = append(origins, local...)
+	return origins
+}
+
 func toHostListEntry(h hosts.Host) hostListEntry {
 	return hostListEntry{
 		Name:         h.Name,

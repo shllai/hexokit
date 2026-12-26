@@ -60,7 +60,8 @@ func newPresentCmd() *cobra.Command {
 			"  ./dist/              a directory — served live (index.html default)\n" +
 			"  :5173                a local port already serving — attached via /proxy/5173/\n" +
 			"  http://localhost:N/… same, rewritten to the relative /proxy/N/… form\n" +
-			"  $(xk url)/path        a URL on the HexoKit server's own origin — attached as /path\n" +
+			"  $(xk url)/path       a URL on this host's local or canonical origin — attached as /path\n" +
+			"  $(xk whoami -q)/path same (canonical Tailscale HTTPS URL) — attached as /path\n" +
 			"  https://…            an external URL — attached verbatim\n\n" +
 			"Stdout carries exactly the resolved URL (relative for /present, /proxy,\n" +
 			"and same-origin /path targets; absolute for external URLs). --window spawns a\n" +
@@ -99,6 +100,23 @@ var (
 	presentNowFn    = func() int64 { return time.Now().Unix() }
 )
 
+// resolvePresentSelfOrigins returns this host's local origins (loopback aliases
+// on the resolved bind port) plus its canonical Tailscale HTTPS origin when
+// known. Non-HTTP(S) targets (file, dir, :PORT) skip identity/health probing.
+func resolvePresentSelfOrigins(ctx context.Context, arg string) []string {
+	lower := strings.ToLower(arg)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return nil
+	}
+	self := resolveLocalHostIdentity(ctx)
+	origins := make([]string, 0, len(self.selfOrigins)+1)
+	origins = append(origins, self.selfOrigins...)
+	if self.canonicalURL != "" {
+		origins = append(origins, self.canonicalURL)
+	}
+	return origins
+}
+
 // runPresent is the testable core: parse → probe → webAddShow (own tab, or a
 // fresh web-tile window) → print → optionally notify. Every tmux call runs
 // under one bounded context.
@@ -114,7 +132,7 @@ func runPresent(cmd *cobra.Command, arg string, opts presentOpts) error {
 	}
 	ctx, cancel := context.WithTimeout(parent, presentCmdTimeout)
 	defer cancel()
-	target, err := present.ParseTargetWithOrigins(arg, cwd, []string{resolveOrigin(ctx)})
+	target, err := present.ParseTargetWithOrigins(arg, cwd, resolvePresentSelfOrigins(ctx, arg))
 	if err != nil {
 		return err
 	}

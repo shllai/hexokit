@@ -34,6 +34,8 @@
  * relative.
  */
 
+import { normalizeTabOrigin } from "./tab-ref";
+
 export type AddressKind = "present" | "proxy" | "external" | "relative";
 
 /** The document CustomEvent that focuses the web tile's address bar (R12):
@@ -517,24 +519,62 @@ export function toNativeSrc(
 }
 
 /**
+ * Build the self-origin rewrite list for web-tile rendering and address-bar
+ * normalization from `useTabLinkContext()`: always includes `canonicalUrl`,
+ * and includes `windowOrigin` only when non-loopback (loopback URLs already
+ * ride the `proxy` kind and must not be folded into `relative`).
+ */
+export function webTileSelfOrigins(
+  canonicalUrl: string | null | undefined,
+  windowOrigin: string | null | undefined,
+): string[] {
+  const out: string[] = [];
+  if (canonicalUrl) out.push(canonicalUrl);
+  if (windowOrigin && classifyAddress(windowOrigin) === "external") out.push(windowOrigin);
+  return out;
+}
+
+/**
+ * Rewrite an absolute http(s) URL whose normalized origin matches any supplied
+ * self origin (e.g. this host's canonical Tailscale HTTPS origin or viewer
+ * loopback origin) to a same-origin root-relative path preserving query and
+ * fragment. Non-self remote URLs, relative paths, and unparseable values pass
+ * through unchanged. Never throws.
+ */
+export function rewriteSelfOriginUrl(
+  url: string,
+  selfOrigins?: ReadonlyArray<string | null | undefined>,
+): string {
+  if (!selfOrigins || selfOrigins.length === 0) return url;
+  const trimmed = url.trim();
+  const abs = parseHttpUrl(trimmed);
+  if (abs === null) return url;
+  const targetOrigin = normalizeTabOrigin(trimmed);
+  if (targetOrigin === null) return url;
+  for (const raw of selfOrigins) {
+    if (!raw) continue;
+    if (normalizeTabOrigin(raw) === targetOrigin) {
+      return `${abs.pathname}${abs.search}${abs.hash}`;
+    }
+  }
+  return url;
+}
+
+/**
  * The tracked (stored-form) location of a navigated guest URL: root-relative
- * (`pathname + search + hash`) when it sits on the viewer's own origin or on
- * the daemon's loopback origin (where `toNativeSrc` loads rk-relative pages
- * in `proxy`); any other origin stays absolute and an unparsable string is
- * kept raw. Never throws.
+ * (`pathname + search + hash`) when it sits on the viewer's own origin, the
+ * daemon's loopback origin (where `toNativeSrc` loads rk-relative pages in
+ * `proxy`), or any supplied extra self origin (such as this host's canonical
+ * Tailscale HTTPS origin); any other origin stays absolute and an unparsable
+ * string is kept raw. Never throws.
  */
 export function toTrackedLocation(
   absolute: string,
   viewerOrigin: string,
   daemonOrigin: string | null,
+  extraSelfOrigins?: ReadonlyArray<string | null | undefined>,
 ): string {
-  try {
-    const parsed = new URL(absolute);
-    if (parsed.origin === viewerOrigin || parsed.origin === daemonOrigin) {
-      return parsed.pathname + parsed.search + parsed.hash;
-    }
-    return absolute;
-  } catch {
-    return absolute;
-  }
+  const origins: Array<string | null | undefined> = [viewerOrigin, daemonOrigin];
+  if (extraSelfOrigins) origins.push(...extraSelfOrigins);
+  return rewriteSelfOriginUrl(absolute, origins);
 }

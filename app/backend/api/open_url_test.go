@@ -188,6 +188,8 @@ func TestRestoreBrowserURLPartsKeepsFragmentOnly(t *testing.T) {
 		{"/present/s/h/report.html?v=1", "file:///tmp/report.html?view=details", "/present/s/h/report.html?v=1"},
 		// Proxied HTTP keeps its own query through present; only the fragment returns.
 		{"/proxy/4321/report?p=1", "http://localhost:4321/report?p=1#/a", "/proxy/4321/report?p=1#/a"},
+		// Already-fragmented relative URLs are not double-fragmented.
+		{"/plan/7ecdbd410aff?tab=graph#SHL-28", "https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28", "/plan/7ecdbd410aff?tab=graph#SHL-28"},
 	} {
 		original, err := url.Parse(tc.raw)
 		if err != nil {
@@ -245,5 +247,39 @@ func TestOpenURLPushUsesCanonicalOriginWhenReady(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no push")
+	}
+}
+
+func TestOpenURLRewritesSelfCanonicalWithoutDoubleFragment(t *testing.T) {
+	router, s := NewTestRouterAndServer(slog.Default(), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
+	s.listenPort = 6123
+	s.SetTailnet(&mockTailnetController{status: tailnet.Status{CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net"}})
+	origPane, origShow, origPush := openURLPaneWindow, openURLWebAddShow, openURLPush
+	t.Cleanup(func() { openURLPaneWindow, openURLWebAddShow, openURLPush = origPane, origShow, origPush })
+	openURLPaneWindow = func(context.Context, string, string) (string, string, error) { return "@5", "agent tab", nil }
+	openURLPush = func(context.Context, string, string, string) (push.NotifyResult, error) {
+		return push.NotifyResult{}, nil
+	}
+
+	var stored []string
+	openURLWebAddShow = func(_ context.Context, _, _, webURL, _ string) (int, bool, error) {
+		stored = append(stored, webURL)
+		return len(stored), false, nil
+	}
+
+	rec := postWebVerb(t, router, "/api/windows/@5/open-url",
+		`{"pane":"%12","server":"work","url":"https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("self canonical status %d: %s", rec.Code, rec.Body)
+	}
+	const peerURL = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"
+	recPeer := postWebVerb(t, router, "/api/windows/@5/open-url",
+		`{"pane":"%12","server":"work","url":"`+peerURL+`"}`)
+	if recPeer.Code != http.StatusOK {
+		t.Fatalf("peer status %d: %s", recPeer.Code, recPeer.Body)
+	}
+
+	if len(stored) != 2 || stored[0] != "/plan/7ecdbd410aff?tab=graph#SHL-28" || stored[1] != peerURL {
+		t.Fatalf("stored = %q, want [/plan/7ecdbd410aff?tab=graph#SHL-28 %q]", stored, peerURL)
 	}
 }

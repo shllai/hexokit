@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hexokit/internal/hosts"
 	"hexokit/internal/present"
 	"hexokit/internal/tmux"
 )
@@ -98,8 +99,13 @@ func installPresentFakes(t *testing.T) *presentFake {
 		f.wakes = append(f.wakes, server)
 	}
 	presentNowFn = func() int64 { return 1700000000 }
+	origSelfHealth := targetSelfHealthFn
+	targetSelfHealthFn = func(context.Context, string) (hosts.HealthInfo, bool) {
+		return hosts.HealthInfo{}, false
+	}
 
 	t.Cleanup(func() {
+		targetSelfHealthFn = origSelfHealth
 		ownTabOriginalTMUXFn = func() string { return tmux.OriginalTMUX }
 		ownTabRunOutputFn = func(ctx context.Context, args []string) ([]byte, error) {
 			return tmux.RunOutput(ctx, args, tmux.RunOpts{})
@@ -655,6 +661,100 @@ func TestPresentDaemonWindowRefused_AttachAllowed(t *testing.T) {
 		}
 		if len(f.webAdds) != 1 {
 			t.Errorf("WebAdd calls = %d, want 1", len(f.webAdds))
+		}
+	})
+}
+
+func TestPresentSelfOriginCanonicalAndLoopbackRewrites(t *testing.T) {
+	t.Run("self canonical tailscale URL rewrites to same-origin path with query and fragment", func(t *testing.T) {
+		f := installPresentFakes(t)
+		stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{
+			CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net",
+		}, true, "mac-mini", "")
+		t.Setenv("TMUX_PANE", "%3")
+
+		stdout, _, err := runPresentCmd(t, "https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28")
+		if err != nil {
+			t.Fatalf("present canonical URL: %v", err)
+		}
+		const want = "/plan/7ecdbd410aff?tab=graph#SHL-28"
+		if stdout != want+"\n" {
+			t.Errorf("stdout = %q, want %q", stdout, want+"\n")
+		}
+		if len(f.probed) != 0 {
+			t.Errorf("probed = %v, want no port probe for self canonical URL", f.probed)
+		}
+		if len(f.webAdds) != 1 || f.webAdds[0].url != want || f.webAdds[0].root != "" {
+			t.Errorf("webAdds = %+v, want one add with url=%q root=\"\"", f.webAdds, want)
+		}
+	})
+
+	t.Run("loopback self origin and localhost alias rewrite when daemon offline", func(t *testing.T) {
+		for _, raw := range []string{
+			"http://127.0.0.1:6123/plan/7ecdbd410aff?x=1#top",
+			"http://localhost:6123/plan/7ecdbd410aff?x=1#top",
+		} {
+			f := installPresentFakes(t)
+			stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{}, false, "mac-mini", "")
+			t.Setenv("TMUX_PANE", "%3")
+
+			stdout, _, err := runPresentCmd(t, raw)
+			if err != nil {
+				t.Fatalf("present(%q): %v", raw, err)
+			}
+			const want = "/plan/7ecdbd410aff?x=1#top"
+			if stdout != want+"\n" {
+				t.Errorf("present(%q) stdout = %q, want %q", raw, stdout, want+"\n")
+			}
+			if len(f.probed) != 0 {
+				t.Errorf("present(%q) probed = %v, want no port probe", raw, f.probed)
+			}
+		}
+	})
+
+	t.Run("remote peer tailscale URL remains verbatim external", func(t *testing.T) {
+		f := installPresentFakes(t)
+		stubLocalSelfIdentity(t, "http://127.0.0.1:6123", hosts.HealthInfo{
+			CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net",
+		}, true, "mac-mini", "")
+		t.Setenv("TMUX_PANE", "%3")
+
+		const peer = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"
+		stdout, _, err := runPresentCmd(t, peer)
+		if err != nil {
+			t.Fatalf("present peer URL: %v", err)
+		}
+		if stdout != peer+"\n" {
+			t.Errorf("stdout = %q, want verbatim %q", stdout, peer+"\n")
+		}
+		if len(f.webAdds) != 1 || f.webAdds[0].url != peer {
+			t.Errorf("webAdds = %+v, want verbatim %q", f.webAdds, peer)
+		}
+	})
+
+	t.Run("non-URL targets skip daemon health probe", func(t *testing.T) {
+		installPresentFakes(t)
+		probes := 0
+		orig := targetSelfHealthFn
+		targetSelfHealthFn = func(context.Context, string) (hosts.HealthInfo, bool) {
+			probes++
+			return hosts.HealthInfo{}, false
+		}
+		t.Cleanup(func() { targetSelfHealthFn = orig })
+		t.Setenv("TMUX_PANE", "%3")
+
+		if _, _, err := runPresentCmd(t, ":5173"); err != nil {
+			t.Fatalf("present :5173: %v", err)
+		}
+		tmpFile := filepath.Join(t.TempDir(), "report.html")
+		if err := os.WriteFile(tmpFile, []byte("ok"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := runPresentCmd(t, tmpFile); err != nil {
+			t.Fatalf("present file: %v", err)
+		}
+		if probes != 0 {
+			t.Errorf("health probes = %d, want 0 for non-URL targets", probes)
 		}
 	})
 }

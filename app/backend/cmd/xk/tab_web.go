@@ -303,7 +303,7 @@ func runTabWebAdd(cmd *cobra.Command, args []string, opts tabWebOpts) error {
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
-	target, err := present.ParseTargetWithOrigins(targetArg, cwd, []string{resolveOrigin(ctx)})
+	target, err := present.ParseTargetWithOrigins(targetArg, cwd, resolvePresentSelfOrigins(ctx, targetArg))
 	if err != nil {
 		return err
 	}

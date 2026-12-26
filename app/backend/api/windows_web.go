@@ -90,7 +90,7 @@ func (s *Server) handleWindowWebAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	target, err := present.ParseTargetWithOrigins(body.Target, cwd, []string{requestOrigin(r)})
+	target, err := present.ParseTargetWithOrigins(body.Target, cwd, s.webTargetOrigins(r))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

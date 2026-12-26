@@ -13,6 +13,7 @@ import {
   WebPageGlyph,
 } from "@/components/top-bar-icons";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import {
   WEB_ADDRESS_FOCUS_EVENT,
   WEB_INSPECT_EVENT,
@@ -21,9 +22,11 @@ import {
   classifyAddress,
   displayForm,
   presentRootKey,
+  rewriteSelfOriginUrl,
   routeAddressSubmit,
   webKindChip,
   webTabTitle,
+  webTileSelfOrigins,
   type AddressKind,
 } from "@/lib/web-url";
 import {
@@ -250,9 +253,18 @@ export function IframeWindow({
   // Content selector: the family drives everything. Onboarding (the reduced
   // live URL bar + the three fill-path instructions) renders iff the family
   // is EMPTY; with ≥1 tab every frame mounts regardless of the active slot.
+  const { canonicalUrl, windowOrigin } = useTabLinkContext();
+  const selfOrigins = useMemo(
+    () => webTileSelfOrigins(canonicalUrl, windowOrigin),
+    [canonicalUrl, windowOrigin],
+  );
   const onboarding = tabs.length === 0;
   const activeIndex = onboarding ? 0 : Math.min(Math.max(active ?? 1, 1), tabs.length);
   const url = activeIndex >= 1 ? (tabs[activeIndex - 1] ?? "") : "";
+  const effectiveUrl = useMemo(
+    () => rewriteSelfOriginUrl(url, selfOrigins),
+    [url, selfOrigins],
+  );
   const urlRef = useRef(url);
   urlRef.current = url;
 
@@ -511,7 +523,7 @@ export function IframeWindow({
   /** The current address in RAW form: the tracked frame location when known,
    *  else the active web tab's address. The ↗ button and the edit reveal read
    *  this. */
-  const rawAddress = trackedLocation ?? url;
+  const rawAddress = trackedLocation ?? effectiveUrl;
   // The active slot's repo-relative prefix describes only content under that
   // slot's presented root: a tracked frame location that left it (navigated
   // elsewhere, or to a different root) must not inherit it.
@@ -525,7 +537,7 @@ export function IframeWindow({
   // The address field's leading kind chip derives from the active DECLARED
   // tab's stored slot URL; a selected draft and the onboarding state have no
   // address kind.
-  const kindChip = !onboarding && selectedDraft === null ? webKindChip(url) : null;
+  const kindChip = !onboarding && selectedDraft === null ? webKindChip(effectiveUrl) : null;
 
   // ── find-in-page (260819-ie2i R5–R8) — one bar, bound to the ACTIVE
   // engine. The chrome owns only the open state and the query; the engine
@@ -766,20 +778,21 @@ export function IframeWindow({
     }
     // Write lane — a selected draft materializes through the add verb (its
     // submitted value IS the add target); otherwise replace the active slot.
+    const normalizedUrl = rewriteSelfOriginUrl(route.url, selfOrigins);
     if (selectedDraft !== null) {
-      submitViaAdd(route.url);
+      submitViaAdd(normalizedUrl);
       return;
     }
     setEditing(false);
     addressInputRef.current?.blur();
     // Same-URL submit is a no-op — re-submitting the stored address never
     // POSTs.
-    if (route.url === url) return;
-    onWriteUrl?.(route.url)?.catch(() => {
+    if (normalizedUrl === url) return;
+    onWriteUrl?.(normalizedUrl)?.catch(() => {
       // Revert input on failure
-      setInputUrl(url);
+      setInputUrl(effectiveUrl);
     });
-  }, [inputUrl, selectedDraft, submitViaAdd, onWriteUrl, url]);
+  }, [inputUrl, selectedDraft, submitViaAdd, onWriteUrl, url, effectiveUrl, selfOrigins]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -1004,7 +1017,10 @@ export function IframeWindow({
   const stripScroll = measured && sizing.scroll;
   // A glyph hue only helps when the declared family mixes kinds; a uniform
   // family reads as documents (relative never carries a hue).
-  const mixedFamily = useMemo(() => new Set(tabs.map(classifyAddress)).size > 1, [tabs]);
+  const mixedFamily = useMemo(
+    () => new Set(tabs.map((t) => classifyAddress(rewriteSelfOriginUrl(t, selfOrigins)))).size > 1,
+    [tabs, selfOrigins],
+  );
 
   // An overflowing strip keeps the selected entry in view on selection.
   useEffect(() => {
@@ -1091,15 +1107,16 @@ export function IframeWindow({
             const isActive = selectedDraft === null && n === activeIndex;
             const isIconOnly = measured && sizing.iconOnly[i] === true;
             const width = measured ? sizing.widths[i] : undefined;
-            const kind = classifyAddress(tabUrl);
+            const effectiveTabUrl = rewriteSelfOriginUrl(tabUrl, selfOrigins);
+            const kind = classifyAddress(effectiveTabUrl);
             const chrome = chromeStates.get(tabUrl);
-            const label = chrome?.title ?? (webTabTitle(tabUrl) || `#${n}`);
+            const label = chrome?.title ?? (webTabTitle(effectiveTabUrl) || `#${n}`);
             // Favicon: the kind-hued page glyph is the fallback for
             // absent/failed URLs; on load failure the spinner stays hidden
             // and the glyph renders.
             const faviconUrl =
               chrome?.favicon ??
-              (kind === "external" ? externalFavicon(tabUrl) : null);
+              (kind === "external" ? externalFavicon(effectiveTabUrl) : null);
             const faviconFailureKey = faviconUrl ? `${tabUrl}\u0000${faviconUrl}` : null;
             const showFavicon =
               faviconUrl !== null &&
@@ -1128,7 +1145,7 @@ export function IframeWindow({
                 data-testid="web-tab"
                 data-index={n}
                 tabIndex={isActive ? 0 : -1}
-                title={displayForm(tabUrl, alignedPaths?.[i] ?? "")}
+                title={displayForm(effectiveTabUrl, alignedPaths?.[i] ?? "")}
                 style={width !== undefined ? { width } : undefined}
                 onClick={() => {
                   if (clickSuppressRef.current) {

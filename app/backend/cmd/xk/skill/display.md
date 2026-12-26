@@ -17,7 +17,8 @@ xk present ./mock.html              # a file — served live, attached
 xk present ./dist/                  # a directory (index.html default)
 xk present :5173                    # a port already serving → /proxy/5173/
 xk present http://localhost:8080/x  # same, rewritten to /proxy/8080/x
-xk present "$(xk url)/path"          # same HexoKit origin → /path
+xk present "$(xk url)/path"         # same local HexoKit origin → /path
+xk present "$(xk whoami -q)/path"   # same canonical Tailscale origin → /path
 xk present https://example.com/app  # external URL — attached verbatim
 ```
 

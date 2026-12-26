@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"hexokit/internal/tailnet"
 	"hexokit/internal/tmux"
 )
 
@@ -104,6 +106,65 @@ func TestWindowWebAddUsesRequestOrigin(t *testing.T) {
 	const wantURL = "/tutorial/ch1-orientation.html?chapter=1"
 	if len(*calls) != 1 || (*calls)[0].url != wantURL {
 		t.Errorf("WebAdd calls = %+v, want one call with %q", *calls, wantURL)
+	}
+}
+
+func TestWindowWebAddRewritesSelfCanonicalAndKeepsPeerExternal(t *testing.T) {
+	stubWebTabFamily(t, tmux.WebTabFamily{})
+	calls := stubWebAdd(t, 1, false, nil)
+	ops := &mockTmuxOps{resolveWindowSessionResult: "dev"}
+	router, s := NewTestRouterAndServer(slog.Default(), &mockSessionFetcher{}, ops, "test-host")
+	s.listenPort = 6123
+	s.SetTailnet(&mockTailnetController{status: tailnet.Status{CanonicalURL: "https://hk-mac-mini.bat-ordinal.ts.net"}})
+
+	// Self canonical Tailscale URL on a loopback request rewrites to same-origin path with query + fragment.
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"http://127.0.0.1:6123/api/windows/@5/web",
+		strings.NewReader(`{"target":"https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"}`),
+	)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("canonical status = %d, want 201; body=%s", rec.Code, rec.Body.String())
+	}
+	const wantSelf = "/plan/7ecdbd410aff?tab=graph#SHL-28"
+	if len(*calls) != 1 || (*calls)[0].url != wantSelf {
+		t.Fatalf("canonical WebAdd calls = %+v, want %q", *calls, wantSelf)
+	}
+
+	// Self loopback alias (localhost:6123) on a 127.0.0.1:6123 request rewrites too.
+	reqAlias := httptest.NewRequest(
+		http.MethodPost,
+		"http://127.0.0.1:6123/api/windows/@5/web",
+		strings.NewReader(`{"target":"http://localhost:6123/board/work#top"}`),
+	)
+	reqAlias.Header.Set("Content-Type", "application/json")
+	recAlias := httptest.NewRecorder()
+	router.ServeHTTP(recAlias, reqAlias)
+	if recAlias.Code != http.StatusCreated {
+		t.Fatalf("alias status = %d, want 201; body=%s", recAlias.Code, recAlias.Body.String())
+	}
+	if len(*calls) != 2 || (*calls)[1].url != "/board/work#top" {
+		t.Fatalf("alias WebAdd calls = %+v, want /board/work#top", *calls)
+	}
+
+	// Remote peer Tailscale URL remains external verbatim.
+	const peerURL = "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28"
+	reqPeer := httptest.NewRequest(
+		http.MethodPost,
+		"http://127.0.0.1:6123/api/windows/@5/web",
+		strings.NewReader(`{"target":"`+peerURL+`"}`),
+	)
+	reqPeer.Header.Set("Content-Type", "application/json")
+	recPeer := httptest.NewRecorder()
+	router.ServeHTTP(recPeer, reqPeer)
+	if recPeer.Code != http.StatusCreated {
+		t.Fatalf("peer status = %d, want 201; body=%s", recPeer.Code, recPeer.Body.String())
+	}
+	if len(*calls) != 3 || (*calls)[2].url != peerURL {
+		t.Fatalf("peer WebAdd calls = %+v, want verbatim %q", *calls, peerURL)
 	}
 }
 

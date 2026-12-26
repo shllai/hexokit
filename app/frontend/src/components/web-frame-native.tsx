@@ -69,7 +69,8 @@ import {
 } from "@/lib/shell";
 import { isOccludingOpen, subscribe } from "@/lib/overlay-presence";
 import { useTileDragPosture } from "@/lib/tile-drag-context";
-import { toNativeSrc, toTrackedLocation } from "@/lib/web-url";
+import { useTabLinkContext } from "@/hooks/use-tab-link-context";
+import { rewriteSelfOriginUrl, toNativeSrc, toTrackedLocation, webTileSelfOrigins } from "@/lib/web-url";
 import {
   tileErrorForGuestFailure,
   tileErrorForGuestResponse,
@@ -171,6 +172,10 @@ export function WebFrameNative({
   // only; null otherwise) — the tracked-location mapping folds it back to
   // root-relative form, the iframe engine's display convention.
   const daemonOriginRef = useRef<string | null>(null);
+  const { canonicalUrl, windowOrigin } = useTabLinkContext();
+  const canonicalUrlRef = useRef<string | null>(canonicalUrl);
+  canonicalUrlRef.current = canonicalUrl;
+  const effectiveUrl = rewriteSelfOriginUrl(url, webTileSelfOrigins(canonicalUrl, windowOrigin));
   // The latest visibility rule, for the post-create send (the effect that
   // normally sends it has already run and been skipped).
   const wantVisibleRef = useRef(false);
@@ -239,7 +244,12 @@ export function WebFrameNative({
           break;
         case "url": {
           setTrackedLocation(
-            toTrackedLocation(event.url, window.location.origin, daemonOriginRef.current),
+            toTrackedLocation(
+              event.url,
+              window.location.origin,
+              daemonOriginRef.current,
+              [canonicalUrlRef.current],
+            ),
           );
           setCanGoBack(event.canGoBack);
           setCanGoForward(event.canGoForward);
@@ -249,13 +259,13 @@ export function WebFrameNative({
           // did-navigate carries the commit's HTTP status; a proxy 502 is a
           // dead port, anything else clears a stale error.
           if (event.httpStatus !== undefined) {
-            setTileError(tileErrorForGuestResponse(event.httpStatus, url));
+            setTileError(tileErrorForGuestResponse(event.httpStatus, effectiveUrl));
           }
           break;
         }
         case "failed":
           setLoading(false);
-          setTileError(tileErrorForGuestFailure(event, url));
+          setTileError(tileErrorForGuestFailure(event, effectiveUrl));
           break;
         case "focus":
           interactRef.current?.();
@@ -290,9 +300,9 @@ export function WebFrameNative({
       daemonOriginRef.current = daemonOrigin;
       let absoluteUrl: string;
       try {
-        absoluteUrl = new URL(toNativeSrc(url, mode, daemonOrigin), window.location.origin).href;
+        absoluteUrl = new URL(toNativeSrc(effectiveUrl, mode, daemonOrigin), window.location.origin).href;
       } catch {
-        absoluteUrl = url;
+        absoluteUrl = effectiveUrl;
       }
       const created = await createShellWebView(tabKey, absoluteUrl, identity);
       // Unmounted while the create was in flight: the cleanup's park ran
@@ -364,7 +374,7 @@ export function WebFrameNative({
         rafRef.current = null;
       }
     };
-  }, [url, tabKey, identity, registerHandle, unregisterHandle, interactRef, measure]);
+  }, [url, effectiveUrl, tabKey, identity, registerHandle, unregisterHandle, interactRef, measure]);
 
   // Zoom application: the INITIAL factor is sent by the mount effect after
   // the create resolves (a mount-time send races the guest's existence), so

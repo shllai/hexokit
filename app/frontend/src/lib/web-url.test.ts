@@ -7,6 +7,7 @@ import {
   isAllowedUrl,
   normalizeAddressInput,
   proxyPortOf,
+  rewriteSelfOriginUrl,
   routeAddressSubmit,
   toNativeSrc,
   toProxySrc,
@@ -14,6 +15,7 @@ import {
   toWebAddTarget,
   webKindChip,
   webTabTitle,
+  webTileSelfOrigins,
 } from "./web-url";
 
 describe("classifyAddress (260819-v6y4 R3)", () => {
@@ -534,6 +536,93 @@ describe("toTrackedLocation", () => {
 
   it("keeps an unparsable string raw", () => {
     expect(toTrackedLocation("not a url", VIEWER, DAEMON)).toBe("not a url");
+  });
+
+  it("folds an extra self canonical origin to root-relative while leaving peers absolute", () => {
+    const selfCanonical = "https://hk-mac-mini.bat-ordinal.ts.net";
+    expect(
+      toTrackedLocation(
+        "https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28",
+        VIEWER,
+        DAEMON,
+        [selfCanonical],
+      ),
+    ).toBe("/plan/7ecdbd410aff?tab=graph#SHL-28");
+    expect(
+      toTrackedLocation("https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff", VIEWER, DAEMON, [
+        selfCanonical,
+      ]),
+    ).toBe("https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff");
+  });
+});
+
+describe("rewriteSelfOriginUrl", () => {
+  const SELF_ORIGINS = [
+    "https://hk-mac-mini.bat-ordinal.ts.net",
+    "http://127.0.0.1:6123",
+    "http://localhost:6123",
+    null,
+    undefined,
+    "",
+  ];
+
+  it("rewrites self canonical Tailscale URLs preserving path, query, and fragment", () => {
+    expect(
+      rewriteSelfOriginUrl(
+        "https://hk-mac-mini.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph&filter=ready#SHL-28",
+        SELF_ORIGINS,
+      ),
+    ).toBe("/plan/7ecdbd410aff?tab=graph&filter=ready#SHL-28");
+    expect(
+      rewriteSelfOriginUrl(
+        "HTTPS://HK-MAC-MINI.bat-ordinal.ts.net:443/plan/7ecdbd410aff#top",
+        SELF_ORIGINS,
+      ),
+    ).toBe("/plan/7ecdbd410aff#top");
+    expect(
+      rewriteSelfOriginUrl("https://hk-mac-mini.bat-ordinal.ts.net", SELF_ORIGINS),
+    ).toBe("/");
+  });
+
+  it("rewrites loopback self origins and leaves mismatched loopback ports untouched", () => {
+    expect(
+      rewriteSelfOriginUrl("http://127.0.0.1:6123/board/work?a=1#h", SELF_ORIGINS),
+    ).toBe("/board/work?a=1#h");
+    expect(
+      rewriteSelfOriginUrl("http://localhost:6123/plan/abc", SELF_ORIGINS),
+    ).toBe("/plan/abc");
+    expect(
+      rewriteSelfOriginUrl("http://127.0.0.1:5173/app?a=1", SELF_ORIGINS),
+    ).toBe("http://127.0.0.1:5173/app?a=1");
+  });
+
+  it("leaves remote peer URLs, relative paths, and unparseable values unchanged", () => {
+    expect(
+      rewriteSelfOriginUrl(
+        "https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28",
+        SELF_ORIGINS,
+      ),
+    ).toBe("https://hk-peer.bat-ordinal.ts.net/plan/7ecdbd410aff?tab=graph#SHL-28");
+    expect(rewriteSelfOriginUrl("/plan/7ecdbd410aff#s", SELF_ORIGINS)).toBe("/plan/7ecdbd410aff#s");
+    expect(rewriteSelfOriginUrl("not a url", SELF_ORIGINS)).toBe("not a url");
+    expect(rewriteSelfOriginUrl("https://hk-mac-mini.bat-ordinal.ts.net/plan/a")).toBe(
+      "https://hk-mac-mini.bat-ordinal.ts.net/plan/a",
+    );
+  });
+});
+
+describe("webTileSelfOrigins", () => {
+  it("includes canonicalUrl and non-loopback windowOrigin, excluding loopback windowOrigin", () => {
+    expect(
+      webTileSelfOrigins("https://hk-mac-mini.bat-ordinal.ts.net", "http://localhost:3000"),
+    ).toEqual(["https://hk-mac-mini.bat-ordinal.ts.net"]);
+    expect(
+      webTileSelfOrigins("https://hk-mac-mini.bat-ordinal.ts.net", "http://127.0.0.1:6123"),
+    ).toEqual(["https://hk-mac-mini.bat-ordinal.ts.net"]);
+    expect(
+      webTileSelfOrigins("https://hk-mac-mini.bat-ordinal.ts.net", "https://dashboard.example.com"),
+    ).toEqual(["https://hk-mac-mini.bat-ordinal.ts.net", "https://dashboard.example.com"]);
+    expect(webTileSelfOrigins(null, "http://localhost:3000")).toEqual([]);
   });
 });
 
