@@ -37,7 +37,7 @@ export function PlanProvider({ children, onOpenRequest }: {
   const server = useTopBarMode().serverParam ?? null;
   const search: Record<string, unknown> = useSearch({ strict: false });
   const isOpen = server !== null && search[PLAN_SEARCH_KEY] === PLAN_QUEUE;
-  const { row, unknownReason, detail, detailError, refetch } = usePlan(server, isOpen);
+  const { row, unknownReason, detail, detailError } = usePlan(server, isOpen);
 
   const setOpen = useCallback(
     (open: boolean) => {
@@ -70,8 +70,8 @@ export function PlanProvider({ children, onOpenRequest }: {
 
   // Keyed on the fields: a session update must not re-render every consumer.
   const value = useMemo<PlanQueueState>(
-    () => ({ row, unknownReason, detail, detailError, refetch, server, isOpen, openQueue, closeQueue, sweep }),
-    [row, unknownReason, detail, detailError, refetch, server, isOpen, openQueue, closeQueue, sweep],
+    () => ({ row, unknownReason, detail, detailError, server, isOpen, openQueue, closeQueue, sweep }),
+    [row, unknownReason, detail, detailError, server, isOpen, openQueue, closeQueue, sweep],
   );
   return <PlanQueueContext.Provider value={value}>{children}</PlanQueueContext.Provider>;
 }

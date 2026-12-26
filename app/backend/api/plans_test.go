@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"hexokit/internal/cron"
+	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
 	"hexokit/internal/riff"
 	"hexokit/internal/sessions"
@@ -496,7 +497,7 @@ func TestPlanAnswerCapsTheGist(t *testing.T) {
 	}
 	content, _, _ := rig.linear.snapshot()
 	bullet := content[strings.Index(content, "SHL-1"):]
-	if n := strings.Count(bullet, "é"); n == 0 || n*len("é") > maxPlanGistBytes || !utf8.ValidString(content) {
+	if n := strings.Count(bullet, "é"); n == 0 || n*len("é") > planmachine.MaxGistBytes || !utf8.ValidString(content) {
 		t.Errorf("map carries %d runes of the gist: %q", n, content)
 	}
 }

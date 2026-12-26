@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -120,4 +121,32 @@ func TestPlanClearNeedsATerminal(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	wantAll(t, err.Error(), "inbox --json", "answer")
+}
+
+func TestPlanClearRetriesAStuckAgent(t *testing.T) {
+	fake, _ := clearRig(t)
+	fake.issues = append(fake.issues, &clearIssue{key: "SHL-110", kind: "build", state: "Needs Input"})
+	out := runSweep(t, "s\ns\nr\n")
+	wantAll(t, out, "[3/3] SHL-110", "[r] retry", "✓ SHL-110 Ready", "1 retried (SHL-110)")
+	if fake.find("SHL-110").state != "Ready" || !slices.Equal(fake.writes, []string{"state"}) {
+		t.Fatalf("state = %s writes = %v", fake.find("SHL-110").state, fake.writes)
+	}
+}
+
+func TestPlanClearChartsInATab(t *testing.T) {
+	fake, _ := clearRig(t)
+	var charted []string
+	useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		charted = append(charted, r.URL.Path)
+		if !strings.HasSuffix(r.URL.Path, "/chart") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"server":"work-ws","session":"hexokit","window_id":"@7","created":true}`))
+	})
+	out := runSweep(t, "c\ns\n")
+	wantAll(t, out, "✓ SHL-105 in a tab: ", "/work-ws/7", "1 charted (SHL-105)", "1 skipped (SHL-106)")
+	if len(charted) != 1 || len(fake.writes) != 0 {
+		t.Fatalf("requests = %v writes = %v", charted, fake.writes)
+	}
 }

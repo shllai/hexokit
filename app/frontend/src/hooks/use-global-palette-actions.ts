@@ -992,12 +992,25 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const save = planQueue?.sweep.save;
   const skip = planQueue?.sweep.skip;
   const chart = planQueue?.sweep.chart;
+  const retry = planQueue?.sweep.retry;
+  const askCancel = planQueue?.sweep.askCancel;
+  const cardActions = planQueue?.sweep.current?.actions;
   const planActions: PaletteAction[] = useMemo(
     () =>
-      openQueue && save && skip && chart
-        ? buildPlanActions({ bound: planBound, isOpen: planOpen, openQueue, save, skip, chart })
+      openQueue && save && skip && chart && retry && askCancel
+        ? buildPlanActions({
+            bound: planBound,
+            isOpen: planOpen,
+            actions: cardActions ?? [],
+            openQueue,
+            save,
+            skip,
+            chart,
+            retry,
+            cancel: askCancel,
+          })
         : [],
-    [planBound, planOpen, openQueue, save, skip, chart],
+    [planBound, planOpen, cardActions, openQueue, save, skip, chart, retry, askCancel],
   );
 
   return useMemo(

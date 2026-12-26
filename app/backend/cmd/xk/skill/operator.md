@@ -157,7 +157,7 @@ An entry names an existing change (`change`), raw text (`task`), or neither (a b
 
 - **"merge all"** → the chat's own job, not an autopilot verb: after the queue completes, merge the queue's PRs under the mode's authority and the Merging rules below (`merge-auto` merges green PRs without asking; the other two only on the user's word).
 - **"stop"** → `xk operator autopilot stop`: pauses unspawned entries; live panes keep running and no PR is touched.
-- **Pause/remove/resume** → `xk operator autopilot pause <id>` holds an unspawned entry; `xk operator autopilot rm <id>` drops an unspawned entry; `xk operator autopilot resume <id>` clears skipped or paused intent.
+- **Pause/remove/resume** → `xk operator autopilot pause <id>` holds an unspawned entry; `xk operator autopilot rm <id>` drops an entry with no pane (after an interrupted spawn, check for an orphaned window first); `xk operator autopilot resume <id>` clears skipped or paused intent.
 
 ### Merging
 

@@ -125,7 +125,8 @@ describe("usePlan", () => {
     api.listPlans.mockResolvedValueOnce(list()).mockRejectedValueOnce(new Error("offline"));
     const hook = setup();
     await waitFor(() => expect(hook.result.current.row).not.toBeNull());
-    act(() => hook.result.current.refetch());
+    gen = 1;
+    hook.rerender({ server: "p2p", open: false });
     await waitFor(() => expect(hook.result.current.unknownReason).toBe("offline"));
     expect(hook.result.current.row?.slug_id).toBe("abc");
   });

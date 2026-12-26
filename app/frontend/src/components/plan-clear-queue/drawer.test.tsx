@@ -3,10 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { answerPlanIssue, chartPlanIssue, movePlanIssue, type BlockerCard, type PlanDetail } from "@/api/client";
 import type { PlanQueueState } from "@/contexts/plan-context";
 import ClearQueueDrawer from "./drawer";
-import { useSweep } from "./use-sweep";
+import { ARM_MS, useSweep, type SweepController } from "./use-sweep";
 
 const mockNavigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mockNavigate }));
+const addToast = vi.fn();
+vi.mock("@/components/toast", () => ({ useOptionalToast: () => ({ addToast }) }));
 vi.mock("@/api/client", () => ({
   answerPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
@@ -49,15 +51,18 @@ function detail(cards: BlockerCard[]): PlanDetail {
 const counts = { needs_you: 0, ai_ready: 0, running: 2, in_review: 0, waiting_capacity: 0, blocked: 3, backlog: 0, done: 0 };
 const closeQueue = vi.fn();
 
-function Harness({ data }: { data: PlanDetail }) {
-  const row = { slug_id: "abc", workspaces: ["p2p"], counts };
-  const sweep = useSweep({ row, detail: data, server: "p2p", isOpen: true, currentSession: "work" });
+let controller: SweepController;
+
+function Harness({ data, slug = "abc" }: { data: PlanDetail; slug?: string | null }) {
+  const row = slug === null ? null : { slug_id: slug, workspaces: ["p2p"], counts };
+  const shown = slug === null ? null : data;
+  const sweep = useSweep({ row, detail: shown, server: "p2p", isOpen: true, currentSession: "work" });
+  controller = sweep;
   const plan: PlanQueueState = {
     row,
     unknownReason: null,
-    detail: data,
+    detail: shown,
     detailError: null,
-    refetch: vi.fn(),
     server: "p2p",
     isOpen: true,
     openQueue: vi.fn(),
@@ -72,19 +77,25 @@ const heading = () => screen.getByRole("heading", { level: 3 }).textContent;
 const press = (key: string, init: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init });
 const woke = (loop = true) => ({ woke: [{ workspace: "p2p", loop }], unreadable: [] });
+/** Waits until the card on screen takes actions. */
+const ready = () => act(() => vi.advanceTimersByTimeAsync(ARM_MS));
+const button = (name: string) => screen.getByRole("button", { name });
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.mocked(answerPlanIssue).mockResolvedValue(woke());
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe("ClearQueueDrawer", () => {
   it("answers with the keyboard and advances before the write lands", async () => {
     vi.mocked(answerPlanIssue).mockReturnValue(new Promise(() => {}));
     mount(card("X-1"), card("X-2"));
+    await ready();
     expect(screen.getByText("1 of 2")).toBeTruthy();
     press("2");
     press("Enter", { ctrlKey: true });
@@ -99,6 +110,7 @@ describe("ClearQueueDrawer", () => {
   it("brings a failed save back with its error and typed text", async () => {
     vi.mocked(answerPlanIssue).mockRejectedValue(new Error("Linear is down"));
     mount(card("X-1"), card("X-2"));
+    await ready();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "because" } });
     fireEvent.click(screen.getByRole("button", { name: "Save & Next" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Linear is down");
@@ -106,8 +118,9 @@ describe("ClearQueueDrawer", () => {
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("because");
   });
 
-  it("keeps letters in the text box", () => {
+  it("keeps letters in the text box", async () => {
     mount(card("X-1"), card("X-2"));
+    await ready();
     screen.getByRole("textbox").focus();
     press("s");
     expect(heading()).toBe("X-1 X-1 title");
@@ -119,11 +132,14 @@ describe("ClearQueueDrawer", () => {
   it("confirms before canceling and offers retry only on a stuck agent", async () => {
     vi.mocked(movePlanIssue).mockResolvedValue(woke());
     mount(stuck);
+    await ready();
     expect(screen.queryByRole("button", { name: "Save & Next" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel issue…" }));
+    fireEvent.click(button("Cancel issue…"));
+    // The second tap of a double tap lands on the confirmation.
+    fireEvent.click(button("Cancel issue"));
     expect(movePlanIssue).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel issue" }));
+    await ready();
+    fireEvent.click(button("Cancel issue"));
     await waitFor(() => expect(movePlanIssue).toHaveBeenCalledWith("abc", "X-3", "Canceled"));
     expect(await screen.findByText("Nothing needs you")).toBeTruthy();
     expect(screen.getByText("2 running · 3 blocked")).toBeTruthy();
@@ -132,6 +148,7 @@ describe("ClearQueueDrawer", () => {
   it("charts in the current session and follows the new tab", async () => {
     vi.mocked(chartPlanIssue).mockResolvedValue({ server: "p2p", session: "work", window_id: "@7", created: true });
     mount(card("X-1"));
+    await ready();
     await act(async () => void press("c"));
     expect(chartPlanIssue).toHaveBeenCalledWith("abc", "X-1", { server: "p2p", session: "work" });
     expect(mockNavigate).toHaveBeenCalledWith({
@@ -144,6 +161,7 @@ describe("ClearQueueDrawer", () => {
   it("says once that a woken workspace has no loop", async () => {
     vi.mocked(answerPlanIssue).mockResolvedValue(woke(false));
     mount(card("X-1"), card("X-2"));
+    await ready();
     fireEvent.click(screen.getByRole("button", { name: "Save & Next" }));
     expect((await screen.findByRole("status")).textContent).toContain("p2p has no running loop");
   });
@@ -161,5 +179,62 @@ describe("ClearQueueDrawer", () => {
     mount(card("X-1"));
     press("Escape");
     expect(closeQueue).toHaveBeenCalled();
+  });
+
+  it("retries a stuck agent", async () => {
+    vi.mocked(movePlanIssue).mockResolvedValue(woke());
+    mount(stuck, card("X-1"));
+    await ready();
+    await act(async () => void fireEvent.click(button("Retry")));
+    expect(movePlanIssue).toHaveBeenCalledWith("abc", "X-3", "Ready");
+    expect(heading()).toBe("X-1 X-1 title");
+  });
+
+  it("answers one card per gesture", async () => {
+    mount(card("X-1"), card("X-2"), card("X-3"));
+    await ready();
+    const save = button("Save & Next");
+    // A double click, then the taps a touch screen reports one by one.
+    fireEvent.click(save, { detail: 1 });
+    fireEvent.click(save, { detail: 2 });
+    fireEvent.click(save, { detail: 1 });
+    fireEvent.click(button("Skip"));
+    press("Enter", { ctrlKey: true });
+    expect(answerPlanIssue).toHaveBeenCalledTimes(1);
+    expect(heading()).toBe("X-2 X-2 title");
+
+    await ready();
+    fireEvent.click(save, { detail: 2 });
+    press("Enter", { ctrlKey: true, repeat: true });
+    button("Save & Next").focus();
+    expect(press("Enter", { repeat: true })).toBe(false);
+    expect(answerPlanIssue).toHaveBeenCalledTimes(1);
+    fireEvent.click(save, { detail: 1 });
+    expect(answerPlanIssue).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the draft when a read briefly lacks the plan", async () => {
+    const data = detail([card("X-1")]);
+    const view = render(<Harness data={data} />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "half typed" } });
+    view.rerender(<Harness data={data} slug={null} />);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("half typed");
+    view.rerender(<Harness data={detail([card("X-1")])} />);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("half typed");
+    await ready();
+    await act(async () => controller.save());
+    expect(vi.mocked(answerPlanIssue).mock.calls[0][0]).toBe("abc");
+  });
+
+  it("names the issue of a save that fails after another plan opened", async () => {
+    let fail: (error: Error) => void = () => {};
+    vi.mocked(answerPlanIssue).mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const view = render(<Harness data={detail([card("X-1")])} />);
+    await ready();
+    fireEvent.click(button("Save & Next"));
+    view.rerender(<Harness data={detail([card("Y-1")])} slug="def" />);
+    await act(async () => fail(new Error("Linear is down")));
+    expect(addToast).toHaveBeenCalledWith("X-1 was not saved: Linear is down");
+    expect(heading()).toBe("Y-1 Y-1 title");
   });
 });

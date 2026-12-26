@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { getPlan, listPlans, type PlanDetail, type PlanList, type PlanRow } from "@/api/client";
 import { usePlansGen } from "@/contexts/session-context";
 
@@ -12,7 +12,6 @@ export type WorkspacePlan = {
   /** The bound plan's cards and issues, read only while `open`. */
   detail: PlanDetail | null;
   detailError: string | null;
-  refetch: () => void;
 };
 
 type Loaded = { list: PlanList | null; error: string | null };
@@ -33,7 +32,6 @@ function unknownReason(list: PlanList, row: PlanRow, loadError: string | null): 
  *  reconnect, never on a timer, and ignores a response a newer read replaced. */
 export function usePlan(server: string | null, open: boolean): WorkspacePlan {
   const gen = usePlansGen();
-  const [tick, setTick] = useState(0);
   const [loaded, setLoaded] = useState<Loaded>({ list: null, error: null });
   const [loadedDetail, setLoadedDetail] = useState<LoadedDetail | null>(null);
   const enabled = server !== null;
@@ -49,7 +47,7 @@ export function usePlan(server: string | null, open: boolean): WorkspacePlan {
     return () => {
       current = false;
     };
-  }, [enabled, gen, tick]);
+  }, [enabled, gen]);
 
   const row =
     server === null ? null : (loaded.list?.plans.find((p) => p.workspaces.includes(server)) ?? null);
@@ -74,9 +72,8 @@ export function usePlan(server: string | null, open: boolean): WorkspacePlan {
     return () => {
       current = false;
     };
-  }, [open, slug, gen, tick]);
+  }, [open, slug, gen]);
 
-  const refetch = useCallback(() => setTick((t) => t + 1), []);
   const shown = loadedDetail?.slug === slug ? loadedDetail : null;
 
   return {
@@ -84,6 +81,5 @@ export function usePlan(server: string | null, open: boolean): WorkspacePlan {
     unknownReason: row && loaded.list ? unknownReason(loaded.list, row, loaded.error) : null,
     detail: shown?.detail ?? null,
     detailError: shown?.error ?? null,
-    refetch,
   };
 }

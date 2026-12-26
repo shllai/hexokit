@@ -53,15 +53,7 @@ func (e *engine) validateRepo(ctx context.Context, repo string) error {
 	return nil
 }
 
-func samePath(a, b string) bool {
-	if ra, err := filepath.EvalSymlinks(a); err == nil {
-		a = ra
-	}
-	if rb, err := filepath.EvalSymlinks(b); err == nil {
-		b = rb
-	}
-	return filepath.Clean(a) == filepath.Clean(b)
-}
+func samePath(a, b string) bool { return realPath(a) == realPath(b) }
 
 // defaultBranch resolves the repo's default branch: origin/HEAD when it
 // verifies, else the GitHub default, else main or master by which exists on
@@ -184,33 +176,109 @@ func (e *engine) worktreeForBranch(ctx context.Context, repo, branch string) (st
 	return "", nil
 }
 
-// reuseLeftover points req at what an earlier item of the same id left: its
-// worktree, else its branch. Neither is prepared again, so the earlier work and
-// its dependency commits stay as they are. With no leftover req is unchanged.
-func (e *engine) reuseLeftover(ctx context.Context, req *SpawnRequest) error {
-	out, err := e.run(ctx, req.Repo, "git", "worktree", "list", "--porcelain", "-z")
-	if err != nil {
-		return fmt.Errorf("git worktree list failed: %w", err)
-	}
-	for _, wt := range gitinfo.ParseWorktrees(out, "\x00").Worktrees {
-		if filepath.Base(wt.Path) != req.WorktreeName || safeBranch(wt.Branch) == "" {
-			continue
+// reuseLeftover points req at what the dropped attempt left: its worktree, else
+// its branch. Neither is prepared again, so the earlier work and its dependency
+// commits stay as they are. With no leftover req is unchanged. A worktree some
+// pane is working in is an error.
+func (e *engine) reuseLeftover(ctx context.Context, req *SpawnRequest, left Leftover) error {
+	if left.Worktree != "" {
+		path, err := e.listedWorktree(ctx, req.Repo, left.Worktree)
+		if err != nil {
+			return err
 		}
-		if info, err := os.Stat(wt.Path); err == nil && info.IsDir() {
-			req.ExistingWorktree = wt.Path
+		if path != "" {
+			if err := e.checkUnoccupied(ctx, path); err != nil {
+				return err
+			}
+			req.ExistingWorktree = path
 			req.BaseRef, req.NewBranch, req.Prepare = "", "", nil
 			return nil
 		}
 	}
-	_, err = e.git(ctx, req.Repo, "rev-parse", "--verify", "-q", "refs/heads/"+req.WorktreeName)
+	if safeBranch(left.Branch) == "" {
+		return nil
+	}
+	held, err := e.worktreeForBranch(ctx, req.Repo, left.Branch)
+	if err != nil {
+		return err
+	}
+	if samePath(held, req.Repo) {
+		return fmt.Errorf("branch %s is checked out in %s itself — switch that checkout to another branch", left.Branch, held)
+	}
+	if held != "" {
+		return fmt.Errorf("branch %s is checked out in %s, which a retry may not enter — remove that worktree (%s)", left.Branch, held, removeWorktreeCmd(held, true))
+	}
+	_, err = e.git(ctx, req.Repo, "rev-parse", "--verify", "-q", "refs/heads/"+left.Branch)
 	switch {
 	case err == nil:
-		req.CheckoutBranch = req.WorktreeName
+		req.CheckoutBranch = left.Branch
 		req.BaseRef, req.NewBranch, req.Prepare = "", "", nil
 	case !exitCode(err, 1):
-		return fmt.Errorf("git ref lookup for %s failed: %w", req.WorktreeName, err)
+		return fmt.Errorf("git ref lookup for %s failed: %w", left.Branch, err)
 	}
 	return nil
+}
+
+// listedWorktree is git's own path for the worktree of repo at path, or "" when
+// there is none with a branch checked out.
+func (e *engine) listedWorktree(ctx context.Context, repo, path string) (string, error) {
+	out, err := e.run(ctx, repo, "git", "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", fmt.Errorf("git worktree list failed: %w", err)
+	}
+	want := realPath(path)
+	for _, wt := range gitinfo.ParseWorktrees(out, "\x00").Worktrees {
+		if realPath(wt.Path) != want || safeBranch(wt.Branch) == "" {
+			continue
+		}
+		if info, err := os.Stat(wt.Path); err == nil && info.IsDir() {
+			return wt.Path, nil
+		}
+	}
+	return "", nil
+}
+
+// realPath resolves symlinks, leaving a path that cannot be resolved as it is.
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+// checkUnoccupied fails when a pane works in the worktree at path, or when that
+// cannot be known.
+func (e *engine) checkUnoccupied(ctx context.Context, path string) error {
+	cwds, err := e.paneCwds(ctx)
+	if err != nil {
+		return fmt.Errorf("cannot tell whether a pane is working in %s: %w", path, err)
+	}
+	root := realPath(path)
+	for _, cwd := range cwds {
+		if cwd == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, realPath(cwd))
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("a pane is working in %s: close it, then move the issue to Ready again", path)
+		}
+	}
+	return nil
+}
+
+func (e *engine) paneCwds(ctx context.Context) ([]string, error) {
+	if e.env.HostPaneCwds != nil {
+		return e.env.HostPaneCwds(ctx)
+	}
+	panes, err := e.env.Panes.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cwds := make([]string, 0, len(panes))
+	for _, p := range panes {
+		cwds = append(cwds, p.Cwd)
+	}
+	return cwds, nil
 }
 
 // resolveRef returns the commit-ish for a branch: the local head, else the

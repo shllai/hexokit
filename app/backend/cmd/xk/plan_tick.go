@@ -122,11 +122,12 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 	}
 	run := autopilot.ExecRunner{}
 	apEnv := autopilot.Env{
-		Server:    server,
-		StatePath: statePath,
-		Run:       run,
-		Spawn:     autopilot.RiffSpawner{Server: server, Run: run},
-		Panes:     autopilotPanes{server: server},
+		Server:       server,
+		StatePath:    statePath,
+		Run:          run,
+		Spawn:        autopilot.RiffSpawner{Server: server, Run: run},
+		Panes:        autopilotPanes{server: server},
+		HostPaneCwds: hostPaneCwds,
 		Session: func(_ context.Context, repo string) (string, error) {
 			if grp := planRepoGroup(repo); grp != "" {
 				return grp, nil
@@ -176,7 +177,10 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 			return ""
 		},
 		PR: planmachine.GHPRProbe{},
-		DropDead: func(dCtx context.Context, itemID string) error {
+		CheckDead: func(dCtx context.Context, itemID string) error {
+			return autopilot.CheckDead(dCtx, apEnv, itemID)
+		},
+		DropDead: func(dCtx context.Context, itemID string) (autopilot.Leftover, error) {
 			return autopilot.RemoveDead(dCtx, apEnv, itemID)
 		},
 		Notify: func(nCtx context.Context, title, body, link string) { sendNotifyWithURL(nCtx, title, body, link) },
@@ -288,6 +292,9 @@ func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, err
 	if err != nil {
 		slog.Warn("plan machine tick failed", "server", server, "project", slug, "err", err)
 		return false, err
+	}
+	for _, warning := range res.Warnings {
+		slog.Warn("plan machine tick warning", "server", server, "project", slug, "warning", warning)
 	}
 	if res.Changed {
 		planTickChangedFn(slug)

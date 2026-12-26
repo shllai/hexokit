@@ -53,7 +53,8 @@ func findCard(cards []planmachine.BlockerCard, key string) (planmachine.BlockerC
 // otherwise drive the terminal with escape sequences.
 func terminalText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
+		// A bidi override or isolate reorders what is shown after it.
+		if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
 			return ' '
 		}
 		return r

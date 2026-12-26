@@ -36,8 +36,6 @@ const (
 	planWorkspaceReads   = 8
 	// maxPlanBodyBytes bounds every plan request body.
 	maxPlanBodyBytes = 64 * 1024
-	// maxPlanGistBytes bounds the one-line bullet an answer adds to the map.
-	maxPlanGistBytes = planmachine.MaxGistBytes
 
 	planAnswerWakePrefix = "plan-answer:"
 	planStateWakePrefix  = "plan-state:"

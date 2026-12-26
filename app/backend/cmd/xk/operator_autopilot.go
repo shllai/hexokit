@@ -37,7 +37,7 @@ var autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.En
 	return autopilot.Env{
 		Server: server, StatePath: path, Run: run,
 		Spawn: autopilot.RiffSpawner{Server: server, Run: run},
-		Panes: autopilotPanes{server: server},
+		Panes: autopilotPanes{server: server}, HostPaneCwds: hostPaneCwds,
 		Session: func(ctx context.Context, repo string) (string, error) {
 			session, _, _, err := resolveLandingSession(ctx, "", server, repo)
 			return strings.TrimPrefix(session, "="), err
@@ -54,6 +54,26 @@ var autopilotEnvFn = func(cmd *cobra.Command, by string, dry bool) (autopilot.En
 			})
 		},
 	}, nil
+}
+
+// hostPaneCwds lists the working directory of every pane of every tmux server.
+// One unreadable server is an error: a pane there could be the one that matters.
+func hostPaneCwds(ctx context.Context) ([]string, error) {
+	servers, err := tmux.ListServersStrict(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var cwds []string
+	for _, server := range servers {
+		panes, err := operator.SnapshotPanes(ctx, server)
+		if err != nil {
+			return nil, fmt.Errorf("panes of tmux server %s: %w", server, err)
+		}
+		for _, p := range panes {
+			cwds = append(cwds, p.Cwd)
+		}
+	}
+	return cwds, nil
 }
 
 // autopilotPanes is the production pane view: the operator's pane snapshot

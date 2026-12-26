@@ -8,19 +8,25 @@
  * workspace is touched. The plan stub is stateful: an accepted write removes its
  * card and pushes a `plans` event.
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mockPlan, SERVER } from "./_plan-mock";
 import { openPalette } from "./_ready";
 
-async function openFromPill(page: Page) {
+async function openFromPill(page: Page, count = 3, first = "X-1 Where should the queue live?") {
   await page.goto(`/${SERVER}/1`);
   const pill = page.getByTestId("plan-pill");
-  await expect(pill).toHaveAccessibleName("Plan · Needs You (3)", { timeout: 10_000 });
+  await expect(pill).toHaveAccessibleName(`Plan · Needs You (${count})`, { timeout: 10_000 });
   await pill.click();
   const drawer = page.getByRole("dialog", { name: "Clear Queue" });
   await expect(drawer).toBeVisible();
-  await expect(drawer.getByRole("heading", { level: 3 })).toHaveText("X-1 Where should the queue live?");
+  await expect(drawer.getByRole("heading", { level: 3 })).toHaveText(first);
   return drawer;
+}
+
+/** A card takes actions only after a moment on screen. Clicks wait for that by
+ *  themselves; key presses and palette entries need this first. */
+async function armed(drawer: Locator) {
+  await expect(drawer.getByRole("button", { name: "Skip" })).toBeEnabled();
 }
 
 const VIEWPORTS = [
@@ -52,6 +58,7 @@ for (const { name, viewport } of VIEWPORTS) {
       await expect(drawer.getByText("1 of 3")).toBeVisible();
       await expect(page).toHaveURL(/plan=queue/);
 
+      await armed(drawer);
       await page.keyboard.press("2");
       await page.keyboard.press("Control+Enter");
       await expect(heading).toHaveText("X-2 Which key skips a card?");
@@ -84,7 +91,7 @@ for (const { name, viewport } of VIEWPORTS) {
      *    again and assert the second card shows.
      */
     test("returns a card whose save failed", async ({ page }) => {
-      await mockPlan(page, "Linear is down");
+      await mockPlan(page, { failFirst: "Linear is down" });
       const drawer = await openFromPill(page);
       const note = drawer.getByRole("textbox");
       await note.fill("keep it small");
@@ -157,9 +164,72 @@ for (const { name, viewport } of VIEWPORTS) {
       const heading = drawer.getByRole("heading", { level: 3 });
       await expect(heading).toHaveText("X-1 Where should the queue live?");
 
+      await armed(drawer);
       await (await openPalette(page)).fill("Plan: Skip blocker");
       await page.keyboard.press("Enter");
       await expect(heading).toHaveText("X-2 Which key skips a card?");
+    });
+
+    /**
+     * Proves: a double click and a held `Ctrl+Enter` answer only the card they
+     * started on.
+     *
+     * Steps:
+     * 1. Open the drawer and double click `Save & Next`.
+     * 2. Assert the second card shows and one answer was recorded.
+     * 3. Once the second card takes actions, hold `Ctrl+Enter` with repeats.
+     * 4. Assert the third card shows and two answers were recorded.
+     */
+    test("answers one card per gesture", async ({ page }) => {
+      const stub = await mockPlan(page);
+      const drawer = await openFromPill(page);
+      const heading = drawer.getByRole("heading", { level: 3 });
+      await armed(drawer);
+      await drawer.getByRole("button", { name: "Save & Next" }).dblclick();
+      await expect(heading).toHaveText("X-2 Which key skips a card?");
+      expect(stub.answers.map((a) => a.key)).toEqual(["X-1"]);
+
+      await armed(drawer);
+      await page.keyboard.down("Control");
+      for (let held = 0; held < 4; held++) await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await page.keyboard.up("Control");
+      await expect(heading).toHaveText("X-3 Who signs off the launch?");
+      expect(stub.answers.map((a) => a.key)).toEqual(["X-1", "X-2"]);
+    });
+
+    /**
+     * Proves: a stuck agent is retried from the drawer, and the palette offers
+     * retry and cancel only for such a card, cancel asking for confirmation.
+     *
+     * Steps:
+     * 1. Mock the plan with a stuck agent first, open it and click `Retry`.
+     * 2. Assert the move to Ready and that the palette lists no
+     *    `Plan: Retry agent` on the decision that follows.
+     * 3. Reload with the stuck agent again, run `Plan: Cancel issue` and assert
+     *    the confirmation shows before anything is written.
+     * 4. Confirm and assert the move to Canceled.
+     */
+    test("retries and cancels a stuck agent", async ({ page }) => {
+      const stub = await mockPlan(page, { stuckFirst: true });
+      const stuck = "X-4 The build agent stopped";
+      let drawer = await openFromPill(page, 4, stuck);
+      await drawer.getByRole("button", { name: "Retry" }).click();
+      await expect(drawer.getByRole("heading", { level: 3 })).toHaveText("X-1 Where should the queue live?");
+      expect(stub.moves).toEqual([{ key: "X-4", state: "Ready" }]);
+      await (await openPalette(page)).fill("Plan: Retry agent");
+      await expect(page.getByRole("option", { name: "Plan: Retry agent" })).toHaveCount(0);
+
+      const again = await mockPlan(page, { stuckFirst: true });
+      drawer = await openFromPill(page, 4, stuck);
+      await armed(drawer);
+      await (await openPalette(page)).fill("Plan: Cancel issue");
+      await page.keyboard.press("Enter");
+      const confirm = drawer.getByRole("group", { name: "Confirm cancel" });
+      await expect(confirm).toBeVisible();
+      expect(again.moves).toEqual([]);
+      await confirm.getByRole("button", { name: "Cancel issue" }).click();
+      await expect.poll(() => again.moves).toEqual([{ key: "X-4", state: "Canceled" }]);
     });
   });
 }

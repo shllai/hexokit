@@ -305,6 +305,13 @@ type fakeSpawner struct {
 	during    func()
 }
 
+func initFailure(path string) error {
+	return &riff.WtCreateError{
+		Code: 7, Message: "init script exited with status 1",
+		Kept: &riff.KeptWorktree{Path: path, Name: filepath.Base(path), Init: "failed"},
+	}
+}
+
 func newFakeSpawner(t *testing.T) *fakeSpawner {
 	return &fakeSpawner{t: t, root: t.TempDir()}
 }
@@ -325,6 +332,9 @@ func (f *fakeSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult,
 		switch {
 		case req.CheckoutBranch != "":
 			runGit(f.t, req.Repo, "worktree", "add", path, req.CheckoutBranch)
+			if f.initFails {
+				return SpawnResult{}, initFailure(path)
+			}
 		default:
 			if req.BaseRef == "" {
 				f.t.Fatalf("a new worktree needs a BaseRef: %+v", req)
@@ -343,10 +353,7 @@ func (f *fakeSpawner) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult,
 			}
 			runGit(f.t, req.Repo, "-c", "branch.autoSetupMerge=false", "worktree", "add", "-b", branch, path, req.BaseRef)
 			if f.initFails {
-				return SpawnResult{}, &riff.WtCreateError{
-					Code: 7, Message: "init script exited with status 1",
-					Kept: &riff.KeptWorktree{Path: path, Name: filepath.Base(path), Init: "failed"},
-				}
+				return SpawnResult{}, initFailure(path)
 			}
 		}
 		if req.Prepare != nil {

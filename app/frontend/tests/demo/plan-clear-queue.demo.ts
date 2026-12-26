@@ -30,7 +30,7 @@ const READY_TIMEOUT = 30_000;
  *    the pill at one.
  */
 test("clear the queue from the pill", async ({ page }) => {
-  await mockPlan(page, "Linear is unreachable");
+  await mockPlan(page, { failFirst: "Linear is unreachable" });
   await page.goto(`/${SERVER}/1`);
   const pill = page.getByTestId("plan-pill");
   await expect(pill).toHaveAccessibleName("Plan · Needs You (3)", { timeout: READY_TIMEOUT });

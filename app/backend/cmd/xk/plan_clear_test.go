@@ -361,3 +361,10 @@ func TestPlanChart(t *testing.T) {
 		t.Fatalf("out = %q sent = %s err = %v", out, sent, err)
 	}
 }
+
+func TestTerminalTextDropsControlAndBidiRunes(t *testing.T) {
+	got := terminalText("a\x1bb\u202ec\u2066d\u200fe\nf")
+	if got != "a b c d e\nf" {
+		t.Fatalf("terminalText = %q", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"hexokit/internal/linear"
+	"hexokit/internal/textclip"
 )
 
 // MaxGistBytes bounds the one-line bullet an answer adds to the plan map.
@@ -179,15 +180,11 @@ func firstContentLine(markdown string) string {
 
 // answerGist is the single bounded line the map records for an answer.
 func answerGist(a Answer) string {
-	const ellipsis = "…"
 	gist := strings.Join(strings.Fields(a.Gist), " ")
 	if gist == "" {
 		gist = firstContentLine(a.Result)
 	}
-	if len(gist) <= MaxGistBytes {
-		return gist
-	}
-	return strings.ToValidUTF8(gist[:MaxGistBytes-len(ellipsis)], "") + ellipsis
+	return textclip.Truncate(gist, MaxGistBytes)
 }
 
 func recordDecision(ctx context.Context, client AnswerClient, projectRef string, issue linear.Issue, gist string) error {

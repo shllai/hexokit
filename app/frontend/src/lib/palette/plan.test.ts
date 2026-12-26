@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BlockerAction } from "@/api/client";
 import { buildPlanActions } from "./plan";
 
-function labels(bound: boolean, isOpen: boolean) {
-  const verbs = { openQueue: vi.fn(), save: vi.fn(), skip: vi.fn(), chart: vi.fn() };
-  return buildPlanActions({ bound, isOpen, ...verbs }).map((a) => a.label);
+function labels(bound: boolean, isOpen: boolean, actions: BlockerAction[] = ["answer", "chart"]) {
+  const verbs = { openQueue: vi.fn(), save: vi.fn(), skip: vi.fn(), chart: vi.fn(), retry: vi.fn(), cancel: vi.fn() };
+  return buildPlanActions({ bound, isOpen, actions, ...verbs }).map((a) => a.label);
 }
 
 describe("buildPlanActions", () => {
@@ -19,5 +20,10 @@ describe("buildPlanActions", () => {
       "Plan: Skip blocker",
       "Plan: Chart in tab",
     ]);
+  });
+
+  it("offers retry and cancel only for a card that allows them", () => {
+    expect(labels(true, true, ["retry", "cancel"]).slice(-2)).toEqual(["Plan: Retry agent", "Plan: Cancel issue"]);
+    expect(labels(true, false, ["retry", "cancel"])).toEqual(["Plan: Clear queue"]);
   });
 });

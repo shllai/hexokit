@@ -224,7 +224,7 @@ jobs:
         run: cd app/code-bridge && pnpm test
 
   e2e:
-    name: E2E (shard ${{ matrix.shard }}/8)
+    name: E2E (shard ${{ matrix.shard }}/10)
     # Pinned below ubuntu-latest: that label now resolves to Ubuntu 26.04, where
     # the Playwright in app/frontend (1.59.1) refuses to install chromium and its
     # system deps (`Playwright does not support chromium on ubuntu26.04-x64`).
@@ -241,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -314,14 +314,14 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium
 
-      - name: Run e2e tests (shard ${{ matrix.shard }}/8)
+      - name: Run e2e tests (shard ${{ matrix.shard }}/10)
         # Two rigs per shard (scripts/test-e2e.sh multi-rig lane). Two, not
         # more: each rig is a Chromium + Vite + Go trio and the suite's timing
         # gates already feel runner contention; more workers than that on a
         # 4-vCPU runner would trade wall-clock for flakes.
         env:
           RK_E2E_WORKERS: 2
-        run: just test-e2e --shard=${{ matrix.shard }}/8
+        run: just test-e2e --shard=${{ matrix.shard }}/10
 
       - name: Upload Playwright report on failure
         if: failure()

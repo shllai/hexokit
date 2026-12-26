@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
@@ -39,9 +40,12 @@ type Env struct {
 	QueueSnapshot func(ctx context.Context) ([]autopilot.QueueSnapshotItem, error)
 	Enqueue       func(ctx context.Context, entries []autopilot.Entry, mode string) error
 	StepAutopilot func(ctx context.Context) error
-	// DropDead removes a queue item whose agent is gone, so its id can be
-	// queued again.
-	DropDead func(ctx context.Context, itemID string) error
+	// CheckDead reports why DropDead would refuse an item, a StuckError when
+	// only a human can change that. DropDead removes a queue item whose agent is
+	// gone, so its id can be queued again, and returns the worktree and branch it
+	// left. Both are set, or neither.
+	CheckDead func(ctx context.Context, itemID string) error
+	DropDead  func(ctx context.Context, itemID string) (autopilot.Leftover, error)
 
 	// Live tmux pane view and tab binding helpers.
 	LivePanes func(ctx context.Context) (map[string]operator.PaneInfo, error)
@@ -167,6 +171,8 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	}
 
 	// ── 2. RECONCILE & VERIFY EVIDENCE ───────────────────────────────────────
+	// retries holds the issues whose dead attempt dispatch is to replace.
+	retries := map[string]bool{}
 	for i := range g.Issues {
 		iss := &g.Issues[i]
 		if iss.CanonicalState == linear.StateDone || iss.CanonicalState == linear.StateCanceled || iss.CanonicalState == linear.StateDuplicate {
@@ -185,8 +191,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		}
 
 		if isRetry(*iss, apItem, hasAP, panes) {
-			if dropDeadAttempt(ctx, env, &res, iss.Identifier, panesKnown, opts.DryRun) {
-				delete(queueByID, apItem.ID)
+			// The attempt is dropped only at dispatch: until then its record of
+			// the worktree must survive.
+			switch {
+			case !panesKnown:
+				res.Warnings = append(res.Warnings, iss.Identifier+" retry: live panes are unreadable, the earlier attempt is kept")
+			case opts.DryRun || env.DropDead != nil:
+				retries[iss.Identifier] = true
 			}
 			continue
 		}
@@ -319,7 +330,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
 		itemID := AutopilotItemID(iss.Identifier)
-		if _, exists := queueByID[itemID]; exists {
+		if _, exists := queueByID[itemID]; exists && !retries[iss.Identifier] {
 			continue
 		}
 		if reason := capacity.Hold(iss.Kind); reason != "" {
@@ -363,9 +374,6 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			Task:      packet,
 			Plain:     plain,
 			DependsOn: &emptyDeps,
-			// The id is the issue's own, so a second attempt meets the first
-			// one's worktree and branch.
-			ReuseWorktree: true,
 		}
 		effMode := effectiveIssueMode(iss, policy)
 
@@ -382,6 +390,22 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
+		// A retry that cannot start must not touch the claim: the next tick would
+		// claim and release the issue again, with nobody told.
+		if retries[iss.Identifier] {
+			var stuck *autopilot.StuckError
+			err := env.CheckDead(ctx, itemID)
+			if errors.As(err, &stuck) {
+				note := fmt.Sprintf("Escalated by Plan Machine: the retry cannot start in workspace `%s`. %s. Then retry.", env.Workspace, stuck)
+				transitionIssue(idx, linear.StateNeedsInput, note, ActionEscalate, "retry refused: "+stuck.Error(), "", "")
+				continue
+			}
+			if err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, err))
+				continue
+			}
+		}
+
 		// Transition Linear to In Progress first (claim guard), then enqueue.
 		stID, ok := schema.FindStateID(linear.StateInProgress)
 		if !ok {
@@ -392,13 +416,22 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim In Progress: %v", iss.Identifier, uErr))
 			continue
 		}
+		if retries[iss.Identifier] {
+			left, dErr := env.DropDead(ctx, itemID)
+			if dErr != nil {
+				releaseClaim(ctx, env, schema, iss, &res)
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+				continue
+			}
+			entry.Leftover = left
+		}
 		if env.Enqueue != nil {
 			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMode); qErr != nil {
-				// Roll back Linear claim to Ready so the next pass can retry cleanly.
-				if readyID, rOK := schema.FindStateID(linear.StateReady); rOK {
-					_, _ = env.Linear.UpdateIssueState(ctx, iss.ID, readyID)
-				}
+				releaseClaim(ctx, env, schema, iss, &res)
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
+				if entry.Leftover.Worktree != "" {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: remove the earlier worktree %s before the next attempt", iss.Identifier, entry.Leftover.Worktree))
+				}
 				continue
 			}
 		}
@@ -458,23 +491,41 @@ func isRetry(iss linear.Issue, ap autopilot.QueueSnapshotItem, hasAP bool, panes
 		hasAP && !ap.Done && len(ap.EscalatedKeys) > 0 && !paneAlive(ap, panes)
 }
 
-// dropDeadAttempt clears the way for a retry and reports whether dispatch may
-// queue the issue again. A dry run only says that it may.
-func dropDeadAttempt(ctx context.Context, env Env, res *TickResult, issueKey string, panesKnown, dryRun bool) bool {
-	switch {
-	case !panesKnown:
-		res.Warnings = append(res.Warnings, issueKey+" retry: live panes are unreadable, the earlier attempt is kept")
-		return false
-	case dryRun:
-		return true
-	case env.DropDead == nil:
-		return false
+// claimReleaseTimeout bounds the rollback of a claim, within the five seconds a
+// daemon shutdown waits for a tick. A failed read is tried again: a claim left
+// behind hides the issue.
+const (
+	claimReleaseTimeout = 3 * time.Second
+	claimReleaseReads   = 3
+	claimReleasePause   = 200 * time.Millisecond
+)
+
+// releaseClaim moves a claimed issue back to Ready. It outlives ctx: a claim
+// left by a cancelled tick has no queue item, so nothing would dispatch the
+// issue again or show it to a human. A state set by someone else since the claim
+// stays.
+func releaseClaim(ctx context.Context, env Env, schema linear.TeamSchema, iss linear.Issue, res *TickResult) {
+	readyID, ok := schema.FindStateID(linear.StateReady)
+	if !ok {
+		return
 	}
-	if err := env.DropDead(ctx, AutopilotItemID(issueKey)); err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", issueKey, err))
-		return false
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimReleaseTimeout)
+	defer cancel()
+	fresh, err := env.Linear.GetIssue(ctx, iss.ID)
+	for try := 1; err != nil && try < claimReleaseReads && ctx.Err() == nil; try++ {
+		time.Sleep(claimReleasePause)
+		fresh, err = env.Linear.GetIssue(ctx, iss.ID)
 	}
-	return true
+	if err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s is still In Progress with no agent, move it to Ready by hand: release claim: %v", iss.Identifier, err))
+		return
+	}
+	if fresh.CanonicalState != linear.StateInProgress {
+		return
+	}
+	if _, err := env.Linear.UpdateIssueState(ctx, iss.ID, readyID); err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s release claim: %v", iss.Identifier, err))
+	}
 }
 
 func resolvePrimaryTeamID(g *linear.PlanGraph) string {

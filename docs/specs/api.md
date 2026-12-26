@@ -1053,7 +1053,9 @@ carries only `slug_id` and `workspaces`. A plan that fails to load carries
   a direct upstream `## Result`; a `Recommendation:` line in either; for a
   `gate`, the single option `Approve`. `source` is the key of the issue the
   option was read from. At most one option is `recommended`: the one marked
-  `(recommended)`, or named by a `Recommendation:` line.
+  `(recommended)`, or named by a `Recommendation:` line. An option made from
+  such a line alone is never `recommended`; its `detail` says which issue
+  recommends it.
 - `bucket` is one of `AI_READY`, `AI_RUNNING`, `IN_REVIEW`, `HITL_ACTIONABLE`,
   `WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`, `CONTAINER`, `DONE`, `CANCELED`.
 - `result` is `{comment_id, body, hash, updated_at}` or `null`. Other comments

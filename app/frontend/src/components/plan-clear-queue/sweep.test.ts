@@ -67,12 +67,15 @@ describe("sweepReducer", () => {
     expect(run(saved, listing("B", "A")).order).toEqual(["B", "A"]);
   });
 
-  it("keeps drafts over a close and drops them on a reset", () => {
+  it("keeps drafts over a close and drops them for another plan", () => {
     const typing = run(loaded("A"), { type: "text", key: "A", text: "half" });
     const closed = run(typing, { type: "close" });
     expect(closed.order).toEqual([]);
     expect(run(closed, listing("A")).drafts.A.text).toBe("half");
-    expect(run(typing, { type: "reset" })).toEqual(EMPTY_SWEEP);
+    const swept = run(typing, { type: "plan", slug: "abc" });
+    expect(swept.drafts.A.text).toBe("half");
+    expect(run(swept, { type: "plan", slug: "abc" })).toBe(swept);
+    expect(run(swept, { type: "plan", slug: "def" })).toEqual({ ...EMPTY_SWEEP, plan: "def" });
   });
 
   it("brings a failed card back with its error and text", () => {

@@ -1,6 +1,6 @@
 /**
  * One pass through the Clear Queue: its own order, the drafts, and the saves in
- * flight. A refetch updates this state; it never resets it.
+ * flight. A refetch updates this state; only another plan resets it.
  */
 import type { BlockerCard, BlockerOption, PlanIssue, PlanWakes } from "@/api/client";
 
@@ -9,6 +9,8 @@ import type { BlockerCard, BlockerOption, PlanIssue, PlanWakes } from "@/api/cli
 export type Draft = { option?: string | null; text: string };
 
 export type SweepState = {
+  /** The plan being swept; a read that briefly lacks it changes nothing. */
+  plan: string | null;
   /** Keys still to be read, the card on screen first. */
   order: string[];
   cards: Record<string, BlockerCard>;
@@ -37,9 +39,10 @@ export type SweepAction =
   | { type: "failed"; key: string; error: string }
   | { type: "skip"; key: string }
   | { type: "close" }
-  | { type: "reset" };
+  | { type: "plan"; slug: string };
 
 export const EMPTY_SWEEP: SweepState = {
+  plan: null,
   order: [],
   cards: {},
   listed: [],
@@ -152,8 +155,9 @@ export function sweepReducer(state: SweepState, action: SweepAction): SweepState
     // and writes in flight stay.
     case "close":
       return { ...state, order: [], cleared: 0, loopless: [], startedAtOpen: null };
-    case "reset":
-      return EMPTY_SWEEP;
+    case "plan":
+      if (state.plan === action.slug) return state;
+      return { ...(state.plan === null ? state : EMPTY_SWEEP), plan: action.slug };
   }
 }
 

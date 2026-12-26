@@ -1,14 +1,17 @@
 package autopilot
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"strings"
 
 	"hexokit/internal/operator"
 )
 
-// Remove drops an unspawned queue item, removes its projection, and runs one
-// pass. Any other id is a usage error.
+// Remove drops a queue item that has no pane, removes its projection, and runs
+// one pass. Any other id is a usage error. Under the pass lock a spawning marker
+// is that of an interrupted spawn, which only a human can clear, here.
 func Remove(ctx context.Context, env Env, id string) (*StepResult, error) {
 	return passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
@@ -18,8 +21,8 @@ func Remove(ctx context.Context, env Env, id string) (*StepResult, error) {
 				if item.ID != id {
 					continue
 				}
-				if item.Pane != "" || item.Spawning != "" {
-					return operatorInvalid("%s has spawned or is spawning and cannot be removed", id)
+				if item.Pane != "" {
+					return operatorInvalid("%s has spawned and cannot be removed", id)
 				}
 				if err := checkNoDependents(st, id); err != nil {
 					return err
@@ -43,12 +46,35 @@ func Remove(ctx context.Context, env Env, id string) (*StepResult, error) {
 	})
 }
 
+// Leftover is what a dropped attempt recorded of its worktree, for the next
+// attempt of the same id.
+type Leftover struct {
+	Worktree, Branch string
+}
+
+// StuckError refuses to drop a dead attempt for a reason that stays until a
+// human removes it. Its text says how.
+type StuckError struct{ reason string }
+
+func (e *StuckError) Error() string { return e.reason }
+
+// CheckDead reports why RemoveDead would refuse id now, and changes nothing.
+func CheckDead(ctx context.Context, env Env, id string) error {
+	_, err := dropDead(ctx, env, id, true)
+	return err
+}
+
 // RemoveDead drops an unfinished item whose agent is gone, so the same id can
-// be queued again. It refuses a finished item, one with unfinished dependents,
-// one whose pane is alive, and one whose liveness cannot be known: the pane
-// snapshot failed, or a spawn left no pane to look for. It runs no pass, and a
-// held pass lock is ErrQueueBusy.
-func RemoveDead(ctx context.Context, env Env, id string) error {
+// be queued again, and returns what it left. It refuses a finished item, one
+// with unfinished dependents, one whose pane is alive, and one whose liveness
+// cannot be known: the pane snapshot failed, or a spawn left no pane to look
+// for. It runs no pass, and a held pass lock is ErrQueueBusy.
+func RemoveDead(ctx context.Context, env Env, id string) (Leftover, error) {
+	return dropDead(ctx, env, id, false)
+}
+
+func dropDead(ctx context.Context, env Env, id string, checkOnly bool) (Leftover, error) {
+	var left Leftover
 	res, err := passLocked(env, func() (*StepResult, error) {
 		e := newEngine(env)
 		panes, err := env.Panes.Snapshot(ctx)
@@ -60,53 +86,75 @@ func RemoveDead(ctx context.Context, env Env, id string) error {
 			if !ok {
 				return operatorInvalid("unknown autopilot item %s", id)
 			}
-			if err := checkDead(st, *item, panes); err != nil {
+			if err := checkDead(env.Server, st, *item, panes); err != nil {
 				return err
+			}
+			if checkOnly {
+				return operator.ErrNoWrite
+			}
+			// An attempt that never opened a window still holds what it was given.
+			left = Leftover{
+				Worktree: cmp.Or(item.Worktree, item.ReuseWorktree),
+				Branch:   cmp.Or(item.Branch, item.ReuseBranch),
+			}
+			if samePath(left.Worktree, item.FailedWorktree) {
+				left.Worktree = ""
 			}
 			st.remove(id)
 			return nil
 		}); err != nil {
 			return e.res, err
 		}
-		if env.DryRun {
+		if env.DryRun || checkOnly {
 			return e.res, nil
 		}
 		return e.res, removeProjection(env.StatePath, id)
 	})
 	if err != nil {
-		return err
+		return Leftover{}, err
 	}
 	if res.Busy {
-		return ErrQueueBusy
+		return Leftover{}, ErrQueueBusy
 	}
-	return nil
+	return left, nil
 }
 
 // checkDead reports why item is not a dead attempt that may be dropped.
-func checkDead(st *engineState, item engineItem, panes map[string]operator.PaneInfo) error {
+func checkDead(server string, st *engineState, item engineItem, panes map[string]operator.PaneInfo) error {
 	if item.DoneAt != nil {
 		return operatorInvalid("%s is done", item.ID)
 	}
 	if item.Pane == "" && item.Spawning != "" {
-		return operatorInvalid("%s was interrupted while spawning: its window cannot be looked up", item.ID)
+		rm := "xk operator autopilot rm " + item.ID
+		if server != "" {
+			rm += " -L " + server
+		}
+		return &StuckError{fmt.Sprintf("%[1]s was interrupted while its tab opened, so a tab may be left over with work in it. Look for it first. To keep that work, commit it and rename the branch, because wt delete discards uncommitted changes and deletes the branch %[1]s, on origin too. Then close the tab, run `wt delete %[1]s` if that worktree exists, and run `%[2]s`", item.ID, rm)}
 	}
 	if _, alive := panes[item.Pane]; alive {
 		return operatorInvalid("%s has a live pane %s", item.ID, item.Pane)
 	}
-	return checkNoDependents(st, item.ID)
+	if dependents := unfinishedDependents(st, item.ID); len(dependents) > 0 {
+		return &StuckError{fmt.Sprintf("other queue items wait for %s: %s. Finish or remove them first", item.ID, strings.Join(dependents, ", "))}
+	}
+	return nil
 }
 
 func checkNoDependents(st *engineState, id string) error {
+	if dependents := unfinishedDependents(st, id); len(dependents) > 0 {
+		return operatorInvalid("%s has unfinished dependents: %s", id, strings.Join(dependents, ", "))
+	}
+	return nil
+}
+
+func unfinishedDependents(st *engineState, id string) []string {
 	var dependents []string
 	for _, candidate := range st.Queue {
 		if candidate.DoneAt == nil && containsID(candidate.DependsOn, id) {
 			dependents = append(dependents, candidate.ID)
 		}
 	}
-	if len(dependents) > 0 {
-		return operatorInvalid("%s has unfinished dependents: %s", id, strings.Join(dependents, ", "))
-	}
-	return nil
+	return dependents
 }
 
 // Resume clears one queue item's skipped or paused intent, including a

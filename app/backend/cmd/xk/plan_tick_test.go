@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -147,6 +149,30 @@ func TestRunBoundWorkspacePlanTick_ReportsOnlyChanges(t *testing.T) {
 	}
 	if len(told) != 1 || told[0] != "573761b6c268" {
 		t.Fatalf("plan changes reported = %v, want one", told)
+	}
+}
+
+func TestRunBoundWorkspacePlanTick_LogsWarnings(t *testing.T) {
+	origGet, origEnv, origTick, origLog := planGetBindingFn, planEnvFn, planTickFn, slog.Default()
+	t.Cleanup(func() {
+		planGetBindingFn, planEnvFn, planTickFn = origGet, origEnv, origTick
+		slog.SetDefault(origLog)
+	})
+	planGetBindingFn = func(context.Context, string) (string, error) { return "573761b6c268", nil }
+	planEnvFn = func(context.Context, string, bool) (planmachine.Env, error) { return planmachine.Env{}, nil }
+	planTickFn = func(context.Context, planmachine.Env, string, planmachine.TickOptions) (planmachine.TickResult, error) {
+		return planmachine.TickResult{Warnings: []string{"SHL-1 retry: queue busy", "SHL-2 enqueue: disk full"}}, nil
+	}
+	var logged bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+
+	if _, err := runBoundWorkspacePlanTick(context.Background(), "work", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"level=WARN", "server=work", "SHL-1 retry: queue busy", "SHL-2 enqueue: disk full"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Fatalf("log = %q, want %q", logged.String(), want)
+		}
 	}
 }
 

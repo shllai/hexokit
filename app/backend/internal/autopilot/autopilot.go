@@ -179,6 +179,10 @@ type Env struct {
 	Run       Runner
 	Spawn     Spawner
 	Panes     Panes
+	// HostPaneCwds lists the working directory of every pane on the host, which
+	// guards a worktree against being entered under another workspace's agent.
+	// Nil limits the look to Panes.
+	HostPaneCwds func(ctx context.Context) ([]string, error)
 	// Session resolves the tmux session a repo's windows land in (the
 	// role-aware default `rk tab new` uses).
 	Session func(ctx context.Context, repo string) (string, error)

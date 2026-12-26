@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type { PlanDetail, PlanIssue } from "@/api/client";
 import { controlClass } from "@/components/control";
@@ -22,7 +22,12 @@ function useDrawerKeys(panel: React.RefObject<HTMLElement | null>, sweep: SweepC
   latest.current = sweep;
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.repeat) return;
+      if (e.defaultPrevented) return;
+      if (e.repeat) {
+        // A held Enter would press the focused button again on the next card.
+        if (e.key === "Enter" && e.target instanceof HTMLButtonElement) e.preventDefault();
+        return;
+      }
       // A modal above the drawer, such as the palette, owns its keys.
       const modal = document.activeElement?.closest(MODAL_LAYER_SELECTOR);
       if (modal && modal !== panel.current) return;
@@ -131,24 +136,28 @@ function Released({ issues, onOpenTab }: {
   );
 }
 
+/** The second click of a double click belongs to the card the first one acted on. */
+const once = (act: () => void) => (e: React.MouseEvent) => {
+  if (e.detail <= 1) act();
+};
+
 function Actions({ sweep }: { sweep: SweepController }) {
-  const [confirming, setConfirming] = useState<string | null>(null);
   const card = sweep.current;
   if (!card) return null;
-  if (confirming === card.key) {
+  // Not `disabled`, which would flash on every card.
+  const unarmed = sweep.armed ? undefined : true;
+  if (sweep.confirming) {
     return (
       <div role="group" aria-label="Confirm cancel" className="flex flex-wrap items-center gap-2">
         <span className="text-text-primary">Cancel {card.key} in Linear?</span>
-        <button type="button" autoFocus className={BUTTON} onClick={() => setConfirming(null)}>
+        <button type="button" autoFocus className={BUTTON} onClick={sweep.keep}>
           Keep
         </button>
         <button
           type="button"
           className={`${BUTTON} text-signal-red`}
-          onClick={() => {
-            setConfirming(null);
-            sweep.cancel(card.key);
-          }}
+          aria-disabled={unarmed}
+          onClick={once(sweep.cancel)}
         >
           Cancel issue
         </button>
@@ -163,26 +172,27 @@ function Actions({ sweep }: { sweep: SweepController }) {
           type="button"
           className={BUTTON}
           disabled={!answerFor(card, sweep.state.drafts[card.key])}
-          onClick={sweep.save}
+          aria-disabled={unarmed}
+          onClick={once(sweep.save)}
         >
           Save & Next
         </button>
       )}
       {allows("retry") && (
-        <button type="button" className={BUTTON} onClick={sweep.retry}>
+        <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.retry)}>
           Retry
         </button>
       )}
-      <button type="button" className={BUTTON} onClick={sweep.skip}>
+      <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.skip)}>
         Skip
       </button>
       {allows("chart") && (
-        <button type="button" className={BUTTON} onClick={sweep.chart}>
+        <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.chart)}>
           Chart in Tab
         </button>
       )}
       {allows("cancel") && (
-        <button type="button" className={BUTTON} onClick={() => setConfirming(card.key)}>
+        <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.askCancel)}>
           Cancel issue…
         </button>
       )}

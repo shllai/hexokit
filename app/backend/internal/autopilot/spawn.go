@@ -182,8 +182,9 @@ func (e *engine) spawnItem(ctx context.Context, st *operator.State, it operator.
 			return e.prepareWorktree(ctx, wt, id, change, base, mode, ladder, recordBase)
 		},
 	}
-	if scopeBool(it, scopeReuseWorktree) {
-		if err := e.reuseLeftover(ctx, &req); err != nil {
+	left := Leftover{Worktree: operator.ScopeString(it.Scope, scopeReuseWorktree), Branch: operator.ScopeString(it.Scope, scopeReuseBranch)}
+	if left != (Leftover{}) {
+		if err := e.reuseLeftover(ctx, &req, left); err != nil {
 			e.escalate(id, err.Error())
 			return
 		}
@@ -248,6 +249,7 @@ func (e *engine) launchWithPolicy(ctx context.Context, it operator.TrackedItem, 
 		if clearUnopened {
 			e.clearSpawning(id, respawn)
 		}
+		e.recordFailedWorktree(id, err)
 		e.escalate(id, spawnFailure(req, err))
 	case err != nil:
 		e.escalate(id, "spawn: "+err.Error())
@@ -255,6 +257,10 @@ func (e *engine) launchWithPolicy(ctx context.Context, it operator.TrackedItem, 
 		e.act(action, id, fmt.Sprintf("%s in %s", res.PaneID, req.Session))
 	}
 }
+
+// wtInitFailed is wt create's exit code for an init script that failed after
+// the worktree was made.
+const wtInitFailed = 7
 
 // spawnFailure words an escalation for a spawn that opened no window. A failed
 // `wt create` carries wt's exit code: 3 is a failed fetch, 2 an unresolvable
@@ -271,10 +277,37 @@ func spawnFailure(req SpawnRequest, err error) string {
 		return "wt create --fetch failed, spawn stopped and the item stays pending: " + wtErr.Message
 	case wtErr.Code == 2 && req.BaseRef != "":
 		return fmt.Sprintf("%s could not be resolved after the fetch (is the branch on origin? push it before stacking): %s", req.BaseRef, wtErr.Message)
-	case wtErr.Code == 7 && wtErr.KeptPath() != "":
-		return fmt.Sprintf("wt init failed; worktree %s was kept and the item stays pending — remove it (wt delete %s) before the retry: %s", wtErr.KeptPath(), filepath.Base(wtErr.KeptPath()), wtErr.Message)
+	case wtErr.Code == wtInitFailed && wtErr.KeptPath() != "":
+		return fmt.Sprintf("wt init failed; worktree %s was kept and the item stays pending — remove it (%s) before the retry: %s", wtErr.KeptPath(), removeWorktreeCmd(wtErr.KeptPath(), req.CheckoutBranch != ""), wtErr.Message)
 	}
 	return "spawn failed: " + err.Error()
+}
+
+// removeWorktreeCmd is the command that removes the worktree at path. wt also
+// deletes a branch named like the worktree, on origin too, so keepBranch is for
+// one that holds an agent's commits.
+func removeWorktreeCmd(path string, keepBranch bool) string {
+	cmd := "wt delete " + filepath.Base(path)
+	if keepBranch {
+		cmd += " --branch false"
+	}
+	return cmd
+}
+
+// recordFailedWorktree keeps the path of a worktree whose init failed, so that
+// neither a respawn nor a retry opens an agent in it: it is half prepared until
+// a human removes it.
+func (e *engine) recordFailedWorktree(id string, err error) {
+	var wtErr *riff.WtCreateError
+	if !errors.As(err, &wtErr) || wtErr.Code != wtInitFailed {
+		return
+	}
+	if err := e.patch(id, func(it *operator.TrackedItem) {
+		delete(it.Scope, scopeReuseWorktree)
+		it.Scope[scopeFailedWorktree] = wtErr.KeptPath()
+	}); err != nil {
+		e.escalate(id, "failed worktree not recorded: "+err.Error())
+	}
 }
 
 // clearSpawning withdraws the marker of a launch that opened no window. A
@@ -542,6 +575,7 @@ func (e *engine) attach(ctx context.Context, it operator.TrackedItem, repo strin
 			return errItemRemoved
 		}
 		item.Pane, item.Session, item.Worktree, item.Spawning = res.PaneID, session, res.WorktreePath, ""
+		item.FailedWorktree = ""
 		if res.Branch != "" {
 			item.Branch = res.Branch
 		}
@@ -606,6 +640,10 @@ func (e *engine) respawn(ctx context.Context, st *operator.State, it operator.Tr
 	wt, err := e.worktreeForBranch(ctx, repo, branch)
 	if err != nil {
 		e.escalate(id, err.Error())
+		return
+	}
+	if wt != "" && samePath(wt, operator.ScopeString(it.Scope, scopeFailedWorktree)) {
+		e.escalate(id, fmt.Sprintf("the setup of worktree %s failed, so no agent is opened in it — remove it (%s)", wt, removeWorktreeCmd(wt, true)))
 		return
 	}
 	prompt, err := e.buildPrompt(ctx, it, repo, session, e.defaultBranch(ctx, repo, id), stackedBase)

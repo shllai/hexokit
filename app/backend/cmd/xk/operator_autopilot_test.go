@@ -636,8 +636,8 @@ func TestAutopilotHelpDescribesTheQueueOnlyEngine(t *testing.T) {
 			"xk operator autopilot resume <id>",
 		},
 		"rm": {
-			"unspawned queue item", "any other id, including a pr's, is an unknown id",
-			"2  usage error (unknown id, spawned or spawning item, or unfinished dependents)",
+			"queue item with no pane", "any other id, including a pr's, is an unknown id",
+			"2  usage error (unknown id, spawned item, or unfinished dependents)",
 		},
 		"resume": {
 			"skipped or paused", "neither skipped nor paused",

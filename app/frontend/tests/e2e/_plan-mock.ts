@@ -43,10 +43,27 @@ function card(key: string, question: string, options: string[], upstream: Upstre
   };
 }
 
-export type PlanStub = { answers: { key: string; result: string }[]; chartBodies: unknown[] };
+export type PlanStub = {
+  answers: { key: string; result: string }[];
+  moves: { key: string; state: string }[];
+  chartBodies: unknown[];
+};
 
-/** `failFirst` rejects the first answer with that message. */
-export async function mockPlan(page: Page, failFirst?: string): Promise<PlanStub> {
+/** A stuck agent, which offers retry and cancel instead of an answer. */
+const STUCK = {
+  ...card("X-4", "The build agent stopped", []),
+  kind: "build",
+  type: "stuck_agent",
+  reason: "autopilot escalated: pane died",
+  actions: ["retry", "cancel", "chart"],
+};
+
+/** `failFirst` rejects the first answer with that message; `stuckFirst` puts a
+ *  stuck agent ahead of the decisions. */
+export async function mockPlan(
+  page: Page,
+  { failFirst, stuckFirst }: { failFirst?: string; stuckFirst?: boolean } = {},
+): Promise<PlanStub> {
   let cards = [
     card("X-1", "Where should the queue live?", ["Top bar", "Sidebar"], [
       {
@@ -59,9 +76,10 @@ export async function mockPlan(page: Page, failFirst?: string): Promise<PlanStub
     card("X-2", "Which key skips a card?", ["S", "Tab"]),
     card("X-3", "Who signs off the launch?", []),
   ];
+  if (stuckFirst) cards.unshift(STUCK);
   let failure = failFirst;
   let gen = 0;
-  const stub: PlanStub = { answers: [], chartBodies: [] };
+  const stub: PlanStub = { answers: [], moves: [], chartBodies: [] };
   const counts = () => ({
     needs_you: cards.length,
     ai_ready: 0,
@@ -108,6 +126,13 @@ export async function mockPlan(page: Page, failFirst?: string): Promise<PlanStub
       return;
     }
     stub.answers.push({ key, result: route.request().postDataJSON().result });
+    cards = cards.filter((c) => c.key !== key);
+    await route.fulfill({ json: { woke: [{ workspace: SERVER, loop: true }], unreadable: [] } });
+    emitPlans(++gen, ["abc"]);
+  });
+  await page.route("**/api/plans/abc/issues/*/state", async (route) => {
+    const key = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    stub.moves.push({ key, state: route.request().postDataJSON().state });
     cards = cards.filter((c) => c.key !== key);
     await route.fulfill({ json: { woke: [{ workspace: SERVER, loop: true }], unreadable: [] } });
     emitPlans(++gen, ["abc"]);

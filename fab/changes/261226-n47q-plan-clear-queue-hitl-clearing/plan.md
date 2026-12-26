@@ -17,7 +17,7 @@
 - **AND** a Needs Input issue without a kind is `stuck_agent` without `retry`
 
 #### R2: Question and options from Markdown
-The question MUST come from `## Question`, else the description, else the title. Options MUST follow the five-step order in intake § 1, first match wins, with `recommended` and `source` set. Malformed text MUST degrade to fewer or no options, never to an error or a wrong recommendation.
+The question MUST come from `## Question`, else the description, else the title. Options MUST follow the five-step order in intake § 1, first match wins, with `recommended` and `source` set. Malformed text MUST degrade to fewer or no options, never to an error or a wrong recommendation. Within the source that supplies the options, marks and `Recommendation:` lines that disagree MUST yield no recommendation, and so MUST upstream results that recommend different things. A line names an option only when its whole label matches, up to sentence punctuation or the end. An option built from a `Recommendation:` line alone, with no `## Options` list, MUST be offered with its source but MUST NOT be marked recommended or preselected: free text has to be picked. Text that opens with an unambiguous placeholder (`TBD`, `to be decided`, `not decided`, `no recommendation` and similar) MUST NOT become an option or a recommendation, whatever follows. A word that can also be a real answer (`none`, `pending`, `unknown`) is a placeholder only when a list item gives it no detail. In a `Recommendation:` line such a word is a real answer when the card lists an option of that name. A line that opens with the label of the option marked `(recommended)` and goes on with a reason (because, since, due to) agrees with the mark.
 
 - **GIVEN** a decision whose upstream `## Result` has an `## Options` list with one `(recommended)` item
 - **WHEN** its own description has no options
@@ -66,12 +66,13 @@ After a successful `answer` or `state`, the daemon MUST write the wake marker fi
 - **THEN** it runs after the first finishes
 
 #### R8: Retry of a dead attempt
-`Tick` MUST drop the unfinished, escalated queue item of a **Ready** AI issue when its pane is gone, then dispatch the issue normally in the same pass. With a live pane, the existing repair to In Progress MUST still apply. `autopilot.Remove` MUST keep its behavior; a separate operation drops a spawned item and MUST refuse when its pane is alive or its liveness cannot be read. A dry run MUST NOT drop anything.
+`Tick` MUST drop the unfinished, escalated queue item of a **Ready** AI issue when its pane is gone, then dispatch the issue normally in the same pass. With a live pane, the existing repair to In Progress MUST still apply. `autopilot.Remove` MUST keep refusing an item that has a pane, but accepts an interrupted spawn, which nothing else can clear; a separate operation drops a spawned item and MUST refuse when its pane is alive or its liveness cannot be read. A dry run MUST NOT drop anything. The new attempt MAY reuse a worktree or branch only when this workspace's engine recorded it for the attempt it just dropped, and MUST NOT reuse one in which a live pane is working. Every other dispatch MUST ask for a new worktree. An attempt whose worktree setup failed MUST NOT be resumed silently in the half-prepared worktree, by a retry or by the engine's own respawn. A refusal that will not clear by itself MUST be found before the issue is claimed and MUST move it to Needs Input with the reason and a remedy that works and warns of any work it would delete; a refusal the next tick can resolve (a busy queue, unreadable panes, a queue that changed meanwhile) leaves it Ready with a warning. Releasing a claim MUST NOT overwrite a state set by someone else meanwhile.
 
 - **GIVEN** an escalated issue whose tab is closed
 - **WHEN** a human moves it to Ready and a tick runs
 - **THEN** the old item is dropped and a new tab is dispatched with the same `plan-<key>` id
 - **AND** when the pane snapshot failed, nothing is dropped and a warning is reported
+- **AND** a second workspace bound to the same plan never opens an agent in the first one's worktree
 
 ### Plan Machine: notifications
 
@@ -124,14 +125,14 @@ The Clear Queue drawer MUST be a right side drawer on desktop and a full-screen 
 - **THEN** the markup appears as text and no element is created
 
 #### R15: Sweep behavior
-**Save & Next** MUST advance at once and send in the background. A failed save MUST bring the card back with its error and the typed text. A refetch MUST NOT replace the card being read or its draft; it drops cards cleared elsewhere and appends new ones. **Skip** moves the card to the end. **Chart in Tab** opens the returned tab and closes the drawer. A **Released** line MUST list issues that started since the drawer opened. A `loop: false` wake MUST show one notice.
+**Save & Next** MUST advance at once and send in the background. One gesture MUST answer at most one card: a double click, a double tap or a held key MUST NOT act on the card that follows. A failed save MUST bring the card back with its error and the typed text. A refetch MUST NOT replace the card being read or its draft; it drops cards cleared elsewhere and appends new ones. A list or detail that briefly lacks the plan MUST NOT reset the sweep; only a different plan does. **Skip** moves the card to the end. **Chart in Tab** opens the returned tab and closes the drawer. A **Released** line MUST list issues that started since the drawer opened. A `loop: false` wake MUST show one notice.
 
 - **GIVEN** the human is typing on card 2
 - **WHEN** a `plans` event reports that card 3 was answered elsewhere and card 4 is new
 - **THEN** card 2 and its text stay, card 3 is gone and card 4 is last
 
 #### R16: Keyboard and palette
-Drawer keys MUST be `1`–`9`, `Cmd/Ctrl+Enter`, `Esc`, and `S`/`C` outside text fields. The palette MUST offer `Plan: Clear queue` when a plan is bound and `Plan: Save and next`, `Plan: Skip blocker`, `Plan: Chart in tab` while the drawer is open.
+Drawer keys MUST be `1`–`9`, `Cmd/Ctrl+Enter`, `Esc`, and `S`/`C` outside text fields. The palette MUST offer `Plan: Clear queue` when a plan is bound and `Plan: Save and next`, `Plan: Skip blocker`, `Plan: Chart in tab`, `Plan: Retry agent` and `Plan: Cancel issue` while the drawer is open. Cancel from the palette MUST ask for the same confirmation as the button.
 
 - **GIVEN** focus in the custom answer box
 - **WHEN** the human types `s`
@@ -185,7 +186,7 @@ Tests and recordings MUST use a fake Linear endpoint or mocked routes, never the
 ### Phase 1: Shared backend core
 
 - [x] T001 Add `app/backend/internal/planmachine/blocker.go` with `BlockerType`, `BlockerAction`, `BlockerCard`, `BlockerOption`, `UpstreamResult` and `ClearQueue`, reusing `directUpstream` from `prompt.go`; table tests in `blocker_test.go` for every type and action set <!-- R1 -->
-- [x] T002 Add question and option parsing (`app/backend/internal/planmachine/options.go`, `options_test.go`): section lookup, list items with label/detail split, `(recommended)`, `Recommendation:` lines, gate default, malformed input <!-- R2 -->
+- [x] T002 Add question and option parsing (`app/backend/internal/planmachine/options.go`, `options_test.go`): section lookup, list items with label/detail split, `(recommended)`, `Recommendation:` lines, gate default, malformed input <!-- R2 --> <!-- rework: free-text recommendations preselected; see R2 -->
 - [x] T003 [P] Extend the completion rule in `app/backend/internal/planmachine/prompt.go` for `research`/`prototype` issues that block a `decision`; extend `prompt_test.go` <!-- R3 -->
 - [x] T004 Move the answer sequence from `app/backend/api/plans.go` to `app/backend/internal/planmachine/answer.go` as `RecordAnswer` with typed errors; map them back to the same statuses in `api/plans.go`; delete the old helpers; move or add unit tests for a failure at each step <!-- R4 -->
 - [x] T005 Add `clear_queue` to the detail in `app/backend/api/plans_view.go` with a handler test, and document the field and card shape in `docs/specs/api.md` § Plans <!-- R5 -->
@@ -194,31 +195,31 @@ Tests and recordings MUST use a fake Linear endpoint or mocked routes, never the
 
 - [x] T006 Add the per-workspace tick lock around `runBoundWorkspacePlanTick` in `app/backend/cmd/xk/plan_tick.go`; test that same-workspace ticks serialize and different ones do not <!-- R7 -->
 - [x] T007 Add the coalesced kick: a hook on `api.Server` called after the marker write in `handlePlanAnswer` and `handlePlanState` (`app/backend/api/plans.go`), wired in `app/backend/cmd/xk/serve.go`, bounded by a timeout, detached from the request and stopped on daemon shutdown; honor muted loops and `cron_ticker`; tests for coalescing, not waiting, muted, ticker off and no loop entry <!-- R6 -->
-- [x] T008 Add `RemoveDead` (or a better-fitting name) in `app/backend/internal/autopilot/rm.go` with tests for dead, live, unreadable, unspawned and finished items <!-- R8 -->
-- [x] T009 Use it in `app/backend/internal/planmachine/tick.go` for Ready AI issues with a dead escalated item, through a new `Env` function wired in `plan_tick.go`; check how re-dispatch treats the first attempt's surviving branch and worktree and handle it; tests for dead, live and unreadable panes and dry run <!-- R8 -->
+- [x] T008 Add `RemoveDead` (or a better-fitting name) in `app/backend/internal/autopilot/rm.go` with tests for dead, live, unreadable, unspawned and finished items <!-- R8 --> <!-- rework: failed setup must be remembered on the item; see R8 -->
+- [x] T009 Use it in `app/backend/internal/planmachine/tick.go` for Ready AI issues with a dead escalated item, through a new `Env` function wired in `plan_tick.go`; check how re-dispatch treats the first attempt's surviving branch and worktree and handle it; tests for dead, live and unreadable panes and dry run <!-- R8 --> <!-- rework: refusals that never clear, and claim release; see R8 -->
 - [x] T010 Add quiescence and re-surface notifications in `tick.go` and `dedupe.go`; give `Env.Notify` the deep link and send it through `sendNotifyWithURL`; keep dry runs from marking keys; tests for each scenario in R9 <!-- R9 -->
 
 ### Phase 3: CLI
 
 - [x] T011 Add `xk plan inbox`, `answer` and `chart` in `app/backend/cmd/xk/plan_clear.go`, with a small daemon client over `resolveOrigin` and the fallback rules; register them in `plan.go`; tests over a fake daemon and fake Linear for each fallback case <!-- R10 -->
-- [x] T012 Add `xk plan clear` (`app/backend/cmd/xk/plan_clear_sweep.go`): card rendering, prompt loop over injected input and output, TTY guard; scripted sweep tests including failed write, external clear, cancel confirmation and end of input <!-- R11 -->
+- [x] T012 Add `xk plan clear` (`app/backend/cmd/xk/plan_clear_sweep.go`): card rendering, prompt loop over injected input and output, TTY guard; scripted sweep tests including failed write, external clear, cancel confirmation and end of input <!-- R11 --> <!-- rework: no test for retry or a successful chart in the sweep -->
 - [x] T013 Check the new verbs against the toolkit standards (`shll standards principles`, `help-dump`, `skill`); update `docs/site/skill.md` and any command inventory tests that cover `xk plan`; confirm no MCP row is added <!-- R11 -->
 
 ### Phase 4: Frontend
 
 - [x] T014 Add plan types and calls to `app/frontend/src/api/client.ts` with tests; add the `plans` generation context to `src/contexts/session-context.tsx` and `emitPlans` to `tests/e2e/_state-socket-mock.ts` <!-- R12 -->
-- [x] T015 Add `app/frontend/src/hooks/use-plan.ts` (current workspace's plan, detail only while open, refetch on event and reconnect, stale responses ignored) with tests <!-- R12 -->
+- [x] T015 Add `app/frontend/src/hooks/use-plan.ts` (current workspace's plan, detail only while open, refetch on event and reconnect, stale responses ignored) with tests <!-- R12 --> <!-- rework: a list without the workspace resets the sweep; see R15 -->
 - [x] T016 Add the pill as a `rightItems` entry in `src/components/top-bar.tsx` with compact forms, `dropLast` and a menu row; unit tests for amber, green, neutral and unbound <!-- R13 -->
-- [x] T017 Add the sweep reducer `src/components/plan-clear-queue/sweep.ts` (order, drafts, skip, optimistic save, failure return, refetch merge, released list) with tests <!-- R15 -->
-- [x] T018 Add the drawer and card in `src/components/plan-clear-queue/`, lazy-loaded, with `useFocusTrap`, `useOccludes`, an `html: false` Markdown renderer, cancel confirmation, empty state and notices; component tests including the HTML-as-text case <!-- R14 R15 -->
+- [x] T017 Add the sweep reducer `src/components/plan-clear-queue/sweep.ts` (order, drafts, skip, optimistic save, failure return, refetch merge, released list) with tests <!-- R15 --> <!-- rework: double activation and reset rules; see R15 -->
+- [x] T018 Add the drawer and card in `src/components/plan-clear-queue/`, lazy-loaded, with `useFocusTrap`, `useOccludes`, an `html: false` Markdown renderer, cancel confirmation, empty state and notices; component tests including the HTML-as-text case <!-- R14 R15 --> <!-- rework: double click answers two cards; a failed save after switching plans is silent; no retry test -->
 - [x] T019 Add the `?plan=queue` search param next to `?settings=` (`src/router.tsx`, `src/app.tsx`), open and close through it, and navigate for Chart in Tab <!-- R14 -->
-- [x] T020 Add drawer keys and `src/lib/palette/plan.ts`, wired where the other palette builders are; tests, including letters typed in a text field <!-- R16 -->
+- [x] T020 Add drawer keys and `src/lib/palette/plan.ts`, wired where the other palette builders are; tests, including letters typed in a text field <!-- R16 --> <!-- rework: Retry and Cancel issue missing from the palette; see R16 -->
 
 ### Phase 5: Verification
 
-- [x] T021 Add `app/frontend/tests/e2e/plan-clear-queue.spec.ts` (pill, three-card sweep, failed save, chart navigation, palette) at desktop and 375px, with JSDoc Proves/Steps comments; run it through `just test-e2e "plan-clear-queue"` <!-- R13 R14 R15 R16 -->
+- [x] T021 Add `app/frontend/tests/e2e/plan-clear-queue.spec.ts` (pill, three-card sweep, failed save, chart navigation, palette) at desktop and 375px, with JSDoc Proves/Steps comments; run it through `just test-e2e "plan-clear-queue"` <!-- R13 R14 R15 R16 --> <!-- rework: cover double click, retry and the two new palette entries -->
 - [x] T022 Add `app/frontend/tests/demo/plan-clear-queue.demo.ts` and `app/backend/tests/demo/plan-clear.demo`; point the rig's `xk` at a fake Linear by linking `main.planEndpoint` in `build_cli` (`scripts/demo.sh`), never by an environment variable; run both once and `just test-demo` <!-- R17 -->
-- [x] T023 Run the qualification checks that apply, one at a time: `just lint`, `just test-backend` and `just test-backend-race` for the touched packages, frontend type check and `just test-frontend` for the touched files; fix failures <!-- R17 -->
+- [x] T023 Run the qualification checks that apply, one at a time: `just lint`, `just test-backend` and `just test-backend-race` for the touched packages, frontend type check and `just test-frontend` for the touched files; fix failures <!-- R17 --> <!-- rework: rerun the targeted checks for the reworked parts -->
 
 ## Execution Order
 
@@ -231,66 +232,75 @@ Tests and recordings MUST use a fake Linear endpoint or mocked routes, never the
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `ClearQueue` returns every human-frontier item once, in frontier order, with the type and actions from the intake table, and both the API and the CLI use it
-- [ ] A-002 R2: Options, recommendation and source follow the documented order for each source, with tests per source
-- [ ] A-003 R3: Only `research`/`prototype` packets that block a `decision` carry the options instruction
-- [ ] A-004 R4: `planmachine.RecordAnswer` is the only implementation of the answer sequence
-- [ ] A-005 R5: `clear_queue` is served by the detail and refresh routes and documented in `docs/specs/api.md`
-- [ ] A-006 R6: A successful `answer` or `state` starts a background tick per bound workspace after the marker is written
-- [ ] A-007 R8: A Ready issue with a dead escalated attempt is dispatched again in one pass
-- [ ] A-008 R9: Entering quiescence and a re-surfaced blocker each notify once, with a link that opens the drawer
-- [ ] A-009 R10: `inbox`, `answer` and `chart` work with `--json`, `-L` and an explicit project
-- [ ] A-010 R11: `clear` completes a scripted sweep using every action
-- [ ] A-011 R12: Plan data refetches on the `plans` event and on reconnect, with no timer
-- [ ] A-012 R13: The pill shows the four states correctly and opens the drawer
-- [ ] A-013 R14: The drawer opens from the pill, the palette and `?plan=queue`, as a side drawer on desktop and a full-screen sheet at 375px
-- [ ] A-014 R15: Save & Next, Skip, Chart in Tab, the Released line and the loop notice work as specified
-- [ ] A-015 R16: Every drawer action is reachable by keyboard and from the palette
-- [ ] A-016 R17: Demo specs exist and run against mocks or the fake endpoint only
+- [x] A-001 R1: `ClearQueue` returns every human-frontier item once, in frontier order, with the type and actions from the intake table, and both the API and the CLI use it
+- [x] A-002 R2: Options, recommendation and source follow the documented order for each source, with tests per source
+- [x] A-003 R3: Only `research`/`prototype` packets that block a `decision` carry the options instruction
+- [x] A-004 R4: `planmachine.RecordAnswer` is the only implementation of the answer sequence
+- [x] A-005 R5: `clear_queue` is served by the detail and refresh routes and documented in `docs/specs/api.md`
+- [x] A-006 R6: A successful `answer` or `state` starts a background tick per bound workspace after the marker is written
+- [x] A-007 R8: A Ready issue with a dead escalated attempt is dispatched again in one pass
+- [x] A-008 R9: Entering quiescence and a re-surfaced blocker each notify once, with a link that opens the drawer
+- [x] A-009 R10: `inbox`, `answer` and `chart` work with `--json`, `-L` and an explicit project
+- [x] A-010 R11: `clear` completes a scripted sweep using every action
+- [x] A-011 R12: Plan data refetches on the `plans` event and on reconnect, with no timer
+- [x] A-012 R13: The pill shows the four states correctly and opens the drawer
+- [x] A-013 R14: The drawer opens from the pill, the palette and `?plan=queue`, as a side drawer on desktop and a full-screen sheet at 375px
+- [x] A-014 R15: Save & Next, Skip, Chart in Tab, the Released line and the loop notice work as specified
+- [x] A-015 R16: Every drawer action is reachable by keyboard and from the palette
+- [x] A-016 R17: Demo specs exist and run against mocks or the fake endpoint only
 
 ### Behavioral Correctness
 
-- [ ] A-017 R4: The `answer` route's statuses, body and retry behavior are unchanged
-- [ ] A-018 R5: `human_queue` is unchanged
-- [ ] A-019 R8: `autopilot.Remove` still refuses a spawned item, and a live pane is still repaired to In Progress
+- [x] A-017 R4: The `answer` route's statuses, body and retry behavior are unchanged
+- [x] A-018 R5: `human_queue` is unchanged
+- [x] A-019 R8: `autopilot.Remove` still refuses a spawned item, and a live pane is still repaired to In Progress — **Verified against the revised R8: `Remove` refuses an item with a pane and accepts an interrupted spawn**
 
 ### Scenario Coverage
 
-- [ ] A-020 R6: A test shows that rapid answers produce at most one running and one pending tick, and that the last answer is covered
-- [ ] A-021 R7: A test shows that two ticks of one workspace never overlap
-- [ ] A-022 R15: Tests cover a refetch while a draft is being typed and a failed save returning with its text
-- [ ] A-023 R14: A Playwright spec covers the sweep at desktop and 375px
+- [x] A-020 R6: A test shows that rapid answers produce at most one running and one pending tick, and that the last answer is covered
+- [x] A-021 R7: A test shows that two ticks of one workspace never overlap
+- [x] A-022 R15: Tests cover a refetch while a draft is being typed and a failed save returning with its text
+- [x] A-023 R14: A Playwright spec covers the sweep at desktop and 375px
 
 ### Edge Cases & Error Handling
 
-- [ ] A-024 R6: No kick runs for a muted loop or with the cron ticker off, and shutdown does not leave a kick running
-- [ ] A-025 R8: An unreadable pane snapshot never drops a queue item
-- [ ] A-026 R10: A daemon `404` for an unknown issue is reported and does not trigger a direct write
-- [ ] A-027 R11: `clear` without a TTY, and at end of input, exits cleanly without writing anything unconfirmed
-- [ ] A-028 R13: An unknown count is never shown as green
+- [x] A-024 R6: No kick runs for a muted loop or with the cron ticker off, and shutdown does not leave a kick running
+- [x] A-025 R8: An unreadable pane snapshot never drops a queue item
+- [x] A-026 R10: A daemon `404` for an unknown issue is reported and does not trigger a direct write
+- [x] A-027 R11: `clear` without a TTY, and at end of input, exits cleanly without writing anything unconfirmed
+- [x] A-028 R13: An unknown count is never shown as green
 
 ### Code Quality
 
-- [ ] A-029 Pattern consistency: New code follows naming and structural patterns of surrounding code
-- [ ] A-030 No unnecessary duplication: Existing utilities reused where applicable, including `Capacity`, `ResolveRepoRoot`, `BuildChartPacket`, `directUpstream` and the frontend API client
-- [ ] A-031 Closed sets: New closed sets are named types with constants; switches over them pass `exhaustive`
-- [ ] A-032 Type narrowing: Frontend code prefers guards and discriminated unions over `as` casts
-- [ ] A-033 Durable first: Every acknowledged write is in Linear or on disk before the response
-- [ ] A-034 Focused functions: No new function over 50 lines without a clear reason, and no magic strings or numbers
-- [ ] A-035 Tests: Every new behavior has tests, and UI behavior has Playwright coverage
-- [ ] A-036 Comments: Comments state constraints and never narrate code or cite change IDs or PR numbers
-- [ ] A-037 No client polling and no new routes, settings or environment variables
+- [x] A-029 Pattern consistency: New code follows naming and structural patterns of surrounding code
+- [x] A-030 No unnecessary duplication: Existing utilities reused where applicable, including `Capacity`, `ResolveRepoRoot`, `BuildChartPacket`, `directUpstream` and the frontend API client
+- [x] A-031 Closed sets: New closed sets are named types with constants; switches over them pass `exhaustive`
+- [x] A-032 Type narrowing: Frontend code prefers guards and discriminated unions over `as` casts
+- [x] A-033 Durable first: Every acknowledged write is in Linear or on disk before the response
+- [x] A-034 Focused functions: No new function over 50 lines without a clear reason, and no magic strings or numbers
+- [x] A-035 Tests: Every new behavior has tests, and UI behavior has Playwright coverage
+- [x] A-036 Comments: Comments state constraints and never narrate code or cite change IDs or PR numbers
+- [x] A-037 No client polling and no new routes, settings or environment variables
 
 ### Security
 
-- [ ] A-038 R14: Issue text cannot inject HTML or script into the drawer
-- [ ] A-039 R10: The Linear API key never appears in CLI output, logs, errors or the demo transcript
+- [x] A-038 R14: Issue text cannot inject HTML or script into the drawer
+- [x] A-039 R10: The Linear API key never appears in CLI output, logs, errors or the demo transcript
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change leaves no existing code redundant; the earlier candidates (`maxPlanGistBytes`, `refetch` in `use-plan.ts`) are removed
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/planmachine/tick.go:526` (`releaseClaim`) — a failed read is tried again, but a failed write to Ready is not, and its warning does not say what to do: the issue stays In Progress with no queue item, never dispatched and never shown to the human
+- should-fix — `app/backend/internal/autopilot/repo.go:209` (`reuseLeftover`) — the advice for a branch held by another worktree (`wt delete … --branch false`) does not say that uncommitted changes there are lost; the worktree can be a human's own
 
 ## Assumptions
 
@@ -302,15 +312,18 @@ Tests and recordings MUST use a fake Linear endpoint or mocked routes, never the
 | 4 | Confident | An unreadable pane snapshot blocks the retry drop | Treating it as dead could start a second agent beside a live one | S:55 R:80 A:90 D:80 |
 | 5 | Confident | Skipped cards return at the end of the drawer's sweep; the CLI may offer them once more or report them | The intake fixes the drawer's behavior and leaves the CLI's open | S:50 R:90 A:75 D:60 |
 | 6 | Confident | Options are offered only on cards that take an answer, and a gate's implicit `Approve` is never marked recommended | A sign-off should be picked, not accepted by pressing Enter | S:50 R:85 A:75 D:65 |
-| 7 | Confident | Conflicting recommendation marks in a description yield no recommendation | Guessing which one the author meant would preselect a wrong answer | S:45 R:90 A:80 D:70 |
+| 7 | Confident | A recommendation is preselected only when everything said agrees: a `Recommendation:` line naming no option counts as disagreement, and a description that recommends outranks its upstream results for the options it lists | R2 asks for none over a wrong one; the decision's author writes the description after reading the research | S:65 R:90 A:80 D:70 |
 | 8 | Confident | A card that is both a scope exception and a stuck agent is a scope exception, with no Retry | Retrying would dispatch the same out-of-scope work again | S:50 R:80 A:75 D:65 |
 | 9 | Confident | `xk plan answer` and `chart` take the plan as `--project`, since the positional argument is the issue key | Follows the other verbs' default of the workspace's bound plan | S:55 R:85 A:80 D:70 |
 | 10 | Confident | A one-line CLI answer is recorded as an `Outcome` bullet; longer Markdown is written as given | Matches what the drawer records while leaving authored results intact | S:50 R:85 A:75 D:65 |
 | 11 | Confident | The CLI writes to Linear directly only when the daemon cannot take the write (no listener, no plan routes, no key), never after a timeout | A timed-out write may have happened, and repeating it could double the comment | S:55 R:70 A:85 D:75 |
-| 12 | Tentative | Retry reuses the dead attempt's worktree or branch and does not run init or prepare again | `wt create` refuses a taken name; reuse keeps the earlier work, but a worktree whose init failed stays half set up | S:35 R:70 A:60 D:50 |
-| 13 | Tentative | Retry does not special-case a closed PR, and a refused drop leaves the issue Ready with a warning | R8 covers dead attempts only; a PR closed unmerged can send the issue back to Needs Input | S:35 R:75 A:60 D:50 |
+| 12 | Confident | Retry reuses only the worktree or branch the dropped item recorded, without init or prepare, and refuses when a pane of any tmux server works there; a failed init forgets the recorded path; the dead item is dropped only at dispatch | R8 limits reuse to the record; another workspace is another tmux server, and dropping earlier would lose the record while capacity holds the retry | S:70 R:70 A:75 D:65 |
+| 13 | Tentative | Retry does not special-case a closed PR | R8 covers dead attempts only; a PR closed unmerged can send the issue back to Needs Input | S:35 R:75 A:60 D:50 |
 | 14 | Confident | The push names the first blocker of the human frontier, plus `new: KEY` when a different one just appeared | One push per pass has to carry both the most valuable item and the news | S:55 R:90 A:75 D:65 |
 | 15 | Confident | The open drawer counts as a dialog for URL write-back, and `?plan=queue` survives app-layout navigations like `?settings=` | A tab opened by the next wave must not move the page under the sweep | S:45 R:90 A:80 D:70 |
-| 16 | Confident | The palette offers all three drawer verbs whenever the drawer is open; one the card does not allow does nothing | R16 ties them to the drawer being open | S:65 R:95 A:80 D:70 |
+| 16 | Confident | Save, Skip and Chart stay in the palette whenever the drawer is open and do nothing on a card that does not allow them; Retry and Cancel issue are listed only for a card that does | R16 names both behaviors | S:70 R:95 A:80 D:70 |
+| 17 | Confident | A card takes actions 400 ms after it appears, and the second click of a double click is ignored | Longer than a double tap, shorter than reading a card; the click count covers a slower double-click setting | S:50 R:95 A:75 D:65 |
+| 18 | Confident | `autopilot rm` accepts an interrupted spawn | Its escalation already sends the human to remove the item, and no command could; `wt` refuses a taken worktree name, so a missed tab is not doubled | S:50 R:80 A:80 D:70 |
+| 19 | Confident | An option read from a `Recommendation:` line alone is offered but not preselected, with its origin in `detail` | Free text cannot be told from a hedge reliably, and a wrong preselection records a decision and marks the issue Done | S:55 R:90 A:80 D:70 |
 
-16 assumptions (0 certain, 14 confident, 2 tentative).
+19 assumptions (0 certain, 18 confident, 1 tentative).
