@@ -1,0 +1,3022 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHL-5 · /plan/$id Design Mock — HexoKit Plan Machine</title>
+<style>
+  :root, html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1117;
+    --chrome: #1a1b1f;
+    --chrome-raised: #222327;
+    --sidebar: #141720;
+    --card: #171b24;
+    --card-2: #1f2533;
+    --inset: #0a0c12;
+    --well: #303135;
+    --tp: #e8eaf0;
+    --ts: #8c95a8;
+    --tm: #626b7e;
+    --border: #3a4258;
+    --border-dim: rgba(69, 77, 102, 0.52);
+    --accent: #5b8af0;
+    --accent-bright: #82a8f7;
+    --green: #22c55e;
+    --yellow: #facc15;
+    --amber: #f59e0b;
+    --purple: #c084fc;
+    --blue: #60a5fa;
+    --cyan: #22d3ee;
+    --red: #f87171;
+    --indigo: #818cf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --well-shadow: inset 0 1.5px 2.5px rgba(0, 0, 0, 0.55);
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f8f9fb;
+    --chrome: #e9eaeb;
+    --chrome-raised: #dedee0;
+    --sidebar: #f0f2f6;
+    --card: #ffffff;
+    --card-2: #f2f4f8;
+    --inset: #e8eaef;
+    --well: #d6d6d7;
+    --tp: #1a1d24;
+    --ts: #525c6e;
+    --tm: #778195;
+    --border: #c7cedb;
+    --border-dim: rgba(164, 173, 190, 0.65);
+    --accent: #4a7ae8;
+    --accent-bright: #3b66d6;
+    --green: #16a34a;
+    --yellow: #b07d02;
+    --amber: #c2650a;
+    --purple: #9333ea;
+    --blue: #2563eb;
+    --cyan: #0e7490;
+    --red: #dc2626;
+    --indigo: #4f46e5;
+    --well-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--tp);
+    font: 13px/1.5 var(--sans);
+    padding: 0 20px 84px;
+  }
+  code, .mono { font-family: var(--mono); }
+  code {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 11.5px;
+  }
+  .wrap { max-width: 1380px; margin: 0 auto; }
+
+  /* Study Top Toolbar */
+  .study-bar {
+    position: sticky;
+    top: 0;
+    z-index: 80;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border-dim);
+    margin: 0 -20px 18px;
+    padding: 9px 20px;
+  }
+  .study-bar-inner {
+    max-width: 1380px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .study-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font: 700 13px var(--mono);
+  }
+  .study-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+  .ctl {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 11.5px/1 var(--mono);
+    color: var(--ts);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 6px 9px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color .14s, color .14s, background .14s;
+  }
+  .ctl:hover:not(:disabled) { color: var(--tp); border-color: var(--accent); }
+  .ctl:disabled { opacity: .45; cursor: not-allowed; }
+  .ctl.on {
+    background: var(--well);
+    border-color: var(--green);
+    color: var(--green);
+    box-shadow: var(--well-shadow);
+  }
+  .ctl.amber { border-color: color-mix(in srgb, var(--amber) 60%, var(--border)); color: var(--amber); background: color-mix(in srgb, var(--amber) 12%, var(--card)); }
+  .ctl.yellow { border-color: color-mix(in srgb, var(--yellow) 65%, var(--border)); color: var(--yellow); background: color-mix(in srgb, var(--yellow) 11%, var(--card)); }
+  .ctl.green { border-color: color-mix(in srgb, var(--green) 60%, var(--border)); color: var(--green); background: color-mix(in srgb, var(--green) 12%, var(--card)); }
+  .ctl.blue  { border-color: color-mix(in srgb, var(--blue) 60%, var(--border)); color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, var(--card)); }
+  .ctl.red   { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); color: var(--red); background: color-mix(in srgb, var(--red) 11%, var(--card)); }
+  .ctl.purple { border-color: color-mix(in srgb, var(--purple) 55%, var(--border)); color: var(--purple); background: color-mix(in srgb, var(--purple) 11%, var(--card)); }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: 600 10.5px/1 var(--mono);
+    padding: 3px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--ts);
+    white-space: nowrap;
+  }
+  /* Bucket semantic chips */
+  .chip.b-HITL_ACTIONABLE  { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 55%, var(--border)); background: color-mix(in srgb, var(--yellow) 13%, var(--card)); }
+  .chip.b-AI_READY         { color: var(--blue);   border-color: color-mix(in srgb, var(--blue) 55%, var(--border));   background: color-mix(in srgb, var(--blue) 12%, var(--card)); }
+  .chip.b-AI_RUNNING       { color: var(--cyan);   border-color: color-mix(in srgb, var(--cyan) 55%, var(--border));   background: color-mix(in srgb, var(--cyan) 12%, var(--card)); }
+  .chip.b-IN_REVIEW        { color: var(--green);  border-color: color-mix(in srgb, var(--green) 55%, var(--border));  background: color-mix(in srgb, var(--green) 12%, var(--card)); }
+  .chip.b-WAITING_CAPACITY { color: var(--amber);  border-color: color-mix(in srgb, var(--amber) 55%, var(--border));  background: color-mix(in srgb, var(--amber) 12%, var(--card)); }
+  .chip.b-BLOCKED          { color: var(--ts);     border-color: var(--border);                                         background: var(--inset); }
+  .chip.b-CONTAINER        { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 55%, var(--border)); background: color-mix(in srgb, var(--purple) 13%, var(--card)); }
+  .chip.b-BACKLOG          { color: var(--tm);     border-color: var(--border-dim);                                     background: var(--inset); }
+  .chip.b-DONE             { color: var(--indigo); border-color: color-mix(in srgb, var(--indigo) 50%, var(--border)); background: color-mix(in srgb, var(--indigo) 12%, var(--card)); }
+  .chip.b-CANCELED         { color: var(--red);    border-color: color-mix(in srgb, var(--red) 45%, var(--border));    background: color-mix(in srgb, var(--red) 10%, var(--card)); }
+
+  .chip.k-decision  { color: var(--yellow); }
+  .chip.k-prototype { color: var(--purple); }
+  .chip.k-research  { color: var(--blue); }
+  .chip.k-build     { color: var(--green); }
+  .chip.k-gate      { color: var(--red); }
+
+  .sec-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 24px 0 11px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .sec-title h2 { margin: 0; font: 700 13.5px var(--mono); }
+  .sec-title .hint { font: 11.5px var(--mono); color: var(--tm); }
+
+  /* HEXOKIT DESKTOP SHELL MOCK */
+  .hk-shell {
+    background: var(--chrome);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 16px 46px rgba(0, 0, 0, 0.42);
+    position: relative;
+  }
+
+  /* Row 1: 32px OS/Global Chrome */
+  .hk-row1 {
+    height: 32px;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 10px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border-dim);
+    padding: 0 8px 0 10px;
+    font: 11px/1 var(--mono);
+  }
+  .hk-r1-left { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .traffic { display: flex; gap: 5px; margin-right: 4px; }
+  .traffic i { width: 9px; height: 9px; border-radius: 50%; display: block; opacity: .78; }
+  .host-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 4px;
+    background: var(--card);
+    border: 1px solid var(--border-dim);
+    color: var(--tp);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .host-sq { width: 8px; height: 8px; border-radius: 2px; background: var(--green); }
+  .hk-r1-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--ts);
+    min-width: 0;
+  }
+  .ws-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border-dim);
+    color: var(--ts);
+    font: 10.5px/1 var(--mono);
+    cursor: pointer;
+    transition: border-color .2s, background .2s, color .2s;
+  }
+  .ws-indicator:hover { border-color: var(--accent); color: var(--tp); }
+  .ws-indicator.flash {
+    border-color: var(--green);
+    background: color-mix(in srgb, var(--green) 16%, var(--card));
+    color: var(--green);
+  }
+  .ws-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 6px var(--green);
+  }
+  .hk-r1-right { display: flex; align-items: center; gap: 5px; }
+
+  .icon-btn {
+    height: 23px;
+    min-width: 24px;
+    padding: 0 7px;
+    border-radius: 4px;
+    border: 1px solid var(--border-dim);
+    background: var(--card);
+    color: var(--ts);
+    font: 11px/1 var(--mono);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .icon-btn:hover { color: var(--tp); border-color: var(--accent); }
+  .icon-btn.on { color: var(--green); border-color: var(--green); background: var(--well); box-shadow: var(--well-shadow); }
+  .icon-btn.plan-pill-warn {
+    color: var(--yellow);
+    border-color: var(--yellow);
+    background: color-mix(in srgb, var(--yellow) 12%, var(--card));
+    font-weight: 700;
+  }
+  .icon-btn.plan-pill-clear {
+    color: var(--green);
+    border-color: var(--green);
+    background: color-mix(in srgb, var(--green) 11%, var(--card));
+    font-weight: 700;
+  }
+
+  /* Inline editable policy select in Row 2 */
+  .policy-select {
+    height: 23px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    background: var(--inset);
+    color: var(--tp);
+    font: 600 11px/1 var(--mono);
+    cursor: pointer;
+    outline: none;
+  }
+  .policy-select:hover, .policy-select:focus { border-color: var(--green); }
+  .policy-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 10.5px/1 var(--mono);
+    color: var(--ts);
+  }
+  .auth-badge {
+    height: 23px;
+    padding: 0 7px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--tp);
+    font: 600 10.5px/1 var(--mono);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .auth-badge:hover { border-color: var(--accent); }
+  .auth-badge.a-explore { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 55%, var(--border)); }
+  .auth-badge.a-build   { color: var(--blue);   border-color: color-mix(in srgb, var(--blue) 55%, var(--border)); }
+  .auth-badge.a-deliver { color: var(--green);  border-color: color-mix(in srgb, var(--green) 55%, var(--border)); }
+
+  /* Body: Sidebar (232px) + Main Stage */
+  .hk-grid {
+    display: grid;
+    grid-template-columns: 232px 1fr;
+    min-height: 640px;
+  }
+  @media (max-width: 1020px) {
+    .hk-row1 { grid-template-columns: auto 1fr auto; }
+    .hk-grid { grid-template-columns: 1fr; }
+    .hk-sidebar { display: none; }
+  }
+
+  /* Sidebar */
+  .hk-sidebar {
+    background: var(--sidebar);
+    border-right: 1px solid var(--border-dim);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .sb-head {
+    height: 38px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .sb-brand { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--tp); cursor: pointer; }
+  .sb-scroll { padding: 8px 6px; flex: 1; overflow-y: auto; }
+  .sb-sec {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--tm);
+    padding: 6px 6px 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .ws-block {
+    background: color-mix(in srgb, var(--card) 65%, transparent);
+    border: 1px solid var(--border-dim);
+    border-radius: 6px;
+    padding: 5px;
+    margin-bottom: 8px;
+  }
+  .ws-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 5px 5px;
+    font-weight: 700;
+    color: var(--tp);
+  }
+  .plan-chip-sb {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 7px;
+    margin: 2px 0 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent) 12%, var(--inset));
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+    color: var(--tp);
+    cursor: pointer;
+    font-size: 11px;
+  }
+  .plan-chip-sb:hover { border-color: var(--green); }
+  .plan-chip-sb.active {
+    background: color-mix(in srgb, var(--green) 12%, var(--inset));
+    border-color: var(--green);
+  }
+  .sb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 7px;
+    border-radius: 4px;
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .sb-row:hover { background: var(--card-2); color: var(--tp); }
+  .sb-row .l { display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .sdot.work { background: var(--blue); box-shadow: 0 0 6px var(--blue); }
+  .sdot.wait { background: var(--yellow); box-shadow: 0 0 6px var(--yellow); }
+  .sdot.idle { background: var(--tm); }
+  .sb-foot {
+    height: 30px;
+    border-top: 1px solid var(--border-dim);
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--tm);
+    font-size: 10.5px;
+  }
+
+  /* Main Stage */
+  .hk-stage {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    min-width: 0;
+  }
+
+  /* Row 2: 38px Page Header */
+  .hk-row2 {
+    min-height: 38px;
+    padding: 5px 12px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .r2-left, .r2-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .page-type { color: var(--tm); }
+  .page-name { color: var(--tp); font-weight: 700; font-size: 12.5px; }
+
+  /* Frontier Strip (all 10 Plan Machine buckets) */
+  .frontier-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 7px 12px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .f-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font: 10.5px/1 var(--mono);
+    padding: 4px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .fchip:hover { color: var(--tp); border-color: var(--accent); }
+  .fchip.active {
+    background: var(--well);
+    border-color: var(--green);
+    color: var(--tp);
+    box-shadow: var(--well-shadow);
+  }
+  .fchip .d { width: 6px; height: 6px; border-radius: 50%; }
+  .cap-pill {
+    font: 600 10.5px/1 var(--mono);
+    padding: 4px 7px;
+    border-radius: 5px;
+    border: 1px dashed var(--border);
+    background: var(--inset);
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .cap-pill.full { border-color: var(--amber); color: var(--amber); }
+  .cap-pill:hover { border-color: var(--accent); color: var(--tp); }
+
+  /* Collapsible Map Drawer (Project.content) */
+  .map-drawer {
+    display: none;
+    background: var(--card-2);
+    border-bottom: 1px solid var(--border-dim);
+    padding: 12px 14px;
+    font-size: 12px;
+  }
+  .map-drawer.open { display: grid; grid-template-columns: 1.1fr 0.9fr 1.2fr 0.9fr; gap: 14px; }
+  @media (max-width: 1080px) { .map-drawer.open { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 680px) { .map-drawer.open { grid-template-columns: 1fr; } }
+  .map-drawer h4 { margin: 0 0 5px; font: 700 10.5px var(--mono); text-transform: uppercase; color: var(--green); }
+  .map-drawer p, .map-drawer ul { margin: 0; color: var(--ts); padding-left: 15px; }
+  .map-drawer p { padding-left: 0; }
+  .map-drawer li { margin-bottom: 3px; }
+
+  /* Plan Canvas + Right Inspector */
+  .plan-workspace {
+    display: grid;
+    grid-template-columns: 1fr 342px;
+    flex: 1;
+    min-height: 550px;
+    position: relative;
+  }
+  @media (max-width: 960px) {
+    .plan-workspace { grid-template-columns: 1fr; }
+    .insp { border-left: none; border-top: 1px solid var(--border-dim); max-height: none; }
+  }
+
+  .dag-viewport {
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 0);
+    background-size: 20px 20px;
+    cursor: grab;
+    min-height: 540px;
+  }
+  .dag-viewport:active { cursor: grabbing; }
+  .dag-canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 1200px;
+    height: 600px;
+    transform-origin: 0 0;
+  }
+  .zoom-controls {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    z-index: 15;
+    display: flex;
+    gap: 4px;
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px;
+  }
+  .legend-pill {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    z-index: 15;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font: 10px var(--mono);
+    color: var(--ts);
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 9px;
+  }
+
+  .wave-col-hdr {
+    position: absolute;
+    top: 10px;
+    font: 700 10px var(--mono);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--tm);
+  }
+  svg.edges { position: absolute; inset: 0; width: 1200px; height: 600px; pointer-events: none; z-index: 3; }
+  .edge {
+    fill: none;
+    stroke: var(--border);
+    stroke-width: 1.7;
+    transition: stroke .14s, opacity .14s;
+  }
+  .edge.satisfied { stroke: color-mix(in srgb, var(--green) 68%, var(--border)); }
+  .edge.stacked   { stroke: var(--cyan); stroke-dasharray: 5 3; }
+  .edge.canceled  { stroke: var(--red); stroke-dasharray: 3 3; stroke-width: 2; }
+  .edge.hi        { stroke: var(--accent-bright); stroke-width: 2.5; }
+  .edge.dim       { opacity: 0.14; }
+
+  /* Parent -> Sub-Issue CONTAINER visual frame */
+  .container-frame {
+    position: absolute;
+    border: 1.5px dashed color-mix(in srgb, var(--purple) 65%, var(--border));
+    background: color-mix(in srgb, var(--purple) 6%, var(--card));
+    border-radius: 10px;
+    z-index: 1;
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s, opacity .15s;
+  }
+  .container-frame:hover { border-color: var(--purple); }
+  .container-frame.sel {
+    border-style: solid;
+    border-color: var(--purple);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--purple) 30%, transparent);
+  }
+  .container-frame.dim { opacity: 0.25; }
+  .container-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 11px 6px;
+    border-bottom: 1px dashed color-mix(in srgb, var(--purple) 35%, var(--border));
+    font-family: var(--mono);
+  }
+  .container-title {
+    font: 600 11.5px/1.2 var(--sans);
+    color: var(--tp);
+    padding: 5px 11px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .container-prog {
+    height: 3px;
+    margin: 6px 11px 0;
+    background: var(--inset);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .container-prog > i {
+    display: block;
+    height: 100%;
+    background: var(--purple);
+    transition: width .2s;
+  }
+
+  /* Issue Nodes */
+  .nd {
+    position: absolute;
+    width: 196px;
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+    cursor: pointer;
+    user-select: none;
+    z-index: 4;
+    transition: border-color .14s, opacity .14s, box-shadow .14s, transform .1s;
+  }
+  .nd:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .nd.sel { border-color: var(--accent-bright); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent); }
+  .nd.dim { opacity: 0.22; }
+  .nd.b-HITL_ACTIONABLE  { border-left: 3.5px solid var(--yellow); }
+  .nd.b-AI_READY         { border-left: 3.5px solid var(--blue); }
+  .nd.b-AI_RUNNING       { border-left: 3.5px solid var(--cyan); }
+  .nd.b-IN_REVIEW        { border-left: 3.5px solid var(--green); }
+  .nd.b-WAITING_CAPACITY { border-left: 3.5px solid var(--amber); border-style: solid; }
+  .nd.b-BLOCKED          { border-left: 3.5px solid var(--tm); }
+  .nd.b-BACKLOG          { border-left: 3.5px solid var(--border); opacity: 0.85; }
+  .nd.b-DONE             { border-left: 3.5px solid var(--indigo); opacity: 0.82; }
+  .nd.b-CANCELED         { border-left: 3.5px solid var(--red); opacity: 0.62; }
+  .nd.b-CANCELED .nd-title { text-decoration: line-through; color: var(--ts); }
+
+  .nd-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; font: 700 10.5px var(--mono); margin-bottom: 4px; }
+  .nd-title {
+    font: 600 11.5px/1.3 var(--sans);
+    color: var(--tp);
+    margin-bottom: 6px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .nd-foot { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+  .tab-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    font: 600 9.5px/1 var(--mono);
+    padding: 2px 5px; border-radius: 4px;
+    color: var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 14%, var(--inset));
+    border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent);
+  }
+  .pr-pill {
+    display: inline-flex; align-items: center; gap: 3px;
+    font: 600 9.5px/1 var(--mono);
+    padding: 2px 5px; border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--inset);
+    color: var(--ts);
+  }
+  .pr-pill.pass   { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, var(--border)); }
+  .pr-pill.fail   { color: var(--red);   border-color: color-mix(in srgb, var(--red) 50%, var(--border)); }
+  .pr-pill.pend   { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 45%, var(--border)); }
+  .pr-pill.merged { color: var(--indigo); border-color: color-mix(in srgb, var(--indigo) 50%, var(--border)); }
+  .unlock-tag {
+    font: 700 9.5px/1 var(--mono);
+    color: var(--yellow);
+    margin-left: auto;
+  }
+  .pulse { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: p 1.4s infinite; }
+  @keyframes p { 0%,100%{opacity:1} 50%{opacity:.28} }
+
+  /* Right Inspector (keeps DAG visible) */
+  .insp {
+    background: var(--card);
+    border-left: 1px solid var(--border-dim);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    max-height: 600px;
+  }
+  .insp-lbl { font: 700 10px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--tm); margin-bottom: 4px; }
+  .insp-box {
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 6px;
+    padding: 8px 9px;
+    font-size: 12px;
+    color: var(--ts);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .insp-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mini-dep {
+    font: 10.5px var(--mono);
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    color: var(--tp);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .mini-dep:hover { border-color: var(--accent); }
+  .mini-dep.unmet { border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); }
+  .mini-dep.canceled { border-color: var(--red); color: var(--red); }
+
+  .inline-answer {
+    background: var(--inset);
+    border: 1px solid color-mix(in srgb, var(--yellow) 55%, var(--border));
+    border-radius: 6px;
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .inline-answer textarea, .cq-textarea {
+    width: 100%;
+    resize: vertical;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--tp);
+    font: 12px/1.4 var(--sans);
+    padding: 6px 8px;
+    outline: none;
+  }
+  .inline-answer textarea:focus, .cq-textarea:focus { border-color: var(--accent); }
+
+  /* CLEAR QUEUE DRAWER (SHL-12 parity) */
+  .cq-backdrop {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 60;
+    background: rgba(0, 0, 0, 0.54);
+    backdrop-filter: blur(2px);
+    justify-content: flex-end;
+  }
+  .cq-backdrop.open { display: flex; }
+  .cq-panel {
+    width: 472px;
+    max-width: 100%;
+    height: 100%;
+    background: var(--bg);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    box-shadow: -12px 0 38px rgba(0,0,0,.5);
+    outline: none;
+  }
+  .cq-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border-dim);
+    background: var(--chrome);
+    font-family: var(--mono);
+  }
+  .cq-header h3 { margin: 0; flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cq-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .cq-footer {
+    border-top: 1px solid var(--border-dim);
+    background: var(--chrome);
+    padding: 9px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .cq-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ts);
+    cursor: pointer;
+    transition: border-color .12s, color .12s;
+  }
+  .cq-opt:hover { border-color: var(--accent); color: var(--tp); }
+  .cq-opt.checked {
+    border-color: var(--green);
+    background: color-mix(in srgb, var(--green) 10%, var(--card));
+    color: var(--tp);
+  }
+  .cq-opt kbd {
+    font: 700 10.5px/1 var(--mono);
+    padding: 2px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--inset);
+    color: var(--ts);
+    margin-top: 1px;
+  }
+  .cq-details {
+    border: 1px solid var(--border-dim);
+    border-radius: 5px;
+    padding: 6px 8px;
+    background: var(--card);
+    font-size: 11.5px;
+  }
+  .cq-details summary { cursor: pointer; color: var(--ts); font-family: var(--mono); font-size: 11px; }
+  .cq-details pre {
+    margin: 6px 0 0;
+    white-space: pre-wrap;
+    font: 11.5px/1.45 var(--sans);
+    color: var(--tp);
+  }
+  .cq-released {
+    font: 11.5px var(--mono);
+    color: var(--green);
+    background: color-mix(in srgb, var(--green) 10%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--green) 45%, var(--border));
+    border-radius: 5px;
+    padding: 6px 9px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .cq-released button {
+    border: none;
+    background: transparent;
+    color: var(--green);
+    text-decoration: underline;
+    cursor: pointer;
+    font: 700 11.5px var(--mono);
+    padding: 0;
+  }
+  .cq-kbd-hint {
+    margin-left: auto;
+    font: 10px var(--mono);
+    color: var(--tm);
+  }
+
+  /* Toast Banner */
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    z-index: 100;
+    background: var(--card);
+    border: 1px solid var(--green);
+    color: var(--tp);
+    font: 11.5px var(--mono);
+    padding: 9px 13px;
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.48);
+    display: none;
+    max-width: 520px;
+  }
+
+  /* Host Overview + Cmd+K + API JSON Overlay */
+  .host-overview { display: none; padding: 18px 20px; flex: 1; overflow-y: auto; }
+  .host-overview.on { display: block; }
+  .plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 12px; margin-top: 10px; }
+  .plan-tile {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 13px 15px;
+    cursor: pointer;
+    transition: border-color .14s;
+  }
+  .plan-tile:hover { border-color: var(--green); }
+
+  .modal-backdrop {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 70;
+    background: rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(2px);
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 56px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .palette-box {
+    width: 510px;
+    max-width: 92%;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55);
+    font-family: var(--mono);
+  }
+  .palette-input {
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid var(--border-dim);
+    background: var(--inset);
+    color: var(--tp);
+    padding: 10px 13px;
+    font: 12.5px var(--mono);
+    outline: none;
+  }
+  .palette-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 13px;
+    font-size: 11.5px;
+    color: var(--ts);
+    cursor: pointer;
+  }
+  .palette-row:hover, .palette-row.hi { background: color-mix(in srgb, var(--accent) 16%, var(--card)); color: var(--tp); }
+  .json-box {
+    width: 760px;
+    max-width: 94%;
+    max-height: 520px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 18px 50px rgba(0,0,0,.6);
+  }
+  .json-pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow: auto;
+    font: 11px/1.45 var(--mono);
+    color: var(--tp);
+    background: var(--inset);
+    flex: 1;
+  }
+
+  /* Mobile 375px Section */
+  .mobile-grid {
+    display: grid;
+    grid-template-columns: 375px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { .mobile-grid { grid-template-columns: 1fr; } }
+  .phone {
+    width: 375px;
+    max-width: 100%;
+    background: var(--bg);
+    border: 2px solid var(--border);
+    border-radius: 24px;
+    overflow: hidden;
+    box-shadow: 0 14px 36px rgba(0,0,0,.42);
+    position: relative;
+  }
+  .ph-top {
+    height: 44px;
+    padding: 0 11px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font: 700 11.5px var(--mono);
+  }
+  .ph-sub {
+    padding: 6px 11px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border-dim);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font: 10.5px var(--mono);
+    color: var(--ts);
+  }
+  .ph-seg {
+    display: inline-flex;
+    background: var(--inset);
+    border: 1px solid var(--border-dim);
+    border-radius: 5px;
+    padding: 2px;
+  }
+  .ph-seg button {
+    border: none;
+    background: transparent;
+    color: var(--ts);
+    font: 600 10.5px var(--mono);
+    padding: 4px 8px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .ph-seg button.on { background: var(--well); color: var(--green); }
+  .ph-body { height: 530px; overflow-y: auto; padding: 10px; position: relative; }
+  .ph-grp { margin-bottom: 12px; }
+  .ph-grp-h {
+    font: 700 10px var(--mono);
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 5px;
+  }
+  .ph-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+  }
+  .ph-card.b-HITL_ACTIONABLE  { border-left: 3px solid var(--yellow); }
+  .ph-card.b-AI_RUNNING       { border-left: 3px solid var(--cyan); }
+  .ph-card.b-AI_READY         { border-left: 3px solid var(--blue); }
+  .ph-card.b-IN_REVIEW        { border-left: 3px solid var(--green); }
+  .ph-card.b-WAITING_CAPACITY { border-left: 3px solid var(--amber); }
+  .ph-card.b-BLOCKED          { border-left: 3px solid var(--tm); }
+  .ph-card.b-CONTAINER        { border-left: 3px solid var(--purple); border-style: dashed; border-left-style: solid; }
+  .ph-card.b-BACKLOG          { border-left: 3px solid var(--border); opacity: .82; }
+  .ph-card.b-DONE             { border-left: 3px solid var(--indigo); opacity: .74; }
+  .ph-card.b-CANCELED         { border-left: 3px solid var(--red); opacity: .62; }
+  .ph-card-top { display: flex; justify-content: space-between; font: 600 10px var(--mono); color: var(--ts); margin-bottom: 3px; }
+  .ph-card-title { font: 600 12px/1.3 var(--sans); margin-bottom: 6px; }
+  .ph-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .ph-sheet {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    background: var(--bg);
+    flex-direction: column;
+  }
+  .ph-sheet.open { display: flex; }
+
+  .info-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 15px 17px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .info-card h3 { margin: 0; font: 700 13px var(--mono); }
+  .info-card ul { margin: 0; padding-left: 18px; color: var(--ts); }
+  .info-card li { margin-bottom: 6px; }
+  .contract-table {
+    width: 100%;
+    border-collapse: collapse;
+    font: 11.5px/1.4 var(--mono);
+  }
+  .contract-table th, .contract-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-dim);
+    vertical-align: top;
+  }
+  .contract-table th { color: var(--tm); font-size: 10px; text-transform: uppercase; letter-spacing: .05em; }
+  .contract-table td { color: var(--ts); }
+</style>
+</head>
+<body>
+
+<div class="study-bar">
+  <div class="study-bar-inner">
+    <div class="study-title">
+      <span style="color:var(--green);font-size:15px">⬡</span>
+      <span>SHL-5 · /plan/$id Refreshed Design Mock</span>
+      <span class="chip k-prototype">prototype</span>
+      <span class="chip b-IN_REVIEW">Live Plan Machine Parity</span>
+    </div>
+    <div class="study-controls">
+      <button class="ctl on" id="btnViewPlan" type="button">/plan/573761b6c268</button>
+      <button class="ctl" id="btnViewHost" type="button">Host Overview (/)</button>
+      <button class="ctl yellow" id="btnOpenCQ" type="button">◆ Clear Queue (<span id="topCqCount">4</span>)</button>
+      <button class="ctl" id="btnSimWs" type="button">⚡ Sim event: plans</button>
+      <button class="ctl" id="btnJson" type="button">{} GET /api/plans/{id}</button>
+      <button class="ctl" id="btnCmdK" type="button">⌘K</button>
+      <button class="ctl" id="btnReset" type="button">↺ Reset</button>
+      <button class="ctl" id="btnTheme" type="button">☀ Light</button>
+    </div>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="sec-title" style="margin-top:2px">
+    <h2>Desktop Route — /plan/$id Chrome, Editable Policy, Live 10-Bucket DAG, Clear Queue &amp; Inspector</h2>
+    <span class="hint">Edit merge_mode in Row 2 · Click Needs You (N) to sweep Clear Queue · Click any node or the SHL-9 CONTAINER frame · Drag/zoom canvas</span>
+  </div>
+
+  <!-- HEXOKIT DESKTOP SHELL -->
+  <div class="hk-shell" id="hkShell">
+    <!-- Row 1: 32px Global Chrome -->
+    <div class="hk-row1">
+      <div class="hk-r1-left">
+        <div class="traffic"><i style="background:#ff5f56"></i><i style="background:#ffbd2e"></i><i style="background:#27c93f"></i></div>
+        <span class="icon-btn" title="Toggle sidebar">◧</span>
+        <span class="icon-btn" title="Back">‹</span>
+        <span class="icon-btn" title="Forward">›</span>
+        <span class="host-pill"><span class="host-sq"></span>mac-studio</span>
+      </div>
+      <div class="hk-r1-center">
+        <button type="button" class="ws-indicator" id="wsIndicator" title="Click to simulate /ws/state event: plans invalidation & HTTP refetch">
+          <span class="ws-dot"></span>
+          <span id="wsLabel">/ws/state · event: plans gen #7 · fetched 4s ago</span>
+        </button>
+      </div>
+      <div class="hk-r1-right">
+        <button class="icon-btn" id="r1CmdK" type="button">⌘K</button>
+        <button class="icon-btn" id="r1Refresh" type="button" title="POST /api/plans/573761b6c268/refresh">↻ Refresh</button>
+        <span class="icon-btn" title="Menu">⋮</span>
+      </div>
+    </div>
+
+    <div class="hk-grid">
+      <!-- Sidebar -->
+      <aside class="hk-sidebar">
+        <div>
+          <div class="sb-head">
+            <span class="sb-brand" id="sbBrand"><span style="color:var(--green)">⬡</span> HexoKit</span>
+            <span class="icon-btn">+ New ▾</span>
+          </div>
+
+          <div class="sb-scroll">
+            <div class="sb-sec"><span>Workspaces</span><span>2</span></div>
+
+            <!-- Bound workspace -->
+            <div class="ws-block">
+              <div class="ws-hdr">
+                <span>plan-to-plan</span>
+                <span class="chip b-IN_REVIEW" style="font-size:9px;padding:2px 5px">loop on</span>
+              </div>
+              <div class="plan-chip-sb active" id="sbPlanChip" title="@rk_srv_plan_project=573761b6c268">
+                <span>◈ Plan: Plan to Plan</span>
+                <span class="chip b-HITL_ACTIONABLE" id="sbNeedsCount" style="font-size:9.5px;padding:1px 5px" title="Open Clear Queue">4</span>
+              </div>
+              <div class="sb-row" data-select="SHL-12">
+                <span class="l"><span class="sdot work"></span>SHL-12 · clear-queue</span>
+                <span style="color:var(--tm)">@8</span>
+              </div>
+              <div class="sb-row" data-select="SHL-8">
+                <span class="l"><span class="sdot idle"></span>SHL-8 · plan-api</span>
+                <span style="color:var(--tm)">@5</span>
+              </div>
+              <div class="sb-row" data-select="SHL-10">
+                <span class="l"><span class="sdot idle"></span>SHL-10 · plan-tick</span>
+                <span style="color:var(--tm)">@3</span>
+              </div>
+            </div>
+
+            <!-- Unbound workspace -->
+            <div class="ws-block" style="opacity:.78">
+              <div class="ws-hdr">
+                <span>hexokit</span>
+                <span style="color:var(--tm);font-size:10px">main</span>
+              </div>
+              <div class="sb-row">
+                <span class="l"><span class="sdot idle"></span>operator-chat</span>
+                <span style="color:var(--tm)">@1</span>
+              </div>
+            </div>
+
+            <div class="sb-sec"><span>Boards</span></div>
+            <div class="sb-row"><span class="l">⊞ Conductors</span></div>
+            <div class="sb-row"><span class="l">⊞ Operators</span></div>
+          </div>
+        </div>
+
+        <div class="sb-foot">
+          <span>⚙ Settings</span>
+          <span id="sbWsFoot">∿ /ws/state · gen #7</span>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <main class="hk-stage">
+        <!-- Row 2: Dedicated /plan/$id Header -->
+        <div class="hk-row2">
+          <div class="r2-left">
+            <span class="page-type" id="r2Type">Plan:</span>
+            <span class="page-name" id="r2Name">Plan to Plan</span>
+            <button type="button" class="chip b-IN_REVIEW" id="r2BindChip" style="cursor:pointer" title="Toggle @rk_srv_plan_project binding">@rk_srv_plan_project · plan-to-plan</button>
+            <span class="policy-wrap" id="r2PolicyControls">
+              <span>merge_mode</span>
+              <select class="policy-select" id="mergeModeSelect" aria-label="merge_mode policy selector">
+                <option value="merge-auto">merge-auto</option>
+                <option value="stacked-prs">stacked-prs</option>
+                <option value="cherry-pick-ladder">cherry-pick-ladder</option>
+              </select>
+              <button type="button" class="auth-badge a-build" id="authBadge" title="Click to preview authority presets (explore / build / deliver)">authority: build</button>
+            </span>
+          </div>
+          <div class="r2-right" id="r2PlanActions">
+            <button type="button" class="icon-btn plan-pill-warn" id="r2NeedsBtn" data-testid="plan-pill">Needs You (4)</button>
+            <button type="button" class="icon-btn" id="btnMap">☰ Map</button>
+            <a class="icon-btn" href="https://linear.app/shllai/project/plan-to-plan-573761b6c268" target="_blank" rel="noreferrer">Linear ↗</a>
+          </div>
+        </div>
+
+        <!-- PLAN ROUTE BODY -->
+        <div id="planRoute" style="display:flex;flex-direction:column;flex:1">
+          <!-- Collapsible Map Drawer (Project.content) -->
+          <div class="map-drawer" id="mapDrawer">
+            <div>
+              <h4>## Goal (Project.content)</h4>
+              <p>Run large, multi-session, multi-repo plans from one Linear Project bound to one Workspace (<code>@rk_srv_plan_project</code>). Deterministic <code>xk plan tick</code> reconciles Linear + GitHub + Autopilot until only human blockers remain.</p>
+            </div>
+            <div>
+              <h4>## Policy (Live)</h4>
+              <ul id="mapPolicyList"></ul>
+            </div>
+            <div>
+              <h4>## Decisions So Far</h4>
+              <ul id="mapDecisionsList"></ul>
+            </div>
+            <div>
+              <h4>## Fog &amp; Spec Links</h4>
+              <ul>
+                <li><code>integration-branch</code> merge mode rollout</li>
+                <li>Multi-host plan lock semantics</li>
+                <li><code>docs/memory/hexokit/plan-machine.md</code></li>
+                <li><code>docs/specs/api.md § Plans</code></li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Frontier Strip (All 10 Plan Machine Buckets + Capacity Indicator) -->
+          <div class="frontier-strip">
+            <div class="f-group" id="fStrip"></div>
+            <div class="f-group">
+              <button type="button" class="cap-pill" id="capPill" title="Click to toggle review_cap (2 ↔ 3) to see WAITING_CAPACITY release live"></button>
+            </div>
+          </div>
+
+          <!-- Canvas + Right Inspector -->
+          <div class="plan-workspace">
+            <div class="dag-viewport" id="dagViewport">
+              <div class="dag-canvas" id="dagCanvas">
+                <div class="wave-col-hdr" style="left:20px">Wave 0 · Settled</div>
+                <div class="wave-col-hdr" style="left:250px">Wave 1 · Core &amp; Active</div>
+                <div class="wave-col-hdr" style="left:480px">Wave 2 · Frontier &amp; Cap</div>
+                <div class="wave-col-hdr" style="left:716px">Wave 3–4 · Parent Container &amp; Backlog</div>
+                <svg class="edges" id="edgesSvg"></svg>
+              </div>
+
+              <div class="zoom-controls">
+                <button class="icon-btn" id="zOut" type="button" title="Zoom out">−</button>
+                <button class="icon-btn" id="zFit" type="button" title="Fit graph to viewport">Fit</button>
+                <button class="icon-btn" id="zIn" type="button" title="Zoom in">+</button>
+                <span class="mono" id="zPct" style="font-size:10px;color:var(--tm);padding:4px 5px">100%</span>
+              </div>
+              <div class="legend-pill">
+                <span style="color:var(--green)">━━ Done</span>
+                <span style="color:var(--cyan)">┅┅ Stacked (In Review)</span>
+                <span style="color:var(--red)">┄┄ Canceled (Fail-Closed)</span>
+                <span style="color:var(--purple)">▭ CONTAINER</span>
+              </div>
+            </div>
+
+            <aside class="insp" id="inspPanel" aria-label="Issue Inspector"></aside>
+          </div>
+        </div>
+
+        <!-- HOST OVERVIEW ROUTE MOCK (/) -->
+        <div class="host-overview" id="hostRoute">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span class="mono" style="font-weight:700;font-size:12px;color:var(--ts)">GET /api/plans · BOUND PLANS</span>
+            <span class="mono" style="font-size:11px;color:var(--tm)">configured: true · 0 local DB · live from host cache</span>
+          </div>
+          <div class="plan-grid">
+            <div class="plan-tile" id="openPlanTile">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong class="mono">◈ Plan to Plan</strong>
+                <span class="chip b-IN_REVIEW">plan-to-plan</span>
+              </div>
+              <div style="color:var(--ts);font-size:12px;margin-bottom:9px">Multi-session, multi-repo Linear Project DAG reconciled deterministically by <code>xk plan tick</code>.</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px" id="hostTileCounts"></div>
+            </div>
+            <div class="plan-tile" style="opacity:.74">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <strong class="mono">◈ Fleet Telemetry v2</strong>
+                <span class="chip b-BACKLOG">ops-ws</span>
+              </div>
+              <div style="color:var(--ts);font-size:12px;margin-bottom:9px">Example second bound workspace plan — shows <code>hitl_quiescent: true</code> when only human decisions remain.</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                <span class="chip b-HITL_ACTIONABLE">Needs You: 2</span>
+                <span class="chip b-BLOCKED">Blocked: 3</span>
+                <span class="chip b-DONE">Done: 4</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- INTEGRATED CLEAR QUEUE DRAWER (SHL-12 parity) -->
+    <div class="cq-backdrop" id="cqBackdrop" role="presentation">
+      <div class="cq-panel" id="cqPanel" role="dialog" aria-modal="true" aria-label="Clear Queue" tabindex="-1">
+        <header class="cq-header">
+          <h3 id="cqTitle">Plan to Plan</h3>
+          <span style="color:var(--ts);font-size:11px" id="cqCounter">1 of 4</span>
+          <button type="button" class="icon-btn" id="cqClose" aria-label="Close Clear Queue">✕</button>
+        </header>
+        <div class="cq-body" id="cqBody"></div>
+        <footer class="cq-footer" id="cqFooter"></footer>
+      </div>
+    </div>
+
+    <!-- CMD+K PALETTE MODAL -->
+    <div class="modal-backdrop" id="paletteModal">
+      <div class="palette-box">
+        <input class="palette-input" id="paletteInput" value="Plan: " readonly>
+        <div class="palette-row hi" data-pal="open-plan"><span>◈ Plan: Open /plan/573761b6c268 (Plan to Plan)</span><span style="color:var(--tm)">bound</span></div>
+        <div class="palette-row" data-pal="open-cq"><span>◆ Plan: Open Clear Queue (Needs You)</span><span style="color:var(--tm)">?plan=queue</span></div>
+        <div class="palette-row" data-pal="toggle-map"><span>☰ Plan: Toggle Project Overview Map</span><span style="color:var(--tm)">Project.content</span></div>
+        <div class="palette-row" data-pal="open-host"><span>⬡ Host: Overview (GET /api/plans)</span><span style="color:var(--tm)">/</span></div>
+        <div class="palette-row" data-pal="refresh"><span>↻ Plan: Refresh from Linear now</span><span style="color:var(--tm)">POST /refresh</span></div>
+      </div>
+    </div>
+
+    <!-- LIVE GET /api/plans/{id} JSON INSPECTOR -->
+    <div class="modal-backdrop" id="jsonModal">
+      <div class="json-box">
+        <div class="cq-header">
+          <h3>GET /api/plans/573761b6c268 (Live Computed Payload)</h3>
+          <button type="button" class="icon-btn" id="jsonClose">✕</button>
+        </div>
+        <pre class="json-pre" id="jsonPre"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOBILE 375px PREVIEW + CONTRACT NOTES -->
+  <div class="sec-title">
+    <h2>Mobile Viewport (375px) — Frontier-First Clear Queue Default + Segmented Frontier | Graph Toggle</h2>
+    <span class="hint">Tap Sweep Queue to open the full-screen Clear Queue sheet inside 375px · Toggle Graph for interactive mini-DAG</span>
+  </div>
+
+  <div class="mobile-grid">
+    <div class="phone" id="phoneFrame">
+      <div class="ph-top">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">⬡ Plan to Plan</span>
+        <div class="ph-seg" role="tablist" aria-label="Mobile plan view">
+          <button class="on" id="phBtnList" type="button" role="tab" aria-selected="true">Frontier</button>
+          <button id="phBtnGraph" type="button" role="tab" aria-selected="false">Graph</button>
+        </div>
+      </div>
+      <div class="ph-sub">
+        <span id="phPolicyMeta">merge-auto · build</span>
+        <button type="button" class="icon-btn plan-pill-warn" id="phNeedsPill" style="height:21px;font-size:10px">Needs You (4)</button>
+      </div>
+      <div class="ph-body" id="phBody"></div>
+
+      <!-- Mobile full-screen Clear Queue / Inspector Sheet -->
+      <div class="ph-sheet" id="phSheet" aria-label="Mobile sheet">
+        <header class="cq-header">
+          <h3 id="phSheetTitle">Clear Queue</h3>
+          <span style="color:var(--ts);font-size:10.5px" id="phSheetCount"></span>
+          <button type="button" class="icon-btn" id="phSheetClose">✕</button>
+        </header>
+        <div class="cq-body" id="phSheetBody" style="padding:10px"></div>
+        <footer class="cq-footer" id="phSheetFooter" style="padding:8px 10px"></footer>
+      </div>
+    </div>
+
+    <div class="info-card">
+      <h3>SHL-5 Refresh — Shipped Backend &amp; SHL-12 Parity Checklist</h3>
+      <ul>
+        <li><strong>Dedicated <code>/plan/$id</code> Route Chrome:</strong> HexoKit two-row header with project name, bound workspace chip (<code>@rk_srv_plan_project</code>), <strong>editable <code>merge_mode</code> selector</strong> (<code>merge-auto</code> / <code>stacked-prs</code> / <code>cherry-pick-ladder</code> → <code>POST /api/plans/{id}/policy</code>), clickable <code>authority</code> badge (<code>explore</code> / <code>build</code> / <code>deliver</code>), <code>Needs You (N)</code> pill, collapsible <code>Map</code> drawer (<code>Project.content</code>), and <code>Linear ↗</code>.</li>
+        <li><strong>Exact 10-Bucket Frontier &amp; Capacity Engine:</strong> Runs real <code>linear.ComputeFrontier</code> + <code>planmachine.WaitingCapacity</code> rules in-browser — try switching <code>merge_mode</code> from <code>merge-auto</code> → <code>stacked-prs</code> to watch <code>SHL-8 → SHL-7</code> flip dashed-cyan, or toggle the <code>review_cap</code> chip to release <code>SHL-22</code> from <code>WAITING_CAPACITY</code> → <code>AI_READY</code>.</li>
+        <li><strong>Parent → Sub-Issue <code>CONTAINER</code> Treatment:</strong> <code>SHL-9</code> renders as a dashed purple parent container enclosing sub-issues <code>SHL-15 → SHL-16</code> with live completion progress (<code>0/2 Done</code>) and never offers AI dispatch.</li>
+        <li><strong>Stepped Clear Queue Drawer (SHL-12 Parity):</strong> Clicking <code>Needs You (N)</code> opens the <code>472px</code> drawer (full-screen sheet on 375px mobile) ranked by <code>unlock_count</code>, with all 5 blocker card types (<code>decision</code>, <code>stuck_agent</code>, <code>gate</code>, <code>canceled_edge</code>, plus <code>scope_exception</code> under <code>authority: explore</code>), option pills with <code>1-9</code> / <code>⌘↵</code> / <code>S</code> / <code>C</code> shortcuts, collapsible upstream <code>## Result</code>s, 2-step cancel confirmation, and green <code>Released:</code> status bar.</li>
+        <li><strong>Right-Side Inspector Preserves DAG Context:</strong> Shows <code>## Result</code>, unmet &amp; canceled blockers, PR/CI status pill, live tab chip, <code>Chart in Tab</code>, <code>Answer</code> <em>strictly</em> on non-terminal <code>decision</code>/<code>gate</code> (enforcing the <code>409</code> backend rule), <code>Ready ↔ Backlog</code>, and <code>Retry</code> on escalated <code>stuck_agent</code> items.</li>
+      </ul>
+
+      <table class="contract-table">
+        <thead>
+          <tr><th>UI Control</th><th>Backend Route / Socket</th><th>Live Mock Behavior</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>merge_mode</code> select</td><td><code>POST /api/plans/{id}/policy</code></td><td>Updates policy &amp; Map, recomputes <code>SHL-8 → SHL-7</code> edge &amp; frontier</td></tr>
+          <tr><td><code>Needs You (N)</code> pill</td><td><code>GET /api/plans/{id}</code> (<code>clear_queue</code>)</td><td>Opens stepped Clear Queue drawer; keyboard <code>1-9</code>, <code>⌘↵</code>, <code>S</code>, <code>C</code></td></tr>
+          <tr><td><code>Answer</code> / <code>Save &amp; Next</code></td><td><code>POST .../issues/{key}/answer</code></td><td><code>decision</code>/<code>gate</code> only; writes <code>## Result</code> + <code>## Decisions So Far</code> + Done</td></tr>
+          <tr><td><code>Retry</code> / <code>Ready ↔ Backlog</code> / <code>Cancel</code></td><td><code>POST .../issues/{key}/state</code></td><td>Moves permitted states; <code>Cancel</code> triggers fail-closed <code>canceled_edge</code></td></tr>
+          <tr><td><code>Chart in Tab</code></td><td><code>POST .../issues/{key}/chart</code></td><td>Focuses existing tab or spawns linked tab without claiming issue</td></tr>
+          <tr><td>Live socket pill</td><td><code>/ws/state</code> <code>event: plans</code></td><td>Bumps <code>gen</code> counter &amp; flashes invalidation → HTTP refetch pulse</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const BUCKET_META = {
+  HITL_ACTIONABLE:  { label: "Needs You",   short: "Needs You",   color: "var(--yellow)" },
+  AI_READY:         { label: "AI Ready",    short: "AI Ready",    color: "var(--blue)"   },
+  AI_RUNNING:       { label: "Running",     short: "Running",     color: "var(--cyan)"   },
+  IN_REVIEW:        { label: "In Review",   short: "In Review",   color: "var(--green)"  },
+  WAITING_CAPACITY: { label: "Waiting Cap", short: "Wait Cap",    color: "var(--amber)"  },
+  BLOCKED:          { label: "Blocked",     short: "Blocked",     color: "var(--ts)"     },
+  CONTAINER:        { label: "Container",   short: "Container",   color: "var(--purple)" },
+  BACKLOG:          { label: "Backlog",     short: "Backlog",     color: "var(--tm)"     },
+  DONE:             { label: "Done",        short: "Done",        color: "var(--indigo)" },
+  CANCELED:         { label: "Canceled",    short: "Canceled",    color: "var(--red)"    },
+};
+
+const BLOCKER_TYPE_LABELS = {
+  decision: "Decision",
+  gate: "Gate",
+  stuck_agent: "Stuck agent",
+  canceled_edge: "Canceled dependency",
+  scope_exception: "Scope exception",
+};
+
+const INITIAL_POLICY = {
+  authority: "build",
+  merge_mode: "merge-auto",
+  review_cap: 2,
+  default_repo: "hexokit",
+};
+
+const INITIAL_DECISIONS = [
+  "SHL-2: Linear Project = Plan, Issue = Node, blocks = edges, 6 states + Needs Input.",
+  "SHL-3: LINEAR_API_KEY + 0600 fallback, one shared HostCache, FetchIfChanged revision probe.",
+  "SHL-4: merge_mode controls same-repo build unblocking; fail-closed on Canceled blockers.",
+];
+
+const INITIAL_ISSUES = [
+  // Wave 0 — Settled
+  {
+    identifier: "SHL-5", x: 250, y: 42,
+    kind: "prototype", actor: "ai", repo: "hexokit", canonical_state: "Done",
+    title: "Refresh /plan/$id DAG UI design mock (design-mock.html)",
+    description: "Build self-contained visual prototype matching shipped Plan Machine buckets, Clear Queue drawer, and editable merge_mode.",
+    blocks: ["SHL-14"], blocked_by: [],
+    result: {
+      comment_id: "c-shl5", hash: "8f31a9c2", updated_at: "2026-12-26T08:40:00Z",
+      body: "## Result\nRefreshed `docs/specs/plan-to-plan/design-mock.html` with live 10-bucket DAG, Parent -> Sub-Issue CONTAINER frame, editable `merge_mode` selector, and SHL-12 Clear Queue parity.\n\n## Options\n- **Approve & build SHL-9** (recommended) — Proceed directly to `/plan/$id` frontend route & `POST /policy` wiring.\n- **Split mobile Graph to follow-up** — Ship desktop DAG + mobile Frontier list first, defer mobile mini-DAG.\n- **Revise layout density** — Request another prototype pass on container framing.\n\nRecommendation: Approve & build SHL-9",
+    },
+    tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-6", x: 20, y: 154,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Done",
+    title: "internal/linear Go client, auth store, host cache & xk plan CLI",
+    description: "Complexity-safe Linear GraphQL client, FetchIfChanged probe, tmux workspace bindings, and core `xk plan` CLI verbs.",
+    blocks: ["SHL-8", "SHL-10", "SHL-13", "SHL-22"], blocked_by: [],
+    result: {
+      comment_id: "c-shl6", hash: "4a19d0e1", updated_at: "2026-12-24T19:15:00Z",
+      body: "## Result\nMerged PR #1421. `internal/linear` host cache (20s graph / 5m team schema) and `xk plan show/frontier/bind` live.",
+    },
+    tabs: [],
+    pr: { number: 1421, url: "https://github.com/shllai/hexokit/pull/1421", state: "merged", is_draft: false, checks: "passing", review: "approved" },
+  },
+  {
+    identifier: "SHL-3", x: 20, y: 310,
+    kind: "decision", actor: "human", repo: "", canonical_state: "Done",
+    title: "Linear auth, host cache & /ws/state invalidation contract",
+    description: "Decide token storage, shared HostCache TTLs, and socket invalidation vs payload push.",
+    blocks: ["SHL-12", "SHL-21"], blocked_by: [],
+    result: {
+      comment_id: "c-shl3", hash: "c0e221b4", updated_at: "2026-12-23T14:02:00Z",
+      body: "## Result\nEnv `LINEAR_API_KEY` + 0600 state-home fallback. Invalidate via `/ws/state` `event: plans` (`gen` + project slugs), refetch over HTTP.",
+    },
+    tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-19", x: 20, y: 478,
+    kind: "research", actor: "ai", repo: "hexokit", canonical_state: "Canceled",
+    title: "Spike: Linear webhook relay ingress for instant graph push",
+    description: "Evaluate hosting an inbound Linear webhook relay versus host-level FetchIfChanged polling.",
+    blocks: ["SHL-20"], blocked_by: [],
+    result: null, tabs: [], pr: null,
+  },
+
+  // Wave 1 — Core & Active
+  {
+    identifier: "SHL-14", x: 480, y: 42,
+    kind: "decision", actor: "human", repo: "", canonical_state: "Ready",
+    title: "Approve refreshed /plan/$id DAG UI mock (SHL-5)",
+    description: "## Question\nDoes the refreshed `/plan/$id` design mock (`SHL-5`) look ready to lock for `SHL-9` implementation and `SHL-7` skill alignment?",
+    blocks: ["SHL-15"], blocked_by: ["SHL-5"],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-8", x: 250, y: 154,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "In Review",
+    title: "Backend Plan API, /ws/state plans watcher & Chart-in-Tab",
+    description: "Serve `GET /api/plans/{id}` live join, `POST /answer|state|chart|refresh`, and 10s/30s `event: plans` watcher.",
+    blocks: ["SHL-7"], blocked_by: ["SHL-6"],
+    result: null,
+    tabs: [{ server: "plan-to-plan", session: "hexokit", window_id: "@5", name: "plan-shl-8", agent_state: "idle" }],
+    pr: { number: 1518, url: "https://github.com/shllai/hexokit/pull/1518", state: "open", is_draft: false, checks: "passing", review: "none" },
+  },
+  {
+    identifier: "SHL-10", x: 250, y: 266,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "In Review",
+    title: "Deterministic xk plan tick loop, Autopilot bridge & retry",
+    description: "Zero-LLM reconcile -> promote -> dispatch pass with capacity holds, retry of dead attempts, and cron wake markers.",
+    blocks: [], blocked_by: ["SHL-6"],
+    result: null,
+    tabs: [{ server: "plan-to-plan", session: "hexokit", window_id: "@3", name: "plan-shl-10", agent_state: "idle" }],
+    pr: { number: 1511, url: "https://github.com/shllai/hexokit/pull/1511", state: "open", is_draft: false, checks: "passing", review: "approved" },
+  },
+  {
+    identifier: "SHL-12", x: 250, y: 378,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "In Progress",
+    title: "Batch HITL Clearing (xk plan clear + Clear Queue Drawer)",
+    description: "Server-computed blocker cards (`planmachine.ClearQueue`), `xk plan inbox/clear`, and Workspace Clear Queue side-drawer.",
+    blocks: [], blocked_by: ["SHL-3"],
+    result: null,
+    tabs: [{ server: "plan-to-plan", session: "hexokit", window_id: "@8", name: "plan-shl-12", agent_state: "active" }],
+    pr: { number: 1529, url: "https://github.com/shllai/hexokit/pull/1529", state: "open", is_draft: true, checks: "pending", review: "none" },
+  },
+  {
+    identifier: "SHL-20", x: 250, y: 478,
+    kind: "research", actor: "ai", repo: "hexokit", canonical_state: "Ready",
+    title: "Verify Linear webhook HMAC secret rotation runbook",
+    description: "## Question\nUpstream `SHL-19` was canceled after choosing host-level polling. Should `SHL-20` be canceled as obsolete or repurposed for API key rotation?",
+    blocks: [], blocked_by: ["SHL-19"],
+    result: null, tabs: [], pr: null,
+  },
+
+  // Wave 2 — Frontier, Capacity & Escalation
+  {
+    identifier: "SHL-7", x: 480, y: 154,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Ready",
+    title: "Charting skill (xk skill plan) & fog graduation workflow",
+    description: "Built-in skill teaching agents how to draft plans, write `## Result` + `## Options`, and graduate fog into `Ready` leaves. Same-repo build blocked by `SHL-8` — switch `merge_mode` to `stacked-prs` or `cherry-pick-ladder` to watch it unblock!",
+    blocks: [], blocked_by: ["SHL-8"],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-13", x: 732, y: 274,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Needs Input",
+    title: "Policy API (POST /policy), xk plan propose & drift guardrails",
+    description: "## Question\nAutopilot worker escalated after `TestPolicyRewriteMarkdown` failed on legacy `## Defaults` heading preservation. Review PR #1531 diff or Retry after fixing the fixture.",
+    blocks: ["SHL-16"], blocked_by: ["SHL-6"],
+    result: null,
+    tabs: [],
+    pr: { number: 1531, url: "https://github.com/shllai/hexokit/pull/1531", state: "open", is_draft: false, checks: "failing", review: "changes_requested" },
+  },
+  {
+    identifier: "SHL-22", x: 480, y: 266,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Ready",
+    title: "Add plan tick latency & capacity hold counters to daemon stats",
+    description: "Unblocked `build` leaf held in `WAITING_CAPACITY` while `openReviewPRs >= review_cap`. Merge an In Review PR or bump `review_cap` to release it into `AI_READY`.",
+    blocks: [], blocked_by: ["SHL-6"],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-21", x: 480, y: 378,
+    kind: "research", actor: "ai", repo: "hexokit", canonical_state: "Ready",
+    title: "Benchmark topological DAG layout & SVG edge perf at 80+ issues",
+    description: "Unblocked `research` leaf — immediately `AI_READY` because `review_cap` only holds `kind:build` PRs.",
+    blocks: [], blocked_by: ["SHL-3"],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-18", x: 732, y: 396,
+    kind: "gate", actor: "human", repo: "", canonical_state: "Ready",
+    title: "Gate: Approve Constitution IV dedicated /plan/$id route amendment",
+    description: "## Question\nConfirm adding `/plan/$id` as a top-level route alongside `/$server/$window` and `/` in Constitution IV before `SHL-16` lands.",
+    blocks: ["SHL-16"], blocked_by: [],
+    result: null, tabs: [], pr: null,
+  },
+
+  // Wave 3-4 — Parent CONTAINER + Sub-Issues + Backlog
+  {
+    identifier: "SHL-9", x: 716, y: 34, w: 454, h: 196,
+    is_container: true, has_sub_issues: true,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "In Progress",
+    title: "Phase 4: /plan/$id Frontend DAG View & Policy Controls",
+    description: "Parent container tracking multi-PR `/plan/$id` delivery. Never dispatched directly by `xk plan tick`; completes when sub-issues `SHL-15` and `SHL-16` reach `Done`.",
+    blocks: [], blocked_by: [],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-15", x: 732, y: 102, parent_key: "SHL-9",
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Ready",
+    title: "/plan/$id DAG canvas, Inspector & merge_mode selector",
+    description: "Sub-issue 1 of `SHL-9`: implement pan/zoom DAG canvas, right-side Inspector, Clear Queue integration, and editable `merge_mode` selector backed by `POST /api/plans/{id}/policy`.",
+    blocks: ["SHL-16", "SHL-11"], blocked_by: ["SHL-14"],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-16", x: 956, y: 102, parent_key: "SHL-9",
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Ready",
+    title: "Mobile 375px Frontier|Graph toggle, Constitution IV & e2e",
+    description: "Sub-issue 2 of `SHL-9`: responsive 375px Frontier-first layout with Graph toggle, Constitution IV doc amendment, and Playwright e2e coverage.",
+    blocks: [], blocked_by: ["SHL-15", "SHL-13", "SHL-18"],
+    result: null, tabs: [], pr: null,
+  },
+  {
+    identifier: "SHL-11", x: 956, y: 274,
+    kind: "build", actor: "ai", repo: "hexokit", canonical_state: "Backlog",
+    title: "Conductor integration for multi-workspace Linear Plans",
+    description: "`xk conductor` accepts a Linear Project URL, binds workspace, launches operator loop, and subscribes to HITL quiescence & completion.",
+    blocks: [], blocked_by: ["SHL-15"],
+    result: null, tabs: [], pr: null,
+  },
+];
+
+// Mutable mock state
+let policy = structuredClone(INITIAL_POLICY);
+let decisions = [...INITIAL_DECISIONS];
+let issues = structuredClone(INITIAL_ISSUES);
+let selectedId = "SHL-14";
+let filterBucket = "ALL";
+let boundWs = true;
+let wsGen = 7;
+let fetchedAtSec = 4;
+let scale = 1, panX = 0, panY = 0;
+let mobileView = "frontier";
+let inlineAnswerOpen = false;
+let inlineSelectedOpt = null;
+let inlineText = "";
+
+// Clear Queue sweep state (mirrors SHL-12 use-sweep.ts)
+let cqOpen = false;
+let cqMobileMode = null; // null | "queue" | "inspector"
+let cqState = { order: [], cleared: 0, drafts: {}, confirming: false, released: [] };
+
+const MAX_WORKERS = 4;
+
+// ---------- REAL PLAN MACHINE FRONTIER + CAPACITY + BLOCKER ENGINE ----------
+
+function effectiveRepo(iss) { return iss.repo || policy.default_repo || ""; }
+
+function blockerSatisfied(blocker, dep) {
+  if (blocker.canonical_state === "Done") return true;
+  if (blocker.kind !== "build" || dep.kind !== "build") return false;
+  if (blocker.canonical_state !== "In Review") return false;
+  const br = effectiveRepo(blocker), dr = effectiveRepo(dep);
+  if (!br || !dr || br.toLowerCase() !== dr.toLowerCase()) return false;
+  return policy.merge_mode === "stacked-prs" || policy.merge_mode === "cherry-pick-ladder";
+}
+
+function computeUnlockCount(startKey, byKey) {
+  const seen = new Set([startKey]);
+  const q = [startKey];
+  let count = 0;
+  while (q.length) {
+    const cur = byKey[q.shift()];
+    if (!cur) continue;
+    for (const nextKey of cur.blocks || []) {
+      if (seen.has(nextKey)) continue;
+      seen.add(nextKey);
+      const next = byKey[nextKey];
+      if (!next) continue;
+      if (next.canonical_state !== "Done" && next.canonical_state !== "Canceled" && next.canonical_state !== "Duplicate") {
+        count++;
+        q.push(nextKey);
+      }
+    }
+  }
+  return count;
+}
+
+function parseOptionsFromMarkdown(md, sourceKey) {
+  if (!md) return { opts: [], recLine: "" };
+  const lines = md.split("\n");
+  let inOpts = false;
+  const opts = [];
+  let recLine = "";
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (/^##\s+options\b/i.test(line)) { inOpts = true; continue; }
+    if (/^##\s+/.test(line)) { inOpts = false; }
+    const recM = /^recommendation:\s*(.+)$/i.exec(line);
+    if (recM) recLine = recM[1].trim();
+    if (inOpts && /^[-*]\s+/.test(line)) {
+      const m = /^[-*]\s+\*\*(.+?)\*\*\s*(\(recommended\))?\s*(?:[—–-]\s*(.*))?$/i.exec(line);
+      if (m) {
+        opts.push({
+          label: m[1].trim(),
+          detail: (m[3] || "").trim(),
+          recommended: Boolean(m[2]),
+          source: sourceKey,
+        });
+      }
+    }
+  }
+  if (recLine && opts.length) {
+    for (const o of opts) {
+      if (recLine.toLowerCase() === o.label.toLowerCase()) o.recommended = true;
+    }
+  }
+  return { opts, recLine };
+}
+
+function extractQuestion(iss) {
+  const m = /##\s+Question\s*\n([\s\S]*?)(?:\n##\s+|$)/i.exec(iss.description || "");
+  if (m && m[1].trim()) return m[1].trim();
+  return (iss.description || "").trim() || iss.title;
+}
+
+function computePlanDetail() {
+  const byKey = Object.fromEntries(issues.map(i => [i.identifier, i]));
+  const childrenByParent = {};
+  for (const iss of issues) {
+    if (iss.parent_key) {
+      (childrenByParent[iss.parent_key] ||= []).push(iss);
+    }
+  }
+
+  const classified = {};
+  const humanFrontier = [];
+  const aiFrontier = [];
+  const running = [];
+  const inReview = [];
+
+  for (const iss of issues) {
+    const unlock_count = computeUnlockCount(iss.identifier, byKey);
+    const children = childrenByParent[iss.identifier] || [];
+    const entry = {
+      ...iss,
+      unlock_count,
+      bucket: "BACKLOG",
+      reason: "",
+      unmet_blockers: [],
+      canceled_blockers: [],
+      sub_issues: children.map(c => c.identifier),
+    };
+
+    if (iss.canonical_state === "Done") {
+      entry.bucket = "DONE";
+    } else if (iss.canonical_state === "Canceled" || iss.canonical_state === "Duplicate") {
+      entry.bucket = "CANCELED";
+    } else if (iss.has_sub_issues || children.length > 0) {
+      const doneKids = children.filter(c => c.canonical_state === "Done").length;
+      if (children.length > 0 && doneKids === children.length) {
+        entry.bucket = "DONE";
+        entry.canonical_state = "Done";
+        entry.reason = "all sub-issues complete";
+      } else {
+        entry.bucket = "CONTAINER";
+        entry.reason = `parent container (${doneKids}/${children.length} sub-issues Done — never dispatched)`;
+      }
+    } else if (iss.canonical_state === "Backlog") {
+      entry.bucket = "BACKLOG";
+    } else if (iss.canonical_state === "In Progress") {
+      entry.bucket = "AI_RUNNING";
+      running.push(entry);
+    } else if (iss.canonical_state === "In Review") {
+      entry.bucket = "IN_REVIEW";
+      inReview.push(entry);
+    } else {
+      const unmet = [], canceled = [];
+      for (const bk of iss.blocked_by || []) {
+        const b = byKey[bk];
+        if (!b) { unmet.push(bk); continue; }
+        if (b.canonical_state === "Canceled" || b.canonical_state === "Duplicate") {
+          canceled.push(bk);
+        } else if (!blockerSatisfied(b, iss)) {
+          unmet.push(bk);
+        }
+      }
+      entry.unmet_blockers = unmet;
+      entry.canceled_blockers = canceled;
+
+      if (canceled.length > 0) {
+        entry.bucket = "HITL_ACTIONABLE";
+        entry.reason = `fail-closed: blocker canceled (${canceled.join(", ")})`;
+        humanFrontier.push(entry);
+      } else if (iss.canonical_state === "Needs Input") {
+        entry.bucket = "HITL_ACTIONABLE";
+        entry.reason = "needs human input (escalated worker)";
+        humanFrontier.push(entry);
+      } else if (unmet.length > 0) {
+        entry.bucket = "BLOCKED";
+        entry.reason = `blocked by ${unmet.join(", ")}`;
+      } else if (iss.actor === "human") {
+        entry.bucket = "HITL_ACTIONABLE";
+        entry.reason = `unblocked ${iss.kind} (ready for human)`;
+        humanFrontier.push(entry);
+      } else if (iss.kind === "build" && policy.authority === "explore") {
+        entry.bucket = "HITL_ACTIONABLE";
+        entry.reason = "authority=explore blocks build dispatch";
+        humanFrontier.push(entry);
+      } else {
+        entry.bucket = "AI_READY";
+        entry.reason = `unblocked ${iss.kind}`;
+        aiFrontier.push(entry);
+      }
+    }
+    classified[iss.identifier] = entry;
+  }
+
+  const cmpImpact = (a, b) => (b.unlock_count - a.unlock_count) || a.identifier.localeCompare(b.identifier, undefined, { numeric: true });
+  humanFrontier.sort(cmpImpact);
+  aiFrontier.sort(cmpImpact);
+
+  // Capacity holds (exact mirror of planmachine/capacity.go)
+  let activeWorkers = running.length;
+  const openReviewPRs = inReview.filter(i => i.kind === "build").length;
+  for (const ci of aiFrontier) {
+    if (activeWorkers >= MAX_WORKERS) {
+      ci.bucket = "WAITING_CAPACITY";
+      ci.reason = `worker cap ${MAX_WORKERS}`;
+    } else if (ci.kind === "build" && policy.review_cap > 0 && openReviewPRs >= policy.review_cap) {
+      ci.bucket = "WAITING_CAPACITY";
+      ci.reason = `review_cap ${policy.review_cap} reached`;
+    } else {
+      activeWorkers++;
+    }
+  }
+
+  const allEntries = Object.values(classified);
+  const counts = {};
+  for (const k of Object.keys(BUCKET_META)) counts[k] = 0;
+  for (const e of allEntries) counts[e.bucket]++;
+
+  // Build Clear Queue blocker cards (exact mirror of planmachine/blocker.go)
+  const clear_queue = humanFrontier.map(ci => {
+    let type = "stuck_agent";
+    if (ci.canceled_blockers.length > 0) type = "canceled_edge";
+    else if (ci.kind === "decision") type = "decision";
+    else if (ci.kind === "gate") type = "gate";
+    else if (ci.kind === "build" && policy.authority === "explore") type = "scope_exception";
+
+    let actions = ["chart"];
+    if (type === "decision") actions = ["answer", "chart"];
+    else if (type === "gate") actions = ["answer", "cancel", "chart"];
+    else if (type === "stuck_agent") actions = ci.actor === "ai" ? ["retry", "cancel", "chart"] : ["cancel", "chart"];
+    else if (type === "canceled_edge") actions = ci.actor === "human" ? ["answer", "cancel", "chart"] : ["cancel", "chart"];
+    else if (type === "scope_exception") actions = ["cancel", "chart"];
+
+    const upstream = (ci.blocked_by || [])
+      .map(k => byKey[k])
+      .filter(b => b && b.result && b.result.body)
+      .map(b => ({ key: b.identifier, title: b.title, url: `https://linear.app/shllai/issue/${b.identifier}`, result: b.result.body }));
+
+    let options = [];
+    if (actions.includes("answer")) {
+      const fromDesc = parseOptionsFromMarkdown(ci.description, ci.identifier);
+      if (fromDesc.opts.length) {
+        options = fromDesc.opts;
+      } else {
+        for (const u of upstream) {
+          const fromUp = parseOptionsFromMarkdown(u.result, u.key);
+          if (fromUp.opts.length) { options = fromUp.opts; break; }
+        }
+      }
+      if (!options.length && type === "gate") {
+        options = [{ label: "Approve", detail: "Mark gate Done and release downstream work", recommended: false, source: ci.identifier }];
+      }
+    }
+
+    return {
+      key: ci.identifier,
+      title: ci.title,
+      url: `https://linear.app/shllai/issue/${ci.identifier}`,
+      kind: ci.kind,
+      type,
+      unlock_count: ci.unlock_count,
+      reason: ci.reason,
+      question: extractQuestion(ci),
+      options,
+      upstream,
+      actions,
+    };
+  });
+
+  const openLeaves = counts.HITL_ACTIONABLE + counts.AI_READY + counts.AI_RUNNING + counts.IN_REVIEW + counts.WAITING_CAPACITY + counts.BLOCKED;
+  return {
+    project: {
+      slug_id: "573761b6c268",
+      name: "Plan to Plan",
+      url: "https://linear.app/shllai/project/plan-to-plan-573761b6c268",
+      policy: { ...policy },
+    },
+    workspaces: boundWs ? ["plan-to-plan"] : [],
+    issues: allEntries,
+    byKey: classified,
+    counts,
+    openReviewPRs,
+    runningCount: running.length,
+    human_queue: humanFrontier.map(i => i.identifier),
+    clear_queue,
+    hitl_quiescent: counts.AI_RUNNING === 0 && counts.AI_READY === 0 && counts.HITL_ACTIONABLE > 0,
+    plan_complete: openLeaves === 0 && counts.BACKLOG === 0 && counts.DONE > 0,
+    fetched_at: new Date().toISOString(),
+  };
+}
+
+// ---------- UI HELPERS ----------
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+}
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => { t.style.display = "none"; }, 3100);
+}
+
+function bumpWsEvent(note) {
+  wsGen++;
+  fetchedAtSec = 0;
+  const ind = document.getElementById("wsIndicator");
+  ind.classList.add("flash");
+  clearTimeout(ind._ft);
+  ind._ft = setTimeout(() => ind.classList.remove("flash"), 900);
+  updateWsLabels();
+  if (note) toast(note);
+}
+
+function updateWsLabels() {
+  document.getElementById("wsLabel").textContent = `/ws/state · event: plans gen #${wsGen} · fetched ${fetchedAtSec}s ago`;
+  document.getElementById("sbWsFoot").textContent = `∿ /ws/state · gen #${wsGen}`;
+}
+
+setInterval(() => {
+  fetchedAtSec++;
+  updateWsLabels();
+}, 1000);
+
+function prPillHtml(pr) {
+  if (!pr) return "";
+  let cls = "pend", glyph = "◌";
+  if (pr.state === "merged") { cls = "merged"; glyph = "⎇"; }
+  else if (pr.checks === "passing") { cls = "pass"; glyph = "✓"; }
+  else if (pr.checks === "failing") { cls = "fail"; glyph = "✕"; }
+  const draft = pr.is_draft ? " draft" : "";
+  const rev = pr.review === "approved" ? " · ✓rev" : (pr.review === "changes_requested" ? " · !rev" : "");
+  return `<span class="pr-pill ${cls}">PR #${pr.number}${draft} ${glyph}${rev}</span>`;
+}
+
+// ---------- MUTATIONS (mirroring real backend contract) ----------
+
+function recordAnswer(key, answerText, gist) {
+  const iss = issues.find(i => i.identifier === key);
+  if (!iss) return;
+  if (iss.kind !== "decision" && iss.kind !== "gate") {
+    toast(`409 Conflict: POST /answer applies only to decision and gate issues`);
+    return;
+  }
+  const before = computePlanDetail();
+  iss.result = {
+    comment_id: `c-${Date.now().toString(36)}`,
+    hash: Math.random().toString(16).slice(2, 10),
+    updated_at: new Date().toISOString(),
+    body: `## Result\n${answerText.trim()}`,
+  };
+  iss.canonical_state = "Done";
+  if (iss.kind === "decision") {
+    const line = gist || answerText.trim().split("\n")[0].slice(0, 120);
+    decisions.push(`${iss.identifier}: ${line}`);
+  }
+  const after = computePlanDetail();
+  const newlyReleased = after.issues
+    .filter(e => (e.bucket === "AI_READY" || e.bucket === "WAITING_CAPACITY" || e.bucket === "HITL_ACTIONABLE") && before.byKey[e.identifier]?.bucket === "BLOCKED")
+    .map(e => e.identifier);
+  if (newlyReleased.length) {
+    cqState.released = [...new Set([...cqState.released, ...newlyReleased])];
+  }
+  inlineAnswerOpen = false;
+  inlineText = "";
+  inlineSelectedOpt = null;
+  bumpWsEvent(`POST /api/plans/573761b6c268/issues/${key}/answer → Done · woke plan-to-plan tick`);
+  renderAll();
+}
+
+function setIssueState(key, newState, note) {
+  const iss = issues.find(i => i.identifier === key);
+  if (!iss) return;
+  const before = computePlanDetail();
+  iss.canonical_state = newState;
+  const after = computePlanDetail();
+  const newlyReleased = after.issues
+    .filter(e => (e.bucket === "AI_READY" || e.bucket === "WAITING_CAPACITY") && before.byKey[e.identifier]?.bucket === "BLOCKED")
+    .map(e => e.identifier);
+  if (newlyReleased.length) cqState.released = [...new Set([...cqState.released, ...newlyReleased])];
+  bumpWsEvent(note || `POST /api/plans/573761b6c268/issues/${key}/state {"state":"${newState}"} · woke tick`);
+  renderAll();
+}
+
+function chartIssue(key) {
+  const iss = issues.find(i => i.identifier === key);
+  if (!iss) return;
+  if (iss.tabs && iss.tabs.length > 0) {
+    const t = iss.tabs[0];
+    toast(`POST .../issues/${key}/chart → focused existing tab ${t.server}/${t.window_id} (created: false)`);
+  } else {
+    const winId = `@${10 + Math.floor(Math.random() * 20)}`;
+    iss.tabs = [{ server: "plan-to-plan", session: "hexokit", window_id: winId, name: `chart-${key.toLowerCase()}`, agent_state: "waiting" }];
+    bumpWsEvent(`POST .../issues/${key}/chart → spawned ${winId} stamped @rk_win_plan_issue=${key} (no claim)`);
+  }
+  renderAll();
+}
+
+function simEvidenceMerge(key) {
+  const iss = issues.find(i => i.identifier === key);
+  if (!iss) return;
+  iss.canonical_state = "Done";
+  if (iss.pr) { iss.pr.state = "merged"; iss.pr.is_draft = false; iss.pr.checks = "passing"; iss.pr.review = "approved"; }
+  iss.result = iss.result || {
+    comment_id: `c-merge-${key}`, hash: "e71b40c9", updated_at: new Date().toISOString(),
+    body: `## Result\nPR #${iss.pr ? iss.pr.number : "1540"} merged on main; reconciled to Done by \`xk plan tick\`.`,
+  };
+  iss.tabs = [];
+  bumpWsEvent(`xk plan tick evidence: ${key} PR merged → Done (auto-reconciled)`);
+  renderAll();
+}
+
+function simDispatchAI(key) {
+  const iss = issues.find(i => i.identifier === key);
+  if (!iss) return;
+  iss.canonical_state = "In Progress";
+  const winId = `@${20 + Math.floor(Math.random() * 20)}`;
+  iss.tabs = [{ server: "plan-to-plan", session: "hexokit", window_id: winId, name: `plan-${key.toLowerCase()}`, agent_state: "active" }];
+  bumpWsEvent(`xk plan tick dispatched ${key} → In Progress (${winId})`);
+  renderAll();
+}
+
+// ---------- CLEAR QUEUE SWEEP CONTROLLER (SHL-12 parity) ----------
+
+function syncClearQueueOrder(detail) {
+  const liveKeys = new Set(detail.clear_queue.map(c => c.key));
+  cqState.order = cqState.order.filter(k => liveKeys.has(k));
+  for (const c of detail.clear_queue) {
+    if (!cqState.order.includes(c.key)) cqState.order.push(c.key);
+  }
+  if (!cqState.order.length) cqState.confirming = false;
+}
+
+function openClearQueue(focusKey, mobile = false) {
+  const detail = computePlanDetail();
+  cqState.order = detail.clear_queue.map(c => c.key);
+  if (focusKey && cqState.order.includes(focusKey)) {
+    cqState.order = [focusKey, ...cqState.order.filter(k => k !== focusKey)];
+  }
+  cqState.cleared = 0;
+  cqState.confirming = false;
+  if (mobile) {
+    cqMobileMode = "queue";
+    document.getElementById("phSheet").classList.add("open");
+  } else {
+    cqOpen = true;
+    document.getElementById("cqBackdrop").classList.add("open");
+    document.getElementById("cqPanel").focus();
+  }
+  renderAll();
+}
+
+function closeClearQueue() {
+  cqOpen = false;
+  cqState.confirming = false;
+  document.getElementById("cqBackdrop").classList.remove("open");
+}
+
+function currentCard(detail) {
+  syncClearQueueOrder(detail);
+  const key = cqState.order[0];
+  return detail.clear_queue.find(c => c.key === key) || null;
+}
+
+function selectedOptionFor(card) {
+  const draft = cqState.drafts[card.key];
+  if (draft && draft.choice !== undefined) {
+    return draft.choice === null ? null : (card.options.find(o => o.label === draft.choice) || null);
+  }
+  return card.options.find(o => o.recommended) || null;
+}
+
+function answerTextFor(card) {
+  const draft = cqState.drafts[card.key] || {};
+  const opt = selectedOptionFor(card);
+  const note = (draft.text || "").trim();
+  if (opt) return note ? `${opt.label} — ${note}` : `${opt.label}${opt.detail ? ` — ${opt.detail}` : ""}`;
+  return note;
+}
+
+function renderClearQueueInto(detail, bodyEl, footerEl, titleEl, counterEl, isMobile) {
+  const card = currentCard(detail);
+  titleEl.textContent = detail.project.name;
+  const total = cqState.cleared + cqState.order.length;
+  counterEl.textContent = card ? `${cqState.cleared + 1} of ${total}` : "";
+
+  let html = "";
+  if (cqState.released.length) {
+    html += `<div class="cq-released"><span>Released:</span>${cqState.released.map(k => `<button type="button" data-reljump="${k}">${k}</button>`).join("")}</div>`;
+  }
+
+  if (!card) {
+    html += `
+      <div style="padding:18px 6px">
+        <div style="font:700 14px var(--sans);margin-bottom:4px">${detail.plan_complete ? "Plan complete" : "Nothing needs you"}</div>
+        <div style="color:var(--ts);font-size:12px">${detail.counts.AI_RUNNING + detail.counts.IN_REVIEW} running / in review · ${detail.counts.AI_READY} AI ready · ${detail.counts.BLOCKED} blocked</div>
+      </div>`;
+    bodyEl.innerHTML = html;
+    footerEl.innerHTML = `<button type="button" class="ctl" data-cqact="close">Done</button>`;
+  } else {
+    const iss = detail.byKey[card.key];
+    const draft = cqState.drafts[card.key] || {};
+    const selOpt = selectedOptionFor(card);
+    const tab = iss && iss.tabs[0];
+
+    html += `
+      <div>
+        <div class="mono" style="font-size:11px;color:var(--ts)">${esc(BLOCKER_TYPE_LABELS[card.type])} · Unlocks ${card.unlock_count}</div>
+        <div style="font:700 14px/1.35 var(--sans);margin-top:2px">${esc(card.key)} ${esc(card.title)}</div>
+      </div>`;
+    if (card.type !== "decision" && card.type !== "gate" && card.reason) {
+      html += `<div class="mono" style="font-size:11.5px;color:var(--yellow)">${esc(card.reason)}</div>`;
+    }
+    html += `<div class="insp-box" style="color:var(--tp)">${esc(card.question)}</div>`;
+    for (const u of card.upstream) {
+      html += `
+        <details class="cq-details">
+          <summary>${esc(u.key)} result · ${esc(u.title)}</summary>
+          <pre>${esc(u.result)}</pre>
+        </details>`;
+    }
+    html += `
+      <div style="display:flex;flex-wrap:wrap;gap:10px;font:11.5px var(--mono)">
+        <a style="color:var(--accent)" href="${esc(card.url)}" target="_blank" rel="noreferrer">Linear issue ↗</a>
+        ${iss?.pr ? `<a style="color:var(--accent)" href="${esc(iss.pr.url)}" target="_blank" rel="noreferrer">PR #${iss.pr.number} (${esc(iss.pr.checks)})</a>` : ""}
+        ${tab ? `<button type="button" class="ctl blue" style="padding:2px 6px;font-size:10.5px" data-cqact="chart">Live tab ${esc(tab.window_id)}</button>` : ""}
+      </div>`;
+
+    if (card.actions.includes("answer")) {
+      const textLbl = selOpt ? `Note on “${selOpt.label}” (optional)` : "Your answer";
+      html += `<div style="display:flex;flex-direction:column;gap:6px">`;
+      if (card.options.length) {
+        html += `<div role="radiogroup" aria-label="Options" style="display:flex;flex-direction:column;gap:5px">`;
+        card.options.forEach((o, idx) => {
+          const chk = selOpt && selOpt.label === o.label;
+          html += `
+            <div class="cq-opt ${chk ? "checked" : ""}" data-cqopt="${esc(o.label)}">
+              ${!isMobile ? `<kbd>${idx + 1}</kbd>` : ""}
+              <div style="min-width:0;flex:1">
+                <div style="font-weight:600;font-size:12px">${esc(o.label)}${o.recommended ? ` <span style="color:var(--green);font-family:var(--mono);font-size:10.5px">(recommended)</span>` : ""}</div>
+                ${o.detail ? `<div style="font-size:11.5px;color:var(--ts)">${esc(o.detail)}</div>` : ""}
+              </div>
+            </div>`;
+        });
+        html += `
+          <div class="cq-opt ${!selOpt ? "checked" : ""}" data-cqopt="__custom__">
+            <div style="font-weight:600;font-size:12px">Custom answer</div>
+          </div></div>`;
+      }
+      html += `
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--ts)">
+          ${esc(textLbl)}
+          <textarea class="cq-textarea" rows="3" data-cqtext placeholder="Add decision rationale or custom answer…">${esc(draft.text || "")}</textarea>
+        </label>
+      </div>`;
+    }
+    bodyEl.innerHTML = html;
+
+    if (cqState.confirming) {
+      footerEl.innerHTML = `
+        <span style="font:600 11.5px var(--mono);color:var(--tp)">Cancel ${esc(card.key)} in Linear?</span>
+        <button type="button" class="ctl" data-cqact="keep">Keep</button>
+        <button type="button" class="ctl red" data-cqact="confirm-cancel">Cancel issue</button>`;
+    } else {
+      const canSave = Boolean(answerTextFor(card));
+      footerEl.innerHTML = `
+        ${card.actions.includes("answer") ? `<button type="button" class="ctl green" data-cqact="save" ${canSave ? "" : "disabled"}>Save &amp; Next</button>` : ""}
+        ${card.actions.includes("retry") ? `<button type="button" class="ctl blue" data-cqact="retry">↺ Retry</button>` : ""}
+        <button type="button" class="ctl" data-cqact="skip">Skip</button>
+        ${card.actions.includes("chart") ? `<button type="button" class="ctl amber" data-cqact="chart">◆ Chart in Tab</button>` : ""}
+        ${card.actions.includes("cancel") ? `<button type="button" class="ctl red" data-cqact="ask-cancel">Cancel…</button>` : ""}
+        ${!isMobile ? `<span class="cq-kbd-hint">1-9 · ⌘↵ · S · C</span>` : ""}`;
+    }
+
+    bodyEl.querySelectorAll("[data-cqopt]").forEach(el => el.addEventListener("click", () => {
+      const val = el.dataset.cqopt === "__custom__" ? null : el.dataset.cqopt;
+      cqState.drafts[card.key] = { ...(cqState.drafts[card.key] || {}), choice: val };
+      renderAll();
+    }));
+    const ta = bodyEl.querySelector("[data-cqtext]");
+    if (ta) {
+      ta.addEventListener("input", () => {
+        cqState.drafts[card.key] = { ...(cqState.drafts[card.key] || {}), text: ta.value };
+        const saveBtn = footerEl.querySelector('[data-cqact="save"]');
+        if (saveBtn) saveBtn.disabled = !answerTextFor(card);
+      });
+    }
+  }
+
+  bodyEl.querySelectorAll("[data-reljump]").forEach(b => b.addEventListener("click", () => {
+    selectedId = b.dataset.reljump;
+    closeClearQueue();
+    document.getElementById("phSheet").classList.remove("open");
+    cqMobileMode = null;
+    renderAll();
+  }));
+
+  footerEl.querySelectorAll("[data-cqact]").forEach(b => b.addEventListener("click", () => {
+    const act = b.dataset.cqact;
+    if (act === "close") {
+      if (isMobile) { document.getElementById("phSheet").classList.remove("open"); cqMobileMode = null; }
+      else closeClearQueue();
+      return;
+    }
+    if (!card) return;
+    if (act === "save") {
+      const ans = answerTextFor(card);
+      if (!ans) return;
+      cqState.cleared++;
+      cqState.order = cqState.order.filter(k => k !== card.key);
+      recordAnswer(card.key, ans);
+    } else if (act === "retry") {
+      cqState.cleared++;
+      cqState.order = cqState.order.filter(k => k !== card.key);
+      setIssueState(card.key, "Ready", `POST .../issues/${card.key}/state {"state":"Ready"} → Retry queued for tick`);
+    } else if (act === "skip") {
+      cqState.order = [...cqState.order.slice(1), card.key];
+      cqState.confirming = false;
+      toast(`Skipped ${card.key} (moved to end of sweep)`);
+      renderAll();
+    } else if (act === "chart") {
+      chartIssue(card.key);
+    } else if (act === "ask-cancel") {
+      cqState.confirming = true;
+      renderAll();
+    } else if (act === "keep") {
+      cqState.confirming = false;
+      renderAll();
+    } else if (act === "confirm-cancel") {
+      cqState.confirming = false;
+      cqState.cleared++;
+      cqState.order = cqState.order.filter(k => k !== card.key);
+      setIssueState(card.key, "Canceled", `POST .../issues/${card.key}/state {"state":"Canceled"}`);
+    }
+  }));
+}
+
+// ---------- RENDER ALL ----------
+
+function renderAll() {
+  const detail = computePlanDetail();
+  const c = detail.counts;
+
+  // Header & sidebar counters
+  document.getElementById("topCqCount").textContent = c.HITL_ACTIONABLE;
+  document.getElementById("sbNeedsCount").textContent = c.HITL_ACTIONABLE;
+  const r2Needs = document.getElementById("r2NeedsBtn");
+  r2Needs.textContent = `Needs You (${c.HITL_ACTIONABLE})`;
+  r2Needs.className = `icon-btn ${c.HITL_ACTIONABLE > 0 ? "plan-pill-warn" : "plan-pill-clear"}`;
+  const phNeeds = document.getElementById("phNeedsPill");
+  phNeeds.textContent = `Needs You (${c.HITL_ACTIONABLE})`;
+  phNeeds.className = `icon-btn ${c.HITL_ACTIONABLE > 0 ? "plan-pill-warn" : "plan-pill-clear"}`;
+
+  // Bound chip & policy controls
+  const bindChip = document.getElementById("r2BindChip");
+  bindChip.textContent = boundWs ? "@rk_srv_plan_project · plan-to-plan" : "workspace: unbound (click to bind)";
+  bindChip.className = boundWs ? "chip b-IN_REVIEW" : "chip b-BACKLOG";
+
+  document.getElementById("mergeModeSelect").value = policy.merge_mode;
+  const authEl = document.getElementById("authBadge");
+  authEl.textContent = `authority: ${policy.authority}`;
+  authEl.className = `auth-badge a-${policy.authority}`;
+  document.getElementById("phPolicyMeta").textContent = `${policy.merge_mode} · ${policy.authority}`;
+
+  // Map Drawer (Project.content)
+  document.getElementById("mapPolicyList").innerHTML = `
+    <li><code>authority: ${esc(policy.authority)}</code></li>
+    <li><code>merge_mode: ${esc(policy.merge_mode)}</code></li>
+    <li><code>review_cap: ${policy.review_cap}</code> (${detail.openReviewPRs}/${policy.review_cap} open)</li>
+    <li><code>default_repo: ${esc(policy.default_repo)}</code></li>`;
+  document.getElementById("mapDecisionsList").innerHTML = decisions.map(d => `<li>${esc(d)}</li>`).join("");
+
+  // Host Overview tile counts (GET /api/plans shape)
+  document.getElementById("hostTileCounts").innerHTML = `
+    <span class="chip b-HITL_ACTIONABLE">Needs You: ${c.HITL_ACTIONABLE}</span>
+    <span class="chip b-AI_READY">AI Ready: ${c.AI_READY}</span>
+    <span class="chip b-AI_RUNNING">Running: ${c.AI_RUNNING}</span>
+    <span class="chip b-IN_REVIEW">In Review: ${c.IN_REVIEW}</span>
+    <span class="chip b-WAITING_CAPACITY">Wait Cap: ${c.WAITING_CAPACITY}</span>
+    <span class="chip b-BLOCKED">Blocked: ${c.BLOCKED}</span>
+    <span class="chip b-DONE">Done: ${c.DONE}</span>`;
+
+  // Frontier Strip (all 10 buckets)
+  const fOrder = ["ALL", "HITL_ACTIONABLE", "AI_READY", "AI_RUNNING", "IN_REVIEW", "WAITING_CAPACITY", "BLOCKED", "CONTAINER", "BACKLOG", "DONE", "CANCELED"];
+  const fStrip = document.getElementById("fStrip");
+  fStrip.innerHTML = fOrder.map(bk => {
+    const cnt = bk === "ALL" ? detail.issues.length : c[bk];
+    const lbl = bk === "ALL" ? "All" : BUCKET_META[bk].short;
+    const col = bk === "ALL" ? "var(--tp)" : BUCKET_META[bk].color;
+    return `<button type="button" class="fchip ${filterBucket === bk ? "active" : ""}" data-fb="${bk}">
+      <span class="d" style="background:${col}"></span>${lbl} <strong>${cnt}</strong>
+    </button>`;
+  }).join("");
+  fStrip.querySelectorAll("[data-fb]").forEach(b => b.addEventListener("click", () => {
+    filterBucket = b.dataset.fb;
+    renderAll();
+  }));
+
+  const capEl = document.getElementById("capPill");
+  const capFull = detail.openReviewPRs >= policy.review_cap;
+  capEl.className = `cap-pill ${capFull ? "full" : ""}`;
+  capEl.textContent = `Workers ${detail.runningCount}/${MAX_WORKERS} · Review Cap ${detail.openReviewPRs}/${policy.review_cap}${detail.hitl_quiescent ? " · HITL Quiescent" : ""}`;
+
+  // Render DAG Canvas
+  renderDag(detail);
+  renderInspector(detail);
+  renderMobile(detail);
+
+  if (cqOpen) {
+    renderClearQueueInto(
+      detail,
+      document.getElementById("cqBody"),
+      document.getElementById("cqFooter"),
+      document.getElementById("cqTitle"),
+      document.getElementById("cqCounter"),
+      false,
+    );
+  }
+  if (cqMobileMode === "queue") {
+    renderClearQueueInto(
+      detail,
+      document.getElementById("phSheetBody"),
+      document.getElementById("phSheetFooter"),
+      document.getElementById("phSheetTitle"),
+      document.getElementById("phSheetCount"),
+      true,
+    );
+  } else if (cqMobileMode === "inspector") {
+    renderMobileInspectorSheet(detail);
+  }
+
+  // Update JSON modal if open
+  if (document.getElementById("jsonModal").classList.contains("open")) {
+    const clean = {
+      project: detail.project,
+      workspaces: detail.workspaces,
+      issues: detail.issues.map(({ x, y, w, h, is_container, has_sub_issues, ...rest }) => rest),
+      human_queue: detail.human_queue,
+      clear_queue: detail.clear_queue,
+      hitl_quiescent: detail.hitl_quiescent,
+      plan_complete: detail.plan_complete,
+      fetched_at: detail.fetched_at,
+    };
+    document.getElementById("jsonPre").textContent = JSON.stringify(clean, null, 2);
+  }
+}
+
+function renderDag(detail) {
+  const canvas = document.getElementById("dagCanvas");
+  canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+  document.getElementById("zPct").textContent = `${Math.round(scale * 100)}%`;
+  canvas.querySelectorAll(".nd, .container-frame").forEach(e => e.remove());
+
+  const vis = new Set(detail.issues.filter(i => filterBucket === "ALL" || i.bucket === filterBucket).map(i => i.identifier));
+  // If a child inside a container matches filter, keep container visible too
+  for (const i of detail.issues) {
+    if (i.parent_key && vis.has(i.identifier)) vis.add(i.parent_key);
+  }
+
+  // Render Parent -> Sub-Issue CONTAINER frames first (behind edges & child nodes)
+  for (const cont of detail.issues.filter(i => i.is_container)) {
+    const kids = (cont.sub_issues || []).map(k => detail.byKey[k]).filter(Boolean);
+    const doneKids = kids.filter(k => k.bucket === "DONE").length;
+    const pct = kids.length ? Math.round((doneKids / kids.length) * 100) : 0;
+    const el = document.createElement("div");
+    el.className = `container-frame ${cont.identifier === selectedId ? "sel" : ""} ${filterBucket !== "ALL" && !vis.has(cont.identifier) ? "dim" : ""}`;
+    el.style.left = `${cont.x}px`;
+    el.style.top = `${cont.y}px`;
+    el.style.width = `${cont.w}px`;
+    el.style.height = `${cont.h}px`;
+    el.innerHTML = `
+      <div class="container-hdr">
+        <span style="font-weight:700;font-size:11px;color:var(--purple)">▭ ${esc(cont.identifier)}</span>
+        <span class="chip b-${cont.bucket}" style="font-size:9px;padding:2px 5px">${cont.bucket}</span>
+        <span style="font-size:10px;color:var(--ts);margin-left:auto">${doneKids}/${kids.length} sub-issues Done</span>
+      </div>
+      <div class="container-title">${esc(cont.title)}</div>
+      <div class="container-prog"><i style="width:${pct}%"></i></div>`;
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      selectedId = cont.identifier;
+      inlineAnswerOpen = false;
+      renderAll();
+    });
+    canvas.appendChild(el);
+  }
+
+  // Render SVG edges
+  const svg = document.getElementById("edgesSvg");
+  svg.innerHTML = `<defs>
+    <marker id="m-def" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--border)"/></marker>
+    <marker id="m-sat" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--green)"/></marker>
+    <marker id="m-stk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--cyan)"/></marker>
+    <marker id="m-can" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--red)"/></marker>
+    <marker id="m-hi"  viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9z" fill="var(--accent-bright)"/></marker>
+  </defs>`;
+
+  for (const dep of detail.issues) {
+    if (dep.is_container) continue;
+    for (const bk of dep.blocked_by || []) {
+      const fn = detail.byKey[bk];
+      if (!fn || fn.is_container) continue;
+      const x1 = fn.x + 196, y1 = fn.y + 44, x2 = dep.x - 2, y2 = dep.y + 44;
+      const dx = Math.max(24, (x2 - x1) * 0.44);
+      let st = "pending";
+      if (fn.canonical_state === "Canceled" || fn.canonical_state === "Duplicate") st = "canceled";
+      else if (fn.canonical_state === "Done") st = "satisfied";
+      else if (blockerSatisfied(fn, dep)) st = "stacked";
+      const hi = fn.identifier === selectedId || dep.identifier === selectedId;
+      const dim = filterBucket !== "ALL" && !vis.has(fn.identifier) && !vis.has(dep.identifier);
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
+      p.setAttribute("class", ["edge", st !== "pending" ? st : "", hi ? "hi" : "", dim ? "dim" : ""].filter(Boolean).join(" "));
+      const marker = hi ? "url(#m-hi)" : (st === "canceled" ? "url(#m-can)" : (st === "stacked" ? "url(#m-stk)" : (st === "satisfied" ? "url(#m-sat)" : "url(#m-def)")));
+      p.setAttribute("marker-end", marker);
+      svg.appendChild(p);
+    }
+  }
+
+  // Render leaf nodes
+  for (const n of detail.issues) {
+    if (n.is_container) continue;
+    const bm = BUCKET_META[n.bucket];
+    const tab = n.tabs && n.tabs[0];
+    const el = document.createElement("div");
+    el.className = `nd b-${n.bucket} ${n.identifier === selectedId ? "sel" : ""} ${filterBucket !== "ALL" && !vis.has(n.identifier) ? "dim" : ""}`;
+    el.style.left = `${n.x}px`;
+    el.style.top = `${n.y}px`;
+    el.innerHTML = `
+      <div class="nd-top">
+        <span style="color:var(--ts)">${esc(n.identifier)}${n.parent_key ? ` <span style="color:var(--purple);font-weight:500">⊂${esc(n.parent_key)}</span>` : ""}</span>
+        <span class="chip b-${n.bucket}" style="font-size:9px;padding:2px 5px">${bm.short}</span>
+      </div>
+      <div class="nd-title">${esc(n.title)}</div>
+      <div class="nd-foot">
+        <span class="chip k-${n.kind}" style="font-size:9px;padding:2px 5px">${esc(n.kind)}</span>
+        ${n.repo ? `<span class="chip" style="font-size:9px;padding:2px 5px">${esc(n.repo)}</span>` : ""}
+        ${tab ? `<span class="tab-pill"><span class="pulse"></span>${esc(tab.window_id)} ${esc(tab.agent_state)}</span>` : ""}
+        ${prPillHtml(n.pr)}
+        ${n.bucket === "HITL_ACTIONABLE" && n.unlock_count > 0 ? `<span class="unlock-tag">⚡${n.unlock_count}</span>` : ""}
+      </div>`;
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      selectedId = n.identifier;
+      inlineAnswerOpen = false;
+      renderAll();
+    });
+    canvas.appendChild(el);
+  }
+}
+
+function renderInspector(detail) {
+  const n = detail.byKey[selectedId] || detail.issues[0];
+  const panel = document.getElementById("inspPanel");
+  const card = detail.clear_queue.find(c => c.key === n.identifier);
+  const canAnswer = (n.kind === "decision" || n.kind === "gate") && n.bucket !== "DONE" && n.bucket !== "CANCELED";
+  const isEscalated = card && card.type === "stuck_agent" && n.actor === "ai";
+  const tab = n.tabs && n.tabs[0];
+
+  let actionsHtml = "";
+  if (canAnswer) {
+    actionsHtml += `<button type="button" class="ctl green" data-iact="toggle-answer">✓ Answer</button>`;
+  }
+  if (card) {
+    actionsHtml += `<button type="button" class="ctl yellow" data-iact="open-cq">◆ Clear Queue</button>`;
+  }
+  if (isEscalated) {
+    actionsHtml += `<button type="button" class="ctl blue" data-iact="retry">↺ Retry</button>`;
+  }
+  if (n.bucket !== "DONE" && n.bucket !== "CANCELED") {
+    actionsHtml += `<button type="button" class="ctl amber" data-iact="chart">${tab ? `↗ Focus ${esc(tab.window_id)}` : "◆ Chart in Tab"}</button>`;
+  }
+  if (!n.is_container) {
+    if (n.canonical_state === "Backlog") {
+      actionsHtml += `<button type="button" class="ctl blue" data-iact="ready">▶ Move → Ready</button>`;
+    } else if (n.canonical_state === "Ready" && n.bucket !== "DONE") {
+      actionsHtml += `<button type="button" class="ctl" data-iact="backlog">⏸ Ready → Backlog</button>`;
+    }
+    if (n.bucket !== "DONE" && n.bucket !== "CANCELED") {
+      actionsHtml += `<button type="button" class="ctl red" data-iact="cancel">✕ Cancel</button>`;
+    }
+  }
+  actionsHtml += `<a class="ctl" href="https://linear.app/shllai/issue/${esc(n.identifier)}" target="_blank" rel="noreferrer">Linear ↗</a>`;
+
+  // Mock-only tick evidence simulator controls (clearly distinguished from human POST routes)
+  let simHtml = "";
+  if (!n.is_container) {
+    if (n.bucket === "AI_READY") {
+      simHtml = `<button type="button" class="ctl purple" data-iact="sim-dispatch">⚡ Sim tick dispatch</button>`;
+    } else if (n.bucket === "AI_RUNNING" || n.bucket === "IN_REVIEW") {
+      simHtml = `<button type="button" class="ctl purple" data-iact="sim-merge">⚡ Sim PR merged (Done)</button>`;
+    }
+  }
+
+  let inlineFormHtml = "";
+  if (inlineAnswerOpen && canAnswer) {
+    const opts = card ? card.options : (n.kind === "gate" ? [{ label: "Approve", detail: "Pass gate" }] : []);
+    inlineFormHtml = `
+      <div class="inline-answer">
+        <div class="insp-lbl" style="color:var(--yellow);margin:0">POST /api/plans/573761b6c268/issues/${esc(n.identifier)}/answer</div>
+        ${opts.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${opts.map(o => `<button type="button" class="mini-dep ${inlineSelectedOpt === o.label ? "unmet" : ""}" data-iopt="${esc(o.label)}">${esc(o.label)}${o.recommended ? " ★" : ""}</button>`).join("")}</div>` : ""}
+        <textarea rows="3" id="inspAnswerTa" placeholder="Record ## Result markdown (writes comment + Decisions So Far + Done)…">${esc(inlineText)}</textarea>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="ctl green" data-iact="submit-answer">Save Answer → Done</button>
+          <button type="button" class="ctl" data-iact="toggle-answer">Cancel</button>
+        </div>
+      </div>`;
+  }
+
+  const blockers = (n.blocked_by || []).map(k => detail.byKey[k]).filter(Boolean);
+  const blocks = (n.blocks || []).map(k => detail.byKey[k]).filter(Boolean);
+  const subIssues = (n.sub_issues || []).map(k => detail.byKey[k]).filter(Boolean);
+
+  panel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+      <strong class="mono" style="color:var(--accent-bright);font-size:13.5px">${esc(n.identifier)}</strong>
+      <span class="chip b-${n.bucket}">${esc(n.bucket)}</span>
+    </div>
+    <div style="font:700 13.5px/1.35 var(--sans)">${esc(n.title)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;align-items:center">
+      <span class="chip k-${n.kind}">kind:${esc(n.kind)}</span>
+      <span class="chip">state:${esc(n.canonical_state)}</span>
+      ${n.repo ? `<span class="chip">repo:${esc(n.repo)}</span>` : ""}
+      ${n.unlock_count > 0 ? `<span class="chip b-HITL_ACTIONABLE">unlocks ${n.unlock_count}</span>` : ""}
+      ${n.parent_key ? `<button type="button" class="mini-dep" data-jump="${esc(n.parent_key)}">parent: ${esc(n.parent_key)}</button>` : ""}
+    </div>
+
+    ${(tab || n.pr) ? `
+    <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+      ${tab ? `<span class="tab-pill"><span class="pulse"></span>${esc(tab.server)}/${esc(tab.window_id)} · ${esc(tab.agent_state)}</span>` : ""}
+      ${n.pr ? `<a href="${esc(n.pr.url)}" target="_blank" rel="noreferrer" style="text-decoration:none">${prPillHtml(n.pr)}</a>` : ""}
+    </div>` : ""}
+
+    ${n.reason ? `
+    <div>
+      <div class="insp-lbl">Bucket Reason (${esc(policy.merge_mode)})</div>
+      <div class="insp-box" style="color:${n.canceled_blockers.length ? "var(--red)" : (n.bucket === "WAITING_CAPACITY" ? "var(--amber)" : "var(--tp)")}">${esc(n.reason)}</div>
+    </div>` : ""}
+
+    ${inlineFormHtml}
+
+    <div>
+      <div class="insp-lbl">Actions ${canAnswer ? "" : "· Answer disabled (AI-owned / terminal → 409)"}</div>
+      <div class="insp-actions">${actionsHtml}</div>
+    </div>
+
+    ${simHtml ? `
+    <div>
+      <div class="insp-lbl">Prototype Tick Simulator</div>
+      <div class="insp-actions">${simHtml}</div>
+    </div>` : ""}
+
+    ${subIssues.length ? `
+    <div>
+      <div class="insp-lbl">Sub-Issues (${subIssues.filter(s => s.bucket === "DONE").length}/${subIssues.length} Done)</div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        ${subIssues.map(s => `
+          <button type="button" class="mini-dep" style="justify-content:space-between;width:100%" data-jump="${esc(s.identifier)}">
+            <span>${esc(s.identifier)} · ${esc(s.title.slice(0, 32))}</span>
+            <span class="chip b-${s.bucket}" style="font-size:9px;padding:1px 5px">${BUCKET_META[s.bucket].short}</span>
+          </button>`).join("")}
+      </div>
+    </div>` : ""}
+
+    <div>
+      <div class="insp-lbl">## Result Handoff</div>
+      <div class="insp-box" style="${n.result ? "color:var(--tp)" : "color:var(--tm)"}">${n.result ? esc(n.result.body) : "No ## Result recorded yet (result: null)"}</div>
+    </div>
+
+    <div>
+      <div class="insp-lbl">Blocked By (${blockers.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">
+        ${blockers.length ? blockers.map(b => {
+          const isCan = n.canceled_blockers.includes(b.identifier);
+          const isUnmet = n.unmet_blockers.includes(b.identifier);
+          return `<button type="button" class="mini-dep ${isCan ? "canceled" : (isUnmet ? "unmet" : "")}" data-jump="${esc(b.identifier)}">${esc(b.identifier)} · ${BUCKET_META[b.bucket].short}</button>`;
+        }).join("") : `<span style="color:var(--tm);font-size:11.5px">None</span>`}
+      </div>
+    </div>
+
+    <div>
+      <div class="insp-lbl">Blocks (${blocks.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">
+        ${blocks.length ? blocks.map(b => `<button type="button" class="mini-dep" data-jump="${esc(b.identifier)}">${esc(b.identifier)} · ${BUCKET_META[b.bucket].short}</button>`).join("") : `<span style="color:var(--tm);font-size:11.5px">Leaf</span>`}
+      </div>
+    </div>
+
+    <div>
+      <div class="insp-lbl">Description</div>
+      <div class="insp-box">${esc(n.description)}</div>
+    </div>
+  `;
+
+  panel.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => {
+    selectedId = b.dataset.jump;
+    inlineAnswerOpen = false;
+    renderAll();
+  }));
+  panel.querySelectorAll("[data-iopt]").forEach(b => b.addEventListener("click", () => {
+    inlineSelectedOpt = b.dataset.iopt;
+    inlineText = b.dataset.iopt;
+    renderAll();
+  }));
+  const ta = document.getElementById("inspAnswerTa");
+  if (ta) ta.addEventListener("input", () => { inlineText = ta.value; });
+
+  panel.querySelectorAll("[data-iact]").forEach(b => b.addEventListener("click", () => {
+    const a = b.dataset.iact;
+    if (a === "toggle-answer") { inlineAnswerOpen = !inlineAnswerOpen; renderAll(); }
+    else if (a === "submit-answer") {
+      if (!inlineText.trim()) { toast("Enter an answer or select an option first"); return; }
+      recordAnswer(n.identifier, inlineText);
+    }
+    else if (a === "open-cq") openClearQueue(n.identifier, false);
+    else if (a === "retry") setIssueState(n.identifier, "Ready", `POST .../issues/${n.identifier}/state {"state":"Ready"} → Retry`);
+    else if (a === "chart") chartIssue(n.identifier);
+    else if (a === "ready") setIssueState(n.identifier, "Ready");
+    else if (a === "backlog") setIssueState(n.identifier, "Backlog");
+    else if (a === "cancel") setIssueState(n.identifier, "Canceled");
+    else if (a === "sim-dispatch") simDispatchAI(n.identifier);
+    else if (a === "sim-merge") simEvidenceMerge(n.identifier);
+  }));
+}
+
+// ---------- MOBILE 375px RENDER ----------
+
+function renderMobile(detail) {
+  const body = document.getElementById("phBody");
+  if (mobileView === "graph") {
+    const waves = [
+      ["Wave 0 · Settled", ["SHL-5", "SHL-6", "SHL-3", "SHL-19"]],
+      ["Wave 1 · Core & Active", ["SHL-14", "SHL-8", "SHL-10", "SHL-12", "SHL-20"]],
+      ["Wave 2 · Frontier & Cap", ["SHL-13", "SHL-7", "SHL-22", "SHL-21", "SHL-18"]],
+      ["Wave 3–4 · Container & Backlog", ["SHL-9", "SHL-15", "SHL-16", "SHL-11"]],
+    ];
+    body.innerHTML = `
+      <div style="font:10.5px var(--mono);color:var(--ts);margin-bottom:8px">Tap any node to inspect · horizontal edges follow <code>${esc(policy.merge_mode)}</code></div>
+      ${waves.map(([title, keys]) => `
+        <div style="margin-bottom:10px;border:1px solid var(--border-dim);border-radius:7px;padding:7px;background:var(--card)">
+          <div style="font:700 9.5px var(--mono);color:var(--tm);text-transform:uppercase;margin-bottom:5px">${title}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px">
+            ${keys.map(k => {
+              const i = detail.byKey[k];
+              if (!i) return "";
+              return `<button type="button" class="chip b-${i.bucket}" style="cursor:pointer;padding:5px 7px" data-mnode="${esc(i.identifier)}">
+                ${i.is_container ? "▭ " : ""}${esc(i.identifier)} · ${BUCKET_META[i.bucket].short}
+              </button>`;
+            }).join("")}
+          </div>
+        </div>`).join("")}`;
+    body.querySelectorAll("[data-mnode]").forEach(b => b.addEventListener("click", () => {
+      selectedId = b.dataset.mnode;
+      cqMobileMode = "inspector";
+      document.getElementById("phSheet").classList.add("open");
+      renderAll();
+    }));
+    return;
+  }
+
+  // Frontier-first Clear Queue default
+  const cq = detail.clear_queue;
+  let html = `
+    <div style="background:color-mix(in srgb, var(--yellow) 10%, var(--card));border:1px solid color-mix(in srgb, var(--yellow) 55%, var(--border));border-radius:8px;padding:9px 10px;margin-bottom:11px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px">
+        <strong class="mono" style="font-size:11px;color:var(--yellow)">◆ CLEAR QUEUE (${cq.length})</strong>
+        ${cq.length ? `<button type="button" class="ctl yellow" style="padding:4px 8px;font-size:10.5px" id="phSweepBtn">Sweep All →</button>` : `<span class="chip b-IN_REVIEW">All clear</span>`}
+      </div>
+      ${cq.length ? cq.map(card => `
+        <div class="ph-card b-HITL_ACTIONABLE" style="margin-bottom:5px">
+          <div class="ph-card-top"><span>${esc(card.key)} · ${esc(BLOCKER_TYPE_LABELS[card.type])}</span><span style="color:var(--yellow)">unlocks ${card.unlock_count}</span></div>
+          <div class="ph-card-title">${esc(card.title)}</div>
+          <div class="ph-card-foot">
+            <span style="font:10px var(--mono);color:var(--tm);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(card.reason)}</span>
+            <div style="display:flex;gap:4px;flex-shrink:0">
+              ${card.actions.includes("answer") ? `<button type="button" class="ctl green" style="padding:3px 7px;font-size:10px" data-msweep="${esc(card.key)}">Answer</button>` : ""}
+              ${card.actions.includes("retry") ? `<button type="button" class="ctl blue" style="padding:3px 7px;font-size:10px" data-mretry="${esc(card.key)}">Retry</button>` : ""}
+              <button type="button" class="ctl amber" style="padding:3px 7px;font-size:10px" data-mchart="${esc(card.key)}">Chart</button>
+            </div>
+          </div>
+        </div>`).join("") : `<div style="font-size:11.5px;color:var(--ts)">AI waves are running unblocked.</div>`}
+    </div>`;
+
+  const bucketOrder = ["AI_RUNNING", "IN_REVIEW", "AI_READY", "WAITING_CAPACITY", "CONTAINER", "BLOCKED", "BACKLOG", "DONE", "CANCELED"];
+  for (const bk of bucketOrder) {
+    const list = detail.issues.filter(i => i.bucket === bk);
+    if (!list.length) continue;
+    const bm = BUCKET_META[bk];
+    html += `
+      <div class="ph-grp">
+        <div class="ph-grp-h" style="color:${bm.color}"><span>${bm.label} (${bk})</span><span>${list.length}</span></div>
+        ${list.map(n => `
+          <div class="ph-card b-${bk}" style="cursor:pointer" data-mnode="${esc(n.identifier)}">
+            <div class="ph-card-top"><span>${n.is_container ? "▭ " : ""}${esc(n.identifier)} · ${esc(n.kind)}</span><span>${esc(n.repo || "plan")}</span></div>
+            <div class="ph-card-title">${esc(n.title)}</div>
+            <div class="ph-card-foot">
+              <span style="font:10px var(--mono);color:var(--tm)">${esc(n.reason || n.canonical_state)}</span>
+              ${prPillHtml(n.pr)}
+            </div>
+          </div>`).join("")}
+      </div>`;
+  }
+  body.innerHTML = html;
+
+  const sweepBtn = document.getElementById("phSweepBtn");
+  if (sweepBtn) sweepBtn.addEventListener("click", () => openClearQueue(null, true));
+  body.querySelectorAll("[data-msweep]").forEach(b => b.addEventListener("click", (e) => { e.stopPropagation(); openClearQueue(b.dataset.msweep, true); }));
+  body.querySelectorAll("[data-mretry]").forEach(b => b.addEventListener("click", (e) => { e.stopPropagation(); setIssueState(b.dataset.mretry, "Ready", `Retry ${b.dataset.mretry} → Ready`); }));
+  body.querySelectorAll("[data-mchart]").forEach(b => b.addEventListener("click", (e) => { e.stopPropagation(); chartIssue(b.dataset.mchart); }));
+  body.querySelectorAll("[data-mnode]").forEach(b => b.addEventListener("click", () => {
+    selectedId = b.dataset.mnode;
+    cqMobileMode = "inspector";
+    document.getElementById("phSheet").classList.add("open");
+    renderAll();
+  }));
+}
+
+function renderMobileInspectorSheet(detail) {
+  const n = detail.byKey[selectedId] || detail.issues[0];
+  document.getElementById("phSheetTitle").textContent = `${n.identifier} · ${BUCKET_META[n.bucket].short}`;
+  document.getElementById("phSheetCount").textContent = n.kind;
+  document.getElementById("phSheetBody").innerHTML = `
+    <div style="font:700 13.5px/1.35 var(--sans)">${esc(n.title)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px">
+      <span class="chip b-${n.bucket}">${esc(n.bucket)}</span>
+      <span class="chip">${esc(n.canonical_state)}</span>
+      ${prPillHtml(n.pr)}
+    </div>
+    ${n.reason ? `<div class="insp-box" style="color:var(--tp)">${esc(n.reason)}</div>` : ""}
+    <div class="insp-box">${esc(n.result ? n.result.body : n.description)}</div>`;
+  const card = detail.clear_queue.find(c => c.key === n.identifier);
+  document.getElementById("phSheetFooter").innerHTML = `
+    ${card ? `<button type="button" class="ctl yellow" id="phToQueue">Open in Clear Queue</button>` : ""}
+    ${n.bucket !== "DONE" && n.bucket !== "CANCELED" ? `<button type="button" class="ctl amber" id="phToChart">◆ Chart in Tab</button>` : ""}
+    <button type="button" class="ctl" id="phToClose">Close</button>`;
+  const q = document.getElementById("phToQueue");
+  if (q) q.addEventListener("click", () => openClearQueue(n.identifier, true));
+  const ch = document.getElementById("phToChart");
+  if (ch) ch.addEventListener("click", () => chartIssue(n.identifier));
+  document.getElementById("phToClose").addEventListener("click", () => {
+    document.getElementById("phSheet").classList.remove("open");
+    cqMobileMode = null;
+  });
+}
+
+// ---------- FIT-TO-VIEWPORT + EVENT WIRING ----------
+
+function fitDag() {
+  const vp = document.getElementById("dagViewport");
+  const w = vp.clientWidth || 760;
+  const h = vp.clientHeight || 540;
+  const s = Math.min(1, Math.max(0.58, Math.min((w - 16) / 1190, (h - 28) / 575)));
+  scale = +s.toFixed(2);
+  panX = Math.max(4, Math.round((w - 1180 * scale) / 2));
+  panY = 4;
+  renderAll();
+}
+
+function showPlanRoute() {
+  document.getElementById("planRoute").style.display = "flex";
+  document.getElementById("hostRoute").classList.remove("on");
+  document.getElementById("r2Type").textContent = "Plan:";
+  document.getElementById("r2Name").textContent = "Plan to Plan";
+  document.getElementById("r2PlanActions").style.display = "flex";
+  document.getElementById("r2PolicyControls").style.display = "inline-flex";
+  document.getElementById("r2BindChip").style.display = "inline-flex";
+  document.getElementById("btnViewPlan").classList.add("on");
+  document.getElementById("btnViewHost").classList.remove("on");
+  document.getElementById("sbPlanChip").classList.add("active");
+}
+function showHostRoute() {
+  document.getElementById("planRoute").style.display = "none";
+  document.getElementById("hostRoute").classList.add("on");
+  document.getElementById("r2Type").textContent = "";
+  document.getElementById("r2Name").textContent = "Host";
+  document.getElementById("r2PlanActions").style.display = "none";
+  document.getElementById("r2PolicyControls").style.display = "none";
+  document.getElementById("r2BindChip").style.display = "none";
+  document.getElementById("btnViewHost").classList.add("on");
+  document.getElementById("btnViewPlan").classList.remove("on");
+  document.getElementById("sbPlanChip").classList.remove("active");
+}
+
+document.getElementById("btnViewPlan").addEventListener("click", showPlanRoute);
+document.getElementById("openPlanTile").addEventListener("click", showPlanRoute);
+document.getElementById("btnViewHost").addEventListener("click", showHostRoute);
+document.getElementById("sbBrand").addEventListener("click", showHostRoute);
+document.getElementById("sbPlanChip").addEventListener("click", (e) => {
+  if (e.target.id === "sbNeedsCount") { showPlanRoute(); openClearQueue(null, false); return; }
+  showPlanRoute();
+});
+
+document.getElementById("btnOpenCQ").addEventListener("click", () => { showPlanRoute(); openClearQueue(null, false); });
+document.getElementById("r2NeedsBtn").addEventListener("click", () => openClearQueue(null, false));
+document.getElementById("phNeedsPill").addEventListener("click", () => openClearQueue(null, true));
+document.getElementById("cqClose").addEventListener("click", closeClearQueue);
+document.getElementById("cqBackdrop").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeClearQueue(); });
+document.getElementById("phSheetClose").addEventListener("click", () => {
+  document.getElementById("phSheet").classList.remove("open");
+  cqMobileMode = null;
+});
+
+document.getElementById("btnMap").addEventListener("click", (e) => {
+  document.getElementById("mapDrawer").classList.toggle("open");
+  e.target.classList.toggle("on");
+});
+
+document.getElementById("r2BindChip").addEventListener("click", () => {
+  boundWs = !boundWs;
+  bumpWsEvent(boundWs
+    ? `POST /api/plans/573761b6c268/bind {"server":"plan-to-plan"} → @rk_srv_plan_project set`
+    : `Unbound @rk_srv_plan_project on plan-to-plan`);
+  renderAll();
+});
+
+document.getElementById("mergeModeSelect").addEventListener("change", (e) => {
+  policy.merge_mode = e.target.value;
+  bumpWsEvent(`POST /api/plans/573761b6c268/policy {"merge_mode":"${policy.merge_mode}"} → SHL-8→SHL-7 recalculated`);
+  renderAll();
+});
+
+document.getElementById("authBadge").addEventListener("click", () => {
+  const order = ["build", "explore", "deliver"];
+  policy.authority = order[(order.indexOf(policy.authority) + 1) % order.length];
+  bumpWsEvent(`POST /api/plans/573761b6c268/policy {"authority":"${policy.authority}"}`);
+  renderAll();
+});
+
+document.getElementById("capPill").addEventListener("click", () => {
+  policy.review_cap = policy.review_cap === 2 ? 3 : 2;
+  bumpWsEvent(`POST /api/plans/573761b6c268/policy {"review_cap":${policy.review_cap}} → WAITING_CAPACITY updated`);
+  renderAll();
+});
+
+document.getElementById("wsIndicator").addEventListener("click", () => {
+  bumpWsEvent(`/ws/state {"op":"event","kind":"global","type":"plans","data":{"gen":${wsGen + 1},"projects":["573761b6c268"]}} → refetched`);
+});
+document.getElementById("btnSimWs").addEventListener("click", () => {
+  bumpWsEvent(`/ws/state {"op":"event","kind":"global","type":"plans","data":{"gen":${wsGen + 1},"projects":["573761b6c268"]}} → refetched`);
+});
+document.getElementById("r1Refresh").addEventListener("click", () => {
+  bumpWsEvent(`POST /api/plans/573761b6c268/refresh → bypassed Linear HostCache & refreshed PRs`);
+});
+
+document.getElementById("btnReset").addEventListener("click", () => {
+  policy = structuredClone(INITIAL_POLICY);
+  decisions = [...INITIAL_DECISIONS];
+  issues = structuredClone(INITIAL_ISSUES);
+  selectedId = "SHL-14";
+  filterBucket = "ALL";
+  boundWs = true;
+  inlineAnswerOpen = false;
+  inlineText = "";
+  cqState = { order: [], cleared: 0, drafts: {}, confirming: false, released: [] };
+  closeClearQueue();
+  document.getElementById("phSheet").classList.remove("open");
+  cqMobileMode = null;
+  fitDag();
+  toast("Reset mock state to initial Plan Machine snapshot");
+});
+
+// Palette & JSON Modals
+const pal = document.getElementById("paletteModal");
+const openPal = () => pal.classList.add("open");
+const closePal = () => pal.classList.remove("open");
+document.getElementById("btnCmdK").addEventListener("click", openPal);
+document.getElementById("r1CmdK").addEventListener("click", openPal);
+pal.addEventListener("click", (e) => { if (e.target === pal) closePal(); });
+pal.querySelectorAll("[data-pal]").forEach(r => r.addEventListener("click", () => {
+  const a = r.dataset.pal;
+  closePal();
+  if (a === "open-plan") showPlanRoute();
+  if (a === "open-cq") { showPlanRoute(); openClearQueue(null, false); }
+  if (a === "open-host") showHostRoute();
+  if (a === "toggle-map") { showPlanRoute(); document.getElementById("mapDrawer").classList.toggle("open"); }
+  if (a === "refresh") bumpWsEvent("POST /api/plans/573761b6c268/refresh → refetched");
+}));
+
+const jsonModal = document.getElementById("jsonModal");
+document.getElementById("btnJson").addEventListener("click", () => { jsonModal.classList.add("open"); renderAll(); });
+document.getElementById("jsonClose").addEventListener("click", () => jsonModal.classList.remove("open"));
+jsonModal.addEventListener("click", (e) => { if (e.target === jsonModal) jsonModal.classList.remove("open"); });
+
+// Keyboard shortcuts for Clear Queue Drawer (SHL-12 parity) + Esc
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (pal.classList.contains("open")) { closePal(); return; }
+    if (jsonModal.classList.contains("open")) { jsonModal.classList.remove("open"); return; }
+    if (cqOpen) { closeClearQueue(); return; }
+  }
+  if (!cqOpen) return;
+  const detail = computePlanDetail();
+  const card = currentCard(detail);
+  if (!card) return;
+  const isText = e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "text");
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
+    const ans = answerTextFor(card);
+    if (card.actions.includes("answer") && ans) {
+      e.preventDefault();
+      cqState.cleared++;
+      cqState.order = cqState.order.filter(k => k !== card.key);
+      recordAnswer(card.key, ans);
+    }
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || isText) return;
+  if (/^[1-9]$/.test(e.key)) {
+    const opt = card.options[Number(e.key) - 1];
+    if (opt) {
+      e.preventDefault();
+      cqState.drafts[card.key] = { ...(cqState.drafts[card.key] || {}), choice: opt.label };
+      renderAll();
+    }
+  } else if (e.key === "s" || e.key === "S") {
+    e.preventDefault();
+    cqState.order = [...cqState.order.slice(1), card.key];
+    cqState.confirming = false;
+    toast(`Skipped ${card.key}`);
+    renderAll();
+  } else if (e.key === "c" || e.key === "C") {
+    if (card.actions.includes("chart")) { e.preventDefault(); chartIssue(card.key); }
+  }
+});
+
+// Pan & Zoom on DAG viewport
+const vp = document.getElementById("dagViewport");
+let dragging = false, sx = 0, sy = 0, px0 = 0, py0 = 0;
+vp.addEventListener("mousedown", (e) => {
+  if (e.target.closest(".nd") || e.target.closest(".container-frame") || e.target.closest(".zoom-controls")) return;
+  dragging = true; sx = e.clientX; sy = e.clientY; px0 = panX; py0 = panY;
+});
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  panX = px0 + (e.clientX - sx);
+  panY = py0 + (e.clientY - sy);
+  document.getElementById("dagCanvas").style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+});
+window.addEventListener("mouseup", () => { dragging = false; });
+document.getElementById("zIn").addEventListener("click", () => { scale = Math.min(1.4, +(scale + 0.1).toFixed(2)); renderAll(); });
+document.getElementById("zOut").addEventListener("click", () => { scale = Math.max(0.5, +(scale - 0.1).toFixed(2)); renderAll(); });
+document.getElementById("zFit").addEventListener("click", fitDag);
+
+// Sidebar rows select node
+document.querySelectorAll(".sb-row[data-select]").forEach(r => r.addEventListener("click", () => {
+  showPlanRoute();
+  selectedId = r.dataset.select;
+  inlineAnswerOpen = false;
+  renderAll();
+}));
+
+// Mobile segmented toggle
+document.getElementById("phBtnList").addEventListener("click", () => {
+  mobileView = "frontier";
+  document.getElementById("phBtnList").classList.add("on");
+  document.getElementById("phBtnGraph").classList.remove("on");
+  document.getElementById("phBtnList").setAttribute("aria-selected", "true");
+  document.getElementById("phBtnGraph").setAttribute("aria-selected", "false");
+  renderAll();
+});
+document.getElementById("phBtnGraph").addEventListener("click", () => {
+  mobileView = "graph";
+  document.getElementById("phBtnGraph").classList.add("on");
+  document.getElementById("phBtnList").classList.remove("on");
+  document.getElementById("phBtnGraph").setAttribute("aria-selected", "true");
+  document.getElementById("phBtnList").setAttribute("aria-selected", "false");
+  renderAll();
+});
+
+// Theme toggle
+document.getElementById("btnTheme").addEventListener("click", (e) => {
+  const html = document.documentElement;
+  const light = html.getAttribute("data-theme") === "light";
+  html.setAttribute("data-theme", light ? "dark" : "light");
+  e.target.textContent = light ? "☀ Light" : "☾ Dark";
+});
+
+window.addEventListener("resize", fitDag);
+fitDag();
+</script>
+</body>
+</html>
