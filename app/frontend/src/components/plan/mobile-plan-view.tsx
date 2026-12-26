@@ -12,6 +12,7 @@ import { TYPE_LABELS } from "@/components/plan-clear-queue/card-view";
 import { useToast } from "@/components/toast";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useOccludes } from "@/hooks/use-occludes";
+import type { PlanArtifact } from "@/lib/plan-artifacts";
 import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { BUCKET_META, describePRPill, normalizeBucket } from "./plan-buckets";
@@ -39,6 +40,8 @@ export function MobilePlanView({
   onSelectIssue,
   onOpenClearQueue,
   onMutated,
+  onDiscussWithOperator,
+  onPreviewArtifact,
 }: {
   detail: PlanDetail;
   layout: DagLayoutResult;
@@ -50,6 +53,8 @@ export function MobilePlanView({
   onSelectIssue: (key: string) => void;
   onOpenClearQueue: (focusKey?: string) => void;
   onMutated: () => void;
+  onDiscussWithOperator?: (issue: PlanIssue, prompt: string) => void;
+  onPreviewArtifact?: (artifact: PlanArtifact) => void;
 }) {
   const [tab, setTab] = useState<"frontier" | "graph">("frontier");
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -92,7 +97,7 @@ export function MobilePlanView({
       return;
     }
     if (!targetServer) {
-      addToast("No bound workspace available to open a chart tab.");
+      addToast("Bind a workspace to chart in tab — Discuss with Operator works now.");
       return;
     }
     void chartPlanIssue(detail.project.slug_id, key, { server: targetServer })
@@ -429,6 +434,8 @@ export function MobilePlanView({
                 onOpenClearQueue(k);
               }}
               onMutated={onMutated}
+              onDiscussWithOperator={onDiscussWithOperator}
+              onPreviewArtifact={onPreviewArtifact}
             />
           </div>
         </div>

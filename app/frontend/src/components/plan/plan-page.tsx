@@ -27,6 +27,13 @@ import { usePlanDetail } from "@/hooks/use-plan";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { buildPlanPageActions } from "@/lib/palette/plan";
+import {
+  buildDiscussPrompt,
+  extractIssueArtifacts,
+  type PlanArtifact,
+} from "@/lib/plan-artifacts";
+import { requestQuakeTerminal } from "@/lib/quake-terminal";
+import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { DagCanvas } from "./dag-canvas";
 import { computeDagLayout } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
@@ -124,6 +131,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [optimisticMergeMode, setOptimisticMergeMode] = useState<string | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
 
   // Keep selectedKey valid and default to first clear_queue/human_queue item.
   const selectedIssue = useMemo(() => {
@@ -225,23 +233,60 @@ function PlanPageContent({ planId }: { planId: string }) {
   );
   useRegisterTopBarSlot(topBarSlot);
 
+  const selectedCard = useMemo(
+    () =>
+      detail && selectedIssue
+        ? detail.clear_queue.find((c) => c.key === selectedIssue.identifier)
+        : undefined,
+    [detail, selectedIssue],
+  );
+  const selectedArtifacts = useMemo(
+    () => extractIssueArtifacts(detail, selectedIssue, selectedCard),
+    [detail, selectedIssue, selectedCard],
+  );
+  const handleDiscussSelected = useCallback(() => {
+    if (!detail || !selectedIssue) return;
+    requestQuakeTerminal({
+      action: "open",
+      server: detail.workspaces[0] ?? undefined,
+      draft: buildDiscussPrompt(detail, selectedIssue),
+    });
+  }, [detail, selectedIssue]);
+
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
+  const queueOpen = planQueue?.isOpen ?? false;
   const paletteActions = useMemo(
     () =>
       buildPlanPageActions({
         onToggleMap: () => setMapOpen((v) => !v),
         onFitDag: () => setFitSignal((n) => n + 1),
         onSetMergeMode: (mode) => handleChangeMergeMode(mode),
+        onDiscuss: detail && selectedIssue && !queueOpen ? handleDiscussSelected : undefined,
+        onPreviewArtifact:
+          selectedArtifacts.length > 0 && !queueOpen
+            ? () => setPreviewArtifact(selectedArtifacts[0])
+            : undefined,
       }),
-    [handleChangeMergeMode],
+    [
+      detail,
+      handleChangeMergeMode,
+      handleDiscussSelected,
+      queueOpen,
+      selectedArtifacts,
+      selectedIssue,
+    ],
   );
   useRegisterPaletteActions(paletteActions);
 
-  // Clear stale policy error on plan switch
+  // Clear stale policy error & preview modal on plan or issue switch
   useEffect(() => {
     setPolicyError(null);
     setOptimisticMergeMode(null);
+    setPreviewArtifact(null);
   }, [planId]);
+  useEffect(() => {
+    setPreviewArtifact(null);
+  }, [selectedIssue?.identifier]);
 
   const layout = useMemo(
     () => computeDagLayout(detail?.issues ?? [], detail?.project.policy),
@@ -415,6 +460,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                 onSelectIssue={setSelectedKey}
                 onOpenClearQueue={openQueue}
                 onMutated={refetchQuietly}
+                onPreviewArtifact={setPreviewArtifact}
               />
             </>
           ) : (
@@ -646,6 +692,7 @@ function PlanPageContent({ planId }: { planId: string }) {
                       onSelectIssue={setSelectedKey}
                       onOpenClearQueue={openQueue}
                       onMutated={refetchQuietly}
+                      onPreviewArtifact={setPreviewArtifact}
                     />
                   ) : (
                     <p className="text-xs text-text-secondary">Select an issue to inspect.</p>
@@ -656,6 +703,12 @@ function PlanPageContent({ planId }: { planId: string }) {
           )}
         </main>
       </Shell>
+      {previewArtifact && (
+        <ArtifactPreviewModal
+          artifact={previewArtifact}
+          onClose={() => setPreviewArtifact(null)}
+        />
+      )}
     </div>
   );
 }

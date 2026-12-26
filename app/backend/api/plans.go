@@ -73,6 +73,7 @@ type planDeps struct {
 	issueWindows func(ctx context.Context, server string) ([]tmux.PlanIssueWindow, error)
 	operatorRoot func(ctx context.Context, server string) (string, error)
 	paneWindow   func(ctx context.Context, server, paneID string) (string, error)
+	capturePane  func(ctx context.Context, paneID string, lines int, server string) (string, error)
 	listServers  func(ctx context.Context) ([]string, error)
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
@@ -183,6 +184,13 @@ func (s *Server) planPaneWindow(ctx context.Context, server, paneID string) (str
 		return s.plans.paneWindow(ctx, server, paneID)
 	}
 	return tmux.WindowIDForPane(ctx, paneID, server)
+}
+
+func (s *Server) planCapturePane(ctx context.Context, paneID string, lines int, server string) (string, error) {
+	if s.plans.capturePane != nil {
+		return s.plans.capturePane(ctx, paneID, lines, server)
+	}
+	return tmux.CapturePanePlainCtx(ctx, paneID, lines, server)
 }
 
 // planListServers lists the live workspaces strictly: an unreadable socket

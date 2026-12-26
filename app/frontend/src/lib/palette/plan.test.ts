@@ -22,10 +22,34 @@ describe("buildPlanActions", () => {
     ]);
   });
 
-  it("offers retry, reject, and cancel only for a card that allows them", () => {
+  it("offers retry, reject, discuss, preview, and cancel only when applicable", () => {
     expect(labels(true, true, ["retry", "cancel"]).slice(-2)).toEqual(["Plan: Retry agent", "Plan: Cancel issue"]);
     expect(labels(true, true, ["answer", "reject", "chart"]).slice(-1)).toEqual(["Plan: Reject gate"]);
     expect(labels(true, false, ["retry", "cancel"])).toEqual(["Plan: Clear queue"]);
+
+    const onDiscuss = vi.fn();
+    const onPreviewArtifact = vi.fn();
+    const verbs = {
+      openQueue: vi.fn(),
+      save: vi.fn(),
+      skip: vi.fn(),
+      chart: vi.fn(),
+      retry: vi.fn(),
+      cancel: vi.fn(),
+      onDiscuss,
+      onPreviewArtifact,
+    };
+    const openEntries = buildPlanActions({ bound: true, isOpen: true, actions: ["answer"], ...verbs });
+    expect(openEntries.map((e) => e.label)).toContain("Plan: Discuss with Operator");
+    expect(openEntries.map((e) => e.label)).toContain("Plan: Preview artifact");
+    openEntries.find((e) => e.label === "Plan: Discuss with Operator")?.onSelect();
+    openEntries.find((e) => e.label === "Plan: Preview artifact")?.onSelect();
+    expect(onDiscuss).toHaveBeenCalledTimes(1);
+    expect(onPreviewArtifact).toHaveBeenCalledTimes(1);
+
+    const closedEntries = buildPlanActions({ bound: true, isOpen: false, actions: ["answer"], ...verbs });
+    expect(closedEntries.map((e) => e.label)).not.toContain("Plan: Discuss with Operator");
+    expect(closedEntries.map((e) => e.label)).not.toContain("Plan: Preview artifact");
   });
 
   it("includes Refresh from Linear when onRefresh is supplied", () => {
@@ -53,23 +77,37 @@ describe("buildPlanGlobalActions", () => {
 });
 
 describe("buildPlanPageActions", () => {
-  it("registers /plan/$id map, fit, and merge-mode actions", () => {
+  it("registers /plan/$id map, fit, merge-mode, discuss, and preview actions", () => {
     const onToggleMap = vi.fn();
     const onFitDag = vi.fn();
     const onSetMergeMode = vi.fn();
-    const actions = buildPlanPageActions({ onToggleMap, onFitDag, onSetMergeMode });
+    const onDiscuss = vi.fn();
+    const onPreviewArtifact = vi.fn();
+    const actions = buildPlanPageActions({
+      onToggleMap,
+      onFitDag,
+      onSetMergeMode,
+      onDiscuss,
+      onPreviewArtifact,
+    });
     expect(actions.map((a) => a.label)).toEqual([
       "Plan: Toggle project map",
       "Plan: Fit DAG",
+      "Plan: Discuss with Operator",
+      "Plan: Preview artifact",
       "Plan: Set merge mode → merge-auto",
       "Plan: Set merge mode → stacked-prs",
       "Plan: Set merge mode → cherry-pick-ladder",
     ]);
     actions[0].onSelect();
     actions[1].onSelect();
+    actions[2].onSelect();
     actions[3].onSelect();
+    actions[5].onSelect();
     expect(onToggleMap).toHaveBeenCalledTimes(1);
     expect(onFitDag).toHaveBeenCalledTimes(1);
+    expect(onDiscuss).toHaveBeenCalledTimes(1);
+    expect(onPreviewArtifact).toHaveBeenCalledTimes(1);
     expect(onSetMergeMode).toHaveBeenCalledWith("stacked-prs");
   });
 });

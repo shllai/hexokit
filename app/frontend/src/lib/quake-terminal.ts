@@ -99,6 +99,9 @@ export type QuakeTerminalRequest = {
    *  mobile the text is seeded into the operator route's compose-strip draft
    *  instead of auto-sending. */
   send?: string;
+  /** Draft text to pre-fill into the operator compose input on open without
+   *  auto-sending (desktop and mobile parity). Ignored when `send` is set. */
+  draft?: string;
   /** The body segment to select on open. Desktop applies it to the drawer's
    *  segment state; mobile
    *  maps any non-terminal segment to the operator route's `?tab=` search
@@ -191,7 +194,9 @@ export function openOperatorsBoard(
 export function isQuakeTerminalRequest(detail: unknown): detail is QuakeTerminalRequest {
   if (typeof detail !== "object" || detail === null) return false;
   const d = detail as Record<string, unknown>;
-  return d.action === "toggle" || d.action === "open";
+  if (d.action !== "toggle" && d.action !== "open") return false;
+  if (d.draft !== undefined && typeof d.draft !== "string") return false;
+  return true;
 }
 
 /**

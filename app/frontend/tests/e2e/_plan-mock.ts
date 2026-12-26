@@ -23,6 +23,23 @@ function tmuxWindow(n: number, name: string) {
 
 const SESSIONS = JSON.stringify([
   { name: "dev", windows: [tmuxWindow(1, "home-win"), tmuxWindow(2, "chart-win")] },
+  {
+    name: "_rk-operator",
+    hidden: true,
+    windows: [
+      {
+        windowId: "@99",
+        index: 0,
+        name: "operator",
+        worktreePath: "/tmp/plan",
+        activity: "idle",
+        isActiveWindow: true,
+        activityTimestamp: 0,
+        role: "operator",
+        agentState: "waiting",
+      },
+    ],
+  },
 ]);
 
 type UpstreamStub = { key: string; title: string; url: string; result: string };
@@ -74,10 +91,23 @@ const STUCK = {
 
 /** A human gate card, which offers Approve (`answer`) and Reject (`reject`). */
 const GATE = {
-  ...card("G-1", "Approve production rollout?", [], [], {
-    why: "unblocked gate awaiting human authorization",
-    next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
-  }),
+  ...card(
+    "G-1",
+    "Approve production rollout?",
+    [],
+    [
+      {
+        key: "G-0",
+        title: "Design study",
+        url: "https://linear.app/fake/issue/G-0",
+        result: "Approved study: `docs/wiki/host-operator-studies.html`",
+      },
+    ],
+    {
+      why: "unblocked gate awaiting human authorization",
+      next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
+    },
+  ),
   kind: "gate",
   type: "gate",
   actions: ["answer", "reject", "chart"],
@@ -87,7 +117,12 @@ const GATE = {
  *  stuck agent ahead of the decisions; `gateFirst` puts a gate ahead. */
 export async function mockPlan(
   page: Page,
-  { failFirst, stuckFirst, gateFirst }: { failFirst?: string; stuckFirst?: boolean; gateFirst?: boolean } = {},
+  {
+    failFirst,
+    stuckFirst,
+    gateFirst,
+    unbound,
+  }: { failFirst?: string; stuckFirst?: boolean; gateFirst?: boolean; unbound?: boolean } = {},
 ): Promise<PlanStub> {
   let cards = [
     card("X-1", "Where should the queue live?", ["Top bar", "Sidebar"], [
@@ -116,7 +151,41 @@ export async function mockPlan(
     backlog: 0,
     done: 0,
   });
-  const project = { slug_id: "abc", name: "Fake plan", url: "https://linear.app/fake" };
+  const project = {
+    slug_id: "abc",
+    name: "Fake plan",
+    url: "https://linear.app/fake",
+    policy: {
+      authority: "build",
+      merge_mode: "merge-auto",
+      review_cap: 2,
+      default_repo: "hexokit",
+    },
+  };
+  const workspaces = unbound ? [] : [SERVER];
+  const issues = stuckFirst
+    ? [
+        {
+          identifier: "X-4",
+          title: "The build agent stopped",
+          url: "https://linear.app/fake/issue/X-4",
+          kind: "build",
+          canonical_state: "Needs Input",
+          tabs: [
+            {
+              server: SERVER,
+              session: "dev",
+              window_id: "@2",
+              name: "chart-win",
+              agent_state: "waiting",
+              idle_duration: "9m",
+              pane_tail: "FAIL internal/operator/state_test.go:118\nBody Timeout Error",
+            },
+          ],
+          pr: null,
+        },
+      ]
+    : [];
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
@@ -127,7 +196,7 @@ export async function mockPlan(
     route.fulfill({
       json: {
         configured: true,
-        plans: [{ slug_id: "abc", workspaces: [SERVER], name: project.name, counts: counts() }],
+        plans: [{ slug_id: "abc", workspaces, name: project.name, counts: counts() }],
       },
     }),
   );
@@ -135,12 +204,19 @@ export async function mockPlan(
     route.fulfill({
       json: {
         project,
-        workspaces: [SERVER],
-        issues: [],
+        workspaces,
+        issues,
         clear_queue: cards,
         hitl_quiescent: false,
         plan_complete: false,
       },
+    }),
+  );
+  await page.route("**/api/plans/abc/artifacts/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      body: "<!doctype html><html><body><h1>Mock Artifact Preview</h1></body></html>",
     }),
   );
   await page.route("**/api/plans/abc/issues/*/answer", async (route) => {

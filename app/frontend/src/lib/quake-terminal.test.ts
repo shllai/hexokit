@@ -182,6 +182,8 @@ describe("isQuakeTerminalRequest", () => {
   it("accepts both actions and rejects foreign details", () => {
     expect(isQuakeTerminalRequest({ action: "toggle" })).toBe(true);
     expect(isQuakeTerminalRequest({ action: "open", server: "a", send: "hi" })).toBe(true);
+    expect(isQuakeTerminalRequest({ action: "open", server: "a", draft: "Let's discuss SHL-27" })).toBe(true);
+    expect(isQuakeTerminalRequest({ action: "open", draft: 123 })).toBe(false);
     expect(isQuakeTerminalRequest({ action: "close" })).toBe(false);
     expect(isQuakeTerminalRequest(null)).toBe(false);
     expect(isQuakeTerminalRequest("open")).toBe(false);

@@ -1,16 +1,23 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import type { PlanDetail, PlanIssue } from "@/api/client";
+import type { PlanIssue } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
+import { ArtifactPreviewModal } from "@/components/plan/artifact-preview-modal";
 import type { PlanQueueState } from "@/contexts/plan-context";
 import { MODAL_LAYER_SELECTOR, useFocusTrap } from "@/hooks/use-focus-trap";
 import { useOccludes } from "@/hooks/use-occludes";
+import {
+  buildDiscussPrompt,
+  extractIssueArtifacts,
+  type PlanArtifact,
+} from "@/lib/plan-artifacts";
+import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { CardView } from "./card-view";
 import { answerFor, releasedSince } from "./sweep";
 import type { SweepController } from "./use-sweep";
 
-const BUTTON = `${controlClass({ variant: "wide" })} px-3`;
+const BUTTON = `${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] px-3`;
 
 /** Letters and digits belong to the text while one is being typed. */
 function isTextEntry(target: EventTarget | null): boolean {
@@ -29,7 +36,8 @@ function useDrawerKeys(panel: React.RefObject<HTMLElement | null>, sweep: SweepC
         if (e.key === "Enter" && e.target instanceof HTMLButtonElement) e.preventDefault();
         return;
       }
-      // A modal above the drawer, such as the palette, owns its keys.
+      // A modal above the drawer (e.g. Command Palette or ArtifactPreviewModal) owns its keys.
+      if (document.querySelector('[data-testid="artifact-preview-modal"]')) return;
       const modal = document.activeElement?.closest(MODAL_LAYER_SELECTOR);
       if (modal && modal !== panel.current) return;
       const { current, save, choose, skip, chart } = latest.current;
@@ -142,7 +150,19 @@ const once = (act: () => void) => (e: React.MouseEvent) => {
   if (e.detail <= 1) act();
 };
 
-function Actions({ sweep }: { sweep: SweepController }) {
+function Actions({
+  plan,
+  sweep,
+  currentIssue,
+  onDiscuss,
+  onOpenTab,
+}: {
+  plan: PlanQueueState;
+  sweep: SweepController;
+  currentIssue: PlanIssue | undefined;
+  onDiscuss: () => void;
+  onOpenTab: (server: string, windowId: string) => void;
+}) {
   const card = sweep.current;
   if (!card) return null;
   // Not `disabled`, which would flash on every card.
@@ -178,7 +198,7 @@ function Actions({ sweep }: { sweep: SweepController }) {
           </button>
           <button
             type="button"
-            className={`${BUTTON} text-signal-red`}
+            className={`${BUTTON} border-signal-red/60 text-signal-red`}
             disabled={!trimmed}
             aria-disabled={unarmed}
             onClick={once(sweep.confirmReject)}
@@ -198,7 +218,7 @@ function Actions({ sweep }: { sweep: SweepController }) {
         </button>
         <button
           type="button"
-          className={`${BUTTON} text-signal-red`}
+          className={`${BUTTON} border-signal-red/60 text-signal-red`}
           aria-disabled={unarmed}
           onClick={once(sweep.cancel)}
         >
@@ -208,48 +228,112 @@ function Actions({ sweep }: { sweep: SweepController }) {
     );
   }
   const allows = (action: (typeof card.actions)[number]) => card.actions.includes(action);
-  const approveLabel = card.type === "gate" ? "Approve" : "Save & Next";
+  const approveLabel = card.type === "gate" ? "✓ Approve Gate → Done" : "✓ Finalize & Next";
+  const liveTab = currentIssue?.tabs[0];
+  const targetServer =
+    plan.server ?? plan.detail?.workspaces[0] ?? plan.row?.workspaces[0] ?? null;
+  const isUnboundNoTab = !liveTab && !targetServer;
+  const hasPrimary = allows("answer") || allows("reject") || allows("retry");
+
   return (
-    <div className="flex flex-wrap gap-2">
-      {allows("answer") && (
-        <button
-          type="button"
-          className={BUTTON}
-          disabled={!answerFor(card, sweep.state.drafts[card.key])}
-          aria-disabled={unarmed}
-          onClick={once(sweep.save)}
-        >
-          {approveLabel}
-        </button>
+    <div className="flex flex-col gap-2">
+      {/* Primary Decide-now actions */}
+      {hasPrimary && (
+        <div className="flex flex-wrap gap-2">
+          {allows("answer") && (
+            <button
+              type="button"
+              className={`${BUTTON} border-accent-green/60 text-accent-green`}
+              title={
+                card.type === "gate"
+                  ? "Approve gate and move to Done"
+                  : "Finalize decision and advance (→ Done)"
+              }
+              disabled={!answerFor(card, sweep.state.drafts[card.key])}
+              aria-disabled={unarmed}
+              onClick={once(sweep.save)}
+            >
+              {approveLabel}
+            </button>
+          )}
+          {allows("reject") && (
+            <button
+              type="button"
+              className={`${BUTTON} border-signal-red/60 text-signal-red`}
+              aria-disabled={unarmed}
+              onClick={once(sweep.askReject)}
+            >
+              ✕ Reject → Canceled
+            </button>
+          )}
+          {allows("retry") && (
+            <button
+              type="button"
+              className={`${BUTTON} border-signal-blue/60 text-signal-blue`}
+              aria-disabled={unarmed}
+              onClick={once(sweep.retry)}
+            >
+              ↺ Retry → Ready
+            </button>
+          )}
+        </div>
       )}
-      {allows("reject") && (
-        <button
-          type="button"
-          className={`${BUTTON} text-signal-red`}
-          aria-disabled={unarmed}
-          onClick={once(sweep.askReject)}
-        >
-          Reject
-        </button>
-      )}
-      {allows("retry") && (
-        <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.retry)}>
-          Retry
-        </button>
-      )}
-      <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.skip)}>
-        Skip
-      </button>
-      {allows("chart") && (
-        <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.chart)}>
-          Chart in Tab
-        </button>
-      )}
-      {allows("cancel") && (
-        <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.askCancel)}>
-          Cancel issue…
-        </button>
-      )}
+
+      {/* Discuss first (never closes the issue) */}
+      <div className="flex flex-col gap-1 border-t border-border/70 pt-2">
+        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+          DISCUSS FIRST · DOES NOT CLOSE ISSUE
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={`${BUTTON} border-signal-blue/60 text-signal-blue`}
+            onClick={once(onDiscuss)}
+          >
+            Discuss with Operator
+          </button>
+          {allows("chart") && (
+            <button
+              type="button"
+              className={`${BUTTON} border-marker-ink/60 text-marker-ink`}
+              disabled={isUnboundNoTab}
+              aria-disabled={isUnboundNoTab ? true : unarmed}
+              onClick={once(() => {
+                if (liveTab) {
+                  onOpenTab(liveTab.server, liveTab.window_id);
+                  return;
+                }
+                sweep.chart();
+              })}
+            >
+              {liveTab ? `↗ Focus ${liveTab.window_id}` : "Chart in Tab"}
+            </button>
+          )}
+          <div className="ml-auto flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} aria-disabled={unarmed} onClick={once(sweep.skip)}>
+              Skip
+            </button>
+            {allows("cancel") && (
+              <button
+                type="button"
+                className={`${BUTTON} text-signal-red`}
+                aria-disabled={unarmed}
+                onClick={once(sweep.askCancel)}
+              >
+                Cancel issue…
+              </button>
+            )}
+          </div>
+        </div>
+        {allows("chart") && isUnboundNoTab && (
+          <p
+            data-testid="clear-queue-unbound-chart-hint"
+            className="font-mono text-[10.5px] text-text-secondary"
+          >
+            Bind a workspace to chart in tab — Discuss with Operator works now.
+          </p>
+        )}
+      </div>
     </div>
   );
 }
@@ -257,6 +341,11 @@ function Actions({ sweep }: { sweep: SweepController }) {
 export default function ClearQueueDrawer({ plan, sweep }: { plan: PlanQueueState; sweep: SweepController }) {
   const panel = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const [localPreviewArtifact, setLocalPreviewArtifact] = useState<PlanArtifact | null>(null);
+  const previewArtifact =
+    plan.setPreviewArtifact !== undefined ? (plan.previewArtifact ?? null) : localPreviewArtifact;
+  const setPreviewArtifact = plan.setPreviewArtifact ?? setLocalPreviewArtifact;
+
   useOccludes("modal", true);
   useFocusTrap(panel, true, plan.closeQueue);
   useDrawerKeys(panel, sweep);
@@ -264,19 +353,50 @@ export default function ClearQueueDrawer({ plan, sweep }: { plan: PlanQueueState
   const { current, state } = sweep;
   // Advancing removes the focused control; keep focus, and so the keys, inside.
   useEffect(() => {
+    setPreviewArtifact(null);
     if (document.activeElement === document.body) panel.current?.focus();
-  }, [current?.key]);
+  }, [current?.key, setPreviewArtifact]);
 
   const openTab = useCallback(
     (server: string, windowId: string) =>
       void navigate({ to: "/$server/$window", params: { server, window: windowId }, search: {} }),
     [navigate],
   );
+
   const done = state.cleared + state.pending.length;
   const issues = plan.detail?.issues ?? [];
+  const currentIssue = useMemo(
+    () => (current ? issues.find((i) => i.identifier === current.key) : undefined),
+    [current, issues],
+  );
+  const currentArtifacts = useMemo(
+    () => (current ? extractIssueArtifacts(plan.detail, currentIssue, current) : []),
+    [plan.detail, currentIssue, current],
+  );
+
+  const handleDiscuss = useCallback(() => {
+    if (!current) return;
+    const targetServer =
+      plan.server ?? plan.detail?.workspaces[0] ?? plan.row?.workspaces[0] ?? null;
+    const prompt = plan.detail
+      ? buildDiscussPrompt(plan.detail, currentIssue ?? { identifier: current.key, title: current.title })
+      : `Let's discuss ${current.key} (${current.title}).`;
+    plan.closeQueue();
+    requestQuakeTerminal({
+      action: "open",
+      server: targetServer ?? undefined,
+      draft: prompt,
+    });
+  }, [current, currentIssue, plan]);
 
   return (
     <div className="fixed inset-0 z-40 bg-black/50" onClick={(e) => e.target === e.currentTarget && plan.closeQueue()}>
+      {previewArtifact && (
+        <ArtifactPreviewModal
+          artifact={previewArtifact}
+          onClose={() => setPreviewArtifact(null)}
+        />
+      )}
       <div
         ref={panel}
         role="dialog"
@@ -307,17 +427,25 @@ export default function ClearQueueDrawer({ plan, sweep }: { plan: PlanQueueState
               key={current.key}
               card={current}
               draft={state.drafts[current.key]}
-              issue={issues.find((i) => i.identifier === current.key)}
+              issue={currentIssue}
+              artifacts={currentArtifacts}
               onChoose={sweep.choose}
               onText={sweep.setText}
               onOpenTab={openTab}
+              onPreviewArtifact={setPreviewArtifact}
             />
           ) : (
             <Empty plan={plan} saving={state.pending.length > 0} />
           )}
         </div>
         <footer className="border-t border-border px-3 py-2">
-          <Actions sweep={sweep} />
+          <Actions
+            plan={plan}
+            sweep={sweep}
+            currentIssue={currentIssue}
+            onDiscuss={handleDiscuss}
+            onOpenTab={openTab}
+          />
         </footer>
       </div>
     </div>

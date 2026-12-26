@@ -812,3 +812,104 @@ func TestPlanRejectSharesContentLock(t *testing.T) {
 		t.Fatalf("handlePlanReject after lock release = %d, want 200", code)
 	}
 }
+
+func TestPlanGetStuckAgentPaneTail(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.setState("SHL-2", "Needs Input")
+	rig.tmux.setWindows("work",
+		tmux.PlanIssueWindow{WindowID: "@2", Session: "main", Name: "stuck-worker", IssueKey: "SHL-2"},
+		tmux.PlanIssueWindow{WindowID: "@1", Session: "main", Name: "chart-tab", IssueKey: "SHL-1"},
+	)
+	stuckWin := tmux.WindowInfo{
+		WindowID:          "@2",
+		AgentState:        tmux.AgentState("waiting"),
+		AgentIdleDuration: "9m",
+		Panes: []tmux.PaneInfo{
+			{PaneID: "%20", IsActive: false},
+			{PaneID: "%21", IsActive: true},
+		},
+	}
+	decisionWin := tmux.WindowInfo{
+		WindowID:          "@1",
+		AgentState:        tmux.AgentState("active"),
+		AgentIdleDuration: "1m",
+		Panes:             []tmux.PaneInfo{{PaneID: "%10", IsActive: true}},
+	}
+	rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{stuckWin, decisionWin}}}
+
+	var mu sync.Mutex
+	var captured []string
+	rig.srv.plans.capturePane = func(_ context.Context, paneID string, lines int, server string) (string, error) {
+		mu.Lock()
+		captured = append(captured, server+":"+paneID)
+		mu.Unlock()
+		if lines != stuckPaneTailLines {
+			return "", errors.New("unexpected lines arg")
+		}
+		var out []string
+		for i := 1; i <= 20; i++ {
+			out = append(out, "line-"+string(rune('a'+i-1)))
+		}
+		out[19] = "FAIL internal/operator/state_test.go:118\nBody Timeout Error"
+		out = append(out, "", "   ", "")
+		return strings.Join(out, "\n"), nil
+	}
+
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %v", code, detail)
+	}
+	mu.Lock()
+	gotCaptured := slices.Clone(captured)
+	mu.Unlock()
+	if !slices.Equal(gotCaptured, []string{"work:%21"}) {
+		t.Fatalf("captured panes = %v, want only [work:%%21]", gotCaptured)
+	}
+
+	stuckIss := detailIssue(t, detail, "SHL-2")
+	stuckTab := stuckIss["tabs"].([]any)[0].(map[string]any)
+	if stuckTab["idle_duration"] != "9m" {
+		t.Errorf("idle_duration = %v, want 9m", stuckTab["idle_duration"])
+	}
+	tail, _ := stuckTab["pane_tail"].(string)
+	if !strings.Contains(tail, "Body Timeout Error") {
+		t.Errorf("pane_tail = %q, want Body Timeout Error", tail)
+	}
+	if lines := strings.Split(tail, "\n"); len(lines) != stuckPaneTailLines {
+		t.Errorf("pane_tail line count = %d, want %d\n%q", len(lines), stuckPaneTailLines, tail)
+	}
+
+	decIss := detailIssue(t, detail, "SHL-1")
+	decTab := decIss["tabs"].([]any)[0].(map[string]any)
+	if _, has := decTab["pane_tail"]; has {
+		t.Errorf("non-stuck tab must omit pane_tail: %v", decTab)
+	}
+}
+
+func TestPlanGetStuckAgentPaneTailDegradesOnError(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.setState("SHL-2", "Needs Input")
+	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@2", Session: "main", Name: "stuck-worker", IssueKey: "SHL-2"})
+	stuckWin := tmux.WindowInfo{
+		WindowID:          "@2",
+		AgentState:        tmux.AgentState("waiting"),
+		AgentIdleDuration: "4m",
+		Panes:             []tmux.PaneInfo{{PaneID: "%21", IsActive: true}},
+	}
+	rig.fetcher.result = []sessions.ProjectSession{{Name: "main", Windows: []tmux.WindowInfo{stuckWin}}}
+	rig.srv.plans.capturePane = func(context.Context, string, int, string) (string, error) {
+		return "", context.DeadlineExceeded
+	}
+
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("capture failure must not fail GET /api/plans/{id}: status %d %v", code, detail)
+	}
+	stuckTab := detailIssue(t, detail, "SHL-2")["tabs"].([]any)[0].(map[string]any)
+	if _, has := stuckTab["pane_tail"]; has {
+		t.Errorf("failed capture must omit pane_tail: %v", stuckTab)
+	}
+	if stuckTab["idle_duration"] != "4m" {
+		t.Errorf("idle_duration = %v, want 4m", stuckTab["idle_duration"])
+	}
+}

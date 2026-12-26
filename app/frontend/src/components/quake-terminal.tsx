@@ -258,6 +258,7 @@ export function QuakeTerminal() {
   const [pinnedServer, setPinnedServer] = useState<string | null>(null);
   const [pickerServer, setPickerServer] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<string | null>(null);
   // Start operator (the operator-less body's button): the in-flight
   // POST /api/operator/start requests, server → { gen, startedAt }. Keyed per
   // server because this component outlives the body — a switch to another
@@ -455,6 +456,8 @@ export function QuakeTerminal() {
     }
     if (detail.send !== undefined) {
       setComposeText(entryKey(srv, windowId), detail.send);
+    } else if (detail.draft !== undefined) {
+      setComposeText(entryKey(srv, windowId), detail.draft);
     }
   };
 
@@ -514,6 +517,8 @@ export function QuakeTerminal() {
     });
     if (detail.send !== undefined) {
       setComposeText(entryKey(srv, tgt.window.windowId), detail.send);
+    } else if (detail.draft !== undefined) {
+      setComposeText(entryKey(srv, tgt.window.windowId), detail.draft);
     }
   };
 
@@ -537,7 +542,12 @@ export function QuakeTerminal() {
         setQuakeMachineState("open");
       }
       if (detail.server) setPinnedServer(detail.server);
-      if (detail.send !== undefined) setPendingSend(detail.send);
+      if (detail.send !== undefined) {
+        setPendingSend(detail.send);
+        setPendingDraft(null);
+      } else if (detail.draft !== undefined) {
+        setPendingDraft(detail.draft);
+      }
       // The requested segment applies AFTER the machine transition, so an
       // open-with-segment request lands on it directly.
       if (detail.segment !== undefined) setSegment(detail.segment);
@@ -753,6 +763,24 @@ export function QuakeTerminal() {
   }, [open, pendingSend, target, server]);
   useEffect(() => {
     if (!open) setPendingSend(null);
+  }, [open]);
+
+  // Non-auto-sending draft handoff (e.g., Plan "Discuss with Operator"):
+  // pre-fill compose text once open + target resolve and ensure focus lands on
+  // the docked compose input without sending.
+  useEffect(() => {
+    if (!open || pendingDraft == null || !server || !target) return;
+    setPendingDraft(null);
+    setComposeText(entryKey(server, target.window.windowId), pendingDraft);
+    const el = rootRef.current?.querySelector('[data-testid="quake-terminal-compose-input"]');
+    if (el instanceof HTMLTextAreaElement) {
+      el.focus();
+      const len = pendingDraft.length;
+      el.setSelectionRange(len, len);
+    }
+  }, [open, pendingDraft, target, server]);
+  useEffect(() => {
+    if (!open) setPendingDraft(null);
   }, [open]);
 
   // Start operator resolves when a PENDING server's operator window shows up

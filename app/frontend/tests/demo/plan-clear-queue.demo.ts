@@ -46,14 +46,14 @@ test("clear the queue from the pill", async ({ page }) => {
   await drawer.getByText("Sidebar", { exact: true }).click();
   await drawer.getByRole("textbox").fill("Revisit after a week of use");
   await beat(page, 1_500);
-  await drawer.getByRole("button", { name: "Save & Next" }).click();
+  await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
 
   await expect(drawer.getByRole("alert")).toContainText("Linear is unreachable");
   await beat(page, 2_500);
-  await drawer.getByRole("button", { name: "Save & Next" }).click();
+  await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
   await expect(heading).toHaveText("X-2 Which key skips a card?");
   await beat(page, 2_000);
-  await drawer.getByRole("button", { name: "Save & Next" }).click();
+  await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
   await expect(heading).toHaveText("X-3 Who signs off the launch?");
   await beat(page, 2_000);
 

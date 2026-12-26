@@ -3921,6 +3921,8 @@ export interface PlanTab {
   window_id: string;
   name: string;
   agent_state?: string;
+  idle_duration?: string;
+  pane_tail?: string;
 }
 
 export interface PlanIssue {

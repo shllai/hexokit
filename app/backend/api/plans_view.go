@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"hexokit/internal/gitinfo"
@@ -59,12 +60,21 @@ type planProjectView struct {
 	Policy  linear.ProjectPolicy `json:"policy"`
 }
 
+const (
+	// stuckPaneTailLines bounds the plain-text pane capture attached to
+	// stuck_agent blocker tabs on GET /api/plans/{id}.
+	stuckPaneTailLines      = 16
+	stuckPaneCaptureTimeout = 2 * time.Second
+)
+
 type planTabView struct {
-	Server     string          `json:"server"`
-	Session    string          `json:"session"`
-	WindowID   string          `json:"window_id"`
-	Name       string          `json:"name"`
-	AgentState tmux.AgentState `json:"agent_state"`
+	Server       string          `json:"server"`
+	Session      string          `json:"session"`
+	WindowID     string          `json:"window_id"`
+	Name         string          `json:"name"`
+	AgentState   tmux.AgentState `json:"agent_state"`
+	IdleDuration string          `json:"idle_duration,omitempty"`
+	PaneTail     string          `json:"pane_tail,omitempty"`
 }
 
 type planPRView struct {
@@ -265,7 +275,85 @@ func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetai
 		view.PR = planIssuePR(iss.Identifier, iss.Kind, issueTabs, prs, snapshot)
 		detail.Issues = append(detail.Issues, view)
 	}
+	s.populateStuckPaneTails(ctx, &detail, tabs)
 	return detail, nil
+}
+
+// populateStuckPaneTails captures the trailing pane lines concurrently for live
+// tabs belonging to stuck_agent blocker cards. Capture failures or timeouts
+// leave PaneTail empty and never fail GET /api/plans/{id}.
+func (s *Server) populateStuckPaneTails(ctx context.Context, detail *planDetail, tabs map[string][]planTab) {
+	stuckKeys := make(map[string]bool)
+	for _, card := range detail.ClearQueue {
+		if card.Type == planmachine.BlockerStuckAgent {
+			stuckKeys[card.Key] = true
+		}
+	}
+	if len(stuckKeys) == 0 {
+		return
+	}
+
+	type captureTarget struct {
+		issueIdx int
+		tabIdx   int
+		server   string
+		paneID   string
+	}
+	var targets []captureTarget
+	for i, iss := range detail.Issues {
+		if !stuckKeys[iss.Identifier] {
+			continue
+		}
+		issueTabs := tabs[iss.Identifier]
+		for j, tab := range issueTabs {
+			if tab.window == nil {
+				continue
+			}
+			paneID, ok := activePaneID(*tab.window)
+			if !ok {
+				continue
+			}
+			targets = append(targets, captureTarget{
+				issueIdx: i,
+				tabIdx:   j,
+				server:   tab.view.Server,
+				paneID:   paneID,
+			})
+		}
+	}
+	if len(targets) == 0 {
+		return
+	}
+
+	results := make([]string, len(targets))
+	slots := make(chan struct{}, planWorkspaceReads)
+	var wg sync.WaitGroup
+	for idx, target := range targets {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			cctx, cancel := context.WithTimeout(ctx, stuckPaneCaptureTimeout)
+			defer cancel()
+			raw, err := s.planCapturePane(cctx, target.paneID, stuckPaneTailLines, target.server)
+			if err != nil {
+				s.logger.Warn("stuck_agent pane tail capture failed",
+					"server", target.server, "pane", target.paneID, "err", err)
+				return
+			}
+			if trimmed := tailLines(raw, stuckPaneTailLines); trimmed != "" {
+				results[idx] = trimmed
+			}
+		}()
+	}
+	wg.Wait()
+
+	for idx, target := range targets {
+		if results[idx] != "" {
+			detail.Issues[target.issueIdx].Tabs[target.tabIdx].PaneTail = results[idx]
+		}
+	}
 }
 
 func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
@@ -344,6 +432,7 @@ func (s *Server) readPlanTabs(ctx context.Context, server string) workspaceTabs 
 		}
 		if tab.window != nil {
 			tab.view.AgentState = tab.window.AgentState
+			tab.view.IdleDuration = tab.window.AgentIdleDuration
 		}
 		read.tabs[w.IssueKey] = append(read.tabs[w.IssueKey], tab)
 	}

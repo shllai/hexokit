@@ -74,7 +74,7 @@ test("plan DAG view and merge_mode control", async ({ page }, testInfo) => {
     const drawer = page.getByRole("dialog", { name: "Clear Queue" });
     await expect(drawer).toBeVisible();
     await beat(page, 1_600);
-    await drawer.getByRole("button", { name: "Save & Next" }).click();
+    await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
     await beat(page, 1_400);
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();

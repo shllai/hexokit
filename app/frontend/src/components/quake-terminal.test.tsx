@@ -2784,4 +2784,31 @@ describe("QuakeTerminal (activity segment)", () => {
     expect(screen.getByTestId("operator-activity")).toBeInTheDocument();
     expect(screen.queryByTestId("quake-terminal-empty")).toBeNull();
   });
+
+  it("an open request with draft pre-fills and focuses compose without auto-sending on desktop", async () => {
+    renderQuake();
+    act(() => {
+      requestQuakeTerminal({ action: "open", draft: "Let's discuss SHL-18" });
+    });
+    const input = await screen.findByTestId("quake-terminal-compose-input");
+    await waitFor(() => expect(input).toHaveValue("Let's discuss SHL-18"));
+    expect(input).toHaveFocus();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockOperatorRequest).not.toHaveBeenCalled();
+  });
+
+  it("an open request with draft pre-fills compose on mobile navigation without auto-sending", async () => {
+    stubMatchMedia(() => true);
+    renderQuake();
+    act(() => {
+      requestQuakeTerminal({ action: "open", draft: "Discuss SHL-18 on mobile" });
+    });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: "srv1", window: "@9" },
+      search: {},
+    });
+    expect(getComposeDraft(entryKey("srv1", "@9"))?.text).toBe("Discuss SHL-18 on mobile");
+    expect(mockSend).not.toHaveBeenCalled();
+  });
 });

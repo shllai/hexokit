@@ -46,8 +46,8 @@ for (const { name, viewport } of VIEWPORTS) {
      * Steps:
      * 1. Mock a plan with three decision blockers and open `/default/1`.
      * 2. Click the pill, press `2` then `Ctrl+Enter` on the first card.
-     * 3. Click `Save & Next` on the second card's recommended option.
-     * 4. Type a custom answer on the third card and save it.
+     * 3. Click `✓ Finalize & Next` on the second card's recommended option.
+     * 4. Type a custom answer on the third card and finalize it.
      * 5. Assert the three recorded answers, the empty state, the URL's
      *    `plan=queue`, and after `Escape` the pill at zero with no `plan` param.
      */
@@ -62,10 +62,10 @@ for (const { name, viewport } of VIEWPORTS) {
       await page.keyboard.press("2");
       await page.keyboard.press("Control+Enter");
       await expect(heading).toHaveText("X-2 Which key skips a card?");
-      await drawer.getByRole("button", { name: "Save & Next" }).click();
+      await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
       await expect(heading).toHaveText("X-3 Who signs off the launch?");
       await drawer.getByLabel("Your answer").fill("The launch owner");
-      await drawer.getByRole("button", { name: "Save & Next" }).click();
+      await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
 
       await expect(drawer.getByText("Nothing needs you")).toBeVisible();
       expect(stub.answers).toEqual([
@@ -95,12 +95,12 @@ for (const { name, viewport } of VIEWPORTS) {
       const drawer = await openFromPill(page);
       const note = drawer.getByRole("textbox");
       await note.fill("keep it small");
-      await drawer.getByRole("button", { name: "Save & Next" }).click();
+      await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
 
       await expect(drawer.getByRole("alert")).toContainText("Linear is down");
       await expect(drawer.getByRole("heading", { level: 3 })).toHaveText("X-1 Where should the queue live?");
       await expect(note).toHaveValue("keep it small");
-      await drawer.getByRole("button", { name: "Save & Next" }).click();
+      await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
       await expect(drawer.getByRole("heading", { level: 3 })).toHaveText("X-2 Which key skips a card?");
     });
 
@@ -175,7 +175,7 @@ for (const { name, viewport } of VIEWPORTS) {
      * started on.
      *
      * Steps:
-     * 1. Open the drawer and double click `Save & Next`.
+     * 1. Open the drawer and double click `✓ Finalize & Next`.
      * 2. Assert the second card shows and one answer was recorded.
      * 3. Once the second card takes actions, hold `Ctrl+Enter` with repeats.
      * 4. Assert the third card shows and two answers were recorded.
@@ -185,7 +185,7 @@ for (const { name, viewport } of VIEWPORTS) {
       const drawer = await openFromPill(page);
       const heading = drawer.getByRole("heading", { level: 3 });
       await armed(drawer);
-      await drawer.getByRole("button", { name: "Save & Next" }).dblclick();
+      await drawer.getByRole("button", { name: "✓ Finalize & Next" }).dblclick();
       await expect(heading).toHaveText("X-2 Which key skips a card?");
       expect(stub.answers.map((a) => a.key)).toEqual(["X-1"]);
 
@@ -199,11 +199,13 @@ for (const { name, viewport } of VIEWPORTS) {
     });
 
     /**
-     * Proves: a stuck agent is retried from the drawer, and the palette offers
-     * retry and cancel only for such a card, cancel asking for confirmation.
+     * Proves: a `stuck_agent` card renders its live pane tail snippet in
+     * `CardView`, retries from the drawer, and the palette offers retry and
+     * cancel only for such a card, cancel asking for confirmation.
      *
      * Steps:
-     * 1. Mock the plan with a stuck agent first, open it and click `Retry`.
+     * 1. Mock the plan with a stuck agent carrying `pane_tail`, open it,
+     *    verify `LIVE PANE TAIL` shows `Body Timeout Error`, and click `Retry`.
      * 2. Assert the move to Ready and that the palette lists no
      *    `Plan: Retry agent` on the decision that follows.
      * 3. Reload with the stuck agent again, run `Plan: Cancel issue` and assert
@@ -214,11 +216,12 @@ for (const { name, viewport } of VIEWPORTS) {
       const stub = await mockPlan(page, { stuckFirst: true });
       const stuck = "X-4 The build agent stopped";
       let drawer = await openFromPill(page, 4, stuck);
-      await drawer.getByRole("button", { name: "Retry" }).click();
+      await expect(drawer.getByTestId("stuck-pane-tail")).toContainText("Body Timeout Error");
+      await drawer.getByRole("button", { name: "↺ Retry → Ready" }).click();
       await expect(drawer.getByRole("heading", { level: 3 })).toHaveText("X-1 Where should the queue live?");
       expect(stub.moves).toEqual([{ key: "X-4", state: "Ready" }]);
       await (await openPalette(page)).fill("Plan: Retry agent");
-      await expect(page.getByRole("option", { name: "Plan: Retry agent" })).toHaveCount(0);
+      await expect(page.getByRole("option", { name: /^Plan: Retry agent$/ })).toHaveCount(0);
 
       const again = await mockPlan(page, { stuckFirst: true });
       drawer = await openFromPill(page, 4, stuck);
@@ -230,6 +233,55 @@ for (const { name, viewport } of VIEWPORTS) {
       expect(again.moves).toEqual([]);
       await confirm.getByRole("button", { name: "Cancel issue" }).click();
       await expect.poll(() => again.moves).toEqual([{ key: "X-4", state: "Canceled" }]);
+    });
+
+    /**
+     * Proves: a gate card with an upstream artifact exposes `↗ Preview Artifact`
+     * in Clear Queue, pressing `Escape` closes only the preview modal while
+     * keeping Clear Queue on the same card, and `Discuss with Operator` closes
+     * Clear Queue and opens the Operator compose draft without auto-sending.
+     *
+     * Steps:
+     * 1. Mock the plan with a gate card ahead (`gateFirst: true`) and open the
+     *    Clear Queue drawer.
+     * 2. Click `↗ Preview Artifact`, assert `artifact-preview-modal` renders
+     *    its `<iframe>` above the drawer, and press `Escape`.
+     * 3. Assert the preview modal closes while Clear Queue stays open on `G-1`.
+     * 4. Click `Discuss with Operator` and assert Clear Queue closes and the
+     *    Operator compose target receives the pre-filled unsent draft.
+     */
+    test("previews gate artifact with Escape layering and hands off Discuss with Operator draft", async ({
+      page,
+    }) => {
+      await mockPlan(page, { gateFirst: true });
+      const drawer = await openFromPill(page, 4, "G-1 Approve production rollout?");
+
+      await drawer.getByTestId("clear-queue-preview-artifact-btn").click();
+      const previewModal = page.getByTestId("artifact-preview-modal");
+      await expect(previewModal).toBeVisible();
+      await expect(previewModal.locator("iframe")).toHaveAttribute(
+        "src",
+        "/api/plans/abc/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
+      );
+
+      await page.keyboard.press("Escape");
+      await expect(previewModal).toBeHidden();
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole("heading", { level: 3 })).toHaveText(
+        "G-1 Approve production rollout?",
+      );
+
+      await armed(drawer);
+      await drawer.getByRole("button", { name: "Discuss with Operator" }).click();
+      await expect(drawer).toBeHidden();
+      if (viewport.width >= 1024) {
+        const compose = page.getByTestId("quake-terminal-compose-input");
+        await expect(compose).toBeVisible();
+        await expect(compose).toHaveValue(/Let's discuss G-1/);
+      } else {
+        await expect(page).toHaveURL(new RegExp(`/${SERVER}/99(?:\\?|$)`));
+        await expect(page.getByTestId("compose-strip-input")).toHaveValue(/Let's discuss G-1/);
+      }
     });
   });
 }

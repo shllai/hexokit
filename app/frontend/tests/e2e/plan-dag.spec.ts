@@ -288,24 +288,28 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
 
   /**
    * Proves: Inspector shows `issue.explanation` (`why` + `next_to_run`),
-   * enforces backend `Answer` / `Retry` / `CONTAINER` guards, supports gate
-   * `Approve` vs `Reject` (`POST .../reject` with fail-closed cascade), and
-   * `ClearQueueDrawer` cleanly closes, reopens on cached `detail`, and targets
-   * a `focusKey`.
+   * opens Decide-now inline by default without a duplicate `✓ Answer` button,
+   * supports `Custom answer` directly, renders `stuck_agent` live pane tail and
+   * `↺ Retry → Ready`, tucks secondary/destructive controls into `⋯ More actions`,
+   * previews upstream Gate artifacts in `<ArtifactPreviewModal>`, supports gate
+   * `✓ Approve Gate → Done` vs `✕ Reject → Canceled` (`POST .../reject` with
+   * fail-closed cascade), and `ClearQueueDrawer` cleanly closes, reopens on
+   * cached `detail`, and targets a `focusKey`.
    *
    * Steps:
-   * 1. Open `/plan/573761b6c268`, select `SHL-22`, and assert Explainability
-   *    renders `Why:` and `Next to run:`.
-   * 2. Select `SHL-13` (AI build), verify `✓ Answer` is absent and `↺ Retry`
-   *    is visible, then click Inspector's `◆ Clear Queue` (`focusKey = SHL-13`)
-   *    and verify Clear Queue opens directly on `SHL-13`.
-   * 3. Press `Escape` to close Clear Queue, then reopen via `Needs You (3)`
-   *    without an intervening refetch and verify `SHL-14` still renders (not
-   *    `"Nothing needs you"`), answer `SHL-14`, and close again.
-   * 4. Select `CONTAINER` `SHL-9` (sub-issues list, no leaf `Cancel`/`Answer`),
-   *    toggle `☰ Map` via `Cmd+K`, then select gate `SHL-18` and reject it
-   *    with a denial reason, asserting `POST .../reject` and fail-closed
-   *    cascade onto `SHL-17`.
+   * 1. Open `/plan/573761b6c268`, verify default-selected `SHL-14` opens Decide-now
+   *    inline with `Custom answer` and zero duplicate `✓ Answer` button, then
+   *    select `SHL-22` and assert Explainability renders `Why:` and `Next to run:`.
+   * 2. Select `SHL-13` (AI build), verify `✓ Answer` is absent, `stuck-pane-tail`
+   *    renders `Body Timeout Error` and toggles collapse/expand, `↺ Retry → Ready`
+   *    is visible, then open Clear Queue focused on `SHL-13`.
+   * 3. Press `Escape` to close Clear Queue, reopen via `Needs You (3)` without
+   *    an intervening refetch, select `Approve & build`, and submit via
+   *    `✓ Finalize & Next`.
+   * 4. Select `CONTAINER` `SHL-9`, open `⋯ More actions` and verify `Cancel issue…`
+   *    is absent, toggle `☰ Map` via `Cmd+K`, then select gate `SHL-18`, open
+   *    `↗ Preview Artifact` (closing with `Escape`), and reject `SHL-18` with a
+   *    denial reason asserting `POST .../reject` and fail-closed cascade onto `SHL-17`.
    */
   test("renders explainability, enforces Inspector & gate Reject guards, toggles Map, and reopens Clear Queue with focusKey", async ({
     page,
@@ -316,7 +320,15 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     const inspector = page.getByTestId("issue-inspector");
     await expect(inspector).toBeVisible({ timeout: 10_000 });
 
-    // 1. Explainability (why + next_to_run) in Inspector
+    // 1. Default-selected SHL-14 opens Decide-now inline with Custom answer & no duplicate ✓ Answer
+    await expect(inspector.getByTestId("inspector-answer-form")).toBeVisible();
+    await expect(inspector.getByRole("button", { name: "✓ Answer" })).toHaveCount(0);
+    await expect(inspector.getByRole("button", { name: "Custom answer" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Explainability (why + next_to_run) in Inspector
     await page.getByTestId("dag-node-SHL-22").click();
     const exp = inspector.getByTestId("inspector-explanation");
     await expect(exp).toContainText("Why: held by review_cap 1 reached");
@@ -324,11 +336,18 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       "Next to run: merge or close an open PR to free review capacity",
     );
 
-    // 2. AI-owned escalated build SHL-13 omits Answer, shows Retry, and opens Clear Queue focused on SHL-13
+    // 2. AI-owned escalated build SHL-13 omits Answer, shows pane tail + Retry, and opens Clear Queue focused on SHL-13
     await page.getByTestId("dag-node-SHL-13").click();
     await expect(inspector.getByRole("button", { name: "✓ Answer" })).toHaveCount(0);
-    await expect(inspector.getByRole("button", { name: "↺ Retry" })).toBeVisible();
-    await inspector.getByRole("button", { name: "◆ Clear Queue" }).click();
+    const tail = inspector.getByTestId("stuck-pane-tail");
+    await expect(tail).toContainText("Body Timeout Error");
+    await tail.getByRole("button", { name: /Hide tail/ }).click();
+    await expect(inspector.getByTestId("stuck-pane-tail-pre")).toHaveCount(0);
+    await tail.getByRole("button", { name: /Show tail/ }).click();
+    await expect(inspector.getByTestId("stuck-pane-tail-pre")).toContainText("Body Timeout Error");
+
+    await expect(inspector.getByRole("button", { name: "↺ Retry → Ready" })).toBeVisible();
+    await inspector.getByRole("button", { name: "Clear Queue" }).click();
 
     const drawer = page.getByRole("dialog", { name: "Clear Queue" });
     await expect(drawer).toBeVisible();
@@ -344,7 +363,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(drawer.getByRole("heading", { level: 3 })).toHaveText(
       "SHL-14 Approve refreshed /plan/$id DAG UI mock",
     );
-    await drawer.getByRole("button", { name: "Save & Next" }).click();
+    await drawer.getByRole("button", { name: "✓ Finalize & Next" }).click();
     await expect(stub.answers).toEqual([
       { key: "SHL-14", result: "- **Outcome:** Approve & build" },
     ]);
@@ -352,10 +371,14 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(drawer).toBeHidden();
     await expect(page.getByTestId("plan-header-needs-you")).toHaveText("Needs You (2)");
 
-    // 4. CONTAINER SHL-9 shows sub-issues and omits leaf Cancel/Answer
+    // 4. CONTAINER SHL-9 shows sub-issues and omits leaf Cancel in ⋯ More actions
     await page.getByTestId("container-frame-SHL-9").click();
     await expect(inspector).toContainText("Sub-Issues (1/2 Done)");
-    await expect(inspector.getByRole("button", { name: "✕ Cancel" })).toHaveCount(0);
+    await inspector.getByTestId("inspector-more-actions-btn").click();
+    await expect(
+      inspector.getByTestId("inspector-more-menu").getByRole("menuitem", { name: /Cancel issue/ }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
 
     // Toggle Map via Cmd+K
     await (await openPalette(page)).fill("Plan: Toggle project map");
@@ -364,9 +387,19 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       "Run multi-session plans from one Linear Project",
     );
 
-    // Gate SHL-18 shows distinct Approve vs Reject and cascades fail-closed on Reject
+    // Gate SHL-18 previews upstream artifact, shows Approve Gate → Done vs Reject → Canceled, and cascades fail-closed on Reject
     await page.getByTestId("dag-node-SHL-18").click();
-    await expect(inspector.getByRole("button", { name: "✓ Approve" })).toBeVisible();
+    await expect(inspector.getByRole("button", { name: "✓ Approve Gate → Done" })).toBeVisible();
+    await inspector.getByTestId("inspector-preview-artifact-btn").click();
+    const previewModal = page.getByTestId("artifact-preview-modal");
+    await expect(previewModal).toBeVisible();
+    await expect(previewModal.locator("iframe")).toHaveAttribute(
+      "src",
+      `/api/plans/${PLAN_ID}/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit`,
+    );
+    await page.keyboard.press("Escape");
+    await expect(previewModal).toBeHidden();
+
     await inspector.getByTestId("inspector-reject-btn").click();
     const rejectForm = inspector.getByTestId("inspector-reject-form");
     await expect(rejectForm.getByRole("button", { name: "Confirm Reject" })).toBeDisabled();
@@ -378,6 +411,53 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     ]);
     await expect(page.getByTestId("dag-node-SHL-18")).toContainText("Canceled");
     await expect(page.getByTestId("dag-node-SHL-17")).toContainText("Needs You");
+  });
+
+  /**
+   * Proves: on an unbound plan (`workspaces: []`), `IssueInspector` disables
+   * `Chart in Tab` with an explicit inline explanation, keeps
+   * `Discuss with Operator` enabled (opening the Operator drawer with a
+   * pre-filled unsent draft), and `Custom answer` finalizes directly without
+   * picking a preset chip.
+   *
+   * Steps:
+   * 1. Mock an unbound plan (`unbound: true`) and open `/plan/573761b6c268`.
+   * 2. Verify `◆ Chart in Tab` is disabled and `inspector-unbound-chart-hint`
+   *    names workspace binding + Operator availability.
+   * 3. Click `Discuss with Operator` and verify the Operator drawer opens with
+   *    a pre-filled unsent draft mentioning `SHL-14`, then press `Escape` to
+   *    close the Operator drawer.
+   * 4. Type a custom answer on `SHL-14` without picking a preset chip and click
+   *    `✓ Finalize Decision → Done`, asserting the recorded custom answer.
+   */
+  test("supports unbound Discuss with Operator draft, disabled Chart in Tab hint, and Custom answer finalization", async ({
+    page,
+  }) => {
+    const stub = await mockPlanDag(page, { unbound: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const inspector = page.getByTestId("issue-inspector");
+    await expect(inspector).toBeVisible({ timeout: 10_000 });
+
+    await expect(inspector.getByRole("button", { name: "◆ Chart in Tab" })).toBeDisabled();
+    await expect(inspector.getByTestId("inspector-unbound-chart-hint")).toContainText(
+      "Bind a workspace to chart in tab — Discuss with Operator works now.",
+    );
+
+    await inspector.getByRole("button", { name: "Discuss with Operator" }).click();
+    const compose = page.getByTestId("quake-terminal-compose-input");
+    await expect(compose).toBeVisible();
+    await expect(compose).toHaveValue(/Let's discuss SHL-14/);
+    await page.keyboard.press("Escape");
+    await expect(compose).toBeHidden();
+
+    await inspector
+      .getByPlaceholder("Custom answer or rationale (no chip required)…")
+      .fill("Ship Option A directly");
+    await inspector.getByRole("button", { name: "✓ Finalize Decision → Done" }).click();
+    await expect.poll(() => stub.answers).toEqual([
+      { key: "SHL-14", result: "- **Outcome:** Ship Option A directly" },
+    ]);
   });
 });
 
@@ -431,5 +511,49 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     );
     await sheet.getByRole("button", { name: "Close inspector" }).click();
     await expect(sheet).toBeHidden();
+  });
+
+  /**
+   * Proves: at 375px mobile width, the Mobile Inspector renders default-open
+   * Decide-now (`Custom answer` + `✓ Finalize Decision → Done`), `⋯ More actions`
+   * overflow, `stuck_agent` live pane tail, and `<ArtifactPreviewModal>` with
+   * zero horizontal overflow.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` at `375x812` and tap `SHL-18` (gate) to open
+   *    the Mobile Inspector sheet.
+   * 2. Verify `↗ Preview Artifact` opens `<ArtifactPreviewModal>` cleanly and
+   *    closing it leaves the Mobile Inspector open with zero horizontal overflow.
+   * 3. Close the sheet, tap `SHL-13` (`stuck_agent`), verify `LIVE PANE TAIL`
+   *    and `⋯ More actions` render without horizontal overflow.
+   */
+  test("supports Gate Artifact Preview, stuck pane tail, and More actions inside 375px Mobile Inspector without overflow", async ({
+    page,
+  }) => {
+    await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    await expect(page.getByTestId("mobile-plan-view")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: /SHL-18 ·/ }).click();
+    const sheet = page.getByTestId("mobile-issue-inspector");
+    await expect(sheet).toBeVisible();
+
+    await sheet.getByTestId("inspector-preview-artifact-btn").click();
+    const previewModal = page.getByTestId("artifact-preview-modal");
+    await expect(previewModal).toBeVisible();
+    await previewModal.getByRole("button", { name: "Close preview" }).click();
+    await expect(previewModal).toBeHidden();
+    await expect(sheet).toBeVisible();
+
+    await sheet.getByRole("button", { name: "Close inspector" }).click();
+    await page.getByRole("button", { name: /SHL-13 ·/ }).click();
+    await expect(sheet.getByTestId("stuck-pane-tail")).toContainText("Body Timeout Error");
+    await sheet.getByTestId("inspector-more-actions-btn").click();
+    await expect(sheet.getByTestId("inspector-more-menu")).toBeVisible();
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
   });
 });

@@ -5,7 +5,9 @@ import { useMatches, useNavigate, useRouter } from "@tanstack/react-router";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { usePlanQueue } from "@/contexts/plan-context";
+import { buildDiscussPrompt, extractIssueArtifacts } from "@/lib/plan-artifacts";
 import { buildPlanActions, buildPlanGlobalActions } from "@/lib/palette/plan";
+import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { useNewSheet } from "@/contexts/new-sheet-context";
 import { useCurrentServerFromRoute, useOpenAIMCP, useSessionContext, useTailscale, useUpdateNotification } from "@/contexts/session-context";
 import { useMajorUpdateConfirm } from "@/contexts/major-update-context";
@@ -990,16 +992,56 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     planQueue?.row != null || (planQueue?.planId != null && planQueue?.detail != null);
   const planOpen = planQueue?.isOpen ?? false;
   const openQueue = planQueue?.openQueue;
+  const closeQueue = planQueue?.closeQueue;
   const refreshDetail = planQueue?.refreshDetail;
   const boundPlans = planQueue?.boundPlans ?? [];
+  const planDetail = planQueue?.detail;
+  const planRow = planQueue?.row;
+  const planServer = planQueue?.server ?? null;
+  const setPreviewArtifact = planQueue?.setPreviewArtifact;
   const save = planQueue?.sweep.save;
   const skip = planQueue?.sweep.skip;
   const chart = planQueue?.sweep.chart;
   const retry = planQueue?.sweep.retry;
   const askReject = planQueue?.sweep.askReject;
   const askCancel = planQueue?.sweep.askCancel;
-  const cardActions = planQueue?.sweep.current?.actions;
+  const currentCard = planQueue?.sweep.current ?? null;
+  const cardActions = currentCard?.actions;
+  const currentIssue = useMemo(
+    () =>
+      currentCard && planDetail
+        ? planDetail.issues.find((i) => i.identifier === currentCard.key)
+        : undefined,
+    [currentCard, planDetail],
+  );
+  const currentArtifacts = useMemo(
+    () => (currentCard ? extractIssueArtifacts(planDetail, currentIssue, currentCard) : []),
+    [currentCard, currentIssue, planDetail],
+  );
   const planActions: PaletteAction[] = useMemo(() => {
+    const targetServer =
+      planServer ?? planDetail?.workspaces[0] ?? planRow?.workspaces[0] ?? null;
+    const onDiscuss =
+      planOpen && currentCard && closeQueue
+        ? () => {
+            const prompt = planDetail
+              ? buildDiscussPrompt(
+                  planDetail,
+                  currentIssue ?? { identifier: currentCard.key, title: currentCard.title },
+                )
+              : `Let's discuss ${currentCard.key} (${currentCard.title}).`;
+            closeQueue();
+            requestQuakeTerminal({
+              action: "open",
+              server: targetServer ?? undefined,
+              draft: prompt,
+            });
+          }
+        : undefined;
+    const onPreviewArtifact =
+      planOpen && currentArtifacts.length > 0 && setPreviewArtifact
+        ? () => setPreviewArtifact(currentArtifacts[0])
+        : undefined;
     const activeActions =
       openQueue && save && skip && chart && retry && askCancel
         ? buildPlanActions({
@@ -1014,6 +1056,8 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
             reject: askReject,
             cancel: askCancel,
             onRefresh: refreshDetail ? () => void refreshDetail() : undefined,
+            onDiscuss,
+            onPreviewArtifact,
           })
         : [];
     const globalNav = buildPlanGlobalActions(boundPlans, (slug) => {
@@ -1023,8 +1067,16 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   }, [
     planBound,
     planOpen,
+    planServer,
+    planDetail,
+    planRow,
+    currentCard,
+    currentIssue,
+    currentArtifacts,
     cardActions,
     openQueue,
+    closeQueue,
+    setPreviewArtifact,
     refreshDetail,
     boundPlans,
     navigate,

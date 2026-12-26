@@ -27,6 +27,10 @@ export type PlanPaletteOptions = {
   cancel: () => void;
   /** Optional refresh handler when a plan is active. */
   onRefresh?: () => void;
+  /** Optional Discuss with Operator handler when Clear Queue is open. */
+  onDiscuss?: () => void;
+  /** Optional Preview artifact handler when the active card has an artifact. */
+  onPreviewArtifact?: () => void;
 };
 
 export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] {
@@ -43,6 +47,12 @@ export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] 
     { id: "plan-save-next", label: "Plan: Save and next", onSelect: opts.save },
     { id: "plan-skip-blocker", label: "Plan: Skip blocker", onSelect: opts.skip },
     { id: "plan-chart-tab", label: "Plan: Chart in tab", onSelect: opts.chart },
+    ...(opts.onDiscuss
+      ? [{ id: "plan-discuss-operator", label: "Plan: Discuss with Operator", onSelect: opts.onDiscuss }]
+      : []),
+    ...(opts.onPreviewArtifact
+      ? [{ id: "plan-preview-artifact", label: "Plan: Preview artifact", onSelect: opts.onPreviewArtifact }]
+      : []),
     ...(opts.actions.includes("reject") && opts.reject
       ? [{ id: "plan-reject-gate", label: "Plan: Reject gate", onSelect: opts.reject }]
       : []),
@@ -70,6 +80,8 @@ export function buildPlanPageActions(opts: {
   onToggleMap: () => void;
   onFitDag: () => void;
   onSetMergeMode: (mode: PlanMergeMode) => void;
+  onDiscuss?: () => void;
+  onPreviewArtifact?: () => void;
 }): PlanPaletteAction[] {
   return [
     {
@@ -82,6 +94,24 @@ export function buildPlanPageActions(opts: {
       label: "Plan: Fit DAG",
       onSelect: opts.onFitDag,
     },
+    ...(opts.onDiscuss
+      ? [
+          {
+            id: "plan-discuss-operator",
+            label: "Plan: Discuss with Operator",
+            onSelect: opts.onDiscuss,
+          },
+        ]
+      : []),
+    ...(opts.onPreviewArtifact
+      ? [
+          {
+            id: "plan-preview-artifact",
+            label: "Plan: Preview artifact",
+            onSelect: opts.onPreviewArtifact,
+          },
+        ]
+      : []),
     {
       id: "plan-merge-mode-merge-auto",
       label: "Plan: Set merge mode → merge-auto",

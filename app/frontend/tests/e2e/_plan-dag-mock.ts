@@ -28,6 +28,23 @@ function tmuxWindow(n: number, name: string) {
 
 const SESSIONS = JSON.stringify([
   { name: "dev", windows: [tmuxWindow(1, "home-win"), tmuxWindow(2, "chart-win")] },
+  {
+    name: "_rk-operator",
+    hidden: true,
+    windows: [
+      {
+        windowId: "@99",
+        index: 0,
+        name: "operator",
+        worktreePath: "/tmp/plan",
+        activity: "idle",
+        isActiveWindow: true,
+        activityTimestamp: 0,
+        role: "operator",
+        agentState: "waiting",
+      },
+    ],
+  },
 ]);
 
 export type PlanDagStub = {
@@ -40,7 +57,7 @@ export type PlanDagStub = {
 
 export async function mockPlanDag(
   page: Page,
-  options?: { excludeBuckets?: readonly PlanBucket[] },
+  options?: { excludeBuckets?: readonly PlanBucket[]; unbound?: boolean },
 ): Promise<PlanDagStub> {
   let gen = 7;
   const stub: PlanDagStub = {
@@ -81,7 +98,7 @@ export async function mockPlanDag(
       canceled_blockers: [],
       result: {
         comment_id: "c-shl6",
-        body: "## Result\nMerged PR #1421.",
+        body: "## Result\nMerged PR #1421.\nStudy: `docs/wiki/host-operator-studies.html`",
         hash: "4a19d0e1",
         updated_at: "2026-12-24T19:15:00Z",
       },
@@ -242,7 +259,18 @@ export async function mockPlanDag(
       unmet_blockers: [],
       canceled_blockers: [],
       result: null,
-      tabs: [],
+      tabs: [
+        {
+          server: PLAN_SERVER,
+          session: "dev",
+          window_id: "@2",
+          name: "chart-win",
+          agent_state: "waiting",
+          idle_duration: "9m",
+          pane_tail:
+            "FAIL internal/operator/state_test.go:118\nBody Timeout Error",
+        },
+      ],
       pr: null,
     },
     {
@@ -262,7 +290,7 @@ export async function mockPlanDag(
         next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
       },
       blocks: ["SHL-17"],
-      blocked_by: [],
+      blocked_by: ["SHL-6"],
       unmet_blockers: [],
       canceled_blockers: [],
       result: null,
@@ -554,7 +582,14 @@ export async function mockPlanDag(
             source: "SHL-18",
           },
         ],
-        upstream: [],
+        upstream: [
+          {
+            key: "SHL-6",
+            title: "internal/linear Go client & host cache",
+            url: "https://linear.app/shllai/issue/SHL-6",
+            result: "## Result\nMerged PR #1421.\nStudy: `docs/wiki/host-operator-studies.html`",
+          },
+        ],
         actions: ["answer", "reject", "chart"],
       });
     }
@@ -589,6 +624,8 @@ export async function mockPlanDag(
     done: issues.filter((i) => i.bucket === "DONE").length,
   });
 
+  const workspaces = options?.unbound ? [] : [PLAN_SERVER];
+
   const buildDetail = () => {
     recomputeReactive();
     const clearQueue = buildClearQueue();
@@ -601,7 +638,7 @@ export async function mockPlanDag(
           "## Goal\nRun multi-session plans from one Linear Project bound to a Workspace.\n\n## Decisions So Far\n- SHL-2: Linear Project = Plan, Issue = Node.\n\n## Fog\n- Multi-host lock semantics.",
         policy: { ...policy },
       },
-      workspaces: [PLAN_SERVER],
+      workspaces,
       issues,
       human_queue: clearQueue.map((c) => c.key),
       clear_queue: clearQueue,
@@ -623,7 +660,7 @@ export async function mockPlanDag(
         plans: [
           {
             slug_id: PLAN_ID,
-            workspaces: [PLAN_SERVER],
+            workspaces,
             name: "Plan to Plan",
             url: `https://linear.app/shllai/project/p-${PLAN_ID}`,
             counts: buildCounts(),
@@ -632,6 +669,13 @@ export async function mockPlanDag(
           },
         ],
       },
+    }),
+  );
+  await page.route(`**/api/plans/${PLAN_ID}/artifacts/**`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      body: "<!doctype html><html><body><h1>Mock Study Option A</h1></body></html>",
     }),
   );
   await page.route(`**/api/plans/${PLAN_ID}`, (route) =>

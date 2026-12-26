@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { BlockerCard, PlanDetail, PlanIssue } from "@/api/client";
+import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
+import { QUAKE_TERMINAL_EVENT, type QuakeTerminalRequest } from "@/lib/quake-terminal";
 import { PlanPage } from "./plan-page";
 
 const mocks = vi.hoisted(() => ({
@@ -302,6 +304,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  resetOverlayPresence();
 });
 
 describe("PlanPage", () => {
@@ -496,16 +499,34 @@ describe("PlanPage", () => {
     expect(select.value).toBe("stacked-prs");
   });
 
-  it("enforces Inspector backend guards: Answer only on non-terminal decision/gate, Retry on escalated AI, none on CONTAINER", async () => {
+  it("enforces Inspector Decide-now default open without duplicate trigger, Custom answer, Retry on escalated AI, and none on CONTAINER", async () => {
     render(<PlanPage />);
     await waitFor(() => expect(screen.getByTestId("issue-inspector")).toBeInTheDocument());
 
     const inspector = screen.getByTestId("issue-inspector");
-    // Default selected is SHL-14 (decision)
-    expect(within(inspector).getByText("✓ Answer")).toBeInTheDocument();
-    fireEvent.click(within(inspector).getByText("✓ Answer"));
+    // Default selected is SHL-14 (HITL_ACTIONABLE decision): inline composer open, zero duplicate ✓ Answer button.
+    expect(within(inspector).getByTestId("inspector-answer-form")).toBeInTheDocument();
+    expect(within(inspector).queryByText("✓ Answer")).toBeNull();
+    expect(within(inspector).queryByTestId("inspector-decide-trigger")).toBeNull();
+
+    // Explicit Custom answer chip works directly from textarea input without selecting a preset chip.
+    expect(within(inspector).getByRole("button", { name: "Custom answer" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(
+      within(inspector).getByPlaceholderText("Custom answer or rationale (no chip required)…"),
+      { target: { value: "Custom inline rationale" } },
+    );
+    fireEvent.click(within(inspector).getByRole("button", { name: "✓ Finalize Decision → Done" }));
+    await waitFor(() =>
+      expect(mocks.answerPlanIssue).toHaveBeenCalledWith("573761b6c268", "SHL-14", {
+        result: "- **Outcome:** Custom inline rationale",
+        gist: "Custom inline rationale",
+      }),
+    );
+
+    // Re-open composer via single Decide trigger and verify selecting a preset chip submits properly.
+    fireEvent.click(within(inspector).getByTestId("inspector-decide-trigger"));
     fireEvent.click(within(inspector).getByText("Approve & build ★"));
-    fireEvent.click(within(inspector).getByText("Save Answer → Done"));
+    fireEvent.click(within(inspector).getByRole("button", { name: "✓ Finalize Decision → Done" }));
     await waitFor(() =>
       expect(mocks.answerPlanIssue).toHaveBeenCalledWith("573761b6c268", "SHL-14", {
         result: "- **Outcome:** Approve & build",
@@ -513,16 +534,49 @@ describe("PlanPage", () => {
       }),
     );
 
-    // Select escalated AI build SHL-13 -> no Answer button, yes Retry
+    // Select escalated AI build SHL-13 -> no Answer composer, yes Retry → Ready
     fireEvent.click(screen.getByTestId("dag-node-SHL-13"));
-    expect(within(inspector).queryByText("✓ Answer")).toBeNull();
-    expect(within(inspector).getByText("↺ Retry")).toBeInTheDocument();
+    expect(within(inspector).queryByTestId("inspector-answer-form")).toBeNull();
+    expect(within(inspector).getByRole("button", { name: "↺ Retry → Ready" })).toBeInTheDocument();
 
     // Select CONTAINER SHL-9 -> shows Sub-Issues, omits leaf Ready/Backlog/Cancel/Answer
     fireEvent.click(screen.getByTestId("container-frame-SHL-9"));
     expect(within(inspector).getByText("Sub-Issues (1/2 Done)")).toBeInTheDocument();
-    expect(within(inspector).queryByText("✓ Answer")).toBeNull();
-    expect(within(inspector).queryByText("✕ Cancel")).toBeNull();
+    expect(within(inspector).queryByTestId("inspector-answer-form")).toBeNull();
+    fireEvent.click(within(inspector).getByTestId("inspector-more-actions-btn"));
+    expect(within(inspector).queryByRole("menuitem", { name: /Cancel issue/ })).toBeNull();
+  });
+
+  it("hides single Decide trigger on BLOCKED decision when opened and restores it on Cancel", async () => {
+    const base = sampleDetail("merge-auto");
+    base.issues.push(
+      makeIssue("SHL-30", {
+        kind: "decision",
+        actor: "human",
+        canonical_state: "Ready",
+        bucket: "BLOCKED",
+        blocked_by: ["SHL-12"],
+        unmet_blockers: ["SHL-12"],
+      }),
+    );
+    mocks.getPlan.mockResolvedValue(base);
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("dag-node-SHL-30")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("dag-node-SHL-30"));
+    const inspector = screen.getByTestId("issue-inspector");
+    expect(within(inspector).queryByTestId("inspector-answer-form")).toBeNull();
+    const trigger = within(inspector).getByTestId("inspector-decide-trigger");
+    expect(trigger).toHaveTextContent("✓ Decide now");
+
+    fireEvent.click(trigger);
+    expect(within(inspector).getByTestId("inspector-answer-form")).toBeInTheDocument();
+    expect(within(inspector).queryByTestId("inspector-decide-trigger")).toBeNull();
+
+    fireEvent.click(within(inspector).getByRole("button", { name: "Cancel" }));
+    expect(within(inspector).queryByTestId("inspector-answer-form")).toBeNull();
+    expect(within(inspector).getByTestId("inspector-decide-trigger")).toBeInTheDocument();
   });
 
   it("renders issue.explanation (why + next_to_run) and wires gate Approve vs Reject", async () => {
@@ -538,11 +592,13 @@ describe("PlanPage", () => {
       "Next to run: merge or close an open PR to free review capacity",
     );
 
-    // Select gate SHL-18 -> shows distinct Approve and Reject, omits redundant Cancel
+    // Select gate SHL-18 -> shows distinct Approve Gate → Done and Reject → Canceled, omits Cancel issue
     fireEvent.click(screen.getByTestId("dag-node-SHL-18"));
-    expect(within(inspector).getByText("✓ Approve")).toBeInTheDocument();
+    expect(within(inspector).getByRole("button", { name: "✓ Approve Gate → Done" })).toBeInTheDocument();
     expect(within(inspector).getByTestId("inspector-reject-btn")).toBeInTheDocument();
-    expect(within(inspector).queryByText("✕ Cancel")).toBeNull();
+    fireEvent.click(within(inspector).getByTestId("inspector-more-actions-btn"));
+    expect(within(inspector).queryByRole("menuitem", { name: /Cancel issue/ })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
 
     // Open Reject form, validate non-empty reason requirement, then submit
     fireEvent.click(within(inspector).getByTestId("inspector-reject-btn"));
@@ -562,6 +618,156 @@ describe("PlanPage", () => {
         "Scope exceeds budget",
       ),
     );
+  });
+
+  it("handles unbound Discuss with Operator draft, disabled Chart in Tab hint, More actions transient overlay, stuck pane tail, and Gate Artifact Preview", async () => {
+    const base = sampleDetail("merge-auto");
+    base.workspaces = [];
+    base.issues = [
+      makeIssue("SHL-20", {
+        kind: "prototype",
+        canonical_state: "Done",
+        bucket: "DONE",
+        result: {
+          comment_id: "c-20",
+          body: "Study: `docs/wiki/host-operator-studies.html`",
+          hash: "h-20",
+          updated_at: "2026-12-26T10:00:00Z",
+        },
+      }),
+      makeIssue("SHL-18", {
+        kind: "gate",
+        actor: "human",
+        repo: "",
+        canonical_state: "Ready",
+        bucket: "HITL_ACTIONABLE",
+        unlock_count: 1,
+        blocked_by: ["SHL-20"],
+      }),
+      makeIssue("SHL-13", {
+        kind: "build",
+        actor: "ai",
+        canonical_state: "Needs Input",
+        bucket: "HITL_ACTIONABLE",
+        unlock_count: 1,
+        reason: "worker escalated",
+        tabs: [
+          {
+            server: "ws",
+            session: "main",
+            window_id: "@64",
+            name: "shl-13",
+            agent_state: "waiting",
+            idle_duration: "9m",
+            pane_tail: "FAIL internal/operator/state_test.go:118\nBody Timeout Error",
+          },
+        ],
+      }),
+    ];
+    base.human_queue = ["SHL-18", "SHL-13"];
+    base.clear_queue = [
+      {
+        key: "SHL-18",
+        title: "Approve study",
+        url: "https://linear.app/x/issue/SHL-18",
+        kind: "gate",
+        type: "gate",
+        unlock_count: 1,
+        reason: "unblocked gate",
+        question: "Review study",
+        options: [],
+        upstream: [
+          {
+            key: "SHL-20",
+            title: "Design study",
+            url: "https://linear.app/x/issue/SHL-20",
+            result: "Study: `docs/wiki/host-operator-studies.html`",
+          },
+        ],
+        actions: ["answer", "reject", "chart"],
+      },
+      {
+        key: "SHL-13",
+        title: "Escalated build",
+        url: "https://linear.app/x/issue/SHL-13",
+        kind: "build",
+        type: "stuck_agent",
+        unlock_count: 1,
+        reason: "worker escalated",
+        question: "Retry?",
+        options: [],
+        upstream: [],
+        actions: ["retry", "cancel", "chart"],
+      },
+    ];
+    mocks.getPlan.mockResolvedValue(base);
+
+    const quakeRequests: QuakeTerminalRequest[] = [];
+    const onQuake = (e: Event) => {
+      quakeRequests.push((e as CustomEvent<QuakeTerminalRequest>).detail);
+    };
+    document.addEventListener(QUAKE_TERMINAL_EVENT, onQuake);
+
+    try {
+      render(<PlanPage />);
+      await waitFor(() => expect(screen.getByTestId("issue-inspector")).toBeInTheDocument());
+      const inspector = screen.getByTestId("issue-inspector");
+
+      // Unbound plan disables Chart in Tab with explicit inline hint, while Discuss with Operator stays enabled.
+      const chartBtn = within(inspector).getByRole("button", { name: "◆ Chart in Tab" });
+      expect(chartBtn).toBeDisabled();
+      expect(within(inspector).getByTestId("inspector-unbound-chart-hint")).toHaveTextContent(
+        "Bind a workspace to chart in tab — Discuss with Operator works now.",
+      );
+      const discussBtn = within(inspector).getByRole("button", { name: "Discuss with Operator" });
+      expect(discussBtn).toBeEnabled();
+      fireEvent.click(discussBtn);
+      expect(quakeRequests).toHaveLength(1);
+      expect(quakeRequests[0]).toMatchObject({
+        action: "open",
+        draft: "Let's discuss SHL-18 (Title SHL-18) in plan Plan to Plan (573761b6c268).",
+      });
+
+      // Command palette includes Plan: Discuss with Operator and Plan: Preview artifact.
+      const lastPaletteCall = mocks.registerPalette.mock.calls.at(-1)?.[0] as Array<{ label: string }>;
+      expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Discuss with Operator");
+      expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Preview artifact");
+
+      // Preview Artifact opens modal with modal overlay presence and iframe src.
+      fireEvent.click(within(inspector).getByTestId("inspector-preview-artifact-btn"));
+      const modal = screen.getByTestId("artifact-preview-modal");
+      expect(modal).toBeInTheDocument();
+      expect(overlayCount("modal")).toBe(1);
+      const iframe = within(modal).getByTitle("Preview host-operator-studies.html");
+      expect(iframe).toHaveAttribute(
+        "src",
+        "/api/plans/573761b6c268/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
+      );
+      expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByTestId("artifact-preview-modal")).toBeNull();
+      expect(overlayCount("modal")).toBe(0);
+
+      // Select stuck_agent SHL-13 -> shows live pane tail + collapse toggle + More actions transient overlay.
+      fireEvent.click(screen.getByTestId("dag-node-SHL-13"));
+      const tailBox = within(inspector).getByTestId("stuck-pane-tail");
+      expect(tailBox).toHaveTextContent("LIVE PANE TAIL (ws/@64 · idle 9m)");
+      expect(within(tailBox).getByTestId("stuck-pane-tail-pre")).toHaveTextContent("Body Timeout Error");
+      const toggleTail = within(tailBox).getByRole("button", { name: /Hide tail/ });
+      expect(toggleTail).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(toggleTail);
+      expect(within(tailBox).queryByTestId("stuck-pane-tail-pre")).toBeNull();
+
+      // ⋯ More actions popover registers transient overlay presence and houses Ready ↔ Backlog + 2-step Cancel.
+      fireEvent.click(within(inspector).getByTestId("inspector-more-actions-btn"));
+      expect(within(inspector).getByTestId("inspector-more-menu")).toBeInTheDocument();
+      expect(overlayCount("transient")).toBe(1);
+      fireEvent.click(within(inspector).getByRole("menuitem", { name: "✕ Cancel issue…" }));
+      expect(overlayCount("transient")).toBe(0);
+      expect(within(inspector).getByRole("group", { name: "Confirm cancel" })).toBeInTheDocument();
+    } finally {
+      document.removeEventListener(QUAKE_TERMINAL_EVENT, onQuake);
+    }
   });
 
   it("toggles Project Map drawer and refetches on /ws/state event: plans without polling", async () => {

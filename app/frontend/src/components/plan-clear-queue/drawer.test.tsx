@@ -9,6 +9,8 @@ import {
   type PlanDetail,
 } from "@/api/client";
 import type { PlanQueueState } from "@/contexts/plan-context";
+import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
+import { QUAKE_TERMINAL_EVENT, type QuakeTerminalRequest } from "@/lib/quake-terminal";
 import ClearQueueDrawer from "./drawer";
 import { ARM_MS, useSweep, type SweepController } from "./use-sweep";
 
@@ -16,7 +18,8 @@ const mockNavigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mockNavigate }));
 const addToast = vi.fn();
 vi.mock("@/components/toast", () => ({ useOptionalToast: () => ({ addToast }) }));
-vi.mock("@/api/client", () => ({
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
   answerPlanIssue: vi.fn(),
   rejectPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
@@ -45,14 +48,20 @@ function card(key: string, over: Partial<BlockerCard> = {}): BlockerCard {
 
 const stuck = card("X-3", { type: "stuck_agent", options: [], actions: ["retry", "cancel", "chart"] });
 
-function detail(cards: BlockerCard[]): PlanDetail {
+function detail(cards: BlockerCard[], over: Partial<PlanDetail> = {}): PlanDetail {
   return {
-    project: { slug_id: "abc", name: "Plan Machine", url: "" },
+    project: {
+      slug_id: "abc",
+      name: "Plan Machine",
+      url: "",
+      policy: { authority: "build", merge_mode: "merge-auto", review_cap: 2, default_repo: "hexokit" },
+    },
     workspaces: ["p2p"],
     issues: [],
     clear_queue: cards,
     hitl_quiescent: false,
     plan_complete: false,
+    ...over,
   };
 }
 
@@ -64,24 +73,26 @@ let controller: SweepController;
 function Harness({
   data,
   slug = "abc",
+  server = "p2p",
   isOpen = true,
   focusKey = null,
 }: {
   data: PlanDetail;
   slug?: string | null;
+  server?: string | null;
   isOpen?: boolean;
   focusKey?: string | null;
 }) {
-  const row = slug === null ? null : { slug_id: slug, workspaces: ["p2p"], counts };
+  const row = slug === null ? null : { slug_id: slug, workspaces: server ? [server] : [], counts };
   const shown = slug === null ? null : data;
-  const sweep = useSweep({ row, detail: shown, server: "p2p", isOpen, focusKey, currentSession: "work" });
+  const sweep = useSweep({ row, detail: shown, server, isOpen, focusKey, currentSession: "work" });
   controller = sweep;
   const plan: PlanQueueState = {
     row,
     unknownReason: null,
     detail: shown,
     detailError: null,
-    server: "p2p",
+    server,
     isOpen,
     openQueue: vi.fn(),
     closeQueue,
@@ -107,6 +118,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.useRealTimers();
+  resetOverlayPresence();
 });
 
 describe("ClearQueueDrawer", () => {
@@ -130,7 +142,7 @@ describe("ClearQueueDrawer", () => {
     mount(card("X-1"), card("X-2"));
     await ready();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "because" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save & Next" }));
+    fireEvent.click(button("✓ Finalize & Next"));
     expect((await screen.findByRole("alert")).textContent).toContain("Linear is down");
     expect(heading()).toBe("X-1 X-1 title");
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("because");
@@ -151,7 +163,7 @@ describe("ClearQueueDrawer", () => {
     vi.mocked(movePlanIssue).mockResolvedValue(woke());
     mount(stuck);
     await ready();
-    expect(screen.queryByRole("button", { name: "Save & Next" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "✓ Finalize & Next" })).toBeNull();
     fireEvent.click(button("Cancel issue…"));
     // The second tap of a double tap lands on the confirmation.
     fireEvent.click(button("Cancel issue"));
@@ -180,7 +192,7 @@ describe("ClearQueueDrawer", () => {
     vi.mocked(answerPlanIssue).mockResolvedValue(woke(false));
     mount(card("X-1"), card("X-2"));
     await ready();
-    fireEvent.click(screen.getByRole("button", { name: "Save & Next" }));
+    fireEvent.click(button("✓ Finalize & Next"));
     expect((await screen.findByRole("status")).textContent).toContain("p2p has no running loop");
   });
 
@@ -203,7 +215,7 @@ describe("ClearQueueDrawer", () => {
     vi.mocked(movePlanIssue).mockResolvedValue(woke());
     mount(stuck, card("X-1"));
     await ready();
-    await act(async () => void fireEvent.click(button("Retry")));
+    await act(async () => void fireEvent.click(button("↺ Retry → Ready")));
     expect(movePlanIssue).toHaveBeenCalledWith("abc", "X-3", "Ready");
     expect(heading()).toBe("X-1 X-1 title");
   });
@@ -220,14 +232,14 @@ describe("ClearQueueDrawer", () => {
     mount(drift, card("X-1"));
     await ready();
     expect(screen.getByText(/Upstream drift/)).toBeTruthy();
-    await act(async () => void fireEvent.click(button("Retry")));
+    await act(async () => void fireEvent.click(button("↺ Retry → Ready")));
     expect(movePlanIssue).toHaveBeenCalledWith("abc", "X-4", "Ready");
   });
 
   it("answers one card per gesture", async () => {
     mount(card("X-1"), card("X-2"), card("X-3"));
     await ready();
-    const save = button("Save & Next");
+    const save = button("✓ Finalize & Next");
     // A double click, then the taps a touch screen reports one by one.
     fireEvent.click(save, { detail: 1 });
     fireEvent.click(save, { detail: 2 });
@@ -240,7 +252,7 @@ describe("ClearQueueDrawer", () => {
     await ready();
     fireEvent.click(save, { detail: 2 });
     press("Enter", { ctrlKey: true, repeat: true });
-    button("Save & Next").focus();
+    button("✓ Finalize & Next").focus();
     expect(press("Enter", { repeat: true })).toBe(false);
     expect(answerPlanIssue).toHaveBeenCalledTimes(1);
     fireEvent.click(save, { detail: 1 });
@@ -265,7 +277,7 @@ describe("ClearQueueDrawer", () => {
     vi.mocked(answerPlanIssue).mockReturnValue(new Promise((_, reject) => (fail = reject)));
     const view = render(<Harness data={detail([card("X-1")])} />);
     await ready();
-    fireEvent.click(button("Save & Next"));
+    fireEvent.click(button("✓ Finalize & Next"));
     view.rerender(<Harness data={detail([card("Y-1")])} slug="def" />);
     await act(async () => fail(new Error("Linear is down")));
     expect(addToast).toHaveBeenCalledWith("X-1 was not saved: Linear is down");
@@ -300,8 +312,8 @@ describe("ClearQueueDrawer", () => {
     });
     mount(gate);
     await ready();
-    expect(button("Approve")).toBeTruthy();
-    fireEvent.click(button("Reject"));
+    expect(button("✓ Approve Gate → Done")).toBeTruthy();
+    fireEvent.click(button("✕ Reject → Canceled"));
     // Unarmed double tap does not fire Confirm Reject yet, and empty reason disables it.
     const input = screen.getByPlaceholderText("Why is this gate denied?");
     expect((button("Confirm Reject") as HTMLButtonElement).disabled).toBe(true);
@@ -325,11 +337,98 @@ describe("ClearQueueDrawer", () => {
     });
     mount(gate);
     await ready();
-    fireEvent.click(button("Reject"));
+    fireEvent.click(button("✕ Reject → Canceled"));
     fireEvent.change(screen.getByPlaceholderText("Why is this gate denied?"), { target: { value: "draft" } });
     fireEvent.click(button("Keep"));
     expect(rejectPlanIssue).not.toHaveBeenCalled();
-    expect(button("Reject")).toBeTruthy();
+    expect(button("✕ Reject → Canceled")).toBeTruthy();
+  });
+
+  it("closes drawer and pre-fills Operator draft on Discuss with Operator, and shows unbound Chart in Tab hint", async () => {
+    const requests: QuakeTerminalRequest[] = [];
+    const onQuake = (e: Event) => {
+      requests.push((e as CustomEvent<QuakeTerminalRequest>).detail);
+    };
+    document.addEventListener(QUAKE_TERMINAL_EVENT, onQuake);
+    try {
+      render(<Harness data={detail([card("X-1")], { workspaces: [] })} server={null} />);
+      expect((button("Chart in Tab") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId("clear-queue-unbound-chart-hint").textContent).toContain(
+        "Bind a workspace to chart in tab — Discuss with Operator works now.",
+      );
+      await ready();
+      fireEvent.click(button("Discuss with Operator"));
+      expect(closeQueue).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toMatchObject({
+        action: "open",
+        draft: "Let's discuss X-1 (X-1 title) in plan Plan Machine (abc).",
+      });
+    } finally {
+      document.removeEventListener(QUAKE_TERMINAL_EVENT, onQuake);
+    }
+  });
+
+  it("renders stuck_agent pane tail in CardView and layers ArtifactPreviewModal Escape cleanly above ClearQueueDrawer", async () => {
+    const gate = card("G-1", {
+      kind: "gate",
+      type: "gate",
+      options: [],
+      upstream: [
+        {
+          key: "P-1",
+          title: "Prototype",
+          url: "https://linear.app/x/P-1",
+          result: "Approved study: `docs/wiki/host-operator-studies.html`",
+        },
+      ],
+      actions: ["answer", "reject", "chart"],
+    });
+    const stuckWithTail = detail([gate, stuck], {
+      issues: [
+        {
+          identifier: "X-3",
+          title: "Stuck worker",
+          url: "https://linear.app/x/X-3",
+          kind: "build",
+          canonical_state: "Needs Input",
+          tabs: [
+            {
+              server: "p2p",
+              session: "main",
+              window_id: "@64",
+              name: "worker",
+              agent_state: "waiting",
+              idle_duration: "9m",
+              pane_tail: "Body Timeout Error",
+            },
+          ],
+          pr: null,
+        },
+      ],
+    });
+
+    render(<Harness data={stuckWithTail} />);
+    await ready();
+
+    // Open Artifact Preview Modal above Clear Queue
+    fireEvent.click(screen.getByTestId("clear-queue-preview-artifact-btn"));
+    const modal = screen.getByTestId("artifact-preview-modal");
+    expect(modal).toBeInTheDocument();
+    expect(overlayCount("modal")).toBe(2); // ClearQueueDrawer + ArtifactPreviewModal
+
+    // Escape closes ONLY ArtifactPreviewModal, leaving ClearQueueDrawer open on G-1
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("artifact-preview-modal")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Clear Queue" })).toBeInTheDocument();
+    expect(heading()).toBe("G-1 G-1 title");
+    expect(closeQueue).not.toHaveBeenCalled();
+
+    // Skip to stuck_agent X-3 and verify StuckPaneTail renders
+    fireEvent.click(button("Skip"));
+    const tail = screen.getByTestId("stuck-pane-tail");
+    expect(tail.textContent).toContain("LIVE PANE TAIL (p2p/@64 · idle 9m)");
+    expect(screen.getByTestId("stuck-pane-tail-pre").textContent).toContain("Body Timeout Error");
   });
 
   it("repopulates order and applies focusKey when reopened with the same cached detail", () => {

@@ -11,6 +11,7 @@ import {
 } from "@/hooks/use-plan";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
 import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
+import type { PlanArtifact } from "@/lib/plan-artifacts";
 
 export type PlanQueueState = WorkspacePlan & {
   /** The workspace on screen; `null` off a workspace route. */
@@ -23,6 +24,8 @@ export type PlanQueueState = WorkspacePlan & {
   detailLoading?: boolean;
   refreshDetail?: () => Promise<PlanDetail | null>;
   setDetail?: (next: PlanDetail | null) => void;
+  previewArtifact?: PlanArtifact | null;
+  setPreviewArtifact?: (artifact: PlanArtifact | null) => void;
   isOpen: boolean;
   openQueue: (focusKey?: string) => void;
   closeQueue: () => void;
@@ -54,6 +57,7 @@ export function PlanProvider({ children, onOpenRequest }: {
   const search: Record<string, unknown> = useSearch({ strict: false });
   const isOpen = (server !== null || planId !== null) && search[PLAN_SEARCH_KEY] === PLAN_QUEUE;
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
 
   const { list, plans: boundPlans, configured: plansConfigured, error: listError } = usePlanList(true);
   const row = useMemo(() => {
@@ -106,6 +110,7 @@ export function PlanProvider({ children, onOpenRequest }: {
   );
   const closeQueue = useCallback(() => {
     setFocusKey(null);
+    setPreviewArtifact(null);
     setOpen(false);
   }, [setOpen]);
 
@@ -130,6 +135,8 @@ export function PlanProvider({ children, onOpenRequest }: {
       detailLoading,
       refreshDetail,
       setDetail,
+      previewArtifact,
+      setPreviewArtifact,
       server,
       planId,
       boundPlans,
@@ -147,6 +154,8 @@ export function PlanProvider({ children, onOpenRequest }: {
       detailLoading,
       refreshDetail,
       setDetail,
+      previewArtifact,
+      setPreviewArtifact,
       server,
       planId,
       boundPlans,
