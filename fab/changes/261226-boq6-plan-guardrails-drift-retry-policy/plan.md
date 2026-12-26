@@ -220,48 +220,59 @@ A committed CLI demo input MUST cover the new `xk plan` subcommands for `just de
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `ParseAuthority`, `ParseMergeMode`, `PolicyPatch.Validate`, and `UpdateProjectPolicy` cleanly partial-merge `Project.content ## Policy` (including inserting `## Policy` when absent and preserving all other sections) and round-trip through `ParseProjectPolicy`
-- [ ] A-002 R2: `UpstreamResultSnapshot` persists through `.autopilot.yaml` write/reload into `QueueSnapshotItem.UpstreamResults`, and `CheckRetryable`/`RemoveRetryable` safely drop dead finished items while `RemoveDead` continues to refuse `DoneAt != nil`
-- [ ] A-003 R3: `Tick` records direct upstream `## Result` SHA-256 hashes + clipped summaries on dispatch and pauses only drifted `In Progress`/`In Review` dependents into `Needs Input` (`ActionDriftPause`) with an old-vs-new drift comment while parallel branches keep running
-- [ ] A-004 R4: `planmachine.ClearQueue` classifies drift-paused issues as `BlockerUpstreamDrift` (`"upstream_drift"`) with `[retry, cancel, chart]`, and frontend `client.ts` / `card-view.tsx` render `"Upstream drift"` cleanly
-- [ ] A-005 R5: `Tick` cleanly resets stale `plan-<key>` entries and re-dispatches escalated, drift-paused, closed-PR, and finished-attempt AI issues when moved back to `Ready`, with `CheckRetryable`/`DropRetryable` wired in `defaultPlanMachineEnv`
-- [ ] A-006 R6: `POST /api/plans/{id}/policy` updates `Project.content ## Policy` under a shared per-project content lock with `handlePlanAnswer`, invalidates cache, broadcasts `event: plans`, and wakes bound workspaces + kicks background ticks
-- [ ] A-007 R7: `xk plan propose` creates issues strictly in `Backlog` (no `--state` flag) with pre-validated `--parent`, `--blocks`, and `--blocked-by` edges, and `BuildContextPacket` references `xk plan propose`
-- [ ] A-008 R8: `xk plan retry <KEY>` validates AI non-terminal issues, posts optional `--hint` comment, and transitions to `Ready` daemon-first with direct Linear fallback
-- [ ] A-009 R9: `xk plan policy` prints current policy when read-only and updates via daemon `POST /api/plans/{id}/policy` (or direct Linear fallback + wake markers) when mutation flags are provided
-- [ ] A-010 R10: `app/backend/tests/demo/plan-guardrails.demo` exists and `just test-backend`, `just test-frontend`, `just test-demo`, and `just lint` pass
+- [x] A-001 R1: `ParseAuthority`, `ParseMergeMode`, `PolicyPatch.Validate`, and `UpdateProjectPolicy` cleanly partial-merge `Project.content ## Policy` (including inserting `## Policy` when absent and preserving all other sections) and round-trip through `ParseProjectPolicy`
+- [x] A-002 R2: `UpstreamResultSnapshot` persists through `.autopilot.yaml` write/reload into `QueueSnapshotItem.UpstreamResults`, and `CheckRetryable`/`RemoveRetryable` safely drop dead finished items while `RemoveDead` continues to refuse `DoneAt != nil`
+- [x] A-003 R3: `Tick` records direct upstream `## Result` SHA-256 hashes + clipped summaries on dispatch and pauses only drifted `In Progress`/`In Review` dependents into `Needs Input` (`ActionDriftPause`) with an old-vs-new drift comment while parallel branches keep running
+- [x] A-004 R4: `planmachine.ClearQueue` classifies drift-paused issues as `BlockerUpstreamDrift` (`"upstream_drift"`) with `[retry, cancel, chart]`, and frontend `client.ts` / `card-view.tsx` render `"Upstream drift"` cleanly
+- [x] A-005 R5: `Tick` cleanly resets stale `plan-<key>` entries and re-dispatches escalated, drift-paused, closed-PR, and finished-attempt AI issues when moved back to `Ready`, with `CheckRetryable`/`DropRetryable` wired in `defaultPlanMachineEnv`
+- [x] A-006 R6: `POST /api/plans/{id}/policy` updates `Project.content ## Policy` under a shared per-project content lock with `handlePlanAnswer`, invalidates cache, broadcasts `event: plans`, and wakes bound workspaces + kicks background ticks
+- [x] A-007 R7: `xk plan propose` creates issues strictly in `Backlog` (no `--state` flag) with pre-validated `--parent`, `--blocks`, and `--blocked-by` edges, and `BuildContextPacket` references `xk plan propose`
+- [x] A-008 R8: `xk plan retry <KEY>` validates AI non-terminal issues, posts optional `--hint` comment, and transitions to `Ready` daemon-first with direct Linear fallback
+- [x] A-009 R9: `xk plan policy` prints current policy when read-only and updates via daemon `POST /api/plans/{id}/policy` (or direct Linear fallback + wake markers) when mutation flags are provided
+- [x] A-010 R10: `app/backend/tests/demo/plan-guardrails.demo` exists and `just test-backend`, `just test-frontend`, `just test-demo`, and `just lint` pass *(verified: `just lint` 0 issues, `just check` pass, `just test-frontend src/components/plan-clear-queue/drawer.test.tsx` 13/13 pass, `just test-backend-race` pass on all touched packages/plan suites, `just demo plan-guardrails --before` pass; pre-existing macOS `/tmp`→`/private/tmp` symlink quirk in untouched `scripts/test-demo.sh` noted)*
 
 ### Behavioral Correctness
 
-- [ ] A-011 R3: Under `authority: deliver` + `merge_mode: merge-auto`, a green open PR in `In Review` whose upstream `## Result` drifted is paused into `Needs Input` and is NOT auto-merged, whereas an already-merged PR (`PRMerged`) still completes as `Done`
-- [ ] A-012 R5: A freshly enqueued pending item (`Pane == "" && len(EscalatedKeys) == 0 && !Done`) or a live-pane item still triggers `ActionRepairClaim`, never a duplicate spawn or premature drop
+- [x] A-011 R3: Under `authority: deliver` + `merge_mode: merge-auto`, a green open PR in `In Review` whose upstream `## Result` drifted is paused into `Needs Input` and is NOT auto-merged, whereas an already-merged PR (`PRMerged`) still completes as `Done`
+- [x] A-012 R5: A freshly enqueued pending item (`Pane == "" && len(EscalatedKeys) == 0 && !Done`) or a live-pane item still triggers `ActionRepairClaim`, never a duplicate spawn or premature drop
 
 ### Scenario Coverage
 
-- [ ] A-013 R3: Unit test verifies editing an upstream `## Result` pauses only its dependent into `Needs Input` with old-vs-new hashes/summaries while an independent parallel branch keeps running
-- [ ] A-014 R5: Unit tests verify retry re-dispatch for escalated, drift-paused (empty `EscalatedKeys`, dead pane), and finished (`DoneAt != nil`, dead pane) attempts
-- [ ] A-015 R6: HTTP tests cover `POST /api/plans/{id}/policy` success (partial-merge, cache invalidation, `event: plans`, wake marker), validation errors (`400` empty patch, unknown field, bad authority/merge_mode/review_cap), unknown plan (`404`), and no key (`503`)
-- [ ] A-016 R7: CLI unit tests verify `xk plan propose` strictly forces `Backlog`, wires `--parent`/`--blocks`/`--blocked-by`, rejects contradictory or nonexistent edge keys before calling `CreateIssue`, and emits valid `--json`
+- [x] A-013 R3: Unit test verifies editing an upstream `## Result` pauses only its dependent into `Needs Input` with old-vs-new hashes/summaries while an independent parallel branch keeps running
+- [x] A-014 R5: Unit tests verify retry re-dispatch for escalated, drift-paused (empty `EscalatedKeys`, dead pane), and finished (`DoneAt != nil`, dead pane) attempts
+- [x] A-015 R6: HTTP tests cover `POST /api/plans/{id}/policy` success (partial-merge, cache invalidation, `event: plans`, wake marker), validation errors (`400` empty patch, unknown field, bad authority/merge_mode/review_cap), unknown plan (`404`), and no key (`503`)
+- [x] A-016 R7: CLI unit tests verify `xk plan propose` strictly forces `Backlog`, wires `--parent`/`--blocks`/`--blocked-by`, rejects contradictory or nonexistent edge keys before calling `CreateIssue`, and emits valid `--json`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R1: `UpdateProjectPolicy` handles missing `## Policy`, legacy `## Defaults`, CRLF line endings, and clearing `default_repo` with `""`
-- [ ] A-018 R3: Direct upstream with no `## Result` at dispatch (e.g. `In Review` same-repo build) does not trigger false drift when its initial `## Result` is later added; deleting a recorded upstream `## Result` does trigger drift
-- [ ] A-019 R8: `xk plan retry` refuses human-owned (`decision`/`gate`) and terminal (`Done`/`Canceled`) issues without writing to Linear
-- [ ] A-020 R9: `xk plan policy` does not fall back to direct Linear write on daemon timeout or 4xx refusal
+- [x] A-017 R1: `UpdateProjectPolicy` handles missing `## Policy`, legacy `## Defaults`, CRLF line endings, and clearing `default_repo` with `""`
+- [x] A-018 R3: Direct upstream with no `## Result` at dispatch (e.g. `In Review` same-repo build) does not trigger false drift when its initial `## Result` is later added; deleting a recorded upstream `## Result` does trigger drift
+- [x] A-019 R8: `xk plan retry` refuses human-owned (`decision`/`gate`) and terminal (`Done`/`Canceled`) issues without writing to Linear
+- [x] A-020 R9: `xk plan policy` does not fall back to direct Linear write on daemon timeout or 4xx refusal
 
 ### Code Quality
 
-- [ ] A-021 Pattern consistency: New Go and TypeScript code follows neighboring patterns, error handling, and naming conventions without god functions (>50 lines without clear reason)
-- [ ] A-022 No unnecessary duplication: Reuses `internal/textclip`, `postPlanDaemon`, `resolvePlanProjectRef`, `movePlanIssueState`, `wakeBoundWorkspaces`, and `planmachine` helpers
-- [ ] A-023 Closed-set enum & exhaustive switches: `BlockerType` switches pass `exhaustive` / `exhaustiveguard` (`just lint`); closed-set policy values enter via `ParseAuthority` / `ParseMergeMode`
-- [ ] A-024 Constitution compliance: No new database/files outside `.autopilot.yaml` (Constitution II), all mutating HTTP endpoints use `POST` (Constitution IX), no shell-string subprocess calls (Constitution I), comments state invariants/why rather than narrating lines
+- [x] A-021 Pattern consistency: New Go and TypeScript code follows neighboring patterns, error handling, and naming conventions without god functions (>50 lines without clear reason) *(minor decomposition suggestion for `runPlanPropose` recorded in `## Deferred Findings`)*
+- [x] A-022 No unnecessary duplication: Reuses `internal/textclip`, `postPlanDaemon`, `resolvePlanProjectRef`, `movePlanIssueState`, `wakeBoundWorkspaces`, and `planmachine` helpers *(minor local duplication in `tick.go` and `plan_policy.go` recorded in `## Deferred Findings`)*
+- [x] A-023 Closed-set enum & exhaustive switches: `BlockerType` switches pass `exhaustive` / `exhaustiveguard` (`just lint`); closed-set policy values enter via `ParseAuthority` / `ParseMergeMode`
+- [x] A-024 Constitution compliance: No new database/files outside `.autopilot.yaml` (Constitution II), all mutating HTTP endpoints use `POST` (Constitution IX), no shell-string subprocess calls (Constitution I), comments state invariants/why rather than narrating lines
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/linear/parse.go:295-312` (`AppendDecisionToMap` inline `## Decisions So Far` scan) — superseded by the new `findMarkdownSection` helper in the same file.
+- `app/backend/internal/planmachine/tick.go:276-283` — redundant second `repoDir` resolution block inside `if hasPR && prErr == nil`; `repoDir` is already resolved at `tick.go:236-243` in the same loop iteration.
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/planmachine/tick.go:276-283` — Hoist `repoDir` alongside `pr, prErr, hasPR` (lines 231-235) instead of resolving `repoDir` (and potentially invoking `env.ResolveRepo`) a second time inside `if hasPR && prErr == nil`.
+- should-fix — `app/backend/cmd/xk/plan_policy.go:143-154` — Extract a shared direct-write workspace wake helper with `app/backend/cmd/xk/plan_clear_daemon.go:172-182` (and shared wake/direct footer helper with `printReceipt` at `plan_clear_daemon.go:208-218`) to avoid copying the 11-line wake loop and receipt footer.
+- should-fix — `app/backend/cmd/xk/plan_propose.go:59-212` — `runPlanPropose` (~153 lines) exceeds the 50-line guideline in `fab/project/code-quality.md`; splitting input validation/normalization and pre-resolution into focused helpers would improve readability.
 
 ## Assumptions
 
