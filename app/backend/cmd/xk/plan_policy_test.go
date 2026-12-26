@@ -127,6 +127,7 @@ func TestPlanPolicyCLI(t *testing.T) {
 			{"policy", "--authority", "bogus"},
 			{"policy", "--merge-mode", "bogus"},
 			{"policy", "--review-cap", "-1"},
+			{"policy", "--owner-host", "bad host"},
 		} {
 			_, err := runPlanCLI(t, "", args...)
 			var ue *exitCodeError
@@ -136,6 +137,36 @@ func TestPlanPolicyCLI(t *testing.T) {
 		}
 		if len(fake.writes) != 0 {
 			t.Fatalf("invalid flags wrote to Linear: %v", fake.writes)
+		}
+	})
+
+	t.Run("owner-host flag stamps and clears owner_host", func(t *testing.T) {
+		clearRig(t)
+		out, err := runPlanCLI(t, "", "policy", clearSlug, "--owner-host", "mac-mini", "--json")
+		if err != nil {
+			t.Fatalf("policy --owner-host failed: %v (%s)", err, out)
+		}
+		var doc struct {
+			OK     bool                 `json:"ok"`
+			Result planPolicyCLIReceipt `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result.Policy.OwnerHost != "mac-mini" {
+			t.Fatalf("unexpected stamp receipt: %s (%v)", out, err)
+		}
+		readOut, err := runPlanCLI(t, "", "policy", clearSlug)
+		if err != nil || !strings.Contains(readOut, "owner_host:   mac-mini") {
+			t.Fatalf("policy human read missing owner_host: %v\n%s", err, readOut)
+		}
+		clearOut, err := runPlanCLI(t, "", "policy", clearSlug, "--owner-host", "", "--json")
+		if err != nil {
+			t.Fatalf("policy --owner-host clear failed: %v (%s)", err, clearOut)
+		}
+		var doc2 struct {
+			OK     bool                 `json:"ok"`
+			Result planPolicyCLIReceipt `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(clearOut), &doc2); err != nil || doc2.Result.Policy.OwnerHost != "" {
+			t.Fatalf("expected cleared owner_host: %s (%v)", clearOut, err)
 		}
 	})
 }

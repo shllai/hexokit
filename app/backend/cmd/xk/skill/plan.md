@@ -25,6 +25,7 @@ Keep `Project.content` compact (<2 KB) so every worker and chart tab can load it
 - **merge_mode:** `cherry-pick-ladder` | `stacked-prs` | `merge-auto` | `integration-branch` | `plain`
 - **review_cap:** `3`
 - **default_repo:** `<hop-name>`
+- **owner_host:** `<host-name>`          # stamped by `xk plan bind`; fences `tick` to one host
 
 ## Decisions So Far
 - [SHL-12: Navigation model](<url>) — Sidebar + Cmd+K; keep both in sync.
@@ -122,7 +123,7 @@ xk plan auth set - --json                     # reads key from stdin → state-h
 xk plan auth clear --json
 xk plan init [--team <TEAM_KEY>] --json
 xk plan list --json
-xk plan bind <project-id> [-L <workspace>] --json
+xk plan bind <project-id> [--takeover] [-L <workspace>] --json
 xk plan unbind [-L <workspace>] --json
 
 # Inspect & deterministic state-machine pass
@@ -137,7 +138,7 @@ xk plan answer <KEY> "<result>" [--option <n>] [--gist "<line>"] [--project <pro
 xk plan reject <KEY> "<reason>" [--project <project-id>] [-L <workspace>] --json
 xk plan retry <KEY> [--hint "<guidance>"] [--project <project-id>] [-L <workspace>] --json
 xk plan chart <KEY> [--project <project-id>] [-L <workspace>] --json
-xk plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--default-repo <repo>] [-L <workspace>] --json
+xk plan policy <project-id> [--authority <explore|build|deliver>] [--merge-mode <mode>] [--review-cap <n>] [--default-repo <repo>] [--owner-host <host>] [-L <workspace>] --json
 
 # Handoff results, fog proposals & low-level graph edits
 xk plan result <KEY> "<summary>" --json
@@ -165,4 +166,5 @@ Derive `<origin>` at use-time from `xk whoami -q` (canonical HTTPS URL) or `xk u
 - `xk plan chart` requires the running daemon and refuses if any bound workspace is unreadable (preventing duplicate tabs for one issue).
 - `answer`, `reject`, `retry`, and `policy` try the daemon first (so cache invalidation, `event: plans`, and immediate background ticks fire) and fall back to direct Linear + wake markers only when no plan daemon is reachable — never after a timeout or 4xx refusal.
 - `xk plan show` and `frontier` return an `explanation` (`why`, `next_to_run`) on every issue; cite it when explaining why a piece is running or held (`WAITING_CAPACITY`, `BLOCKED`, `HITL_ACTIONABLE`).
+- **Single-owner fencing:** `xk plan bind` stamps `owner_host` to the current host and refuses foreign-owned plans unless `--takeover` is passed; `xk plan unbind` clears `owner_host` when the last local workspace unbinds; `xk plan tick` skips foreign-owned plans (`skipped: true`, exit `0`) while `show`/`frontier`/`inbox`/`clear`/`answer`/`reject` work from any host.
 - Exit codes follow the toolkit convention: `0` success, `1` operational error, `2` usage error.

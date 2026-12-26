@@ -235,6 +235,49 @@ After the table, one line per queue — `mp: 2 of 7 done · F3 spawned · F2 wai
 
 To make the operator look at a server now — after a note, or because the user asks for a check — run `xk operator wake [-L <server>] [--reason <text>]`. It writes a one-line marker the next cron tick consumes: the loop fires with that reason, runs its deterministic check, and starts a run only when something changed. It needs no daemon and never forces a run. Never run a bare `xk operator check` to make the operator look: a check outside the loop consumes the changes it reports, so the run that should have seen them never starts. Notes you write `--by chat` are instructions the loop picks up on its own; a wake only brings the next look sooner. PR events can wake the loop too: when `operator.pr_hooks` lists a repository and the logged-in `gh` account is admin on it, a PR event for a tracked PR arrives as a `pr:<owner>/<repo>#<n>:<event>` wake reason within seconds; where the account is not admin the clock picks the change up, and `xk doctor` shows the `pr hooks` row.
 
+## Multi-host federation
+
+A Host Operator coordinates local workspaces directly and reaches peers registered in `hosts.yaml` (`xk hosts list --json`) **on demand** — never via a centralized WAN polling loop or repeating remote cron entries.
+
+### Fleet triage (`xk operator fleet`)
+
+Run one bounded sweep across `self` and every `hosts.yaml` peer to see live workspaces, waiting tabs, and Linear plan `Needs You` counts:
+
+```sh
+xk operator fleet --json
+xk operator fleet --timeout 3s --json
+```
+
+- **Graceful partial results:** sleeping laptops or unreachable peers report `status: "unreachable"` or `"timeout"` with `partial: true` and exit `0` so healthy hosts remain actionable. Report sleeping peers once without retrying in a loop.
+- **Cite canonical HTTPS URLs and `Needs You` counts:** surface each waiting tab's canonical HTTPS URL (`waiting_tabs[].url`, `https://<host>/<server>/<N>`) and each plan's `/plan/<slug>` URL alongside `waiting_agents`, `plan_needs_you`, and combined `needs_you`.
+
+### Multi-host placement & Linear single-owner fencing
+
+Keep each Linear plan owned by **one host at a time** via `owner_host` in Linear's `## Policy`:
+
+```sh
+xk plan bind <project-id> -L <workspace> --json
+xk plan bind <project-id> -L <workspace> --takeover --json
+xk plan unbind -L <workspace> --json
+xk plan policy <project-id> --owner-host <host> --json
+```
+
+- `xk plan bind` stamps this host's canonical name into `owner_host` and refuses (exit `1`) if another host owns the plan unless `--takeover` is passed. Always confirm with the user before running `--takeover` against a reachable peer so two hosts never split-brain an active wave.
+- `xk plan unbind` clears `owner_host` when no other live local workspace remains bound to the plan (and never clobbers another host's `owner_host`).
+- `xk plan tick` automatically skips plans owned by another host (`skipped: true`, exit `0`) with a diagnostic naming `--takeover`. Read, view, and Clear Queue actions (`xk plan show`, `frontier`, `inbox`, `clear`, `answer`, `reject`) remain usable from any host.
+
+### 1-hop delegation rules (`RK_MCP_TOOL_CHILD=1`)
+
+Act on a peer host directly from the human-facing host using `--host <peer>` or a canonical HTTPS tab URL:
+
+```sh
+xk mux inventory --json --host <peer>
+xk mux capture https://<peer>/<server>/<N>
+xk operator request brief-me -L <workspace> --host <peer> --json
+```
+
+- **Strictly 1 hop:** inside an MCP tool call (`RK_MCP_TOOL_CHILD=1`), `--host`, non-self canonical tab URLs, and `xk operator fleet` fail closed with exit `2`. Never ask host B to forward work or run a fleet sweep to host C — issue separate 1-hop calls directly from host A to B and C.
+
 ## Gotchas
 
 - `xk operator track` has no clock verb and no `update --pause`; pause a ledger item with `track pause`, an unspawned queue entry with `autopilot pause`. The clock is the `operator loop` entry in `xk cron list -L <server>`: "hold the checks for 30 minutes" → `xk cron mute <id> --for 30m`; cadence → `xk cron edit <id> --backoff --min 3m --max 24m`. Never create a typed `operator tick` entry.

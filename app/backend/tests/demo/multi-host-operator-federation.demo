@@ -1,0 +1,15 @@
+# Multi-host Operator federation & Linear single-owner fencing (SHL-26).
+
+# 1. Plan single-owner fencing CLI surface and validation.
+xk plan bind --help
+xk plan policy --help
+xk plan policy 573761b6c268 --owner-host "bad host"
+
+# 2. Federated peer sweep: help, partial sleeping-peer sweep (exit 0), and 1-hop RK_MCP_TOOL_CHILD=1 guard (exit 2).
+xk operator fleet --help
+xk hosts add http://127.0.0.1:1 --name sleeping-peer --no-probe --json
+xk operator fleet --timeout 500ms --json
+RK_MCP_TOOL_CHILD=1 xk operator fleet --json
+
+# 3. Multi-host federation playbook in xk skill operator.
+xk skill operator | sed -n '/^## Multi-host federation$/,/^## Gotchas$/p'

@@ -663,6 +663,9 @@ func TestPlanTopicRules(t *testing.T) {
 		"**merge_mode:**",
 		"**review_cap:**",
 		"**default_repo:**",
+		"**owner_host:**",
+		"--takeover",
+		"--owner-host",
 		"1 build leaf = 1 repo = 1 PR",
 		"--parent",
 		"xk plan issue block",
@@ -754,5 +757,28 @@ func TestSkillCanonicalTabURLCoverage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestOperatorMultiHostFederationRules pins the multi-host placement, fleet
+// triage, Linear single-owner fencing, and 1-hop delegation rules documented
+// in `xk skill operator`.
+func TestOperatorMultiHostFederationRules(t *testing.T) {
+	topic := string(skillTopics["operator"])
+	for _, want := range []string{
+		"## Multi-host federation",
+		"xk operator fleet --json",
+		"partial: true",
+		"Needs You",
+		"owner_host",
+		"--takeover",
+		"xk plan unbind",
+		"xk plan tick",
+		"1-hop delegation",
+		"RK_MCP_TOOL_CHILD=1",
+	} {
+		if !strings.Contains(topic, want) {
+			t.Errorf("operator topic missing %q", want)
+		}
 	}
 }

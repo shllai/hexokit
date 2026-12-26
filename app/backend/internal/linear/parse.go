@@ -46,8 +46,8 @@ func ParseMergeMode(raw string) (MergeMode, error) {
 // Validate checks that at least one policy field is set and all provided
 // values are valid.
 func (p PolicyPatch) Validate() error {
-	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil {
-		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo) is required")
+	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil {
+		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host) is required")
 	}
 	if p.Authority != nil {
 		if _, err := ParseAuthority(*p.Authority); err != nil {
@@ -64,6 +64,12 @@ func (p PolicyPatch) Validate() error {
 	}
 	if p.DefaultRepo != nil && strings.ContainsAny(*p.DefaultRepo, "\r\n`") {
 		return errors.New("default_repo must be a single-line repository name without backticks")
+	}
+	if p.OwnerHost != nil {
+		trimmed := strings.TrimSpace(*p.OwnerHost)
+		if strings.ContainsAny(trimmed, " \t\r\n`") {
+			return errors.New("owner_host must be a single token without whitespace or backticks")
+		}
 	}
 	return nil
 }
@@ -144,6 +150,8 @@ func ParseProjectPolicy(content string) ProjectPolicy {
 			}
 		case "default_repo":
 			pol.DefaultRepo = val
+		case "owner_host":
+			pol.OwnerHost = val
 		}
 	}
 	return pol
@@ -418,6 +426,10 @@ func policyPatchEntries(patch PolicyPatch) []policyPatchEntry {
 	if patch.DefaultRepo != nil {
 		v := strings.TrimSpace(*patch.DefaultRepo)
 		out = append(out, policyPatchEntry{key: "default_repo", value: v, present: v != ""})
+	}
+	if patch.OwnerHost != nil {
+		v := strings.TrimSpace(*patch.OwnerHost)
+		out = append(out, policyPatchEntry{key: "owner_host", value: v, present: v != ""})
 	}
 	return out
 }

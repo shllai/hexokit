@@ -255,4 +255,73 @@ func TestDefaultPlanMachineEnvWiresRetryableHooks(t *testing.T) {
 	if env.CheckDead == nil || env.DropDead == nil || env.CheckRetryable == nil || env.DropRetryable == nil {
 		t.Fatalf("missing dead/retryable hooks in defaultPlanMachineEnv: %+v", env)
 	}
+	if env.SelfHost == "" || env.IsSelfHost == nil {
+		t.Fatalf("missing host identity hooks in defaultPlanMachineEnv: SelfHost=%q IsSelfHostNil=%v", env.SelfHost, env.IsSelfHost == nil)
+	}
+}
+
+func TestPlanTickCLI_SkippedForeignOwner(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
+	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	bindings["work-ws"] = "573761b6c268"
+
+	origTick := planTickFn
+	origEnv := planEnvFn
+	origLog := slog.Default()
+	t.Cleanup(func() {
+		planTickFn = origTick
+		planEnvFn = origEnv
+		slog.SetDefault(origLog)
+	})
+
+	planEnvFn = func(_ context.Context, server string, _ bool) (planmachine.Env, error) {
+		return planmachine.Env{Workspace: server, SelfHost: "mac-mini"}, nil
+	}
+	planTickFn = func(_ context.Context, env planmachine.Env, slug string, opts planmachine.TickOptions) (planmachine.TickResult, error) {
+		return planmachine.TickResult{
+			ProjectSlug: slug,
+			ProjectName: "Plan to Plan",
+			Workspace:   env.Workspace,
+			OwnerHost:   "aws-01",
+			Skipped:     true,
+			SkipReason:  `owned by host "aws-01" (this host: "mac-mini"); run ` + "`xk plan bind 573761b6c268 --takeover`" + ` to transfer ownership`,
+			DryRun:      opts.DryRun,
+			Actions:     []planmachine.Action{},
+		}, nil
+	}
+
+	human, err := runPlanCLI(t, "", "tick", "573761b6c268")
+	if err != nil {
+		t.Fatalf("expected exit 0 on skipped foreign-owned tick, got err: %v", err)
+	}
+	if !strings.Contains(human, "skipped:") || !strings.Contains(human, "aws-01") || !strings.Contains(human, "--takeover") {
+		t.Fatalf("unexpected skipped human output:\n%s", human)
+	}
+
+	jsonOut, err := runPlanCLI(t, "", "tick", "573761b6c268", "--json")
+	if err != nil {
+		t.Fatalf("expected exit 0 on skipped json tick, got err: %v", err)
+	}
+	var env struct {
+		OK     bool                   `json:"ok"`
+		Result planmachine.TickResult `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(jsonOut), &env); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if !env.OK || !env.Result.Skipped || env.Result.OwnerHost != "aws-01" {
+		t.Fatalf("unexpected skipped json envelope: %+v", env)
+	}
+
+	var logged bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	changed, err := runBoundWorkspacePlanTick(context.Background(), "work-ws", "clock")
+	if err != nil || changed {
+		t.Fatalf("daemon tick on foreign owner: changed=%v err=%v", changed, err)
+	}
+	if !strings.Contains(logged.String(), "owned by another host") || !strings.Contains(logged.String(), "owner_host=aws-01") {
+		t.Fatalf("expected INFO skip log, got:\n%s", logged.String())
+	}
 }

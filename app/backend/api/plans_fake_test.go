@@ -408,6 +408,7 @@ func (s *syncBuffer) String() string {
 func newPlanRig(t *testing.T) *planRig {
 	t.Helper()
 	cronDir := t.TempDir()
+	t.Setenv("RK_CONFIG_DIR", t.TempDir())
 	rig := &planRig{
 		linear:   newFakeLinearAPI(),
 		tmux:     &planTmux{bindings: map[string]string{"work": planSlug}, windows: map[string][]tmux.PlanIssueWindow{}, listErr: map[string]error{}},

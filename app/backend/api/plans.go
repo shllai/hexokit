@@ -12,16 +12,20 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"hexokit/internal/hosts"
 	"hexokit/internal/linear"
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
+	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 )
@@ -456,14 +460,72 @@ func (s *Server) wakePlanWorkspaces(servers []string, reason string) (out []plan
 }
 
 type planBindBody struct {
-	Server string `json:"server"`
+	Server   string `json:"server"`
+	Takeover bool   `json:"takeover,omitempty"`
 }
 
 type planBindResponse struct {
-	Workspace string `json:"workspace"`
-	SlugID    string `json:"slug_id"`
-	Name      string `json:"name"`
-	Previous  string `json:"previous"`
+	Workspace     string `json:"workspace"`
+	SlugID        string `json:"slug_id"`
+	Name          string `json:"name"`
+	Previous      string `json:"previous"`
+	OwnerHost     string `json:"owner_host,omitempty"`
+	PreviousOwner string `json:"previous_owner,omitempty"`
+}
+
+func (s *Server) selfOwnerIdentity() (string, func(string) bool) {
+	stored := settings.Load()
+	inst := strings.TrimSpace(stored.InstanceName)
+	hostShort := hosts.ShortHostLabel(s.hostname)
+	canon := s.canonicalURL()
+
+	info := hosts.HealthInfo{
+		Hostname:     s.hostname,
+		InstanceName: inst,
+		CanonicalURL: canon,
+	}
+	derived, err := hosts.DeriveName(info)
+	if err != nil {
+		derived = strings.ToLower(strings.TrimSpace(cmp.Or(inst, hostShort)))
+	}
+
+	seen := map[string]bool{}
+	var selfNames []string
+	add := func(raw string) {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		if lower == "" || seen[lower] {
+			return
+		}
+		seen[lower] = true
+		selfNames = append(selfNames, lower)
+	}
+	add(derived)
+	add(inst)
+	add(hostShort)
+	if canon != "" {
+		if u, uErr := url.Parse(canon); uErr == nil {
+			add(hosts.ShortHostLabel(u.Hostname()))
+		}
+	}
+
+	matches := func(owner string) bool {
+		trimmed := strings.TrimSpace(owner)
+		if trimmed == "" {
+			return false
+		}
+		lower := strings.ToLower(trimmed)
+		if slices.Contains(selfNames, lower) {
+			return true
+		}
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			return hosts.IsSelf(trimmed, "", canon, nil)
+		}
+		if strings.Contains(trimmed, ".") {
+			return slices.Contains(selfNames, strings.ToLower(hosts.ShortHostLabel(trimmed)))
+		}
+		return false
+	}
+	return derived, matches
 }
 
 // handlePlanBind serves POST /api/plans/{id}/bind.
@@ -485,7 +547,7 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	res, err := s.bindPlan(ctx, slug, body.Server)
+	res, err := s.bindPlan(ctx, slug, body.Server, body.Takeover)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -496,7 +558,7 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) bindPlan(ctx context.Context, slug, server string) (planBindResponse, error) {
+func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover bool) (planBindResponse, error) {
 	client, err := s.planClient()
 	if err != nil {
 		return planBindResponse{}, err
@@ -513,6 +575,37 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string) (planBindRes
 	if err != nil {
 		return planBindResponse{}, err
 	}
+	// Share the per-project content lock with answer, reject, and policy so
+	// owner_host stamping never clobbers concurrent Project.content edits.
+	unlock := s.plans.locks.lock("content:" + project.SlugID)
+	defer unlock()
+	project, err = client.GetProject(ctx, project.SlugID)
+	if err != nil {
+		return planBindResponse{}, err
+	}
+
+	selfHost, isSelf := s.selfOwnerIdentity()
+	currentOwner := strings.TrimSpace(project.Policy.OwnerHost)
+	previousOwner := ""
+	if currentOwner != "" && !isSelf(currentOwner) {
+		if !takeover {
+			return planBindResponse{}, planErrorf(
+				http.StatusConflict,
+				"plan %s is owned by host %q (this host: %q); pass takeover: true to transfer ownership",
+				project.SlugID, currentOwner, selfHost,
+			)
+		}
+		previousOwner = currentOwner
+	}
+	if selfHost != "" && (currentOwner == "" || !strings.EqualFold(currentOwner, selfHost)) {
+		updated := linear.UpdateProjectPolicy(project.Content, linear.PolicyPatch{OwnerHost: &selfHost})
+		if err := client.UpdateProjectContent(ctx, project.ID, updated); err != nil {
+			s.planCache().InvalidateGraph(project.SlugID)
+			return planBindResponse{}, err
+		}
+		s.planCache().InvalidateGraph(project.SlugID)
+	}
+
 	previous, err := s.planBoundProject(ctx, server)
 	if err != nil {
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", err)
@@ -520,7 +613,14 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string) (planBindRes
 	if err := s.planBindProject(ctx, server, project.SlugID); err != nil {
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
 	}
-	return planBindResponse{Workspace: server, SlugID: project.SlugID, Name: project.Name, Previous: previous}, nil
+	return planBindResponse{
+		Workspace:     server,
+		SlugID:        project.SlugID,
+		Name:          project.Name,
+		Previous:      previous,
+		OwnerHost:     selfHost,
+		PreviousOwner: previousOwner,
+	}, nil
 }
 
 // handlePlanRefresh serves POST /api/plans/{id}/refresh.

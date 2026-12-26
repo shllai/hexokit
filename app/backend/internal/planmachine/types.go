@@ -74,6 +74,9 @@ type TickResult struct {
 	ProjectSlug     string                 `json:"project_slug"`
 	ProjectName     string                 `json:"project_name"`
 	Workspace       string                 `json:"workspace,omitempty"`
+	OwnerHost       string                 `json:"owner_host,omitempty"`
+	Skipped         bool                   `json:"skipped,omitempty"`
+	SkipReason      string                 `json:"skip_reason,omitempty"`
 	DryRun          bool                   `json:"dry_run,omitempty"`
 	Changed         bool                   `json:"changed"`
 	Actions         []Action               `json:"actions"`

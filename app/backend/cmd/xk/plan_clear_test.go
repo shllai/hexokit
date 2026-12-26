@@ -26,9 +26,10 @@ type clearIssue struct {
 
 // clearLinear is an in-memory Linear endpoint holding one plan.
 type clearLinear struct {
-	mu     sync.Mutex
-	issues []*clearIssue
-	writes []string
+	mu      sync.Mutex
+	content string
+	issues  []*clearIssue
+	writes  []string
 	// fail makes the next mutation of that name fail once.
 	fail map[string]bool
 }
@@ -40,7 +41,8 @@ var clearStates = map[string]string{
 
 func newClearLinear() *clearLinear {
 	return &clearLinear{
-		fail: map[string]bool{},
+		content: "## Goal\nShip it.\n",
+		fail:    map[string]bool{},
 		issues: []*clearIssue{
 			{
 				key: "SHL-105", kind: "decision", state: "Needs Input", blocks: []string{"SHL-107"},
@@ -101,7 +103,7 @@ func (f *clearLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	q := body.Query
 	project := map[string]any{
-		"id": "p1", "name": "Plan Machine", "slugId": clearSlug, "content": "## Goal\nShip it.\n",
+		"id": "p1", "name": "Plan Machine", "slugId": clearSlug, "content": f.content,
 		"url": "https://linear.app/shllai/project/p-" + clearSlug, "updatedAt": "2026-12-25T20:00:00Z",
 		"teams": map[string]any{"nodes": []any{map[string]any{"id": "t1", "key": "SHL", "name": "Shll"}}},
 	}
@@ -136,6 +138,9 @@ func (f *clearLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{"id": "cm", "body": text}}})
 	case strings.Contains(q, "projectUpdate"):
 		if mutation("map") {
+			if c, ok := input["content"].(string); ok {
+				f.content = c
+			}
 			reply(map[string]any{"projectUpdate": map[string]any{"success": true}})
 		}
 	case strings.Contains(q, "issueUpdate"):

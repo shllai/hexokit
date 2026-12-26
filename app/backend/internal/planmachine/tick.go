@@ -31,6 +31,12 @@ type Env struct {
 	Linear    LinearClient
 	Workspace string
 
+	// SelfHost names this host for single-owner fencing diagnostics. When
+	// IsSelfHost is nil and SelfHost is non-empty, ownership compares
+	// case-insensitively against SelfHost.
+	SelfHost   string
+	IsSelfHost func(ownerHost string) bool
+
 	// ResolveRepo resolves an issue's repo label (or project default_repo) to
 	// a local git repository root path (production: internal/hop -> fallback
 	// workspace @rk_srv_operator_root).
@@ -94,8 +100,25 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		ProjectSlug: g.Project.SlugID,
 		ProjectName: g.Project.Name,
 		Workspace:   env.Workspace,
+		OwnerHost:   strings.TrimSpace(g.Project.Policy.OwnerHost),
 		DryRun:      opts.DryRun,
 		Actions:     []Action{},
+	}
+
+	// Single-owner fencing: when ## Policy stamps an owner_host that does not
+	// match this host, skip all mutations, dispatches, PR probes, and pushes
+	// while keeping read-only Frontier computation available.
+	if res.OwnerHost != "" && env.hasHostIdentity() && !env.ownsHost(res.OwnerHost) {
+		f := linear.ComputeFrontier(g)
+		res.Frontier = f
+		res.HITLQuiescent = f.HITLQuiescent
+		res.PlanComplete = f.PlanComplete
+		res.Skipped = true
+		res.SkipReason = fmt.Sprintf(
+			"owned by host %q (this host: %q); run `xk plan bind %s --takeover` to transfer ownership",
+			res.OwnerHost, strings.TrimSpace(env.SelfHost), g.Project.SlugID,
+		)
+		return res, nil
 	}
 
 	teamID := resolvePrimaryTeamID(g)
@@ -790,6 +813,17 @@ func resolveNeedsCodeFrom(
 		}
 	}
 	return refs
+}
+
+func (e Env) hasHostIdentity() bool {
+	return e.IsSelfHost != nil || strings.TrimSpace(e.SelfHost) != ""
+}
+
+func (e Env) ownsHost(owner string) bool {
+	if e.IsSelfHost != nil {
+		return e.IsSelfHost(owner)
+	}
+	return strings.EqualFold(strings.TrimSpace(owner), strings.TrimSpace(e.SelfHost))
 }
 
 func resolvePrimaryTeamID(g *linear.PlanGraph) string {

@@ -22,7 +22,7 @@ type planPolicyCLIReceipt struct {
 
 func newPlanPolicyCmd() *cobra.Command {
 	var flags planFlags
-	var authority, mergeMode, defaultRepo string
+	var authority, mergeMode, defaultRepo, ownerHost string
 	var reviewCap int
 
 	cmd := &cobra.Command{
@@ -30,7 +30,7 @@ func newPlanPolicyCmd() *cobra.Command {
 		Short: "Inspect or update a Linear Project's ## Policy",
 		Example: `  xk plan policy
   xk plan policy --authority deliver --merge-mode merge-auto --review-cap 5
-  xk plan policy 573761b6c268 --default-repo ""`,
+  xk plan policy 573761b6c268 --default-repo "" --owner-host ""`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -54,6 +54,10 @@ func newPlanPolicyCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("default-repo") {
 				patch.DefaultRepo = &defaultRepo
+				mutating = true
+			}
+			if cmd.Flags().Changed("owner-host") {
+				patch.OwnerHost = &ownerHost
 				mutating = true
 			}
 
@@ -88,6 +92,7 @@ func newPlanPolicyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mergeMode, "merge-mode", "", "Set merge_mode preset (cherry-pick-ladder|stacked-prs|merge-auto|integration-branch|plain)")
 	cmd.Flags().IntVar(&reviewCap, "review-cap", 0, "Set review_cap (maximum open unreviewed PRs; >= 0)")
 	cmd.Flags().StringVar(&defaultRepo, "default-repo", "", "Set default_repo label (empty string clears it)")
+	cmd.Flags().StringVar(&ownerHost, "owner-host", "", "Set owner_host for single-owner tick fencing (empty string clears it)")
 	return cmd
 }
 
@@ -165,6 +170,11 @@ func renderPlanPolicyRead(sink outputSink, rec planPolicyCLIReceipt) {
 		repo = "-"
 	}
 	sink.Dataf("  default_repo: %s\n", repo)
+	owner := rec.Policy.OwnerHost
+	if owner == "" {
+		owner = "-"
+	}
+	sink.Dataf("  owner_host:   %s\n", owner)
 }
 
 func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
@@ -176,6 +186,9 @@ func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
 		rec.ProjectSlug, rec.Policy.Authority, rec.Policy.MergeMode, rec.Policy.ReviewCap)
 	if rec.Policy.DefaultRepo != "" {
 		sink.Dataf(" · default_repo=%s", rec.Policy.DefaultRepo)
+	}
+	if rec.Policy.OwnerHost != "" {
+		sink.Dataf(" · owner_host=%s", rec.Policy.OwnerHost)
 	}
 	sink.Dataf(") · %d %s woken\n", len(rec.Woke), noun)
 	for _, w := range rec.Woke {

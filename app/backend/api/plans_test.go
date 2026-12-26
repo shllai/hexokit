@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hexokit/internal/linear"
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
@@ -264,17 +265,50 @@ func TestPlanBindAndRefresh(t *testing.T) {
 	rig := newPlanRig(t)
 	rig.tmux.bindings["spare"] = "aaaaaaaaaaaa"
 	code, out := rig.do(t, "POST", planPath+"/bind", `{"server":"spare"}`)
-	want := `{"name":"Plan to Plan","previous":"aaaaaaaaaaaa","slug_id":"573761b6c268","workspace":"spare"}`
+	want := `{"name":"Plan to Plan","owner_host":"test-host","previous":"aaaaaaaaaaaa","slug_id":"573761b6c268","workspace":"spare"}`
 	if code != http.StatusOK || asJSON(t, out) != want || rig.tmux.bindings["spare"] != planSlug {
 		t.Fatalf("bind: %d %s, binding %q", code, asJSON(t, out), rig.tmux.bindings["spare"])
 	}
 	assertWake(t, rig, "spare", "plan-bind")
+	content, _, _ := rig.linear.snapshot()
+	if pol := linear.ParseProjectPolicy(content); pol.OwnerHost != "test-host" {
+		t.Fatalf("bind did not stamp owner_host: %+v", pol)
+	}
 
 	rig.do(t, "GET", planPath, "")
 	rig.linear.setState("SHL-1", "Backlog")
 	code, out = rig.do(t, "POST", planPath+"/refresh", "")
 	if code != http.StatusOK || detailIssue(t, out, "SHL-1")["canonical_state"] != "Backlog" {
 		t.Fatalf("refresh must bypass the cache: %d %v", code, out)
+	}
+}
+
+func TestPlanBindOwnerHostFencing(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.mu.Lock()
+	rig.linear.content = "## Goal\nShip it.\n\n## Policy\n- **authority:** `build`\n- **owner_host:** `aws-01`\n"
+	rig.linear.mu.Unlock()
+
+	// Without takeover -> 409 Conflict, no tmux bind, owner_host preserved.
+	code, out := rig.do(t, "POST", planPath+"/bind", `{"server":"spare"}`)
+	if code != http.StatusConflict || !strings.Contains(asJSON(t, out), "aws-01") {
+		t.Fatalf("expected 409 conflict naming aws-01, got %d %s", code, asJSON(t, out))
+	}
+	if rig.tmux.bindings["spare"] != "" {
+		t.Fatalf("refused bind mutated tmux: %q", rig.tmux.bindings["spare"])
+	}
+
+	// With takeover: true -> 200 OK, owner_host transferred, previous_owner reported.
+	code, out = rig.do(t, "POST", planPath+"/bind", `{"server":"spare","takeover":true}`)
+	if code != http.StatusOK || out["owner_host"] != "test-host" || out["previous_owner"] != "aws-01" {
+		t.Fatalf("takeover bind: %d %s", code, asJSON(t, out))
+	}
+	if rig.tmux.bindings["spare"] != planSlug {
+		t.Fatalf("takeover bind did not bind tmux: %q", rig.tmux.bindings["spare"])
+	}
+	content, _, _ := rig.linear.snapshot()
+	if pol := linear.ParseProjectPolicy(content); pol.OwnerHost != "test-host" {
+		t.Fatalf("takeover did not update owner_host in Linear: %+v", pol)
 	}
 }
 

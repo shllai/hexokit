@@ -227,6 +227,7 @@ Exit codes:
 		newOperatorAutopilotCmd(),
 		newOperatorBriefCmd(),
 		newOperatorCheckCmd(),
+		newOperatorFleetCmd(),
 		newOperatorHooksCmd(),
 		newOperatorRunExecCmd(),
 		newOperatorTrackCmd(),

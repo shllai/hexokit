@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
@@ -18,13 +19,14 @@ import (
 // Package-level seams keep plan CLI unit tests isolated from real tmux servers,
 // ~/.local/state, and the live Linear API.
 var (
-	planKeyPathFn      = linear.DefaultKeyPath
-	planEndpoint       = linear.DefaultEndpoint
-	planOriginalTMUXFn = func() string { return tmux.OriginalTMUX }
-	planGetBindingFn   = tmux.GetPlanProject
-	planSetBindingFn   = tmux.SetPlanProject
-	planClearBindingFn = tmux.ClearPlanProject
-	planListServersFn  = tmux.ListServers
+	planKeyPathFn       = linear.DefaultKeyPath
+	planEndpoint        = linear.DefaultEndpoint
+	planOriginalTMUXFn  = func() string { return tmux.OriginalTMUX }
+	planGetBindingFn    = tmux.GetPlanProject
+	planSetBindingFn    = tmux.SetPlanProject
+	planClearBindingFn  = tmux.ClearPlanProject
+	planListServersFn   = tmux.ListServers
+	planLocalIdentityFn = resolveLocalHostIdentity
 )
 
 func planServer(flagVal string) string {
@@ -367,8 +369,23 @@ func collectWorkspaceBindings(ctx context.Context) map[string][]string {
 
 // --- xk plan bind / unbind ---
 
+// stampPlanOwnerHost updates Linear ## Policy owner_host via the daemon when
+// available (sharing its per-project content lock and cache invalidation),
+// falling back to a direct Linear write when no daemon can take the write.
+func stampPlanOwnerHost(ctx context.Context, client *linear.Client, proj linear.Project, ownerHost string) error {
+	patch := linear.PolicyPatch{OwnerHost: &ownerHost}
+	var rec planPolicyCLIReceipt
+	err := postPlanDaemon(ctx, "/api/plans/"+url.PathEscape(proj.SlugID)+"/policy", patch, &rec)
+	if !errors.Is(err, errNoPlanDaemon) {
+		return err
+	}
+	updated := linear.UpdateProjectPolicy(proj.Content, patch)
+	return client.UpdateProjectContent(ctx, proj.ID, updated)
+}
+
 func newPlanBindCmd() *cobra.Command {
 	var serverFlag string
+	var takeover bool
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "bind <project-id-or-url>",
@@ -381,8 +398,12 @@ func newPlanBindCmd() *cobra.Command {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("project id or URL must not be empty")))
 			}
 			server := planServer(serverFlag)
-			// Verify the project exists and normalize to its canonical slugId when Linear auth is configured.
+			// Verify the project exists, enforce single-owner fencing, and
+			// stamp owner_host when Linear auth is configured.
 			projectName := ""
+			ownerHost := ""
+			previousOwner := ""
+			transferred := false
 			if client, err := planClient(); err == nil {
 				p, err := client.GetProject(cmd.Context(), slug)
 				if err != nil {
@@ -392,6 +413,37 @@ func newPlanBindCmd() *cobra.Command {
 					slug = p.SlugID
 				}
 				projectName = p.Name
+
+				selfID := planLocalIdentityFn(cmd.Context())
+				selfHost := selfID.ownerHostName()
+				currentOwner := strings.TrimSpace(p.Policy.OwnerHost)
+				if currentOwner != "" && !selfID.matchesOwnerHost(currentOwner) {
+					if !takeover {
+						return finishPlanResult(sink, asJSON, nil, fmt.Errorf(
+							"plan %s is owned by host %q (this host: %q); pass --takeover to transfer ownership",
+							slug, currentOwner, selfHost,
+						))
+					}
+					if selfHost != "" {
+						if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost); err != nil {
+							return finishPlanResult(sink, asJSON, nil, err)
+						}
+						ownerHost = selfHost
+						previousOwner = currentOwner
+						transferred = true
+					}
+				} else if selfHost != "" {
+					if currentOwner == "" || !strings.EqualFold(currentOwner, selfHost) {
+						if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost); err != nil {
+							return finishPlanResult(sink, asJSON, nil, err)
+						}
+					}
+					ownerHost = selfHost
+				}
+			} else if errors.Is(err, linear.ErrNoAPIKey) {
+				sink.Notef("note: Linear auth not configured — bound locally without stamping owner_host\n")
+			} else {
+				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			if err := planSetBindingFn(cmd.Context(), server, slug); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
@@ -402,20 +454,50 @@ func newPlanBindCmd() *cobra.Command {
 				"project_name": projectName,
 				"option":       tmux.PlanProjectOption,
 			}
+			if ownerHost != "" {
+				receipt["owner_host"] = ownerHost
+			}
+			if previousOwner != "" {
+				receipt["previous_owner"] = previousOwner
+			}
+			if transferred {
+				receipt["takeover"] = true
+			}
 			if asJSON {
 				return sink.Envelope(receipt, nil)
 			}
+			ownerNote := ""
+			if transferred {
+				ownerNote = fmt.Sprintf(" [owner_host=%s, transferred from %s]", ownerHost, previousOwner)
+			} else if ownerHost != "" {
+				ownerNote = fmt.Sprintf(" [owner_host=%s]", ownerHost)
+			}
 			if projectName != "" {
-				sink.Dataf("bound workspace %s -> %s (%s)\n", server, slug, projectName)
+				sink.Dataf("bound workspace %s -> %s (%s)%s\n", server, slug, projectName, ownerNote)
 			} else {
-				sink.Dataf("bound workspace %s -> %s\n", server, slug)
+				sink.Dataf("bound workspace %s -> %s%s\n", server, slug, ownerNote)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().BoolVar(&takeover, "takeover", false, "Transfer Linear ## Policy owner_host from another host to this host")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
+}
+
+func hasOtherBoundWorkspace(bindings map[string][]string, excluded string, refs ...string) bool {
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		for _, ws := range bindings[ref] {
+			if ws != excluded {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func newPlanUnbindCmd() *cobra.Command {
@@ -428,16 +510,56 @@ func newPlanUnbindCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
 			server := planServer(serverFlag)
+			prevSlug, _ := planGetBindingFn(cmd.Context(), server)
 			if err := planClearBindingFn(cmd.Context(), server); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			if asJSON {
-				return sink.Envelope(map[string]any{
-					"workspace": server,
-					"unbound":   true,
-				}, nil)
+
+			ownerCleared := false
+			warnMsg := ""
+			if prevSlug != "" {
+				bindings := collectWorkspaceBindings(cmd.Context())
+				if !hasOtherBoundWorkspace(bindings, server, prevSlug) {
+					if client, err := planClient(); err == nil {
+						proj, gErr := client.GetProject(cmd.Context(), prevSlug)
+						if gErr != nil {
+							warnMsg = fmt.Sprintf("could not check owner_host in Linear: %v", gErr)
+						} else if !hasOtherBoundWorkspace(bindings, server, proj.SlugID, proj.ID) {
+							selfID := planLocalIdentityFn(cmd.Context())
+							if proj.Policy.OwnerHost != "" && selfID.matchesOwnerHost(proj.Policy.OwnerHost) {
+								if sErr := stampPlanOwnerHost(cmd.Context(), client, proj, ""); sErr != nil {
+									warnMsg = fmt.Sprintf("could not clear owner_host in Linear: %v", sErr)
+								} else {
+									ownerCleared = true
+								}
+							}
+						}
+					}
+				}
 			}
-			sink.Dataf("unbound workspace %s\n", server)
+			if warnMsg != "" {
+				sink.Notef("warning: %s\n", warnMsg)
+			}
+
+			if asJSON {
+				rec := map[string]any{
+					"workspace":          server,
+					"unbound":            true,
+					"owner_host_cleared": ownerCleared,
+				}
+				if prevSlug != "" {
+					rec["project_slug"] = prevSlug
+				}
+				if warnMsg != "" {
+					rec["warning"] = warnMsg
+				}
+				return sink.Envelope(rec, nil)
+			}
+			if ownerCleared {
+				sink.Dataf("unbound workspace %s (cleared owner_host)\n", server)
+			} else {
+				sink.Dataf("unbound workspace %s\n", server)
+			}
 			return nil
 		},
 	}
@@ -498,6 +620,9 @@ func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
 	sink.Dataf("Policy: authority=%s · merge_mode=%s · review_cap=%d", p.Policy.Authority, p.Policy.MergeMode, p.Policy.ReviewCap)
 	if p.Policy.DefaultRepo != "" {
 		sink.Dataf(" · default_repo=%s", p.Policy.DefaultRepo)
+	}
+	if p.Policy.OwnerHost != "" {
+		sink.Dataf(" · owner_host=%s", p.Policy.OwnerHost)
 	}
 	sink.Dataf("\n")
 	if f.PlanComplete {

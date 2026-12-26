@@ -33,6 +33,7 @@ Ship Plan Machine.
 * **merge_mode:** ` + "`stacked-prs`" + ` (override per node)
 * **review_cap:** ` + "`5`" + ` unreviewed PRs
 * **default_repo:** ` + "`hexokit`" + `
+* **owner_host:** ` + "`mac-mini`" + `
 `
 	pol := ParseProjectPolicy(md)
 	if pol.Authority != AuthorityDeliver {
@@ -46,6 +47,9 @@ Ship Plan Machine.
 	}
 	if pol.DefaultRepo != "hexokit" {
 		t.Errorf("default_repo = %q, want hexokit", pol.DefaultRepo)
+	}
+	if pol.OwnerHost != "mac-mini" {
+		t.Errorf("owner_host = %q, want mac-mini", pol.OwnerHost)
 	}
 
 	// Defaults when empty.
@@ -172,8 +176,20 @@ func TestPolicyPatchValidate(t *testing.T) {
 	if err := (PolicyPatch{DefaultRepo: strPtr("bad`repo")}).Validate(); err == nil {
 		t.Error("expected error for backtick in default_repo")
 	}
-	if err := (PolicyPatch{Authority: strPtr(" DELIVER "), ReviewCap: intPtr(0), DefaultRepo: strPtr("")}).Validate(); err != nil {
+	if err := (PolicyPatch{OwnerHost: strPtr("bad host")}).Validate(); err == nil {
+		t.Error("expected error for whitespace in owner_host")
+	}
+	if err := (PolicyPatch{OwnerHost: strPtr("bad`host")}).Validate(); err == nil {
+		t.Error("expected error for backtick in owner_host")
+	}
+	if err := (PolicyPatch{OwnerHost: strPtr("bad\nhost")}).Validate(); err == nil {
+		t.Error("expected error for newline in owner_host")
+	}
+	if err := (PolicyPatch{Authority: strPtr(" DELIVER "), ReviewCap: intPtr(0), DefaultRepo: strPtr(""), OwnerHost: strPtr("mac-mini")}).Validate(); err != nil {
 		t.Errorf("valid patch rejected: %v", err)
+	}
+	if err := (PolicyPatch{OwnerHost: strPtr("")}).Validate(); err != nil {
+		t.Errorf("clearing owner_host rejected: %v", err)
 	}
 }
 
@@ -244,6 +260,31 @@ func TestUpdateProjectPolicy(t *testing.T) {
 		pol := ParseProjectPolicy(out)
 		if pol.Authority != AuthorityDeliver || pol.DefaultRepo != "" {
 			t.Fatalf("round-trip policy = %+v", pol)
+		}
+	})
+
+	t.Run("upsert, transfer, and clear owner_host", func(t *testing.T) {
+		in := "## Goal\nShip it.\n\n## Policy\n- **authority:** `build`\n- **merge_mode:** `merge-auto`\n\n## Decisions So Far\n* SHL-1: ok\n"
+		stamped := UpdateProjectPolicy(in, PolicyPatch{OwnerHost: strPtr("mac-mini")})
+		if pol := ParseProjectPolicy(stamped); pol.OwnerHost != "mac-mini" || pol.Authority != AuthorityBuild || pol.MergeMode != MergeModeMergeAuto {
+			t.Fatalf("stamped policy = %+v", pol)
+		}
+		transferred := UpdateProjectPolicy(stamped, PolicyPatch{OwnerHost: strPtr("aws-01")})
+		if strings.Count(transferred, "owner_host") != 1 {
+			t.Fatalf("expected single owner_host line:\n%s", transferred)
+		}
+		if pol := ParseProjectPolicy(transferred); pol.OwnerHost != "aws-01" {
+			t.Fatalf("transferred policy = %+v", pol)
+		}
+		cleared := UpdateProjectPolicy(transferred, PolicyPatch{OwnerHost: strPtr("")})
+		if strings.Contains(cleared, "owner_host") {
+			t.Fatalf("owner_host not removed:\n%s", cleared)
+		}
+		if pol := ParseProjectPolicy(cleared); pol.OwnerHost != "" || pol.Authority != AuthorityBuild {
+			t.Fatalf("cleared policy = %+v", pol)
+		}
+		if !strings.Contains(cleared, "## Decisions So Far\n* SHL-1: ok") {
+			t.Fatalf("Decisions So Far altered:\n%s", cleared)
 		}
 	})
 }

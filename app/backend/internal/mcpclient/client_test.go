@@ -186,7 +186,7 @@ func TestClientTimeout(t *testing.T) {
 	defer close(release)
 
 	const deadline = 200 * time.Millisecond
-	client := &Client{Endpoint: server.URL + mcp.HTTPRoutePath, callTimeout: deadline}
+	client := &Client{Endpoint: server.URL + mcp.HTTPRoutePath, Timeout: deadline}
 	start := time.Now()
 	_, err := client.CallTool(t.Context(), "capture", nil)
 	var timeout *TimeoutError

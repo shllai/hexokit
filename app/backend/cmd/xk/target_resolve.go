@@ -115,6 +115,9 @@ func resolveLocalHostIdentity(ctx context.Context) localHostIdentity {
 	}
 	addSelfName(storedName)
 	addSelfName(osShort)
+	if derived, err := hosts.DeriveName(hosts.HealthInfo{InstanceName: displayName, Hostname: displayName}); err == nil {
+		addSelfName(derived)
+	}
 	if canonicalURL != "" {
 		if u, err := url.Parse(canonicalURL); err == nil {
 			addSelfName(shortHostLabel(u.Hostname()))
@@ -132,6 +135,35 @@ func resolveLocalHostIdentity(ctx context.Context) localHostIdentity {
 
 func (id localHostIdentity) matchesName(name string) bool {
 	return slices.Contains(id.selfNames, strings.ToLower(strings.TrimSpace(name)))
+}
+
+// ownerHostName returns this host's canonical normalized short name for
+// stamping into Linear ## Policy owner_host (matching hosts.yaml naming).
+func (id localHostIdentity) ownerHostName() string {
+	if derived, err := hosts.DeriveName(hosts.HealthInfo{InstanceName: id.displayName, Hostname: id.displayName}); err == nil {
+		return derived
+	}
+	return strings.ToLower(strings.TrimSpace(id.displayName))
+}
+
+// matchesOwnerHost reports whether a Linear ## Policy owner_host value names
+// this host, accepting short names, display aliases, FQDNs, or HTTP(S) origins.
+func (id localHostIdentity) matchesOwnerHost(owner string) bool {
+	trimmed := strings.TrimSpace(owner)
+	if trimmed == "" {
+		return false
+	}
+	if id.matchesName(trimmed) {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return hosts.IsSelf(trimmed, "", id.canonicalURL, id.selfOrigins)
+	}
+	if strings.Contains(trimmed, ".") {
+		return id.matchesName(shortHostLabel(trimmed))
+	}
+	return false
 }
 
 func shortHostLabel(host string) string {

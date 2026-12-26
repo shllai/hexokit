@@ -31,8 +31,8 @@ type Client struct {
 	Endpoint   string
 	Version    string
 	HTTPClient *http.Client // nil uses a transport with ConnectTimeout
-
-	callTimeout time.Duration
+	// Timeout overrides CallTimeout for CallTool when positive.
+	Timeout time.Duration
 }
 
 type Listing struct {
@@ -139,8 +139,8 @@ func listedTool(tool *mcpsdk.Tool) (Tool, error) {
 }
 
 func (c *Client) CallTool(ctx context.Context, name string, input json.RawMessage) (Result, error) {
-	timeout := c.callTimeout
-	if timeout == 0 {
+	timeout := c.Timeout
+	if timeout <= 0 {
 		timeout = CallTimeout
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errMethodDeadline)

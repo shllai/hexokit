@@ -89,6 +89,11 @@ func renderPlanTick(sink outputSink, res planmachine.TickResult) {
 	if res.DryRun {
 		prefix = "tick (dry-run)"
 	}
+	if res.Skipped {
+		sink.Dataf("%s %s (%s) on workspace %s — skipped: %s\n",
+			prefix, res.ProjectName, res.ProjectSlug, optionalColumn(res.Workspace), res.SkipReason)
+		return
+	}
 	sink.Dataf("%s %s (%s) on workspace %s — %d action(s)\n",
 		prefix, res.ProjectName, res.ProjectSlug, optionalColumn(res.Workspace), len(res.Actions))
 	for _, a := range res.Actions {
@@ -138,9 +143,12 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		Notify: func(nCtx context.Context, title, body string) { sendNotify(nCtx, title, body) },
 	}
 
+	selfID := resolveLocalHostIdentity(ctx)
 	return planmachine.Env{
-		Linear:    client,
-		Workspace: server,
+		Linear:     client,
+		Workspace:  server,
+		SelfHost:   selfID.ownerHostName(),
+		IsSelfHost: selfID.matchesOwnerHost,
 		ResolveRepo: func(rCtx context.Context, repoLabel, defaultRepo string) (string, error) {
 			return planmachine.ResolveRepoRoot(rCtx, planmachine.RepoSources{
 				ListRepos:    hop.NewClient().List,
@@ -301,6 +309,10 @@ func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, err
 	}
 	for _, warning := range res.Warnings {
 		slog.Warn("plan machine tick warning", "server", server, "project", slug, "warning", warning)
+	}
+	if res.Skipped {
+		slog.Info("plan machine tick skipped (owned by another host)", "server", server, "project", slug, "owner_host", res.OwnerHost, "reason", res.SkipReason)
+		return false, nil
 	}
 	if res.Changed {
 		planTickChangedFn(slug)

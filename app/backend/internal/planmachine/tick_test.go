@@ -824,3 +824,100 @@ func (errPRProbe) FindIssuePR(context.Context, string, string, string) (PRInfo, 
 }
 
 func (errPRProbe) MergePR(context.Context, string, int) error { return nil }
+
+func TestTick_OwnerHostFencing(t *testing.T) {
+	t.Run("foreign owner_host skips all mutations, dispatches, probes, and pushes", func(t *testing.T) {
+		pol := linear.DefaultPolicy()
+		pol.OwnerHost = "aws-01"
+		fl := newFakeLinear(
+			pol,
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Ready build", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateReady},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Ready decision", Kind: linear.KindDecision, Actor: linear.ActorHuman, CanonicalState: linear.StateReady},
+		)
+		var enqueued, stepped, notified int
+		env := Env{
+			Linear:    fl,
+			Workspace: "work",
+			SelfHost:  "mac-mini",
+			Enqueue: func(context.Context, []autopilot.Entry, string) error {
+				enqueued++
+				return nil
+			},
+			StepAutopilot: func(context.Context) error {
+				stepped++
+				return nil
+			},
+			Notify: func(context.Context, string, string, string) {
+				notified++
+			},
+			PR: errPRProbe{},
+		}
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick returned error: %v", err)
+		}
+		if !res.Skipped {
+			t.Fatal("expected res.Skipped == true for foreign owner_host")
+		}
+		if res.Changed {
+			t.Fatal("expected res.Changed == false when skipped")
+		}
+		if res.OwnerHost != "aws-01" {
+			t.Errorf("OwnerHost = %q, want aws-01", res.OwnerHost)
+		}
+		if !strings.Contains(res.SkipReason, "aws-01") || !strings.Contains(res.SkipReason, "--takeover") {
+			t.Errorf("SkipReason = %q, want owner and --takeover hint", res.SkipReason)
+		}
+		if fl.stateCalls != 0 || enqueued != 0 || stepped != 0 || notified != 0 {
+			t.Errorf("side effects occurred on skipped tick: stateCalls=%d enqueued=%d stepped=%d notified=%d",
+				fl.stateCalls, enqueued, stepped, notified)
+		}
+		if len(res.Frontier.AIFrontier) != 1 || len(res.Frontier.HumanFrontier) != 1 {
+			t.Errorf("expected read-only Frontier populated on skipped tick: %+v", res.Frontier)
+		}
+	})
+
+	t.Run("matching self owner_host ticks normally", func(t *testing.T) {
+		pol := linear.DefaultPolicy()
+		pol.OwnerHost = "MAC-MINI"
+		fl := newFakeLinear(
+			pol,
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Ready decision", Kind: linear.KindDecision, Actor: linear.ActorHuman, CanonicalState: linear.StateReady},
+		)
+		env := Env{
+			Linear:    fl,
+			Workspace: "work",
+			SelfHost:  "mac-mini",
+		}
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick returned error: %v", err)
+		}
+		if res.Skipped {
+			t.Fatalf("expected self-owned plan not to skip: %s", res.SkipReason)
+		}
+		if !res.Changed || fl.stateCalls != 1 {
+			t.Fatalf("expected self-owned plan to promote HITL: changed=%v stateCalls=%d", res.Changed, fl.stateCalls)
+		}
+	})
+
+	t.Run("unowned legacy plan ticks normally", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Ready decision", Kind: linear.KindDecision, Actor: linear.ActorHuman, CanonicalState: linear.StateReady},
+		)
+		env := Env{
+			Linear:     fl,
+			Workspace:  "work",
+			SelfHost:   "mac-mini",
+			IsSelfHost: func(string) bool { return false },
+		}
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick returned error: %v", err)
+		}
+		if res.Skipped || !res.Changed {
+			t.Fatalf("expected unowned plan to tick normally: skipped=%v changed=%v", res.Skipped, res.Changed)
+		}
+	})
+}
