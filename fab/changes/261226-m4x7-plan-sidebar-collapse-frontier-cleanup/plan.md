@@ -79,39 +79,43 @@ The Frontier Filter Strip (`[data-testid="frontier-strip"]`) in `PlanPage` MUST 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `<main>` in `app/frontend/src/components/plan/plan-page.tsx` sets `style={{ gridArea: "content" }}` and remains visible with expanded bounding width when the sidebar collapses on desktop `/plan/$id`
-- [ ] A-002 R2: `FRONTIER_FILTER_GROUPS` in `app/frontend/src/components/plan/plan-buckets.ts` defines Active (`HITL_ACTIONABLE`, `AI_RUNNING`, `IN_REVIEW`, `AI_READY`), Queued (`WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`), and Terminal (`DONE`, `CANCELED`), excluding `CONTAINER`
-- [ ] A-003 R2: `[data-testid="frontier-strip"]` renders no `bucket-chip-CONTAINER`, places hairline dividers (`border-l border-border`) only between non-empty visible groups, hides zero-count buckets behind `[data-testid="frontier-empty-toggle"]` (`aria-expanded`), and fits on a single row with `[data-testid="plan-capacity-pill"]` at `1280px`
-- [ ] A-004 R3: `[data-testid="plan-header"]` renders clean workspace link chips (`⊞ <ws>` with `@rk_srv_plan_project` only in tooltip), omits the duplicate desktop `Plan: <project name>` heading, and styles `Needs You (0)` neutrally (`border-border text-text-secondary`) on both desktop (`plan-header-needs-you`) and mobile (`mobile-plan-pill`)
+- [x] A-001 R1: `<main>` in `app/frontend/src/components/plan/plan-page.tsx` sets `style={{ gridArea: "content" }}` and remains visible with expanded bounding width when the sidebar collapses on desktop `/plan/$id`
+- [x] A-002 R2: `FRONTIER_FILTER_GROUPS` in `app/frontend/src/components/plan/plan-buckets.ts` defines Active (`HITL_ACTIONABLE`, `AI_RUNNING`, `IN_REVIEW`, `AI_READY`), Queued (`WAITING_CAPACITY`, `BLOCKED`, `BACKLOG`), and Terminal (`DONE`, `CANCELED`), excluding `CONTAINER`
+- [x] A-003 R2: `[data-testid="frontier-strip"]` renders no `bucket-chip-CONTAINER`, places hairline dividers (`border-l border-border`) only between non-empty visible groups, hides zero-count buckets behind `[data-testid="frontier-empty-toggle"]` (`aria-expanded`), and fits on a single row with `[data-testid="plan-capacity-pill"]` at `1280px`
+- [x] A-004 R3: `[data-testid="plan-header"]` renders clean workspace link chips (`⊞ <ws>` with `@rk_srv_plan_project` only in tooltip), omits the duplicate desktop `Plan: <project name>` heading, and styles `Needs You (0)` neutrally (`border-border text-text-secondary`) on both desktop (`plan-header-needs-you`) and mobile (`mobile-plan-pill`)
 
 ### Behavioral Correctness
 
-- [ ] A-005 R1: Collapsing and re-expanding the sidebar on `/plan/$id` keeps `<main>`, `[data-testid="dag-viewport"]`, and `[data-testid="issue-inspector"]` visible with non-zero bounding width and expands `<main>`/`dag-viewport` when collapsed
-- [ ] A-006 R2: Clicking `+N empty` reveals zero-count chips inline in their proper semantic tiers (`aria-expanded="true"`), clicking again collapses them, and filtering by a sub-issue bucket still keeps its parent `CONTAINER` frame visible in `DagCanvas`
+- [x] A-005 R1: Collapsing and re-expanding the sidebar on `/plan/$id` keeps `<main>`, `[data-testid="dag-viewport"]`, and `[data-testid="issue-inspector"]` visible with non-zero bounding width and expands `<main>`/`dag-viewport` when collapsed
+- [x] A-006 R2: Clicking `+N empty` reveals zero-count chips inline in their proper semantic tiers (`aria-expanded="true"`), clicking again collapses them, and filtering by a sub-issue bucket still keeps its parent `CONTAINER` frame visible in `DagCanvas`
 
 ### Removal Verification
 
-- [ ] A-007 R2: `data-testid="bucket-chip-CONTAINER"` is never rendered in `[data-testid="frontier-strip"]`
-- [ ] A-008 R3: Inline `@rk_srv_plan_project · ` text and duplicate `Plan:` heading are absent from `[data-testid="plan-header"]`
+- [x] A-007 R2: `data-testid="bucket-chip-CONTAINER"` is never rendered in `[data-testid="frontier-strip"]`
+- [x] A-008 R3: Inline `@rk_srv_plan_project · ` text and duplicate `Plan:` heading are absent from `[data-testid="plan-header"]`
 
 ### Scenario Coverage
 
-- [ ] A-009 R1, R2, R3: Unit tests in `plan-page.test.tsx` and Playwright E2E tests in `plan-dag.spec.ts` exercise sidebar collapse/expand, Option A tier grouping & `+N empty` disclosure, single-row 1280px layout, and header/zero-count cleanup, and pass via `just test-frontend` and `just test-e2e`
+- [x] A-009 R1, R2, R3: Unit tests in `plan-page.test.tsx` and Playwright E2E tests in `plan-dag.spec.ts` exercise sidebar collapse/expand, Option A tier grouping & `+N empty` disclosure, single-row 1280px layout, and header/zero-count cleanup, and pass via `just test-frontend` and `just test-e2e`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R2: When the currently selected `filterBucket` has count `0` (either selected while expanded then collapsed, or count drops to `0` after refetch), that chip stays visible and active, and when zero-count buckets equal `0` no empty toggle button renders
+- [x] A-010 R2: When the currently selected `filterBucket` has count `0` (either selected while expanded then collapsed, or count drops to `0` after refetch), that chip stays visible and active, and when zero-count buckets equal `0` no empty toggle button renders
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: Changes follow existing Tailwind/control primitives, TypeScript type narrowing without unsafe `as` casts, and Constitution § Test Intent Comments (`Proves:` + `Steps:` JSDoc) on every added/modified Playwright `test()`
-- [ ] A-012 No unnecessary duplication: Existing `BUCKET_META`, `computeBucketCounts`, and `controlClass` utilities are reused without duplicating bucket metadata or layout constants
+- [x] A-011 Pattern consistency: Changes follow existing Tailwind/control primitives, TypeScript type narrowing without unsafe `as` casts, and Constitution § Test Intent Comments (`Proves:` + `Steps:` JSDoc) on every added/modified Playwright `test()`
+- [x] A-012 No unnecessary duplication: Existing `BUCKET_META`, `computeBucketCounts`, and `controlClass` utilities are reused without duplicating bucket metadata or layout constants
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/plan/plan-buckets.ts:3` (`export` on `PLAN_BUCKETS_ORDER`) — no external callers remain after `plan-page.tsx` switched to `FRONTIER_FILTER_GROUPS`; still used internally to seed `VALID_BUCKETS` (kept exported per R2).
 
 ## Assumptions
 
