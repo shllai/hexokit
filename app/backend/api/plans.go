@@ -38,6 +38,7 @@ const (
 	maxPlanBodyBytes = 64 * 1024
 
 	planAnswerWakePrefix = "plan-answer:"
+	planRejectWakePrefix = "plan-reject:"
 	planStateWakePrefix  = "plan-state:"
 	planPolicyWakePrefix = "plan-policy:"
 	planBindWakeReason   = "plan-bind"
@@ -602,6 +603,48 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	woke := s.wakeBoundWorkspaces(ctx, g.Project, planAnswerWakePrefix+key)
 	s.NotifyPlansChanged(g.Project.SlugID)
 	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateDone, Result: record, planWakes: woke})
+}
+
+type planRejectBody struct {
+	Reason string `json:"reason"`
+}
+
+// handlePlanReject serves POST /api/plans/{id}/issues/{key}/reject.
+func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
+	slug, key, ok := planIssueParams(w, r)
+	if !ok {
+		return
+	}
+	var body planRejectBody
+	if !decodePlanBody(w, r, &body, false) {
+		return
+	}
+	if err := planmachine.ValidateRejectReason(body.Reason); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	client, g, err := s.loadPlan(ctx, slug)
+	if err == nil {
+		_, err = findPlanIssue(g, key)
+	}
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	// Share the per-project content lock with handlePlanAnswer and handlePlanPolicy.
+	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
+	defer unlock()
+	record, err := planmachine.RecordReject(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, body.Reason)
+	s.planCache().InvalidateGraph(g.Project.SlugID)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	woke := s.wakeBoundWorkspaces(ctx, g.Project, planRejectWakePrefix+key)
+	s.NotifyPlansChanged(g.Project.SlugID)
+	writeJSON(w, http.StatusOK, planAnswerResponse{Issue: key, State: linear.StateCanceled, Result: record, planWakes: woke})
 }
 
 func (s *Server) wakeBoundWorkspaces(ctx context.Context, p linear.Project, reason string) planWakes {

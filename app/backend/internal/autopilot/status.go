@@ -1,6 +1,10 @@
 package autopilot
 
-import "hexokit/internal/operator"
+import (
+	"strings"
+
+	"hexokit/internal/operator"
+)
 
 // QueueStatus is a queue item's derived status, never stored: every pass
 // derives it from durable intent plus observed facts.
@@ -73,6 +77,21 @@ func (f *facts) paneAlive(pane string) bool {
 	return ok
 }
 
+func (f *facts) resultDeliverableDone(pane string) bool {
+	if !f.panesKnown {
+		return false
+	}
+	row, ok := f.panes[pane]
+	if !ok {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(row.AgentState)) {
+	case "idle", "stopped", "exited":
+		return true
+	}
+	return false
+}
+
 // itemDone reports whether the item is done now: its stored done_at, or, for a
 // queue item, a completion observed this pass.
 func itemDone(st *operator.State, f *facts, it operator.TrackedItem) bool {
@@ -110,7 +129,7 @@ func unmetDep(st *operator.State, f *facts, it operator.TrackedItem, exists, mer
 			}
 			continue
 		}
-		if cleanRepo(depRepo(st, d)) != repo || operator.ScopeString(d.Scope, "stop_stage") != "" {
+		if cleanRepo(depRepo(st, d)) != repo || operator.ScopeString(d.Scope, "stop_stage") != "" || deliverableOf(d) == DeliverableResult {
 			continue
 		}
 		if !exists(d, depBranch(st, d)) {

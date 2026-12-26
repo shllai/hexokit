@@ -150,3 +150,51 @@ func TestAnswerGist(t *testing.T) {
 		t.Errorf("long gist = %d bytes %q", len(long), long)
 	}
 }
+
+func TestRecordReject_CrashSafeOrderAndRefusals(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{linear.KindGate, linear.KindDecision} {
+		t.Run("accepts_"+kind, func(t *testing.T) {
+			f := newAnswerFake(kind)
+			f.states = append(f.states, linear.WorkflowState{ID: "st-cancel", Name: linear.StateCanceled, Type: "canceled"})
+			f.fail = "state"
+			if _, err := RecordReject(ctx, f, "abc", "SHL-1", "Scope exceeds Q1 budget"); err == nil {
+				t.Fatal("expected state step failure")
+			}
+			if f.issue.CanonicalState == linear.StateCanceled {
+				t.Fatal("issue moved despite state failure")
+			}
+			// Retry completes idempotently without duplicate comments or touching the map.
+			rec, err := RecordReject(ctx, f, "abc", "SHL-1", "Scope exceeds Q1 budget")
+			if err != nil || rec == nil {
+				t.Fatalf("retry RecordReject: %v %v", rec, err)
+			}
+			if want := []string{"comment", "state"}; !slices.Equal(f.writes, want) {
+				t.Fatalf("writes = %v, want %v", f.writes, want)
+			}
+			if len(f.comments) != 1 || !strings.Contains(f.comments[0], "- **Rejected:** Scope exceeds Q1 budget") {
+				t.Fatalf("comments = %v", f.comments)
+			}
+		})
+	}
+
+	t.Run("refuses empty reason, AI-owned, and terminal", func(t *testing.T) {
+		f := newAnswerFake(linear.KindGate)
+		if _, err := RecordReject(ctx, f, "abc", "SHL-1", "  \n## Result\n"); !errors.Is(err, ErrEmptyReason) {
+			t.Errorf("empty reason = %v, want ErrEmptyReason", err)
+		}
+		var refused *NotAnswerableError
+		build := newAnswerFake(linear.KindBuild)
+		if _, err := RecordReject(ctx, build, "abc", "SHL-1", "nope"); !errors.As(err, &refused) {
+			t.Errorf("build = %v, want NotAnswerableError", err)
+		}
+		done := newAnswerFake(linear.KindGate)
+		done.issue.CanonicalState = linear.StateDone
+		if _, err := RecordReject(ctx, done, "abc", "SHL-1", "nope"); !errors.As(err, &refused) {
+			t.Errorf("done = %v, want NotAnswerableError", err)
+		}
+		if len(build.writes)+len(done.writes) != 0 {
+			t.Fatalf("refused writes: %v %v", build.writes, done.writes)
+		}
+	})
+}

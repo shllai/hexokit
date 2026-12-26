@@ -41,9 +41,11 @@ func (e *engine) observe(ctx context.Context) (*operator.State, *facts, error) {
 }
 
 // observeCompletion records, for every unfinished queue item with a pane,
-// whether its completion is observable now: a fab item when its pane's change
-// reaches the terminus (or its stop_stage), a plain-agent item when its branch
-// has a merged PR or an open one whose required checks are not pending.
+// whether its completion is observable now: a deliverable=result item when its
+// pane exited or is idle/stopped/exited (with panesKnown), a fab item when its
+// pane's change reaches the terminus (or its stop_stage), a plain-agent PR
+// item when its branch has a merged PR or an open one whose required checks
+// are not pending.
 func (e *engine) observeCompletion(ctx context.Context, st *operator.State, f *facts) {
 	for _, it := range st.Tracked {
 		pane := operator.ScopeString(it.Scope, "pane")
@@ -51,6 +53,10 @@ func (e *engine) observeCompletion(ctx context.Context, st *operator.State, f *f
 			continue
 		}
 		q := f.queueFor(it.ID)
+		if deliverableOf(it) == DeliverableResult {
+			q.completed = f.resultDeliverableDone(pane)
+			continue
+		}
 		if row, ok := f.panes[pane]; ok && row.Change != "" && row.Stage != "" {
 			q.completed = operator.BuiltInCompleted(operator.ScopeString(it.Scope, "stop_stage"), row.Stage, row.DisplayState)
 		}

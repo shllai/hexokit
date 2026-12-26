@@ -1,6 +1,9 @@
 package linear
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestComputeFrontier_FullClassificationAndRanking(t *testing.T) {
 	g := &PlanGraph{
@@ -124,5 +127,53 @@ func TestComputeFrontier_HITLQuiescentAndPlanComplete(t *testing.T) {
 	})
 	if !fDone.PlanComplete || fDone.HITLQuiescent {
 		t.Fatalf("expected PlanComplete=true HITLQuiescent=false, got %+v", fDone)
+	}
+}
+
+func TestComputeFrontier_EveryBucketHasExplanation(t *testing.T) {
+	f := ComputeFrontier(&PlanGraph{
+		Project: Project{Policy: ProjectPolicy{Authority: AuthorityBuild, MergeMode: MergeModeStackedPRs, DefaultRepo: "hexokit"}},
+		Issues: []Issue{
+			{Identifier: "SHL-1", Title: "Epic", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, HasSubIssues: true},
+			{Identifier: "SHL-2", Title: "Ready research", CanonicalState: StateReady, Kind: KindResearch, Actor: ActorAI},
+			{Identifier: "SHL-3", Title: "Running build", CanonicalState: StateInProgress, Kind: KindBuild, Actor: ActorAI},
+			{Identifier: "SHL-4", Title: "Running research", CanonicalState: StateInProgress, Kind: KindResearch, Actor: ActorAI},
+			{Identifier: "SHL-5", Title: "Review PR", CanonicalState: StateInReview, Kind: KindBuild, Actor: ActorAI, Repo: "hexokit"},
+			{Identifier: "SHL-6", Title: "Pick nav", CanonicalState: StateReady, Kind: KindDecision, Actor: ActorHuman},
+			{Identifier: "SHL-7", Title: "Approve deploy", CanonicalState: StateReady, Kind: KindGate, Actor: ActorHuman},
+			{Identifier: "SHL-8", Title: "Needs input build", CanonicalState: StateNeedsInput, Kind: KindBuild, Actor: ActorAI},
+			{Identifier: "SHL-9", Title: "Blocked on decision", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, BlockedBy: []string{"SHL-6"}},
+			{Identifier: "SHL-10", Title: "Blocked on running build", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, Repo: "hexokit", BlockedBy: []string{"SHL-3"}},
+			{Identifier: "SHL-11", Title: "Canceled", CanonicalState: StateCanceled, Kind: KindResearch, Actor: ActorAI},
+			{Identifier: "SHL-12", Title: "Fail closed", CanonicalState: StateReady, Kind: KindBuild, Actor: ActorAI, BlockedBy: []string{"SHL-11"}},
+			{Identifier: "SHL-13", Title: "Backlog", CanonicalState: StateBacklog, Kind: KindBuild, Actor: ActorAI},
+			{Identifier: "SHL-14", Title: "Done", CanonicalState: StateDone, Kind: KindBuild, Actor: ActorAI},
+		},
+	})
+
+	all := [][]ClassifiedIssue{
+		f.HumanFrontier, f.AIFrontier, f.Running, f.InReview,
+		f.Blocked, f.Backlog, f.Containers, f.Done, f.Canceled,
+	}
+	seen := map[string]ClassifiedIssue{}
+	for _, list := range all {
+		for _, ci := range list {
+			if ci.Explanation.Why == "" || ci.Explanation.NextToRun == "" {
+				t.Fatalf("issue %s (%s) missing explanation: %+v", ci.Issue.Identifier, ci.Bucket, ci.Explanation)
+			}
+			seen[ci.Issue.Identifier] = ci
+		}
+	}
+	if len(seen) != 14 {
+		t.Fatalf("classified %d issues, want 14", len(seen))
+	}
+	if !strings.Contains(seen["SHL-7"].Explanation.NextToRun, "reject") {
+		t.Errorf("gate NextToRun = %q", seen["SHL-7"].Explanation.NextToRun)
+	}
+	if !strings.Contains(seen["SHL-10"].Explanation.NextToRun, "In Review") {
+		t.Errorf("stackable blocked build NextToRun = %q", seen["SHL-10"].Explanation.NextToRun)
+	}
+	if !strings.Contains(seen["SHL-12"].Explanation.Why, "canceled") {
+		t.Errorf("fail-closed Why = %q", seen["SHL-12"].Explanation.Why)
 	}
 }

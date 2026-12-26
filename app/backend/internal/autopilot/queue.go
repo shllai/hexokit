@@ -35,6 +35,12 @@ const (
 	scopeEscalated = "escalated"
 	scopeMergeMode = "merge_mode"
 	scopeProjected = "projected"
+	// Orthogonal execution contract keys.
+	scopeRunner        = "runner"
+	scopeDeliverable   = "deliverable"
+	scopeNeedsCodeFrom = "needs_code_from"
+	scopeStackStrategy = "stack_strategy"
+	scopeAutoMerge     = "auto_merge"
 	// scopeReuseWorktree and scopeReuseBranch are Entry.Leftover.
 	scopeReuseWorktree = "reuse_worktree"
 	scopeReuseBranch   = "reuse_branch"
@@ -53,20 +59,88 @@ const (
 
 var itemIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// RunnerKind selects the agent workflow on a queue item.
+type RunnerKind string
+
+const (
+	RunnerFab   RunnerKind = "fab"
+	RunnerPlain RunnerKind = "plain"
+)
+
+// ParseRunnerKind parses a RunnerKind value from external input.
+func ParseRunnerKind(s string) (RunnerKind, error) {
+	switch s {
+	case string(RunnerFab):
+		return RunnerFab, nil
+	case string(RunnerPlain):
+		return RunnerPlain, nil
+	default:
+		return "", operatorInvalid("invalid runner %q (valid: fab, plain)", s)
+	}
+}
+
+// DeliverableKind selects what a queue item produces.
+type DeliverableKind string
+
+const (
+	DeliverablePR     DeliverableKind = "pr"
+	DeliverableResult DeliverableKind = "result"
+)
+
+// ParseDeliverableKind parses a DeliverableKind value from external input.
+func ParseDeliverableKind(s string) (DeliverableKind, error) {
+	switch s {
+	case string(DeliverablePR):
+		return DeliverablePR, nil
+	case string(DeliverableResult):
+		return DeliverableResult, nil
+	default:
+		return "", operatorInvalid("invalid deliverable %q (valid: pr, result)", s)
+	}
+}
+
+// StackStrategy selects how a queue item inherits unmerged predecessor code.
+type StackStrategy string
+
+const (
+	StackStrategyNone       StackStrategy = "none"
+	StackStrategyStacked    StackStrategy = "stacked"
+	StackStrategyCherryPick StackStrategy = "cherry-pick"
+)
+
+// ParseStackStrategy parses a StackStrategy value from external input.
+func ParseStackStrategy(s string) (StackStrategy, error) {
+	switch s {
+	case string(StackStrategyNone):
+		return StackStrategyNone, nil
+	case string(StackStrategyStacked):
+		return StackStrategyStacked, nil
+	case string(StackStrategyCherryPick):
+		return StackStrategyCherryPick, nil
+	default:
+		return "", operatorInvalid("invalid stack_strategy %q (valid: none, stacked, cherry-pick)", s)
+	}
+}
+
 // Entry is one queue entry as it arrives on stdin. Exactly one of Change (an
 // existing fab change) and Task (raw text) names the work; neither is a bare
 // agent, which nothing may depend on. Plain makes a Task run as a plain agent
 // even in a fab repo; Base is the branch the worktree starts from and the PR
 // targets (the default branch when empty).
 type Entry struct {
-	ID        string    `json:"id"`
-	Repo      string    `json:"repo"`
-	Change    string    `json:"change,omitempty"`
-	Task      string    `json:"task,omitempty"`
-	Plain     bool      `json:"plain,omitempty"`
-	Base      string    `json:"base,omitempty"`
-	DependsOn *[]string `json:"depends_on,omitempty"`
-	StopStage *string   `json:"stop_stage,omitempty"`
+	ID            string          `json:"id"`
+	Repo          string          `json:"repo"`
+	Change        string          `json:"change,omitempty"`
+	Task          string          `json:"task,omitempty"`
+	Plain         bool            `json:"plain,omitempty"`
+	Runner        RunnerKind      `json:"runner,omitempty"`
+	Deliverable   DeliverableKind `json:"deliverable,omitempty"`
+	Base          string          `json:"base,omitempty"`
+	DependsOn     *[]string       `json:"depends_on,omitempty"`
+	NeedsCodeFrom []string        `json:"needs_code_from,omitempty"`
+	StackStrategy StackStrategy   `json:"stack_strategy,omitempty"`
+	AutoMerge     *bool           `json:"auto_merge,omitempty"`
+	StopStage     *string         `json:"stop_stage,omitempty"`
 	// Paused queues the entry held: the spawn gate skips it until
 	// `autopilot resume` — a plan step behind a user gate.
 	Paused bool `json:"paused,omitempty"`
@@ -161,6 +235,106 @@ func modeOf(it operator.TrackedItem) string {
 func scopeBool(it operator.TrackedItem, key string) bool {
 	b, _ := it.Scope[key].(bool)
 	return b
+}
+
+func scopeBoolPtr(scope map[string]interface{}, key string) *bool {
+	switch v := scope[key].(type) {
+	case bool:
+		b := v
+		return &b
+	case *bool:
+		if v == nil {
+			return nil
+		}
+		b := *v
+		return &b
+	}
+	return nil
+}
+
+func scopeStringSlice(scope map[string]interface{}, key string) []string {
+	switch v := scope[key].(type) {
+	case []string:
+		if len(v) == 0 {
+			return nil
+		}
+		return append([]string(nil), v...)
+	case []interface{}:
+		if len(v) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(v))
+		for _, elem := range v {
+			if s, ok := elem.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	return nil
+}
+
+func boolPtrCopy(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	b := *p
+	return &b
+}
+
+func runnerOf(it operator.TrackedItem) RunnerKind {
+	if s := operator.ScopeString(it.Scope, scopeRunner); s != "" {
+		if r, err := ParseRunnerKind(s); err == nil {
+			return r
+		}
+	}
+	if scopeBool(it, scopePlain) {
+		return RunnerPlain
+	}
+	return ""
+}
+
+func deliverableOf(it operator.TrackedItem) DeliverableKind {
+	if s := operator.ScopeString(it.Scope, scopeDeliverable); s != "" {
+		if d, err := ParseDeliverableKind(s); err == nil {
+			return d
+		}
+	}
+	return DeliverablePR
+}
+
+func stackStrategyOf(it operator.TrackedItem) StackStrategy {
+	if s := operator.ScopeString(it.Scope, scopeStackStrategy); s != "" {
+		if ss, err := ParseStackStrategy(s); err == nil {
+			return ss
+		}
+	}
+	return defaultStackStrategyForMode(modeOf(it))
+}
+
+func defaultStackStrategyForMode(mode string) StackStrategy {
+	switch mode {
+	case operator.MergeModeMergeAuto:
+		return StackStrategyNone
+	case operator.MergeModeStackedPRs:
+		return StackStrategyStacked
+	default:
+		return StackStrategyCherryPick
+	}
+}
+
+func defaultAutoMergeForMode(mode string) bool {
+	return mode == operator.MergeModeMergeAuto
+}
+
+func effectiveAutoMerge(it operator.TrackedItem) bool {
+	if p := scopeBoolPtr(it.Scope, scopeAutoMerge); p != nil {
+		return *p
+	}
+	return modeOf(it) == operator.MergeModeMergeAuto
 }
 
 func isBare(it operator.TrackedItem) bool {
@@ -269,6 +443,10 @@ func validateGroup(opts QueueOptions) error {
 func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []Entry, mode, group string) ([]operator.TrackedItem, []string, error) {
 	byID := map[string]Entry{}
 	pos := map[string]int{}
+	resolvedRunner := map[string]RunnerKind{}
+	resolvedDeliverable := map[string]DeliverableKind{}
+	resolvedStack := map[string]StackStrategy{}
+	resolvedAutoMerge := map[string]bool{}
 	for i, en := range entries {
 		if !itemIDRe.MatchString(en.ID) {
 			return nil, nil, operatorInvalid("invalid id %q (letters, digits, '.', '_', '-'; at most 64)", en.ID)
@@ -292,9 +470,17 @@ func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []E
 		if en.StopStage != nil && *en.StopStage != "" && !validStage(*en.StopStage) {
 			return nil, nil, operatorInvalid("entry %s: invalid stop_stage %q", en.ID, *en.StopStage)
 		}
-		if err := e.validatePlainBase(ctx, en); err != nil {
+		r, d, ss, am, err := e.resolveAndValidateEntry(ctx, en, mode)
+		if err != nil {
 			return nil, nil, err
 		}
+		if err := e.validatePlainBase(ctx, en, r, d); err != nil {
+			return nil, nil, err
+		}
+		resolvedRunner[en.ID] = r
+		resolvedDeliverable[en.ID] = d
+		resolvedStack[en.ID] = ss
+		resolvedAutoMerge[en.ID] = am
 		byID[en.ID] = en
 		pos[en.ID] = i
 	}
@@ -308,6 +494,7 @@ func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []E
 		if en.DependsOn != nil {
 			deps = append([]string{}, *en.DependsOn...)
 		}
+		ss := resolvedStack[en.ID]
 		for _, d := range deps {
 			if err := checkDep(st, byID, en, d); err != nil {
 				return nil, nil, err
@@ -315,12 +502,21 @@ func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []E
 			if j, inQueue := pos[d]; inQueue && j >= i {
 				return nil, nil, operatorInvalid("entry %s depends on %s, which is not an earlier entry in the queue: a dependency must come before its dependent", en.ID, d)
 			}
-			if err := checkDepBase(st, byID, en, d, mode); err != nil {
+			if err := checkDepBase(st, byID, en, d, ss); err != nil {
 				return nil, nil, err
 			}
 		}
 		scope := map[string]interface{}{
 			"repo": en.Repo, scopeMergeMode: mode, scopeBare: en.Change == "" && en.Task == "", scopeQueue: queueID,
+			scopeDeliverable: string(resolvedDeliverable[en.ID]),
+			scopeStackStrategy: string(ss),
+			scopeAutoMerge: resolvedAutoMerge[en.ID],
+		}
+		if r := resolvedRunner[en.ID]; r != "" {
+			scope[scopeRunner] = string(r)
+		}
+		if len(en.NeedsCodeFrom) > 0 {
+			scope[scopeNeedsCodeFrom] = append([]string(nil), en.NeedsCodeFrom...)
 		}
 		if en.Change != "" {
 			scope["change"] = en.Change
@@ -359,17 +555,111 @@ func (e *engine) buildQueue(ctx context.Context, st *operator.State, entries []E
 	return items, misfits, nil
 }
 
-// validatePlainBase checks an entry's plain and base fields. A plain entry has
-// no change and no pipeline stages to stop at; a base must be a valid branch
-// name that exists on the repo's origin, probed authoritatively with ls-remote
-// rather than a possibly stale remote-tracking ref.
-func (e *engine) validatePlainBase(ctx context.Context, en Entry) error {
+func (e *engine) resolveAndValidateEntry(_ context.Context, en Entry, mode string) (RunnerKind, DeliverableKind, StackStrategy, bool, error) {
+	var r RunnerKind
+	if en.Runner != "" {
+		parsed, err := ParseRunnerKind(string(en.Runner))
+		if err != nil {
+			return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+		}
+		if en.Plain && parsed == RunnerFab {
+			return "", "", "", false, operatorInvalid("entry %s: plain cannot be combined with runner %q", en.ID, RunnerFab)
+		}
+		r = parsed
+	} else {
+		switch {
+		case en.Change != "":
+			r = RunnerFab
+		case en.Plain && en.Task != "":
+			r = RunnerPlain
+		case en.Task != "":
+			hasFab, err := fabPresent(en.Repo)
+			if err != nil {
+				return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+			}
+			if hasFab {
+				r = RunnerFab
+			} else {
+				r = RunnerPlain
+			}
+		}
+	}
+
+	d := DeliverablePR
+	if en.Deliverable != "" {
+		parsed, err := ParseDeliverableKind(string(en.Deliverable))
+		if err != nil {
+			return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+		}
+		d = parsed
+	}
+
+	ss := defaultStackStrategyForMode(mode)
+	if en.StackStrategy != "" {
+		parsed, err := ParseStackStrategy(string(en.StackStrategy))
+		if err != nil {
+			return "", "", "", false, operatorInvalid("entry %s: %v", en.ID, err)
+		}
+		ss = parsed
+	}
+
+	am := defaultAutoMergeForMode(mode)
+	if en.AutoMerge != nil {
+		am = *en.AutoMerge
+	}
+
+	for _, ref := range en.NeedsCodeFrom {
+		if safeBranch(ref) == "" {
+			return "", "", "", false, operatorInvalid("entry %s: invalid needs_code_from branch %q", en.ID, ref)
+		}
+	}
+	switch ss {
+	case StackStrategyNone:
+		if len(en.NeedsCodeFrom) > 0 {
+			return "", "", "", false, operatorInvalid("entry %s: stack_strategy %q cannot be combined with needs_code_from", en.ID, ss)
+		}
+	case StackStrategyStacked:
+		if len(en.NeedsCodeFrom) > 1 {
+			return "", "", "", false, operatorInvalid("entry %s: stack_strategy %q accepts at most 1 needs_code_from ref, got %d", en.ID, ss, len(en.NeedsCodeFrom))
+		}
+		if len(en.NeedsCodeFrom) == 1 && en.Base != "" {
+			return "", "", "", false, operatorInvalid("entry %s: base %s conflicts with needs_code_from %s under stack_strategy %q", en.ID, en.Base, en.NeedsCodeFrom[0], ss)
+		}
+	case StackStrategyCherryPick:
+		// 0..N refs permitted.
+	}
+
+	return r, d, ss, am, nil
+}
+
+// validatePlainBase checks an entry's plain, runner, deliverable and base
+// fields. A plain/result entry has no change and no pipeline stages to stop
+// at; a base must be a valid branch name that exists on the repo's origin,
+// probed authoritatively with ls-remote rather than a possibly stale
+// remote-tracking ref.
+func (e *engine) validatePlainBase(ctx context.Context, en Entry, r RunnerKind, d DeliverableKind) error {
 	if en.Plain {
 		if en.Change != "" {
 			return operatorInvalid("entry %s: plain cannot be combined with a change", en.ID)
 		}
 		if en.StopStage != nil && *en.StopStage != "" {
 			return operatorInvalid("entry %s: plain cannot be combined with a stop_stage (a plain agent has no pipeline stages)", en.ID)
+		}
+	}
+	if en.Runner == RunnerPlain {
+		if en.Change != "" {
+			return operatorInvalid("entry %s: runner %q cannot be combined with a change", en.ID, en.Runner)
+		}
+		if en.StopStage != nil && *en.StopStage != "" {
+			return operatorInvalid("entry %s: runner %q cannot be combined with a stop_stage", en.ID, en.Runner)
+		}
+	}
+	if d == DeliverableResult {
+		if en.Change != "" {
+			return operatorInvalid("entry %s: deliverable %q cannot be combined with a change", en.ID, d)
+		}
+		if en.StopStage != nil && *en.StopStage != "" {
+			return operatorInvalid("entry %s: deliverable %q cannot be combined with a stop_stage", en.ID, d)
 		}
 	}
 	if en.Base == "" {
@@ -440,16 +730,18 @@ func checkDep(st *operator.State, byID map[string]Entry, en Entry, dep string) e
 // entry cherry-picks origin/<base>..<dep>, which carries the dependency's whole
 // history unless both start from the same base ("" is the default branch). A
 // merge-auto barrier only orders the two, so any bases are fine.
-func checkDepBase(st *operator.State, byID map[string]Entry, en Entry, dep, mode string) error {
+func checkDepBase(st *operator.State, byID map[string]Entry, en Entry, dep string, ss StackStrategy) error {
 	if !sameRepoDep(st, byID, en, dep) {
 		return nil
 	}
-	switch mode {
-	case operator.MergeModeStackedPRs:
+	switch ss {
+	case StackStrategyNone:
+		// Ordering-only barrier; any bases are fine.
+	case StackStrategyStacked:
 		if en.Base != "" {
 			return operatorInvalid("entry %s: base %s conflicts with its stacked-prs dependency %s: a stacked entry bases on its dependency's branch", en.ID, en.Base, dep)
 		}
-	case operator.MergeModeCherryPickLadder:
+	case StackStrategyCherryPick:
 		if db := depBaseOf(st, byID, dep); db != en.Base {
 			return operatorInvalid("entry %s: base %q differs from its dependency %s's base %q: a cherry-pick-ladder entry and its same-repo dependencies must start from the same base", en.ID, en.Base, dep, db)
 		}

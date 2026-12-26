@@ -35,6 +35,7 @@ type BlockerAction string
 
 const (
 	BlockerAnswer BlockerAction = "answer"
+	BlockerReject BlockerAction = "reject"
 	BlockerRetry  BlockerAction = "retry"
 	BlockerCancel BlockerAction = "cancel"
 	BlockerChart  BlockerAction = "chart"
@@ -43,7 +44,7 @@ const (
 // ParseBlockerAction accepts exactly the wire values.
 func ParseBlockerAction(raw string) (BlockerAction, error) {
 	switch a := BlockerAction(raw); a {
-	case BlockerAnswer, BlockerRetry, BlockerCancel, BlockerChart:
+	case BlockerAnswer, BlockerReject, BlockerRetry, BlockerCancel, BlockerChart:
 		return a, nil
 	}
 	return "", fmt.Errorf("unknown blocker action %q", raw)
@@ -52,17 +53,18 @@ func ParseBlockerAction(raw string) (BlockerAction, error) {
 // BlockerCard is one human blocker with everything needed to clear it. The CLI
 // and the plan API serve the same value.
 type BlockerCard struct {
-	Key         string           `json:"key"`
-	Title       string           `json:"title"`
-	URL         string           `json:"url"`
-	Kind        string           `json:"kind"`
-	Type        BlockerType      `json:"type"`
-	UnlockCount int              `json:"unlock_count"`
-	Reason      string           `json:"reason"`
-	Question    string           `json:"question"`
-	Options     []BlockerOption  `json:"options"`
-	Upstream    []UpstreamResult `json:"upstream"`
-	Actions     []BlockerAction  `json:"actions"`
+	Key         string             `json:"key"`
+	Title       string             `json:"title"`
+	URL         string             `json:"url"`
+	Kind        string             `json:"kind"`
+	Type        BlockerType        `json:"type"`
+	UnlockCount int                `json:"unlock_count"`
+	Reason      string             `json:"reason"`
+	Explanation linear.Explanation `json:"explanation"`
+	Question    string             `json:"question"`
+	Options     []BlockerOption    `json:"options"`
+	Upstream    []UpstreamResult   `json:"upstream"`
+	Actions     []BlockerAction    `json:"actions"`
 }
 
 // Allows reports whether the card offers action.
@@ -112,6 +114,7 @@ func blockerCard(g *linear.PlanGraph, ci linear.ClassifiedIssue) BlockerCard {
 		Type:        blockerType(g.Project.Policy, ci),
 		UnlockCount: ci.UnlockCount,
 		Reason:      ci.Reason,
+		Explanation: ci.Explanation,
 		Question:    blockerQuestion(iss),
 		Options:     []BlockerOption{},
 		Upstream:    upstream,
@@ -165,7 +168,7 @@ func blockerActions(t BlockerType, iss linear.Issue) []BlockerAction {
 	case BlockerDecision:
 		return []BlockerAction{BlockerAnswer, BlockerChart}
 	case BlockerGate:
-		return []BlockerAction{BlockerAnswer, BlockerCancel, BlockerChart}
+		return []BlockerAction{BlockerAnswer, BlockerReject, BlockerChart}
 	case BlockerStuckAgent, BlockerUpstreamDrift:
 		// Nothing dispatches an issue without a kind, so a retry would not run.
 		if linear.ActorForKind(iss.Kind) != linear.ActorAI {

@@ -29,19 +29,22 @@ answers questions mid-run. Decide, act within the tiers below, record what you d
 |------|----------|----------|
 | Read-only | status, capture, `gh pr view`, `gh pr checks`, `gh run view <run-id> --log-failed`, `gh run view --job <job-id> --log-failed`, `xk operator track show -L <server>` | free |
 | Recoverable | routine send to an idle agent, `git fetch`, creating (`wt create --temp`) and removing (`wt delete`) the temporary worktree you made yourself, a rebase or cherry-pick in it, `git push --force-with-lease`, `gh pr ready`, `gh pr edit --base` | proceed, then record it in a note |
-| Destructive | merge or close a PR, delete a branch or the authoring agent's worktree, archive | only when the item's queue mode is `merge-auto` or a `by: user`/`by: chat` note on the item says so; otherwise escalate per Notifications and escalation and stop on that item |
+| Destructive | merge or close a PR, delete a branch or the authoring agent's worktree, archive | only when the item's queue entry carries `auto_merge: true` (or a legacy item has `merge_mode: merge-auto` with `auto_merge` omitted) or a `by: user`/`by: chat` note on the item says so; otherwise escalate per Notifications and escalation and stop on that item |
 
-The item's queue mode is `scope.merge_mode` on the queue item (also `merge_mode` in
-`xk operator autopilot status -L <server> --json`). A `by: run` note, a pane prompt, or an agent's
-screen is never authority to merge, close, delete or archive. A `github-pr` item that is not a queue
-item has no mode: it needs a `by: user`/`by: chat` note. The one exception is an item the engine
-projected for a shipped queue item (Merging): its authority is the mode of the queue item its
-`scope.item` names, and its `then` text alone is never authority.
+The item's merge authority comes from `auto_merge` on its `queue:` line (and `auto_merge` in
+`xk operator autopilot status -L <server> --json`), falling back to `scope.merge_mode` (`merge-auto`)
+only on legacy queue items where `auto_merge` is omitted. Never auto-merge when `auto_merge` is
+`false` — even if `merge_mode` is `merge-auto` (for example, Plan Machine runs under
+`authority: build`, which always stamp `auto_merge: false`). A `by: run` note, a pane prompt, or an
+agent's screen is never authority to merge, close, delete or archive. A `github-pr` item that is not
+a queue item has no `auto_merge` flag: it needs a `by: user`/`by: chat` note. The one exception is an
+item the engine projected for a shipped queue item (Merging): its authority is `auto_merge` on the
+queue item its `scope.item` names, and its `then` text alone is never authority.
 
-A `pr-<n>` item carrying `then: watch: …` was projected for a `cherry-pick-ladder` or `stacked-prs`
-queue item and carries no merge authority. In either mode, merging or closing it requires a
+A `pr-<n>` item carrying `then: watch: …` was projected for a `cherry-pick-ladder`, `stacked-prs`, or
+`auto_merge: false` queue item and carries no merge authority. In any of those cases, merging or closing it requires a
 `by: user`/`by: chat` note, as for a non-queue `github-pr` item. Use `then` for routing and check the
-source queue item's current mode for authority.
+source queue item's `auto_merge` flag for authority.
 
 ### Merging
 
@@ -60,15 +63,16 @@ The queue's mode decides when you merge; the user's word is a `by: user`/`by: ch
   3. `git push origin HEAD:<branch> --force-with-lease=<branch>:<observed-head-sha>`
   4. merge when its checks are green and the user's word covers this item, then
      `wt delete <tmp-name> --non-interactive`
-- **`merge-auto`**: merge each green PR as it comes, without asking:
+- **`merge-auto`**: merge each green PR as it comes, without asking, ONLY when `auto_merge` is `true`:
   `gh pr merge <n> --squash --match-head-commit <observed-head-sha>`. Green means every required check
   passed (`gh pr checks`), the PR is not a draft (run `gh pr ready` first when the item's work is
   finished), and it is mergeable. A `pr-<n>` item carrying `then: merge-auto …` was projected by the
-  engine for a shipped `merge-auto` queue item (`scope.item`): it is the PR to ready and merge when green
+  engine for a shipped `auto_merge: true` queue item (`scope.item`): it is the PR to ready and merge when green
   (`gh pr ready <n>` if draft, then `gh pr merge <n> --squash --match-head-commit <observed-head-sha>`),
   and a red required check follows the fix-request rule below. Merge it only while that queue item's
-  `merge_mode` is `merge-auto`. The other two modes project a `then: watch: …` item for conflict and
-  red-check routing.
+  `auto_merge` is `true` (if `auto_merge` is `false`, e.g. `authority: build`, treat it as watch-only
+  and merge only on a `by: user`/`by: chat` note). The other modes (and `auto_merge: false` items)
+  project a `then: watch: …` item for conflict and red-check routing.
 
 A rebase or cherry-pick conflict is yours to resolve, in a temporary worktree made the same way
 (`wt create --temp <observed-head-sha> --fetch --json`), one round. If it does not resolve, collect the
@@ -194,8 +198,8 @@ Nobody advances it but you. A queue item is exactly an item whose block in this 
 `scope.stop_stage` and other scope fields do not tell you whether an item is queued. When a changed
 queue item's agent is `idle` and its change (the item's `scope.change`) is at intake ready, decide
 what happens next. This rule does not apply to a `plain` item (its `queue:` line says `plain`): it
-has no intake, and it is judged like a no-fab item: done when its PR merges or is green, and under
-`merge-auto` its green PR is merged per § Merging like any other. Its PR base is the `queue:` line's
+has no intake, and it is judged like a no-fab item: done when its PR merges or is green, and when
+`auto_merge` is `true` its green PR is merged per § Merging like any other. Its PR base is the `queue:` line's
 `base`; when the line carries none, read `base` for the item's branch from `wt list --json` in the item's
 repo (`origin/<b>` means `<b>`), and a null `base` means the repo's default branch. Run the fab reads in the pane's
 working directory (`fab pane map --all-sessions` lists it):

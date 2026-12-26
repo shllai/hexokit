@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import type { PlanDetail, PlanIssue } from "@/api/client";
 import { controlClass } from "@/components/control";
+import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import type { PlanQueueState } from "@/contexts/plan-context";
 import { MODAL_LAYER_SELECTOR, useFocusTrap } from "@/hooks/use-focus-trap";
 import { useOccludes } from "@/hooks/use-occludes";
@@ -146,6 +147,48 @@ function Actions({ sweep }: { sweep: SweepController }) {
   if (!card) return null;
   // Not `disabled`, which would flash on every card.
   const unarmed = sweep.armed ? undefined : true;
+  if (sweep.rejecting) {
+    const trimmed = sweep.rejectReason.trim();
+    return (
+      <div role="group" aria-label="Reject gate" className="flex flex-col gap-2">
+        <label className="flex flex-col gap-1 text-text-primary">
+          <span>Reject {card.key} in Linear — denial reason</span>
+          <input
+            type="text"
+            autoFocus
+            placeholder="Why is this gate denied?"
+            value={sweep.rejectReason}
+            onChange={(e) => sweep.setRejectReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && trimmed && sweep.armed) {
+                e.preventDefault();
+                sweep.confirmReject();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                sweep.cancelReject();
+              }
+            }}
+            className={`w-full rounded border border-border bg-bg-inset px-2 py-1 text-text-primary ${INPUT_COARSE} ${INPUT_FOCUS}`}
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={BUTTON} onClick={sweep.cancelReject}>
+            Keep
+          </button>
+          <button
+            type="button"
+            className={`${BUTTON} text-signal-red`}
+            disabled={!trimmed}
+            aria-disabled={unarmed}
+            onClick={once(sweep.confirmReject)}
+          >
+            Confirm Reject
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (sweep.confirming) {
     return (
       <div role="group" aria-label="Confirm cancel" className="flex flex-wrap items-center gap-2">
@@ -165,6 +208,7 @@ function Actions({ sweep }: { sweep: SweepController }) {
     );
   }
   const allows = (action: (typeof card.actions)[number]) => card.actions.includes(action);
+  const approveLabel = card.type === "gate" ? "Approve" : "Save & Next";
   return (
     <div className="flex flex-wrap gap-2">
       {allows("answer") && (
@@ -175,7 +219,17 @@ function Actions({ sweep }: { sweep: SweepController }) {
           aria-disabled={unarmed}
           onClick={once(sweep.save)}
         >
-          Save & Next
+          {approveLabel}
+        </button>
+      )}
+      {allows("reject") && (
+        <button
+          type="button"
+          className={`${BUTTON} text-signal-red`}
+          aria-disabled={unarmed}
+          onClick={once(sweep.askReject)}
+        >
+          Reject
         </button>
       )}
       {allows("retry") && (

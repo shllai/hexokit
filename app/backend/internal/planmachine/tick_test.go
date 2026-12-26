@@ -2,6 +2,7 @@ package planmachine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
 	"hexokit/internal/operator"
+	"hexokit/internal/tmux"
 )
 
 // fakeLinear is an in-memory LinearClient for deterministic multi-pass loop tests.
@@ -565,3 +567,260 @@ func TestTick_UpstreamResultDriftDetection(t *testing.T) {
 		}
 	})
 }
+
+func TestTick_OrthogonalDispatchFieldsAndNeedsCodeFrom(t *testing.T) {
+	t.Run("authority=build + merge-auto stamps auto_merge=false and result for research", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "hexokit"},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Build A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Research B", Kind: linear.KindResearch, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(enqueued) != 2 {
+			t.Fatalf("enqueued = %d, want 2", len(enqueued))
+		}
+		b, r := enqueued[0], enqueued[1]
+		if b.Runner != autopilot.RunnerFab || b.Deliverable != autopilot.DeliverablePR || b.StackStrategy != autopilot.StackStrategyNone || b.AutoMerge == nil || *b.AutoMerge {
+			t.Fatalf("build entry = %+v", b)
+		}
+		if r.Runner != autopilot.RunnerPlain || r.Deliverable != autopilot.DeliverableResult || r.StackStrategy != autopilot.StackStrategyNone || r.AutoMerge == nil || *r.AutoMerge {
+			t.Fatalf("research entry = %+v", r)
+		}
+	})
+
+	t.Run("authority=deliver sets auto_merge=true for build only", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "hexokit"},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Build A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Proto B", Kind: linear.KindPrototype, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if enqueued[0].AutoMerge == nil || !*enqueued[0].AutoMerge {
+			t.Fatalf("deliver build AutoMerge = %v, want true", enqueued[0].AutoMerge)
+		}
+		if enqueued[1].AutoMerge == nil || *enqueued[1].AutoMerge {
+			t.Fatalf("deliver prototype AutoMerge = %v, want false", enqueued[1].AutoMerge)
+		}
+	})
+
+	t.Run("stacked-prs and cherry-pick-ladder populate needs_code_from from In Review same-repo blockers", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeCherryPickLadder, ReviewCap: 3, DefaultRepo: "hexokit"},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Pred A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Pred B", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Cross repo", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "other", CanonicalState: linear.StateDone},
+			linear.Issue{ID: "i4", Identifier: "SHL-4", Title: "Child", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1", "SHL-2", "SHL-3"}},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{{ID: "plan-shl-1", Branch: "feat-shl-1"}}, nil
+			},
+			PR: &fakePRProbe{prs: map[string]PRInfo{
+				"SHL-1": {Number: 1, State: PROpen, HeadRef: "feat-shl-1"},
+				"SHL-2": {Number: 2, State: PROpen, HeadRef: "feat-shl-2"},
+			}},
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(enqueued) != 1 || enqueued[0].StackStrategy != autopilot.StackStrategyCherryPick {
+			t.Fatalf("enqueued = %+v", enqueued)
+		}
+		if strings.Join(enqueued[0].NeedsCodeFrom, ",") != "feat-shl-1,feat-shl-2" {
+			t.Fatalf("needs_code_from = %v, want [feat-shl-1 feat-shl-2]", enqueued[0].NeedsCodeFrom)
+		}
+	})
+
+	t.Run("stacked-prs diamond DAG (>1 In Review same-repo blockers) falls back to cherry-pick", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeStackedPRs, ReviewCap: 3, DefaultRepo: "hexokit"},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Pred A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Pred B", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Diamond Child", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1", "SHL-2"}},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{
+					{ID: "plan-shl-1", Branch: "feat-shl-1"},
+					{ID: "plan-shl-2", Branch: "feat-shl-2"},
+				}, nil
+			},
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(enqueued) != 1 || enqueued[0].StackStrategy != autopilot.StackStrategyCherryPick {
+			t.Fatalf("expected StackStrategyCherryPick fallback, got %+v", enqueued)
+		}
+		if strings.Join(enqueued[0].NeedsCodeFrom, ",") != "feat-shl-1,feat-shl-2" {
+			t.Fatalf("needs_code_from = %v, want [feat-shl-1 feat-shl-2]", enqueued[0].NeedsCodeFrom)
+		}
+	})
+}
+
+func TestTick_OrphanInProgressSafeguardAndMissingResultEscalation(t *testing.T) {
+	t.Run("orphaned build in In Progress escalates when all 3 probes are negative", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i40", Identifier: "SHL-40", Title: "Orphaned", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+		)
+		env := Env{
+			Linear:        fl,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) { return nil, nil },
+			PlanTabs:      func(context.Context) ([]tmux.PlanIssueWindow, error) { return nil, nil },
+			PR:            &fakePRProbe{prs: map[string]PRInfo{}},
+		}
+		res, err := Tick(context.Background(), env, "abc", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
+			t.Fatalf("state = %s, want Needs Input", fl.graph.Issues[0].CanonicalState)
+		}
+		if len(res.Actions) == 0 || res.Actions[0].Kind != ActionEscalate {
+			t.Fatalf("actions = %+v", res.Actions)
+		}
+		if len(fl.comments["i40"]) != 1 || !strings.Contains(fl.comments["i40"][0], "plan-shl-40") {
+			t.Fatalf("comments = %v", fl.comments["i40"])
+		}
+	})
+
+	t.Run("does not false-escalate when PlanTabs, QueueSnapshot, or PR probe errors or tab exists", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			edit func(*Env)
+		}{
+			{"PlanTabs error", func(e *Env) {
+				e.PlanTabs = func(context.Context) ([]tmux.PlanIssueWindow, error) { return nil, errors.New("tmux down") }
+			}},
+			{"QueueSnapshot error", func(e *Env) {
+				e.QueueSnapshot = func(context.Context) ([]autopilot.QueueSnapshotItem, error) { return nil, errors.New("read failed") }
+			}},
+			{"PR error", func(e *Env) { e.PR = errPRProbe{} }},
+			{"live tab exists", func(e *Env) {
+				e.PlanTabs = func(context.Context) ([]tmux.PlanIssueWindow, error) {
+					return []tmux.PlanIssueWindow{{IssueKey: "SHL-40", WindowID: "@5"}}, nil
+				}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fl := newFakeLinear(
+					linear.DefaultPolicy(),
+					linear.Issue{ID: "i40", Identifier: "SHL-40", Title: "Active", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+				)
+				env := Env{
+					Linear:        fl,
+					QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) { return nil, nil },
+					PlanTabs:      func(context.Context) ([]tmux.PlanIssueWindow, error) { return nil, nil },
+					PR:            &fakePRProbe{prs: map[string]PRInfo{}},
+				}
+				tc.edit(&env)
+				if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+					t.Fatalf("false escalated to %s", fl.graph.Issues[0].CanonicalState)
+				}
+			})
+		}
+	})
+
+	t.Run("research worker finishing without ## Result escalates to Needs Input", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i50", Identifier: "SHL-50", Title: "Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+		)
+		env := Env{
+			Linear: fl,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{{ID: "plan-shl-50", Pane: "%5", Done: true}}, nil
+			},
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+				return map[string]operator.PaneInfo{}, nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
+			t.Fatalf("state = %s, want Needs Input", fl.graph.Issues[0].CanonicalState)
+		}
+		if len(fl.comments["i50"]) != 1 || !strings.Contains(fl.comments["i50"][0], "## Result") {
+			t.Fatalf("comments = %v", fl.comments["i50"])
+		}
+	})
+
+	t.Run("unspawned research item (Pane empty, Done false) is NOT escalated without ## Result", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i51", Identifier: "SHL-51", Title: "Pending Research", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+		)
+		env := Env{
+			Linear: fl,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{{ID: "plan-shl-51", Pane: "", Done: false}}, nil
+			},
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+				return map[string]operator.PaneInfo{}, nil
+			},
+		}
+		res, err := Tick(context.Background(), env, "abc", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+			t.Fatalf("unspawned research false-escalated to %s (actions=%+v)", fl.graph.Issues[0].CanonicalState, res.Actions)
+		}
+		if len(fl.comments["i51"]) != 0 {
+			t.Fatalf("unexpected comments on unspawned research: %v", fl.comments["i51"])
+		}
+	})
+}
+
+type errPRProbe struct{}
+
+func (errPRProbe) FindIssuePR(context.Context, string, string, string) (PRInfo, error) {
+	return PRInfo{}, errors.New("gh unavailable")
+}
+
+func (errPRProbe) MergePR(context.Context, string, int) error { return nil }

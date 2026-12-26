@@ -2,6 +2,7 @@ package planmachine
 
 import (
 	"fmt"
+	"strings"
 
 	"hexokit/internal/linear"
 )
@@ -61,4 +62,19 @@ func WaitingCapacity(f linear.FrontierSummary, maxWorkers int) map[string]string
 		c.Take()
 	}
 	return held
+}
+
+// CapacityExplanation returns the Principle #7 Explanation for an AI_READY
+// issue held by capacity (worker cap or review_cap).
+func CapacityExplanation(reason string) linear.Explanation {
+	if strings.HasPrefix(reason, "review_cap") {
+		return linear.Explanation{
+			Why:       "held by " + reason,
+			NextToRun: "an open PR is merged/closed below review_cap",
+		}
+	}
+	return linear.Explanation{
+		Why:       "held by " + reason,
+		NextToRun: "an active AI worker finishes to free a slot",
+	}
 }

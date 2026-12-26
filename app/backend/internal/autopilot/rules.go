@@ -93,7 +93,11 @@ func doneAtUnset(c *ruleCtx) bool {
 }
 
 // needsPRTrack leaves an item eligible for lookup until its PR is recorded.
+// Items with deliverable=result never produce a PR.
 func needsPRTrack(c *ruleCtx) bool {
+	if deliverableOf(c.it) == DeliverableResult {
+		return false
+	}
 	return operator.ScopeString(c.it.Scope, scopePRTracked) == ""
 }
 

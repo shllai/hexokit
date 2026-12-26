@@ -27,6 +27,7 @@ type sweepOutcome string
 
 const (
 	sweepAnswered  sweepOutcome = "answered"
+	sweepRejected  sweepOutcome = "rejected"
 	sweepRetried   sweepOutcome = "retried"
 	sweepCancelled sweepOutcome = "cancelled"
 	sweepCharted   sweepOutcome = "charted"
@@ -35,7 +36,7 @@ const (
 )
 
 // sweepOrder is the order the summary counts outcomes in.
-var sweepOrder = []sweepOutcome{sweepAnswered, sweepRetried, sweepCancelled, sweepCharted, sweepSkipped, sweepFailed}
+var sweepOrder = []sweepOutcome{sweepAnswered, sweepRejected, sweepRetried, sweepCancelled, sweepCharted, sweepSkipped, sweepFailed}
 
 type sweep struct {
 	slug   string
@@ -158,6 +159,9 @@ func sweepPrompt(c planmachine.BlockerCard) string {
 		}
 		keys = append(keys, "[e] custom")
 	}
+	if c.Allows(planmachine.BlockerReject) {
+		keys = append(keys, "[d] reject")
+	}
 	if c.Allows(planmachine.BlockerRetry) {
 		keys = append(keys, "[r] retry")
 	}
@@ -214,6 +218,8 @@ func (s *sweep) apply(ctx context.Context, c planmachine.BlockerCard, choice str
 			return movePlanIssueState(ctx, s.slug, c.Key, linear.StateReady)
 		})
 		return true, nil
+	case choice == "d" && c.Allows(planmachine.BlockerReject):
+		return s.reject(ctx, c)
 	case choice == "x" && c.Allows(planmachine.BlockerCancel):
 		return s.cancel(ctx, c)
 	case c.Allows(planmachine.BlockerAnswer):
@@ -247,6 +253,20 @@ func (s *sweep) answer(ctx context.Context, c planmachine.BlockerCard, choice st
 	}
 	s.write(c.Key, sweepAnswered, func() (planReceipt, error) {
 		return answerPlanIssue(ctx, s.slug, c.Key, answer)
+	})
+	return true, nil
+}
+
+func (s *sweep) reject(ctx context.Context, c planmachine.BlockerCard) (bool, error) {
+	reason, err := s.ask("reject reason > ")
+	if err != nil {
+		return false, err
+	}
+	if planmachine.ValidateRejectReason(reason) != nil {
+		return false, nil
+	}
+	s.write(c.Key, sweepRejected, func() (planReceipt, error) {
+		return rejectPlanIssue(ctx, s.slug, c.Key, reason)
 	})
 	return true, nil
 }

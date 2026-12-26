@@ -468,3 +468,94 @@ func TestNonPlainTaskInAFabRepoIsNotDoneByItsPR(t *testing.T) {
 		t.Fatal("a pipeline item's completion is its change reaching the terminus, not its PR")
 	}
 }
+
+func TestDeliverableResult_VerbatimPromptAndCompletionWithoutGH(t *testing.T) {
+	for _, agentState := range []string{"idle", "stopped", "exited", "gone"} {
+		t.Run("completes_on_"+agentState, func(t *testing.T) {
+			h := newHarness(t)
+			fabRepo := newRepo(t, "fabbed")
+			commitFile(t, fabRepo.Dir, "fab/project/config.yaml", "x: 1\n", "fab")
+			runGit(t, fabRepo.Dir, "push", "origin", "main")
+
+			task := "Research option A vs B and post ## Result"
+			h.queue("", Entry{
+				ID:          "r1",
+				Repo:        fabRepo.Dir,
+				Task:        task,
+				Runner:      RunnerPlain,
+				Deliverable: DeliverableResult,
+			})
+
+			res := h.step()
+			if len(h.spawn.reqs) != 1 {
+				t.Fatalf("spawn reqs = %d, want 1 (%+v)", len(h.spawn.reqs), res)
+			}
+			if got := h.spawn.reqs[0].Prompt; got != task {
+				t.Fatalf("prompt = %q, want verbatim %q", got, task)
+			}
+
+			// Active agent keeps running and makes zero gh pr calls.
+			h.panes.panes["%101"] = operator.PaneInfo{PaneID: "%101", AgentState: "active"}
+			h.run.reset()
+			res = h.step()
+			if len(res.Actions) != 0 || operator.ItemDone(h.item("r1")) {
+				t.Fatalf("active result item acted or marked done prematurely: %+v", res)
+			}
+			if n := h.run.called("gh pr"); n != 0 {
+				t.Fatalf("active step made %d gh pr calls: %v", n, h.run.calls)
+			}
+
+			if agentState == "gone" {
+				delete(h.panes.panes, "%101")
+			} else {
+				h.panes.panes["%101"] = operator.PaneInfo{PaneID: "%101", AgentState: agentState}
+			}
+			h.run.reset()
+			res = h.step()
+			if !hasAction(res, ActDone, "r1") {
+				t.Fatalf("expected ActDone on %s, got %+v", agentState, res)
+			}
+			if !operator.ItemDone(h.item("r1")) {
+				t.Fatal("item r1 not marked done_at")
+			}
+			if len(res.Escalations) != 0 {
+				t.Fatalf("unexpected escalations: %+v", res.Escalations)
+			}
+			if hasAction(res, ActPRTracked, "r1") {
+				t.Fatalf("unexpected PR tracking: %+v", res.Actions)
+			}
+			if n := h.run.called("gh pr"); n != 0 {
+				t.Fatalf("deliverable=result made %d gh pr calls: %v", n, h.run.calls)
+			}
+			// Second pass is an explicit wait (no repeat ActDone, no gh calls).
+			h.run.reset()
+			res = h.step()
+			if len(res.Actions) != 0 || len(res.Escalations) != 0 || h.run.called("gh pr") != 0 {
+				t.Fatalf("second pass acted: %+v calls=%v", res, h.run.calls)
+			}
+		})
+	}
+}
+
+func TestDeliverableResult_PredecessorDoesNotBlockOnPR(t *testing.T) {
+	for _, mode := range []string{operator.MergeModeMergeAuto, operator.MergeModeCherryPickLadder} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t)
+			foo := newRepo(t, "foo")
+			h.queue(mode,
+				Entry{ID: "res", Repo: foo.Dir, Task: "research", Runner: RunnerPlain, Deliverable: DeliverableResult},
+				Entry{ID: "bld", Repo: foo.Dir, Task: "build", Runner: RunnerPlain, Deliverable: DeliverablePR},
+			)
+			h.setDone("res")
+			h.run.reset()
+
+			ok, why := gateOf(t, h, "bld")
+			if !ok {
+				t.Fatalf("successor held by %q after deliverable=result predecessor completed", why)
+			}
+			if n := h.run.called("gh pr"); n != 0 {
+				t.Fatalf("expected 0 gh pr calls for result predecessor, got %d: %v", n, h.run.calls)
+			}
+		})
+	}
+}

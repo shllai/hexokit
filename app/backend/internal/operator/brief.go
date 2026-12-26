@@ -81,10 +81,15 @@ type BriefInput struct {
 // QueueEntry is an autopilot queue item's entry as the engine file holds it:
 // what was asked (a raw task or an existing change) and where it stops.
 type QueueEntry struct {
-	Task      string
-	Change    string
-	StopStage string
-	MergeMode string
+	Task          string
+	Change        string
+	StopStage     string
+	MergeMode     string
+	Runner        string
+	Deliverable   string
+	NeedsCodeFrom []string
+	StackStrategy string
+	AutoMerge     *bool
 	// Plain marks a task run as a plain agent (no fab pipeline) even in a fab
 	// repo; Base is the branch it starts from and its PR targets.
 	Plain bool
@@ -311,8 +316,8 @@ func writeItemBlock(b *strings.Builder, items []TrackedItem, it TrackedItem, ent
 }
 
 // briefQueueEntry renders a queue entry as one line: mode, stop stage, the
-// plain and base markers when set, and the task (quoted) or change it was
-// queued with.
+// plain and base markers when set, auto_merge authority, and the task (quoted)
+// or change it was queued with.
 func briefQueueEntry(e QueueEntry) string {
 	mode := e.MergeMode
 	if mode == "" {
@@ -337,7 +342,15 @@ func briefQueueEntry(e QueueEntry) string {
 	default:
 		line += "; bare agent"
 	}
+	line += fmt.Sprintf("; auto_merge %t", e.effectiveAutoMerge())
 	return line
+}
+
+func (e QueueEntry) effectiveAutoMerge() bool {
+	if e.AutoMerge != nil {
+		return *e.AutoMerge
+	}
+	return e.MergeMode == MergeModeMergeAuto
 }
 
 // writeNotes shows the newest layout.notesShown notes plus every older

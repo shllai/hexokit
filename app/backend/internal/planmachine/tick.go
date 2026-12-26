@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"hexokit/internal/autopilot"
 	"hexokit/internal/linear"
 	"hexokit/internal/operator"
 	"hexokit/internal/textclip"
+	"hexokit/internal/tmux"
 )
 
 // LinearClient is the minimal Linear API surface required by Tick.
@@ -53,6 +53,7 @@ type Env struct {
 
 	// Live tmux pane view and tab binding helpers.
 	LivePanes func(ctx context.Context) (map[string]operator.PaneInfo, error)
+	PlanTabs  func(ctx context.Context) ([]tmux.PlanIssueWindow, error)
 	StampTab  func(ctx context.Context, paneID, issueKey string) error
 	TabURL    func(ctx context.Context, paneID string) string
 
@@ -107,11 +108,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	}
 
 	queueByID := map[string]autopilot.QueueSnapshotItem{}
+	queueSnapshotKnown := false
 	if env.QueueSnapshot != nil {
 		items, qErr := env.QueueSnapshot(ctx)
 		if qErr != nil {
 			res.Warnings = append(res.Warnings, "autopilot snapshot: "+qErr.Error())
 		} else {
+			queueSnapshotKnown = true
 			for _, it := range items {
 				queueByID[it.ID] = it
 			}
@@ -130,6 +133,20 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			panesKnown = true
 			if p != nil {
 				panes = p
+			}
+		}
+	}
+
+	tabsByKey := map[string][]tmux.PlanIssueWindow{}
+	tabsKnown := false
+	if env.PlanTabs != nil {
+		tw, tErr := env.PlanTabs(ctx)
+		if tErr != nil {
+			res.Warnings = append(res.Warnings, "plan tabs: "+tErr.Error())
+		} else {
+			tabsKnown = true
+			for _, w := range tw {
+				tabsByKey[w.IssueKey] = append(tabsByKey[w.IssueKey], w)
 			}
 		}
 	}
@@ -229,9 +246,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		// Probe GitHub PR truth first so an already-merged PR still completes
 		// as Done (immutable history), while open/unmerged work pauses on drift.
 		var (
-			pr    PRInfo
-			prErr error
-			hasPR bool
+			pr           PRInfo
+			prErr        error
+			hasPR        bool
+			prCheckKnown bool
+			prState      = PRNone
 		)
 		if iss.Kind == linear.KindBuild && env.PR != nil {
 			repoDir := ""
@@ -250,13 +269,17 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			hasPR = true
 			if prErr != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s PR probe: %v", iss.Identifier, prErr))
-			} else if pr.State == PRMerged {
-				var fallbackComment string
-				if iss.Result == nil {
-					fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
+			} else {
+				prCheckKnown = true
+				prState = pr.State
+				if pr.State == PRMerged {
+					var fallbackComment string
+					if iss.Result == nil {
+						fallbackComment = linear.FormatResultComment(fmt.Sprintf("PR #%d merged: %s (%s)\n_(No agent ## Result was written before merge.)_", pr.Number, pr.Title, pr.URL))
+					}
+					transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d verified merged on GitHub", pr.Number), pr.URL, "")
+					continue
 				}
-				transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d verified merged on GitHub", pr.Number), pr.URL, "")
-				continue
 			}
 		}
 
@@ -326,6 +349,12 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				transitionIssue(i, linear.StateDone, "", ActionMarkDone, "verified ## Result handoff comment", "", "")
 				continue
 			}
+			resultWorkerDone := hasAP && (apItem.Done || (panesKnown && apItem.Pane != "" && !paneAlive(apItem, panes)))
+			if iss.Result == nil && resultWorkerDone {
+				note := "Escalated by Plan Machine: worker finished without posting a ## Result comment. Post ## Result or move to Ready to retry."
+				transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "worker finished without ## Result", "", "")
+				continue
+			}
 		}
 
 		// Escalate stuck/failed Autopilot workers only when no live pane is
@@ -336,6 +365,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			reason := strings.Join(apItem.EscalatedKeys, "; ")
 			note := fmt.Sprintf("Escalated by Plan Machine: worker failed/escalated (%s).", reason)
 			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "autopilot escalated: "+reason, "", "")
+			continue
+		}
+
+		// Orphan In Progress safeguard: an AI issue stuck in In Progress with no
+		// autopilot item, no live @rk_win_plan_issue tab, and no open/merged PR
+		// (verified with all required probes healthy) is escalated to Needs Input.
+		if iss.Actor == linear.ActorAI && iss.CanonicalState == linear.StateInProgress &&
+			queueSnapshotKnown && !hasAP &&
+			tabsKnown && len(tabsByKey[iss.Identifier]) == 0 &&
+			(iss.Kind != linear.KindBuild || (prCheckKnown && prState == PRNone)) {
+			note := fmt.Sprintf("Escalated by Plan Machine: issue is In Progress with no autopilot item %s, no live workspace tab, and no open PR. Move to Ready to dispatch or Canceled to drop.", AutopilotItemID(iss.Identifier))
+			transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, "orphaned In Progress (no autopilot item, tab, or PR)", "", "")
 			continue
 		}
 	}
@@ -406,26 +447,57 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			}
 		}
 
-		// Enqueue into Autopilot with depends_on: [] (Plan Machine owns DAG readiness).
+		// Enqueue into Autopilot with depends_on: [] (Plan Machine owns DAG readiness)
+		// and orthogonal execution fields.
 		packet := BuildContextPacket(g, iss)
 		plain := IsPlainIssue(iss, repoPath, env.HasFab)
 		emptyDeps := []string{}
+		effMode := effectiveIssueMode(iss, policy)
+		runner := autopilot.RunnerFab
+		if plain {
+			runner = autopilot.RunnerPlain
+		}
+		deliverable := autopilot.DeliverableResult
+		if iss.Kind == linear.KindBuild {
+			deliverable = autopilot.DeliverablePR
+		}
+		stackStrategy := autopilot.StackStrategyNone
+		if iss.Kind == linear.KindBuild {
+			switch effMode {
+			case linear.MergeModeStackedPRs:
+				stackStrategy = autopilot.StackStrategyStacked
+			case linear.MergeModeCherryPickLadder:
+				stackStrategy = autopilot.StackStrategyCherryPick
+			}
+		}
+		autoMerge := policy.Authority == linear.AuthorityDeliver && iss.Kind == linear.KindBuild
+		var needsCodeFrom []string
+		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
+			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, g, iss, policy, repoPath, queueByID)
+			if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 1 {
+				stackStrategy = autopilot.StackStrategyCherryPick
+			}
+		}
 		entry := autopilot.Entry{
 			ID:              itemID,
 			Repo:            repoPath,
 			Task:            packet,
 			Plain:           plain,
+			Runner:          runner,
+			Deliverable:     deliverable,
+			NeedsCodeFrom:   needsCodeFrom,
+			StackStrategy:   stackStrategy,
+			AutoMerge:       &autoMerge,
 			DependsOn:       &emptyDeps,
 			UpstreamResults: captureUpstreamResults(g, iss),
 		}
-		effMode := effectiveIssueMode(iss, policy)
 
 		idx := idxByKey[iss.Identifier]
 		if opts.DryRun {
 			res.Actions = append(res.Actions, Action{
 				Kind:     ActionDispatch,
 				IssueKey: iss.Identifier,
-				Detail:   fmt.Sprintf("would dispatch %s (plain=%v, repo=%s, unlocks=%d)", iss.Kind, plain, repoPath, ci.UnlockCount),
+				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v, repo=%s, unlocks=%d)", iss.Kind, runner, deliverable, stackStrategy, autoMerge, repoPath, ci.UnlockCount),
 				Applied:  false,
 			})
 			res.Changed = true
@@ -433,8 +505,13 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			continue
 		}
 
-		// A retry that cannot start must not touch the claim: the next tick would
-		// claim and release the issue again, with nobody told.
+		stID, ok := schema.FindStateID(linear.StateInProgress)
+		if !ok {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: missing In Progress state", iss.Identifier))
+			continue
+		}
+
+		// A retry that cannot start must not touch local or Linear state.
 		if rk != retryNone {
 			var err error
 			if rk == retryFinished && env.CheckRetryable != nil {
@@ -452,42 +529,39 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, err))
 				continue
 			}
+			if rk == retryFinished {
+				if _, dErr := env.DropRetryable(ctx, itemID); dErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+					continue
+				}
+			} else if rk == retryDead {
+				left, dErr := env.DropDead(ctx, itemID)
+				if dErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
+					continue
+				}
+				entry.Leftover = left
+			}
 		}
 
-		// Transition Linear to In Progress first (claim guard), then enqueue.
-		stID, ok := schema.FindStateID(linear.StateInProgress)
-		if !ok {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s: missing In Progress state", iss.Identifier))
-			continue
-		}
-		if _, uErr := env.Linear.UpdateIssueState(ctx, iss.ID, stID); uErr != nil {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("%s claim In Progress: %v", iss.Identifier, uErr))
-			continue
-		}
-		if rk == retryFinished {
-			if _, dErr := env.DropRetryable(ctx, itemID); dErr != nil {
-				releaseClaim(ctx, env, schema, iss, &res)
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
-				continue
-			}
-		} else if rk == retryDead {
-			left, dErr := env.DropDead(ctx, itemID)
-			if dErr != nil {
-				releaseClaim(ctx, env, schema, iss, &res)
-				res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: %v", iss.Identifier, dErr))
-				continue
-			}
-			entry.Leftover = left
-		}
+		// Crash-safe Autopilot-first dispatch: persist locally into
+		// <ws>.autopilot.yaml BEFORE moving Linear to In Progress. If Enqueue
+		// fails (including ErrQueueBusy), Linear is untouched; if Linear fails
+		// after Enqueue succeeds, the next tick's ActionRepairClaim heals it
+		// with zero duplicate spawns.
 		if env.Enqueue != nil {
 			if qErr := env.Enqueue(ctx, []autopilot.Entry{entry}, effMode); qErr != nil {
-				releaseClaim(ctx, env, schema, iss, &res)
 				res.Warnings = append(res.Warnings, fmt.Sprintf("%s enqueue: %v", iss.Identifier, qErr))
 				if entry.Leftover.Worktree != "" {
 					res.Warnings = append(res.Warnings, fmt.Sprintf("%s retry: remove the earlier worktree %s before the next attempt", iss.Identifier, entry.Leftover.Worktree))
 				}
 				continue
 			}
+		}
+
+		if _, uErr := env.Linear.UpdateIssueState(ctx, iss.ID, stID); uErr != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s mirror In Progress: %v", iss.Identifier, uErr))
+			continue
 		}
 
 		// Refresh queue snapshot briefly to stamp @rk_win_plan_issue on the newly opened tab.
@@ -511,7 +585,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		res.Actions = append(res.Actions, Action{
 			Kind:     ActionDispatch,
 			IssueKey: iss.Identifier,
-			Detail:   fmt.Sprintf("dispatched %s (plain=%v, unlocks=%d)", iss.Kind, plain, ci.UnlockCount),
+			Detail:   fmt.Sprintf("dispatched %s (runner=%s, deliverable=%s, unlocks=%d)", iss.Kind, runner, deliverable, ci.UnlockCount),
 			Applied:  true,
 			TabURL:   tabURL,
 		})
@@ -674,41 +748,51 @@ func formatDriftDetail(diffs []driftDiff) string {
 	return "upstream ## Result drifted: " + strings.Join(keys, ", ")
 }
 
-// claimReleaseTimeout bounds the rollback of a claim, within the five seconds a
-// daemon shutdown waits for a tick. A failed read is tried again: a claim left
-// behind hides the issue.
-const (
-	claimReleaseTimeout = 3 * time.Second
-	claimReleaseReads   = 3
-	claimReleasePause   = 200 * time.Millisecond
-)
-
-// releaseClaim moves a claimed issue back to Ready. It outlives ctx: a claim
-// left by a cancelled tick has no queue item, so nothing would dispatch the
-// issue again or show it to a human. A state set by someone else since the claim
-// stays.
-func releaseClaim(ctx context.Context, env Env, schema linear.TeamSchema, iss linear.Issue, res *TickResult) {
-	readyID, ok := schema.FindStateID(linear.StateReady)
-	if !ok {
-		return
+func resolveNeedsCodeFrom(
+	ctx context.Context,
+	env Env,
+	g *linear.PlanGraph,
+	iss linear.Issue,
+	policy linear.ProjectPolicy,
+	repoPath string,
+	queueByID map[string]autopilot.QueueSnapshotItem,
+) []string {
+	byKey := make(map[string]linear.Issue, len(g.Issues))
+	for _, item := range g.Issues {
+		byKey[item.Identifier] = item
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimReleaseTimeout)
-	defer cancel()
-	fresh, err := env.Linear.GetIssue(ctx, iss.ID)
-	for try := 1; err != nil && try < claimReleaseReads && ctx.Err() == nil; try++ {
-		time.Sleep(claimReleasePause)
-		fresh, err = env.Linear.GetIssue(ctx, iss.ID)
+	issRepo := iss.Repo
+	if issRepo == "" {
+		issRepo = policy.DefaultRepo
 	}
-	if err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%s is still In Progress with no agent, move it to Ready by hand: release claim: %v", iss.Identifier, err))
-		return
+	var refs []string
+	seen := map[string]bool{}
+	for _, bKey := range iss.BlockedBy {
+		blocker, ok := byKey[bKey]
+		if !ok || blocker.Kind != linear.KindBuild || blocker.CanonicalState != linear.StateInReview {
+			continue
+		}
+		bRepo := blocker.Repo
+		if bRepo == "" {
+			bRepo = policy.DefaultRepo
+		}
+		if issRepo == "" || bRepo == "" || !strings.EqualFold(issRepo, bRepo) {
+			continue
+		}
+		branch := ""
+		if ap, hasAP := queueByID[AutopilotItemID(bKey)]; hasAP && strings.TrimSpace(ap.Branch) != "" {
+			branch = strings.TrimSpace(ap.Branch)
+		} else if env.PR != nil {
+			if pr, err := env.PR.FindIssuePR(ctx, repoPath, "", bKey); err == nil && strings.TrimSpace(pr.HeadRef) != "" {
+				branch = strings.TrimSpace(pr.HeadRef)
+			}
+		}
+		if branch != "" && !seen[branch] {
+			seen[branch] = true
+			refs = append(refs, branch)
+		}
 	}
-	if fresh.CanonicalState != linear.StateInProgress {
-		return
-	}
-	if _, err := env.Linear.UpdateIssueState(ctx, iss.ID, readyID); err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%s release claim: %v", iss.Identifier, err))
-	}
+	return refs
 }
 
 func resolvePrimaryTeamID(g *linear.PlanGraph) string {

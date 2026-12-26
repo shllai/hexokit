@@ -21,6 +21,7 @@ export type PlanPaletteOptions = {
   skip: () => void;
   chart: () => void;
   retry: () => void;
+  reject?: () => void;
   /** Asks for the drawer's confirmation; it cancels nothing by itself. */
   cancel: () => void;
 };
@@ -34,6 +35,9 @@ export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] 
     { id: "plan-save-next", label: "Plan: Save and next", onSelect: opts.save },
     { id: "plan-skip-blocker", label: "Plan: Skip blocker", onSelect: opts.skip },
     { id: "plan-chart-tab", label: "Plan: Chart in tab", onSelect: opts.chart },
+    ...(opts.actions.includes("reject") && opts.reject
+      ? [{ id: "plan-reject-gate", label: "Plan: Reject gate", onSelect: opts.reject }]
+      : []),
     ...(opts.actions.includes("retry")
       ? [{ id: "plan-retry-agent", label: "Plan: Retry agent", onSelect: opts.retry }]
       : []),

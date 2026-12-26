@@ -16,6 +16,9 @@ const MaxGistBytes = 300
 // ErrEmptyAnswer rejects an answer with no content line.
 var ErrEmptyAnswer = errors.New("result must not be empty")
 
+// ErrEmptyReason rejects a rejection with no content line.
+var ErrEmptyReason = errors.New("rejection reason must not be empty")
+
 // NotAnswerableError says why an issue takes no answer. State is empty when the
 // issue's kind is the reason.
 type NotAnswerableError struct {
@@ -97,6 +100,47 @@ func RecordAnswer(ctx context.Context, client AnswerClient, projectRef, key stri
 		}
 	}
 	if err := MoveIssue(ctx, client, issue, linear.StateDone); err != nil {
+		return nil, err
+	}
+	return record, nil
+}
+
+// ValidateRejectReason reports ErrEmptyReason when reason has no content line.
+func ValidateRejectReason(reason string) error {
+	if firstContentLine(reason) == "" {
+		return ErrEmptyReason
+	}
+	return nil
+}
+
+func formatRejectResult(reason string) string {
+	trimmed := strings.TrimSpace(reason)
+	if !strings.Contains(trimmed, "\n") {
+		trimmed = "- **Rejected:** " + trimmed
+	}
+	return linear.FormatResultComment(trimmed)
+}
+
+// RecordReject denies an open gate or drops an open decision in crash-safe
+// order: write the canonical `## Result` denial comment first, then transition
+// the issue to Canceled (never Done).
+func RecordReject(ctx context.Context, client AnswerClient, projectRef, key, reason string) (*linear.ResultRecord, error) {
+	_ = projectRef
+	if err := ValidateRejectReason(reason); err != nil {
+		return nil, err
+	}
+	issue, err := client.GetIssue(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAnswerable(issue); err != nil {
+		return nil, err
+	}
+	record, err := postResult(ctx, client, issue, formatRejectResult(reason))
+	if err != nil {
+		return nil, err
+	}
+	if err := MoveIssue(ctx, client, issue, linear.StateCanceled); err != nil {
 		return nil, err
 	}
 	return record, nil

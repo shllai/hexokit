@@ -98,6 +98,7 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanTickCmd())
 	cmd.AddCommand(newPlanInboxCmd())
 	cmd.AddCommand(newPlanAnswerCmd())
+	cmd.AddCommand(newPlanRejectCmd())
 	cmd.AddCommand(newPlanChartCmd())
 	cmd.AddCommand(newPlanClearCmd())
 	cmd.AddCommand(newPlanResultCmd())
@@ -518,7 +519,12 @@ func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
 			if ci.UnlockCount > 0 {
 				extra = fmt.Sprintf(" [unlocks %d]", ci.UnlockCount)
 			}
-			if ci.Reason != "" && (label == "NEEDS YOU (HUMAN FRONTIER)" || label == "BLOCKED") {
+			if ci.Explanation.Why != "" && label != "DONE" && label != "CONTAINERS (PARENT ISSUES)" {
+				extra += " — " + ci.Explanation.Why
+				if ci.Explanation.NextToRun != "" && ci.Explanation.NextToRun != "none (terminal)" {
+					extra += " (next: " + ci.Explanation.NextToRun + ")"
+				}
+			} else if ci.Reason != "" && (label == "NEEDS YOU (HUMAN FRONTIER)" || label == "BLOCKED") {
 				extra += " — " + ci.Reason
 			}
 			sink.Dataf("  %-8s %-10s %s%s\n", ci.Issue.Identifier, optionalColumn(ci.Issue.Kind), ci.Issue.Title, extra)
@@ -585,11 +591,11 @@ func newPlanFrontierCmd() *cobra.Command {
 			}
 			sink.Dataf("Human Frontier (%d):\n", len(f.HumanFrontier))
 			for _, ci := range f.HumanFrontier {
-				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title, ci.Reason)
+				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s (next: %s)\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title, ci.Explanation.Why, ci.Explanation.NextToRun)
 			}
 			sink.Dataf("AI Frontier (%d):\n", len(f.AIFrontier))
 			for _, ci := range f.AIFrontier {
-				sink.Dataf("  %-8s [unlocks %d] %-10s %s\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title)
+				sink.Dataf("  %-8s [unlocks %d] %-10s %s — %s (next: %s)\n", ci.Issue.Identifier, ci.UnlockCount, optionalColumn(ci.Issue.Kind), ci.Issue.Title, ci.Explanation.Why, ci.Explanation.NextToRun)
 			}
 			return nil
 		},

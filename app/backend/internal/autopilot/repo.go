@@ -335,12 +335,40 @@ func (e *engine) validateSpawnBranches(st *operator.State, it operator.TrackedIt
 			}
 		}
 	}
-	if modeOf(it) == operator.MergeModeCherryPickLadder || modeOf(it) == operator.MergeModeStackedPRs {
+	if ss := stackStrategyOf(it); ss == StackStrategyCherryPick || ss == StackStrategyStacked {
 		for _, dep := range sameRepoDeps(st, it) {
 			if _, ok := e.checkedBranch(it.ID, depBranch(st, dep), "dependency "+dep.ID); !ok {
 				return false
 			}
 		}
 	}
+	for _, ref := range scopeStringSlice(it.Scope, scopeNeedsCodeFrom) {
+		if _, ok := e.checkedBranch(it.ID, ref, "needs_code_from"); !ok {
+			return false
+		}
+	}
 	return true
+}
+
+// filterUnmergedRefs fetches origin in repo and returns the subset of refs
+// whose origin/<ref> is not yet an ancestor of origin/<base>. Any missing ref
+// or git failure returns an error so the caller escalates cleanly.
+func (e *engine) filterUnmergedRefs(ctx context.Context, repo, base string, refs []string) ([]string, error) {
+	if _, err := e.git(ctx, repo, "fetch", "origin"); err != nil {
+		return nil, fmt.Errorf("git fetch origin failed: %s", stderrOf(err))
+	}
+	surviving := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if safeBranch(ref) == "" {
+			return nil, fmt.Errorf("invalid needs_code_from branch %q", ref)
+		}
+		ancestor, err := e.isAncestor(ctx, repo, "origin/"+ref, "origin/"+base)
+		if err != nil {
+			return nil, fmt.Errorf("checking needs_code_from %s against origin/%s: %w", ref, base, err)
+		}
+		if !ancestor {
+			surviving = append(surviving, ref)
+		}
+	}
+	return surviving, nil
 }

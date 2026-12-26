@@ -199,7 +199,8 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 		Result struct {
 			ProjectSlug string `json:"project_slug"`
 			AIFrontier  []struct {
-				UnlockCount int `json:"unlock_count"`
+				UnlockCount int                `json:"unlock_count"`
+				Explanation linear.Explanation `json:"explanation"`
 				Issue       struct {
 					Identifier string `json:"identifier"`
 				} `json:"issue"`
@@ -211,6 +212,25 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 	}
 	if !fEnv.OK || fEnv.Result.ProjectSlug != "573761b6c268" || len(fEnv.Result.AIFrontier) != 1 || fEnv.Result.AIFrontier[0].Issue.Identifier != "SHL-6" || fEnv.Result.AIFrontier[0].UnlockCount != 1 {
 		t.Fatalf("unexpected frontier result: %+v", fEnv)
+	}
+	if fEnv.Result.AIFrontier[0].Explanation.Why == "" || fEnv.Result.AIFrontier[0].Explanation.NextToRun == "" {
+		t.Fatalf("frontier --json missing explanation: %+v", fEnv.Result.AIFrontier[0])
+	}
+
+	showOut, err := runPlanCLI(t, "", "show")
+	if err != nil {
+		t.Fatalf("show failed: %v (%s)", err, showOut)
+	}
+	if !strings.Contains(showOut, "(next:") || !strings.Contains(showOut, "unblocked build ready for dispatch") {
+		t.Fatalf("show output missing explanation:\n%s", showOut)
+	}
+
+	frontierOut, err := runPlanCLI(t, "", "frontier")
+	if err != nil {
+		t.Fatalf("frontier human failed: %v (%s)", err, frontierOut)
+	}
+	if !strings.Contains(frontierOut, "(next:") || !strings.Contains(frontierOut, "unblocked build ready for dispatch") {
+		t.Fatalf("frontier output missing explanation:\n%s", frontierOut)
 	}
 
 	// `xk plan result SHL-6 -` reads stdin and prefixes ## Result.

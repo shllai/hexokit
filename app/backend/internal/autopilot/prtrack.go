@@ -13,7 +13,7 @@ import (
 )
 
 // The engine projects PRs as ordinary github-pr ledger items. The source
-// queue item's mode governs merge authority.
+// queue item's effective auto_merge flag governs merge authority.
 const (
 	prTrackCheckEvery = "5m"
 	prTrackThen       = "merge-auto: ready and merge this PR when its required checks are green"
@@ -167,7 +167,7 @@ func newPRTrackItem(id string, src operator.TrackedItem, number int, nwo string)
 		return it, err
 	}
 	every, then := prTrackCheckEvery, prWatchThen
-	if modeOf(src) == operator.MergeModeMergeAuto {
+	if effectiveAutoMerge(src) {
 		then = prTrackThen
 	}
 	it.CheckEvery = &every

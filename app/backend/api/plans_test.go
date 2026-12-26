@@ -129,6 +129,10 @@ func TestPlanGetWaitingCapacity(t *testing.T) {
 	if held["bucket"] != "WAITING_CAPACITY" || held["reason"] != "review_cap 1 reached" {
 		t.Errorf("SHL-3 = %v", held)
 	}
+	exp, ok := held["explanation"].(map[string]any)
+	if !ok || exp["why"] != "held by review_cap 1 reached" || exp["next_to_run"] == "" {
+		t.Errorf("SHL-3 explanation = %v", held["explanation"])
+	}
 	_, list := rig.do(t, http.MethodGet, "/api/plans", "")
 	counts := list["plans"].([]any)[0].(map[string]any)["counts"].(map[string]any)
 	if counts["waiting_capacity"] != 1.0 || counts["ai_ready"] != 0.0 || counts["in_review"] != 1.0 {
@@ -173,6 +177,8 @@ func TestPlanErrors(t *testing.T) {
 		{"bad issue key", "POST", planPath + "/issues/shl-1/answer", `{"result":"x"}`, 400},
 		{"bad json", "POST", answerPath, `{`, 400},
 		{"empty result", "POST", answerPath, `{"result":"  \n## Result\n"}`, 400},
+		{"empty reject reason", "POST", planPath + "/issues/SHL-4/reject", `{"reason":"  "}`, 400},
+		{"bad json reject", "POST", planPath + "/issues/SHL-4/reject", `{`, 400},
 		{"oversized body", "POST", answerPath, `{"result":"` + strings.Repeat("a", maxPlanBodyBytes) + `"}`, 400},
 		{"bad server", "POST", planPath + "/bind", `{"server":"a b;"}`, 400},
 		{"bad session", "POST", planPath + "/issues/SHL-1/chart", `{"session":"a:b"}`, 400},
@@ -194,8 +200,10 @@ func TestPlanErrors(t *testing.T) {
 		{"policy oversized body", "POST", planPath + "/policy", `{"default_repo":"` + strings.Repeat("a", maxPlanBodyBytes) + `"}`, 400},
 		{"unknown issue", "POST", planPath + "/issues/SHL-99/answer", `{"result":"x"}`, 404},
 		{"unknown issue state", "POST", planPath + "/issues/SHL-99/state", `{"state":"Ready"}`, 404},
+		{"unknown issue reject", "POST", planPath + "/issues/SHL-99/reject", `{"reason":"no"}`, 404},
 		{"unknown issue chart", "POST", planPath + "/issues/SHL-99/chart", ``, 404},
 		{"answer a build", "POST", planPath + "/issues/SHL-2/answer", `{"result":"x"}`, 409},
+		{"reject a build", "POST", planPath + "/issues/SHL-2/reject", `{"reason":"nope"}`, 409},
 		{"chart unbound server", "POST", planPath + "/issues/SHL-1/chart", `{"server":"spare"}`, 409},
 	}
 	rig := newPlanRig(t)
@@ -639,7 +647,7 @@ func TestPlanDetailClearQueue(t *testing.T) {
 		if got := asJSON(t, keys); got != asJSON(t, detail["human_queue"]) || len(keys) != 2 {
 			t.Fatalf("clear_queue keys = %s, human_queue = %v", got, detail["human_queue"])
 		}
-		want := `{"actions":["answer","chart"],"key":"SHL-1","kind":"decision","options":[],"question":"About Pick renderer",` +
+		want := `{"actions":["answer","chart"],"explanation":{"next_to_run":"human answers via Clear Queue or xk plan answer","why":"unblocked decision awaiting human choice"},"key":"SHL-1","kind":"decision","options":[],"question":"About Pick renderer",` +
 			`"reason":"unblocked decision (ready for human)","title":"Pick renderer","type":"decision","unlock_count":0,` +
 			`"upstream":[],"url":"https://linear.app/x/issue/SHL-1"}`
 		if got := asJSON(t, detail["clear_queue"].([]any)[0]); got != want {
@@ -716,5 +724,52 @@ func TestPlanPolicyAndAnswerShareContentLock(t *testing.T) {
 	content, _, _ := rig.linear.snapshot()
 	if !strings.Contains(content, "SHL-1: Pick renderer") || !strings.Contains(content, "deliver") || !strings.Contains(content, "review_cap:") {
 		t.Fatalf("concurrent content writes clobbered each other:\n%s", content)
+	}
+}
+
+func TestPlanReject(t *testing.T) {
+	rig := newPlanRig(t)
+	if _, err := cron.SeedOperatorLoop(rig.cronDir, "work", rig.srv.now()); err != nil {
+		t.Fatal(err)
+	}
+	code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/reject", `{"reason":"Scope exceeds Q1 budget"}`)
+	if code != http.StatusOK || out["state"] != "Canceled" || out["issue"] != "SHL-4" {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	assertWake(t, rig, "work", "plan-reject:SHL-4")
+	_, writes, _ := rig.linear.snapshot()
+	if want := []string{"comment SHL-4", "state SHL-4 Canceled"}; !slices.Equal(writes, want) {
+		t.Errorf("writes = %v, want %v", writes, want)
+	}
+	if comments := rig.linear.comments("SHL-4"); len(comments) != 1 || !strings.Contains(comments[0], "Scope exceeds Q1 budget") {
+		t.Errorf("comments = %v", comments)
+	}
+	// Rejecting an already-Canceled gate returns 409 with no extra writes.
+	if code, out := rig.do(t, "POST", planPath+"/issues/SHL-4/reject", `{"reason":"again"}`); code != http.StatusConflict {
+		t.Errorf("re-reject: %d %v", code, out)
+	}
+}
+
+func TestPlanRejectSharesContentLock(t *testing.T) {
+	rig := newPlanRig(t)
+	// Warm the cache so handlePlanReject blocks specifically on the per-plan content lock.
+	rig.do(t, http.MethodGet, planPath, "")
+
+	unlock := rig.srv.plans.locks.lock("content:" + planSlug)
+	done := make(chan int, 1)
+	go func() {
+		code, _ := rig.do(t, http.MethodPost, planPath+"/issues/SHL-4/reject", `{"reason":"Blocked by lock"}`)
+		done <- code
+	}()
+
+	select {
+	case code := <-done:
+		unlock()
+		t.Fatalf("handlePlanReject completed (%d) while content:%s lock was held", code, planSlug)
+	case <-time.After(25 * time.Millisecond):
+	}
+	unlock()
+	if code := <-done; code != http.StatusOK {
+		t.Fatalf("handlePlanReject after lock release = %d, want 200", code)
 	}
 }

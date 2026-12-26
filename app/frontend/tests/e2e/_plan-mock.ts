@@ -27,7 +27,16 @@ const SESSIONS = JSON.stringify([
 
 type UpstreamStub = { key: string; title: string; url: string; result: string };
 
-function card(key: string, question: string, options: string[], upstream: UpstreamStub[] = []) {
+function card(
+  key: string,
+  question: string,
+  options: string[],
+  upstream: UpstreamStub[] = [],
+  explanation = {
+    why: "unblocked decision awaiting human choice",
+    next_to_run: "human answers via Clear Queue or xk plan answer",
+  },
+) {
   return {
     key,
     title: question,
@@ -36,6 +45,7 @@ function card(key: string, question: string, options: string[], upstream: Upstre
     type: "decision",
     unlock_count: 2,
     reason: "",
+    explanation,
     question,
     options: options.map((label, i) => ({ label, detail: "", recommended: i === 0, source: key })),
     upstream,
@@ -45,24 +55,39 @@ function card(key: string, question: string, options: string[], upstream: Upstre
 
 export type PlanStub = {
   answers: { key: string; result: string }[];
+  rejects: { key: string; reason: string }[];
   moves: { key: string; state: string }[];
   chartBodies: unknown[];
 };
 
 /** A stuck agent, which offers retry and cancel instead of an answer. */
 const STUCK = {
-  ...card("X-4", "The build agent stopped", []),
+  ...card("X-4", "The build agent stopped", [], [], {
+    why: "needs human input",
+    next_to_run: "human resolves blocker and moves to Ready (retry) or Canceled",
+  }),
   kind: "build",
   type: "stuck_agent",
   reason: "autopilot escalated: pane died",
   actions: ["retry", "cancel", "chart"],
 };
 
+/** A human gate card, which offers Approve (`answer`) and Reject (`reject`). */
+const GATE = {
+  ...card("G-1", "Approve production rollout?", [], [], {
+    why: "unblocked gate awaiting human authorization",
+    next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
+  }),
+  kind: "gate",
+  type: "gate",
+  actions: ["answer", "reject", "chart"],
+};
+
 /** `failFirst` rejects the first answer with that message; `stuckFirst` puts a
- *  stuck agent ahead of the decisions. */
+ *  stuck agent ahead of the decisions; `gateFirst` puts a gate ahead. */
 export async function mockPlan(
   page: Page,
-  { failFirst, stuckFirst }: { failFirst?: string; stuckFirst?: boolean } = {},
+  { failFirst, stuckFirst, gateFirst }: { failFirst?: string; stuckFirst?: boolean; gateFirst?: boolean } = {},
 ): Promise<PlanStub> {
   let cards = [
     card("X-1", "Where should the queue live?", ["Top bar", "Sidebar"], [
@@ -76,10 +101,11 @@ export async function mockPlan(
     card("X-2", "Which key skips a card?", ["S", "Tab"]),
     card("X-3", "Who signs off the launch?", []),
   ];
+  if (gateFirst) cards.unshift(GATE);
   if (stuckFirst) cards.unshift(STUCK);
   let failure = failFirst;
   let gen = 0;
-  const stub: PlanStub = { answers: [], moves: [], chartBodies: [] };
+  const stub: PlanStub = { answers: [], rejects: [], moves: [], chartBodies: [] };
   const counts = () => ({
     needs_you: cards.length,
     ai_ready: 0,
@@ -126,6 +152,13 @@ export async function mockPlan(
       return;
     }
     stub.answers.push({ key, result: route.request().postDataJSON().result });
+    cards = cards.filter((c) => c.key !== key);
+    await route.fulfill({ json: { woke: [{ workspace: SERVER, loop: true }], unreadable: [] } });
+    emitPlans(++gen, ["abc"]);
+  });
+  await page.route("**/api/plans/abc/issues/*/reject", async (route) => {
+    const key = new URL(route.request().url()).pathname.split("/").at(-2) ?? "";
+    stub.rejects.push({ key, reason: route.request().postDataJSON().reason });
     cards = cards.filter((c) => c.key !== key);
     await route.fulfill({ json: { woke: [{ workspace: SERVER, loop: true }], unreadable: [] } });
     emitPlans(++gen, ["abc"]);

@@ -331,7 +331,9 @@ The strip is a group of Tab-reachable buttons with `aria-pressed`. Click, Enter 
 
 The sweep state (`sweep.ts`, `use-sweep.ts`) lives in the provider, so closing the drawer neither cancels a save nor loses typed text:
 
-- **Save & Next** advances at once and sends in the background. A failed save brings its card back with the error and the text, or raises a toast when the drawer is closed or shows another plan.
+- **Save & Next** (**Approve** on `gate` cards) advances at once and sends in the background. A failed save brings its card back with the error and the text, or raises a toast when the drawer is closed or shows another plan.
+- **Reject** (on `gate` cards carrying `"reject"` in `actions`) opens an inline denial-reason prompt (text input plus **Keep** and **Confirm Reject**, armed after `ARM_MS` and requiring a non-empty reason) that calls `rejectPlanIssue` (`POST /api/plans/{id}/issues/{key}/reject`) and advances the sweep cleanly. The action is also registered in the command palette (`Plan: Reject gate`). (vw1l)
+- Each card renders `card.explanation` (`Why:` and `Next:`) from `PlanExplanation` when present. (vw1l)
 - A card takes actions 400 ms after it appears (`ARM_MS`); the second click of a double click and repeated keys are ignored. One gesture answers at most one card.
 - A refetch keeps the card on screen and its draft, drops cards cleared elsewhere and appends new ones. Only a different plan resets the sweep; a list that briefly lacks the plan does not.
 - **Skip** moves the card to the end, **Chart in Tab** opens the returned tab and closes the drawer, and **Cancel issue** asks for confirmation.

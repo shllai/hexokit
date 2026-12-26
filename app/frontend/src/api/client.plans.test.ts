@@ -8,6 +8,7 @@ import {
   getPlan,
   listPlans,
   movePlanIssue,
+  rejectPlanIssue,
 } from "./client";
 
 beforeAll(() => mswServer.listen({ onUnhandledFrame: "error" }));
@@ -37,10 +38,12 @@ describe("plan calls", () => {
       }),
     );
     await answerPlanIssue("abc", "SHL-1", { result: "r", gist: "g" });
+    await rejectPlanIssue("abc", "SHL-2", "Over budget");
     await movePlanIssue("abc", "SHL-1", "Ready");
     await chartPlanIssue("abc", "SHL-1", { server: "p2p" });
     expect(seen).toEqual([
       ["abc/SHL-1/answer", { result: "r", gist: "g" }],
+      ["abc/SHL-2/reject", { reason: "Over budget" }],
       ["abc/SHL-1/state", { state: "Ready" }],
       ["abc/SHL-1/chart", { server: "p2p" }],
     ]);

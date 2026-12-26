@@ -1,0 +1,59 @@
+id: vw1l
+name: 261226-vw1l-plan-autopilot-contract-reject-explainability
+created: 2026-12-26T03:36:34Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-15
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 9
+    acceptance_count: 22
+    acceptance_completed: 22
+confidence:
+    certain: 7
+    confident: 1
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 82.5
+        reversibility: 85.6
+        competence: 89.4
+        disambiguation: 85.0
+stage_metrics:
+    intake: {started_at: "2026-12-26T03:36:34Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T03:41:28Z", first_started_at: "2026-12-26T03:36:34Z", active_s: 204}
+    apply: {started_at: "2026-12-26T04:30:39Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T04:35:15Z", first_started_at: "2026-12-26T03:41:28Z", active_s: 1987}
+    review: {started_at: "2026-12-26T04:35:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-26T04:38:15Z", first_started_at: "2026-12-26T04:09:59Z", active_s: 1420}
+    hydrate: {started_at: "2026-12-26T04:38:15Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T04:41:10Z", first_started_at: "2026-12-26T04:38:15Z", active_s: 175}
+    ship: {started_at: "2026-12-26T04:41:10Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T04:44:30Z", first_started_at: "2026-12-26T04:41:10Z", active_s: 200}
+prs:
+    - https://github.com/shllai/hexokit/pull/1527
+base_branch: main
+change_type_source: explicit
+true_impact:
+    added: 3252
+    deleted: 292
+    net: 2960
+    excluding:
+        added: 2568
+        deleted: 253
+        net: 2315
+    tests:
+        added: 1064
+        deleted: 20
+        net: 1044
+    computed_at: "2026-12-26T04:44:30Z"
+    computed_at_stage: ship
+summary: 'Orthogonal Autopilot execution contract, gate rejection, Autopilot-first dispatch with orphan safeguard, and Principle #7 Explainability'
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-26T04:44:30Z

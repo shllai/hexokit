@@ -75,7 +75,7 @@ func TestClearQueueTypesAndActions(t *testing.T) {
 		actions   []BlockerAction
 	}{
 		{"decision", "", planIssue("SHL-2", linear.KindDecision, linear.StateReady), BlockerDecision, []BlockerAction{BlockerAnswer, BlockerChart}},
-		{"gate", "", planIssue("SHL-2", linear.KindGate, linear.StateNeedsInput), BlockerGate, []BlockerAction{BlockerAnswer, BlockerCancel, BlockerChart}},
+		{"gate", "", planIssue("SHL-2", linear.KindGate, linear.StateNeedsInput), BlockerGate, []BlockerAction{BlockerAnswer, BlockerReject, BlockerChart}},
 		{"stuck build", "", planIssue("SHL-2", linear.KindBuild, linear.StateNeedsInput), BlockerStuckAgent, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}},
 		{"stuck research", "", planIssue("SHL-2", linear.KindResearch, linear.StateNeedsInput), BlockerStuckAgent, []BlockerAction{BlockerRetry, BlockerCancel, BlockerChart}},
 		{"no kind", "", planIssue("SHL-2", "", linear.StateNeedsInput), BlockerStuckAgent, []BlockerAction{BlockerCancel, BlockerChart}},
@@ -154,6 +154,9 @@ func TestBlockerParsers(t *testing.T) {
 	}
 	if got, err := ParseBlockerAction("retry"); err != nil || got != BlockerRetry {
 		t.Fatalf("ParseBlockerAction = %q, %v", got, err)
+	}
+	if got, err := ParseBlockerAction("reject"); err != nil || got != BlockerReject {
+		t.Fatalf("ParseBlockerAction(reject) = %q, %v", got, err)
 	}
 	if _, err := ParseBlockerAction("skip"); err == nil {
 		t.Fatal("skip is not a server action")

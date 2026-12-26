@@ -94,14 +94,28 @@ func (r *stepReader) Read(p []byte) (int, error) {
 
 func TestPlanClearCancelNeedsConfirmation(t *testing.T) {
 	fake, _ := clearRig(t)
-	// A decision offers no cancel, so its "x" asks again.
-	out := runSweep(t, "x\ns\nx\nn\nx\ny\n")
-	wantAll(t, out, "Cancel SHL-106 in Linear? [y/N]", "✓ SHL-106 Canceled", "1 cancelled (SHL-106) · 1 skipped (SHL-105)")
-	if strings.Contains(out, "Cancel SHL-105") {
-		t.Fatalf("cancel offered on a decision:\n%s", out)
+	fake.issues = append(fake.issues, &clearIssue{key: "SHL-110", kind: "build", state: "Needs Input"})
+	// Decision and gate offer no bare [x] cancel, so their "x" asks again;
+	// stuck_agent SHL-110 offers [x] cancel with [y/N] confirmation.
+	out := runSweep(t, "x\ns\nx\ns\nx\nn\nx\ny\n")
+	wantAll(t, out, "Cancel SHL-110 in Linear? [y/N]", "✓ SHL-110 Canceled", "1 cancelled (SHL-110) · 2 skipped (SHL-105, SHL-106)")
+	if strings.Contains(out, "Cancel SHL-105") || strings.Contains(out, "Cancel SHL-106") {
+		t.Fatalf("cancel offered on a decision or gate:\n%s", out)
 	}
-	if fake.find("SHL-106").state != "Canceled" || !slices.Equal(fake.writes, []string{"state"}) {
+	if fake.find("SHL-110").state != "Canceled" || !slices.Equal(fake.writes, []string{"state"}) {
+		t.Fatalf("state = %s writes = %v", fake.find("SHL-110").state, fake.writes)
+	}
+}
+
+func TestPlanClearRejectsGateWithReason(t *testing.T) {
+	fake, _ := clearRig(t)
+	out := runSweep(t, "s\nd\n\nd\nScope exceeds Q1 budget\n")
+	wantAll(t, out, "[d] reject", "reject reason > ", "✓ SHL-106 Canceled", "1 rejected (SHL-106) · 1 skipped (SHL-105)")
+	if fake.find("SHL-106").state != "Canceled" || !slices.Equal(fake.writes, []string{"comment", "state"}) {
 		t.Fatalf("state = %s writes = %v", fake.find("SHL-106").state, fake.writes)
+	}
+	if !strings.Contains(fake.find("SHL-106").comments[0], "- **Rejected:** Scope exceeds Q1 budget") {
+		t.Fatalf("comments = %v", fake.find("SHL-106").comments)
 	}
 }
 

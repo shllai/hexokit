@@ -11,10 +11,13 @@ import (
 	"hexokit/internal/operator"
 )
 
-// mergeAutoBarrier reports whether dep is a merge-auto queue item the
-// dependent must wait on until its PR merge is verified.
+// mergeAutoBarrier reports whether dep is a merge-auto PR queue item the
+// dependent must wait on until its PR merge is verified. Result-deliverable
+// predecessors produce no PR and never block on a PR merge.
 func mergeAutoBarrier(st *operator.State, it, dep operator.TrackedItem) bool {
-	return legacyQueueItem(st, it) && legacyQueueItem(st, dep) && modeOf(it) == operator.MergeModeMergeAuto && modeOf(dep) == operator.MergeModeMergeAuto
+	return legacyQueueItem(st, it) && legacyQueueItem(st, dep) &&
+		deliverableOf(dep) != DeliverableResult &&
+		modeOf(it) == operator.MergeModeMergeAuto && modeOf(dep) == operator.MergeModeMergeAuto
 }
 
 func fabPresent(repo string) (bool, error) {
@@ -28,11 +31,21 @@ func fabPresent(repo string) (bool, error) {
 	return fi.IsDir(), nil
 }
 
-// isPlainAgent reports whether the item is a change-less plain-agent item: a
-// task that was queued plain, or any task in a repo with no fab/. It has no
-// pipeline to finish and is done when its PR is ready.
+// isPlainAgent reports whether the item is a change-less plain-agent PR
+// item: a task that was queued plain (or runner=plain), or any task in a repo
+// with no fab/. It has no pipeline to finish and is done when its PR is ready.
+// Result-deliverable items never look for a PR.
 func isPlainAgent(st *operator.State, it operator.TrackedItem) (bool, error) {
 	if !legacyQueueItem(st, it) || operator.ScopeString(it.Scope, scopeTask) == "" || operator.ScopeString(it.Scope, "change") != "" {
+		return false, nil
+	}
+	if deliverableOf(it) == DeliverableResult {
+		return false, nil
+	}
+	switch runnerOf(it) {
+	case RunnerPlain:
+		return true, nil
+	case RunnerFab:
 		return false, nil
 	}
 	if scopeBool(it, scopePlain) {
