@@ -224,12 +224,13 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 		if en.DependsOn != nil && len(*en.DependsOn) > 0 {
 			return nil, operatorInvalid("entry %s: standalone autopilot depends_on queues are retired; use Linear Plan Machine blocks edges for multi-step DAGs", en.ID)
 		}
+		entryWS := ws
 		issueKey := ""
 		if pws, pkey, ok := operator.ParseAttemptID(en.ID); ok {
 			if e.env.Server != "" && pws != ws {
 				return nil, operatorInvalid("entry %s belongs to workspace %q, not %q", en.ID, pws, ws)
 			}
-			ws = pws
+			entryWS = pws
 			issueKey = pkey
 		} else if !itemIDRe.MatchString(en.ID) {
 			return nil, operatorInvalid("invalid id %q (letters, digits, '.', '_', '-', or plan:<ws>:<KEY>; at most 64)", en.ID)
@@ -266,7 +267,7 @@ func (e *engine) buildAttempts(ctx context.Context, st *operator.State, entries 
 		}
 		a := operator.Attempt{
 			ID:              en.ID,
-			Workspace:       ws,
+			Workspace:       entryWS,
 			IssueKey:        issueKey,
 			Group:           group,
 			Queue:           queueID,

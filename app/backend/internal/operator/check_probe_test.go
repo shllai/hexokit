@@ -120,3 +120,32 @@ func TestCheck_WatchShellProbeSuccessUnchangedAndChanged(t *testing.T) {
 		t.Error("must not be marked first")
 	}
 }
+
+func TestCheck_AttemptPRMergeFiresFreshDoneEvenIfAgentDoneAlreadyReported(t *testing.T) {
+	e := newCheckEnv(t)
+	e.seedAttempts(Attempt{
+		ID:        AttemptID(checkTestServer, "SHL-99"),
+		Workspace: checkTestServer,
+		IssueKey:  "SHL-99",
+		DoneAt:    strPtr(checkAdded),
+		Reported:  []string{condDone},
+		Escalated: map[string]interface{}{},
+		PR: &AttemptPR{
+			Number:     99,
+			RepoNWO:    "shllai/hexokit",
+			CheckEvery: "5m",
+			DoneWhen:   `state == "MERGED"`,
+			Then:       "merge-auto: ready and merge",
+			Last:       map[string]interface{}{"state": "OPEN"},
+		},
+		AddedAt: checkAdded, UpdatedAt: checkAdded,
+	})
+	e.probeJSON(`{"state":"MERGED","mergedAt":"2026-11-11T12:00:00Z","mergeable":"MERGEABLE","isDraft":false,"mergeStateStatus":"CLEAN"}`)
+
+	res := e.run()
+	wantKinds(t, "merged without intermediate open check", res.Changes, "plan:chk:SHL-99:changed", "plan:chk:SHL-99:done")
+	a := e.attempt("plan:chk:SHL-99")
+	if a.PR.Terminal != "merged" || len(a.Reported) != 1 || a.Reported[0] != condPRDone {
+		t.Fatalf("attempt = %+v", a)
+	}
+}

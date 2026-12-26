@@ -643,9 +643,6 @@ func indexOfWatch(watches []Watch, id string) int {
 // IndexOfAttempt returns the position of the attempt with id, or -1.
 func IndexOfAttempt(attempts []Attempt, id string) int { return indexOfAttempt(attempts, id) }
 
-// IndexOfWatch returns the position of the watch with id, or -1.
-func IndexOfWatch(watches []Watch, id string) int { return indexOfWatch(watches, id) }
-
 // watchDone reports whether the watch's done_when fires against its last
 // observed fields. A persisted done_at is durable evidence and wins.
 func watchDone(w Watch) bool {

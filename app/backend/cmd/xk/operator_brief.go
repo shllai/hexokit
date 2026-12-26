@@ -33,9 +33,9 @@ func newOperatorBriefCmd() *cobra.Command {
 		Use:   "brief [-L <server>] [--changed <id>[=<reason>]]... [--state <path>]",
 		Short: "Print the run brief for the operator's tracked items",
 		Long: `Print the brief a one-shot operator run is handed: the changed items with their
-dependency neighbours and notes, one line for every other tracked item, the run
-rules, and the exit contract. Only the brief is printed on stdout. The state
-file is only read; a missing file renders an empty ledger.
+notes, one line for every other tracked item, the run rules, and the exit
+contract. Only the brief is printed on stdout. The state file is only read; a
+missing file renders an empty ledger.
 
 With no --changed the What changed section says nothing was flagged, which is
 the manual-render form for checking what a run would see.

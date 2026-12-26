@@ -8,6 +8,7 @@ import (
 // Condition keys stored in Attempt.Reported / Watch.Reported.
 const (
 	condDone         = "done"
+	condPRDone       = "pr_done"
 	condPaneDeath    = "pane_death"
 	condPaneMismatch = "pane_mismatch"
 	condAgentExited  = "agent_exited"
@@ -87,12 +88,10 @@ func attemptConditions(a Attempt, pane []condDelta) []condDelta {
 					Failures: a.Failures, Paused: true,
 				}})
 			}
+		} else if a.PR != nil {
+			conds = append(conds, condDelta{condPRDone, CheckDelta{Kind: DeltaDone, ID: a.ID, Then: nullable(a.PR.Then)}})
 		} else {
-			var then *string
-			if a.PR != nil {
-				then = nullable(a.PR.Then)
-			}
-			conds = append(conds, condDelta{condDone, CheckDelta{Kind: DeltaDone, ID: a.ID, Then: then}})
+			conds = append(conds, condDelta{condDone, CheckDelta{Kind: DeltaDone, ID: a.ID}})
 		}
 	case a.Paused:
 		if a.Failures >= failurePauseCap {

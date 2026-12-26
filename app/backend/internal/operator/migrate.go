@@ -143,8 +143,22 @@ type legacySlugFiles struct {
 
 // MigrateLegacy performs a crash-safe, idempotent, one-time migration of
 // legacy `<slug>.yaml` and `<slug>.autopilot.yaml` files in statePath's
-// directory into state.yaml, guarded by `migrated_legacy: true`.
+// directory into state.yaml, guarded by `migrated_legacy: true`. When no
+// legacy files exist and state.yaml is absent, it returns immediately without
+// creating the operator directory, lock file, or state.yaml.
 func MigrateLegacy(statePath string) (MigrationResult, error) {
+	_, stateErr := os.Stat(statePath)
+	if stateErr != nil && !os.IsNotExist(stateErr) {
+		return MigrationResult{}, fmt.Errorf("cannot stat %s: %w", statePath, stateErr)
+	}
+	_, preSlugs, err := discoverLegacyFiles(filepath.Dir(statePath))
+	if err != nil {
+		return MigrationResult{}, err
+	}
+	if len(preSlugs) == 0 && os.IsNotExist(stateErr) {
+		return MigrationResult{StatePath: statePath, MigratedFiles: []string{}}, nil
+	}
+
 	if err := os.MkdirAll(filepath.Dir(statePath), dirMode); err != nil {
 		return MigrationResult{}, fmt.Errorf("cannot create %s: %w", filepath.Dir(statePath), err)
 	}
@@ -161,7 +175,16 @@ func MigrateLegacy(statePath string) (MigrationResult, error) {
 	if st.MigratedLegacy {
 		return MigrationResult{StatePath: statePath, SkippedAlready: true, MigratedFiles: []string{}}, nil
 	}
-	res, filesToRename, err := migrateLegacyIntoLocked(statePath, st)
+	discovered, slugs, err := discoverLegacyFiles(filepath.Dir(statePath))
+	if err != nil {
+		return MigrationResult{StatePath: statePath, MigratedFiles: []string{}}, err
+	}
+	if len(slugs) == 0 {
+		if _, statErr := os.Stat(statePath); os.IsNotExist(statErr) {
+			return MigrationResult{StatePath: statePath, MigratedFiles: []string{}}, nil
+		}
+	}
+	res, filesToRename, err := migrateDiscoveredLocked(statePath, st, discovered, slugs)
 	if err != nil {
 		return res, err
 	}
@@ -201,14 +224,6 @@ func migrateLegacyIfPresentLocked(statePath string, st *State) (MigrationResult,
 	}
 	res.MigratedFiles = finalizeMigratedFiles(filesToRename)
 	return res, true, nil
-}
-
-func migrateLegacyIntoLocked(statePath string, st *State) (MigrationResult, []string, error) {
-	discovered, slugs, err := discoverLegacyFiles(filepath.Dir(statePath))
-	if err != nil {
-		return MigrationResult{StatePath: statePath, MigratedFiles: []string{}}, nil, err
-	}
-	return migrateDiscoveredLocked(statePath, st, discovered, slugs)
 }
 
 func discoverLegacyFiles(dir string) (map[string]legacySlugFiles, []string, error) {

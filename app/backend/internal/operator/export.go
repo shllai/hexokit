@@ -10,10 +10,6 @@ import (
 // writing the file.
 var ErrNoWrite = errNoWrite
 
-// WatchDone reports whether the watch is done: a persisted done_at, or its
-// done_when holding against the last observed fields.
-func WatchDone(w Watch) bool { return watchDone(w) }
-
 // ScopeString reads a string scope value ("" for absent, null or non-string).
 func ScopeString(scope map[string]interface{}, key string) string { return scopeString(scope, key) }
 

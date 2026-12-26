@@ -328,3 +328,38 @@ watches:
 		t.Error("note-2 missing from state.yaml")
 	}
 }
+
+func TestMigrateLegacy_AbsentAndEmptyDirCreatesNothing(t *testing.T) {
+	t.Run("absent operator dir", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "operator")
+		statePath := filepath.Join(dir, HostStateFileName)
+		res, err := MigrateLegacy(statePath)
+		if err != nil {
+			t.Fatalf("MigrateLegacy: %v", err)
+		}
+		if res.MigratedAttempts != 0 || res.MigratedWatches != 0 || len(res.MigratedFiles) != 0 {
+			t.Fatalf("unexpected migration result: %+v", res)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("MigrateLegacy created operator dir %s (stat err = %v)", dir, err)
+		}
+	})
+
+	t.Run("empty operator dir", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "operator")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		statePath := filepath.Join(dir, HostStateFileName)
+		if _, err := MigrateLegacy(statePath); err != nil {
+			t.Fatalf("MigrateLegacy: %v", err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("MigrateLegacy created files in empty dir: %+v", entries)
+		}
+	})
+}

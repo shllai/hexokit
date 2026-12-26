@@ -347,6 +347,18 @@ func TestStateFileExists(t *testing.T) {
 	if !StateFileExists(context.Background(), testServer) {
 		t.Fatal("workspace watch exists in state.yaml")
 	}
+	if StateFileExists(context.Background(), "") {
+		t.Fatal("empty server must normalize to default and not match testServer")
+	}
+	if err := operator.Mutate(r.statePath, func(st *operator.State) error {
+		st.WorkspaceLastCheckAt[operator.DefaultServer] = "2026-11-12T10:00:00Z"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !StateFileExists(context.Background(), "") {
+		t.Fatal("empty server normalized to default must match WorkspaceLastCheckAt[default]")
+	}
 	statePathFn = func(context.Context, string) (string, error) { return "", errBoom }
 	if StateFileExists(context.Background(), testServer) {
 		t.Fatal("an unresolvable state path must read as absent")

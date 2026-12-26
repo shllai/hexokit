@@ -43,7 +43,7 @@ func newPlanTickCmd() *cobra.Command {
 		Long: `Run one pure, zero-LLM Plan Machine state-machine pass over a Linear Project:
 reconcile GitHub PRs and ## Result handoffs, promote unblocked human decisions
 to Needs Input, fail closed on Canceled blockers, and dispatch unblocked AI
-leaves to the workspace Autopilot engine with depends_on: [].
+leaves to the host Autopilot engine in state.yaml.
 
 With --dry-run, computes and prints every planned action without mutating
 Linear or spawning any workspace tabs.`,

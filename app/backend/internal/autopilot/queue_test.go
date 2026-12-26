@@ -156,3 +156,23 @@ func TestEnqueue_RejectsInvalidCombinations(t *testing.T) {
 		})
 	}
 }
+
+func TestEnqueue_PlanEntryDoesNotLeakWorkspaceToSubsequentEntries(t *testing.T) {
+	h := newHarness(t)
+	h.env.Server = ""
+	foo := newRepo(t, "foo")
+
+	rec := h.queue("",
+		Entry{ID: "plan:custom-ws:SHL-22", Repo: foo.Dir, Task: "first"},
+		Entry{ID: "adhoc-1", Repo: foo.Dir, Task: "second"},
+	)
+	if len(rec.Items) != 2 {
+		t.Fatalf("rec = %+v", rec)
+	}
+	if got := h.attempt("plan:custom-ws:SHL-22").Workspace; got != "custom-ws" {
+		t.Errorf("plan attempt workspace = %q, want custom-ws", got)
+	}
+	if got := h.attempt("adhoc-1").Workspace; got != operator.DefaultServer {
+		t.Errorf("subsequent non-plan attempt workspace = %q, want %q", got, operator.DefaultServer)
+	}
+}

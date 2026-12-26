@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -328,11 +329,30 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
-func TestUpdate_PaneScopeRecordsPID(t *testing.T) {
+func TestUpdate_PaneScopeRecordsPIDWithoutHoldingStateLock(t *testing.T) {
 	path := seededState(t, "")
 	stubSeams(t)
 	stubPanePID(t, 48213, nil)
 	mustAdd(t, path, AddSpec{ID: "a1", Workspace: "work", Kind: WatchKindPane})
+
+	prev := panePIDFn
+	panePIDFn = func(_ context.Context, paneID, server string) (int, error) {
+		if server != "work" {
+			t.Errorf("panePIDFn server = %q, want work", server)
+		}
+		// Prove state.yaml.lock is NOT held during the subprocess lookup.
+		lf, err := os.OpenFile(path+lockSuffix, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatalf("open lock: %v", err)
+		}
+		defer lf.Close()
+		if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			t.Fatalf("state.yaml.lock was held during panePIDFn lookup: %v", err)
+		}
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		return 48213, nil
+	}
+	t.Cleanup(func() { panePIDFn = prev })
 
 	if err := Update(context.Background(), path, UpdateSpec{ID: "a1", Scope: map[string]interface{}{"pane": "%7"}}); err != nil {
 		t.Fatalf("Update: %v", err)

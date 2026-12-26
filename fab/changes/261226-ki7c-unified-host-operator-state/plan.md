@@ -178,27 +178,27 @@ Concurrent operations against a single host `state.yaml` — parallel `Mutate`, 
 
 ### Phase 1: Core Unified State Schema & Store
 
-- [x] T001 Implement unified `version: 2` schema (`Attempt`, `AttemptPR`, `UpstreamResultSnapshot`, `Watch`, `WatchKind` + `ParseWatchKind`, `AttemptID`/`ParseAttemptID`/`WorktreeNameFor`, `State`) and host store (`HostStatePath`, `Load`, `Mutate`, `state.yaml.lock`, `0700`/`0600`, `fsatomic`) in `app/backend/internal/operator/schema.go` and `app/backend/internal/operator/store.go` with unit tests in `schema_test.go` and `store_test.go` <!-- R1, R2 -->
-- [x] T002 Implement one-time legacy migration (`WorkspaceFromSlug`, `MigrateLegacy`, lazy `Mutate` hook for `state.yaml`, `*.migrated` rename) and workspace GC (`GCWorkspace`, `GCStaleWorkspaces`, `DefaultStaleWorkspaceGrace`) in `app/backend/internal/operator/migrate.go` and `app/backend/internal/operator/gc.go` with full unit tests in `migrate_test.go` and `gc_test.go` <!-- R6, R7 -->
+- [x] T001 Implement unified `version: 2` schema (`Attempt`, `AttemptPR`, `UpstreamResultSnapshot`, `Watch`, `WatchKind` + `ParseWatchKind`, `AttemptID`/`ParseAttemptID`/`WorktreeNameFor`, `State`) and host store (`HostStatePath`, `Load`, `Mutate`, `state.yaml.lock`, `0700`/`0600`, `fsatomic`) in `app/backend/internal/operator/schema.go` and `app/backend/internal/operator/store.go` with unit tests in `schema_test.go` and `store_test.go` <!-- R1, R2 --> <!-- rework: remove unused IndexOfWatch helper (zero-call-sites) -->
+- [x] T002 Implement one-time legacy migration (`WorkspaceFromSlug`, `MigrateLegacy`, lazy `Mutate` hook for `state.yaml`, `*.migrated` rename) and workspace GC (`GCWorkspace`, `GCStaleWorkspaces`, `DefaultStaleWorkspaceGrace`) in `app/backend/internal/operator/migrate.go` and `app/backend/internal/operator/gc.go` with full unit tests in `migrate_test.go` and `gc_test.go` <!-- R6, R7 --> <!-- rework: guard MigrateLegacy to return early without creating operator/ or writing state.yaml when no legacy files exist and state.yaml is absent (fixes TestHomeMigrationPickupE2E and fab fallback) -->
 
 ### Phase 2: Operator Verbs, Check, Brief, and Autopilot Rewrite
 
-- [x] T003 Update `internal/operator` operations (`Add`, `Update`, `Observe`, `Remove`, `List`, `Show`, `AddNote`, `SetPaused`, `RecordRunEnd`, `RenderBrief`, `Adopt`, `export.go`, `scope.go`) to operate uniformly on `State.Attempts` and `State.Watches`, removing `DependsOn`/`unknown_dep`/`held` and retired kinds (`linear`/`slack`/`task`), in `app/backend/internal/operator/track.go`, `run_end.go`, `brief.go`, `adopt.go`, `export.go`, `scope.go` and update their tests and `testdata/` <!-- R2, R5, R8 -->
-- [x] T004 Rewrite `operator.Check`, `CheckAt`, `CheckHost`, and `PendingIdleRecheck` to observe both `Attempts` (pane diff + inline `Attempt.PR` shell probe with `retainUnknownMergeability`) and `Watches` (`pane`, `github-pr`, `shell`, `note`), recording `WorkspaceLastCheckAt`, in `app/backend/internal/operator/check.go`, `check_pane.go`, `check_probe.go`, `check_conditions.go` and update `check*_test.go` <!-- R4, R5 -->
-- [x] T005 Rewrite `internal/autopilot` to read/write `operator.Attempt` records directly in `state.yaml` with per-workspace pass lock (`pass-<ws>.lock`), removing `.autopilot.yaml`, `projected: true`, `X0`/`X1`, `pr_tracked` split (replacing with inline `Attempt.PR`), and standalone `depends_on` queues (D2) across `app/backend/internal/autopilot/autopilot.go`, `passlock.go`, `enginefile.go`, `migrate.go`, `queue.go`, `observe.go`, `gate.go`, `rules.go`, `execute.go`, `spawn.go`, `prtrack.go`, `rm.go`, `step.go`, `status.go`, `plan_done.go` and update all `app/backend/internal/autopilot/*_test.go` <!-- R3, R5 -->
+- [x] T003 Update `internal/operator` operations (`Add`, `Update`, `Observe`, `Remove`, `List`, `Show`, `AddNote`, `SetPaused`, `RecordRunEnd`, `RenderBrief`, `Adopt`, `export.go`, `scope.go`) to operate uniformly on `State.Attempts` and `State.Watches`, removing `DependsOn`/`unknown_dep`/`held` and retired kinds (`linear`/`slack`/`task`), in `app/backend/internal/operator/track.go`, `run_end.go`, `brief.go`, `adopt.go`, `export.go`, `scope.go` and update their tests and `testdata/` <!-- R2, R5, R8 --> <!-- rework: move recordPanePID out of Mutate in Update so no tmux subprocess runs under state.yaml.lock; remove unused WatchDone helper; update brief_rules.md for inline Attempt.PR -->
+- [x] T004 Rewrite `operator.Check`, `CheckAt`, `CheckHost`, and `PendingIdleRecheck` to observe both `Attempts` (pane diff + inline `Attempt.PR` shell probe with `retainUnknownMergeability`) and `Watches` (`pane`, `github-pr`, `shell`, `note`), recording `WorkspaceLastCheckAt`, in `app/backend/internal/operator/check.go`, `check_pane.go`, `check_probe.go`, `check_conditions.go` and update `check*_test.go` <!-- R4, R5 --> <!-- rework: use distinct condition key for inline PR terminal done vs agent done in attemptConditions so PR-merged DeltaDone is never suppressed -->
+- [x] T005 Rewrite `internal/autopilot` to read/write `operator.Attempt` records directly in `state.yaml` with per-workspace pass lock (`pass-<ws>.lock`), removing `.autopilot.yaml`, `projected: true`, `X0`/`X1`, `pr_tracked` split (replacing with inline `Attempt.PR`), and standalone `depends_on` queues (D2) across `app/backend/internal/autopilot/autopilot.go`, `passlock.go`, `enginefile.go`, `migrate.go`, `queue.go`, `observe.go`, `gate.go`, `rules.go`, `execute.go`, `spawn.go`, `prtrack.go`, `rm.go`, `step.go`, `status.go`, `plan_done.go` and update all `app/backend/internal/autopilot/*_test.go` <!-- R3, R5 --> <!-- rework: fix buildAttempts loop-outer ws mutation bug in queue.go (use per-iteration entryWS) -->
 
 ### Phase 3: Consumer Integration Across Backend, API, and CLI
 
 - [x] T006 Update `internal/planmachine` (`prompt.go`, `tick.go`, `tick_test.go`, `tick_retry_test.go`) and `app/backend/cmd/xk/plan_tick.go` to use canonical `operator.AttemptID(workspace, issueKey)` (`plan:<ws>:<KEY>`) and `operator.HostStatePath()` <!-- R2, R8 -->
-- [x] T007 Update `internal/operatorloop` (`runner.go`, `exec.go`, `judgment.go`, `idle_recheck.go`, `seed.go`, `notes.go` and `*_test.go`) to read/write `operator.HostStatePath()`, evaluate `Attempt` + inline-PR judgment directly without `.autopilot.yaml` side-reads, and check workspace presence in `StateFileExists` <!-- R4, R8 -->
+- [x] T007 Update `internal/operatorloop` (`runner.go`, `exec.go`, `judgment.go`, `idle_recheck.go`, `seed.go`, `notes.go` and `*_test.go`) to read/write `operator.HostStatePath()`, evaluate `Attempt` + inline-PR judgment directly without `.autopilot.yaml` side-reads, and check workspace presence in `StateFileExists` <!-- R4, R8 --> <!-- rework: normalize server via operator.ServerLabel(server) in StateFileExists -->
 - [x] T008 [P] Update tolerant display reader, session projection, notes API, and server-kill GC hook in `app/backend/internal/cron/watchlist.go`, `app/backend/internal/cron/ticker.go` (`LoopGC` seam), `app/backend/internal/sessions/operatorstate.go`, `app/backend/api/operator_notes.go`, `app/backend/api/servers.go`, `app/backend/api/router.go` and their `*_test.go` files <!-- R6, R8 -->
 - [x] T009 [P] Update `internal/ghhooks` (`source.go`, `match.go`, `match_test.go`, `receiver_test.go`) to load single host `state.yaml` and match `Attempt` (inline `PR` + repo/branch) and `Watch` (`github-pr` + `pane`) entries per live server <!-- R8 -->
-- [x] T010 Update CLI doors and daemon wiring in `app/backend/cmd/xk/operator_track.go`, `operator_check.go`, `operator_brief.go`, `operator_adopt.go`, `operator_autopilot.go`, `operator_autopilot_admin.go`, `operator_run_exec.go`, `cron_operator_loop.go`, `serve.go` (startup `MigrateLegacy`, `LoopGC` wiring), `docs/site/skill/operator.md` + `scripts/sync-skill.sh` (`app/backend/cmd/xk/skill/operator.md`), and all `cmd/xk/*_test.go` <!-- R5, R6, R7, R8 -->
+- [x] T010 Update CLI doors and daemon wiring in `app/backend/cmd/xk/operator_track.go`, `operator_check.go`, `operator_brief.go`, `operator_adopt.go`, `operator_autopilot.go`, `operator_autopilot_admin.go`, `operator_run_exec.go`, `cron_operator_loop.go`, `serve.go` (startup `MigrateLegacy`, `LoopGC` wiring), `docs/site/skill/operator.md` + `scripts/sync-skill.sh` (`app/backend/cmd/xk/skill/operator.md`), and all `cmd/xk/*_test.go` <!-- R5, R6, R7, R8 --> <!-- rework: clean stale prose in operator_autopilot.go, operator_brief.go, plan_tick.go and verify TestHomeMigrationPickupE2E -->
 
 ### Phase 4: Concurrency / Race Suite & Full Backend Qualification
 
 - [x] T011 Add dedicated multi-workspace `-race` concurrency tests in `app/backend/internal/operator/race_test.go` and `app/backend/internal/autopilot/race_test.go` exercising concurrent `Mutate`, `Load`, `CheckAt`, `AddNote`, `RecordRunEnd`, `GCWorkspace`, and parallel multi-workspace `autopilot.Step` against one shared `state.yaml` <!-- R1, R9 -->
-- [x] T012 Run `just lint` and `just test-backend` (which runs `go test -race ./...`) and `just test-demo` (if CLI demos touch operator commands), fixing any remaining lint, `exhaustive`, or test failures <!-- R8, R9 -->
+- [x] T012 Run `just lint` and `just test-backend` (which runs `go test -race ./...`) and `just test-demo` (if CLI demos touch operator commands), fixing any remaining lint, `exhaustive`, or test failures <!-- R8, R9 --> <!-- rework: verify TestHomeMigrationPickupE2E, just lint, and full affected -race tests green -->
 
 ## Execution Order
 
@@ -212,54 +212,63 @@ Concurrent operations against a single host `state.yaml` — parallel `Mutate`, 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `operator.HostStatePath()` resolves `$XDG_STATE_HOME/hexokit/operator/state.yaml`; dir mode `0700`, file/lock mode `0600`; `Mutate` locks `state.yaml.lock`, re-reads inside lock, writes via `fsatomic.WriteFile`; `Load` is lock-free
-- [ ] A-002 R2: `state.yaml` (`version: 2`) persists typed `attempts` (keyed `plan:<ws>:<KEY>` with all required crash/retry guards, `upstream_results`, inline `pr`, `reported`, `quiet`, `answered_note_at`, `notes`) and `watches` (`WatchKind` closed set: `pane`, `github-pr`, `shell`, `note` with optional `workspace`), plus `WorktreeNameFor` producing git-safe `plan-<lower(KEY)>`
-- [ ] A-003 R3: `internal/autopilot` reads/writes `Attempt` records directly in `state.yaml` using per-workspace pass lock `pass-<ws>.lock`, populates inline `Attempt.PR` in `Q1`, and creates zero `.autopilot.yaml` or synthetic `pr-<n>` watch items
-- [ ] A-004 R4: `operator.Check`, `CheckAt`, `CheckHost`, and `PendingIdleRecheck` observe `Attempts` (pane diff + inline `Attempt.PR` probe with `retainUnknownMergeability`) and `Watches`, persisting `WorkspaceLastCheckAt` in one atomic `Mutate`
-- [ ] A-005 R5: Standalone multi-step `depends_on` queues are rejected in `autopilot.Enqueue` (`*operator.InvalidError` naming Linear Plan Machine) and removed from `Watch` schema, `Check`, and `xk operator track` CLI/skill
-- [ ] A-006 R6: `GCWorkspace` (wired to `handleServerKill`) and `GCStaleWorkspaces` (wired to `cron.Deps.LoopGC` with fail-closed behavior and grace window) remove retired workspace entries while preserving live workspaces and host-wide (`workspace: ""`) watches
-- [ ] A-007 R7: `MigrateLegacy` bijectively inverts `FabOperatorSlug` via `WorkspaceFromSlug`, merges legacy `<slug>.autopilot.yaml` + `<slug>.yaml` (folding `pr_tracked` into `Attempt.PR`, normalizing `plan-<key>` → `plan:<ws>:<KEY>`, skipping retired kinds with warnings), writes `state.yaml` atomically with `migrated_legacy: true`, then renames migrated files to `*.migrated`
-- [ ] A-008 R8: `internal/planmachine`, `internal/operatorloop`, `internal/cron/watchlist.go`, `internal/sessions`, `internal/ghhooks`, `api/operator_notes.go`, `api/servers.go`, and `cmd/xk` all operate on unified `state.yaml` with `just test-backend` and `TestSkillTopicCommandsResolve` passing
-- [ ] A-009 R9: Dedicated multi-workspace concurrency tests pass under `go test -race` (`just test-backend`) with zero races or lost writes
+- [x] A-001 R1: `operator.HostStatePath()` resolves `$XDG_STATE_HOME/hexokit/operator/state.yaml`; dir mode `0700`, file/lock mode `0600`; `Mutate` locks `state.yaml.lock`, re-reads inside lock, writes via `fsatomic.WriteFile`; `Load` is lock-free
+- [x] A-002 R2: `state.yaml` (`version: 2`) persists typed `attempts` (keyed `plan:<ws>:<KEY>` with all required crash/retry guards, `upstream_results`, inline `pr`, `reported`, `quiet`, `answered_note_at`, `notes`) and `watches` (`WatchKind` closed set: `pane`, `github-pr`, `shell`, `note` with optional `workspace`), plus `WorktreeNameFor` producing git-safe `plan-<lower(KEY)>`
+- [x] A-003 R3: `internal/autopilot` reads/writes `Attempt` records directly in `state.yaml` using per-workspace pass lock `pass-<ws>.lock`, populates inline `Attempt.PR` in `Q1`, and creates zero `.autopilot.yaml` or synthetic `pr-<n>` watch items
+- [x] A-004 R4: `operator.Check`, `CheckAt`, `CheckHost`, and `PendingIdleRecheck` observe `Attempts` (pane diff + inline `Attempt.PR` probe with `retainUnknownMergeability`) and `Watches`, persisting `WorkspaceLastCheckAt` in one atomic `Mutate`
+- [x] A-005 R5: Standalone multi-step `depends_on` queues are rejected in `autopilot.Enqueue` (`*operator.InvalidError` naming Linear Plan Machine) and removed from `Watch` schema, `Check`, and `xk operator track` CLI/skill
+- [x] A-006 R6: `GCWorkspace` (wired to `handleServerKill`) and `GCStaleWorkspaces` (wired to `cron.Deps.LoopGC` with fail-closed behavior and grace window) remove retired workspace entries while preserving live workspaces and host-wide (`workspace: ""`) watches
+- [x] A-007 R7: `MigrateLegacy` bijectively inverts `FabOperatorSlug` via `WorkspaceFromSlug`, merges legacy `<slug>.autopilot.yaml` + `<slug>.yaml` (folding `pr_tracked` into `Attempt.PR`, normalizing `plan-<key>` → `plan:<ws>:<KEY>`, skipping retired kinds with warnings), writes `state.yaml` atomically with `migrated_legacy: true`, then renames migrated files to `*.migrated`
+- [x] A-008 R8: `internal/planmachine`, `internal/operatorloop`, `internal/cron/watchlist.go`, `internal/sessions`, `internal/ghhooks`, `api/operator_notes.go`, `api/servers.go`, and `cmd/xk` all operate on unified `state.yaml` with `just test-backend` and `TestSkillTopicCommandsResolve` passing
+- [x] A-009 R9: Dedicated multi-workspace concurrency tests pass under `go test -race` (`just test-backend`) with zero races or lost writes
 
 ### Behavioral Correctness
 
-- [ ] A-010 R3: `autopilot` rule table has strictly `Q1`–`Q5` with zero unmatched reachable states (verified by table test)
-- [ ] A-011 R4: Inline `Attempt.PR` field changes (e.g. `mergeStateStatus` → `DIRTY`, `state` → `MERGED`) emit `DeltaChanged`/`DeltaDone` under `plan:<ws>:<KEY>` and route through `operatorloop.judgmentSet` using the attempt's own `auto_merge`/`merge_mode`
-- [ ] A-012 R7: Re-running `MigrateLegacy` after `migrated_legacy: true` is a zero-write no-op and never clobbers existing IDs in `state.yaml`
+- [x] A-010 R3: `autopilot` rule table has strictly `Q1`–`Q5` with zero unmatched reachable states (verified by table test)
+- [x] A-011 R4: Inline `Attempt.PR` field changes (e.g. `mergeStateStatus` → `DIRTY`, `state` → `MERGED`) emit `DeltaChanged`/`DeltaDone` under `plan:<ws>:<KEY>` and route through `operatorloop.judgmentSet` using the attempt's own `auto_merge`/`merge_mode`
+- [x] A-012 R7: Re-running `MigrateLegacy` after `migrated_legacy: true` is a zero-write no-op and never clobbers existing IDs in `state.yaml`
 
 ### Removal Verification
 
-- [ ] A-013 R3: No code path reads or writes `.autopilot.yaml`; `projected: true`, `X0`, `X1`, `engineView`, `overlayPaneFacts`, `upsertProjection`, `removeProjection`, and `pr_tracked` split are completely removed
-- [ ] A-014 R5: `QueueHeld`, `observeReadiness`, `mergeAutoBarrier`, `depPRExists`, `depMerged`, `unknown_dep`, `--depends-on`, and retired watch kinds (`linear`, `slack`, `task`) are removed from active schema and CLI surface
+- [x] A-013 R3: No code path reads or writes `.autopilot.yaml`; `projected: true`, `X0`, `X1`, `engineView`, `overlayPaneFacts`, `upsertProjection`, `removeProjection`, and `pr_tracked` split are completely removed
+- [x] A-014 R5: `QueueHeld`, `observeReadiness`, `mergeAutoBarrier`, `depPRExists`, `depMerged`, `unknown_dep`, `--depends-on`, and retired watch kinds (`linear`, `slack`, `task`) are removed from active schema and CLI surface
 
 ### Scenario Coverage
 
-- [ ] A-015 R2, R3: Plan Machine dispatch + retry (`RemoveDead`/`RemoveRetryable`) + upstream drift detection exercised end-to-end with `plan:<ws>:<KEY>` keys and safe `plan-<lower(KEY)>` worktree names
-- [ ] A-016 R6: Both immediate retirement (`GCWorkspace` on server kill) and background grace-window expiry + transient-reappearance reset (`GCStaleWorkspaces`) are covered by unit tests
-- [ ] A-017 R7: Legacy migration covers multi-workspace pairs, `pr_tracked` folding (`pr-<n>`, `merged`, `closed`), projection note/quiet/reported preservation, cross-workspace ID collision disambiguation, corrupt-file resilience, and idempotent re-runs
+- [x] A-015 R2, R3: Plan Machine dispatch + retry (`RemoveDead`/`RemoveRetryable`) + upstream drift detection exercised end-to-end with `plan:<ws>:<KEY>` keys and safe `plan-<lower(KEY)>` worktree names
+- [x] A-016 R6: Both immediate retirement (`GCWorkspace` on server kill) and background grace-window expiry + transient-reappearance reset (`GCStaleWorkspaces`) are covered by unit tests
+- [x] A-017 R7: Legacy migration covers multi-workspace pairs, `pr_tracked` folding (`pr-<n>`, `merged`, `closed`), projection note/quiet/reported preservation, cross-workspace ID collision disambiguation, corrupt-file resilience, and idempotent re-runs
 
 ### Edge Cases & Error Handling
 
-- [ ] A-018 R1, R6: `GCStaleWorkspaces` is never called on `ListServers` failure; `operator.Check` errors cleanly on dead tmux server without fabricating `pane_death`
-- [ ] A-019 R2, R5: Invalid `WatchKind`, invalid `AttemptID`/workspace name, colliding IDs across `attempts` and `watches`, and non-empty `depends_on` return `*operator.InvalidError` (CLI exit 2) with zero state written
+- [x] A-018 R1, R6: `GCStaleWorkspaces` is never called on `ListServers` failure; `operator.Check` errors cleanly on dead tmux server without fabricating `pane_death`
+- [x] A-019 R2, R5: Invalid `WatchKind`, invalid `AttemptID`/workspace name, colliding IDs across `attempts` and `watches`, and non-empty `depends_on` return `*operator.InvalidError` (CLI exit 2) with zero state written
 
 ### Code Quality
 
-- [ ] A-020 Pattern consistency: New code follows naming, error-handling, and package conventions of surrounding Go packages (`internal/operator`, `internal/autopilot`)
-- [ ] A-021 Closed-set types: `WatchKind` (and any new closed enum) is a named Go type with constants and `Parse*` function; switches pass `exhaustive` (`just lint`)
-- [ ] A-022 No unnecessary duplication: Existing utilities (`internal/fsatomic`, `internal/filelock`, `internal/apphome`, `internal/validate`, `internal/tmux`) reused rather than duplicated
-- [ ] A-023 Comment discipline: Comments explain invariants and non-obvious "why" without narrating lines or citing change IDs / PR numbers
+- [x] A-020 Pattern consistency: New code follows naming, error-handling, and package conventions of surrounding Go packages (`internal/operator`, `internal/autopilot`)
+- [x] A-021 Closed-set types: `WatchKind` (and any new closed enum) is a named Go type with constants and `Parse*` function; switches pass `exhaustive` (`just lint`)
+- [x] A-022 No unnecessary duplication: Existing utilities (`internal/fsatomic`, `internal/filelock`, `internal/apphome`, `internal/validate`, `internal/tmux`) reused rather than duplicated
+- [x] A-023 Comment discipline: Comments explain invariants and non-obvious "why" without narrating lines or citing change IDs / PR numbers
 
 ### Security
 
-- [ ] A-024 R1: All subprocess calls (`git`, `gh`, `wt`, `tmux`) use `exec.CommandContext` with explicit argv slices and timeouts — zero shell strings; workspace names and branch names are validated before reaching paths or argv; state dir is `0700` and state/lock files are `0600`
+- [x] A-024 R1: All subprocess calls (`git`, `gh`, `wt`, `tmux`) use `exec.CommandContext` with explicit argv slices and timeouts — zero shell strings; workspace names and branch names are validated before reaching paths or argv; state dir is `0700` and state/lock files are `0600`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/operator/schema.go:61` (`KindNames`) — legacy constant alias for `WatchKindNames` with zero remaining call sites in the repository
+- `app/backend/internal/autopilot/enginefile.go:56,82-89,106` (`QueueSnapshotItem.PRTracked`) — legacy string field synthesizing `"pr-<n>"` / terminal PR status on `QueueSnapshotItem` with zero readers now that `QueueSnapshotItem.PR` carries `*operator.AttemptPR`
+
+## Deferred Findings
+
+- should-fix — `app/backend/cmd/xk/operator_track.go:630-632` — `xk operator track list --json` returns only `watches` (dropping `attempts`), whereas human `list` prints both attempts and watches
 
 ## Assumptions
 

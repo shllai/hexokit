@@ -324,12 +324,35 @@ type UpdateSpec struct {
 }
 
 // Update changes a watch's cadence, predicate, then, or scope. A scope.pane
-// change re-records the pane_pid fingerprint in the same mutation. scope.memo
-// merges per key.
+// change resolves the pane_pid fingerprint before acquiring state.yaml.lock
+// so no subprocess runs while holding the lock. scope.memo merges per key.
 func Update(ctx context.Context, path string, spec UpdateSpec) error {
 	if spec.DoneWhen != nil && *spec.DoneWhen != "" {
 		if _, err := Parse(*spec.DoneWhen); err != nil {
 			return invalidf("invalid --done-when: %v", err)
+		}
+	}
+	var preResolvedPID interface{}
+	hasPreResolvedPID := false
+	if spec.Scope != nil {
+		if err := validateMemo(spec.Scope); err != nil {
+			return err
+		}
+		if _, touched := spec.Scope["pane"]; touched {
+			pidServer := spec.Server
+			if pidServer == "" {
+				loaded, err := Load(path)
+				if err != nil {
+					return err
+				}
+				if idx := indexOfWatch(loaded.Watches, spec.ID); idx >= 0 {
+					pidServer = loaded.Watches[idx].Workspace
+				}
+			}
+			tmp := map[string]interface{}{"pane": spec.Scope["pane"]}
+			recordPanePID(ctx, pidServer, tmp)
+			preResolvedPID = tmp["pane_pid"]
+			hasPreResolvedPID = true
 		}
 	}
 	return Mutate(path, func(st *State) error {
@@ -361,16 +384,9 @@ func Update(ctx context.Context, path string, spec UpdateSpec) error {
 			}
 		}
 		if spec.Scope != nil {
-			if err := validateMemo(spec.Scope); err != nil {
-				return err
-			}
 			scope := mergeScope(w.Scope, spec.Scope)
-			if _, touched := spec.Scope["pane"]; touched {
-				pidServer := spec.Server
-				if pidServer == "" {
-					pidServer = w.Workspace
-				}
-				recordPanePID(ctx, pidServer, scope)
+			if hasPreResolvedPID {
+				scope["pane_pid"] = preResolvedPID
 			}
 			w.Scope = scope
 		}

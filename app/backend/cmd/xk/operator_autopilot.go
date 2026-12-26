@@ -185,21 +185,19 @@ Exit codes:
 
 	stepCmd := &cobra.Command{
 		Use:   "step [--dry-run] [--all] [--json]",
-		Short: "Advance every queue one idempotent pass",
-		Long: `Run one pass over the server's queue items: observe, derive each item's
-status, pick at most one rule row per item, and execute the chosen actions. A
-queue item whose completion is observed is recorded done; a pending item whose
-dependencies are satisfied is spawned; a dead pane is respawned once. No call
-waits for CI or a merge; call step again later.
+		Short: "Advance workspace attempts one idempotent pass",
+		Long: `Run one pass over the workspace's attempts in state.yaml: observe, derive each
+attempt's status, pick at most one rule row per attempt (Q1-Q5), and execute
+the chosen actions. An attempt whose completion is observed is recorded done; a
+pending attempt is spawned; a dead pane is respawned once. No call waits for CI
+or a merge; call step again later.
 
-A merge-auto item waits until its predecessor is done and that predecessor's PR
-reads merged. A same-repo successor of an item with no stop_stage waits until the
-predecessor's PR exists. When an item is done, step tracks its branch's open PR
-as a github-pr ledger item (pr-<n>) in every mode. The merge-auto mode projects
-merge guidance. The cherry-pick-ladder and stacked-prs modes project guidance
-to watch for conflicts and red checks. The operator run handles PR actions.
+When an attempt is done, step records its branch's open PR inline on the
+attempt's pr field in every mode. Merge-auto sets merge guidance;
+cherry-pick-ladder and stacked-prs set watch guidance for routing conflicts and
+red checks. The operator run handles PR actions.
 
-step takes the per-server pass lock (a --dry-run does not). If another pass
+step takes the per-workspace pass lock (a --dry-run does not). If another pass
 holds it, step does nothing, prints "busy" and exits 0.
 
 The output lists actions taken (spawned, respawned, cherry-picked, paused, done,
@@ -256,20 +254,17 @@ Exit codes:
 
 	statusCmd := &cobra.Command{
 		Use:   "status [--all] [--json]",
-		Short: "Show queue items with their derived status",
-		Long: `Queue view: per item the derived status (done, paused, skipped, held,
-pending, spawn-unknown, spawned, dead), mode, repo and branch. Status writes
-nothing, takes no pass lock and reports no escalations. It lists queue items
-only; PRs are read with xk operator track list.
+		Short: "Show workspace attempts with their derived status",
+		Long: `Attempt view: per item the derived status (done, paused, skipped, pending,
+spawn-unknown, spawned, dead), mode, repo and branch. Status writes nothing,
+takes no pass lock and reports no escalations.
 
 Statuses are derived by the same observe and derive stages as step, so status
-makes read-only GitHub calls: whether a same-repo dependency's PR exists (a
-dependency with no PR yet is simply held), whether a merge-auto predecessor's PR
-is merged, and a plain agent's PR state. The Queue Completion Summary (shown
-when every item is done) reads each PR link. If a gh lookup fails, the failures
-are printed as plain text, nothing else is listed in the human view, and the
-command exits 1; with --json the envelope reports ok:false with that error and
-still carries the items it derived.
+makes read-only GitHub calls for plain-agent PR readiness and the Queue
+Completion Summary (shown when every attempt is done). If a gh lookup fails,
+the failures are printed as plain text, nothing else is listed in the human
+view, and the command exits 1; with --json the envelope reports ok:false with
+that error and still carries the items it derived.
 
 Flags:
   -L, --server    tmux server (default: the caller's own server from $TMUX)
