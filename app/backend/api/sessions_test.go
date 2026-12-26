@@ -26,10 +26,14 @@ type mockSessionFetcher struct {
 	// calls counts FetchSessions invocations (handlers that must resolve
 	// everything from ONE fetch assert on it).
 	calls int
+	// mu guards calls: plan routes read workspaces concurrently.
+	mu sync.Mutex
 }
 
 func (m *mockSessionFetcher) FetchSessions(ctx context.Context, server string) ([]sessions.ProjectSession, error) {
+	m.mu.Lock()
 	m.calls++
+	m.mu.Unlock()
 	return m.result, m.err
 }
 

@@ -231,6 +231,8 @@ type EffectiveSpec struct {
 	// Detached passes `-d` to `tmux new-window` so the session's active window
 	// stays unchanged (used when creating split tiles alongside an active tab).
 	Detached bool
+	// PlanIssue links the new window to a plan issue; see Options.PlanIssue.
+	PlanIssue string
 }
 
 // Result is the outcome of a single spawned window, returned by Spawn for the
@@ -350,6 +352,10 @@ type Options struct {
 	// Detached passes `-d` to `tmux new-window` so tmux does not switch the
 	// session's active window away from the host tab.
 	Detached bool
+	// PlanIssue links the new window to a plan issue as it is created, so a
+	// window that outlives a failed spawn is already linked. It cannot be
+	// combined with Detached.
+	PlanIssue string
 }
 
 // isCheckout reports whether opts requests checkout (non-isolated) mode.
@@ -424,6 +430,16 @@ func SpawnObserved(ctx context.Context, opts Options, prepare func(context.Conte
 	if kind == SpawnKindShell {
 		if opts.Task != "" || opts.RiffPreset != "" || opts.Role != "" || opts.AgentPreset != "" || approval != "" || opts.Chat != "" || opts.ChatMode != "" {
 			return Result{}, ValidationErr("xk riff: shell spawn cannot carry task, preset, role, approval, or chat")
+		}
+	}
+
+	if opts.PlanIssue != "" {
+		if msg := validate.ValidateIssueKey(opts.PlanIssue); msg != "" {
+			return Result{}, ValidationErr("xk riff: %s", msg)
+		}
+		// The link targets the sequence's current window, which -d leaves alone.
+		if opts.Detached {
+			return Result{}, ValidationErr("xk riff: a plan issue cannot be linked to a detached spawn")
 		}
 	}
 
@@ -517,6 +533,7 @@ func SpawnObserved(ctx context.Context, opts Options, prepare func(context.Conte
 		spec.AgentPreset = opts.AgentPreset
 	}
 	spec.Detached = opts.Detached
+	spec.PlanIssue = opts.PlanIssue
 	spec.Server = opts.Server
 	spec.Session = opts.Session
 	spec.RepoRoot = opts.RepoRoot
@@ -624,7 +641,9 @@ func SpawnObserved(ctx context.Context, opts Options, prepare func(context.Conte
 
 	name, windowID, paneID, err := spawnRiffReturningName(ctx, windowRoot, spec, created)
 	if err != nil {
-		return Result{}, err
+		// The ids name a window opened before the failure, if any, so the
+		// caller can remove it.
+		return Result{WindowID: windowID, PaneID: paneID}, err
 	}
 	// Typed-mode task delivery is fire-and-forget on the daemon path: the HTTP
 	// response must not block on agent boot (deliver.go).
@@ -997,7 +1016,7 @@ func spawnRiffReturningName(ctx context.Context, worktreePath string, spec Effec
 
 	paneID, err := runTmuxNewWindowCapturePaneID(ctx, spec, buildNewWindowCaptureArgs(worktreePath, resolvedName, spec))
 	if err != nil {
-		return resolvedName, "", "", err
+		return resolvedName, "", paneID, err
 	}
 	stampAgentPreset(ctx, spec, paneID)
 
@@ -1020,12 +1039,12 @@ func spawnRiffReturningName(ctx context.Context, worktreePath string, spec Effec
 	}
 	for _, argv := range rest {
 		if err := runTmuxArgv(ctx, spec, argv); err != nil {
-			return resolvedName, "", "", err
+			return resolvedName, "", paneID, err
 		}
 	}
 
 	if err := runTmuxArgv(ctx, spec, []string{"select-pane", "-t", paneID}); err != nil {
-		return resolvedName, "", "", err
+		return resolvedName, "", paneID, err
 	}
 
 	// Best-effort window-id resolution from the captured pane id, for the HTTP
@@ -1063,14 +1082,22 @@ func resolveWindowIDFromPane(parent context.Context, spec EffectiveSpec, paneID 
 
 // runTmuxNewWindowCapturePaneID runs `tmux new-window -P -F '#{pane_id}' …` and
 // returns the captured pane id (trimmed). SubprocessErr on failure/timeout/empty
-// stdout. Uses tmux.RunOutput so stderr is excluded from the parsed id.
+// stdout. Stderr is excluded from the parsed id.
+//
+// With a plan issue the argv goes on to link the window. If that later command
+// fails, the pane id comes back with the error so the caller can remove the
+// window. On a timeout no id comes back and the window stays, linked.
 func runTmuxNewWindowCapturePaneID(parent context.Context, spec EffectiveSpec, argv []string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, TmuxTimeout)
 	defer cancel()
 
-	stdout, err := tmux.RunOutput(ctx, tmuxArgv(spec, argv...), tmux.RunOpts{Env: childEnv(spec)})
+	stdout, err := tmux.RunOutputPartial(ctx, tmuxArgv(spec, argv...), tmux.RunOpts{Env: childEnv(spec)})
 	if err != nil {
-		return "", SubprocessErr("xk riff: tmux new-window failed: %v", err)
+		var left string
+		if id, perr := parsePaneID(string(stdout)); perr == nil && spec.PlanIssue != "" && ctx.Err() == nil && tmux.ValidPaneID(id) {
+			left = id
+		}
+		return left, SubprocessErr("xk riff: tmux new-window failed: %v", err)
 	}
 	id, parseErr := parsePaneID(string(stdout))
 	if parseErr != nil {

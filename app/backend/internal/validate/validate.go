@@ -760,6 +760,30 @@ var runIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}-[a-z0-9]{4}$`)
 // is checked before it reaches a path, a tmux argv, or the busy signal.
 func ValidRunID(id string) bool { return runIDPattern.MatchString(id) }
 
+// planIDPattern covers a Linear project's 12-character slugId and its UUID.
+var planIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// issueKeyPattern is Linear's issue identifier form, e.g. "SHL-8".
+var issueKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+
+// ValidatePlanID validates a Linear project id or slugId taken from a request.
+// Returns empty string if valid, error message if invalid.
+func ValidatePlanID(id string) string {
+	if !planIDPattern.MatchString(id) {
+		return "Plan id must be 1-64 letters, digits or hyphens"
+	}
+	return ""
+}
+
+// ValidateIssueKey validates a Linear issue identifier taken from a request.
+// Returns empty string if valid, error message if invalid.
+func ValidateIssueKey(key string) string {
+	if !issueKeyPattern.MatchString(key) {
+		return "Issue key must look like TEAM-123"
+	}
+	return ""
+}
+
 // MaxGitRefLength bounds a user-supplied git ref, branch, or tag name passed
 // to `wt create` / `git`.
 const MaxGitRefLength = 256

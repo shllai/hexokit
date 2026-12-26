@@ -88,37 +88,10 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 		pol.Authority, pol.MergeMode, g.Project.URL)
 
 	// 2. This Issue's Brief
-	fmt.Fprintf(&b, "\n## Issue Brief: %s — %s\n", iss.Identifier, iss.Title)
-	fmt.Fprintf(&b, "- Kind: `%s`\n", iss.Kind)
-	if iss.Repo != "" {
-		fmt.Fprintf(&b, "- Repo: `%s`\n", iss.Repo)
-	}
-	if iss.URL != "" {
-		fmt.Fprintf(&b, "- Issue URL: %s\n", iss.URL)
-	}
-	if desc := strings.TrimSpace(iss.Description); desc != "" {
-		fmt.Fprintf(&b, "\n%s\n", desc)
-	}
+	writeIssueBrief(&b, iss)
 
 	// 3. Direct Upstream ## Result Comments
-	byKey := make(map[string]linear.Issue, len(g.Issues))
-	for _, it := range g.Issues {
-		byKey[it.Identifier] = it
-	}
-	if len(iss.BlockedBy) > 0 {
-		fmt.Fprintf(&b, "\n## Direct Upstream Results\n")
-		for _, depKey := range iss.BlockedBy {
-			dep, ok := byKey[depKey]
-			if !ok {
-				continue
-			}
-			if dep.Result != nil && strings.TrimSpace(dep.Result.Body) != "" {
-				fmt.Fprintf(&b, "\n### %s — %s\n%s\n", dep.Identifier, dep.Title, strings.TrimSpace(dep.Result.Body))
-			} else {
-				fmt.Fprintf(&b, "\n### %s — %s\n_(No ## Result recorded; see %s)_\n", dep.Identifier, dep.Title, dep.URL)
-			}
-		}
-	}
+	writeUpstreamResults(&b, iss, directUpstream(g, iss))
 
 	// 4. Completion & Handoff Rule
 	fmt.Fprintf(&b, "\n## Completion & Handoff Rule\n")
@@ -141,4 +114,47 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 	}
 
 	return strings.TrimSpace(b.String())
+}
+
+func writeIssueBrief(b *strings.Builder, iss linear.Issue) {
+	fmt.Fprintf(b, "\n## Issue Brief: %s — %s\n", iss.Identifier, iss.Title)
+	fmt.Fprintf(b, "- Kind: `%s`\n", iss.Kind)
+	if iss.Repo != "" {
+		fmt.Fprintf(b, "- Repo: `%s`\n", iss.Repo)
+	}
+	if iss.URL != "" {
+		fmt.Fprintf(b, "- Issue URL: %s\n", iss.URL)
+	}
+	if desc := strings.TrimSpace(iss.Description); desc != "" {
+		fmt.Fprintf(b, "\n%s\n", desc)
+	}
+}
+
+// directUpstream returns the issues that directly block iss and are in the plan.
+func directUpstream(g *linear.PlanGraph, iss linear.Issue) []linear.Issue {
+	byKey := make(map[string]linear.Issue, len(g.Issues))
+	for _, it := range g.Issues {
+		byKey[it.Identifier] = it
+	}
+	var deps []linear.Issue
+	for _, key := range iss.BlockedBy {
+		if dep, ok := byKey[key]; ok {
+			deps = append(deps, dep)
+		}
+	}
+	return deps
+}
+
+func writeUpstreamResults(b *strings.Builder, iss linear.Issue, deps []linear.Issue) {
+	if len(iss.BlockedBy) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n## Direct Upstream Results\n")
+	for _, dep := range deps {
+		if dep.Result != nil && strings.TrimSpace(dep.Result.Body) != "" {
+			fmt.Fprintf(b, "\n### %s — %s\n%s\n", dep.Identifier, dep.Title, strings.TrimSpace(dep.Result.Body))
+		} else {
+			fmt.Fprintf(b, "\n### %s — %s\n_(No ## Result recorded; see %s)_\n", dep.Identifier, dep.Title, dep.URL)
+		}
+	}
 }

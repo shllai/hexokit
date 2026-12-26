@@ -367,6 +367,9 @@ type Server struct {
 	// transcript paths). Nil (the test router) joins nothing.
 	cronRunsDirFn func(ctx context.Context, server string) (string, error)
 
+	// plans holds the /api/plans dependencies (see api/plans.go).
+	plans planDeps
+
 	// cronDirFn resolves the cron state dir POST /api/operator/wake writes its
 	// trigger marker under. Nil selects cron.DefaultDir; tests point it at a
 	// temp dir.
@@ -1101,19 +1104,30 @@ func NewRouterAndServer(ctx context.Context, logger *slog.Logger, cfg config.Con
 			pc.Snapshot(),
 		)
 	})
-	det.SetOnChange(func(ctx context.Context, changed []prstatus.DetectedChange) {
+	watch := newPlanWatcher(s)
+	det.SetOnChange(s.onPRChange(watch))
+	s.initSSEHub()
+	go s.sseHub.poll(ctx)
+	det.Start(ctx)
+	go watch.run(ctx)
+	return s.buildRouter(), s
+}
+
+// onPRChange is the PR detector's handler: it re-derives the changed PRs, wakes
+// the hub, then has the plan watcher announce the plans affected.
+func (s *Server) onPRChange(watch *planWatcher) func(context.Context, []prstatus.DetectedChange) {
+	return func(ctx context.Context, changed []prstatus.DetectedChange) {
 		urls := make([]string, 0, len(changed))
 		for _, ch := range changed {
 			urls = append(urls, ch.URL)
 		}
-		pc.RefreshNow(ctx)
+		if s.refreshCollectorFn != nil {
+			s.refreshCollectorFn(ctx)
+		}
 		prstatus.DefaultBranchRefresher.RefreshURLs(ctx, urls)
 		s.wakeAllSSE()
-	})
-	s.initSSEHub()
-	go s.sseHub.poll(ctx)
-	det.Start(ctx)
-	return s.buildRouter(), s
+		watch.pass(ctx)
+	}
 }
 
 // NewTestRouter creates a chi router with injectable dependencies for testing.
@@ -1235,6 +1249,20 @@ func (s *Server) NotifyHostsChanged() {
 		return
 	}
 	h.notifyHostsChanged()
+}
+
+// hasStateClients reports whether any /ws/state connection is open.
+func (s *Server) hasStateClients() bool {
+	h := s.sseHubRef.Load()
+	return h != nil && h.stateClientCount() > 0
+}
+
+// NotifyPlansChanged broadcasts `event: plans` for the named project slugs to
+// all connected /ws/state clients. Safe to call before the hub exists.
+func (s *Server) NotifyPlansChanged(slugs ...string) {
+	if h := s.sseHubRef.Load(); h != nil && len(slugs) > 0 {
+		h.notifyPlansChanged(slugs)
+	}
 }
 
 // SetTailscaleStatus updates the SSE hub's host-global `event: tailscale` slot
@@ -1385,6 +1413,13 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/tmux/reload-config", s.handleTmuxReloadConfig)
 	r.Post("/api/tmux/init-conf", s.handleTmuxInitConf)
 	r.Post("/api/status/refresh", s.handleStatusRefresh)
+	r.Get("/api/plans", s.handlePlanList)
+	r.Get("/api/plans/{id}", s.handlePlanGet)
+	r.Post("/api/plans/{id}/bind", s.handlePlanBind)
+	r.Post("/api/plans/{id}/refresh", s.handlePlanRefresh)
+	r.Post("/api/plans/{id}/issues/{key}/answer", s.handlePlanAnswer)
+	r.Post("/api/plans/{id}/issues/{key}/state", s.handlePlanState)
+	r.Post("/api/plans/{id}/issues/{key}/chart", s.handlePlanChart)
 	r.Post("/api/update", s.handleUpdate)
 	r.Post("/api/updates/check", s.handleUpdatesCheck)
 	r.Post("/api/announcements/{id}/shown", s.handleAnnouncementShown)

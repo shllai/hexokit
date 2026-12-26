@@ -1,0 +1,427 @@
+package api
+
+// plans_view.go — the read side of the plan routes: the live join of a Linear
+// plan graph with workspace bindings, plan tabs and PR status.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"hexokit/internal/gitinfo"
+	"hexokit/internal/linear"
+	"hexokit/internal/planmachine"
+	"hexokit/internal/prstatus"
+	"hexokit/internal/tmux"
+)
+
+type planCounts struct {
+	NeedsYou        int `json:"needs_you"`
+	AIReady         int `json:"ai_ready"`
+	Running         int `json:"running"`
+	InReview        int `json:"in_review"`
+	WaitingCapacity int `json:"waiting_capacity"`
+	Blocked         int `json:"blocked"`
+	Backlog         int `json:"backlog"`
+	Done            int `json:"done"`
+}
+
+// planRowSummary is the part of a list row that needs the plan from Linear.
+type planRowSummary struct {
+	Name          string     `json:"name"`
+	URL           string     `json:"url"`
+	Counts        planCounts `json:"counts"`
+	HITLQuiescent bool       `json:"hitl_quiescent"`
+	PlanComplete  bool       `json:"plan_complete"`
+	FetchedAt     time.Time  `json:"fetched_at"`
+}
+
+type planRow struct {
+	SlugID     string   `json:"slug_id"`
+	Workspaces []string `json:"workspaces"`
+	*planRowSummary
+	Error string `json:"error,omitempty"`
+}
+
+type planList struct {
+	Configured bool      `json:"configured"`
+	Plans      []planRow `json:"plans"`
+}
+
+type planProjectView struct {
+	SlugID  string               `json:"slug_id"`
+	Name    string               `json:"name"`
+	URL     string               `json:"url"`
+	Content string               `json:"content"`
+	Policy  linear.ProjectPolicy `json:"policy"`
+}
+
+type planTabView struct {
+	Server     string          `json:"server"`
+	Session    string          `json:"session"`
+	WindowID   string          `json:"window_id"`
+	Name       string          `json:"name"`
+	AgentState tmux.AgentState `json:"agent_state"`
+}
+
+type planPRView struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	State   string `json:"state"`
+	IsDraft bool   `json:"is_draft"`
+	Checks  string `json:"checks"`
+	Review  string `json:"review"`
+}
+
+type planIssueView struct {
+	Identifier       string               `json:"identifier"`
+	Title            string               `json:"title"`
+	URL              string               `json:"url"`
+	Description      string               `json:"description"`
+	Kind             string               `json:"kind"`
+	Actor            string               `json:"actor"`
+	Repo             string               `json:"repo"`
+	CanonicalState   string               `json:"canonical_state"`
+	Bucket           linear.Bucket        `json:"bucket"`
+	UnlockCount      int                  `json:"unlock_count"`
+	Reason           string               `json:"reason"`
+	Blocks           []string             `json:"blocks"`
+	BlockedBy        []string             `json:"blocked_by"`
+	UnmetBlockers    []string             `json:"unmet_blockers"`
+	CanceledBlockers []string             `json:"canceled_blockers"`
+	Result           *linear.ResultRecord `json:"result"`
+	Tabs             []planTabView        `json:"tabs"`
+	PR               *planPRView          `json:"pr"`
+}
+
+type planDetail struct {
+	Project       planProjectView `json:"project"`
+	Workspaces    []string        `json:"workspaces"`
+	Issues        []planIssueView `json:"issues"`
+	HumanQueue    []string        `json:"human_queue"`
+	HITLQuiescent bool            `json:"hitl_quiescent"`
+	PlanComplete  bool            `json:"plan_complete"`
+	FetchedAt     time.Time       `json:"fetched_at"`
+}
+
+// planBoard is a plan's frontier with capacity holds applied, indexed by issue.
+type planBoard struct {
+	frontier linear.FrontierSummary
+	byKey    map[string]linear.ClassifiedIssue
+	held     int
+}
+
+func classifyPlan(g *linear.PlanGraph) planBoard {
+	f := linear.ComputeFrontier(g)
+	board := planBoard{frontier: f, byKey: map[string]linear.ClassifiedIssue{}}
+	for _, bucket := range [][]linear.ClassifiedIssue{
+		f.HumanFrontier, f.AIFrontier, f.Running, f.InReview, f.Blocked, f.Backlog, f.Containers, f.Done, f.Canceled,
+	} {
+		for _, ci := range bucket {
+			board.byKey[ci.Issue.Identifier] = ci
+		}
+	}
+	for key, reason := range planmachine.WaitingCapacity(f, 0) {
+		ci := board.byKey[key]
+		ci.Bucket, ci.Reason = linear.BucketWaitingCapacity, reason
+		board.byKey[key] = ci
+		board.held++
+	}
+	return board
+}
+
+func (b planBoard) counts() planCounts {
+	f := b.frontier
+	return planCounts{
+		NeedsYou:        len(f.HumanFrontier),
+		AIReady:         len(f.AIFrontier) - b.held,
+		Running:         len(f.Running),
+		InReview:        len(f.InReview),
+		WaitingCapacity: b.held,
+		Blocked:         len(f.Blocked),
+		Backlog:         len(f.Backlog),
+		Done:            len(f.Done),
+	}
+}
+
+// handlePlanList serves GET /api/plans: the plans bound to a live workspace.
+func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := planContext(r, planReadTimeout)
+	defer cancel()
+	bindings, _, err := s.planBindings(ctx)
+	if err != nil {
+		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "%v", err))
+		return
+	}
+	byRef := map[string][]string{}
+	for server, ref := range bindings {
+		byRef[ref] = append(byRef[ref], server)
+	}
+	_, keyErr := s.planClient()
+	out := planList{Configured: !errors.Is(keyErr, linear.ErrNoAPIKey), Plans: []planRow{}}
+	refs := make([]string, 0, len(byRef))
+	for ref := range byRef {
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	for _, ref := range refs {
+		row := planRow{SlugID: ref, Workspaces: byRef[ref]}
+		slices.Sort(row.Workspaces)
+		if out.Configured {
+			s.fillPlanRow(ctx, &row, bindings)
+		}
+		// A slugId and a UUID bound by different workspaces name one plan.
+		if !slices.ContainsFunc(out.Plans, func(p planRow) bool { return p.SlugID == row.SlugID }) {
+			out.Plans = append(out.Plans, row)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) fillPlanRow(ctx context.Context, row *planRow, bindings map[string]string) {
+	_, g, err := s.loadPlan(ctx, row.SlugID)
+	if err != nil {
+		s.logger.Warn("plan unavailable", "project", row.SlugID, "err", err)
+		_, row.Error = planErrorStatus(err)
+		return
+	}
+	board := classifyPlan(g)
+	row.SlugID = g.Project.SlugID
+	row.Workspaces = planWorkspaces(bindings, g.Project)
+	row.planRowSummary = &planRowSummary{
+		Name:          g.Project.Name,
+		URL:           g.Project.URL,
+		Counts:        board.counts(),
+		HITLQuiescent: board.frontier.HITLQuiescent,
+		PlanComplete:  board.frontier.PlanComplete,
+		FetchedAt:     g.FetchedAt,
+	}
+}
+
+// handlePlanGet serves GET /api/plans/{id}.
+func (s *Server) handlePlanGet(w http.ResponseWriter, r *http.Request) {
+	slug, ok := planIDParam(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := planContext(r, planReadTimeout)
+	defer cancel()
+	_, g, err := s.loadPlan(ctx, slug)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	detail, err := s.planDetail(ctx, g)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetail, error) {
+	workspaces, _, err := s.boundWorkspaces(ctx, g.Project)
+	if err != nil {
+		return planDetail{}, planErrorf(http.StatusInternalServerError, "%v", err)
+	}
+	tabs, _, _ := s.planTabs(ctx, workspaces)
+	var snapshot map[string]prstatus.PRStatus
+	prs := s.planPRs()
+	if prs != nil {
+		snapshot = prs.Snapshot()
+	}
+	board := classifyPlan(g)
+	p := g.Project
+	detail := planDetail{
+		Project:       planProjectView{SlugID: p.SlugID, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
+		Workspaces:    workspaces,
+		Issues:        make([]planIssueView, 0, len(g.Issues)),
+		HumanQueue:    []string{},
+		HITLQuiescent: board.frontier.HITLQuiescent,
+		PlanComplete:  board.frontier.PlanComplete,
+		FetchedAt:     g.FetchedAt,
+	}
+	for _, ci := range board.frontier.HumanFrontier {
+		detail.HumanQueue = append(detail.HumanQueue, ci.Issue.Identifier)
+	}
+	for _, iss := range g.Issues {
+		view := planIssue(iss, board.byKey[iss.Identifier])
+		issueTabs := tabs[iss.Identifier]
+		for _, tab := range issueTabs {
+			view.Tabs = append(view.Tabs, tab.view)
+		}
+		view.PR = planIssuePR(iss.Identifier, iss.Kind, issueTabs, prs, snapshot)
+		detail.Issues = append(detail.Issues, view)
+	}
+	return detail, nil
+}
+
+func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
+	return planIssueView{
+		Identifier:       iss.Identifier,
+		Title:            iss.Title,
+		URL:              iss.URL,
+		Description:      iss.Description,
+		Kind:             iss.Kind,
+		Actor:            iss.Actor,
+		Repo:             iss.Repo,
+		CanonicalState:   iss.CanonicalState,
+		Bucket:           ci.Bucket,
+		UnlockCount:      ci.UnlockCount,
+		Reason:           ci.Reason,
+		Blocks:           append([]string{}, iss.Blocks...),
+		BlockedBy:        append([]string{}, iss.BlockedBy...),
+		UnmetBlockers:    append([]string{}, ci.UnmetBlockers...),
+		CanceledBlockers: append([]string{}, ci.CanceledBlockers...),
+		Result:           iss.Result,
+		Tabs:             []planTabView{},
+	}
+}
+
+// planTab is a live tab linked to an issue, with the joined window state.
+type planTab struct {
+	view   planTabView
+	window *tmux.WindowInfo
+}
+
+// workspaceTabs is one read of a workspace's plan tabs by issue key. A
+// workspace that cannot be listed is unlisted and has none; one whose window
+// state cannot be read in full is unread and keeps its tabs, with whatever
+// state was read.
+type workspaceTabs struct {
+	tabs             map[string][]planTab
+	unlisted, unread bool
+}
+
+// readWorkspaceTabs reads the workspaces concurrently; result i is workspace i.
+func (s *Server) readWorkspaceTabs(ctx context.Context, workspaces []string) []workspaceTabs {
+	reads := make([]workspaceTabs, len(workspaces))
+	s.eachWorkspace(ctx, workspaces, func(ctx context.Context, i int, server string) {
+		reads[i] = s.readPlanTabs(ctx, server)
+	})
+	return reads
+}
+
+func (s *Server) readPlanTabs(ctx context.Context, server string) workspaceTabs {
+	read := workspaceTabs{tabs: map[string][]planTab{}}
+	stamped, err := s.planIssueWindows(ctx, server)
+	if err != nil {
+		s.logger.Warn("plan tabs unreadable", "server", server, "err", err)
+		read.unlisted = true
+		return read
+	}
+	if len(stamped) == 0 {
+		return read
+	}
+	windows, err := s.windowsByID(ctx, server)
+	if err == nil {
+		err = tabStateGap(stamped, windows)
+	}
+	if err != nil {
+		s.logger.Warn("plan tab state unreadable", "server", server, "err", err)
+		read.unread = true
+	}
+	for _, w := range stamped {
+		tab := planTab{
+			view:   planTabView{Server: server, Session: w.Session, WindowID: w.WindowID, Name: w.Name},
+			window: windows[w.WindowID],
+		}
+		if tab.window != nil {
+			tab.view.AgentState = tab.window.AgentState
+		}
+		read.tabs[w.IssueKey] = append(read.tabs[w.IssueKey], tab)
+	}
+	return read
+}
+
+// planTabs merges the plan tabs of the workspaces, in their order, and names
+// those that were unlisted or unread.
+func (s *Server) planTabs(ctx context.Context, workspaces []string) (tabs map[string][]planTab, unlisted, unread []string) {
+	tabs = map[string][]planTab{}
+	for i, read := range s.readWorkspaceTabs(ctx, workspaces) {
+		if read.unlisted {
+			unlisted = append(unlisted, workspaces[i])
+		}
+		if read.unread {
+			unread = append(unread, workspaces[i])
+		}
+		for key, found := range read.tabs {
+			tabs[key] = append(tabs[key], found...)
+		}
+	}
+	return tabs, unlisted, unread
+}
+
+// tabStateGap reports a listed tab whose window state is missing. tmux helpers
+// return most failed reads as an empty result rather than an error, so an
+// absent window or one with no pane was not read. A window that closed between
+// the two reads looks the same until the next listing drops it.
+func tabStateGap(stamped []tmux.PlanIssueWindow, windows map[string]*tmux.WindowInfo) error {
+	for _, w := range stamped {
+		if state := windows[w.WindowID]; state == nil || len(state.Panes) == 0 {
+			return fmt.Errorf("no window state for tab %s", w.WindowID)
+		}
+	}
+	return nil
+}
+
+func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tmux.WindowInfo, error) {
+	sessions, err := s.sessions.FetchSessions(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*tmux.WindowInfo{}
+	for si := range sessions {
+		for wi := range sessions[si].Windows {
+			w := &sessions[si].Windows[wi]
+			out[w.WindowID] = w
+		}
+	}
+	return out, nil
+}
+
+// planIssuePR resolves an issue's PR without running gh: the PR already derived
+// for a live tab, else a cached PR naming the issue key. snapshot supplies the
+// freshest status for the URL.
+//
+// A tab's PR counts only for a build in a linked worktree: a tab in the repo
+// checkout, such as a chart tab, carries whatever PR that checkout's branch has.
+func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
+	var view *planPRView
+	for _, tab := range tabs {
+		if kind != linear.KindBuild || tab.window == nil || !gitinfo.IsLinkedWorktree(tab.window.GitRoot) {
+			continue
+		}
+		if view = windowPR(tab.window); view != nil {
+			break
+		}
+	}
+	if view == nil {
+		if prs == nil {
+			return nil
+		}
+		st, ok := prs.FindByIssueKey(key)
+		if !ok {
+			return nil
+		}
+		view = &planPRView{Number: st.Number, URL: st.URL, State: st.State, IsDraft: st.IsDraft, Checks: st.Checks, Review: st.ReviewDecision}
+	}
+	if st, ok := snapshot[view.URL]; ok {
+		view.State, view.IsDraft, view.Checks, view.Review = st.State, st.IsDraft, st.Checks, st.ReviewDecision
+	}
+	return view
+}
+
+func windowPR(w *tmux.WindowInfo) *planPRView {
+	if w == nil || w.PrURL == nil || *w.PrURL == "" {
+		return nil
+	}
+	view := &planPRView{URL: *w.PrURL, State: w.PrState, IsDraft: w.PrIsDraft}
+	if w.PrNumber != nil {
+		view.Number = *w.PrNumber
+	}
+	return view
+}

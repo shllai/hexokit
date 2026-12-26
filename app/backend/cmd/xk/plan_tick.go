@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"hexokit/api"
 	"hexokit/internal/autopilot"
 	"hexokit/internal/cron"
 	"hexokit/internal/fabconfig"
@@ -134,10 +135,13 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 	}
 
 	return planmachine.Env{
-		Linear:      client,
-		Workspace:   server,
+		Linear:    client,
+		Workspace: server,
 		ResolveRepo: func(rCtx context.Context, repoLabel, defaultRepo string) (string, error) {
-			return resolvePlanRepoRoot(rCtx, server, repoLabel, defaultRepo)
+			return planmachine.ResolveRepoRoot(rCtx, planmachine.RepoSources{
+				ListRepos:    hop.NewClient().List,
+				OperatorRoot: tmux.GetOperatorRoot,
+			}, server, repoLabel, defaultRepo)
 		},
 		HasFab: fabconfig.IsFabProject,
 		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
@@ -198,35 +202,6 @@ func resolvePlanQueueGroup(ctx context.Context, server string, entries []autopil
 	return ""
 }
 
-// resolvePlanRepoRoot maps a Linear `repo:<name>` label (or project
-// default_repo) through `internal/hop` (Constitution III — zero duplicate repo
-// path config), falling back to the workspace's `@rk_srv_operator_root`.
-func resolvePlanRepoRoot(ctx context.Context, server, repoLabel, defaultRepo string) (string, error) {
-	want := strings.TrimSpace(repoLabel)
-	if want == "" {
-		want = strings.TrimSpace(defaultRepo)
-	}
-	if want != "" {
-		if filepath.IsAbs(want) {
-			return want, nil
-		}
-		if res, err := hop.NewClient().List(ctx); err == nil && res.Status == hop.StatusReady {
-			for _, r := range res.Repos {
-				if strings.EqualFold(r.Name, want) && r.Path != "" {
-					return r.Path, nil
-				}
-			}
-		}
-	}
-	if root, err := tmux.GetOperatorRoot(ctx, server); err == nil && strings.TrimSpace(root) != "" {
-		return strings.TrimSpace(root), nil
-	}
-	if want != "" {
-		return "", fmt.Errorf("repo %q not found in hop registry and workspace %q has no @rk_srv_operator_root", want, server)
-	}
-	return "", fmt.Errorf("no repo label on issue and workspace %q has no @rk_srv_operator_root", server)
-}
-
 // wakeWorkspacePlanLoop writes an operator wake marker so the daemon's next
 // cron tick runs the bound workspace's Plan Machine pass. Fail-silent on disk
 // errors so CLI write commands never stall.
@@ -248,6 +223,19 @@ func wakeWorkspacePlanLoop(server, reason string) {
 	_ = cron.WriteWakeMarker(dir, server, norm, time.Now().UTC())
 }
 
+// planTickChangedFn, set by `xk serve`, drops the daemon's cached plan and
+// tells clients to refetch after a tick wrote to Linear.
+var planTickChangedFn = func(slug string) {}
+
+// servePlanLinear builds the plan API's client from the key stored right now.
+func servePlanLinear() (api.PlanLinear, error) {
+	client, err := planClient()
+	if err != nil {
+		return nil, err
+	}
+	return client, nil
+}
+
 // runBoundWorkspacePlanTick is wired as operatorloop.PlanTickHook on the
 // daemon. Unbound workspaces (no @rk_srv_plan_project) return immediately with
 // zero Linear API calls.
@@ -267,6 +255,7 @@ func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, err
 		return false, err
 	}
 	if res.Changed {
+		planTickChangedFn(slug)
 		slog.Info("plan machine tick applied actions", "server", server, "project", slug, "actions", len(res.Actions), "hitl_quiescent", res.HITLQuiescent)
 	}
 	return res.Changed, nil

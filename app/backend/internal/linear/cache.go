@@ -14,7 +14,7 @@ const (
 // GraphFetcher is the minimal Linear read interface consumed by HostCache.
 type GraphFetcher interface {
 	GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error)
-	GetProjectUpdatedAt(ctx context.Context, projectID string) (time.Time, error)
+	GetProjectRevision(ctx context.Context, projectID string) (time.Time, error)
 	GetTeamSchema(ctx context.Context, teamID string) (TeamSchema, error)
 }
 
@@ -44,10 +44,14 @@ type HostCache struct {
 	schemaTTL time.Duration
 	nowFn     func() time.Time
 
-	mu        sync.Mutex
-	graphs    map[string]cachedGraph
-	schemas   map[string]cachedSchema
-	inFlight  map[string]*inflightGraph
+	mu       sync.Mutex
+	graphs   map[string]cachedGraph
+	schemas  map[string]cachedSchema
+	inFlight map[string]*inflightGraph
+	// probed holds, per project ID, the newest probed revision a refetch has
+	// already answered. It stops a probe that stays ahead of the graph (a
+	// comment on an archived issue) from refetching on every check.
+	probed map[string]time.Time
 }
 
 // CacheOption tunes HostCache TTLs or clock (useful for tests).
@@ -90,6 +94,7 @@ func NewHostCache(fetcher GraphFetcher, opts ...CacheOption) *HostCache {
 		graphs:    make(map[string]cachedGraph),
 		schemas:   make(map[string]cachedSchema),
 		inFlight:  make(map[string]*inflightGraph),
+		probed:    make(map[string]time.Time),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -133,8 +138,13 @@ func (hc *HostCache) GetGraph(ctx context.Context, idOrSlug string) (*PlanGraph,
 	call.graph = g
 	call.err = err
 	close(call.done)
-	delete(hc.inFlight, key)
-	if err == nil && g != nil {
+	// A fetch that was invalidated while running may predate the write that
+	// invalidated it, so it answers only the callers already waiting on it.
+	current := hc.inFlight[key] == call
+	if current {
+		delete(hc.inFlight, key)
+	}
+	if current && err == nil && g != nil {
 		entry := cachedGraph{graph: cloneGraph(g), fetchedAt: hc.nowFn()}
 		hc.graphs[key] = entry
 		if g.Project.SlugID != "" {
@@ -152,13 +162,17 @@ func (hc *HostCache) GetGraph(ctx context.Context, idOrSlug string) (*PlanGraph,
 	return cloneGraph(g), nil
 }
 
-// FetchIfChanged performs a cheap 1-field updatedAt probe and only re-fetches
-// the full PlanGraph if the project changed (or isn't cached yet). Returns
-// (graph, changed, err).
+// FetchIfChanged runs the revision probe and re-fetches the full PlanGraph
+// only if the project, an issue or a comment changed (or it isn't cached yet).
+// Returns (graph, changed, err).
 func (hc *HostCache) FetchIfChanged(ctx context.Context, idOrSlug string) (*PlanGraph, bool, error) {
 	key := ExtractProjectSlug(idOrSlug)
 	hc.mu.Lock()
 	entry, ok := hc.graphs[key]
+	var probed time.Time
+	if ok && entry.graph != nil {
+		probed = hc.probed[entry.graph.Project.ID]
+	}
 	hc.mu.Unlock()
 
 	if !ok || entry.graph == nil || entry.graph.Project.ID == "" {
@@ -166,15 +180,42 @@ func (hc *HostCache) FetchIfChanged(ctx context.Context, idOrSlug string) (*Plan
 		return g, err == nil, err
 	}
 
-	remoteUpdated, err := hc.fetcher.GetProjectUpdatedAt(ctx, entry.graph.Project.ID)
+	projectID := entry.graph.Project.ID
+	remote, err := hc.fetcher.GetProjectRevision(ctx, projectID)
 	if err != nil {
 		return nil, false, err
 	}
-	if !remoteUpdated.After(entry.graph.Project.UpdatedAt) {
+	if !remote.After(GraphRevision(entry.graph)) || !remote.After(probed) {
 		return cloneGraph(entry.graph), false, nil
 	}
 	g, err := hc.RefreshGraph(ctx, key)
-	return g, err == nil, err
+	if err != nil {
+		return g, false, err
+	}
+	hc.mu.Lock()
+	hc.probed[projectID] = remote
+	hc.mu.Unlock()
+	return g, true, nil
+}
+
+// GraphRevision is the latest updatedAt across the graph's project, issues and
+// comments.
+func GraphRevision(g *PlanGraph) time.Time {
+	if g == nil {
+		return time.Time{}
+	}
+	rev := g.Project.UpdatedAt
+	for _, iss := range g.Issues {
+		if iss.UpdatedAt.After(rev) {
+			rev = iss.UpdatedAt
+		}
+		for _, c := range iss.Comments {
+			if c.UpdatedAt.After(rev) {
+				rev = c.UpdatedAt
+			}
+		}
+	}
+	return rev
 }
 
 // RefreshGraph invalidates the cached project graph and fetches a fresh copy.
@@ -183,15 +224,19 @@ func (hc *HostCache) RefreshGraph(ctx context.Context, idOrSlug string) (*PlanGr
 	return hc.GetGraph(ctx, idOrSlug)
 }
 
-// InvalidateGraph drops any cached PlanGraph for idOrSlug.
+// InvalidateGraph drops any cached PlanGraph for idOrSlug and detaches any
+// fetch in progress, so the next read starts a new one.
 func (hc *HostCache) InvalidateGraph(idOrSlug string) {
 	key := ExtractProjectSlug(idOrSlug)
 	hc.mu.Lock()
 	if entry, ok := hc.graphs[key]; ok && entry.graph != nil {
 		delete(hc.graphs, entry.graph.Project.SlugID)
 		delete(hc.graphs, entry.graph.Project.ID)
+		delete(hc.inFlight, entry.graph.Project.SlugID)
+		delete(hc.inFlight, entry.graph.Project.ID)
 	}
 	delete(hc.graphs, key)
+	delete(hc.inFlight, key)
 	hc.mu.Unlock()
 }
 

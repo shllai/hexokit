@@ -13,11 +13,18 @@ package tmux
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// runWaitDelay bounds the wait for the client's output pipes once it has exited
+// or been killed. The client hands them to the server, so a hung server holds
+// them open and Wait would outlast every context deadline.
+const runWaitDelay = 500 * time.Millisecond
 
 // RunOpts carries optional per-invocation overrides for the tmux runner core.
 type RunOpts struct {
@@ -33,7 +40,7 @@ func Run(ctx context.Context, args []string, opts RunOpts) error {
 	cmd := newRunCmd(ctx, args, opts)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := exitErr(cmd.Run()); err != nil {
 		return wrapStderr(err, stderr.String())
 	}
 	return nil
@@ -50,13 +57,20 @@ func RunOutput(ctx context.Context, args []string, opts RunOpts) ([]byte, error)
 	return out, nil
 }
 
+// RunOutputPartial is RunOutput keeping the stdout captured before a failure,
+// for a command sequence whose first command prints what a later failure left
+// behind.
+func RunOutputPartial(ctx context.Context, args []string, opts RunOpts) ([]byte, error) {
+	return runOutput(ctx, args, opts)
+}
+
 // runOutput retains any stdout captured before a subprocess failure.
 func runOutput(ctx context.Context, args []string, opts RunOpts) ([]byte, error) {
 	cmd := newRunCmd(ctx, args, opts)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil {
+	if err = exitErr(err); err != nil {
 		return out, wrapStderr(err, stderr.String())
 	}
 	return out, nil
@@ -87,7 +101,17 @@ func newRunCmd(ctx context.Context, args []string, opts RunOpts) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, ResolveBinary(opts.Env), args...)
 	cmd.Env = env
 	cmd.Dir = opts.Dir
+	cmd.WaitDelay = runWaitDelay
 	return cmd
+}
+
+// exitErr drops exec.ErrWaitDelay, which Wait returns only for a command that
+// exited successfully while something else still held its pipes.
+func exitErr(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
 }
 
 // wrapStderr wraps err with the trimmed stderr text ("%w: %s"), falling back

@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"hexokit/internal/settings"
+	"hexokit/internal/shellq"
 	"hexokit/internal/testutil"
+	"hexokit/internal/tmux"
 )
 
 // testRef is the standard chat id the riff tests compose references from.
@@ -1852,7 +1854,7 @@ func TestSpawnObservedRecordsPaneBeforeLaterFailure(t *testing.T) {
 			testutil.WriteGig(t, dir, testutil.GigStub{Who: testutil.GigWho{Start: strings.Fields("claude")}})
 			t.Setenv("PATH", dir)
 			calls := 0
-			_, err := SpawnObserved(context.Background(), Options{RepoRoot: root, Where: "checkout"}, nil, func(_ context.Context, w OpenedWindow) error {
+			res, err := SpawnObserved(context.Background(), Options{RepoRoot: root, Where: "checkout"}, nil, func(_ context.Context, w OpenedWindow) error {
 				calls++
 				if w.PaneID != "%1" || w.WindowID != "@7" || w.WorktreePath != root || w.Branch != "" || w.BaseSHA != "" {
 					t.Fatalf("opened = %+v", w)
@@ -1870,6 +1872,9 @@ func TestSpawnObservedRecordsPaneBeforeLaterFailure(t *testing.T) {
 			}
 			if failHook && !strings.Contains(err.Error(), "record failed") {
 				t.Fatal(err)
+			}
+			if res.PaneID != "%1" {
+				t.Fatalf("a failure after new-window reports pane %q, want %%1", res.PaneID)
 			}
 		})
 	}
@@ -2322,4 +2327,51 @@ func TestSpawn_ApprovalValidationAndForwarding(t *testing.T) {
 			t.Errorf("new-window command = %q, want gig start session --approval ask --", string(raw))
 		}
 	})
+}
+
+func TestNewWindowArgsLinkAPlanIssue(t *testing.T) {
+	spec := EffectiveSpec{Session: "dev", Launcher: "claude", Panes: []PaneSpec{{Kind: PaneKindSkill, Value: "chart it"}}}
+	plain := buildNewWindowCaptureArgs("/repo", "riff-x", spec)
+	spec.PlanIssue = "SHL-8"
+	linked := buildNewWindowCaptureArgs("/repo", "riff-x", spec)
+
+	command := len(plain) - 1
+	if !slices.Equal(linked[:command], plain[:command]) {
+		t.Errorf("argv before the pane command changed: %q", linked[:command])
+	}
+	wantPrefix := shellq.Quote(tmux.Binary()) + ` set-option -w -t "$TMUX_PANE" @rk_win_plan_issue 'SHL-8'; `
+	if linked[command] != wantPrefix+plain[command] {
+		t.Errorf("pane command = %q", linked[command])
+	}
+	want := []string{";", "set-option", "-w", "@rk_win_plan_issue", "SHL-8"}
+	if !slices.Equal(linked[command+1:], want) {
+		t.Errorf("chained command = %q, want %q", linked[command+1:], want)
+	}
+}
+
+func TestSpawnObservedRejectsAnUnlinkablePlanIssue(t *testing.T) {
+	for name, opts := range map[string]Options{
+		"not an issue key": {RepoRoot: "/repo", PlanIssue: "x; rm -rf /"},
+		"detached":         {RepoRoot: "/repo", PlanIssue: "SHL-8", Detached: true},
+	} {
+		if _, err := SpawnObserved(context.Background(), opts, nil, nil); err == nil || !strings.Contains(err.Error(), "xk riff:") {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+}
+
+// new-window prints the pane id before the chained link runs, so a failed link
+// still names the window to remove.
+func TestSpawnObservedReportsThePaneOfAFailedLink(t *testing.T) {
+	for issue, want := range map[string]string{"SHL-8": "%1", "": ""} {
+		dir := t.TempDir()
+		script := strings.Replace(stubTmuxScript(filepath.Join(dir, "new-window.log")), "echo '%1' ;;", "echo '%1'; exit 1 ;;", 1)
+		testutil.WriteStub(t, dir, "tmux", script)
+		testutil.WriteGig(t, dir, testutil.GigStub{Who: testutil.GigWho{Start: strings.Fields("claude")}})
+		t.Setenv("PATH", dir)
+		res, err := SpawnObserved(context.Background(), Options{RepoRoot: t.TempDir(), Where: "checkout", PlanIssue: issue}, nil, nil)
+		if err == nil || res.PaneID != want {
+			t.Errorf("issue %q: pane = %q, error = %v, want pane %q", issue, res.PaneID, err, want)
+		}
+	}
 }

@@ -550,3 +550,36 @@ func TestMainWorktreeRoot(t *testing.T) {
 		}
 	})
 }
+
+func TestIsLinkedWorktree(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dotGit string // "" makes .git a directory
+		want   bool
+	}{
+		"linked worktree": {"gitdir: /repo/.git/worktrees/wt\n", true},
+		"relative gitdir": {"gitdir: ../repo/.git/worktrees/wt\n", true},
+		"submodule":       {"gitdir: ../.git/modules/sub\n", false},
+		"main checkout":   {"", false},
+		"not a pointer":   {"hello\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, ".git")
+			var err error
+			if tc.dotGit == "" {
+				err = os.Mkdir(path, 0o700)
+			} else {
+				err = os.WriteFile(path, []byte(tc.dotGit), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := IsLinkedWorktree(root); got != tc.want {
+				t.Errorf("IsLinkedWorktree = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if IsLinkedWorktree("") || IsLinkedWorktree(t.TempDir()) {
+		t.Error("no .git is not a worktree")
+	}
+}

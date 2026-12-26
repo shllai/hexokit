@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -670,6 +671,51 @@ func (c *Collector) OpenPRsForRepo(repoNWO string) []OpenPRSummary {
 		})
 	}
 	return out
+}
+
+// FindByIssueKey returns the cached PR whose title or head branch carries
+// issueKey as a whole token (case-insensitive, so "SHL-1" never matches
+// "SHL-10"), preferring merged over open over closed and then the most recently
+// updated. It spawns no subprocess and is safe on a nil collector. Only the
+// viewer's own PRs are cached, and titles only once a live fetch has landed.
+func (c *Collector) FindByIssueKey(issueKey string) (PRStatus, bool) {
+	if c == nil || issueKey == "" {
+		return PRStatus{}, false
+	}
+	token := regexp.MustCompile(`(?i)(^|[^a-z0-9])` + regexp.QuoteMeta(issueKey) + `($|[^a-z0-9])`)
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var best PRStatus
+	var bestRank int
+	var bestUpdated time.Time
+	for _, vp := range c.viewerPRs {
+		if !token.MatchString(vp.HeadRef) && !token.MatchString(c.extrasByURL[vp.URL].Title) {
+			continue
+		}
+		st, ok := c.byURL[vp.URL]
+		if !ok {
+			st = PRStatus{Number: vp.Number, URL: vp.URL, State: mapState(vp.State, false), Checks: "none", ReviewDecision: "none"}
+		}
+		rank := issuePRRank(st.State)
+		if rank > bestRank || (rank == bestRank && vp.UpdatedAt.After(bestUpdated)) {
+			best, bestRank, bestUpdated = st, rank, vp.UpdatedAt
+		}
+	}
+	return best, bestRank > 0
+}
+
+// issuePRRank orders display states as evidence for an issue: merged work beats
+// work in flight, which beats an abandoned PR.
+func issuePRRank(state string) int {
+	switch state {
+	case "merged":
+		return 3
+	case "open":
+		return 2
+	default:
+		return 1
+	}
 }
 
 // prURLBaseRepo extracts "owner/name" from a canonical PR URL such as

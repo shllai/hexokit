@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func TestClient_GetProjectGraph_PaginatedAndComplexitySafe(t *testing.T) {
@@ -133,5 +135,69 @@ func TestClient_EnsureTeamSchema_CreatesMissingOnly(t *testing.T) {
 	// build already existed; research, prototype, decision, gate created = 4.
 	if createdLabels != 4 || len(res.CreatedLabels) != 4 {
 		t.Fatalf("expected 4 created kind labels, got %d (%+v)", createdLabels, res.CreatedLabels)
+	}
+}
+
+func TestClient_GetProjectRevision_NewestOfProjectIssueComment(t *testing.T) {
+	var query string
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		query = req.Query
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	for _, tc := range []struct{ name, project, issue, comment, want string }{
+		{"issue newest", "2026-12-25T10:00:00Z", "2026-12-25T12:00:00Z", "2026-12-25T11:00:00Z", "2026-12-25T12:00:00Z"},
+		{"comment newest", "2026-12-25T10:00:00Z", "2026-12-25T11:00:00Z", "2026-12-25T13:00:00Z", "2026-12-25T13:00:00Z"},
+		{"project newest", "2026-12-25T14:00:00Z", "2026-12-25T11:00:00Z", "2026-12-25T13:00:00Z", "2026-12-25T14:00:00Z"},
+	} {
+		body = `{"data":{"project":{"updatedAt":"` + tc.project + `"},` +
+			`"issues":{"nodes":[{"updatedAt":"` + tc.issue + `"}]},` +
+			`"comments":{"nodes":[{"updatedAt":"` + tc.comment + `"}]}}}`
+		got, err := c.GetProjectRevision(context.Background(), "proj-1")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got.Format(time.RFC3339) != tc.want {
+			t.Errorf("%s: revision = %s, want %s", tc.name, got.Format(time.RFC3339), tc.want)
+		}
+	}
+	// Issues stay a top-level connection (query complexity).
+	if !strings.Contains(query, "issues(filter:") || strings.Contains(query, "project(id: $id) { updatedAt issues") {
+		t.Errorf("unexpected probe shape: %s", query)
+	}
+}
+
+// A proxy's error page reaches logs and responses, so only its start is kept,
+// with the key redacted even where the cut would split it.
+func TestClient_NonJSONErrorBodyIsTruncated(t *testing.T) {
+	const key = "lin_api_test_123456"
+	page := strings.Repeat("x", maxErrorBodyBytes-5) + key + strings.Repeat("é", 4000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(page))
+	}))
+	defer srv.Close()
+	c, err := NewClient(key, WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = c.Viewer(context.Background())
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "linear HTTP 502: xxx") || len(msg) > maxErrorBodyBytes+40 || !utf8.ValidString(msg) {
+		t.Errorf("error of %d bytes: %s", len(msg), msg)
+	}
+	if strings.Contains(msg, "lin_a") {
+		t.Errorf("part of the key survived: %s", msg)
 	}
 }
