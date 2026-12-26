@@ -26,7 +26,7 @@ The desktop drawer SHALL slide in both directions: it mounts raised fully above 
 - **AND GIVEN** reduced motion, **THEN** open/close are instant
 
 ### Requirement: One document-event seam for every entry point
-The chord, palette entries, overflow menu, and mobile tongue use `requestQuakeTerminal` in `lib/quake-terminal.ts`, which dispatches `rk:quake-terminal` with `{ action: "toggle" | "open", server?, send?, segment? }`. Desktop requests toggle or open the drawer and apply any segment to drawer-local state. Mobile requests navigate to the operator route or operate on that page when it is already open. The optional `send` supplies the palette’s Ask operator text. Desktop delivers it through the open drawer, while mobile seeds the route’s compose draft.
+The chord, palette entries, overflow menu, and mobile tongue use `requestQuakeTerminal` in `lib/quake-terminal.ts`, which dispatches `rk:quake-terminal` with `{ action: "toggle" | "open", server?, send?, draft?, segment? }`. Desktop requests toggle or open the drawer and apply any segment to drawer-local state. Mobile requests navigate to the operator route or operate on that page when it is already open. The optional `send` supplies the palette’s Ask operator text (desktop delivers it through the open drawer, while mobile seeds the route’s compose draft). The optional `draft` (ignored when `send` is set) opens and focuses the operator compose input pre-filled via `setComposeText` without auto-sending on both desktop and mobile. (u403)
 
 ### Requirement: Openers on the operator route
 

@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-26T14:15:45Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T14:23:56Z", first_started_at: "2026-12-26T14:15:45Z", active_s: 154}
     apply: {started_at: "2026-12-26T14:23:56Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T14:51:39Z", first_started_at: "2026-12-26T14:23:56Z", active_s: 1663}
     review: {started_at: "2026-12-26T14:51:39Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T15:02:13Z", first_started_at: "2026-12-26T14:51:39Z", active_s: 634}
-    hydrate: {started_at: "2026-12-26T15:02:13Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T15:02:13Z"}
+    hydrate: {started_at: "2026-12-26T15:02:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T15:04:35Z", first_started_at: "2026-12-26T15:02:13Z", active_s: 142}
+    ship: {started_at: "2026-12-26T15:04:35Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T15:04:35Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 3529
+    deleted: 368
+    net: 3161
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 3030
+        deleted: 368
+        net: 2662
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-26T14:51:39Z"
-    computed_at_stage: apply
+        added: 730
+        deleted: 41
+        net: 689
+    computed_at: "2026-12-26T15:04:35Z"
+    computed_at_stage: hydrate
+summary: Align Plan Issue Inspector and Clear Queue Decide-vs-Discuss UX, add unbound Discuss with Operator draft handoff, stuck_agent pane tail, and contained artifact preview
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-26T15:02:13Z
+last_updated: 2026-12-26T15:04:35Z
