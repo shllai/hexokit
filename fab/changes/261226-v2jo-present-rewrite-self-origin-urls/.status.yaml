@@ -8,15 +8,15 @@ issues:
 progress:
     intake: done
     apply: done
-    review: active
-    hydrate: pending
+    review: done
+    hydrate: active
     ship: pending
     review-pr: pending
 plan:
     generated: true
     task_count: 5
     acceptance_count: 13
-    acceptance_completed: 0
+    acceptance_completed: 13
 confidence:
     certain: 5
     confident: 0
@@ -32,7 +32,8 @@ confidence:
 stage_metrics:
     intake: {started_at: "2026-12-26T11:51:06Z", driver: fab-new, iterations: 1, completed_at: "2026-12-26T11:57:44Z", first_started_at: "2026-12-26T11:51:06Z", active_s: 113}
     apply: {started_at: "2026-12-26T11:57:44Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T12:09:02Z", first_started_at: "2026-12-26T11:57:44Z", active_s: 678}
-    review: {started_at: "2026-12-26T12:09:02Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T12:09:02Z"}
+    review: {started_at: "2026-12-26T12:09:02Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-26T12:14:32Z", first_started_at: "2026-12-26T12:09:02Z", active_s: 330}
+    hydrate: {started_at: "2026-12-26T12:14:32Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-26T12:14:32Z"}
 prs: []
 base_branch: main
 true_impact:
@@ -51,4 +52,4 @@ true_impact:
     computed_at_stage: apply
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-26T12:09:02Z
+last_updated: 2026-12-26T12:14:32Z

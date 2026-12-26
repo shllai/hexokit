@@ -96,37 +96,47 @@ When `ParseTargetWithOrigins` rewrites a URL to `KindSiteRelative` (or `KindLoca
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `present.ParseTargetWithOrigins` uses `hosts.IsSelf` to match self origins (handling scheme/host casing, default `:80`/`:443`, IPv6) and classifies matches as `KindSiteRelative` before the localhost proxy rule
-- [ ] A-002 R2: Rewritten `KindSiteRelative` and `KindLocalURL` URLs preserve path, query string, and `#fragment` verbatim (defaulting empty path to `/`)
-- [ ] A-003 R3: `xk present` and `xk tab web add` resolve local + canonical Tailscale self origins via `resolveLocalHostIdentity(ctx)` for HTTP(S) URLs, skip `/api/health` for non-URL targets, and rewrite self canonical URLs to same-origin relative paths
-- [ ] A-004 R4: `POST /api/windows/{windowId}/web` and `POST /api/windows/{windowId}/open-url` pass `requestOrigin(r)`, `s.canonicalURL()`, and `s.selfOrigins()` to `ParseTargetWithOrigins` and never double-append `#fragment`
-- [ ] A-005 R5: `rewriteSelfOriginUrl` in `app/frontend/src/lib/web-url.ts` rewrites self-origin URLs (including canonical Tailscale HTTPS with path/query/fragment) via `normalizeTabOrigin` and leaves remote peer URLs unchanged
-- [ ] A-006 R6: `WebFrameIframe`, `WebFrameNative`, and `IframeWindow` apply `rewriteSelfOriginUrl` using `useTabLinkContext()` so stored or submitted self-origin canonical URLs render same-origin without triggering `checkFrame` or Tailscale loopback
+- [x] A-001 R1: `present.ParseTargetWithOrigins` uses `hosts.IsSelf` to match self origins (handling scheme/host casing, default `:80`/`:443`, IPv6) and classifies matches as `KindSiteRelative` before the localhost proxy rule
+- [x] A-002 R2: Rewritten `KindSiteRelative` and `KindLocalURL` URLs preserve path, query string, and `#fragment` verbatim (defaulting empty path to `/`)
+- [x] A-003 R3: `xk present` and `xk tab web add` resolve local + canonical Tailscale self origins via `resolveLocalHostIdentity(ctx)` for HTTP(S) URLs, skip `/api/health` for non-URL targets, and rewrite self canonical URLs to same-origin relative paths
+- [x] A-004 R4: `POST /api/windows/{windowId}/web` and `POST /api/windows/{windowId}/open-url` pass `requestOrigin(r)`, `s.canonicalURL()`, and `s.selfOrigins()` to `ParseTargetWithOrigins` and never double-append `#fragment`
+- [x] A-005 R5: `rewriteSelfOriginUrl` in `app/frontend/src/lib/web-url.ts` rewrites self-origin URLs (including canonical Tailscale HTTPS with path/query/fragment) via `normalizeTabOrigin` and leaves remote peer URLs unchanged
+- [x] A-006 R6: `WebFrameIframe`, `WebFrameNative`, and `IframeWindow` apply `rewriteSelfOriginUrl` using `useTabLinkContext()` so stored or submitted self-origin canonical URLs render same-origin without triggering `checkFrame` or Tailscale loopback
 
 ### Behavioral Correctness
 
-- [ ] A-007 R1: Non-self remote peer Tailscale URLs (e.g. `https://hk-peer.bat-ordinal.ts.net/plan/<slugId>`) remain `KindExternalURL` verbatim across CLI, API, and frontend
-- [ ] A-008 R2: Mismatched loopback port URLs (e.g. `http://127.0.0.1:5173/app?x=1#top` when daemon is on `:6123`) continue proxying to `/proxy/5173/app?x=1#top` with `NeedsProbe() == true`
+- [x] A-007 R1: Non-self remote peer Tailscale URLs (e.g. `https://hk-peer.bat-ordinal.ts.net/plan/<slugId>`) remain `KindExternalURL` verbatim across CLI, API, and frontend
+- [x] A-008 R2: Mismatched loopback port URLs (e.g. `http://127.0.0.1:5173/app?x=1#top` when daemon is on `:6123`) continue proxying to `/proxy/5173/app?x=1#top` with `NeedsProbe() == true`
 
 ### Scenario Coverage
 
-- [ ] A-009 R1: Unit tests in `internal/present/present_test.go`, `cmd/xk/present_test.go`, `cmd/xk/tab_test.go`, `api/windows_web_test.go`, `api/open_url_test.go`, `lib/web-url.test.ts`, and web-frame component tests pass via `just test-backend` and `just test-frontend`
+- [x] A-009 R1: Unit tests in `internal/present/present_test.go`, `cmd/xk/present_test.go`, `cmd/xk/tab_test.go`, `api/windows_web_test.go`, `api/open_url_test.go`, `lib/web-url.test.ts`, and web-frame component tests pass via `just test-backend` and `just test-frontend`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R3: When the local daemon is offline or has no `canonicalUrl`, `xk present` and `xk tab web add` still rewrite loopback self origins cleanly without erroring
-- [ ] A-011 R4: `open_url.go`'s `restoreBrowserURLParts` preserves `#fragment` for `file://` URLs and never duplicates `#fragment` for self-origin or localhost HTTP(S) URLs
+- [x] A-010 R3: When the local daemon is offline or has no `canonicalUrl`, `xk present` and `xk tab web add` still rewrite loopback self origins cleanly without erroring
+- [x] A-011 R4: `open_url.go`'s `restoreBrowserURLParts` preserves `#fragment` for `file://` URLs and never duplicates `#fragment` for self-origin or localhost HTTP(S) URLs
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency: New code follows existing Go (`exec.CommandContext` discipline, `//exhaustive:enforce`, leaf-package boundaries) and TypeScript (pure DOM-free `web-url.ts`, type narrowing without `as` casts) conventions, and passes `just lint`
-- [ ] A-013 No unnecessary duplication: Reuses `internal/hosts.IsSelf`, `resolveLocalHostIdentity`, `Server.canonicalURL`/`selfOrigins`, `normalizeTabOrigin`, and `useTabLinkContext` without duplicating origin-normalization logic
+- [x] A-012 Pattern consistency: New code follows existing Go (`exec.CommandContext` discipline, `//exhaustive:enforce`, leaf-package boundaries) and TypeScript (pure DOM-free `web-url.ts`, type narrowing without `as` casts) conventions, and passes `just lint`
+- [x] A-013 No unnecessary duplication: Reuses `internal/hosts.IsSelf`, `resolveLocalHostIdentity`, `Server.canonicalURL`/`selfOrigins`, `normalizeTabOrigin`, and `useTabLinkContext` without duplicating origin-normalization logic
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change replaces `matchesOrigin` in place without making other existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/iframe-window.tsx:615` — The `WEB_OPEN_EXTERNAL_EVENT` command-palette listener uses `trackedLocation ?? url` instead of `rawAddress` (`trackedLocation ?? effectiveUrl`, matching `handleOpenExternal` at line 700), so opening a legacy-stored self-origin canonical URL via the palette before `trackedLocation` is set would open the absolute `.ts.net` URL.
+- should-fix — `app/frontend/src/components/iframe-window.tsx:755` — In `submitViaAdd`'s bare-domain `fallback` branch (`draftId === null`), `onWriteUrl?.(fallback)` writes the `https://<bare-domain>` fallback without passing it through `rewriteSelfOriginUrl(fallback, selfOrigins)`, so submitting a bare self `.ts.net` hostname without a scheme on a declared tab persists the absolute URL.
+- should-fix — `app/frontend/src/components/web-frame-native.tsx:135,377` — `identity` is keyed on raw `url` while `effectiveUrl` is in the mount `useEffect` dependency array; if `canonicalUrl` resolves asynchronously after cold mount on a legacy-stored self-origin canonical URL, cleanup parks the initial external guest under `identity` and the re-run's `createShellWebView` adopts the parked guest without loading the rewritten `effectiveUrl`.
 
 ## Assumptions
 
