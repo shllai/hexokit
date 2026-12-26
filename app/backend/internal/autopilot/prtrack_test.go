@@ -457,3 +457,46 @@ func TestPRTrackNeverMutatesThePR(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordDoneGatesPRThenOnEffectiveAutoMerge(t *testing.T) {
+	falseVal := false
+	trueVal := true
+	cases := []struct {
+		name      string
+		mode      string
+		autoMerge *bool
+		wantThen  string
+	}{
+		{
+			name:      "merge-auto with explicit auto_merge=false projects watch",
+			mode:      operator.MergeModeMergeAuto,
+			autoMerge: &falseVal,
+			wantThen:  prWatchThen,
+		},
+		{
+			name:      "merge-auto with explicit auto_merge=true projects merge-auto",
+			mode:      operator.MergeModeMergeAuto,
+			autoMerge: &trueVal,
+			wantThen:  prTrackThen,
+		},
+		{
+			name:      "stacked-prs with explicit auto_merge=true projects merge-auto",
+			mode:      operator.MergeModeStackedPRs,
+			autoMerge: &trueVal,
+			wantThen:  prTrackThen,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			foo := newRepo(t, "foo")
+			h.queue(tc.mode, Entry{ID: "a", Repo: foo.Dir, Task: "a", AutoMerge: tc.autoMerge})
+			h.shipped(41, "a")
+			h.step()
+			it, ok := h.ledgerItem("pr-41")
+			if !ok || it.Then == nil || *it.Then != tc.wantThen {
+				t.Fatalf("projected pr-41 = %+v, want then %q", it, tc.wantThen)
+			}
+		})
+	}
+}

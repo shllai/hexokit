@@ -103,6 +103,23 @@ export function CardView({ card, draft, issue, onChoose, onText, onOpenTab }: {
       {card.type !== "decision" && card.type !== "gate" && card.reason && (
         <p className="break-words text-signal-yellow">{card.reason}</p>
       )}
+      {card.explanation && (card.explanation.why || card.explanation.next_to_run) && (
+        <div
+          data-testid="card-explanation"
+          className="flex flex-col gap-0.5 rounded border border-border bg-bg-inset px-2 py-1.5 text-text-secondary"
+        >
+          {card.explanation.why && (
+            <p className="break-words">
+              <span className="text-text-primary">Why:</span> {card.explanation.why}
+            </p>
+          )}
+          {card.explanation.next_to_run && (
+            <p className="break-words">
+              <span className="text-text-primary">Next:</span> {card.explanation.next_to_run}
+            </p>
+          )}
+        </div>
+      )}
       {card.question !== card.title && <Markdown source={card.question} />}
       {card.upstream.map((upstream) => (
         <details key={upstream.key} className="rounded border border-border px-2 py-1">

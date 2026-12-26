@@ -211,7 +211,7 @@ func TestStatusCarriesQueueFactsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{"pr_status", "fixes", "halted", "sequence", "pr-41", `"pr"`} {
+	for _, gone := range []string{"pr_status", "fixes", "halted", "sequence", "pr-41", `"pr":`} {
 		if strings.Contains(string(raw), gone) {
 			t.Fatalf("status JSON carries %q: %s", gone, raw)
 		}

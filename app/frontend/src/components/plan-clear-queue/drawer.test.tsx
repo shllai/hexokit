@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { answerPlanIssue, chartPlanIssue, movePlanIssue, type BlockerCard, type PlanDetail } from "@/api/client";
+import {
+  answerPlanIssue,
+  chartPlanIssue,
+  movePlanIssue,
+  rejectPlanIssue,
+  type BlockerCard,
+  type PlanDetail,
+} from "@/api/client";
 import type { PlanQueueState } from "@/contexts/plan-context";
 import ClearQueueDrawer from "./drawer";
 import { ARM_MS, useSweep, type SweepController } from "./use-sweep";
@@ -11,6 +18,7 @@ const addToast = vi.fn();
 vi.mock("@/components/toast", () => ({ useOptionalToast: () => ({ addToast }) }));
 vi.mock("@/api/client", () => ({
   answerPlanIssue: vi.fn(),
+  rejectPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
   chartPlanIssue: vi.fn(),
 }));
@@ -252,5 +260,65 @@ describe("ClearQueueDrawer", () => {
     await act(async () => fail(new Error("Linear is down")));
     expect(addToast).toHaveBeenCalledWith("X-1 was not saved: Linear is down");
     expect(heading()).toBe("Y-1 Y-1 title");
+  });
+
+  it("renders Explanation (why and next_to_run) on cards", () => {
+    mount(
+      card("X-1", {
+        explanation: {
+          why: "unblocked decision awaiting human choice",
+          next_to_run: "human answers via Clear Queue or xk plan answer",
+        },
+      }),
+    );
+    const exp = screen.getByTestId("card-explanation");
+    expect(exp.textContent).toContain("Why: unblocked decision awaiting human choice");
+    expect(exp.textContent).toContain("Next: human answers via Clear Queue or xk plan answer");
+  });
+
+  it("rejects a gate card with an inline denial reason and arms Confirm Reject", async () => {
+    vi.mocked(rejectPlanIssue).mockResolvedValue(woke());
+    const gate = card("G-1", {
+      kind: "gate",
+      type: "gate",
+      options: [],
+      actions: ["answer", "reject", "chart"],
+      explanation: {
+        why: "unblocked gate awaiting human authorization",
+        next_to_run: "human approves (xk plan answer) or rejects (xk plan reject)",
+      },
+    });
+    mount(gate);
+    await ready();
+    expect(button("Approve")).toBeTruthy();
+    fireEvent.click(button("Reject"));
+    // Unarmed double tap does not fire Confirm Reject yet, and empty reason disables it.
+    const input = screen.getByPlaceholderText("Why is this gate denied?");
+    expect((button("Confirm Reject") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "Scope exceeds Q1 budget" } });
+    fireEvent.click(button("Confirm Reject"));
+    expect(rejectPlanIssue).not.toHaveBeenCalled();
+
+    // Wait for arming, then confirm reject.
+    await ready();
+    fireEvent.click(button("Confirm Reject"));
+    await waitFor(() => expect(rejectPlanIssue).toHaveBeenCalledWith("abc", "G-1", "Scope exceeds Q1 budget"));
+    expect(await screen.findByText("Nothing needs you")).toBeTruthy();
+  });
+
+  it("allows canceling the inline gate reject prompt via Keep without writing", async () => {
+    const gate = card("G-1", {
+      kind: "gate",
+      type: "gate",
+      options: [],
+      actions: ["answer", "reject", "chart"],
+    });
+    mount(gate);
+    await ready();
+    fireEvent.click(button("Reject"));
+    fireEvent.change(screen.getByPlaceholderText("Why is this gate denied?"), { target: { value: "draft" } });
+    fireEvent.click(button("Keep"));
+    expect(rejectPlanIssue).not.toHaveBeenCalled();
+    expect(button("Reject")).toBeTruthy();
   });
 });

@@ -483,8 +483,9 @@ func TestBriefRules_ProjectedPRItemAuthority(t *testing.T) {
 	}
 	for _, want := range []string{
 		"`scope.item` names", "`then` text alone is never authority",
-		"`pr-<n>` item carrying `then: watch: …`", "`cherry-pick-ladder` or `stacked-prs`",
+		"`pr-<n>` item carrying `then: watch: …`", "`cherry-pick-ladder`, `stacked-prs`, or `auto_merge: false`",
 		"carries no merge authority", "merging or closing it requires a `by: user`/`by: chat` note",
+		"authority: build", "auto_merge: true",
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(tiers), " "), want) {
 			t.Errorf("confirmation tiers missing %q", want)
@@ -753,21 +754,24 @@ func TestRenderBrief_NotesAreNotSubstituted(t *testing.T) {
 // A queue entry renders as one `queue:` line at the top of the item's block,
 // and only for items that have one.
 func TestRenderBrief_QueueLine(t *testing.T) {
-	st := &State{Tracked: []TrackedItem{briefTestItem("q1", "note"), briefTestItem("q2", "note"), briefTestItem("q3", "note"), briefTestItem("plain", "note")}}
+	st := &State{Tracked: []TrackedItem{briefTestItem("q1", "note"), briefTestItem("q2", "note"), briefTestItem("q3", "note"), briefTestItem("q4", "note"), briefTestItem("plain", "note")}}
 	stop := "hydrate"
+	falseVal := false
 	out := RenderBrief(BriefInput{
 		State: st, Server: "work", Now: briefTestNow,
-		Changed: []ChangedItem{{ID: "q1"}, {ID: "q2"}, {ID: "q3"}, {ID: "plain"}},
+		Changed: []ChangedItem{{ID: "q1"}, {ID: "q2"}, {ID: "q3"}, {ID: "q4"}, {ID: "plain"}},
 		Queue: map[string]QueueEntry{
 			"q1": {Task: `say "hi"`, MergeMode: "stacked-prs"},
 			"q2": {Change: "261117-ab12-x", StopStage: stop},
 			"q3": {Task: "bump deps", MergeMode: "merge-auto", Plain: true, Base: "eng-v2"},
+			"q4": {Change: "261226-shl-15", MergeMode: "merge-auto", AutoMerge: &falseVal},
 		},
 	})
 	for _, want := range []string{
-		"- queue: mode merge-auto; stop_stage null; plain; base eng-v2; task \"bump deps\"\n",
-		"### q1 (note)\n\n- queue: mode stacked-prs; stop_stage null; task \"say \\\"hi\\\"\"\n- state:",
-		"### q2 (note)\n\n- queue: mode cherry-pick-ladder; stop_stage hydrate; change 261117-ab12-x\n- state:",
+		"- queue: mode merge-auto; stop_stage null; plain; base eng-v2; task \"bump deps\"; auto_merge true\n",
+		"### q1 (note)\n\n- queue: mode stacked-prs; stop_stage null; task \"say \\\"hi\\\"\"; auto_merge false\n- state:",
+		"### q2 (note)\n\n- queue: mode cherry-pick-ladder; stop_stage hydrate; change 261117-ab12-x; auto_merge false\n- state:",
+		"### q4 (note)\n\n- queue: mode merge-auto; stop_stage null; change 261226-shl-15; auto_merge false\n- state:",
 		"### plain (note)\n\n- state:",
 	} {
 		if !strings.Contains(out, want) {

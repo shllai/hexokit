@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"hexokit/internal/operator"
 )
 
 func TestEngineFileMissingAndTolerantRead(t *testing.T) {
@@ -234,5 +236,42 @@ func TestUpstreamResultSnapshotPersistenceAndSnapshotQueue(t *testing.T) {
 	// Ensure ParseEntries still rejects unknown JSON field upstream_results.
 	if _, err := ParseEntries([]byte(`[{"id":"x","repo":"/tmp","task":"t","upstream_results":{}}]`)); err == nil {
 		t.Fatal("ParseEntries accepted programmatic-only upstream_results from stdin JSON")
+	}
+}
+
+func TestEngineFileRoundTripsOrthogonalFieldsAndLegacyAutoMergeFallback(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "default.yaml")
+	autoFalse := false
+	st := newEngineState()
+	st.Queue = append(st.Queue,
+		engineItem{
+			ID: "a", Repo: "/repo/a", Task: "research",
+			Runner: RunnerPlain, Deliverable: DeliverableResult,
+			NeedsCodeFrom: []string{"feat-1", "feat-2"}, StackStrategy: StackStrategyCherryPick,
+			AutoMerge: &autoFalse, MergeMode: operator.MergeModeMergeAuto,
+		},
+		engineItem{ID: "legacy-auto", Repo: "/repo/a", Task: "x", MergeMode: operator.MergeModeMergeAuto},
+		engineItem{ID: "legacy-stacked", Repo: "/repo/a", Task: "y", MergeMode: operator.MergeModeStackedPRs},
+	)
+	if err := writeEngineFile(statePath, st); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadEngineFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got.Queue[0]
+	if a.Runner != RunnerPlain || a.Deliverable != DeliverableResult || a.StackStrategy != StackStrategyCherryPick ||
+		len(a.NeedsCodeFrom) != 2 || a.AutoMerge == nil || *a.AutoMerge {
+		t.Fatalf("reloaded a = %+v", a)
+	}
+	if effectiveAutoMerge(a.tracked()) {
+		t.Fatal("explicit auto_merge: false must win over merge-auto")
+	}
+	if !effectiveAutoMerge(got.Queue[1].tracked()) {
+		t.Fatal("legacy merge-auto without auto_merge should resolve true")
+	}
+	if effectiveAutoMerge(got.Queue[2].tracked()) {
+		t.Fatal("legacy stacked-prs without auto_merge should resolve false")
 	}
 }

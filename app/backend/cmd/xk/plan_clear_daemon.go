@@ -136,6 +136,20 @@ func answerPlanIssue(ctx context.Context, slug, key string, answer planmachine.A
 		})
 }
 
+func rejectPlanIssue(ctx context.Context, slug, key, reason string) (planReceipt, error) {
+	var receipt planReceipt
+	err := postPlanDaemon(ctx, planIssuePath(slug, key, "reject"),
+		map[string]string{"reason": reason}, &receipt)
+	if !errors.Is(err, errNoPlanDaemon) {
+		return receipt, err
+	}
+	return writePlanDirect(ctx, slug, key, linear.StateCanceled, "plan-reject:"+key,
+		func(client *linear.Client, g *linear.PlanGraph, _ linear.Issue) error {
+			_, err := planmachine.RecordReject(ctx, client, g.Project.SlugID, key, reason)
+			return err
+		})
+}
+
 func movePlanIssueState(ctx context.Context, slug, key, state string) (planReceipt, error) {
 	var receipt planReceipt
 	err := postPlanDaemon(ctx, planIssuePath(slug, key, "state"), map[string]string{"state": state}, &receipt)

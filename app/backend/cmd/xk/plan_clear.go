@@ -186,6 +186,48 @@ func newPlanAnswerCmd() *cobra.Command {
 	return cmd
 }
 
+func newPlanRejectCmd() *cobra.Command {
+	var flags planFlags
+	var project string
+	cmd := &cobra.Command{
+		Use:   "reject <issue-key> <reason | ->",
+		Short: "Reject a gate or drop a decision with a canonical ## Result reason",
+		Example: `  xk plan reject SHL-20 "Scope exceeds Q1 budget"
+  xk plan reject SHL-20 - < reason.md`,
+		Args: usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			key, err := planIssueKey(args[0])
+			if err != nil {
+				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+			reason, err := readTextOrStdin(cmd, args[1])
+			if err != nil {
+				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+			if err := planmachine.ValidateRejectReason(reason); err != nil {
+				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
+			}
+			slug, _, err := resolvePlanProjectRef(cmd.Context(), project, flags.server)
+			if err != nil {
+				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+			receipt, err := rejectPlanIssue(cmd.Context(), slug, key, reason)
+			if err != nil {
+				return finishPlanResult(sink, flags.asJSON, nil, err)
+			}
+			if flags.asJSON {
+				return sink.Envelope(receipt, nil)
+			}
+			printReceipt(sink, receipt)
+			return nil
+		},
+	}
+	flags.register(cmd)
+	cmd.Flags().StringVar(&project, "project", "", "Plan's Linear project id or URL (default: the workspace's bound plan)")
+	return cmd
+}
+
 func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, gist string, option int, picked bool) (planReceipt, error) {
 	ctx := cmd.Context()
 	key, err := planIssueKey(args[0])

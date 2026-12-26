@@ -97,8 +97,13 @@ type StatusItem struct {
 	StopStage string `json:"stop_stage,omitempty"`
 	// Plain marks a task run as a plain agent in a fab repo; Base is the branch
 	// the item starts from and its PR targets. Each is omitted when unset.
-	Plain bool   `json:"plain,omitempty"`
-	Base  string `json:"base,omitempty"`
+	Plain         bool            `json:"plain,omitempty"`
+	Runner        RunnerKind      `json:"runner,omitempty"`
+	Deliverable   DeliverableKind `json:"deliverable,omitempty"`
+	NeedsCodeFrom []string        `json:"needs_code_from,omitempty"`
+	StackStrategy StackStrategy   `json:"stack_strategy,omitempty"`
+	AutoMerge     *bool           `json:"auto_merge,omitempty"`
+	Base          string          `json:"base,omitempty"`
 	// Group is the tmux session the item's agent window lands in; omitted
 	// when the queue named none.
 	Group string `json:"group,omitempty"`
@@ -141,14 +146,21 @@ func Status(ctx context.Context, env Env) (StatusResult, error) {
 		if state != QueueDone {
 			allDone = false
 		}
+		am := effectiveAutoMerge(it)
 		row := StatusItem{
 			ID: it.ID, State: state, Mode: modeOf(it), Repo: operator.ScopeString(it.Scope, "repo"),
 			Branch: itemBranch(st, it), DependsOn: append([]string{}, it.DependsOn...),
 			Queue: operator.ScopeString(it.Scope, scopeQueue),
 			Task:  operator.ScopeString(it.Scope, scopeTask), Change: operator.ScopeString(it.Scope, "change"),
-			StopStage: operator.ScopeString(it.Scope, "stop_stage"),
-			Plain:     scopeBool(it, scopePlain), Base: operator.ScopeString(it.Scope, scopeBase),
-			Group: operator.ScopeString(it.Scope, scopeGroup),
+			StopStage:     operator.ScopeString(it.Scope, "stop_stage"),
+			Plain:         scopeBool(it, scopePlain),
+			Runner:        runnerOf(it),
+			Deliverable:   deliverableOf(it),
+			NeedsCodeFrom: scopeStringSlice(it.Scope, scopeNeedsCodeFrom),
+			StackStrategy: stackStrategyOf(it),
+			AutoMerge:     &am,
+			Base:          operator.ScopeString(it.Scope, scopeBase),
+			Group:         operator.ScopeString(it.Scope, scopeGroup),
 		}
 		res.Items = append(res.Items, row)
 	}

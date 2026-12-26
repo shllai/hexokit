@@ -170,6 +170,9 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 		LivePanes: func(pCtx context.Context) (map[string]operator.PaneInfo, error) {
 			return operator.SnapshotPanes(pCtx, server)
 		},
+		PlanTabs: func(tCtx context.Context) ([]tmux.PlanIssueWindow, error) {
+			return tmux.ListPlanIssueWindows(tCtx, server)
+		},
 		StampTab: func(tCtx context.Context, paneID, issueKey string) error {
 			return tmux.SetWindowPlanIssue(tCtx, server, paneID, issueKey)
 		},

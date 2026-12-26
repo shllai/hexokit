@@ -505,3 +505,128 @@ func TestEnqueueAcceptsMatchingAndBarrierBases(t *testing.T) {
 		}
 	})
 }
+
+func TestParseOrthogonalEnums(t *testing.T) {
+	if r, err := ParseRunnerKind("fab"); err != nil || r != RunnerFab {
+		t.Fatalf("ParseRunnerKind(fab) = %q, %v", r, err)
+	}
+	if r, err := ParseRunnerKind("plain"); err != nil || r != RunnerPlain {
+		t.Fatalf("ParseRunnerKind(plain) = %q, %v", r, err)
+	}
+	if _, err := ParseRunnerKind("other"); err == nil {
+		t.Fatal("ParseRunnerKind(other) succeeded")
+	}
+	if d, err := ParseDeliverableKind("pr"); err != nil || d != DeliverablePR {
+		t.Fatalf("ParseDeliverableKind(pr) = %q, %v", d, err)
+	}
+	if d, err := ParseDeliverableKind("result"); err != nil || d != DeliverableResult {
+		t.Fatalf("ParseDeliverableKind(result) = %q, %v", d, err)
+	}
+	if _, err := ParseDeliverableKind("other"); err == nil {
+		t.Fatal("ParseDeliverableKind(other) succeeded")
+	}
+	for _, s := range []StackStrategy{StackStrategyNone, StackStrategyStacked, StackStrategyCherryPick} {
+		if got, err := ParseStackStrategy(string(s)); err != nil || got != s {
+			t.Fatalf("ParseStackStrategy(%q) = %q, %v", s, got, err)
+		}
+	}
+	if _, err := ParseStackStrategy("other"); err == nil {
+		t.Fatal("ParseStackStrategy(other) succeeded")
+	}
+}
+
+func TestEnqueueOrthogonalContractAndModeDefaults(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	commitFile(t, foo.Dir, "fab/project/config.yaml", "x: 1\n", "fab")
+	runGit(t, foo.Dir, "push", "origin", "main")
+
+	falseVal := false
+	entries, err := ParseEntries([]byte(fmt.Sprintf(`[
+		{"id":"r1","repo":%q,"task":"investigate","runner":"plain","deliverable":"result","stack_strategy":"none","auto_merge":false},
+		{"id":"b1","repo":%q,"task":"build","depends_on":[]}
+	]`, foo.Dir, foo.Dir)))
+	if err != nil {
+		t.Fatalf("ParseEntries: %v", err)
+	}
+	if entries[0].AutoMerge == nil || *entries[0].AutoMerge != falseVal {
+		t.Fatalf("parsed auto_merge = %v", entries[0].AutoMerge)
+	}
+	if _, err := Enqueue(context.Background(), h.env, entries, QueueOptions{Mode: operator.MergeModeMergeAuto}, ""); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	es, err := loadEngineFile(h.env.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, ok := es.find("r1")
+	if !ok {
+		t.Fatal("missing r1")
+	}
+	if r1.Runner != RunnerPlain || r1.Deliverable != DeliverableResult || r1.StackStrategy != StackStrategyNone {
+		t.Fatalf("r1 = %+v", r1)
+	}
+	if r1.AutoMerge == nil || *r1.AutoMerge {
+		t.Fatalf("r1.AutoMerge = %v, want false (must not be overwritten by --mode merge-auto)", r1.AutoMerge)
+	}
+	b1, ok := es.find("b1")
+	if !ok {
+		t.Fatal("missing b1")
+	}
+	if b1.Runner != RunnerFab || b1.Deliverable != DeliverablePR || b1.StackStrategy != StackStrategyNone {
+		t.Fatalf("b1 = %+v", b1)
+	}
+	if b1.AutoMerge == nil || !*b1.AutoMerge {
+		t.Fatalf("b1.AutoMerge = %v, want true from --mode merge-auto", b1.AutoMerge)
+	}
+	snap, err := SnapshotQueue(h.env.StatePath)
+	if err != nil || len(snap) != 2 {
+		t.Fatalf("SnapshotQueue = %+v, %v", snap, err)
+	}
+	if snap[0].Runner != RunnerPlain || snap[0].Deliverable != DeliverableResult || snap[0].AutoMerge == nil || *snap[0].AutoMerge {
+		t.Fatalf("snap[0] = %+v", snap[0])
+	}
+	qe, err := QueueEntries(h.env.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qe["r1"].AutoMerge == nil || *qe["r1"].AutoMerge || qe["r1"].Deliverable != "result" || qe["r1"].Runner != "plain" {
+		t.Fatalf("QueueEntries[r1] = %+v", qe["r1"])
+	}
+}
+
+func TestEnqueueOrthogonalRejectionsWriteNothing(t *testing.T) {
+	foo := newRepo(t, "foo")
+	pushedBranch(t, foo, "eng-v2")
+	cases := []struct {
+		name  string
+		entry Entry
+		want  string
+	}{
+		{"invalid runner", Entry{ID: "x", Repo: foo.Dir, Task: "t", Runner: "bogus"}, "invalid runner"},
+		{"invalid deliverable", Entry{ID: "x", Repo: foo.Dir, Task: "t", Deliverable: "bogus"}, "invalid deliverable"},
+		{"invalid stack_strategy", Entry{ID: "x", Repo: foo.Dir, Task: "t", StackStrategy: "bogus"}, "invalid stack_strategy"},
+		{"plain true with runner fab", Entry{ID: "x", Repo: foo.Dir, Task: "t", Plain: true, Runner: RunnerFab}, "plain cannot be combined with runner"},
+		{"runner plain with change", Entry{ID: "x", Repo: foo.Dir, Change: "ab12", Runner: RunnerPlain}, "cannot be combined with a change"},
+		{"runner plain with stop_stage", Entry{ID: "x", Repo: foo.Dir, Task: "t", Runner: RunnerPlain, StopStage: ptr("apply")}, "cannot be combined with a stop_stage"},
+		{"deliverable result with change", Entry{ID: "x", Repo: foo.Dir, Change: "ab12", Deliverable: DeliverableResult}, "cannot be combined with a change"},
+		{"deliverable result with stop_stage", Entry{ID: "x", Repo: foo.Dir, Task: "t", Deliverable: DeliverableResult, StopStage: ptr("intake")}, "cannot be combined with a stop_stage"},
+		{"unsafe needs_code_from", Entry{ID: "x", Repo: foo.Dir, Task: "t", StackStrategy: StackStrategyCherryPick, NeedsCodeFrom: []string{"--evil"}}, "invalid needs_code_from"},
+		{"none with needs_code_from", Entry{ID: "x", Repo: foo.Dir, Task: "t", StackStrategy: StackStrategyNone, NeedsCodeFrom: []string{"feat-a"}}, "cannot be combined with needs_code_from"},
+		{"stacked with two needs_code_from", Entry{ID: "x", Repo: foo.Dir, Task: "t", StackStrategy: StackStrategyStacked, NeedsCodeFrom: []string{"feat-a", "feat-b"}}, "at most 1 needs_code_from"},
+		{"stacked with one needs_code_from and base", Entry{ID: "x", Repo: foo.Dir, Task: "t", StackStrategy: StackStrategyStacked, NeedsCodeFrom: []string{"feat-a"}, Base: "eng-v2"}, "conflicts with needs_code_from"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			_, err := Enqueue(context.Background(), h.env, []Entry{c.entry}, QueueOptions{}, "")
+			var inv *InvalidError
+			if !errors.As(err, &inv) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want InvalidError containing %q", err, c.want)
+			}
+			if _, statErr := os.Stat(h.env.StatePath); statErr == nil {
+				t.Fatal("a rejected queue wrote the state file")
+			}
+		})
+	}
+}

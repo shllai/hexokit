@@ -368,3 +368,53 @@ func TestTerminalTextDropsControlAndBidiRunes(t *testing.T) {
 		t.Fatalf("terminalText = %q", got)
 	}
 }
+
+func TestPlanRejectDaemonAndFallback(t *testing.T) {
+	t.Run("daemon", func(t *testing.T) {
+		fake, cronDir := clearRig(t)
+		var path, sent string
+		useDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			path, sent = r.URL.Path, string(raw)
+			_, _ = w.Write([]byte(`{"issue":"SHL-106","state":"Canceled","woke":[{"workspace":"work-ws","loop":true}],"unreadable":[]}`))
+		})
+		out, err := runPlanCLI(t, "", "reject", "shl-106", "Scope exceeds Q1 budget")
+		if err != nil {
+			t.Fatalf("%v (%s)", err, out)
+		}
+		if path != "/api/plans/"+clearSlug+"/issues/SHL-106/reject" || sent != `{"reason":"Scope exceeds Q1 budget"}` {
+			t.Fatalf("path=%s sent=%s", path, sent)
+		}
+		if !strings.Contains(out, "✓ SHL-106 Canceled") {
+			t.Fatalf("out = %s", out)
+		}
+		if len(fake.writes) != 0 || len(woken(t, cronDir)) != 0 {
+			t.Fatalf("daemon took write yet fake=%v woken=%v", fake.writes, woken(t, cronDir))
+		}
+	})
+
+	t.Run("direct fallback", func(t *testing.T) {
+		fake, cronDir := clearRig(t)
+		out, err := runPlanCLI(t, "Too risky\n", "reject", "SHL-106", "-", "--project", clearSlug, "--json")
+		if err != nil {
+			t.Fatalf("%v (%s)", err, out)
+		}
+		if !slices.Equal(fake.writes, []string{"comment", "state"}) || fake.find("SHL-106").state != "Canceled" {
+			t.Fatalf("writes=%v state=%s", fake.writes, fake.find("SHL-106").state)
+		}
+		if !strings.Contains(fake.find("SHL-106").comments[0], "- **Rejected:** Too risky") {
+			t.Fatalf("comments = %v", fake.find("SHL-106").comments)
+		}
+		if len(woken(t, cronDir)) != 2 || !strings.Contains(out, `"direct": true`) {
+			t.Fatalf("woken=%v out=%s", woken(t, cronDir), out)
+		}
+	})
+
+	t.Run("empty reason usage error", func(t *testing.T) {
+		fake, _ := clearRig(t)
+		_, err := runPlanCLI(t, "", "reject", "SHL-106", "  ")
+		if err == nil || exitCode(err) != exitUsage || len(fake.writes) != 0 {
+			t.Fatalf("err=%v writes=%v", err, fake.writes)
+		}
+	})
+}

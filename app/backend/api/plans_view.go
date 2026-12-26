@@ -88,6 +88,7 @@ type planIssueView struct {
 	Bucket           linear.Bucket        `json:"bucket"`
 	UnlockCount      int                  `json:"unlock_count"`
 	Reason           string               `json:"reason"`
+	Explanation      linear.Explanation   `json:"explanation"`
 	Blocks           []string             `json:"blocks"`
 	BlockedBy        []string             `json:"blocked_by"`
 	UnmetBlockers    []string             `json:"unmet_blockers"`
@@ -128,7 +129,9 @@ func classifyPlan(g *linear.PlanGraph) planBoard {
 	}
 	for key, reason := range planmachine.WaitingCapacity(f, 0) {
 		ci := board.byKey[key]
-		ci.Bucket, ci.Reason = linear.BucketWaitingCapacity, reason
+		ci.Bucket = linear.BucketWaitingCapacity
+		ci.Reason = reason
+		ci.Explanation = planmachine.CapacityExplanation(reason)
 		board.byKey[key] = ci
 		board.held++
 	}
@@ -275,6 +278,7 @@ func planIssue(iss linear.Issue, ci linear.ClassifiedIssue) planIssueView {
 		Bucket:           ci.Bucket,
 		UnlockCount:      ci.UnlockCount,
 		Reason:           ci.Reason,
+		Explanation:      ci.Explanation,
 		Blocks:           append([]string{}, iss.Blocks...),
 		BlockedBy:        append([]string{}, iss.BlockedBy...),
 		UnmetBlockers:    append([]string{}, ci.UnmetBlockers...),

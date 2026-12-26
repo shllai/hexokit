@@ -3795,7 +3795,12 @@ export type BlockerType =
   | "canceled_edge"
   | "scope_exception";
 
-export type BlockerAction = "answer" | "retry" | "cancel" | "chart";
+export type BlockerAction = "answer" | "reject" | "retry" | "cancel" | "chart";
+
+export interface PlanExplanation {
+  why: string;
+  next_to_run: string;
+}
 
 export interface BlockerOption {
   label: string;
@@ -3820,6 +3825,7 @@ export interface BlockerCard {
   type: BlockerType;
   unlock_count: number;
   reason: string;
+  explanation?: PlanExplanation;
   question: string;
   options: BlockerOption[];
   upstream: UpstreamResult[];
@@ -3869,6 +3875,7 @@ export interface PlanIssue {
   url: string;
   kind: string;
   canonical_state: string;
+  explanation?: PlanExplanation;
   tabs: PlanTab[];
   pr: { number: number; url: string; state: string } | null;
 }
@@ -3930,6 +3937,14 @@ export function answerPlanIssue(
   answer: { result: string; gist: string },
 ): Promise<PlanWakes> {
   return postPlanIssue<PlanWakes>(slug, key, "answer", answer);
+}
+
+export function rejectPlanIssue(
+  slug: string,
+  key: string,
+  reason: string,
+): Promise<PlanWakes> {
+  return postPlanIssue<PlanWakes>(slug, key, "reject", { reason });
 }
 
 export function movePlanIssue(

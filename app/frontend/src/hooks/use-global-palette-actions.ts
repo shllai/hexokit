@@ -993,6 +993,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const skip = planQueue?.sweep.skip;
   const chart = planQueue?.sweep.chart;
   const retry = planQueue?.sweep.retry;
+  const askReject = planQueue?.sweep.askReject;
   const askCancel = planQueue?.sweep.askCancel;
   const cardActions = planQueue?.sweep.current?.actions;
   const planActions: PaletteAction[] = useMemo(
@@ -1007,10 +1008,11 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
             skip,
             chart,
             retry,
+            reject: askReject,
             cancel: askCancel,
           })
         : [],
-    [planBound, planOpen, cardActions, openQueue, save, skip, chart, retry, askCancel],
+    [planBound, planOpen, cardActions, openQueue, save, skip, chart, retry, askReject, askCancel],
   );
 
   return useMemo(

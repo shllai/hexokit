@@ -42,7 +42,12 @@ type engineItem struct {
 	Change   string `yaml:"change,omitempty" json:"change,omitempty"`
 	Task     string `yaml:"task,omitempty" json:"task,omitempty"`
 	Plain    bool   `yaml:"plain,omitempty" json:"plain,omitempty"`
-	Base     string `yaml:"base,omitempty" json:"base,omitempty"`
+	Runner        RunnerKind      `yaml:"runner,omitempty" json:"runner,omitempty"`
+	Deliverable   DeliverableKind `yaml:"deliverable,omitempty" json:"deliverable,omitempty"`
+	NeedsCodeFrom []string        `yaml:"needs_code_from,omitempty" json:"needs_code_from,omitempty"`
+	StackStrategy StackStrategy   `yaml:"stack_strategy,omitempty" json:"stack_strategy,omitempty"`
+	AutoMerge     *bool           `yaml:"auto_merge,omitempty" json:"auto_merge,omitempty"`
+	Base          string          `yaml:"base,omitempty" json:"base,omitempty"`
 	Group    string `yaml:"group,omitempty" json:"group,omitempty"`
 	Bare     bool   `yaml:"bare,omitempty" json:"bare,omitempty"`
 	Branch   string `yaml:"branch,omitempty" json:"branch,omitempty"`
@@ -137,6 +142,11 @@ type QueueSnapshotItem struct {
 	Pane            string
 	Session         string
 	Plain           bool
+	Runner          RunnerKind
+	Deliverable     DeliverableKind
+	NeedsCodeFrom   []string
+	StackStrategy   StackStrategy
+	AutoMerge       *bool
 	Respawned       bool
 	Done            bool
 	EscalatedKeys   []string
@@ -165,6 +175,11 @@ func SnapshotQueue(statePath string) ([]QueueSnapshotItem, error) {
 			Pane:            it.Pane,
 			Session:         it.Session,
 			Plain:           it.Plain,
+			Runner:          it.Runner,
+			Deliverable:     it.Deliverable,
+			NeedsCodeFrom:   append([]string(nil), it.NeedsCodeFrom...),
+			StackStrategy:   it.StackStrategy,
+			AutoMerge:       boolPtrCopy(it.AutoMerge),
 			Respawned:       it.Respawned,
 			Done:            it.DoneAt != nil && strings.TrimSpace(*it.DoneAt) != "",
 			EscalatedKeys:   keys,
@@ -231,7 +246,10 @@ func engineItemFromTracked(it operator.TrackedItem, projected bool) engineItem {
 		ID: it.ID, Queue: operator.ScopeString(it.Scope, scopeQueue),
 		Repo:   operator.ScopeString(it.Scope, "repo"),
 		Change: operator.ScopeString(it.Scope, "change"), Task: operator.ScopeString(it.Scope, scopeTask), Bare: isBare(it),
-		Plain: scopeBool(it, scopePlain), Base: operator.ScopeString(it.Scope, scopeBase),
+		Plain:         scopeBool(it, scopePlain),
+		NeedsCodeFrom: scopeStringSlice(it.Scope, scopeNeedsCodeFrom),
+		AutoMerge:     scopeBoolPtr(it.Scope, scopeAutoMerge),
+		Base:          operator.ScopeString(it.Scope, scopeBase),
 		Group:         operator.ScopeString(it.Scope, scopeGroup),
 		ReuseWorktree: operator.ScopeString(it.Scope, scopeReuseWorktree), ReuseBranch: operator.ScopeString(it.Scope, scopeReuseBranch),
 		FailedWorktree: operator.ScopeString(it.Scope, scopeFailedWorktree),
@@ -241,6 +259,21 @@ func engineItemFromTracked(it operator.TrackedItem, projected bool) engineItem {
 		Session: operator.ScopeString(it.Scope, "session"), Projected: projected, PRTracked: operator.ScopeString(it.Scope, scopePRTracked),
 		DoneAt: it.DoneAt, AddedAt: it.AddedAt, UpdatedAt: it.UpdatedAt, SpawnedBy: operator.ScopeString(it.Scope, "spawned_by"),
 		Escalated: map[string]interface{}{},
+	}
+	if s := operator.ScopeString(it.Scope, scopeRunner); s != "" {
+		if r, err := ParseRunnerKind(s); err == nil {
+			out.Runner = r
+		}
+	}
+	if s := operator.ScopeString(it.Scope, scopeDeliverable); s != "" {
+		if d, err := ParseDeliverableKind(s); err == nil {
+			out.Deliverable = d
+		}
+	}
+	if s := operator.ScopeString(it.Scope, scopeStackStrategy); s != "" {
+		if ss, err := ParseStackStrategy(s); err == nil {
+			out.StackStrategy = ss
+		}
 	}
 	if seen, ok := it.Scope[scopeEscalated].(map[string]interface{}); ok {
 		for k, v := range seen {
@@ -272,6 +305,21 @@ func (it engineItem) tracked() operator.TrackedItem {
 	}
 	if it.Plain {
 		scope[scopePlain] = true
+	}
+	if it.Runner != "" {
+		scope[scopeRunner] = string(it.Runner)
+	}
+	if it.Deliverable != "" {
+		scope[scopeDeliverable] = string(it.Deliverable)
+	}
+	if len(it.NeedsCodeFrom) > 0 {
+		scope[scopeNeedsCodeFrom] = append([]string(nil), it.NeedsCodeFrom...)
+	}
+	if it.StackStrategy != "" {
+		scope[scopeStackStrategy] = string(it.StackStrategy)
+	}
+	if it.AutoMerge != nil {
+		scope[scopeAutoMerge] = *it.AutoMerge
 	}
 	if it.Base != "" {
 		scope[scopeBase] = it.Base
@@ -408,7 +456,19 @@ func QueueEntries(statePath string) (map[string]operator.QueueEntry, error) {
 	}
 	out := make(map[string]operator.QueueEntry, len(st.Queue))
 	for _, it := range st.Queue {
-		out[it.ID] = operator.QueueEntry{Task: it.Task, Change: it.Change, StopStage: it.StopStage, MergeMode: it.MergeMode, Plain: it.Plain, Base: it.Base}
+		out[it.ID] = operator.QueueEntry{
+			Task:          it.Task,
+			Change:        it.Change,
+			StopStage:     it.StopStage,
+			MergeMode:     it.MergeMode,
+			Runner:        string(it.Runner),
+			Deliverable:   string(it.Deliverable),
+			NeedsCodeFrom: append([]string(nil), it.NeedsCodeFrom...),
+			StackStrategy: string(it.StackStrategy),
+			AutoMerge:     boolPtrCopy(it.AutoMerge),
+			Plain:         it.Plain,
+			Base:          it.Base,
+		}
 	}
 	return out, nil
 }

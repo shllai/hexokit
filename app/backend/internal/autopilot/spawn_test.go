@@ -1126,3 +1126,157 @@ func TestPromptPrefixFollowsTheGroupAgentPreset(t *testing.T) {
 		t.Errorf("prompt = %q, want the codex `$` skill prefix", got)
 	}
 }
+
+func TestNeedsCodeFrom_StackedUnmergedAndMergedFallback(t *testing.T) {
+	t.Run("unmerged single ref sets BaseRef and PR target", func(t *testing.T) {
+		h := newHarness(t)
+		foo := newRepo(t, "foo")
+		commitFile(t, foo.Dir, "fab/project/config.yaml", "x: 1\n", "fab")
+		runGit(t, foo.Dir, "push", "origin", "main")
+		pushed := foo.branch("feat-a", "main", "a.txt", "from a\n")
+		foo.pushBranch("feat-a")
+
+		h.queue("stacked-prs", Entry{
+			ID:            "child",
+			Repo:          foo.Dir,
+			Task:          "build child",
+			StackStrategy: StackStrategyStacked,
+			NeedsCodeFrom: []string{"feat-a"},
+		})
+		res := h.step()
+		if len(h.spawn.reqs) != 1 {
+			t.Fatalf("spawn reqs = %d, escalations = %+v", len(h.spawn.reqs), res.Escalations)
+		}
+		if got := h.spawn.reqs[0].BaseRef; got != "origin/feat-a" {
+			t.Fatalf("BaseRef = %q, want origin/feat-a", got)
+		}
+		if got := h.engineItem("child").BaseSHA; got != pushed {
+			t.Fatalf("BaseSHA = %s, want %s", got, pushed)
+		}
+		if !strings.Contains(h.spawn.reqs[0].Prompt, "set-base-branch <new-change> feat-a") {
+			t.Fatalf("prompt = %q", h.spawn.reqs[0].Prompt)
+		}
+	})
+
+	t.Run("already-merged single ref is skipped via fetch + is-ancestor and falls back to base", func(t *testing.T) {
+		h := newHarness(t)
+		foo := newRepo(t, "foo")
+		foo.branch("feat-merged", "main", "merged.txt", "already in main\n")
+		foo.pushBranch("feat-merged")
+		// Merge feat-merged into origin/main via a second clone so main's local origin/main lags before fetch.
+		other := filepath.Join(t.TempDir(), "other")
+		runGit(t, filepath.Dir(other), "clone", foo.Origin, other)
+		runGit(t, other, "merge", "--no-ff", "origin/feat-merged", "-m", "merge feat-merged")
+		runGit(t, other, "push", "origin", "main")
+		expectedTip := runGit(t, other, "rev-parse", "HEAD")
+
+		h.queue("stacked-prs", Entry{
+			ID:            "child",
+			Repo:          foo.Dir,
+			Task:          "build child",
+			StackStrategy: StackStrategyStacked,
+			NeedsCodeFrom: []string{"feat-merged"},
+		})
+		res := h.step()
+		if len(h.spawn.reqs) != 1 {
+			t.Fatalf("spawn reqs = %d, escalations = %+v", len(h.spawn.reqs), res.Escalations)
+		}
+		if got := h.spawn.reqs[0].BaseRef; got != "origin/main" {
+			t.Fatalf("BaseRef = %q, want origin/main fallback", got)
+		}
+		if got := h.engineItem("child").BaseSHA; got != expectedTip {
+			t.Fatalf("BaseSHA = %s, want %s", got, expectedTip)
+		}
+		if n := h.run.called("git fetch origin"); n != 1 {
+			t.Fatalf("expected 1 git fetch origin, got %d", n)
+		}
+	})
+
+	t.Run("missing ref on origin escalates without spawning", func(t *testing.T) {
+		h := newHarness(t)
+		foo := newRepo(t, "foo")
+		h.queue("stacked-prs", Entry{
+			ID:            "child",
+			Repo:          foo.Dir,
+			Task:          "build child",
+			StackStrategy: StackStrategyStacked,
+			NeedsCodeFrom: []string{"no-such-branch"},
+		})
+		res := h.step()
+		if len(h.spawn.reqs) != 0 || len(res.Escalations) == 0 {
+			t.Fatalf("expected escalation and no spawn; reqs=%d escalations=%+v", len(h.spawn.reqs), res.Escalations)
+		}
+	})
+}
+
+func TestNeedsCodeFrom_CherryPickMultiRefAndConflictRollback(t *testing.T) {
+	t.Run("cherry-picks unmerged refs in order and skips merged refs", func(t *testing.T) {
+		h := newHarness(t)
+		foo := newRepo(t, "foo")
+		foo.branch("feat-a", "main", "a.txt", "a\n")
+		foo.pushBranch("feat-a")
+		foo.branch("feat-b", "main", "b.txt", "b\n")
+		foo.pushBranch("feat-b")
+		foo.branch("feat-merged", "main", "m.txt", "m\n")
+		foo.pushBranch("feat-merged")
+		other := filepath.Join(t.TempDir(), "other")
+		runGit(t, filepath.Dir(other), "clone", foo.Origin, other)
+		runGit(t, other, "merge", "--no-ff", "origin/feat-merged", "-m", "merge feat-merged")
+		runGit(t, other, "push", "origin", "main")
+
+		h.queue("cherry-pick-ladder", Entry{
+			ID:            "child",
+			Repo:          foo.Dir,
+			Task:          "build child",
+			StackStrategy: StackStrategyCherryPick,
+			NeedsCodeFrom: []string{"feat-a", "feat-merged", "feat-b"},
+		})
+		res := h.step()
+		if len(h.spawn.reqs) != 1 || len(res.Escalations) != 0 {
+			t.Fatalf("reqs=%d escalations=%+v", len(h.spawn.reqs), res.Escalations)
+		}
+		var picked []string
+		for _, a := range res.Actions {
+			if a.Kind == ActCherryPicked && a.Item == "child" {
+				picked = append(picked, a.Detail)
+			}
+		}
+		if strings.Join(picked, ",") != "feat-a,feat-b" {
+			t.Fatalf("picked = %v, want [feat-a feat-b]", picked)
+		}
+		wt := h.spawn.lastPath(t)
+		for _, file := range []string{"a.txt", "b.txt", "m.txt"} {
+			if _, err := os.Stat(filepath.Join(wt, file)); err != nil {
+				t.Fatalf("missing %s in worktree: %v", file, err)
+			}
+		}
+	})
+
+	t.Run("cherry-pick conflict aborts, rolls back worktree, and escalates", func(t *testing.T) {
+		h := newHarness(t)
+		foo := newRepo(t, "foo")
+		foo.branch("feat-conflict", "main", "shared.txt", "feat conflict\n")
+		foo.pushBranch("feat-conflict")
+		foo.advanceOrigin("shared.txt", "main conflict\n")
+
+		h.queue("cherry-pick-ladder", Entry{
+			ID:            "child",
+			Repo:          foo.Dir,
+			Task:          "build child",
+			StackStrategy: StackStrategyCherryPick,
+			NeedsCodeFrom: []string{"feat-conflict"},
+		})
+		res := h.step()
+		if !hasEscalation(res, "conflict") {
+			t.Fatalf("escalations = %+v", res.Escalations)
+		}
+		child := h.item("child")
+		if operator.ScopeString(child.Scope, "pane") != "" || spawningSet(child) {
+			t.Fatalf("pane attached or spawning set despite conflict: %+v", child.Scope)
+		}
+		wt := filepath.Join(h.spawn.root, "child-1")
+		if _, err := os.Stat(wt); err == nil {
+			t.Fatal("worktree was not rolled back")
+		}
+	})
+}

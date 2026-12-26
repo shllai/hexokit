@@ -4,6 +4,7 @@ import {
   answerPlanIssue,
   chartPlanIssue,
   movePlanIssue,
+  rejectPlanIssue,
   type BlockerCard,
   type PlanWakes,
 } from "@/api/client";
@@ -23,12 +24,19 @@ export type SweepController = {
   armed: boolean;
   /** Whether the card on screen is asking to confirm its cancel. */
   confirming: boolean;
+  /** Whether the card on screen is asking for a gate rejection reason. */
+  rejecting: boolean;
+  rejectReason: string;
+  setRejectReason: (reason: string) => void;
   chartError: string | null;
   choose: (option: string | null) => void;
   setText: (text: string) => void;
   /** Each write advances at once and reports back later. */
   save: () => void;
   retry: () => void;
+  askReject: () => void;
+  cancelReject: () => void;
+  confirmReject: () => void;
   askCancel: () => void;
   keep: () => void;
   /** Cancels the card whose confirmation is showing. */
@@ -60,9 +68,12 @@ export function useSweep(input: SweepInput): SweepController {
   const current = state.cards[state.order[0]] ?? null;
 
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+  const [rejectingKey, setRejectingKey] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
   const confirming = current !== null && confirmingKey === current.key;
-  // What the actions belong to: a card, or that card's cancel confirmation.
-  const face = current ? `${confirming ? "confirm" : "card"}:${current.key}` : null;
+  const rejecting = current !== null && rejectingKey === current.key;
+  // What the actions belong to: a card, its reject prompt, or its cancel confirmation.
+  const face = current ? `${confirming ? "confirm" : rejecting ? "reject" : "card"}:${current.key}` : null;
   const [armedFace, setArmedFace] = useState<string | null>(null);
   const armed = face !== null && armedFace === face;
   useEffect(() => {
@@ -71,11 +82,15 @@ export function useSweep(input: SweepInput): SweepController {
     const timer = setTimeout(() => setArmedFace(face), ARM_MS);
     return () => clearTimeout(timer);
   }, [face]);
-  useEffect(() => setConfirmingKey(null), [current?.key]);
+  useEffect(() => {
+    setConfirmingKey(null);
+    setRejectingKey(null);
+    setRejectReason("");
+  }, [current?.key]);
 
   // The callbacks stay stable and read whatever is current when they run.
-  const latest = useRef({ state, input, toast, armed, confirming });
-  latest.current = { state, input, toast, armed, confirming };
+  const latest = useRef({ state, input, toast, armed, confirming, rejecting, rejectReason });
+  latest.current = { state, input, toast, armed, confirming, rejecting, rejectReason };
   const charting = useRef(false);
 
   useEffect(() => {
@@ -85,6 +100,8 @@ export function useSweep(input: SweepInput): SweepController {
     if (!isOpen) {
       dispatch({ type: "close" });
       setConfirmingKey(null);
+      setRejectingKey(null);
+      setRejectReason("");
       setChartError(null);
     }
   }, [isOpen]);
@@ -135,9 +152,33 @@ export function useSweep(input: SweepInput): SweepController {
       write(at.card.key, () => movePlanIssue(at.slug, at.card.key, "Ready"));
     }
   }, [ready, write]);
+  const askReject = useCallback(() => {
+    const at = ready();
+    if (at?.card.actions.includes("reject")) {
+      setConfirmingKey(null);
+      setRejectReason("");
+      setRejectingKey(at.card.key);
+    }
+  }, [ready]);
+  const cancelReject = useCallback(() => {
+    setRejectingKey(null);
+    setRejectReason("");
+  }, []);
+  const confirmReject = useCallback(() => {
+    const at = ready();
+    const reason = latest.current.rejectReason.trim();
+    if (latest.current.rejecting && reason !== "" && at?.card.actions.includes("reject")) {
+      setRejectingKey(null);
+      setRejectReason("");
+      write(at.card.key, () => rejectPlanIssue(at.slug, at.card.key, reason));
+    }
+  }, [ready, write]);
   const askCancel = useCallback(() => {
     const at = ready();
-    if (at?.card.actions.includes("cancel")) setConfirmingKey(at.card.key);
+    if (at?.card.actions.includes("cancel")) {
+      setRejectingKey(null);
+      setConfirmingKey(at.card.key);
+    }
   }, [ready]);
   const keep = useCallback(() => setConfirmingKey(null), []);
   const cancel = useCallback(() => {
@@ -175,7 +216,48 @@ export function useSweep(input: SweepInput): SweepController {
   }, [navigate, ready]);
 
   return useMemo(
-    () => ({ state, current, armed, confirming, chartError, choose, setText, save, retry, askCancel, keep, cancel, skip, chart }),
-    [state, current, armed, confirming, chartError, choose, setText, save, retry, askCancel, keep, cancel, skip, chart],
+    () => ({
+      state,
+      current,
+      armed,
+      confirming,
+      rejecting,
+      rejectReason,
+      setRejectReason,
+      chartError,
+      choose,
+      setText,
+      save,
+      retry,
+      askReject,
+      cancelReject,
+      confirmReject,
+      askCancel,
+      keep,
+      cancel,
+      skip,
+      chart,
+    }),
+    [
+      state,
+      current,
+      armed,
+      confirming,
+      rejecting,
+      rejectReason,
+      chartError,
+      choose,
+      setText,
+      save,
+      retry,
+      askReject,
+      cancelReject,
+      confirmReject,
+      askCancel,
+      keep,
+      cancel,
+      skip,
+      chart,
+    ],
   );
 }

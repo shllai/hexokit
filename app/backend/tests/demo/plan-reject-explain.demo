@@ -1,0 +1,17 @@
+# Explainability (`xk plan show`, `xk plan frontier`) and gate rejection (`xk plan reject`)
+# against a fake Linear endpoint on the isolated demo rig.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s linear "python3 -I '$DEMO_FIXTURES/plan-clear-linear.py' $DEMO_LINEAR_PORT"
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$DEMO_LINEAR_PORT/" && break; sleep 0.1; done
+printf 'demo-key-not-a-real-one' | xk plan auth set - >/dev/null
+xk plan bind 573761b6c268 -L "$DEMO_TMUX_SERVER"
+
+# Explainability: `why` and `next` on every open bucket and frontier.
+xk plan show -L "$DEMO_TMUX_SERVER"
+xk plan frontier -L "$DEMO_TMUX_SERVER"
+
+# Reject the open gate with a canonical ## Result denial reason before Canceled.
+xk plan reject DEMO-106 "Scope exceeds Q1 budget" -L "$DEMO_TMUX_SERVER"
+xk plan issue show DEMO-106
+xk plan show -L "$DEMO_TMUX_SERVER"
+
+tmux -L "$DEMO_TMUX_SERVER" kill-session -t linear

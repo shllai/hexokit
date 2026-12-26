@@ -82,7 +82,7 @@ func TestTickRetriesADeadAttempt(t *testing.T) {
 					return autopilot.Leftover{}, errors.New("queue busy")
 				}
 			},
-			state: linear.StateReady, warning: "queue busy", writes: 2,
+			state: linear.StateReady, warning: "queue busy", writes: 0,
 		},
 		{name: "dry run", dryRun: true, state: linear.StateReady},
 	}
@@ -438,4 +438,88 @@ queue:
 			t.Fatalf("state=%s actions=%+v", fl.graph.Issues[0].CanonicalState, res.Actions)
 		}
 	})
+}
+
+func TestTick_AutopilotFirstDispatch_QueueBusyAndCrashRepair(t *testing.T) {
+	t.Run("ErrQueueBusy leaves Linear untouched", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "hexokit"},
+			planIssue("SHL-30", linear.KindBuild, linear.StateReady),
+		)
+		var queue []autopilot.QueueSnapshotItem
+		var entries []autopilot.Entry
+		env := retryEnv(fl, &queue, &entries)
+		env.Enqueue = func(context.Context, []autopilot.Entry, string) error {
+			return autopilot.ErrQueueBusy
+		}
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fl.stateCalls != 0 || fl.graph.Issues[0].CanonicalState != linear.StateReady {
+			t.Fatalf("ErrQueueBusy touched Linear: calls=%d state=%s", fl.stateCalls, fl.graph.Issues[0].CanonicalState)
+		}
+		if !strings.Contains(strings.Join(res.Warnings, "\n"), "busy") {
+			t.Fatalf("expected busy warning, got %v", res.Warnings)
+		}
+	})
+
+	t.Run("Enqueue succeeds and Linear fails transiently -> next tick repairs without duplicate spawn", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeMergeAuto, ReviewCap: 3, DefaultRepo: "hexokit"},
+			planIssue("SHL-30", linear.KindBuild, linear.StateReady),
+		)
+		var queue []autopilot.QueueSnapshotItem
+		var entries []autopilot.Entry
+		env := retryEnv(fl, &queue, &entries)
+		failState := true
+		env.Linear = failingUpdateLinear{fakeLinear: fl, fail: &failState}
+		livePanes := map[string]operator.PaneInfo{}
+		env.LivePanes = func(context.Context) (map[string]operator.PaneInfo, error) { return livePanes, nil }
+		env.Enqueue = func(_ context.Context, es []autopilot.Entry, _ string) error {
+			entries = append(entries, es...)
+			queue = append(queue, autopilot.QueueSnapshotItem{ID: es[0].ID, Repo: es[0].Repo, Pane: "%99"})
+			livePanes["%99"] = operator.PaneInfo{PaneID: "%99", AgentState: "working"}
+			return nil
+		}
+
+		res1, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || fl.graph.Issues[0].CanonicalState != linear.StateReady {
+			t.Fatalf("after failed Linear update: entries=%d state=%s", len(entries), fl.graph.Issues[0].CanonicalState)
+		}
+		if !strings.Contains(strings.Join(res1.Warnings, "\n"), "mirror In Progress") {
+			t.Fatalf("expected mirror In Progress warning, got %v", res1.Warnings)
+		}
+
+		// Second tick repairs Linear without calling Enqueue again.
+		failState = false
+		res2, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 {
+			t.Fatalf("expected 0 extra enqueues, got %d", len(entries))
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+			t.Fatalf("state = %s, want In Progress", fl.graph.Issues[0].CanonicalState)
+		}
+		if len(res2.Actions) != 1 || res2.Actions[0].Kind != ActionRepairClaim {
+			t.Fatalf("actions = %+v, want ActionRepairClaim", res2.Actions)
+		}
+	})
+}
+
+type failingUpdateLinear struct {
+	*fakeLinear
+	fail *bool
+}
+
+func (f failingUpdateLinear) UpdateIssueState(ctx context.Context, issueID, stateID string) (linear.Issue, error) {
+	if *f.fail {
+		return linear.Issue{}, errors.New("transient linear 502")
+	}
+	return f.fakeLinear.UpdateIssueState(ctx, issueID, stateID)
 }

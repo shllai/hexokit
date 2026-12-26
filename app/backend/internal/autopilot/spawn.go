@@ -84,7 +84,6 @@ func (e *engine) spawn(ctx context.Context, d Decision) error {
 func (e *engine) spawnItem(ctx context.Context, st *operator.State, it operator.TrackedItem, fp string) {
 	id := it.ID
 	repo := cleanRepo(operator.ScopeString(it.Scope, "repo"))
-	mode := modeOf(it)
 	if !e.validateSpawnBranches(st, it) {
 		return
 	}
@@ -101,36 +100,74 @@ func (e *engine) spawnItem(ctx context.Context, st *operator.State, it operator.
 	}
 	baseRef := "origin/" + base
 	deps := sameRepoDeps(st, it)
+	strategy := stackStrategyOf(it)
+	needsCodeFrom := scopeStringSlice(it.Scope, scopeNeedsCodeFrom)
 
 	var ladder []depRef
 	stackedBranch := ""
-	switch mode {
-	case operator.MergeModeCherryPickLadder:
-		for _, d := range deps {
-			if db := operator.ScopeString(d.Scope, scopeBase); db != itemBase {
-				e.escalate(id, fmt.Sprintf("base %q differs from dependency %s's base %q: nothing was spawned", itemBase, d.ID, db))
+	switch strategy {
+	case StackStrategyNone:
+		if len(needsCodeFrom) > 0 {
+			e.escalate(id, fmt.Sprintf("stack_strategy %q cannot be combined with needs_code_from: nothing was spawned", strategy))
+			return
+		}
+	case StackStrategyCherryPick:
+		if len(needsCodeFrom) > 0 {
+			surviving, err := e.filterUnmergedRefs(ctx, repo, base, needsCodeFrom)
+			if err != nil {
+				e.escalate(id, err.Error())
+				return
+			}
+			for _, ref := range surviving {
+				ladder = append(ladder, depRef{id: ref, branch: ref, ref: "origin/" + ref})
+			}
+		} else {
+			for _, d := range deps {
+				if db := operator.ScopeString(d.Scope, scopeBase); db != itemBase {
+					e.escalate(id, fmt.Sprintf("base %q differs from dependency %s's base %q: nothing was spawned", itemBase, d.ID, db))
+					return
+				}
+			}
+			var err error
+			ladder, err = e.ladderDeps(ctx, st, repo, deps)
+			if err != nil {
+				e.escalate(id, err.Error())
 				return
 			}
 		}
-		var err error
-		ladder, err = e.ladderDeps(ctx, st, repo, deps)
-		if err != nil {
-			e.escalate(id, err.Error())
+	case StackStrategyStacked:
+		if len(needsCodeFrom) > 1 {
+			e.escalate(id, fmt.Sprintf("stack_strategy %q accepts at most 1 needs_code_from ref, got %d: nothing was spawned", strategy, len(needsCodeFrom)))
 			return
 		}
-	case operator.MergeModeStackedPRs:
-		b, err := e.stackedBase(ctx, st, repo, deps, false)
-		if err != nil {
-			e.escalate(id, err.Error())
-			return
-		}
-		stackedBranch = b
-		if b != "" {
+		if len(needsCodeFrom) == 1 {
 			if itemBase != "" {
-				e.escalate(id, fmt.Sprintf("base %s conflicts with the stacked dependency base %s: nothing was spawned", itemBase, b))
+				e.escalate(id, fmt.Sprintf("base %s conflicts with needs_code_from %s: nothing was spawned", itemBase, needsCodeFrom[0]))
 				return
 			}
-			baseRef = "origin/" + b
+			surviving, err := e.filterUnmergedRefs(ctx, repo, base, needsCodeFrom)
+			if err != nil {
+				e.escalate(id, err.Error())
+				return
+			}
+			if len(surviving) == 1 {
+				stackedBranch = surviving[0]
+				baseRef = "origin/" + stackedBranch
+			}
+		} else {
+			b, err := e.stackedBase(ctx, st, repo, deps, false)
+			if err != nil {
+				e.escalate(id, err.Error())
+				return
+			}
+			stackedBranch = b
+			if b != "" {
+				if itemBase != "" {
+					e.escalate(id, fmt.Sprintf("base %s conflicts with the stacked dependency base %s: nothing was spawned", itemBase, b))
+					return
+				}
+				baseRef = "origin/" + b
+			}
 		}
 	}
 
@@ -179,7 +216,7 @@ func (e *engine) spawnItem(ctx context.Context, st *operator.State, it operator.
 		Prompt: prompt,
 		Note:   id + " · spawned",
 		Prepare: func(ctx context.Context, wt string) error {
-			return e.prepareWorktree(ctx, wt, id, change, base, mode, ladder, recordBase)
+			return e.prepareWorktree(ctx, wt, id, change, base, strategy, ladder, recordBase)
 		},
 	}
 	left := Leftover{Worktree: operator.ScopeString(it.Scope, scopeReuseWorktree), Branch: operator.ScopeString(it.Scope, scopeReuseBranch)}
@@ -440,11 +477,15 @@ func (e *engine) buildPrompt(ctx context.Context, it operator.TrackedItem, repo,
 	change := operator.ScopeString(it.Scope, "change")
 	task := operator.ScopeString(it.Scope, scopeTask)
 	itemBase := operator.ScopeString(it.Scope, scopeBase)
+	if deliverableOf(it) == DeliverableResult {
+		return task, nil
+	}
 	hasFab, err := fabPresent(repo)
 	if err != nil {
 		return "", err
 	}
-	if hasFab && !scopeBool(it, scopePlain) {
+	isPlain := scopeBool(it, scopePlain) || runnerOf(it) == RunnerPlain
+	if hasFab && !isPlain {
 		switch {
 		case change != "":
 			return "/fab-fff " + change, nil
@@ -483,12 +524,19 @@ func (e *engine) buildPrompt(ctx context.Context, it operator.TrackedItem, repo,
 }
 
 // prepareWorktree runs in the new worktree before any window opens: dependency
-// code by mode (cherry-picked on top of base), the base record when the change
-// is based on a non-default branch (recordBase), then the fail-soft pointer
-// activation. A returned error rolls the worktree back.
-func (e *engine) prepareWorktree(ctx context.Context, wt, id, change, base, mode string, ladder []depRef, recordBase string) error {
-	if mode == operator.MergeModeCherryPickLadder {
+// code by stack strategy (cherry-picked on top of base), the base record when
+// the change is based on a non-default branch (recordBase), then the fail-soft
+// pointer activation. A returned error rolls the worktree back.
+func (e *engine) prepareWorktree(ctx context.Context, wt, id, change, base string, strategy StackStrategy, ladder []depRef, recordBase string) error {
+	if strategy == StackStrategyCherryPick {
 		for _, d := range ladder {
+			inBase, err := e.isAncestor(ctx, wt, d.ref, "origin/"+base)
+			if err != nil {
+				return err
+			}
+			if inBase {
+				continue
+			}
 			ancestor, err := e.isAncestor(ctx, wt, d.ref, "HEAD")
 			if err != nil {
 				return err
@@ -624,13 +672,30 @@ func (e *engine) respawn(ctx context.Context, st *operator.State, it operator.Tr
 	// A stacked worker that died before recording its base would otherwise be
 	// replaced by one that cuts its change against the default branch.
 	stackedBase := ""
-	if modeOf(it) == operator.MergeModeStackedPRs {
-		b, err := e.stackedBase(ctx, st, repo, sameRepoDeps(st, it), true)
-		if err != nil {
-			e.escalate(id, "cannot rebuild the stacked base for the respawn: "+err.Error())
-			return
+	if stackStrategyOf(it) == StackStrategyStacked {
+		if ncf := scopeStringSlice(it.Scope, scopeNeedsCodeFrom); len(ncf) > 0 {
+			def := e.defaultBranch(ctx, repo, id)
+			itemBase := operator.ScopeString(it.Scope, scopeBase)
+			base := def
+			if itemBase != "" {
+				base = itemBase
+			}
+			surviving, err := e.filterUnmergedRefs(ctx, repo, base, ncf)
+			if err != nil {
+				e.escalate(id, "cannot rebuild the stacked base for the respawn: "+err.Error())
+				return
+			}
+			if len(surviving) > 0 {
+				stackedBase = surviving[0]
+			}
+		} else {
+			b, err := e.stackedBase(ctx, st, repo, sameRepoDeps(st, it), true)
+			if err != nil {
+				e.escalate(id, "cannot rebuild the stacked base for the respawn: "+err.Error())
+				return
+			}
+			stackedBase = b
 		}
-		stackedBase = b
 	}
 	session, ensure, err := e.landingSession(ctx, it, repo)
 	if err != nil {
