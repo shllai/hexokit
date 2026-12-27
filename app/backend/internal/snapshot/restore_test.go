@@ -29,6 +29,9 @@ type fakeRestore struct {
 	failLayout error
 	// failAgentPreset makes both agent-preset setters fail.
 	failAgentPreset error
+	// failPlanProject / failProtected make the corresponding server setters fail.
+	failPlanProject error
+	failProtected   error
 	// missingDirs marks cwds that no longer exist.
 	missingDirs map[string]bool
 	// bornIndex is the index new sessions' first windows are born at
@@ -141,6 +144,20 @@ func (f *fakeRestore) ops() restoreOps {
 				return f.failAgentPreset
 			}
 			f.calls = append(f.calls, fmt.Sprintf("server-agent-preset %s", name))
+			return nil
+		},
+		setPlanProject: func(ctx context.Context, server, slug string) error {
+			if f.failPlanProject != nil {
+				return f.failPlanProject
+			}
+			f.calls = append(f.calls, fmt.Sprintf("plan-project %s", slug))
+			return nil
+		},
+		markServerProtected: func(ctx context.Context, server string) error {
+			if f.failProtected != nil {
+				return f.failProtected
+			}
+			f.calls = append(f.calls, "server-protected 1")
 			return nil
 		},
 		setWindowOpts: func(ctx context.Context, windowID, server string, ops []tmux.WindowOptionOp) error {
@@ -722,6 +739,100 @@ func TestRestoreHungServerDiagnostics(t *testing.T) {
 		}
 		if len(report.Sessions) != 1 {
 			t.Errorf("restored sessions = %d, want 1", len(report.Sessions))
+		}
+	})
+}
+
+func TestRestorePlanProjectProtectedAndPlanIssue(t *testing.T) {
+	t.Run("reapplies @rk_srv_plan_project, @rk_srv_protected, and @rk_win_plan_issue", func(t *testing.T) {
+		snap := &Snapshot{
+			Server:      "hexokit",
+			TakenAt:     time.Now().UTC(),
+			PlanProject: "a8be2eda5241",
+			Protected:   true,
+			Sessions: []Session{
+				{
+					Name: "plan",
+					Windows: []Window{
+						{
+							Index:     0,
+							ID:        "@1",
+							Name:      "SHL-97",
+							PlanIssue: "SHL-97",
+							Panes:     []Pane{{ID: "%0", Index: 0, Cwd: "/proj"}},
+						},
+					},
+				},
+			},
+		}
+		f := &fakeRestore{}
+		report, err := restore(context.Background(), "hexokit", snap, f.ops())
+		if err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+		if len(report.Notes) != 0 {
+			t.Errorf("unexpected report notes: %v", report.Notes)
+		}
+		trace := f.trace()
+		for _, want := range []string{
+			"plan-project a8be2eda5241",
+			"server-protected 1",
+			tmux.PlanIssueOption + "=SHL-97",
+		} {
+			if !strings.Contains(trace, want) {
+				t.Errorf("trace missing %q:\n%s", want, trace)
+			}
+		}
+	})
+
+	t.Run("omits setters when snapshot predates fields", func(t *testing.T) {
+		raw := `{"server":"hexokit","sessions":[{"name":"s","windows":[{"index":0,"id":"@1","name":"w","panes":[{"id":"%0","index":0,"cwd":"/proj"}]}]}]}`
+		var snap Snapshot
+		if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		f := &fakeRestore{}
+		if _, err := restore(context.Background(), "hexokit", &snap, f.ops()); err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+		trace := f.trace()
+		for _, unwanted := range []string{"plan-project", "server-protected", tmux.PlanIssueOption} {
+			if strings.Contains(trace, unwanted) {
+				t.Errorf("trace unexpectedly contained %q:\n%s", unwanted, trace)
+			}
+		}
+	})
+
+	t.Run("setter failures become non-fatal report notes", func(t *testing.T) {
+		snap := &Snapshot{
+			Server:      "hexokit",
+			PlanProject: "a8be2eda5241",
+			Protected:   true,
+			Sessions: []Session{
+				{Name: "s", Windows: []Window{{Index: 0, ID: "@1", Name: "w", Panes: []Pane{{ID: "%0", Index: 0, Cwd: "/proj"}}}}},
+			},
+		}
+		f := &fakeRestore{
+			failPlanProject: errors.New("plan err"),
+			failProtected:   errors.New("prot err"),
+		}
+		report, err := restore(context.Background(), "hexokit", snap, f.ops())
+		if err != nil {
+			t.Fatalf("restore should not fail on option errors: %v", err)
+		}
+		joined := strings.Join(report.Notes, "\n")
+		if !strings.Contains(joined, "plan project not reapplied: plan err") {
+			t.Errorf("missing plan project note in %v", report.Notes)
+		}
+		if !strings.Contains(joined, "server protection not reapplied: prot err") {
+			t.Errorf("missing server protection note in %v", report.Notes)
+		}
+	})
+
+	t.Run("WindowOptionOps emits @rk_win_plan_issue when set", func(t *testing.T) {
+		ops := WindowOptionOps(Window{PlanIssue: "SHL-97"})
+		if len(ops) != 1 || ops[0].Key != tmux.PlanIssueOption || ops[0].Value == nil || *ops[0].Value != "SHL-97" {
+			t.Fatalf("WindowOptionOps = %+v, want @rk_win_plan_issue=SHL-97", ops)
 		}
 	})
 }

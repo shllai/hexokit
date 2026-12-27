@@ -530,3 +530,78 @@ func TestRetireLatestRemovesLatestOnly(t *testing.T) {
 		t.Fatalf("ghost retire should succeed: %v", err)
 	}
 }
+
+func TestHasRestorableSnapshot(t *testing.T) {
+	var nilStore *Store
+	if nilStore.HasRestorableSnapshot("hexokit") {
+		t.Error("nil store must report false")
+	}
+
+	dir := t.TempDir()
+	s := NewStore(dir)
+	base := time.Date(2026, 12, 27, 11, 0, 0, 0, time.UTC)
+
+	// Missing, infra, and invalid names return false.
+	for _, name := range []string{"", "hexokit", "rk-daemon", "rk-test-1", "../bad"} {
+		if s.HasRestorableSnapshot(name) {
+			t.Errorf("HasRestorableSnapshot(%q) = true before write, want false", name)
+		}
+	}
+
+	// Non-tombstoned latest snapshot is restorable (covers post-reboot pending restore).
+	if _, err := s.Write(testSnap("hexokit", base, "serve")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasRestorableSnapshot("hexokit") {
+		t.Error("HasRestorableSnapshot(hexokit) = false with live latest, want true")
+	}
+
+	// Infra server is never restorable even if a file exists.
+	if _, err := s.Write(testSnap("rk-daemon", base, "serve")); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasRestorableSnapshot("rk-daemon") {
+		t.Error("HasRestorableSnapshot(rk-daemon) = true, want false")
+	}
+
+	// Tombstoned snapshot is not restorable.
+	if _, err := s.Tombstone("hexokit", base.Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasRestorableSnapshot("hexokit") {
+		t.Error("HasRestorableSnapshot(hexokit) = true after Tombstone, want false")
+	}
+
+	// Dismissed snapshot is not restorable.
+	if _, err := s.Write(testSnap("hexomux", base, "serve")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.HasRestorableSnapshot("hexomux") {
+		t.Fatal("HasRestorableSnapshot(hexomux) = false before Dismiss, want true")
+	}
+	if err := s.Dismiss("hexomux"); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasRestorableSnapshot("hexomux") {
+		t.Error("HasRestorableSnapshot(hexomux) = true after Dismiss, want false")
+	}
+
+	// Retired ephemeral snapshot is not restorable.
+	if _, err := s.Write(testSnap("scratch", base, "serve")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetireLatest("scratch"); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasRestorableSnapshot("scratch") {
+		t.Error("HasRestorableSnapshot(scratch) = true after RetireLatest, want false")
+	}
+
+	// Corrupt latest JSON degrades to false.
+	if err := os.WriteFile(s.latestPath("corrupt"), []byte("{not json"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	if s.HasRestorableSnapshot("corrupt") {
+		t.Error("HasRestorableSnapshot(corrupt) = true on corrupt JSON, want false")
+	}
+}

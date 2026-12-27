@@ -19,7 +19,10 @@ func stubLayoutReads(t *testing.T,
 	t.Helper()
 	origSess, origWin, origPane := listLayoutSessions, listLayoutWindows, listLayoutPanes
 	origOrder, origRank, origPreset := getSessionOrder, getServerRank, getServerAgentPreset
+	origPlanProject, origProtected := getPlanProject, isProtectedServer
 	getServerAgentPreset = func(ctx context.Context, server string) (string, error) { return "", nil }
+	getPlanProject = func(ctx context.Context, server string) (string, error) { return "", nil }
+	isProtectedServer = func(ctx context.Context, server string) (bool, error) { return false, nil }
 	listLayoutSessions = func(ctx context.Context, server string) ([]tmux.LayoutSession, error) {
 		return sessions, sessErr
 	}
@@ -38,6 +41,7 @@ func stubLayoutReads(t *testing.T,
 	t.Cleanup(func() {
 		listLayoutSessions, listLayoutWindows, listLayoutPanes = origSess, origWin, origPane
 		getSessionOrder, getServerRank, getServerAgentPreset = origOrder, origRank, origPreset
+		getPlanProject, isProtectedServer = origPlanProject, origProtected
 	})
 }
 
@@ -293,5 +297,65 @@ func TestCaptureWindowRefusesRunWindow(t *testing.T) {
 		true, nil, nil, nil)
 	if _, _, err := CaptureWindow(context.Background(), "kit", "@7"); err == nil {
 		t.Fatal("want error for a run window")
+	}
+}
+
+func TestCaptureServerPlanProjectProtectedAndPlanIssue(t *testing.T) {
+	stubLayoutReads(t,
+		[]tmux.LayoutSession{{Name: "alpha", Created: 100}}, nil,
+		[]tmux.LayoutWindow{
+			{Session: "alpha", WindowID: "@1", Index: 0, Name: "worker", PlanIssue: "SHL-97"},
+		}, nil, nil, nil, nil, nil,
+	)
+	getPlanProject = func(context.Context, string) (string, error) { return "a8be2eda5241", nil }
+	isProtectedServer = func(context.Context, string) (bool, error) { return true, nil }
+
+	snap, err := CaptureServer(context.Background(), "hexokit")
+	if err != nil {
+		t.Fatalf("CaptureServer: %v", err)
+	}
+	if snap.PlanProject != "a8be2eda5241" {
+		t.Errorf("PlanProject = %q, want a8be2eda5241", snap.PlanProject)
+	}
+	if !snap.Protected {
+		t.Errorf("Protected = false, want true")
+	}
+	if got := snap.Sessions[0].Windows[0].PlanIssue; got != "SHL-97" {
+		t.Errorf("PlanIssue = %q, want SHL-97", got)
+	}
+
+	// ContentEqual detects changes in PlanProject, Protected, and PlanIssue.
+	plain := *snap
+	plain.PlanProject = ""
+	if ContentEqual(snap, &plain) {
+		t.Error("ContentEqual ignored PlanProject difference")
+	}
+	unprotected := *snap
+	unprotected.Protected = false
+	if ContentEqual(snap, &unprotected) {
+		t.Error("ContentEqual ignored Protected difference")
+	}
+
+	// Best-effort reads: errors degrade to zero values without sinking capture.
+	getPlanProject = func(context.Context, string) (string, error) { return "", errors.New("boom") }
+	isProtectedServer = func(context.Context, string) (bool, error) { return false, errors.New("boom") }
+	degraded, err := CaptureServer(context.Background(), "hexokit")
+	if err != nil {
+		t.Fatalf("CaptureServer on best-effort read error: %v", err)
+	}
+	if degraded.PlanProject != "" || degraded.Protected {
+		t.Errorf("degraded = (%q, %v), want empty/false", degraded.PlanProject, degraded.Protected)
+	}
+
+	// CaptureWindow also preserves PlanIssue.
+	stubWindowReads(t,
+		tmux.LayoutWindow{Session: "alpha", WindowID: "@1", Index: 0, Name: "worker", PlanIssue: "SHL-97"},
+		true, nil, nil, nil)
+	win, _, err := CaptureWindow(context.Background(), "hexokit", "@1")
+	if err != nil {
+		t.Fatalf("CaptureWindow: %v", err)
+	}
+	if win.PlanIssue != "SHL-97" {
+		t.Errorf("CaptureWindow PlanIssue = %q, want SHL-97", win.PlanIssue)
 	}
 }

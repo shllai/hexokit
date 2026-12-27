@@ -9,18 +9,23 @@ import (
 	"hexokit/internal/cron"
 	"hexokit/internal/operator"
 	"hexokit/internal/operatorloop"
+	"hexokit/internal/snapshot"
 )
 
-func buildHostOperatorLoop(resolveSelf func() (string, error)) (*operatorloop.HostLoop, bool) {
+func buildHostOperatorLoop(resolveSelf func() (string, error), snapStore *snapshot.Store) (*operatorloop.HostLoop, bool) {
 	if _, err := resolveSelf(); err != nil {
 		slog.Warn("operator loop disabled: rk binary path unresolvable", "err", err)
 		return nil, false
 	}
-	return operatorloop.NewHostLoop(operatorloop.HostLoopDeps{
+	deps := operatorloop.HostLoopDeps{
 		PlanTick:      runBoundWorkspacePlanTick,
 		AutopilotStep: runUnboundWorkspaceAutopilotStep,
 		SweepCronLoop: cron.SweepOperatorLoopEntries,
-	}), true
+	}
+	if snapStore != nil {
+		deps.HasRestorableSnapshot = snapStore.HasRestorableSnapshot
+	}
+	return operatorloop.NewHostLoop(deps), true
 }
 
 func runUnboundWorkspaceAutopilotStep(ctx context.Context, server string) (*operatorloop.PassRecord, error) {

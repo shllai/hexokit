@@ -567,14 +567,6 @@ func runServe(cmd *cobra.Command, args []string) error {
 			cron.NewTicker(deps).Start(ctx)
 		}
 
-		// Host operator loop: decoupled deterministic PlanTick + unbound
-		// autopilot step + single CheckHost sweep + bounded-parallel triage
-		// runs on rk-daemon/_rk-operator.
-		if hostLoop, ok := buildHostOperatorLoop(selfpath.Stable); ok {
-			apiServer.SetHostWakeNotify(hostLoop.NotifyWake)
-			hostLoop.Start(ctx)
-		}
-
 		// The ChatGPT connector's settings watch: stops a tunnel-client a hand
 		// edit or a dotfiles sync turned off, with or without a UI connected.
 		go daemon.WatchOpenAIMCPSettings(ctx, daemon.OpenAIMCPWatchInterval)
@@ -630,6 +622,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 			if allowBackgroundActuation {
 				startAutorestoreOnBoot(ctx, snapStore, liveServers, bootID, logger)
 			}
+		}
+
+		// Host operator loop: started AFTER supervisor.Start and
+		// snapStore.ReconcileOnStartup so initial stale-workspace GC sees
+		// reconciled live sockets and post-reboot pending-restore snapshots.
+		if hostLoop, ok := buildHostOperatorLoop(selfpath.Stable, snapStore); ok {
+			apiServer.SetHostWakeNotify(hostLoop.NotifyWake)
+			hostLoop.Start(ctx)
 		}
 		// Dev builds share the installed daemon's sockets. Acting on
 		// those servers in the background requires explicit opt-in.

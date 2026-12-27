@@ -67,9 +67,8 @@ func TestParseWindowsAgentPreset(t *testing.T) {
 }
 
 func TestParseLayoutWindowsAgentPreset(t *testing.T) {
-	base := strings.Split(layoutLine("s", "@1", "0", "w", "1", "l", "", "", "", "", "", "", "", "", "", "", nil, nil), listDelim)
-	fields := append([]string{}, base[:len(base)-2]...)
-	fields = append(fields, "codex", "")
+	fields := strings.Split(layoutLine("s", "@1", "0", "w", "1", "l", "", "", "", "", "", "", "", "", "", "", nil, nil), listDelim)
+	fields[layoutWindowAgentPresetField] = "codex"
 	got := parseLayoutWindows([]string{strings.Join(fields, listDelim)})
 	if len(got) != 1 || got[0].AgentPreset != "codex" {
 		t.Fatalf("parseLayoutWindows = %+v, want one window with AgentPreset codex", got)
