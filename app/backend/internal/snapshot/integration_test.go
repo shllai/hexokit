@@ -89,9 +89,12 @@ func TestCaptureRestoreRoundTripLiveTmux(t *testing.T) {
 	tmuxCmd(t, socket, "set-option", "-w", "-t", "=alpha:agent", "@rk_win_web_3_root", "/r3")
 	tmuxCmd(t, socket, "set-option", "-w", "-t", "=alpha:agent", "@rk_win_web_active", "2")
 	tmuxCmd(t, socket, "set-option", "-w", "-t", "=alpha:agent", "@rk_win_code_root", "/w")
+	tmuxCmd(t, socket, "set-option", "-w", "-t", "=alpha:agent", "@rk_win_plan_issue", "SHL-97")
 	tmuxCmd(t, socket, "set-option", "-s", "@rk_srv_rank", "7")
 	tmuxCmd(t, socket, "set-option", "-t", "=alpha:", "@rk_ses_agent_preset", "codex-review")
 	tmuxCmd(t, socket, "set-option", "-s", "@rk_srv_agent_preset", "claude")
+	tmuxCmd(t, socket, "set-option", "-s", "@rk_srv_plan_project", "a8be2eda5241")
+	tmuxCmd(t, socket, "set-option", "-s", "@rk_srv_protected", "1")
 
 	before, err := CaptureServer(context.Background(), socket)
 	if err != nil {
@@ -104,6 +107,9 @@ func TestCaptureRestoreRoundTripLiveTmux(t *testing.T) {
 
 	if before.ServerAgentPreset != "claude" || before.Sessions[0].AgentPreset != "codex-review" {
 		t.Fatalf("capture missed the agent presets: server %q, alpha %q", before.ServerAgentPreset, before.Sessions[0].AgentPreset)
+	}
+	if before.PlanProject != "a8be2eda5241" || !before.Protected {
+		t.Fatalf("capture missed planProject/protected: (%q, %v)", before.PlanProject, before.Protected)
 	}
 
 	tmuxCmd(t, socket, "kill-server")
@@ -139,6 +145,12 @@ func TestCaptureRestoreRoundTripLiveTmux(t *testing.T) {
 	if after.ServerAgentPreset != "claude" {
 		t.Errorf("server agent preset after restore = %q, want claude", after.ServerAgentPreset)
 	}
+	if after.PlanProject != "a8be2eda5241" {
+		t.Errorf("plan project after restore = %q, want a8be2eda5241", after.PlanProject)
+	}
+	if !after.Protected {
+		t.Errorf("protected after restore = false, want true")
+	}
 	for si, sess := range before.Sessions {
 		got := after.Sessions[si]
 		if got.Name != sess.Name {
@@ -166,6 +178,9 @@ func TestCaptureRestoreRoundTripLiveTmux(t *testing.T) {
 			}
 			if gw.Role != win.Role {
 				t.Errorf("window %s role = %q, want %q", win.Name, gw.Role, win.Role)
+			}
+			if gw.PlanIssue != win.PlanIssue {
+				t.Errorf("window %s planIssue = %q, want %q", win.Name, gw.PlanIssue, win.PlanIssue)
 			}
 			if gw.RkLayout != win.RkLayout {
 				t.Errorf("window %s rkLayout = %q, want %q", win.Name, gw.RkLayout, win.RkLayout)

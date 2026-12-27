@@ -94,7 +94,7 @@ func layoutLine(session, id, index, name, active, layout, color, rkLayout, webAc
 	for _, r := range slotRoots {
 		fields = append(fields, r)
 	}
-	fields = append(fields, webActive, codeRoot, marker, role, flair, owner, note, "" /* @rk_win_agent_preset */)
+	fields = append(fields, webActive, codeRoot, marker, role, flair, owner, note, "" /* @rk_win_agent_preset */, "" /* @rk_win_plan_issue */)
 	return strings.Join(fields, listDelim) + listDelim + legacyNote
 }
 
@@ -379,12 +379,38 @@ func TestParseLayoutWindowsShortLineTolerance(t *testing.T) {
 	if w.WebActive != 1 {
 		t.Errorf("WebActive = %d, want 1 (absent active clamps with tabs present)", w.WebActive)
 	}
-	if w.CodeRoot != "" || w.Marker != "" || w.Role != "" || w.Flair != "" || w.Owner != "" || w.Note != "" {
-		t.Errorf("trailing fields = %q/%q/%q/%q/%q/%q, want all empty on a short line",
-			w.CodeRoot, w.Marker, w.Role, w.Flair, w.Owner, w.Note)
+	if w.CodeRoot != "" || w.Marker != "" || w.Role != "" || w.Flair != "" || w.Owner != "" || w.Note != "" || w.PlanIssue != "" {
+		t.Errorf("trailing fields = %q/%q/%q/%q/%q/%q/%q, want all empty on a short line",
+			w.CodeRoot, w.Marker, w.Role, w.Flair, w.Owner, w.Note, w.PlanIssue)
 	}
 	if w.Color != "4" || w.RkLayout != "split-h:tty,web" {
 		t.Errorf("Color/RkLayout = %q/%q, want 4/split-h:tty,web", w.Color, w.RkLayout)
+	}
+}
+
+func TestParseLayoutWindowsPlanIssue(t *testing.T) {
+	fields := make([]string, layoutWindowFullFields)
+	copy(fields, []string{"kit", "@1", "1", "worker", "1", "d5d2,204x48,0,0,1"})
+	fields[layoutWindowAgentPresetField] = "claude"
+	fields[layoutWindowPlanIssueField] = "SHL-97"
+	fields[layoutWindowLegacyNoteField] = "123:legacy\tnote"
+
+	got := parseLayoutWindows([]string{strings.Join(fields, listDelim)})
+	if len(got) != 1 {
+		t.Fatalf("parseLayoutWindows() returned %d windows, want 1", len(got))
+	}
+	w := got[0]
+	if w.AgentPreset != "claude" {
+		t.Errorf("AgentPreset = %q, want claude", w.AgentPreset)
+	}
+	if w.PlanIssue != "SHL-97" {
+		t.Errorf("PlanIssue = %q, want SHL-97", w.PlanIssue)
+	}
+	if w.Note != "123:legacy\tnote" {
+		t.Errorf("Note = %q, want rejoined legacy tail", w.Note)
+	}
+	if !strings.Contains(layoutWindowFormat, "#{"+PlanIssueOption+"}") {
+		t.Errorf("layoutWindowFormat missing %s", PlanIssueOption)
 	}
 }
 

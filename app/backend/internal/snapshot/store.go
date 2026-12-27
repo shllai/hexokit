@@ -13,6 +13,7 @@ import (
 
 	"hexokit/internal/apphome"
 	"hexokit/internal/fsatomic"
+	"hexokit/internal/validate"
 )
 
 const (
@@ -262,6 +263,26 @@ func load(path string) (*Snapshot, error) {
 // none exists.
 func (s *Store) LoadLatest(server string) (*Snapshot, error) {
 	return load(s.latestPath(server))
+}
+
+// HasRestorableSnapshot reports whether server has a non-tombstoned latest
+// snapshot on disk ({server}.json with DiedAt == nil) and is not an infra
+// server — i.e., the workspace is still eligible for recovery/restore rather
+// than tombstoned or dismissed. Read-only disaster-recovery guard for
+// operator workspace GC; never answers live-state queries (Constitution II).
+// Missing or corrupt store state degrades to false.
+func (s *Store) HasRestorableSnapshot(server string) bool {
+	if s == nil || server == "" || infraServerName(server) {
+		return false
+	}
+	if validate.ValidateServerName(server) != "" {
+		return false
+	}
+	snap, err := s.LoadLatest(server)
+	if err != nil || snap == nil {
+		return false
+	}
+	return snap.DiedAt == nil
 }
 
 // LoadAt returns the snapshot for the given unix timestamp — a history entry

@@ -33,6 +33,11 @@ type Snapshot struct {
 	// ServerAgentPreset mirrors the @rk_srv_agent_preset server option ("" when
 	// unset).
 	ServerAgentPreset string `json:"serverAgentPreset,omitempty"`
+	// PlanProject mirrors the @rk_srv_plan_project server option ("" when
+	// unbound).
+	PlanProject string `json:"planProject,omitempty"`
+	// Protected mirrors the @rk_srv_protected server kill-guard option.
+	Protected bool `json:"protected,omitempty"`
 	// SessionOrder mirrors the @rk_srv_session_order server option.
 	SessionOrder []string  `json:"sessionOrder,omitempty"`
 	Sessions     []Session `json:"sessions"`
@@ -85,7 +90,10 @@ type Window struct {
 	Note string `json:"note,omitempty"`
 	// AgentPreset is the raw @rk_win_agent_preset value — the tab's own agent
 	// preset, restored verbatim.
-	AgentPreset  string `json:"agentPreset,omitempty"`
+	AgentPreset string `json:"agentPreset,omitempty"`
+	// PlanIssue is the raw @rk_win_plan_issue value — the Linear issue key a
+	// worker tab is linked to, restored verbatim.
+	PlanIssue    string `json:"planIssue,omitempty"`
 	PRNudge      string `json:"prNudge,omitempty"`
 	PRNudgeState string `json:"prNudgeState,omitempty"`
 	Panes        []Pane `json:"panes"`
@@ -125,6 +133,10 @@ var (
 	getServerRank      = tmux.GetServerRank
 	// getServerAgentPreset reads @rk_srv_agent_preset (best-effort, like rank).
 	getServerAgentPreset = tmux.GetServerAgentPreset
+	// getPlanProject reads @rk_srv_plan_project (best-effort, like rank).
+	getPlanProject = tmux.GetPlanProject
+	// isProtectedServer reads @rk_srv_protected (best-effort, like rank).
+	isProtectedServer = tmux.IsProtectedServer
 	// Single-window variants for the kill-seam capture (CaptureWindow) — a kill
 	// must not walk every window on the server.
 	listLayoutWindow         = tmux.ListLayoutWindow
@@ -172,6 +184,16 @@ func CaptureServer(ctx context.Context, server string) (*Snapshot, error) {
 		slog.Debug("snapshot: server agent preset read failed", "server", server, "err", err)
 	} else {
 		snap.ServerAgentPreset = preset
+	}
+	if project, err := getPlanProject(ctx, server); err != nil {
+		slog.Debug("snapshot: server plan project read failed", "server", server, "err", err)
+	} else {
+		snap.PlanProject = project
+	}
+	if protected, err := isProtectedServer(ctx, server); err != nil {
+		slog.Debug("snapshot: server protected read failed", "server", server, "err", err)
+	} else {
+		snap.Protected = protected
 	}
 
 	// Group windows (and their panes) under their owning sessions,
@@ -243,6 +265,7 @@ func layoutWindowToSnapshot(w tmux.LayoutWindow, panes []tmux.LayoutPane) Window
 		Owner:        w.Owner,
 		Note:         w.Note,
 		AgentPreset:  w.AgentPreset,
+		PlanIssue:    w.PlanIssue,
 		PRNudge:      w.PRNudge,
 		PRNudgeState: w.PRNudgeState,
 	}

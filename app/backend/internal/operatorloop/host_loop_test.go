@@ -16,6 +16,7 @@ import (
 	"hexokit/internal/cron"
 	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
+	"hexokit/internal/snapshot"
 	"hexokit/internal/tmux"
 )
 
@@ -737,5 +738,98 @@ func TestHostLoopPreRecordLaunchFailureLogsRunLost(t *testing.T) {
 	}
 	if len(st.Watches[0].Notes) == 0 || !strings.HasPrefix(st.Watches[0].Notes[0].Text, operator.FailureNotePrefix+"launch:") {
 		t.Errorf("notes = %+v, want run failed: launch: note", st.Watches[0].Notes)
+	}
+}
+
+func TestHostLoopGCPreservesRestorableSnapshotAndDefersStartupPurge(t *testing.T) {
+	r := newHostLoopRig(t)
+	snapStore := snapshot.NewStore(filepath.Join(r.root, "snapshots"))
+	if _, err := snapStore.Write(&snapshot.Snapshot{
+		Server:      "hexokit",
+		TakenAt:     r.now,
+		PlanProject: "a8be2eda5241",
+		Sessions: []snapshot.Session{
+			{Name: "main", Windows: []snapshot.Window{{Index: 0, ID: "@1", Name: "w", Panes: []snapshot.Pane{{ID: "%0", Cwd: "/proj"}}}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	expiredStamp := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	r.seedState(func(st *operator.State) {
+		st.Attempts = []operator.Attempt{
+			{ID: operator.AttemptID("hexokit", "SHL-97"), Workspace: "hexokit", IssueKey: "SHL-97", Escalated: map[string]interface{}{}},
+			{ID: operator.AttemptID("ws-dead", "SHL-1"), Workspace: "ws-dead", IssueKey: "SHL-1", Escalated: map[string]interface{}{}},
+		}
+		// Pre-seed already-expired stamps for both absent workspaces.
+		st.WorkspaceMissingSince["hexokit"] = expiredStamp
+		st.WorkspaceMissingSince["ws-dead"] = expiredStamp
+	})
+
+	deps := r.baseDeps()
+	deps.GCStaleWorkspaces = nil // use production GCStaleWorkspacesWithOptions default
+	deps.ListServers = func(context.Context) ([]string, error) { return nil, nil }
+	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+	deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+		return operator.HostCheckResult{}, nil
+	}
+
+	hl := NewHostLoop(deps)
+
+	// Step 1 (at boot, within DefaultStartupGCGrace): neither workspace is
+	// purged; hexokit's stamp is cleared because its snapshot is restorable.
+	hl.Step(context.Background())
+	st, err := operator.Load(r.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Attempts) != 2 {
+		t.Fatalf("within startup grace: attempts = %+v, want both preserved", st.Attempts)
+	}
+	if _, ok := st.WorkspaceMissingSince["hexokit"]; ok {
+		t.Errorf("restorable hexokit kept stale missing stamp: %+v", st.WorkspaceMissingSince)
+	}
+
+	// Step 2 (after DefaultStartupGCGrace elapses): ws-dead (no snapshot, no
+	// open PR, expired stamp) purges cleanly, while hexokit stays preserved.
+	r.now = r.now.Add(DefaultStartupGCGrace)
+	hl.Step(context.Background())
+	st, err = operator.Load(r.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Attempts) != 1 || st.Attempts[0].Workspace != "hexokit" {
+		t.Fatalf("after startup grace: attempts = %+v, want only hexokit preserved", st.Attempts)
+	}
+
+	// Step 3: once hexokit's snapshot is dismissed (tombstoned), it stamps
+	// missing_since and purges cleanly once grace elapses.
+	if err := snapStore.Dismiss("hexokit"); err != nil {
+		t.Fatal(err)
+	}
+	hl.Step(context.Background())
+	st, err = operator.Load(r.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Attempts) != 1 {
+		t.Fatalf("first sweep after dismiss should stamp, not purge: %+v", st.Attempts)
+	}
+	if _, ok := st.WorkspaceMissingSince["hexokit"]; !ok {
+		t.Fatal("first sweep after dismiss did not stamp WorkspaceMissingSince[hexokit]")
+	}
+	if err := operator.Mutate(r.statePath, func(s *operator.State) error {
+		s.WorkspaceMissingSince["hexokit"] = time.Now().UTC().Add(-operator.DefaultStaleWorkspaceGrace - time.Minute).Format(time.RFC3339)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hl.Step(context.Background())
+	st, err = operator.Load(r.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Attempts) != 0 {
+		t.Fatalf("dismissed hexokit not purged after grace: %+v", st.Attempts)
 	}
 }

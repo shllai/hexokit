@@ -10,8 +10,26 @@ import (
 )
 
 // DefaultStaleWorkspaceGrace is how long a workspace must stay absent from
-// live tmux servers before background GC purges its state.yaml entries.
-const DefaultStaleWorkspaceGrace = 5 * time.Minute
+// live tmux servers (without a restorable snapshot or open PR) before
+// background GC purges its state.yaml entries.
+const DefaultStaleWorkspaceGrace = 30 * time.Minute
+
+// GCStaleOptions configures background stale-workspace GC.
+type GCStaleOptions struct {
+	// Grace is how long an absent, non-preserved workspace must remain missing
+	// before purging (<= 0 purges immediately unless preserved or DeferPurge).
+	Grace time.Duration
+	// PreserveWorkspace, when non-nil and returning true for a workspace
+	// (e.g., snapshot.Store.HasRestorableSnapshot), holds the workspace out of
+	// GC and clears any workspace_missing_since stamp so grace starts fresh
+	// only after the workspace ceases to be restorable. Evaluated outside
+	// state.yaml.lock so external I/O never runs under the lock.
+	PreserveWorkspace func(workspace string) bool
+	// DeferPurge prevents purging expired workspaces on this sweep (e.g.,
+	// during a daemon's initial post-startup grace window) while still
+	// clearing live/preserved stamps and stamping newly absent workspaces.
+	DeferPurge bool
+}
 
 // GCResult counts the attempts and watches purged by a workspace GC pass.
 type GCResult struct {
@@ -46,12 +64,21 @@ func GCWorkspace(path, workspace string) (GCResult, error) {
 
 // GCStaleWorkspaces reconciles state.yaml against the live tmux server list:
 //   - Workspaces present in liveWorkspaces clear any workspace_missing_since stamp.
-//   - Workspaces absent from liveWorkspaces stamp now on first miss and purge
-//     once absent for >= grace (or immediately when grace <= 0).
+//   - Workspaces with an active/open PR (Attempt.PR with empty Terminal or
+//     unfinished WatchKindGitHubPR) are preserved and clear workspace_missing_since.
+//   - Other absent workspaces stamp now on first miss and purge once absent for
+//     >= grace (or immediately when grace <= 0).
 //
 // Host-wide watches (workspace: "") are never purged. If state.yaml does not
 // exist yet and nothing is dirty, no file is created.
 func GCStaleWorkspaces(path string, liveWorkspaces []string, grace time.Duration) (GCResult, error) {
+	return GCStaleWorkspacesWithOptions(path, liveWorkspaces, GCStaleOptions{Grace: grace})
+}
+
+// GCStaleWorkspacesWithOptions runs stale-workspace GC with optional
+// restorability preservation (e.g. pending snapshot recovery) and post-startup
+// purge deferral.
+func GCStaleWorkspacesWithOptions(path string, liveWorkspaces []string, opts GCStaleOptions) (GCResult, error) {
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return GCResult{}, nil
@@ -64,6 +91,20 @@ func GCStaleWorkspaces(path string, liveWorkspaces []string, grace time.Duration
 			live[ws] = true
 		}
 	}
+
+	// Evaluate PreserveWorkspace outside state.yaml.lock so snapshot-store I/O
+	// never runs while holding the state lock.
+	preserved := map[string]bool{}
+	if opts.PreserveWorkspace != nil {
+		if pre, loadErr := Load(path); loadErr == nil {
+			for _, ws := range referencedWorkspaces(pre) {
+				if !live[ws] && opts.PreserveWorkspace(ws) {
+					preserved[ws] = true
+				}
+			}
+		}
+	}
+
 	var res GCResult
 	err := Mutate(path, func(st *State) error {
 		now := clock().UTC()
@@ -81,7 +122,14 @@ func GCStaleWorkspaces(path string, liveWorkspaces []string, grace time.Duration
 			if live[ws] {
 				continue
 			}
-			if grace <= 0 {
+			if preserved[ws] || workspaceHasOpenPR(st, ws) {
+				if _, ok := st.WorkspaceMissingSince[ws]; ok {
+					delete(st.WorkspaceMissingSince, ws)
+					changed = true
+				}
+				continue
+			}
+			if opts.Grace <= 0 && !opts.DeferPurge {
 				purged, r := purgeWorkspace(st, ws)
 				if purged {
 					changed = true
@@ -102,7 +150,10 @@ func GCStaleWorkspaces(path string, liveWorkspaces []string, grace time.Duration
 				changed = true
 				continue
 			}
-			if now.Sub(since) >= grace {
+			if opts.DeferPurge {
+				continue
+			}
+			if now.Sub(since) >= opts.Grace {
 				purged, r := purgeWorkspace(st, ws)
 				if purged {
 					changed = true
@@ -118,6 +169,23 @@ func GCStaleWorkspaces(path string, liveWorkspaces []string, grace time.Duration
 		return nil
 	})
 	return res, err
+}
+
+// workspaceHasOpenPR reports whether workspace owns any Attempt carrying a
+// non-terminal inline PR or any unfinished github-pr Watch. Open PRs live on
+// GitHub independent of tmux server uptime, so background GC never drops them.
+func workspaceHasOpenPR(st *State, workspace string) bool {
+	for _, a := range st.Attempts {
+		if a.Workspace == workspace && a.PR != nil && a.PR.Terminal == "" {
+			return true
+		}
+	}
+	for _, w := range st.Watches {
+		if w.Workspace == workspace && w.Kind == WatchKindGitHubPR && !w.IsDone() {
+			return true
+		}
+	}
+	return false
 }
 
 func referencedWorkspaces(st *State) []string {
