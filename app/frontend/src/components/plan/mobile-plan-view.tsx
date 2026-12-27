@@ -77,6 +77,7 @@ export function MobilePlanView({
   const byKey = new Map(detail.issues.map((i) => [i.identifier, i]));
   const needsYouCount = detail.clear_queue.length;
   const targetServer = detail.workspaces[0];
+  const baseBranch = detail.project.policy?.base_branch?.trim() ?? "";
 
   const openIssueSheet = (key: string) => {
     onSelectIssue(key);
@@ -189,6 +190,16 @@ export function MobilePlanView({
             Needs You ({needsYouCount})
           </button>
         </div>
+
+        {baseBranch && (
+          <span
+            data-testid="mobile-plan-base-branch-badge"
+            title="Target base branch for build worktrees and PRs (## Policy base_branch)"
+            className="inline-flex items-center rounded border border-border bg-bg-inset px-2 py-0.5 font-mono text-[10.5px] font-semibold text-text-primary"
+          >
+            base: {baseBranch}
+          </span>
+        )}
 
         {canceledCount > 0 && (
           <button

@@ -74,8 +74,11 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 		fmt.Fprintf(&b, "\n## Plan Goal\n%s\n", goal)
 	}
 	pol := g.Project.Policy
-	fmt.Fprintf(&b, "\n## Policy\n- Authority: `%s`\n- Merge mode: `%s`\n- Plan URL: %s\n",
-		pol.Authority, pol.MergeMode, g.Project.URL)
+	fmt.Fprintf(&b, "\n## Policy\n- Authority: `%s`\n- Merge mode: `%s`\n", pol.Authority, pol.MergeMode)
+	if pol.BaseBranch != "" {
+		fmt.Fprintf(&b, "- Base branch: `%s`\n", pol.BaseBranch)
+	}
+	fmt.Fprintf(&b, "- Plan URL: %s\n", g.Project.URL)
 
 	// 2. This Issue's Brief
 	writeIssueBrief(&b, iss)
@@ -89,6 +92,10 @@ func BuildContextPacket(g *linear.PlanGraph, iss linear.Issue) string {
 	case linear.KindBuild:
 		fmt.Fprintf(&b, "- Produce **1 scoped PR** referencing `%s` (e.g. include `(%s)` in the PR title and `Closes %s` in the PR body).\n",
 			iss.Identifier, iss.Identifier, iss.Identifier)
+		if pol.BaseBranch != "" {
+			fmt.Fprintf(&b, "- Target base branch `%s`: open your PR against `%s` (e.g. `gh pr create --base %s`). Fab changes inherit `base_branch` from spawn (`fab status set-base-branch <change> %s`); PRs targeting any other branch will be escalated to `Needs Input`.\n",
+				pol.BaseBranch, pol.BaseBranch, pol.BaseBranch, pol.BaseBranch)
+		}
 		fmt.Fprintf(&b, "- If this work turns out to require multiple PRs or another repo, do NOT open untracked PRs: propose sub-issues in `Backlog` via `xk plan propose %s --parent %s ...` and escalate.\n",
 			g.Project.SlugID, iss.Identifier)
 		fmt.Fprintf(&b, "- Before finishing, record a concise (<10 lines) `## Result` handoff via `xk plan result %s \"<outcome, invariants, caveats>\"`.\n",

@@ -3890,6 +3890,7 @@ export interface PlanProjectPolicy {
   merge_mode: PlanMergeMode | string;
   review_cap: number;
   default_repo?: string;
+  base_branch?: string;
 }
 
 export interface PlanPolicyPatch {
@@ -3897,6 +3898,7 @@ export interface PlanPolicyPatch {
   merge_mode?: PlanMergeMode;
   review_cap?: number;
   default_repo?: string;
+  base_branch?: string;
 }
 
 export interface PlanResultRecord {

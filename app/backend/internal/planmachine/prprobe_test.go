@@ -27,17 +27,18 @@ func TestMatchesIssueKey_WholeTokenOnly(t *testing.T) {
 
 func TestSelectMatchingPR_IgnoresUnrelatedAndRanksMatches(t *testing.T) {
 	prs := []ghPRPayload{
-		{Number: 1523, Title: "docs(plan): refresh /plan/$id DAG UI design mock (SHL-5)", HeadRefName: "plan-shl-5", State: "MERGED"},
-		{Number: 1526, Title: "feat: SHL-15 orthogonal contract", HeadRefName: "plan-shl-15", State: "OPEN"},
-		{Number: 1520, Title: "feat: SHL-15 old attempt", HeadRefName: "old-shl-15", State: "CLOSED"},
+		{Number: 1523, Title: "docs(plan): refresh /plan/$id DAG UI design mock (SHL-5)", HeadRefName: "plan-shl-5", BaseRefName: "main", State: "MERGED"},
+		{Number: 1526, Title: "feat: SHL-15 orthogonal contract", HeadRefName: "plan-shl-15", BaseRefName: "feat/unified-op", State: "OPEN"},
+		{Number: 1520, Title: "feat: SHL-15 old attempt", HeadRefName: "old-shl-15", BaseRefName: "main", State: "CLOSED"},
 	}
 
 	// SHL-7 must match none -> PRNone (never falsely matched to merged PR #1523).
 	if got := selectMatchingPR(prs, "SHL-7"); got.State != PRNone {
 		t.Fatalf("expected PRNone for SHL-7, got %+v", got)
 	}
-	// SHL-15 must pick OPEN #1526 over CLOSED #1520 (and ignore MERGED #1523).
-	if got := selectMatchingPR(prs, "SHL-15"); got.Number != 1526 || got.State != PROpen {
-		t.Fatalf("expected OPEN #1526 for SHL-15, got %+v", got)
+	// SHL-15 must pick OPEN #1526 over CLOSED #1520 (and ignore MERGED #1523), preserving BaseRefName.
+	got := selectMatchingPR(prs, "SHL-15")
+	if got.Number != 1526 || got.State != PROpen || got.BaseRefName != "feat/unified-op" {
+		t.Fatalf("expected OPEN #1526 with baseRefName=feat/unified-op for SHL-15, got %+v", got)
 	}
 }

@@ -331,7 +331,16 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			switch pr.State {
 			case PROpen:
 				effMode := effectiveIssueMode(*iss, policy)
-				if policy.Authority == linear.AuthorityDeliver && effMode == linear.MergeModeMergeAuto && !pr.IsDraft && pr.ChecksGreen {
+				if policy.BaseBranch != "" && pr.BaseRefName != "" && pr.BaseRefName != policy.BaseBranch {
+					note := fmt.Sprintf(
+						"Escalated by Plan Machine: PR #%d (%s) targets `%s`, expected base_branch `%s`. Retarget the PR base branch on GitHub and move this issue to Ready.",
+						pr.Number, pr.URL, pr.BaseRefName, policy.BaseBranch,
+					)
+					detail := fmt.Sprintf("PR #%d targets %s, expected base_branch %s", pr.Number, pr.BaseRefName, policy.BaseBranch)
+					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, detail, pr.URL, "")
+					continue
+				}
+				if canAutoMergePR(policy, effMode, pr) {
 					if !opts.DryRun {
 						if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
 							res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
@@ -341,7 +350,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 								fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
 							}
 							res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("auto-merged green PR #%d", pr.Number), Applied: true, PRURL: pr.URL})
-							transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + merge-auto)", pr.Number), pr.URL, "")
+							transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + %s)", pr.Number, effMode), pr.URL, "")
 							continue
 						}
 					} else {
@@ -493,7 +502,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
 		}
-		autoMerge := policy.Authority == linear.AuthorityDeliver && iss.Kind == linear.KindBuild
+		autoMerge := dispatchAutoMerge(policy, iss.Kind, effMode)
 		var needsCodeFrom []string
 		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
 			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, g, iss, policy, repoPath, queueByID)
@@ -501,9 +510,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
 		}
+		entryBase := dispatchBaseBranch(policy, iss.Kind, stackStrategy, needsCodeFrom)
 		entry := autopilot.Entry{
 			ID:              itemID,
 			Repo:            repoPath,
+			Base:            entryBase,
 			Task:            packet,
 			Plain:           plain,
 			Runner:          runner,
@@ -516,10 +527,14 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		idx := idxByKey[iss.Identifier]
 		if opts.DryRun {
+			baseDetail := ""
+			if entryBase != "" {
+				baseDetail = ", base=" + entryBase
+			}
 			res.Actions = append(res.Actions, Action{
 				Kind:     ActionDispatch,
 				IssueKey: iss.Identifier,
-				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v, repo=%s, unlocks=%d)", iss.Kind, runner, deliverable, stackStrategy, autoMerge, repoPath, ci.UnlockCount),
+				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v%s, repo=%s, unlocks=%d)", iss.Kind, runner, deliverable, stackStrategy, autoMerge, baseDetail, repoPath, ci.UnlockCount),
 				Applied:  false,
 			})
 			res.Changed = true
@@ -851,6 +866,38 @@ func effectiveIssueMode(iss linear.Issue, pol linear.ProjectPolicy) string {
 		return pol.MergeMode
 	}
 	return linear.MergeModeCherryPickLadder
+}
+
+func canAutoMergePR(policy linear.ProjectPolicy, effMode string, pr PRInfo) bool {
+	if policy.Authority != linear.AuthorityDeliver || pr.IsDraft || !pr.ChecksGreen {
+		return false
+	}
+	switch effMode {
+	case linear.MergeModeMergeAuto:
+		return policy.BaseBranch == "" || pr.BaseRefName == policy.BaseBranch
+	case linear.MergeModeIntegrationBranch:
+		return policy.BaseBranch != "" && pr.BaseRefName == policy.BaseBranch
+	default:
+		return false
+	}
+}
+
+func dispatchBaseBranch(policy linear.ProjectPolicy, kind string, stackStrategy autopilot.StackStrategy, needsCodeFrom []string) string {
+	if kind != linear.KindBuild || policy.BaseBranch == "" {
+		return ""
+	}
+	if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 0 {
+		return ""
+	}
+	return policy.BaseBranch
+}
+
+func dispatchAutoMerge(policy linear.ProjectPolicy, kind, effMode string) bool {
+	if policy.Authority != linear.AuthorityDeliver || kind != linear.KindBuild {
+		return false
+	}
+	return effMode == linear.MergeModeMergeAuto ||
+		(effMode == linear.MergeModeIntegrationBranch && policy.BaseBranch != "")
 }
 
 func paneAlive(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInfo) bool {

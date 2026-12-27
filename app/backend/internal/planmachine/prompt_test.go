@@ -82,4 +82,29 @@ func TestBuildContextPacketBuildUsesPlanPropose(t *testing.T) {
 	if strings.Contains(pkt, "xk plan issue create") {
 		t.Fatalf("stale xk plan issue create reference in build packet:\n%s", pkt)
 	}
+	if strings.Contains(pkt, "Base branch:") {
+		t.Fatalf("unexpected Base branch line when unset:\n%s", pkt)
+	}
+
+	g.Project.Policy.BaseBranch = "feat/unified-op"
+	pktWithBase := BuildContextPacket(g, build)
+	for _, want := range []string{
+		"- Base branch: `feat/unified-op`",
+		"gh pr create --base feat/unified-op",
+		"fab status set-base-branch <change> feat/unified-op",
+	} {
+		if !strings.Contains(pktWithBase, want) {
+			t.Fatalf("build packet missing %q:\n%s", want, pktWithBase)
+		}
+	}
+
+	// Non-build issue includes Policy line but does not emit build PR base instructions.
+	research := linear.Issue{Identifier: "SHL-5", Title: "Research", Kind: linear.KindResearch}
+	resPkt := BuildContextPacket(g, research)
+	if !strings.Contains(resPkt, "- Base branch: `feat/unified-op`") {
+		t.Fatalf("research packet missing policy Base branch:\n%s", resPkt)
+	}
+	if strings.Contains(resPkt, "gh pr create --base") {
+		t.Fatalf("research packet should not include PR base instructions:\n%s", resPkt)
+	}
 }

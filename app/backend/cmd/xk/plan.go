@@ -624,6 +624,9 @@ func renderPlanShow(sink outputSink, f linear.FrontierSummary) {
 	if p.Policy.OwnerHost != "" {
 		sink.Dataf(" · owner_host=%s", p.Policy.OwnerHost)
 	}
+	if p.Policy.BaseBranch != "" {
+		sink.Dataf(" · base_branch=%s", p.Policy.BaseBranch)
+	}
 	sink.Dataf("\n")
 	if f.PlanComplete {
 		sink.Dataf("Status: PLAN COMPLETE (%d done)\n", len(f.Done))

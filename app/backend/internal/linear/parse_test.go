@@ -34,6 +34,7 @@ Ship Plan Machine.
 * **review_cap:** ` + "`5`" + ` unreviewed PRs
 * **default_repo:** ` + "`hexokit`" + `
 * **owner_host:** ` + "`mac-mini`" + `
+* **base_branch:** ` + "`feat/unified-operator`" + `
 `
 	pol := ParseProjectPolicy(md)
 	if pol.Authority != AuthorityDeliver {
@@ -50,6 +51,15 @@ Ship Plan Machine.
 	}
 	if pol.OwnerHost != "mac-mini" {
 		t.Errorf("owner_host = %q, want mac-mini", pol.OwnerHost)
+	}
+	if pol.BaseBranch != "feat/unified-operator" {
+		t.Errorf("base_branch = %q, want feat/unified-operator", pol.BaseBranch)
+	}
+
+	// Unsafe hand-edited base_branch in Markdown is ignored fail-closed.
+	badMD := "## Policy\n- **base_branch:** `../escape`\n"
+	if badPol := ParseProjectPolicy(badMD); badPol.BaseBranch != "" {
+		t.Errorf("invalid base_branch in Markdown parsed as %q, want empty", badPol.BaseBranch)
 	}
 
 	// Defaults when empty.
@@ -197,6 +207,43 @@ func TestPolicyPatchValidate(t *testing.T) {
 	if err := (PolicyPatch{OwnerHost: strPtr("")}).Validate(); err != nil {
 		t.Errorf("clearing owner_host rejected: %v", err)
 	}
+	for _, valid := range []string{"", "main", "feat/unified-op", "release/v3.27.0", "plan_base-1"} {
+		if err := (PolicyPatch{BaseBranch: strPtr(valid)}).Validate(); err != nil {
+			t.Errorf("valid base_branch %q rejected: %v", valid, err)
+		}
+	}
+	for _, bad := range []string{
+		" ",
+		"feat bad",
+		"feat\tbranch",
+		"feat\nbranch",
+		"feat\x00branch",
+		"-leading-dash",
+		"a..b",
+		"feat//double",
+		"feat/.hidden",
+		"feat.lock",
+		"feat@{0}",
+		"feat`tick",
+		"/leading-slash",
+		"trailing-slash/",
+		".leading-dot",
+		"trailing-dot.",
+		"HEAD",
+		"@",
+		"a~1",
+		"a^2",
+		"a:b",
+		"a?b",
+		"a*b",
+		"a[b",
+		`a\b`,
+		strings.Repeat("a", 257),
+	} {
+		if err := (PolicyPatch{BaseBranch: strPtr(bad)}).Validate(); err == nil {
+			t.Errorf("expected error for invalid base_branch %q", bad)
+		}
+	}
 }
 
 func TestUpdateProjectPolicy(t *testing.T) {
@@ -287,6 +334,31 @@ func TestUpdateProjectPolicy(t *testing.T) {
 			t.Fatalf("owner_host not removed:\n%s", cleared)
 		}
 		if pol := ParseProjectPolicy(cleared); pol.OwnerHost != "" || pol.Authority != AuthorityBuild {
+			t.Fatalf("cleared policy = %+v", pol)
+		}
+		if !strings.Contains(cleared, "## Decisions So Far\n* SHL-1: ok") {
+			t.Fatalf("Decisions So Far altered:\n%s", cleared)
+		}
+	})
+
+	t.Run("upsert, update, and clear base_branch", func(t *testing.T) {
+		in := "## Goal\nShip it.\n\n## Policy\n- **authority:** `deliver`\n- **merge_mode:** `integration-branch`\n\n## Decisions So Far\n* SHL-1: ok\n"
+		set := UpdateProjectPolicy(in, PolicyPatch{BaseBranch: strPtr("feat/unified-op")})
+		if pol := ParseProjectPolicy(set); pol.BaseBranch != "feat/unified-op" || pol.Authority != AuthorityDeliver || pol.MergeMode != MergeModeIntegrationBranch {
+			t.Fatalf("set policy = %+v", pol)
+		}
+		updated := UpdateProjectPolicy(set, PolicyPatch{BaseBranch: strPtr("release/v3.27")})
+		if strings.Count(updated, "base_branch") != 1 {
+			t.Fatalf("expected single base_branch line:\n%s", updated)
+		}
+		if pol := ParseProjectPolicy(updated); pol.BaseBranch != "release/v3.27" {
+			t.Fatalf("updated policy = %+v", pol)
+		}
+		cleared := UpdateProjectPolicy(updated, PolicyPatch{BaseBranch: strPtr("")})
+		if strings.Contains(cleared, "base_branch") {
+			t.Fatalf("base_branch not removed:\n%s", cleared)
+		}
+		if pol := ParseProjectPolicy(cleared); pol.BaseBranch != "" || pol.Authority != AuthorityDeliver {
 			t.Fatalf("cleared policy = %+v", pol)
 		}
 		if !strings.Contains(cleared, "## Decisions So Far\n* SHL-1: ok") {

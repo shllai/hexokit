@@ -97,6 +97,11 @@ export function PlanMapDrawer({
                   <code>default_repo: {policy.default_repo}</code>
                 </li>
               )}
+              {policy.base_branch && (
+                <li>
+                  <code>base_branch: {policy.base_branch}</code>
+                </li>
+              )}
             </ul>
           ) : (
             <p className="text-text-secondary">Default policy active</p>

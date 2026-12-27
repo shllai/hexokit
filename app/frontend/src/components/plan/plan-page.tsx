@@ -426,6 +426,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   );
 
   const authority = detail?.project.policy?.authority ?? "build";
+  const baseBranch = detail?.project.policy?.base_branch?.trim() ?? "";
   const reviewCap = detail?.project.policy?.review_cap ?? 3;
   const capFull = reviewCap > 0 && openReviewPRs >= reviewCap;
   const linearHref = detail ? safeHttpUrl(detail.project.url) : null;
@@ -568,6 +569,16 @@ function PlanPageContent({ planId }: { planId: string }) {
                   >
                     authority: {authority}
                   </span>
+
+                  {baseBranch && (
+                    <span
+                      data-testid="plan-base-branch-badge"
+                      title="Target base branch for build worktrees and PRs (## Policy base_branch)"
+                      className="rounded border border-border bg-bg-inset px-2 py-0.5 text-[10.5px] font-semibold text-text-primary"
+                    >
+                      base: {baseBranch}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">

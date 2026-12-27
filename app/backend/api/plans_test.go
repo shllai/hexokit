@@ -198,6 +198,9 @@ func TestPlanErrors(t *testing.T) {
 		{"policy bad authority", "POST", planPath + "/policy", `{"authority":"root"}`, 400},
 		{"policy bad merge_mode", "POST", planPath + "/policy", `{"merge_mode":"rebase"}`, 400},
 		{"policy negative review_cap", "POST", planPath + "/policy", `{"review_cap":-1}`, 400},
+		{"policy bad base_branch range", "POST", planPath + "/policy", `{"base_branch":"a..b"}`, 400},
+		{"policy bad base_branch dash", "POST", planPath + "/policy", `{"base_branch":"-main"}`, 400},
+		{"policy bad base_branch space", "POST", planPath + "/policy", `{"base_branch":"bad branch"}`, 400},
 		{"policy oversized body", "POST", planPath + "/policy", `{"default_repo":"` + strings.Repeat("a", maxPlanBodyBytes) + `"}`, 400},
 		{"unknown issue", "POST", planPath + "/issues/SHL-99/answer", `{"result":"x"}`, 404},
 		{"unknown issue state", "POST", planPath + "/issues/SHL-99/state", `{"state":"Ready"}`, 404},
@@ -706,6 +709,31 @@ func TestPlanPolicy(t *testing.T) {
 	if !strings.Contains(content, "## Goal\nShip it.") {
 		t.Errorf("goal lost from Project.content:\n%s", content)
 	}
+
+	// Set and clear base_branch via POST /api/plans/{id}/policy.
+	code, out = rig.do(t, http.MethodPost, planPath+"/policy", `{"merge_mode":"integration-branch","base_branch":"feat/unified-op"}`)
+	if code != http.StatusOK {
+		t.Fatalf("policy base_branch set: %d %v", code, out)
+	}
+	wantWithBase := `{"authority":"deliver","base_branch":"feat/unified-op","default_repo":"hexokit","merge_mode":"integration-branch","review_cap":5}`
+	if got := asJSON(t, out["policy"]); got != wantWithBase {
+		t.Errorf("policy with base_branch = %s, want %s", got, wantWithBase)
+	}
+	sock.expect(planSlug)
+	_, detail = rig.do(t, http.MethodGet, planPath, "")
+	if got := asJSON(t, detail["project"].(map[string]any)["policy"]); got != wantWithBase {
+		t.Errorf("GET policy with base_branch = %s, want %s", got, wantWithBase)
+	}
+
+	code, out = rig.do(t, http.MethodPost, planPath+"/policy", `{"base_branch":""}`)
+	if code != http.StatusOK {
+		t.Fatalf("policy base_branch clear: %d %v", code, out)
+	}
+	wantCleared := `{"authority":"deliver","default_repo":"hexokit","merge_mode":"integration-branch","review_cap":5}`
+	if got := asJSON(t, out["policy"]); got != wantCleared {
+		t.Errorf("policy after base_branch clear = %s, want %s", got, wantCleared)
+	}
+	sock.expect(planSlug)
 }
 
 func TestPlanPolicyAndAnswerShareContentLock(t *testing.T) {

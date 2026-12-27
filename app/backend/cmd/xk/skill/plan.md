@@ -26,6 +26,7 @@ Keep `Project.content` compact (<2 KB) so every worker and chart tab can load it
 - **review_cap:** `3`
 - **default_repo:** `<hop-name>`
 - **owner_host:** `<host-name>`          # stamped by `xk plan bind`; fences `tick` to one host
+- **base_branch:** `<branch>`            # optional target branch for build worktrees, PRs, and fail-closed base guard
 
 ## Decisions So Far
 - [SHL-12: Navigation model](<url>) — Sidebar + Cmd+K; keep both in sync.
@@ -40,7 +41,7 @@ Keep `Project.content` compact (<2 KB) so every worker and chart tab can load it
 Authority presets (set once per project; defaults: `authority: build`, `merge_mode: cherry-pick-ladder`, `review_cap: 3`):
 - `explore` — AI runs `research` and `prototype` only; every `build` requires human clearance.
 - `build` — AI also runs `build`, opens PRs, and fixes CI, but never auto-merges (`auto_merge: false`).
-- `deliver` — AI also squash-merges green non-draft PRs under `merge-auto` (`auto_merge: true`); explicit `gate` issues still require human approval.
+- `deliver` — AI also squash-merges green non-draft PRs under `merge-auto` (or `integration-branch` when `base_branch` is set and matches the PR base; `auto_merge: true`); explicit `gate` issues still require human approval.
 
 ## Drafting a new plan
 

@@ -27,6 +27,7 @@ type PRInfo struct {
 	Title       string  `json:"title,omitempty"`
 	State       PRState `json:"state"`
 	HeadRef     string  `json:"head_ref,omitempty"`
+	BaseRefName string  `json:"base_ref_name,omitempty"`
 	IsDraft     bool    `json:"is_draft,omitempty"`
 	ChecksGreen bool    `json:"checks_green,omitempty"`
 }

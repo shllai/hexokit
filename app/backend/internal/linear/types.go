@@ -122,17 +122,19 @@ type ProjectPolicy struct {
 	ReviewCap   int    `json:"review_cap"`
 	DefaultRepo string `json:"default_repo,omitempty"`
 	OwnerHost   string `json:"owner_host,omitempty"`
+	BaseBranch  string `json:"base_branch,omitempty"`
 }
 
 // PolicyPatch carries partial-merge updates to Project.content `## Policy`.
-// Nil fields leave the corresponding policy key untouched; setting DefaultRepo
-// or OwnerHost to "" clears that key.
+// Nil fields leave the corresponding policy key untouched; setting DefaultRepo,
+// OwnerHost, or BaseBranch to "" clears that key.
 type PolicyPatch struct {
 	Authority   *string `json:"authority,omitempty"`
 	MergeMode   *string `json:"merge_mode,omitempty"`
 	ReviewCap   *int    `json:"review_cap,omitempty"`
 	DefaultRepo *string `json:"default_repo,omitempty"`
 	OwnerHost   *string `json:"owner_host,omitempty"`
+	BaseBranch  *string `json:"base_branch,omitempty"`
 }
 
 // ProjectSummary is one row returned by ListProjects.

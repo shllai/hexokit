@@ -30,6 +30,7 @@ type ghPRPayload struct {
 	Title             string           `json:"title"`
 	State             string           `json:"state"`
 	HeadRefName       string           `json:"headRefName"`
+	BaseRefName       string           `json:"baseRefName"`
 	IsDraft           bool             `json:"isDraft"`
 	StatusCheckRollup []ghCheckContext `json:"statusCheckRollup"`
 }
@@ -49,7 +50,7 @@ func (GHPRProbe) FindIssuePR(ctx context.Context, repoDir, branch, issueKey stri
 	if strings.TrimSpace(repoDir) == "" {
 		return PRInfo{State: PRNone}, nil
 	}
-	const fields = "number,url,title,state,headRefName,isDraft,statusCheckRollup"
+	const fields = "number,url,title,state,headRefName,baseRefName,isDraft,statusCheckRollup"
 
 	if b := strings.TrimSpace(branch); b != "" {
 		out, err := runGH(ctx, repoDir, "pr", "view", b, "--json", fields)
@@ -183,6 +184,7 @@ func (p ghPRPayload) toPRInfo() PRInfo {
 		Title:       p.Title,
 		State:       st,
 		HeadRef:     p.HeadRefName,
+		BaseRefName: p.BaseRefName,
 		IsDraft:     p.IsDraft,
 		ChecksGreen: checksAreGreen(p.StatusCheckRollup),
 	}
