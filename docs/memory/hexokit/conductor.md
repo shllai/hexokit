@@ -34,7 +34,7 @@ Under decision D1 (keep Operator), the standalone Conductor is unified into the 
 
 ### Requirement: Legacy read-only compatibility
 
-`tmux.ConductorSessionName` (`"_rk-conductor"`), `validate.RoleConductor` (`"conductor"`), `tmux.SessionRoleConductor`, `tmux.BoardConductors` (`"conductors"`), and `sessions.agentSessionHidden`'s `_rk-conductor` branch remain read-only so any pre-upgrade `_rk-conductor` session stays hidden from the sidebar and `/board/conductors` stays functional for existing UI consumers.
+`tmux.ConductorSessionName` (`"_rk-conductor"`), `validate.RoleConductor` (`"conductor"`), `tmux.SessionRoleConductor`, `tmux.BoardConductors` (`"conductors"`), `tmux.ParseReservedBoardName`, and `sessions.agentSessionHidden`'s `_rk-conductor` branch remain read-only so any pre-upgrade `_rk-conductor` session stays hidden from `WORK` sidebar session trees and pinning to reserved role-board names stays rejected. In the web UI, `FleetStrip` and `/board/conductors` (along with `/board/operators`) are absent — navigating directly to `/board/conductors` or `/board/operators` renders `NotFoundPage` ([boards](/hexokit/ui/boards.md)). (261226-joq3)
 
 ## Design Decisions
 
