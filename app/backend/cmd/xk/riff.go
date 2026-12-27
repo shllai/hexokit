@@ -40,6 +40,9 @@ type riffOpts struct {
 	listRiffPresets   bool
 	server            string
 	session           string
+	group             string
+	workspace         string
+	grid              bool
 	repo              string
 	asJSON            bool
 	legacyPreset      string
@@ -183,6 +186,9 @@ Exit codes:
 	_ = cmd.Flags().MarkDeprecated("list-presets", "use --list-riff-presets")
 	cmd.Flags().StringVarP(&opts.server, "server", "L", "", "Address the named tmux server (no $TMUX required; with --session unset and no $TMUX the window lands in the server's current session)")
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session the window is created in (=S exact form, e.g. --session =work)")
+	cmd.Flags().StringVar(&opts.group, "group", "", "Grid tab tag / origin_group")
+	cmd.Flags().StringVar(&opts.workspace, "workspace", "", "Target Grid workspace (ws_id or slug; implies --grid)")
+	cmd.Flags().BoolVar(&opts.grid, "grid", false, "Spawn into Grid plain-file workspace + hexomuxd instead of tmux")
 	cmd.Flags().StringVar(&opts.repo, "repo", "", "Repo to spawn from (absolute or cwd-relative; must be the git toplevel; default: the process cwd's repo)")
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false, "Emit the machine-readable envelope (exactly one JSON document on stdout)")
 	return cmd
@@ -214,6 +220,9 @@ func runRiffWithExitCode(cmd *cobra.Command, args []string, opts *riffOpts) erro
 	opts.legacyListPresets = false
 	opts.server = ""
 	opts.session = ""
+	opts.group = ""
+	opts.workspace = ""
+	opts.grid = false
 	opts.repo = ""
 	opts.asJSON = false
 
@@ -336,6 +345,9 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 	// Refuse targeting rk-daemon before checking preconditions or touching
 	// tmux/worktrees (covers both -L rk-daemon and implicit $TMUX).
 	originalTMUX := riffOriginalTMUXFor(cmdContext(cmd))
+	if opts.grid || opts.workspace != "" || (originalTMUX == "" && opts.server == "" && os.Getenv("HEXOMUX_SOCKET") != "") {
+		return runRiffGrid(cmd, args, wtArgs, opts, repoRoot, session, approval)
+	}
 	targetServer := opts.server
 	if targetServer == "" && originalTMUX != "" {
 		targetServer = cliServerLabel(originalTMUX)
@@ -622,4 +634,72 @@ func quoteIfEmpty(s string) string {
 		return `""`
 	}
 	return s
+}
+
+var riffSpawnGridFn = riff.SpawnGrid
+
+func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repoRoot, session string, approval riff.ApprovalMode) error {
+	if repoRoot == "" {
+		return &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "xk riff: not inside a git repository — cd into a repo or pass --repo <path>"}
+	}
+	if opts.count < 1 {
+		return &riff.ExitCodeError{Code: riff.ExitValidation, Msg: fmt.Sprintf("xk riff: --count requires a positive integer (got %d)", opts.count)}
+	}
+	canonicalLayout, err := riff.ResolveLayout(opts.layout)
+	if err != nil {
+		return &riff.ExitCodeError{Code: riff.ExitValidation, Msg: err.Error()}
+	}
+	available := settings.RiffPresetMap(settings.LoadRiffPresets())
+	positional := ""
+	if len(args) > 0 {
+		positional = args[0]
+	}
+	preset, remaining, err := riff.ResolveActiveRiffPreset(args, positional, opts.riffPreset, available)
+	if err != nil {
+		return &riff.ExitCodeError{Code: riff.ExitValidation, Msg: err.Error()}
+	}
+	spec, err := riff.ResolveEffectiveSpec(opts.paneSpecs, cmd.Flags().Changed("layout"), canonicalLayout, opts.count, preset, append(remaining, wtArgs...))
+	if err != nil {
+		return err
+	}
+	group := strings.TrimSpace(opts.group)
+	if group == "" {
+		group = session
+	}
+	ctx, stop := signal.NotifyContext(cmdContext(cmd), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if specLaunchesAgent(spec) {
+		if err := checkRiffAgentPreset(ctx, repoRoot, opts.agentPreset); err != nil {
+			return err
+		}
+	}
+
+	results := make([]riff.GridResult, 0, opts.count)
+	for i := 0; i < opts.count; i++ {
+		res, serr := riffSpawnGridFn(ctx, riff.GridOptions{
+			Workspace:     opts.workspace,
+			Group:         group,
+			RepoRoot:      repoRoot,
+			AgentPreset:   opts.agentPreset,
+			Approval:      approval,
+			EffectiveSpec: spec,
+		})
+		if serr != nil {
+			return serr
+		}
+		results = append(results, res)
+	}
+
+	sink := newSink(cmd)
+	if opts.asJSON {
+		if len(results) == 1 {
+			return sink.Envelope(results[0], nil)
+		}
+		return sink.Envelope(results, nil)
+	}
+	for _, r := range results {
+		sink.Dataf("spawned %s/%s (%d terminals, %s)\n", r.WorkspaceSlug, r.TabID, len(r.TerminalIDs), r.WorktreePath)
+	}
+	return nil
 }

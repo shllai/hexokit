@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
+	"hexokit/internal/gridstore"
+	"hexokit/internal/hexomux"
 	"hexokit/internal/tabaddr"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -40,6 +45,10 @@ var (
 	tabURLResolveAgentPaneFn = func(ctx context.Context, windowID, server string) (string, error) {
 		return tmux.ResolveAgentPane(ctx, windowID, server)
 	}
+	tabURLHexomuxEnvFn = func() (termID, sock string) {
+		return strings.TrimSpace(os.Getenv("HEXOMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("HEXOMUX_SOCKET"))
+	}
+	tabURLGridStoreFn = gridstore.OpenDefaultStore
 )
 
 type tabURLResult struct {
@@ -51,6 +60,7 @@ type tabURLResult struct {
 	Window    string `json:"window"`
 	Pane      string `json:"pane,omitempty"`
 	Surface   string `json:"surface,omitempty"`
+	SurfaceID string `json:"surface_id,omitempty"`
 	Index     int    `json:"index,omitempty"`
 }
 
@@ -114,6 +124,11 @@ func runTabURL(cmd *cobra.Command, args []string, opts tabURLOpts) error {
 		if cmd.Flags().Changed("server") || serverFlag != "" {
 			return usageError(errors.New("@N is required when --server names another server"))
 		}
+		if strings.TrimSpace(callerTMUXPaneFor(ctx)) == "" {
+			if termStr, sock := tabURLHexomuxEnvFn(); termStr != "" && sock != "" {
+				return runGridTabURLSelf(cmd, opts, &cache, termStr, sock)
+			}
+		}
 		var err error
 		windowID, server, err = ownWindowID(ctx)
 		if err != nil {
@@ -133,6 +148,9 @@ func runTabURL(cmd *cobra.Command, args []string, opts tabURLOpts) error {
 		self := cache.get(ctx)
 		origin, hostLabel, canonical = localTabURLOrigin(self, "")
 	} else {
+		if parsed, perr := tabaddr.ParseRef(args[0]); perr == nil && parsed.IsGrid {
+			return runGridTabURLRef(cmd, opts, &cache, parsed, serverFlag)
+		}
 		res, err := resolveCLITargetWithCache(ctx, args[0], serverFlag, cmd.Flags().Changed("server"), &cache)
 		if err != nil {
 			return err
@@ -247,4 +265,145 @@ func localTabURLOrigin(self localHostIdentity, fallbackHost string) (origin, hos
 		return self.canonicalURL, hostLabel, true
 	}
 	return self.localOrigin, hostLabel, false
+}
+
+func runGridTabURLSelf(cmd *cobra.Command, opts tabURLOpts, cache *targetResolverCache, termStr, sock string) error {
+	muxID := filepath.Base(filepath.Dir(sock))
+	if err := hexomux.ValidateMuxID(muxID); err != nil {
+		return fmt.Errorf("invalid HEXOMUX_SOCKET mux_id: %w", err)
+	}
+	termID, err := strconv.ParseUint(termStr, 10, 64)
+	if err != nil || termID == 0 {
+		return fmt.Errorf("invalid HEXOMUX_TERMINAL_ID %q", termStr)
+	}
+	store, err := tabURLGridStoreFn()
+	if err != nil {
+		return err
+	}
+	wsDoc, tabPtr, sfcPtr, found, err := store.ResolveTerminalOwner(muxID, termID)
+	if err != nil {
+		return err
+	}
+	if !found || tabPtr == nil {
+		return fmt.Errorf("grid terminal %s/%d is not placed in any tab", muxID, termID)
+	}
+
+	self := cache.get(tabContext(cmd))
+	origin, hostLabel, canonical := localTabURLOrigin(self, "")
+	fragSfc := ""
+	if opts.pane && sfcPtr != nil {
+		fragSfc = sfcPtr.ID
+	}
+	formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, wsDoc.Slug, tabPtr.ID, fragSfc)
+	if err != nil {
+		return err
+	}
+	shortAddr := tabaddr.FormatShortGrid("", wsDoc.Slug, tabPtr.ID, fragSfc)
+
+	sfcID := ""
+	if sfcPtr != nil {
+		sfcID = sfcPtr.ID
+	}
+	sink := newSink(cmd)
+	if opts.asJSON {
+		return sink.Envelope(tabURLResult{
+			URL:       formattedURL,
+			Short:     shortAddr,
+			Host:      hostLabel,
+			Canonical: canonical,
+			Server:    wsDoc.Slug,
+			Window:    tabPtr.ID,
+			SurfaceID: sfcID,
+		}, nil)
+	}
+	if opts.short {
+		sink.Dataf("%s\n", shortAddr)
+		return nil
+	}
+	sink.Dataf("%s\n", formattedURL)
+	return nil
+}
+
+func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolverCache, parsed tabaddr.Ref, serverFlag string) error {
+	if parsed.Kind == tabaddr.RefURL && parsed.TabID != "" {
+		origin := parsed.Origin
+		canonical := strings.HasPrefix(strings.ToLower(origin), "https://")
+		fragSfc := parsed.SurfaceID
+		if !opts.pane && fragSfc == "" {
+			fragSfc = ""
+		}
+		formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, parsed.Server, parsed.TabID, fragSfc)
+		if err != nil {
+			return err
+		}
+		shortAddr := tabaddr.FormatShortGrid(parsed.Host, parsed.Server, parsed.TabID, fragSfc)
+		sink := newSink(cmd)
+		if opts.asJSON {
+			return sink.Envelope(tabURLResult{
+				URL:       formattedURL,
+				Short:     shortAddr,
+				Host:      parsed.Host,
+				Canonical: canonical,
+				Server:    parsed.Server,
+				Window:    parsed.TabID,
+				SurfaceID: parsed.SurfaceID,
+			}, nil)
+		}
+		if opts.short {
+			sink.Dataf("%s\n", shortAddr)
+			return nil
+		}
+		sink.Dataf("%s\n", formattedURL)
+		return nil
+	}
+
+	ws := parsed.Server
+	if ws == "" {
+		ws = serverFlag
+	}
+	tab := parsed.TabID
+	frag := parsed.SurfaceID
+	if frag == "" {
+		switch {
+		case parsed.PaneID != "":
+			frag = parsed.PaneID
+		case parsed.Surface != "" && parsed.Index > 0:
+			frag = fmt.Sprintf("%s/%d", parsed.Surface, parsed.Index)
+		case parsed.Surface != "":
+			frag = parsed.Surface
+		}
+	}
+	store, err := tabURLGridStoreFn()
+	if err != nil {
+		return err
+	}
+	resolved, err := store.ResolveTarget(ws, tab, frag)
+	if err != nil {
+		return err
+	}
+	self := cache.get(tabContext(cmd))
+	origin, hostLabel, canonical := localTabURLOrigin(self, parsed.Host)
+	formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, resolved.WorkspaceSlug, resolved.TabID, resolved.SurfaceID)
+	if err != nil {
+		return err
+	}
+	shortAddr := tabaddr.FormatShortGrid("", resolved.WorkspaceSlug, resolved.TabID, resolved.SurfaceID)
+	sink := newSink(cmd)
+	if opts.asJSON {
+		return sink.Envelope(tabURLResult{
+			URL:       formattedURL,
+			Short:     shortAddr,
+			Host:      hostLabel,
+			Canonical: canonical,
+			Server:    resolved.WorkspaceSlug,
+			Window:    resolved.TabID,
+			SurfaceID: resolved.SurfaceID,
+		}, nil)
+	}
+	if opts.short {
+		sink.Dataf("%s\n", shortAddr)
+		return nil
+	}
+	sink.Dataf("%s\n", formattedURL)
+	return nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"hexokit/internal/gigfacts"
 	"hexokit/internal/gigsettings"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/tmux"
 )
 
@@ -240,17 +241,25 @@ func (s *Server) afterPresetBindingsChange(err error) {
 	s.wakeAllSSE()
 }
 
-// presetBindings adapts the tmux wrappers to the workspace, group and tab
-// options naming an agent preset, on every server the daemon covers.
+// presetBindings adapts the tmux wrappers AND Grid plain-file workspaces to
+// the workspace, group and tab options naming an agent preset.
 func (s *Server) presetBindings() gigsettings.PresetBindings {
-	return tmuxPresetBindings{s: s}
+	var gs *gridstore.Store
+	if s.gridService != nil {
+		gs = s.gridService.Store()
+	} else if st, err := gridstore.OpenDefaultStore(); err == nil {
+		gs = st
+	}
+	return tmuxPresetBindings{s: s, grid: gs}
 }
 
-type tmuxPresetBindings struct{ s *Server }
+type tmuxPresetBindings struct {
+	s    *Server
+	grid *gridstore.Store
+}
 
 // List reads every server's workspace option, then each group's option and
-// each of that group's tabs. A tab seen through two grouped sessions is listed
-// once. A server that vanished mid-listing is skipped.
+// each of that group's tabs, plus every Grid workspace/tab agent_preset.
 func (b tmuxPresetBindings) List(ctx context.Context) ([]gigsettings.PresetBinding, error) {
 	servers, err := b.s.tmux.ListServers(ctx)
 	if err != nil {
@@ -293,10 +302,24 @@ func (b tmuxPresetBindings) List(ctx context.Context) ([]gigsettings.PresetBindi
 			}
 		}
 	}
+	if b.grid != nil {
+		if gBindings, gerr := b.grid.ListPresetBindings(); gerr == nil {
+			for _, gb := range gBindings {
+				out = append(out, gigsettings.PresetBinding{
+					Server:   gb.WorkspaceID,
+					WindowID: gb.TabID,
+					Preset:   gb.Preset,
+				})
+			}
+		}
+	}
 	return out, nil
 }
 
 func (b tmuxPresetBindings) Set(ctx context.Context, pb gigsettings.PresetBinding, name string) error {
+	if b.grid != nil && gridstore.ValidateWorkspaceID(pb.Server) == nil {
+		return b.grid.UpdatePresetBinding(pb.Server, pb.WindowID, name)
+	}
 	switch {
 	case pb.WindowID != "":
 		return b.s.tmux.SetWindowAgentPreset(ctx, pb.Server, pb.WindowID, name)
@@ -307,6 +330,9 @@ func (b tmuxPresetBindings) Set(ctx context.Context, pb gigsettings.PresetBindin
 }
 
 func (b tmuxPresetBindings) Clear(ctx context.Context, pb gigsettings.PresetBinding) error {
+	if b.grid != nil && gridstore.ValidateWorkspaceID(pb.Server) == nil {
+		return b.grid.UpdatePresetBinding(pb.Server, pb.WindowID, "")
+	}
 	switch {
 	case pb.WindowID != "":
 		return b.s.tmux.UnsetWindowAgentPreset(ctx, pb.Server, pb.WindowID)

@@ -81,6 +81,9 @@ var (
 
 // runMuxKill is the testable core: parse → resolve → gate → kill → report.
 func runMuxKill(cmd *cobra.Command, target string, opts muxKillOpts) error {
+	if isGridMuxInvocation(cmd, target) {
+		return runMuxGridKill(cmd, target, opts)
+	}
 	parent := cmd.Context()
 	if parent == nil {
 		parent = context.Background()

@@ -27,6 +27,7 @@ import (
 	"hexokit/internal/fabsysconfig"
 	"hexokit/internal/gigfacts"
 	"hexokit/internal/gigsettings"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/gui"
 	"hexokit/internal/hexomux"
 	"hexokit/internal/hop"
@@ -476,6 +477,10 @@ type Server struct {
 	hexomuxViewersOnce sync.Once
 	hexomuxViewers     *HexomuxViewerRegistry
 	hexomuxSchedCfg    HexomuxSchedConfig
+
+	// Grid plain-file workspace/tab/layout store (/api/grid/*).
+	gridServiceOnce sync.Once
+	gridService     *gridstore.Service
 }
 
 type tailnetController interface {
@@ -1652,6 +1657,27 @@ func (s *Server) buildRouter() chi.Router {
 	// Grid terminals socket — authenticated multiplexed HMXP v1 relay to
 	// hexomuxd Unix domain sockets (see api/hexomux_ws.go).
 	r.Get("/ws/grid/terminals", s.handleGridTerminalsWS)
+
+	// Grid plain-file workspace/tab/layout store API (uniform GET/POST per Constitution §IX).
+	r.Get("/api/grid/host", s.handleGridHost)
+	r.Get("/api/grid/resolve", s.handleGridResolve)
+	r.Post("/api/grid/workspaces", s.handleGridWorkspaceCreate)
+	r.Post("/api/grid/workspaces/order", s.handleGridWorkspacesOrder)
+	r.Get("/api/grid/workspaces/{wsId}", s.handleGridWorkspaceGet)
+	r.Post("/api/grid/workspaces/{wsId}/update", s.handleGridWorkspaceUpdate)
+	r.Post("/api/grid/workspaces/{wsId}/delete", s.handleGridWorkspaceDelete)
+	r.Post("/api/grid/workspaces/{wsId}/tabs", s.handleGridTabCreate)
+	r.Post("/api/grid/workspaces/{wsId}/tabs/order", s.handleGridTabsOrder)
+	r.Post("/api/grid/workspaces/{wsId}/tabs/{tabId}/update", s.handleGridTabUpdate)
+	r.Post("/api/grid/workspaces/{wsId}/tabs/{tabId}/close", s.handleGridTabClose)
+	r.Post("/api/grid/workspaces/{wsId}/surfaces/add", s.handleGridSurfaceAdd)
+	r.Post("/api/grid/workspaces/{wsId}/surfaces/move", s.handleGridSurfaceMove)
+	r.Post("/api/grid/workspaces/{wsId}/surfaces/{surfaceId}/close", s.handleGridSurfaceClose)
+	r.Post("/api/grid/workspaces/{wsId}/layout", s.handleGridLayout)
+	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/respawn", s.handleGridResourceRespawn)
+	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/attach", s.handleGridResourceAttach)
+	r.Get("/api/grid/workspaces/{wsId}/closed", s.handleGridClosedList)
+	r.Post("/api/grid/workspaces/{wsId}/closed/{closedId}/reopen", s.handleGridClosedReopen)
 
 	// GUI relay — the raw RFB byte stream of the host desktop over WS (binary
 	// frames only; the backend never listens on TCP itself). See api/gui_ws.go.

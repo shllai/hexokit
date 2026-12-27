@@ -17,6 +17,8 @@ import (
 
 	"hexokit/internal/codexstate"
 	"hexokit/internal/gigfacts"
+	"hexokit/internal/gridstore"
+	"hexokit/internal/hexomux"
 	"hexokit/internal/ports"
 	"hexokit/internal/proctree"
 	"hexokit/internal/tmux"
@@ -370,6 +372,16 @@ type gigNormalizedEvent struct {
 	Raw        json.RawMessage `json:"raw"`
 }
 
+// Grid HexoMux sidecar seams (testable without live env/state home).
+var (
+	agentHookHexomuxEnvFn = func() (termID, incarnation, sock string) {
+		return strings.TrimSpace(os.Getenv("HEXOMUX_TERMINAL_ID")),
+			strings.TrimSpace(os.Getenv("HEXOMUX_INCARNATION")),
+			strings.TrimSpace(os.Getenv("HEXOMUX_SOCKET"))
+	}
+	agentHookStateDirFn = func() string { return "" } // "" -> apphome.AgentStateDir()
+)
+
 // runAgentHookGigEvent handles `xk agent hook --gig-event`: reads a schema-1
 // NormalizedEvent from stdin and translates it to pane-option mutations under
 // the same never-fail exit-0 contract and zero-gig-calls hot-path rule.
@@ -378,8 +390,12 @@ func runAgentHookGigEvent(parent context.Context) {
 		parent = context.Background()
 	}
 	pane := os.Getenv("TMUX_PANE")
+	hexTerm, hexInc, hexSock := "", "", ""
 	if pane == "" {
-		return
+		hexTerm, hexInc, hexSock = agentHookHexomuxEnvFn()
+		if hexTerm == "" || hexSock == "" {
+			return
+		}
 	}
 	ev, ok := readHookGigEvent(hookStdin())
 	if !ok || ev.Schema != 1 {
@@ -448,6 +464,10 @@ func runAgentHookGigEvent(parent context.Context) {
 	}
 
 	midTurnOrClear := ev.Source == "clear" || ev.MidTurn
+	if pane == "" {
+		applyGridAgentHookOps(hexTerm, hexInc, hexSock, agent, sessionID, moment, token, writeState, bootStamp, cancelled, pid, in)
+		return
+	}
 	applyAgentHookOps(ctx, pane, agent, sessionID, moment, token, writeState, bootStamp, cancelled, midTurnOrClear, pid, in)
 }
 
@@ -457,10 +477,14 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 	}
 
 	// $TMUX_PANE guard (defense in depth — the shell wrapper also short-circuits
-	// on this). No pane → not inside a tmux pane → nothing to write.
+	// on this). No pane and no HEXOMUX_* → nothing to write.
 	pane := os.Getenv("TMUX_PANE")
+	hexTerm, hexInc, hexSock := "", "", ""
 	if pane == "" {
-		return
+		hexTerm, hexInc, hexSock = agentHookHexomuxEnvFn()
+		if hexTerm == "" || hexSock == "" {
+			return
+		}
 	}
 
 	moment, ok := parseAgentHookMoment(token)
@@ -525,7 +549,62 @@ func runAgentHook(parent context.Context, agent, token string, flags hookFlagSet
 	bootStamp := token == agentHookStampToken && payloadOK && !isMidTurnSource(in.Source, facts)
 	pid := resolveAgentPID(ctx, os.Getppid(), cli.Process)
 	midTurnOrClear := payloadOK && (in.Source == "clear" || isMidTurnSource(in.Source, facts))
+	if pane == "" {
+		applyGridAgentHookOps(hexTerm, hexInc, hexSock, agent, sessionID, moment, token, writeState, bootStamp, cancelled, pid, in)
+		return
+	}
 	applyAgentHookOps(ctx, pane, agent, sessionID, moment, token, writeState, bootStamp, cancelled, midTurnOrClear, pid, in)
+}
+
+func applyGridAgentHookOps(termStr, incStr, sockPath, agent, sessionID string, moment agentHookMoment, token string, writeState, bootStamp, cancelled bool, pid int, in hookInput) {
+	muxID := filepath.Base(filepath.Dir(sockPath))
+	if err := hexomux.ValidateMuxID(muxID); err != nil {
+		return
+	}
+	terminalID, err := strconv.ParseUint(termStr, 10, 64)
+	if err != nil || terminalID == 0 {
+		return
+	}
+	var inc uint64
+	if incStr != "" {
+		inc, _ = strconv.ParseUint(incStr, 10, 64)
+	}
+	validSession := isValidSessionID(sessionID)
+	cancelSource := tmux.CancellationSourceFor(agent)
+	now := hookNowFn()
+
+	_ = gridstore.UpdateAgentState(agentHookStateDirFn(), muxID, terminalID, func(sc *gridstore.AgentStateSidecar) {
+		if inc > 0 {
+			sc.Incarnation = inc
+		}
+		if pid > 0 {
+			sc.PID = pid
+		}
+		if validSession {
+			switch {
+			case cancelled:
+				sc.AgentTurn = "cancelled|" + agent + ":" + sessionID
+			case cancelSource == tmux.CancellationHook && (moment == momentTurnStart || moment == momentIdle):
+				sc.AgentTurn = ""
+			case cancelSource != tmux.CancellationNone && moment == momentTurnStart:
+				sc.AgentTurn = tmux.TurnEvidence(agent, sessionID, in.TranscriptPath, now)
+			}
+		}
+		if writeState || bootStamp {
+			state := token
+			if bootStamp {
+				state = agentStateIdle
+			}
+			sc.State = state
+			sc.StateAt = now.Unix()
+		}
+		if validSession {
+			sc.AgentSession = fmt.Sprintf("%s:%s", agent, sessionID)
+			if writeState && token == agentStateIdle && in.Event == "Stop" && strings.TrimSpace(in.stringField("last_assistant_message")) != "" {
+				sc.AgentResult = fmt.Sprintf("%d|%s:%s", now.UnixNano(), agent, sessionID)
+			}
+		}
+	})
 }
 
 func applyAgentHookOps(ctx context.Context, pane, agent, sessionID string, moment agentHookMoment, token string, writeState, bootStamp, cancelled, midTurnOrClear bool, pid int, in hookInput) {

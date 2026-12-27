@@ -1,0 +1,254 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"hexokit/internal/gridstore"
+)
+
+func newTestGridAPI(t *testing.T) (http.Handler, *gridstore.Service, string) {
+	t.Helper()
+	muxDir, err := os.MkdirTemp("", "api-gmux-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
+
+	store := gridstore.NewStore(t.TempDir())
+	muxMgr := gridstore.NewMuxManager(muxDir, "")
+	router, srv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, nil, "test-host")
+	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
+		Viewers: viewerLookupAdapter{reg: srv.HexomuxViewers()},
+	})
+	srv.SetGridService(svc)
+	return router, svc, muxDir
+}
+
+func doGridJSON(t *testing.T, router http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(raw)
+	}
+	req := httptest.NewRequest(method, path, r)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
+	if _, err := exec.LookPath("hexomuxd"); err != nil {
+		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	}
+
+	router, svc, muxDir := newTestGridAPI(t)
+
+	// 1. GET /api/grid/host starts empty
+	rec := doGridJSON(t, router, http.MethodGet, "/api/grid/host", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/grid/host = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. POST /api/grid/workspaces creates empty workspace (no hexomuxd started)
+	rec = doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces", map[string]any{
+		"expected_rev": 0,
+		"op_id":        "ws-create-1",
+		"slug":         "hexokit",
+		"name":         "HexoKit",
+		"ephemeral":    true,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create ws = %d: %s", rec.Code, rec.Body.String())
+	}
+	var createWSResp struct {
+		Host      gridstore.HostDoc      `json:"host"`
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &createWSResp); err != nil {
+		t.Fatal(err)
+	}
+	wsID := createWSResp.Workspace.ID
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(filepath.Join(muxDir, wsID, "hexomuxd.pid")); err == nil {
+			if pid, perr := strconv.Atoi(strings.TrimSpace(string(data))); perr == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGTERM)
+				deadline := time.Now().Add(2 * time.Second)
+				for time.Now().Before(deadline) {
+					if syscall.Kill(pid, 0) != nil {
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}
+		}
+		_ = svc
+	})
+
+	// 3. Create Tab A (webview-only, zero hexomuxd) and Tab B (terminal)
+	rec = doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/tabs", map[string]any{
+		"expected_rev": 1,
+		"op_id":        "tab-a-1",
+		"title":        "web-tab",
+		"surface": map[string]any{
+			"kind":    "webview",
+			"webview": map[string]any{"url": "https://example.com"},
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create tab A = %d: %s", rec.Code, rec.Body.String())
+	}
+	var tabAResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+		Tab       gridstore.Tab          `json:"tab"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tabAResp)
+	tabAID := tabAResp.Tab.ID
+
+	// Idempotent retry of tab A with expected_rev=1 replays cleanly (200)
+	recReplay := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/tabs", map[string]any{
+		"expected_rev": 1,
+		"op_id":        "tab-a-1",
+		"title":        "web-tab",
+		"surface": map[string]any{
+			"kind":    "webview",
+			"webview": map[string]any{"url": "https://example.com"},
+		},
+	})
+	if recReplay.Code != http.StatusOK {
+		t.Fatalf("idempotent retry = %d: %s", recReplay.Code, recReplay.Body.String())
+	}
+
+	// Digest mismatch with same op_id -> 409 idempotency_conflict
+	recMismatch := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/tabs", map[string]any{
+		"expected_rev": 1,
+		"op_id":        "tab-a-1",
+		"title":        "different-title",
+	})
+	if recMismatch.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on digest mismatch, got %d: %s", recMismatch.Code, recMismatch.Body.String())
+	}
+
+	// Stale expected_rev -> 409 rev_conflict with current_rev & workspace
+	recStale := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/tabs", map[string]any{
+		"expected_rev": 1,
+		"title":        "stale",
+	})
+	if recStale.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on stale rev, got %d: %s", recStale.Code, recStale.Body.String())
+	}
+	var conflictBody struct {
+		Code       string                  `json:"code"`
+		CurrentRev int64                   `json:"current_rev"`
+		Workspace  *gridstore.WorkspaceDoc `json:"workspace"`
+	}
+	_ = json.Unmarshal(recStale.Body.Bytes(), &conflictBody)
+	if conflictBody.Code != "rev_conflict" || conflictBody.CurrentRev != 2 || conflictBody.Workspace == nil {
+		t.Fatalf("unexpected rev_conflict body: %+v", conflictBody)
+	}
+
+	// Create Tab B with terminal
+	recB := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/hexokit/tabs", map[string]any{
+		"expected_rev": 2,
+		"title":        "term-tab",
+		"surface": map[string]any{
+			"kind": "terminal",
+			"terminal": map[string]any{
+				"cwd":  t.TempDir(),
+				"argv": []string{"/bin/sh", "-c", "sleep 30"},
+			},
+		},
+	})
+	if recB.Code != http.StatusOK {
+		t.Fatalf("create tab B = %d: %s", recB.Code, recB.Body.String())
+	}
+	var tabBResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+		Tab       gridstore.Tab          `json:"tab"`
+	}
+	_ = json.Unmarshal(recB.Body.Bytes(), &tabBResp)
+	tabBID := tabBResp.Tab.ID
+	termSfcID := gridstore.DFSSurfaces(tabBResp.Tab.Layout)[0]
+
+	// Move terminal surface from Tab B -> Tab A via POST /surfaces/move
+	recMove := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/move", map[string]any{
+		"expected_rev":  3,
+		"surface_id":    termSfcID,
+		"target_tab_id": tabAID,
+	})
+	if recMove.Code != http.StatusOK {
+		t.Fatalf("move surface = %d: %s", recMove.Code, recMove.Body.String())
+	}
+
+	// GET /api/grid/workspaces/{wsId} reconciles moved terminal as live
+	recGet := doGridJSON(t, router, http.MethodGet, "/api/grid/workspaces/hexokit", nil)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET workspace = %d: %s", recGet.Code, recGet.Body.String())
+	}
+	var reconciled gridstore.ReconciledWorkspace
+	_ = json.Unmarshal(recGet.Body.Bytes(), &reconciled)
+	if reconciled.Surfaces[termSfcID].Terminal == nil || reconciled.Surfaces[termSfcID].Terminal.State != gridstore.TerminalLive {
+		t.Fatalf("expected live terminal after move, got %+v", reconciled.Surfaces[termSfcID])
+	}
+
+	// GET /api/grid/resolve?workspace=hexokit&tab=<tabAID>&fragment=tty
+	recResolve := doGridJSON(t, router, http.MethodGet, "/api/grid/resolve?workspace=hexokit&tab="+tabAID+"&fragment=tty", nil)
+	if recResolve.Code != http.StatusOK {
+		t.Fatalf("GET /api/grid/resolve = %d: %s", recResolve.Code, recResolve.Body.String())
+	}
+	var resolved gridstore.ResolvedTarget
+	_ = json.Unmarshal(recResolve.Body.Bytes(), &resolved)
+	if resolved.SurfaceID != termSfcID {
+		t.Fatalf("resolve returned surface %s, want %s", resolved.SurfaceID, termSfcID)
+	}
+
+	// Close terminal with mode=terminate -> appears in GET /closed -> reopen
+	recClose := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+termSfcID+"/close", map[string]any{
+		"expected_rev": 4,
+		"mode":         "terminate",
+	})
+	if recClose.Code != http.StatusOK {
+		t.Fatalf("close surface = %d: %s", recClose.Code, recClose.Body.String())
+	}
+
+	recClosed := doGridJSON(t, router, http.MethodGet, "/api/grid/workspaces/"+wsID+"/closed", nil)
+	if recClosed.Code != http.StatusOK {
+		t.Fatalf("GET closed = %d: %s", recClosed.Code, recClosed.Body.String())
+	}
+	var closedBody struct {
+		Entries []gridstore.ClosedEntry `json:"entries"`
+	}
+	_ = json.Unmarshal(recClosed.Body.Bytes(), &closedBody)
+	if len(closedBody.Entries) != 1 {
+		t.Fatalf("expected 1 closed entry, got %+v", closedBody.Entries)
+	}
+
+	// Delete workspace (cleaning up any remaining daemon processes)
+	recDel := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/delete", map[string]any{
+		"expected_rev": 1,
+		"force":        true,
+	})
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("delete workspace = %d: %s", recDel.Code, recDel.Body.String())
+	}
+	_ = tabBID
+}

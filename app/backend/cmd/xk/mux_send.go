@@ -294,6 +294,9 @@ func sendEnvelopeError(err error) envelopeError {
 // the exit code and stderr are unchanged — and the success receipt replaces
 // the human report line.
 func runMuxSend(cmd *cobra.Command, args []string, opts muxSendOpts) error {
+	if isGridMuxInvocation(cmd, args[0]) {
+		return runMuxGridSend(cmd, args, opts)
+	}
 	sink := newSink(cmd)
 	fail := func(err error) error {
 		if opts.asJSON {

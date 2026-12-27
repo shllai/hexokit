@@ -138,6 +138,23 @@ func HomeSeededPath() (string, error) {
 	return stateLeaf("home-seeded")
 }
 
+// GridDir is the plain-file Grid workspace/tab/layout store root,
+// <state>/grid.
+func GridDir() (string, error) {
+	return stateLeaf("grid")
+}
+
+// MuxDir is the per-workspace hexomuxd state root, <state>/mux/<mux_id>.
+func MuxDir() (string, error) {
+	return stateLeaf("mux")
+}
+
+// AgentStateDir holds Constitution X ephemeral agent-hook telemetry sidecars
+// keyed by <state>/agent-state/<mux_id>/<terminal_id>.json.
+func AgentStateDir() (string, error) {
+	return stateLeaf("agent-state")
+}
+
 // stateLeaf joins the resolved state home with the given path elements.
 func stateLeaf(parts ...string) (string, error) {
 	dir, err := StateDir()

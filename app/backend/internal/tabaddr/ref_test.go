@@ -356,3 +356,59 @@ func TestFormatShort(t *testing.T) {
 		t.Errorf("FormatShortSurface pane precedence = %q, want loom2/hexokit/%%7", got)
 	}
 }
+
+func TestParseRefGridCanonicalAndShorthand(t *testing.T) {
+	tabID := "tab_01JH8888888888888888888888"
+	sfcID := "sfc_01JH9999999999999999999999"
+
+	u, err := FormatCanonicalGridURL("https://hk-loom2.tail1234.ts.net", "hexokit.v1", tabID, sfcID)
+	if err != nil {
+		t.Fatalf("FormatCanonicalGridURL: %v", err)
+	}
+	if u != "https://hk-loom2.tail1234.ts.net/hexokit.v1/"+tabID+"#"+sfcID {
+		t.Fatalf("FormatCanonicalGridURL = %q", u)
+	}
+	parsed, err := ParseRef(u)
+	if err != nil {
+		t.Fatalf("ParseRef(%q): %v", u, err)
+	}
+	if !parsed.IsGrid || parsed.Kind != RefURL || parsed.Server != "hexokit.v1" || parsed.TabID != tabID || parsed.SurfaceID != sfcID {
+		t.Fatalf("parsed Grid URL = %+v", parsed)
+	}
+
+	// Legacy fragments (#%P, #web/2, #terminal) on Grid canonical URLs
+	for _, tc := range []struct {
+		url      string
+		wantPane string
+		wantSfc  string
+		wantIdx  int
+	}{
+		{"https://box.ts.net/hexokit/" + tabID + "#%7", "%7", "", 0},
+		{"https://box.ts.net/hexokit/" + tabID + "#web/2", "", "web", 2},
+		{"https://box.ts.net/hexokit/" + tabID + "#terminal", "", "terminal", 0},
+		{"https://box.ts.net/hexokit/" + tabID + "#vscode", "", "vscode", 0},
+	} {
+		got, err := ParseRef(tc.url)
+		if err != nil {
+			t.Fatalf("ParseRef(%q): %v", tc.url, err)
+		}
+		if !got.IsGrid || got.TabID != tabID || got.PaneID != tc.wantPane || got.Surface != tc.wantSfc || got.Index != tc.wantIdx {
+			t.Fatalf("ParseRef(%q) = %+v", tc.url, got)
+		}
+	}
+
+	// Shorthand Grid refs
+	short, err := ParseRef("hexokit/" + tabID + "#" + sfcID)
+	if err != nil {
+		t.Fatalf("ParseRef grid short: %v", err)
+	}
+	if !short.IsGrid || short.Kind != RefWorkspaceShort || short.Server != "hexokit" || short.TabID != tabID || short.SurfaceID != sfcID {
+		t.Fatalf("parsed grid short = %+v", short)
+	}
+	if !LooksLikeRef(tabID) || !LooksLikeRef("hexokit/"+tabID) {
+		t.Fatalf("LooksLikeRef should return true for Grid tab IDs")
+	}
+	if got := FormatShortGrid("", "hexokit", tabID, sfcID); got != "hexokit/"+tabID+"#"+sfcID {
+		t.Fatalf("FormatShortGrid = %q", got)
+	}
+}

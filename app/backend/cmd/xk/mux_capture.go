@@ -165,6 +165,9 @@ func formatQuestionLine(r promptscan.Result) string {
 // runMuxCapture is the testable core: parse → resolve → capture → enrich →
 // render (human / json / raw).
 func runMuxCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) error {
+	if isGridMuxInvocation(cmd, target) {
+		return runMuxGridCapture(cmd, target, opts)
+	}
 	parent := cmd.Context()
 	if parent == nil {
 		parent = context.Background()

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"hexokit/internal/gridstore"
 	"hexokit/internal/hosts"
 )
 
@@ -367,5 +369,95 @@ func TestTabURLSurfaceAndWebTabRefs(t *testing.T) {
 	_, _, err := runTargetCmd(t, "", "tab", "url", "-L", "work", "code")
 	if exitCode(err) != exitUsage {
 		t.Fatalf("tab url -L work code exit = %d (err=%v), want 2", exitCode(err), err)
+	}
+}
+
+func TestTabURLHexomuxSelfAndGridRef(t *testing.T) {
+	useMCPHosts(t)
+	stubLocalSelfIdentity(t, "http://127.0.0.1:6124", hosts.HealthInfo{
+		Status:       "ok",
+		Hostname:     "loom2.local",
+		InstanceName: "loom2",
+		CanonicalURL: "https://hk-loom2.tail1234.ts.net",
+	}, true, "loom2.local", "")
+
+	store := gridstore.NewStore(t.TempDir())
+	wsID := gridstore.NewWorkspaceID()
+	tabID := gridstore.NewTabID()
+	stkID := gridstore.NewStackID()
+	sfcID := gridstore.NewSurfaceID()
+	resID := gridstore.NewResourceID()
+
+	doc := gridstore.WorkspaceDoc{
+		SchemaVersion: gridstore.SchemaVersion1,
+		Rev:           1,
+		UpdatedAt:     time.Now().UTC(),
+		ID:            wsID,
+		Slug:          "hexokit",
+		Name:          "HexoKit",
+		MuxID:         wsID,
+		TabOrder:      []string{tabID},
+		Tabs: map[string]gridstore.Tab{
+			tabID: {
+				ID:             tabID,
+				Title:          "dev",
+				FocusedStackID: stkID,
+				Layout: &gridstore.LayoutNode{
+					Type:            gridstore.LayoutStack,
+					ID:              stkID,
+					ActiveSurfaceID: sfcID,
+					SurfaceIDs:      []string{sfcID},
+				},
+			},
+		},
+		Surfaces: map[string]gridstore.Surface{
+			sfcID: {ID: sfcID, Kind: gridstore.SurfaceTerminal, ResourceID: resID},
+		},
+		Resources: map[string]gridstore.Resource{
+			resID: {
+				ID:   resID,
+				Kind: gridstore.SurfaceTerminal,
+				Terminal: &gridstore.TerminalResource{
+					MuxID:           wsID,
+					TerminalID:      1001,
+					LastIncarnation: 1,
+				},
+			},
+		},
+	}
+	if _, _, _, err := store.CreateWorkspace(doc, 0, gridstore.OpSpec{}); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+
+	origEnv := tabURLHexomuxEnvFn
+	origStore := tabURLGridStoreFn
+	tabURLHexomuxEnvFn = func() (string, string) {
+		return "1001", "/tmp/state/mux/" + wsID + "/hexomux.sock"
+	}
+	tabURLGridStoreFn = func() (*gridstore.Store, error) { return store, nil }
+	t.Cleanup(func() {
+		tabURLHexomuxEnvFn = origEnv
+		tabURLGridStoreFn = origStore
+	})
+	t.Setenv("TMUX_PANE", "")
+
+	stdout, _, err := runTargetCmd(t, "", "tab", "url")
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/hexokit/"+tabID+"\n" {
+		t.Fatalf("grid tab url = %q, %v", stdout, err)
+	}
+
+	stdout, _, err = runTargetCmd(t, "", "tab", "url", "--pane")
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/hexokit/"+tabID+"#"+sfcID+"\n" {
+		t.Fatalf("grid tab url --pane = %q, %v", stdout, err)
+	}
+
+	stdout, _, err = runTargetCmd(t, "", "tab", "url", "--short")
+	if err != nil || stdout != "hexokit/"+tabID+"\n" {
+		t.Fatalf("grid tab url --short = %q, %v", stdout, err)
+	}
+
+	stdout, _, err = runTargetCmd(t, "", "tab", "url", "hexokit/"+tabID+"#"+sfcID)
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/hexokit/"+tabID+"#"+sfcID+"\n" {
+		t.Fatalf("grid tab url explicit shorthand = %q, %v", stdout, err)
 	}
 }

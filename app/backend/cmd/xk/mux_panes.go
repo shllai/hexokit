@@ -114,6 +114,9 @@ type muxPanesRow struct {
 // runMuxPanes is the testable core: resolve server → enumerate → render
 // (table / json).
 func runMuxPanes(cmd *cobra.Command, asJSON bool) error {
+	if isGridMuxInvocation(cmd) {
+		return runMuxGridPanes(cmd, asJSON)
+	}
 	parent := cmd.Context()
 	if parent == nil {
 		parent = context.Background()

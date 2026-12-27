@@ -21,6 +21,7 @@ import (
 // surface segment was given; Index is 0 when no <n> segment was given.
 type Addr struct {
 	WindowID string // "@N" or ""
+	TabID    string // Grid "tab_<ulid>" or ""
 	Surface  string // "web" | "tty" | "code" | ""
 	Index    int    // 1-based; 0 = absent
 }
@@ -54,6 +55,9 @@ func Parse(s string) (Addr, error) {
 			return Addr{}, fmt.Errorf("invalid tab address %q: %s", s, errMsg)
 		}
 		a.WindowID = segments[0]
+		pos++
+	} else if isValidPrefixedULID("tab_", segments[0]) {
+		a.TabID = segments[0]
 		pos++
 	}
 
@@ -102,15 +106,19 @@ func Parse(s string) (Addr, error) {
 // yields {Surface: "web", Index: 3}, which prints as "web/3".
 func (a Addr) String() string {
 	var b strings.Builder
-	b.WriteString(a.WindowID)
+	head := a.WindowID
+	if head == "" {
+		head = a.TabID
+	}
+	b.WriteString(head)
 	if a.Surface != "" {
-		if a.WindowID != "" {
+		if head != "" {
 			b.WriteByte('/')
 		}
 		b.WriteString(a.Surface)
 	}
 	if a.Index != 0 {
-		if a.Surface != "" || a.WindowID != "" {
+		if a.Surface != "" || head != "" {
 			b.WriteByte('/')
 		}
 		b.WriteString(strconv.Itoa(a.Index))

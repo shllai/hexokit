@@ -60,6 +60,7 @@ const (
 
 func newMuxCmd() *cobra.Command {
 	var serverFlag string
+	var muxFlag string
 	cmd := &cobra.Command{
 		Use:   "mux",
 		Short: "Tmux substrate operations (server create, messaging, pane capture/kill/process, pane/session enumeration, janitor, recovery, config scaffold, tmux guard)",
@@ -92,6 +93,8 @@ func newMuxCmd() *cobra.Command {
 
 	cmd.PersistentFlags().StringVarP(&serverFlag, "server", "L", "",
 		"tmux server name (pane-scoped verbs: send/await/capture/kill/process, and panes/sessions/inventory; inventory defaults to all live servers, other queries default: the caller's own server from $TMUX, else the default server)")
+	cmd.PersistentFlags().StringVar(&muxFlag, "mux", "",
+		"HexoMux workspace/mux ID for Grid terminals (send/await/capture/kill/panes)")
 	cmd.AddGroup(
 		&cobra.Group{ID: muxGroupMessaging, Title: "Messaging:"},
 		&cobra.Group{ID: muxGroupMechanics, Title: "Pane mechanics:"},

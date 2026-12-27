@@ -1,0 +1,55 @@
+id: ccfm
+name: 261227-ccfm-grid-workspace-store-legacy-bridge
+created: 2026-12-27T12:20:55Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-98
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 13
+    acceptance_count: 25
+    acceptance_completed: 0
+confidence:
+    certain: 4
+    confident: 5
+    tentative: 0
+    unresolved: 0
+    score: 4.5
+    fuzzy: true
+    dimensions:
+        signal: 79.4
+        reversibility: 80.6
+        competence: 84.4
+        disambiguation: 82.8
+stage_metrics:
+    intake: {started_at: "2026-12-27T12:20:55Z", driver: fab-new, iterations: 1, completed_at: "2026-12-27T12:29:03Z", first_started_at: "2026-12-27T12:20:55Z", active_s: 146}
+    apply: {started_at: "2026-12-27T12:29:03Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T13:08:21Z", first_started_at: "2026-12-27T12:29:03Z", active_s: 2358}
+    review: {started_at: "2026-12-27T13:08:21Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T13:08:21Z"}
+prs: []
+change_type_source: explicit
+base_branch: grid
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-27T13:08:21Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-27T13:08:21Z

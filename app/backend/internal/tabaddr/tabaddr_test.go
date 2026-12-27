@@ -93,3 +93,14 @@ func TestParseRejections(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGridTabID(t *testing.T) {
+	tabID := "tab_01JH8888888888888888888888"
+	a, err := Parse(tabID + "/web/2")
+	if err != nil {
+		t.Fatalf("Parse Grid tab_id: %v", err)
+	}
+	if a.TabID != tabID || a.Surface != "web" || a.Index != 2 || a.String() != tabID+"/web/2" {
+		t.Fatalf("unexpected Addr: %+v (%q)", a, a.String())
+	}
+}

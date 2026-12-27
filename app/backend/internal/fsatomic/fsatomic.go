@@ -28,14 +28,21 @@ const tmpMarker = ".tmp-"
 // chmod would silently widen permissions on hardened-umask hosts. On any
 // failure the temp file is removed. The parent directory must already exist.
 func WriteFile(path string, data []byte, perm os.FileMode) error {
-	return writeFile(path, data, perm, os.Rename)
+	return writeFile(path, data, perm, false, os.Rename)
+}
+
+// WriteFileSync writes data to path with full crash-safe durability: temp file
+// write, f.Sync(), f.Close(), atomic os.Rename(), and parent dir.Sync().
+// Callers needing durable-before-ack semantics (Constitution §II) use this.
+func WriteFileSync(path string, data []byte, perm os.FileMode) error {
+	return writeFile(path, data, perm, true, os.Rename)
 }
 
 // WriteFileExclusive publishes a complete file, returning fs.ErrExist if the
 // destination is already taken. The destination's filesystem must support
 // hard links.
 func WriteFileExclusive(path string, data []byte, perm os.FileMode) error {
-	return writeFile(path, data, perm, func(temp, final string) error {
+	return writeFile(path, data, perm, false, func(temp, final string) error {
 		if err := os.Link(temp, final); err != nil {
 			return err
 		}
@@ -44,7 +51,7 @@ func WriteFileExclusive(path string, data []byte, perm os.FileMode) error {
 	})
 }
 
-func writeFile(path string, data []byte, perm os.FileMode, publish func(string, string) error) error {
+func writeFile(path string, data []byte, perm os.FileMode, syncDurably bool, publish func(string, string) error) error {
 	var tmp *os.File
 	var tmpName string
 	for attempt := 0; ; attempt++ {
@@ -63,6 +70,13 @@ func writeFile(path string, data []byte, perm os.FileMode, publish func(string, 
 		os.Remove(tmpName)
 		return err
 	}
+	if syncDurably {
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			os.Remove(tmpName)
+			return err
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return err
@@ -70,6 +84,39 @@ func writeFile(path string, data []byte, perm os.FileMode, publish func(string, 
 	if err := publish(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		return err
+	}
+	if syncDurably {
+		if err := syncParentDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func syncParentDir(dirPath string) error {
+	dir, err := os.Open(dirPath)
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
+// CleanTempFiles removes orphaned .tmp-* sibling files created by WriteFile or
+// WriteFileSync for path. Callers must hold the same file lock as writers.
+func CleanTempFiles(path string) error {
+	paths, err := TempFiles(path)
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }

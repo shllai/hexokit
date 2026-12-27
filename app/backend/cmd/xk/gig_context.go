@@ -6,8 +6,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
+	"hexokit/internal/gridstore"
+	"hexokit/internal/hexomux"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 
@@ -50,11 +55,29 @@ func newGigContextCmd() *cobra.Command {
 	}
 }
 
+// Test seams for Grid gig-context resolution.
+var (
+	gigCtxHexomuxEnvFn = func() (termID, sock string) {
+		return strings.TrimSpace(os.Getenv("HEXOMUX_TERMINAL_ID")), strings.TrimSpace(os.Getenv("HEXOMUX_SOCKET"))
+	}
+	gigCtxGridStoreFn = gridstore.OpenDefaultStore
+)
+
 func runGigContext(cmd *cobra.Command, _ []string) error {
 	go func() { _, _ = io.Copy(io.Discard, io.LimitReader(cmd.InOrStdin(), gigContextDrainLimit)) }()
 
 	pane, socket := os.Getenv("TMUX_PANE"), tmux.OriginalTMUX
-	if pane == "" || socket == "" {
+	if pane == "" {
+		if termStr, hsock := gigCtxHexomuxEnvFn(); termStr != "" && hsock != "" {
+			answer, ok := resolveGridGigContext(termStr, hsock)
+			if !ok {
+				return nil
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(answer)
+		}
+		return nil
+	}
+	if socket == "" {
 		return nil
 	}
 	parent := cmd.Context()
@@ -97,4 +120,36 @@ func pickGigContextAnswer(f tmux.PanePresetFacts, serverLabel string) (gigContex
 		return gigContextAnswer{Preset: c.value, Source: c.source}, true
 	}
 	return gigContextAnswer{}, false
+}
+
+func resolveGridGigContext(termStr, sock string) (gigContextAnswer, bool) {
+	muxID := filepath.Base(filepath.Dir(sock))
+	if err := hexomux.ValidateMuxID(muxID); err != nil {
+		return gigContextAnswer{}, false
+	}
+	termID, err := strconv.ParseUint(termStr, 10, 64)
+	if err != nil || termID == 0 {
+		return gigContextAnswer{}, false
+	}
+	store, err := gigCtxGridStoreFn()
+	if err != nil {
+		return gigContextAnswer{}, false
+	}
+	wsDoc, tabPtr, _, found, err := store.ResolveTerminalOwner(muxID, termID)
+	if err != nil || !found {
+		return gigContextAnswer{}, false
+	}
+	tabPreset, tabTitle := "", ""
+	if tabPtr != nil {
+		tabPreset = tabPtr.AgentPreset
+		tabTitle = tabPtr.Title
+	}
+	val, src := gridstore.ResolveGridPreset(tabPreset, wsDoc.AgentPreset, tabTitle, wsDoc.Slug)
+	if val == "" {
+		return gigContextAnswer{}, false
+	}
+	if val == gigContextNone {
+		return gigContextAnswer{Builtin: true, Source: src}, true
+	}
+	return gigContextAnswer{Preset: val, Source: src}, true
 }

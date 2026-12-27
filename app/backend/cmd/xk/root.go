@@ -109,6 +109,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newTabCmd())
 	root.AddCommand(newBoardCmd())
 	root.AddCommand(newMuxCmd())
+	root.AddCommand(newGridCmd())
 	root.AddCommand(newCronCmd())
 	root.AddCommand(newContextCmd())
 	// Hidden root aliases for the mux family (see mux.go): these three are

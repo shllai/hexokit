@@ -216,6 +216,9 @@ const awaitDefaultTimeoutSec = 300
 // ok:false envelope to stdout (code from the exit class, reason only for
 // gone) and still returns the error, so exit code and stderr are unchanged.
 func runMuxAwait(cmd *cobra.Command, args []string, opts muxAwaitOpts) error {
+	if len(args) > 0 && isGridMuxInvocation(cmd, args...) {
+		return runMuxGridAwait(cmd, args, opts)
+	}
 	sink := newSink(cmd)
 	fail := func(err error) error {
 		if opts.asJSON {
