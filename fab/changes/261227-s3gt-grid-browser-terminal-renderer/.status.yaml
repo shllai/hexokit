@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-27T12:20:37Z", driver: fab-new, iterations: 1, completed_at: "2026-12-27T12:28:09Z", first_started_at: "2026-12-27T12:20:37Z", active_s: 140}
     apply: {started_at: "2026-12-27T13:27:55Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-27T13:29:56Z", first_started_at: "2026-12-27T12:28:09Z", active_s: 2739}
     review: {started_at: "2026-12-27T13:29:56Z", driver: fab-fff, iterations: 3, completed_at: "2026-12-27T13:32:00Z", first_started_at: "2026-12-27T13:06:35Z", active_s: 1092}
-    hydrate: {started_at: "2026-12-27T13:32:00Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T13:32:00Z"}
+    hydrate: {started_at: "2026-12-27T13:32:00Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T13:33:55Z", first_started_at: "2026-12-27T13:32:00Z", active_s: 115}
+    ship: {started_at: "2026-12-27T13:33:55Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T13:33:55Z"}
 prs: []
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 12410
+    added: 12647
     deleted: 0
-    net: 12410
+    net: 12647
     excluding:
-        added: 11866
+        added: 12061
         deleted: 0
-        net: 11866
+        net: 12061
     tests:
-        added: 2279
+        added: 2467
         deleted: 0
-        net: 2279
-    computed_at: "2026-12-27T13:29:57Z"
-    computed_at_stage: apply
+        net: 2467
+    computed_at: "2026-12-27T13:33:56Z"
+    computed_at_stage: hydrate
+summary: Ship Grid browser terminal renderer wired to /ws/grid/terminals HMXP v1 relay with shared WebGPU/WebGL2/Canvas2D glyph-atlas engine and full interaction stack
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-27T13:32:00Z
+last_updated: 2026-12-27T13:33:56Z

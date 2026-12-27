@@ -8,7 +8,7 @@ description: "HexoMux Go relay client (`internal/hexomux`) implementing frozen H
 
 ## Overview
 
-`internal/hexomux` implements HexoKit's authenticated Go client for `shllai/hexomux` (`hexomuxd`) Unix domain sockets over frozen Wire Protocol v1 (`HMXP`). It pairs with the `/ws/grid/terminals` multiplexed WebSocket relay in [api-and-sockets](api-and-sockets.md#grid-terminals-relay-wsgridterminals) while leaving the existing tmux `/ws/terminals` path untouched (261227-v7e7-hexomux-go-relay-hmxp).
+`internal/hexomux` implements HexoKit's authenticated Go client for `shllai/hexomux` (`hexomuxd`) Unix domain sockets over frozen Wire Protocol v1 (`HMXP`). It pairs with the `/ws/grid/terminals` multiplexed WebSocket relay in [api-and-sockets](api-and-sockets.md#grid-terminals-relay-wsgridterminals) and the frontend HMXP v1 client and shared GPU renderer in [ui/grid-terminal](/hexokit/ui/grid-terminal.md), while leaving the existing tmux `/ws/terminals` path untouched (261227-v7e7-hexomux-go-relay-hmxp, 261227-s3gt-grid-browser-terminal-renderer).
 
 ## Wire Protocol v1 Codec & Client (`internal/hexomux`)
 
@@ -42,7 +42,7 @@ description: "HexoMux Go relay client (`internal/hexomux`) implementing frozen H
 
 - `configs/hexomux/pinned-version.env` pins `HEXOMUX_VERSION=0.1.3` with SHA256 digests for `darwin/linux` × `amd64/arm64`.
 - `scripts/ensure-pinned-hexomux.sh` mirrors `scripts/ensure-pinned-tmux.sh`: downloads, SHA256-verifies fail-closed, verifies `hexomuxd --version`, and caches binaries under `${XDG_CACHE_HOME:-$HOME/.cache}/hexokit/hexomux/<ver>/bin`.
-- `scripts/test-backend.sh` and `scripts/test-backend-race.sh` prepend the cached bin dir to `PATH` (unless `RK_TEST_STOCK_HEXOMUX=1`), enabling hermetic real-`hexomuxd` integration tests without Rust or Zig toolchains.
+- `scripts/test-backend.sh`, `scripts/test-backend-race.sh`, `scripts/test-e2e.sh` (including `just demo`), and `just setup` prepend the cached bin dir to `PATH` (unless `RK_TEST_STOCK_HEXOMUX=1`), enabling hermetic real-`hexomuxd` Go, Playwright E2E, and demo tests without Rust or Zig toolchains (261227-v7e7-hexomux-go-relay-hmxp, 261227-s3gt-grid-browser-terminal-renderer).
 - Hermetic golden v1 binary fixtures (`app/backend/internal/hexomux/testdata/*.hmx` and `manifest.txt`) pin wire compatibility across all screen modes, truecolor attributes, wide CJK, emoji graphemes, interleaved fragmentation, ownership, and lifecycle streams.
 
 ## Requirements
