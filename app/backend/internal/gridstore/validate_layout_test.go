@@ -369,4 +369,41 @@ func TestMoveSurfaceWithOptionsSplitAndNoOp(t *testing.T) {
 	if gotB := DFSSurfaces(doc.Tabs[tabB].Layout); len(gotB) != 2 || gotB[0] != sfc2 || gotB[1] != sfc3 {
 		t.Fatalf("Tab B DFS = %v, want [%s %s]", gotB, sfc2, sfc3)
 	}
+
+	// 5. Same-stack reorder with empty TargetStackID (resolves via FocusedStackID/first stack).
+	tb = doc.Tabs[tabB]
+	tb.Layout = &LayoutNode{
+		Type:            LayoutStack,
+		ID:              stk3,
+		ActiveSurfaceID: sfc2,
+		SurfaceIDs:      []string{sfc2, sfc3},
+	}
+	tb.FocusedStackID = stk3
+	doc.Tabs[tabB] = tb
+	if err := MoveSurfaceWithOptions(&doc, MoveSurfaceOptions{
+		SurfaceID:   sfc3,
+		TargetTabID: tabB,
+		Index:       0,
+	}); err != nil {
+		t.Fatalf("same-stack reorder with empty TargetStackID failed: %v", err)
+	}
+	if gotB := DFSSurfaces(doc.Tabs[tabB].Layout); len(gotB) != 2 || gotB[0] != sfc3 || gotB[1] != sfc2 {
+		t.Fatalf("Tab B DFS after empty-TargetStackID reorder = %v, want [%s %s]", gotB, sfc3, sfc2)
+	}
+
+	// 6. Solo-self split no-op when TargetStackID == "" AND FocusedStackID == "".
+	ta = doc.Tabs[tabA]
+	ta.FocusedStackID = ""
+	doc.Tabs[tabA] = ta
+	if err := MoveSurfaceWithOptions(&doc, MoveSurfaceOptions{
+		SurfaceID:   sfc1,
+		TargetTabID: tabA,
+		SplitDir:    "h",
+		SplitAfter:  true,
+	}); err != nil {
+		t.Fatalf("solo-self split no-op with empty TargetStackID/FocusedStackID failed: %v", err)
+	}
+	if doc.Tabs[tabA].Layout.Type != LayoutStack {
+		t.Fatalf("expected Tab A to stay single stack, got %+v", doc.Tabs[tabA].Layout)
+	}
 }

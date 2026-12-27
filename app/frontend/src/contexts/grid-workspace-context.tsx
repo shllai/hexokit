@@ -38,13 +38,14 @@ import {
   type UpdateWorkspaceRequest,
 } from "@/api/grid-client";
 import { useOptionalToast } from "@/components/toast";
-import { findStackForSurface, resolveFocusedStackId } from "@/lib/grid-layout";
+import { findGridStack, findStackForSurface, resolveFocusedStackId } from "@/lib/grid-layout";
 import type {
   CloseMode,
   ClosedEntry,
   LayoutNode,
   ReconciledHost,
   ReconciledWorkspace,
+  Surface,
   Tab,
   WorkspaceDoc,
 } from "@/types/grid";
@@ -109,12 +110,12 @@ export interface GridWorkspaceContextValue {
   attachResource: (
     resId: string,
     req: Omit<AttachResourceRequest, "expected_rev">,
-  ) => Promise<boolean>;
+  ) => Promise<Surface | null>;
+  terminateDetachedResource: (resId: string, preferredTabId?: string) => Promise<boolean>;
   reopenClosed: (closedId: string, targetTabId?: string) => Promise<boolean>;
 
   setMaximizedStackId: (stackId: string | null) => void;
   toggleMaximizeStack: (stackId?: string | null) => void;
-  setGuiCapture: (active: boolean) => void;
   toggleGuiCapture: () => void;
 }
 
@@ -223,7 +224,7 @@ export function GridWorkspaceProvider({
       focusedStackOverride &&
       focusedStackOverride.tabId === activeTab.id &&
       activeTab.layout &&
-      findStackForSurfaceOrStack(activeTab.layout, focusedStackOverride.stackId)
+      findGridStack(activeTab.layout, focusedStackOverride.stackId)
     ) {
       return focusedStackOverride.stackId;
     }
@@ -691,13 +692,59 @@ export function GridWorkspaceProvider({
     async (
       resId: string,
       req: Omit<AttachResourceRequest, "expected_rev">,
-    ): Promise<boolean> => {
-      const res = await enqueueWorkspaceMutation(async (wsDoc) => {
+    ): Promise<Surface | null> => {
+      const res = await enqueueWorkspaceMutation<Surface>(async (wsDoc) => {
         const out = await attachGridResource(wsDoc.id, resId, {
           ...req,
           expected_rev: wsDoc.rev,
         });
-        return { doc: out.workspace, reconcile: true };
+        return { doc: out.workspace, value: out.surface, reconcile: true };
+      });
+      return res.ok ? (res.value ?? null) : null;
+    },
+    [enqueueWorkspaceMutation],
+  );
+
+  const terminateDetachedResource = useCallback(
+    async (resId: string, preferredTabId?: string): Promise<boolean> => {
+      const res = await enqueueWorkspaceMutation(async (wsDoc) => {
+        const existingTabId =
+          preferredTabId && wsDoc.tabs[preferredTabId]
+            ? preferredTabId
+            : wsDoc.tab_order[0];
+
+        if (existingTabId) {
+          const attached = await attachGridResource(wsDoc.id, resId, {
+            expected_rev: wsDoc.rev,
+            tab_id: existingTabId,
+          });
+          const closed = await closeGridSurface(wsDoc.id, attached.surface.id, {
+            expected_rev: attached.workspace.rev,
+            mode: "terminate",
+          });
+          return { doc: closed.workspace, reconcile: true };
+        }
+
+        // 0-tab workspace: attach into an ephemeral tab, terminate the surface
+        // (killing any PTY), then remove the empty tab via mode="detach" so
+        // no spurious empty tab enters Recently Closed.
+        const createdTab = await createGridTab(wsDoc.id, {
+          expected_rev: wsDoc.rev,
+          title: "Cleanup",
+        });
+        const attached = await attachGridResource(wsDoc.id, resId, {
+          expected_rev: createdTab.workspace.rev,
+          tab_id: createdTab.tab.id,
+        });
+        const closedSfc = await closeGridSurface(wsDoc.id, attached.surface.id, {
+          expected_rev: attached.workspace.rev,
+          mode: "terminate",
+        });
+        const closedTab = await closeGridTab(wsDoc.id, createdTab.tab.id, {
+          expected_rev: closedSfc.workspace.rev,
+          mode: "detach",
+        });
+        return { doc: closedTab.workspace, reconcile: true };
       });
       return res.ok;
     },
@@ -947,10 +994,10 @@ export function GridWorkspaceProvider({
       setSplitWeights,
       respawnResource,
       attachResource,
+      terminateDetachedResource,
       reopenClosed,
       setMaximizedStackId,
       toggleMaximizeStack,
-      setGuiCapture,
       toggleGuiCapture,
     }),
     [
@@ -987,6 +1034,7 @@ export function GridWorkspaceProvider({
       setSplitWeights,
       respawnResource,
       attachResource,
+      terminateDetachedResource,
       reopenClosed,
       toggleMaximizeStack,
       toggleGuiCapture,
@@ -996,11 +1044,6 @@ export function GridWorkspaceProvider({
   return (
     <GridWorkspaceContext.Provider value={value}>{children}</GridWorkspaceContext.Provider>
   );
-}
-
-function findStackForSurfaceOrStack(node: LayoutNode, stackId: string): boolean {
-  if (node.type === "stack") return node.id === stackId;
-  return node.children.some((c) => findStackForSurfaceOrStack(c, stackId));
 }
 
 export function useGridWorkspace(): GridWorkspaceContextValue {

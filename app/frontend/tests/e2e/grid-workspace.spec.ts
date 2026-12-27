@@ -382,8 +382,8 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
 
     await page.goto(`/grid/${ws.slug}/${tab1.tabId}`);
     const term = page.getByTestId(`grid-terminal-${tab1.surfaceId}`);
-    await expect(term).toHaveAttribute("data-is-owner", "true");
     await term.click();
+    await expect(term).toHaveAttribute("data-is-owner", "true");
     await page.keyboard.type("DETACH_OK=yes");
     await page.keyboard.press("Enter");
     await expect(term.getByTestId("grid-accessible-layer")).toContainText("DETACH_OK=yes");

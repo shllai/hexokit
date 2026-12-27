@@ -7,9 +7,6 @@ import type {
   Tab,
 } from "@/types/grid";
 import {
-  EDGE_BAND_FRACTION,
-  EDGE_BAND_MAX_PX,
-  EDGE_BAND_MIN_PX,
   MIN_TILE_H,
   MIN_TILE_W,
   ROOT_EDGE_PX,
@@ -19,9 +16,6 @@ import {
 } from "./layout-drop";
 
 export {
-  EDGE_BAND_FRACTION,
-  EDGE_BAND_MAX_PX,
-  EDGE_BAND_MIN_PX,
   MIN_TILE_H,
   MIN_TILE_W,
   ROOT_EDGE_PX,

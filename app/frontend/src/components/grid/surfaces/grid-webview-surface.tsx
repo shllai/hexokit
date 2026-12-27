@@ -4,7 +4,7 @@ import { WebFrameIframe } from "@/components/web-frame-iframe";
 import { isAllowedUrl, normalizeAddressInput, toProxySrc } from "@/lib/web-url";
 import type { FrameChromeState, WebFrameEngineHandle } from "@/lib/web-frame-engine";
 import type { ReconciledSurface, Resource, Surface } from "@/types/grid";
-import { GridSurfaceStateOverlay } from "./grid-surface-state-overlay";
+import { GridSurfaceStateOverlay, isSafeExternalUrl } from "./grid-surface-state-overlay";
 
 export interface GridWebviewSurfaceProps {
   surface: Surface;
@@ -74,15 +74,7 @@ export function GridWebviewSurface({
     onUpdateUrl(candidate);
   };
 
-  const canOpenExternal = useMemo(() => {
-    if (!storedUrl) return false;
-    try {
-      const u = new URL(storedUrl, window.location.origin);
-      return u.protocol === "http:" || u.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, [storedUrl]);
+  const canOpenExternal = useMemo(() => isSafeExternalUrl(storedUrl), [storedUrl]);
 
   const overlayState = useMemo(() => {
     if (reconciled?.state === "blocked") return "blocked" as const;

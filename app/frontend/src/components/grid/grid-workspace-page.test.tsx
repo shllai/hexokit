@@ -79,6 +79,7 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
       data-mux-id={muxId}
       data-terminal-id={String(terminalId)}
     >
+      <textarea data-testid="grid-ime-input" readOnly />
       Mock GridTerminal #{terminalId}
     </div>
   ),
@@ -533,5 +534,263 @@ describe("GridWorkspacePage", () => {
     expect(screen.getByTestId("grid-stack-stk_2")).toBeInTheDocument();
     expect(screen.queryByTestId("grid-stack-stk_1")).toBeNull();
     expect(mutatingUrls).toEqual([]);
+  });
+
+  it("terminates detached resources on populated and 0-tab workspaces using returned surface ID", async () => {
+    // 1. Populated workspace
+    const ws = makeRichWorkspace();
+    const postLog: Array<{ url: string; body: unknown }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) return jsonResp(200, { entries: [] });
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        postLog.push({ url, body });
+        if (url.endsWith("/attach")) {
+          return jsonResp(200, {
+            workspace: { ...ws, rev: ws.rev + 1 },
+            surface: { id: "sfc_temp_att", kind: "terminal", resource_id: "res_detached" },
+            idempotent_replay: false,
+          });
+        }
+        return jsonResp(200, { workspace: { ...ws, rev: ws.rev + 2 }, idempotent_replay: false });
+      }
+      return jsonResp(404, {});
+    });
+
+    const { unmount } = render(<GridWorkspacePage />);
+    expect(await screen.findByTestId("grid-detached-terminate-btn-res_detached")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("grid-detached-terminate-btn-res_detached"));
+
+    await waitFor(() => {
+      expect(postLog).toHaveLength(2);
+    });
+    expect(postLog[0].url).toBe(`/api/grid/workspaces/${ws.id}/resources/res_detached/attach`);
+    expect(postLog[1].url).toBe(`/api/grid/workspaces/${ws.id}/surfaces/sfc_temp_att/close`);
+    expect((postLog[1].body as { mode: string }).mode).toBe("terminate");
+    unmount();
+
+    // 2. 0-tab workspace with detached resource
+    postLog.length = 0;
+    const emptyTabWs: WorkspaceDoc = {
+      ...ws,
+      tab_order: [],
+      tabs: {},
+      surfaces: {},
+      resources: {
+        res_detached: {
+          id: "res_detached",
+          kind: "terminal",
+          terminal: { mux_id: ws.mux_id, terminal_id: 9, last_incarnation: 1 },
+        },
+      },
+    };
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost(0, true));
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, {
+          store_state: "ok",
+          workspace: emptyTabWs,
+          surfaces: {},
+          detached_resources: makeRichReconciled(ws).detached_resources,
+          daemons: {},
+        });
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) return jsonResp(200, { entries: [] });
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        postLog.push({ url, body });
+        if (url === `/api/grid/workspaces/${ws.id}/tabs`) {
+          return jsonResp(200, {
+            workspace: { ...emptyTabWs, rev: emptyTabWs.rev + 1 },
+            tab: { id: "tab_cleanup", title: "Cleanup", layout: null },
+            idempotent_replay: false,
+          });
+        }
+        if (url.endsWith("/attach")) {
+          return jsonResp(200, {
+            workspace: { ...emptyTabWs, rev: emptyTabWs.rev + 2 },
+            surface: { id: "sfc_temp_0", kind: "terminal", resource_id: "res_detached" },
+            idempotent_replay: false,
+          });
+        }
+        return jsonResp(200, {
+          workspace: { ...emptyTabWs, rev: emptyTabWs.rev + 3 },
+          idempotent_replay: false,
+        });
+      }
+      return jsonResp(404, {});
+    });
+
+    render(<GridWorkspacePage />);
+    expect(await screen.findByTestId("grid-detached-terminate-btn-res_detached")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("grid-detached-terminate-btn-res_detached"));
+
+    await waitFor(() => {
+      expect(postLog).toHaveLength(4);
+    });
+    expect(postLog.map((c) => c.url)).toEqual([
+      `/api/grid/workspaces/${ws.id}/tabs`,
+      `/api/grid/workspaces/${ws.id}/resources/res_detached/attach`,
+      `/api/grid/workspaces/${ws.id}/surfaces/sfc_temp_0/close`,
+      `/api/grid/workspaces/${ws.id}/tabs/tab_cleanup/close`,
+    ]);
+    expect((postLog[2].body as { mode: string }).mode).toBe("terminate");
+    expect((postLog[3].body as { mode: string }).mode).toBe("detach");
+  });
+
+  it("releases GUI capture via Shift+Alt+G, Shift+Meta+G, and Shift+Ctrl+G, and suppresses Alt+* inside non-terminal inputs", async () => {
+    const ws = makeRichWorkspace();
+    const closeCalls: string[] = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) return jsonResp(200, { entries: [] });
+      if (url.includes("/close") && init?.method === "POST") {
+        closeCalls.push(url);
+      }
+      return jsonResp(200, { workspace: { ...ws, rev: ws.rev + 1 }, idempotent_replay: false });
+    });
+
+    render(<GridWorkspacePage />);
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-stack-stk_1")).toBeInTheDocument();
+    });
+
+    // Switch Stack 1 to Webview so an ordinary <input> (address bar) is mounted
+    fireEvent.click(screen.getByTestId("grid-surface-chip-sfc_web"));
+    const urlInput = await screen.findByTestId("grid-webview-url-sfc_web");
+    urlInput.focus();
+
+    // Alt+W and Alt+ArrowRight MUST NOT fire while ordinary text <input> is focused
+    act(() => {
+      urlInput.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "KeyW", altKey: true, bubbles: true }),
+      );
+      urlInput.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "ArrowRight", altKey: true, bubbles: true }),
+      );
+    });
+    expect(closeCalls).toEqual([]);
+    expect(screen.getByTestId("grid-stack-stk_1")).toHaveAttribute("data-focused", "true");
+
+    // Switch back to Terminal and focus GridTerminal's hidden IME textarea -> Alt+ArrowRight MUST fire
+    fireEvent.click(screen.getByTestId("grid-surface-chip-sfc_term"));
+    const imeInput = await screen.findByTestId("grid-ime-input");
+    imeInput.focus();
+    act(() => {
+      imeInput.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "ArrowRight", altKey: true, bubbles: true }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-stack-stk_2")).toHaveAttribute("data-focused", "true");
+    });
+
+    // Now on GUI stack (stk_2): verify Shift+Meta+G and Shift+Ctrl+G both release GUI capture
+    for (const mod of [
+      { altKey: true },
+      { metaKey: true },
+      { ctrlKey: true },
+    ] as const) {
+      fireEvent.click(screen.getByTestId("grid-gui-capture-toggle"));
+      expect(await screen.findByTestId("grid-gui-capture-banner")).toBeInTheDocument();
+
+      // Plain Shift+G must NOT release capture
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code: "KeyG", shiftKey: true, bubbles: true }),
+        );
+      });
+      expect(screen.getByTestId("grid-gui-capture-banner")).toBeInTheDocument();
+
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { code: "KeyG", shiftKey: true, ...mod, bubbles: true }),
+        );
+      });
+      expect(screen.queryByTestId("grid-gui-capture-banner")).toBeNull();
+    }
+  });
+
+  it("creates starter tab when GridEmptyHost selects a non-empty initial surface", async () => {
+    mocks.params = {};
+    mocks.location = { pathname: "/grid", hash: "" };
+    const createdTabs: Array<{ url: string; kind?: string }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") {
+        return jsonResp(200, {
+          store_state: "ok",
+          host: {
+            schema_version: 1,
+            rev: 0,
+            updated_at: "2026-12-27T00:00:00Z",
+            workspace_order: [],
+            workspaces: {},
+          },
+          workspaces: [],
+        });
+      }
+      if (url === "/api/grid/workspaces" && init?.method === "POST") {
+        return jsonResp(200, {
+          host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_new"], workspaces: {} },
+          workspace: {
+            schema_version: 1,
+            rev: 1,
+            updated_at: "",
+            id: "ws_new",
+            slug: "starter-ws",
+            name: "Starter WS",
+            mux_id: "ws_new",
+            tab_order: [],
+            tabs: {},
+            surfaces: {},
+            resources: {},
+          },
+          idempotent_replay: false,
+        });
+      }
+      if (url === "/api/grid/workspaces/ws_new/tabs" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { surface?: { kind: string } };
+        createdTabs.push({ url, kind: body.surface?.kind });
+        return jsonResp(200, {
+          workspace: { id: "ws_new", slug: "starter-ws", rev: 2 },
+          tab: { id: "tab_starter", title: "Webview 1", layout: null },
+          idempotent_replay: false,
+        });
+      }
+      return jsonResp(200, { entries: [] });
+    });
+
+    render(<GridWorkspacePage />);
+    expect(await screen.findByTestId("grid-empty-host")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("grid-empty-host-name"), {
+      target: { value: "Starter WS" },
+    });
+    fireEvent.change(screen.getByTestId("grid-empty-host-slug"), {
+      target: { value: "starter-ws" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Webview Tab" }));
+    fireEvent.click(screen.getByTestId("grid-empty-host-submit"));
+
+    await waitFor(() => {
+      expect(createdTabs).toEqual([
+        { url: "/api/grid/workspaces/ws_new/tabs", kind: "webview" },
+      ]);
+    });
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/grid/$workspace/$tab",
+      params: { workspace: "starter-ws", tab: "tab_starter" },
+      replace: true,
+    });
   });
 });

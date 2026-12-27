@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
+import { createGridTab } from "@/api/grid-client";
 import type { PaletteAction } from "@/components/command-palette";
 import { Control } from "@/components/control";
 import { Dialog } from "@/components/dialog";
@@ -15,7 +16,7 @@ import {
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { copyToClipboard } from "@/lib/clipboard";
-import { matchGridChord } from "@/lib/grid-chords";
+import { isGridNonTerminalTextInput, matchGridChord } from "@/lib/grid-chords";
 import {
   collectGridStacks,
   collectGridSurfaces,
@@ -170,10 +171,10 @@ function GridWorkspacePageInner({
     setSplitWeights,
     respawnResource,
     attachResource,
+    terminateDetachedResource,
     reopenClosed,
     setMaximizedStackId,
     toggleMaximizeStack,
-    setGuiCapture,
     toggleGuiCapture,
   } = useGridWorkspace();
 
@@ -400,11 +401,12 @@ function GridWorkspacePageInner({
       return (
         matchGridChord(e, {
           guiCaptureActive: kind === "gui" && guiCapture,
+          guiActive: kind === "gui",
           maximized: maximizedStackId !== null,
         }) !== null
       );
     },
-    [bindings, guiCapture, maximizedStackId],
+    [bindings, bindingHost.platform, guiCapture, maximizedStackId],
   );
 
   // Window-level e.code keyboard chord dispatcher (capture phase so Grid chords
@@ -454,9 +456,11 @@ function GridWorkspacePageInner({
         c.dialogOpen || document.querySelector('[role="dialog"]') !== null;
       const action = matchGridChord(e, {
         guiCaptureActive: c.guiCapture && c.activeSurfaceKind === "gui",
+        guiActive: c.activeSurfaceKind === "gui",
         maximized: c.maximizedStackId !== null,
         dialogOpen: modalPresent,
         suppressPlainKey: shouldSuppressChord(e.target),
+        suppressInputChords: isGridNonTerminalTextInput(e.target),
       });
       if (!action) return;
 
@@ -1081,10 +1085,26 @@ function GridWorkspacePageInner({
       <GridEmptyHost
         busy={mutating}
         onCreateWorkspace={async ({ slug, name, starter }) => {
-          const created = await createWorkspace({ slug, name }, { navigate: true });
-          if (created && starter && starter !== "empty") {
-            // createWorkspace navigated to /grid/$workspace; once loaded, user can add tabs,
-            // or createTab immediately if desired via direct API after refresh.
+          if (!starter || starter === "empty") {
+            await createWorkspace({ slug, name }, { navigate: true });
+            return;
+          }
+          const created = await createWorkspace({ slug, name }, { navigate: false });
+          if (!created) return;
+          try {
+            const tabRes = await createGridTab(created.id, {
+              expected_rev: created.rev,
+              title: `${surfaceKindMeta(starter).label} 1`,
+              surface: defaultSurfaceSpec(starter, created.default_cwd),
+            });
+            await refreshAll();
+            onNavigateGrid(created.slug, tabRes.tab.id, true);
+          } catch (err) {
+            toast?.addToast(
+              err instanceof Error ? err.message : "Failed to create initial tab",
+              "error",
+            );
+            onNavigateGrid(created.slug, undefined, true);
           }
         }}
       />
@@ -1242,7 +1262,7 @@ function GridWorkspacePageInner({
         void createWorkspace({ slug, name }, { navigate: true });
       }}
       onRenameWorkspace={(wsId, name) => void updateWorkspace(wsId, { name })}
-      onDeleteWorkspace={(wsId) => void deleteWorkspace(wsId, true)}
+      onDeleteWorkspace={(wsId) => void deleteWorkspace(wsId, false)}
       onSelectTab={(tabId) => {
         if (isMobile) dismissSidebar();
         if (workspace) onNavigateGrid(workspace.slug, tabId, false);
@@ -1271,17 +1291,8 @@ function GridWorkspacePageInner({
           incarnation,
         });
       }}
-      onTerminateDetached={async (resId) => {
-        const targetTabId = activeTab?.id ?? workspace?.tab_order[0];
-        if (!targetTabId) return;
-        await attachResource(resId, { tab_id: targetTabId });
-        const latestWs = workspaceData?.workspace;
-        const attached = Object.values(latestWs?.surfaces ?? {}).find(
-          (s) => s.resource_id === resId,
-        );
-        if (attached) {
-          await closeSurface(attached.id, "terminate");
-        }
+      onTerminateDetached={(resId) => {
+        void terminateDetachedResource(resId, activeTab?.id);
       }}
       closedEntries={closedEntries}
       onReopenClosed={(closedId) => void reopenClosed(closedId, activeTab?.id)}

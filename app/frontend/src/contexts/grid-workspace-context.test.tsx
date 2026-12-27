@@ -196,4 +196,87 @@ describe("grid-workspace-context", () => {
     });
     expect(result.current.maximizedStackId).toBeNull();
   });
+
+  it("returns created Surface from attachResource and terminates detached resources on populated and 0-tab workspaces", async () => {
+    const emptyWs: WorkspaceDoc = {
+      schema_version: 1,
+      rev: 4,
+      updated_at: "2026-12-27T00:00:00Z",
+      id: "ws_1",
+      slug: "alpha",
+      name: "Alpha",
+      mux_id: "ws_1",
+      tab_order: [],
+      tabs: {},
+      surfaces: {},
+      resources: {
+        res_detached: {
+          id: "res_detached",
+          kind: "terminal",
+          terminal: { mux_id: "ws_1", terminal_id: 5, last_incarnation: 1 },
+        },
+      },
+    };
+    let doc = emptyWs;
+    const postCalls: string[] = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") return jsonResp(200, sampleHost);
+      if (url === "/api/grid/workspaces/alpha" || url === "/api/grid/workspaces/ws_1") {
+        return jsonResp(200, { store_state: "ok", workspace: doc, surfaces: {}, daemons: {} });
+      }
+      if (url === "/api/grid/workspaces/ws_1/closed") {
+        return jsonResp(200, { entries: [] });
+      }
+      if (init?.method === "POST") {
+        postCalls.push(url);
+        doc = { ...doc, rev: doc.rev + 1 };
+        if (url === "/api/grid/workspaces/ws_1/tabs") {
+          return jsonResp(200, {
+            workspace: doc,
+            tab: { id: "tab_temp", title: "Cleanup", layout: null },
+            idempotent_replay: false,
+          });
+        }
+        if (url === "/api/grid/workspaces/ws_1/resources/res_detached/attach") {
+          return jsonResp(200, {
+            workspace: doc,
+            surface: { id: "sfc_attached", kind: "terminal", resource_id: "res_detached" },
+            idempotent_replay: false,
+          });
+        }
+        return jsonResp(200, { workspace: doc, idempotent_replay: false });
+      }
+      return jsonResp(404, {});
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ToastProvider>
+        <GridWorkspaceProvider workspaceParam="alpha">{children}</GridWorkspaceProvider>
+      </ToastProvider>
+    );
+
+    const { result } = renderHook(() => useGridWorkspace(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.workspace?.rev).toBe(4);
+    });
+
+    await act(async () => {
+      const ok = await result.current.terminateDetachedResource("res_detached");
+      expect(ok).toBe(true);
+    });
+    expect(postCalls).toEqual([
+      "/api/grid/workspaces/ws_1/tabs",
+      "/api/grid/workspaces/ws_1/resources/res_detached/attach",
+      "/api/grid/workspaces/ws_1/surfaces/sfc_attached/close",
+      "/api/grid/workspaces/ws_1/tabs/tab_temp/close",
+    ]);
+
+    // Also test attachResource returning Surface directly
+    postCalls.length = 0;
+    await act(async () => {
+      const sfc = await result.current.attachResource("res_detached", { tab_id: "tab_1" });
+      expect(sfc?.id).toBe("sfc_attached");
+    });
+  });
 });

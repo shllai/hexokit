@@ -92,7 +92,7 @@ export function GridTerminalSurface({
         terminalId={term.terminal_id}
         incarnation={term.incarnation}
         focused={focused && activeInStack}
-        priority={activeInStack ? "high" : "paused"}
+        priority={activeInStack ? (focused ? "high" : "normal") : "paused"}
         fontSize={fontSize}
         onFocusRequest={onFocusRequest}
         testId={`grid-terminal-${surface.id}`}

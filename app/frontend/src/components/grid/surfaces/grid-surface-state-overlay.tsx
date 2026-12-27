@@ -32,7 +32,7 @@ function formatArgv(argv?: string[]): string | null {
   return argv.join(" ");
 }
 
-function isSafeExternalUrl(url?: string): boolean {
+export function isSafeExternalUrl(url?: string): boolean {
   if (!url) return false;
   try {
     const parsed = new URL(url, window.location.origin);

@@ -1,3 +1,5 @@
+import { shouldSuppressChord } from "@/lib/keybindings";
+
 export type GridChordAction =
   | "focus-prev-stack"
   | "focus-next-stack"
@@ -14,26 +16,59 @@ export type GridChordAction =
   | "toggle-gui-capture"
   | "show-shortcuts";
 
+export function isGuiCaptureReleaseChord(
+  e: Pick<KeyboardEvent, "code" | "altKey" | "shiftKey" | "ctrlKey" | "metaKey">,
+): boolean {
+  if (!e.shiftKey || e.code !== "KeyG") return false;
+  const primaryMods = Number(e.altKey) + Number(e.metaKey) + Number(e.ctrlKey);
+  return primaryMods === 1;
+}
+
+export function isGridNonTerminalTextInput(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.dataset.testid === "grid-ime-input" ||
+    target.closest("[data-testid^='grid-terminal-']") !== null
+  ) {
+    return false;
+  }
+  return shouldSuppressChord(target);
+}
+
 export function matchGridChord(
   e: Pick<KeyboardEvent, "code" | "key" | "altKey" | "shiftKey" | "ctrlKey" | "metaKey">,
   opts: {
     guiCaptureActive?: boolean;
+    guiActive?: boolean;
     maximized?: boolean;
     dialogOpen?: boolean;
     suppressPlainKey?: boolean;
+    suppressInputChords?: boolean;
   } = {},
 ): GridChordAction | null {
-  // While GUI Keyboard Capture is active, ONLY Shift+Alt+G releases capture;
-  // every other keystroke passes straight through to the guest desktop.
+  // While GUI Keyboard Capture is active, ONLY Shift+Alt+G / Shift+Meta+G /
+  // Shift+Ctrl+G releases capture; all other keys pass through to the guest.
   if (opts.guiCaptureActive) {
-    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === "KeyG") {
-      return "toggle-gui-capture";
-    }
-    return null;
+    return isGuiCaptureReleaseChord(e) ? "toggle-gui-capture" : null;
   }
 
   if (opts.dialogOpen) {
     return null;
+  }
+
+  // Allow Escape to restore a maximized stack even from an ordinary input.
+  if (!e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === "Escape" && opts.maximized) {
+    return "restore-maximize";
+  }
+
+  // Suppress all Grid chords (including Alt+*) inside non-terminal text inputs
+  // such as Webview address bars and sidebar rename fields.
+  if (opts.suppressInputChords) {
+    return null;
+  }
+
+  if ((opts.guiActive || e.altKey) && isGuiCaptureReleaseChord(e)) {
+    return "toggle-gui-capture";
   }
 
   if (e.ctrlKey || e.metaKey) {
@@ -67,19 +102,8 @@ export function matchGridChord(
     }
   }
 
-  if (e.altKey && e.shiftKey) {
-    switch (e.code) {
-      case "KeyW":
-        return "terminate-surface";
-      case "KeyG":
-        return "toggle-gui-capture";
-      default:
-        return null;
-    }
-  }
-
-  if (!e.altKey && !e.shiftKey && e.code === "Escape" && opts.maximized) {
-    return "restore-maximize";
+  if (e.altKey && e.shiftKey && e.code === "KeyW") {
+    return "terminate-surface";
   }
 
   if (!e.altKey && e.key === "?" && !opts.suppressPlainKey) {

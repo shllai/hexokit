@@ -105,8 +105,8 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
 
     await page.goto(`/grid/grid-demo/${tabBody.tab.id}`);
     const term = page.getByTestId(`grid-terminal-${sfcTerm}`);
-    await expect(term).toHaveAttribute("data-is-owner", "true");
     await term.click();
+    await expect(term).toHaveAttribute("data-is-owner", "true");
     await page.keyboard.type("echo 'Grid Mixed-Surface Demo Ready'");
     await page.keyboard.press("Enter");
     await beat(page, 900);

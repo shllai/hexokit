@@ -20,15 +20,6 @@ import type {
   WorkspaceDoc,
 } from "@/types/grid";
 
-export type GridErrorCode =
-  | "rev_conflict"
-  | "idempotency_conflict"
-  | "store_corrupt"
-  | "not_found"
-  | "protected"
-  | "duplicate_slug"
-  | "invalid_request";
-
 export class GridApiError extends Error {
   constructor(
     message: string,
