@@ -90,40 +90,44 @@ When neither Tier 1 nor Tier 2 finds `rel` on disk, `handlePlanArtifact` MUST va
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `extractPlanArtifacts` appends `?source=<sourceKey>` to generated `/api/plans/{slug}/artifacts/*` URLs while preserving `repo`, extra query params, and `#fragment`, and deduplicates across sources keeping the first `sourceKey`
-- [ ] A-002 R2: `handlePlanArtifact` validates optional `?source=` with `validate.ValidateIssueKey` and rejects invalid/traversal/control-char values with `400 Bad Request`
-- [ ] A-003 R3: When `source` is provided, `handlePlanArtifact` resolves artifacts from verified live git worktrees of `root` (Attempt-recorded worktree or `<parent>/<repo>.worktrees/plan-<lower(source)>` via `operator.WorktreeNameFor`), rejecting unverified/cross-repo paths
-- [ ] A-004 R4: When no verified source worktree holds `rel`, `handlePlanArtifact` serves `rel` from the base checkout `<root>` on disk via the shared present-file path
-- [ ] A-005 R5: When disk resolution misses, `handlePlanArtifact` reads regular file blobs from git (`origin/<default-branch>`, source branch, `HEAD`, plus miss-only bounded `git fetch` on 30s per-root cooldown) and serves viewer shell + `X-Present-Format` for `.md`/`.markdown`/`.excalidraw`, raw bytes on `?raw=1`, and proper `Content-Type` for non-gated extensions
+- [x] A-001 R1: `extractPlanArtifacts` appends `?source=<sourceKey>` to generated `/api/plans/{slug}/artifacts/*` URLs while preserving `repo`, extra query params, and `#fragment`, and deduplicates across sources keeping the first `sourceKey`
+- [x] A-002 R2: `handlePlanArtifact` validates optional `?source=` with `validate.ValidateIssueKey` and rejects invalid/traversal/control-char values with `400 Bad Request`
+- [x] A-003 R3: When `source` is provided, `handlePlanArtifact` resolves artifacts from verified live git worktrees of `root` (Attempt-recorded worktree or `<parent>/<repo>.worktrees/plan-<lower(source)>` via `operator.WorktreeNameFor`), rejecting unverified/cross-repo paths
+- [x] A-004 R4: When no verified source worktree holds `rel`, `handlePlanArtifact` serves `rel` from the base checkout `<root>` on disk via the shared present-file path
+- [x] A-005 R5: When disk resolution misses, `handlePlanArtifact` reads regular file blobs from git (`origin/<default-branch>`, source branch, `HEAD`, plus miss-only bounded `git fetch` on 30s per-root cooldown) and serves viewer shell + `X-Present-Format` for `.md`/`.markdown`/`.excalidraw`, raw bytes on `?raw=1`, and proper `Content-Type` for non-gated extensions
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: Frontend Vitest unit tests (`just test-frontend`) pass including updated and new `?source=` test cases in `app/frontend/src/lib/plan-artifacts.test.ts`
-- [ ] A-007 R5: Backend Go unit tests (`just test-backend`) pass including all new worktree, base-checkout, git-ref fallback, viewer-shell, and security tests in `app/backend/api/plans_artifacts_test.go`
+- [x] A-006 R1: Frontend Vitest unit tests (`just test-frontend`) pass including updated and new `?source=` test cases in `app/frontend/src/lib/plan-artifacts.test.ts`
+- [x] A-007 R5: Backend Go unit tests (`just test-backend`) pass including all new worktree, base-checkout, git-ref fallback, viewer-shell, and security tests in `app/backend/api/plans_artifacts_test.go`
 
 ### Scenario Coverage
 
-- [ ] A-008 R3: Unmerged worktree-only artifacts (`research`/`prototype` and `In Review`) preview successfully when `?source=<KEY>` is supplied
-- [ ] A-009 R5: Merged PR artifacts preview successfully via git-ref fallback even when the base checkout working tree lags `origin/<default-branch>` (both with local `origin/<default-branch>` and via miss-only fetch)
+- [x] A-008 R3: Unmerged worktree-only artifacts (`research`/`prototype` and `In Review`) preview successfully when `?source=<KEY>` is supplied
+- [x] A-009 R5: Merged PR artifacts preview successfully via git-ref fallback even when the base checkout working tree lags `origin/<default-branch>` (both with local `origin/<default-branch>` and via miss-only fetch)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R5: All subprocess calls in `plans_artifacts.go` use `exec.CommandContext` with bounded timeouts and explicit argument slices (zero shell strings), and miss-only `git fetch` never runs on disk or local-ref hits
+- [x] A-010 R5: All subprocess calls in `plans_artifacts.go` use `exec.CommandContext` with bounded timeouts and explicit argument slices (zero shell strings), and miss-only `git fetch` never runs on disk or local-ref hits
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: New code follows existing Go (`api/`, `internal/gitinfo`, `internal/validate`, `internal/operator`) and TypeScript (`src/lib/`) naming, error-handling, and test conventions; `just lint` passes cleanly
-- [ ] A-012 No unnecessary duplication: Reuses `validate.ValidateIssueKey`, `operator.WorktreeNameFor`, `gitinfo.ListWorktrees`, and shared present-file serving helpers rather than duplicating logic
+- [x] A-011 Pattern consistency: New code follows existing Go (`api/`, `internal/gitinfo`, `internal/validate`, `internal/operator`) and TypeScript (`src/lib/`) naming, error-handling, and test conventions; `just lint` passes cleanly
+- [x] A-012 No unnecessary duplication: Reuses `validate.ValidateIssueKey`, `operator.WorktreeNameFor`, `gitinfo.ListWorktrees`, and shared present-file serving helpers rather than duplicating logic
 
 ### Security
 
-- [ ] A-013 R2: Path traversal (`..`, `%2e%2e`, absolute paths, control chars), invalid `source`/`repo` params, disk symlinks escaping root/worktree, git symlinks (`120000`), and unverified `Attempt.Worktree` paths are all rejected (`400` on invalid params, `404` on traversal/escapes/symlinks)
+- [x] A-013 R2: Path traversal (`..`, `%2e%2e`, absolute paths, control chars), invalid `source`/`repo` params, disk symlinks escaping root/worktree, git symlinks (`120000`), and unverified `Attempt.Worktree` paths are all rejected (`400` on invalid params, `404` on traversal/escapes/symlinks)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change extends artifact URL generation and resolution without making existing code redundant.
 
 ## Assumptions
 
