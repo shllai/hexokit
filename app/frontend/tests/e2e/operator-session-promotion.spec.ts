@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoServerReady, resolveWindow } from "./_ready";
+import { gotoServerReady, READY_TIMEOUT, resolveWindow } from "./_ready";
 import { TMUX_SERVER, createSession, killSession, newWindow } from "./_tmux";
 
 // Operator session physical promotion. Promote moves the window's membership
@@ -40,14 +40,10 @@ test.describe("Operator session physical promotion (skcr)", () => {
   });
 
   /**
-   * Proves: the three user-visible behaviors — (1) after promote, the work
-   * session's group no longer contains the operator window (membership moved
-   * ⇒ tmux window-cycling no longer jumps to it) and no _rk-operator session
-   * group appears (content-hidden); (2) the pinned operator row still renders
-   * once above the groups and, like every other sidebar row, navigates to the
-   * operator window's own terminal route on activation — no quake terminal overlay
-   * opens; (3) after demote, the window reappears under a visible
-   * conventional session group, no longer pinned.
+   * Proves: promote moves the window out of its work group into the hidden
+   * `_rk-operator` session (with `_rk-operator` and retired pinned per-workspace
+   * rows absent from the sidebar), and demote moves it back into a visible
+   * conventional session group.
    *
    * Steps:
    * 1. Create a sibling `worker-<ts>` window (keeps the work session alive
@@ -57,19 +53,18 @@ test.describe("Operator session physical promotion (skcr)", () => {
    *    group, and no _rk-operator session group exists.
    * 3. Promote: POST @rk_win_role: "operator"; assert it succeeds.
    * 4. Assert the work group no longer lists the operator window (count 0),
-   *    no _rk-operator session group renders, and the pinned operator row
-   *    renders exactly once ABOVE the work group (smaller y).
-   * 5. Click the pinned row; assert it navigates to the operator window's
-   *    terminal route exactly like an ordinary row (the rename-tab button for
-   *    that window becomes visible) and no quake terminal overlay opens.
+   *    no _rk-operator session group renders, and no retired pinned row
+   *    appears in the sidebar.
+   * 5. Navigate directly to the operator window's terminal route and assert it
+   *    renders with no quake terminal overlay.
    * 6. Demote: POST @rk_win_role: null; assert it succeeds.
    * 7. Assert no _rk-operator session group renders, and the window reappears
-   *    under a visible session group exactly once (no longer the pinned
-   *    slot).
+   *    under a visible session group exactly once.
    */
-  test("promote hides the operator session + moves the window out of its work group; pinned row navigates like a normal row; demote reappears under a visible group", async ({
+  test("promote hides the operator session + moves the window out of its work group; demote reappears under a visible group", async ({
     page,
   }) => {
+    test.setTimeout(3 * READY_TIMEOUT);
     const ts = Date.now();
     const opName = `operator-${ts}`;
     // A sibling keeps the work session alive after the operator window moves out.
@@ -98,31 +93,26 @@ test.describe("Operator session physical promotion (skcr)", () => {
     // so tmux window-cycling traverses only the remaining windows — the
     // traversal-order fix is exactly this membership change).
     await expect(workGroupRow).toHaveCount(0, { timeout: 6_000 });
-    // The content-hidden operator session renders no session group …
+    // The content-hidden operator session renders no session group and no
+    // retired pinned per-workspace row renders in the sidebar.
     await expect(page.locator(`[data-session-group="${OPERATOR_SESSION}"]`)).toHaveCount(0);
-    // … but the pinned operator row still renders exactly once, above the work group.
-    await expect(row).toHaveCount(1);
-    const rowBox = await row.boundingBox();
-    const workBox = await page.locator(`[data-session-group="${TEST_SESSION}"]`).boundingBox();
-    expect(rowBox, "pinned row box").toBeTruthy();
-    expect(workBox, "work group box").toBeTruthy();
-    expect(rowBox!.y).toBeLessThan(workBox!.y);
+    await expect(row).toHaveCount(0);
 
-    // Row activation is ordinary navigation to the operator window's terminal
-    // route — no quake terminal overlay opens.
-    await row.click();
-    await expect(page.getByRole("group", { name: `Tab: ${opName}` })).toBeVisible();
+    await page.goto(`/${TMUX_SERVER}/${encodeURIComponent(target.windowId)}`);
+    await expect(page.getByRole("group", { name: `Tab: ${opName}` })).toBeVisible({
+      timeout: READY_TIMEOUT,
+    });
     await expect(page.getByTestId("quake-terminal")).toHaveCount(0);
 
     // Demote (null per the partial-merge contract): the window moves OUT to a
-    // visible conventional session group and the pinned slot disappears.
+    // visible conventional session group.
     const clearRes = await setRole(page, target.windowId, null);
     expect(clearRes.ok(), "clearing @rk_win_role via the options API").toBeTruthy();
     await expect(page.locator(`[data-session-group="${OPERATOR_SESSION}"]`)).toHaveCount(0, {
       timeout: 6_000,
     });
     // The window reappears under a visible session group (its cwd-basename
-    // session) — exactly once, no longer pinned.
+    // session) — exactly once.
     await expect(row).toHaveCount(1, { timeout: 6_000 });
     const reappearedGroup = page.locator(
       `[data-session-group] [data-window-id="${target.windowId}"]`,

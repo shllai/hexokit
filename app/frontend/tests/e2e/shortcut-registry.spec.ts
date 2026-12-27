@@ -75,7 +75,35 @@ function sessionsPayload() {
   ]);
 }
 
-async function mockBackend(page: Page, sessionsJson?: string) {
+const DAEMON = "rk-daemon";
+
+function daemonOperatorSessionsPayload() {
+  return JSON.stringify([
+    {
+      name: "_rk-operator",
+      hidden: true,
+      windows: [
+        {
+          windowId: "@9",
+          index: 0,
+          name: "operator",
+          worktreePath: "/tmp/op",
+          activity: "idle",
+          isActiveWindow: false,
+          activityTimestamp: 0,
+          role: "operator",
+          agentState: "idle",
+        },
+      ],
+    },
+  ]);
+}
+
+async function mockBackend(
+  page: Page,
+  sessionsJson?: string,
+  withHostOperator = false,
+) {
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
@@ -91,7 +119,10 @@ async function mockBackend(page: Page, sessionsJson?: string) {
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
+      body: JSON.stringify([
+        { name: SERVER, sessionCount: 1 },
+        ...(withHostOperator ? [{ name: DAEMON, sessionCount: 1 }] : []),
+      ]),
     }),
   );
   // Curated tmux keybindings for the overlay's read-only TMUX section
@@ -107,7 +138,12 @@ async function mockBackend(page: Page, sessionsJson?: string) {
       ]),
     }),
   );
-  await mockStateSocket(page, { sessions: sessionsJson ?? sessionsPayload() });
+  await mockStateSocket(page, {
+    sessions: sessionsJson ?? sessionsPayload(),
+    ...(withHostOperator
+      ? { sessionsByServer: { [DAEMON]: daemonOperatorSessionsPayload() } }
+      : {}),
+  });
 }
 
 /** The default payload with `gitRoot` stamped on window @1 — code-capable
@@ -1286,21 +1322,10 @@ test.describe("reopen closed tab chord", () => {
             agentPaneAvailable: true,
             conversationAvailable: true,
           },
-          {
-            windowId: "@9",
-            index: 2,
-            name: "operator",
-            worktreePath: "/tmp/op",
-            activity: "idle",
-            isActiveWindow: false,
-            activityTimestamp: 0,
-            agentState: "idle",
-            role: "operator",
-          },
         ],
       },
     ]);
-    await mockBackend(page, forkPayload);
+    await mockBackend(page, forkPayload, true);
     const opUrls: string[] = [];
     await page.route("**/api/windows/*/operator-request*", (route) => {
       opUrls.push(route.request().url());
@@ -1370,21 +1395,10 @@ test.describe("docked compose strip shortcut carve-out", () => {
             agentPaneAvailable: true,
             conversationAvailable: true,
           },
-          {
-            windowId: "@9",
-            index: 1,
-            name: "operator",
-            worktreePath: "/tmp/op",
-            activity: "idle",
-            isActiveWindow: false,
-            activityTimestamp: 0,
-            agentState: "idle",
-            role: "operator",
-          },
         ],
       },
     ]);
-    await mockBackend(page, payload);
+    await mockBackend(page, payload, true);
 
     const operatorRequests: { url: string; template?: string }[] = [];
     await page.route("**/api/windows/*/operator-request*", async (route) => {
@@ -1466,21 +1480,10 @@ test.describe("docked compose strip shortcut carve-out", () => {
             agentPaneAvailable: true,
             conversationAvailable: true,
           },
-          {
-            windowId: "@9",
-            index: 1,
-            name: "operator",
-            worktreePath: "/tmp/op",
-            activity: "idle",
-            isActiveWindow: false,
-            activityTimestamp: 0,
-            agentState: "idle",
-            role: "operator",
-          },
         ],
       },
     ]);
-    await mockBackend(page, payload);
+    await mockBackend(page, payload, true);
 
     const operatorRequests: { url: string; template?: string }[] = [];
     await page.route("**/api/windows/*/operator-request*", async (route) => {

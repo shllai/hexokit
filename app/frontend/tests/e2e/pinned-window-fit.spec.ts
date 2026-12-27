@@ -15,7 +15,7 @@ import {
   visibleTerminalText,
 } from "./_pinned-window-fit";
 import { READY_TIMEOUT } from "./_ready";
-import { createSession, killSession, listWindows, newWindow, resizeWindow, setWindowOption, TMUX_SERVER, windowOption } from "./_tmux";
+import { createSession, killSession, listWindows, resizeWindow, setWindowOption, TMUX_SERVER, windowOption } from "./_tmux";
 
 const SESSION = "e2e-pinned-window-fit";
 
@@ -34,15 +34,59 @@ test.afterAll(() => killSession(SESSION));
  * 4. Verify the window inherits its sizing policy.
  */
 test("Fit restores a clipped pane header on mobile", async ({ page }) => {
+  const daemonSessions = [
+    {
+      name: "_rk-operator",
+      hidden: true,
+      windows: [
+        {
+          windowId: "@99",
+          index: 0,
+          name: "operator",
+          worktreePath: "/tmp/op",
+          activity: "idle",
+          isActiveWindow: false,
+          activityTimestamp: 0,
+          role: "operator",
+          agentState: "idle",
+        },
+      ],
+    },
+  ];
+  await page.route("**/api/servers", (route) =>
+    route.fulfill({
+      json: [
+        { name: TMUX_SERVER, sessionCount: 1 },
+        { name: "rk-daemon", sessionCount: 1 },
+      ],
+    }),
+  );
+  await page.routeWebSocket(/\/ws\/state/, (ws) => {
+    const serverWs = ws.connectToServer();
+    serverWs.onMessage((msg) => ws.send(msg));
+    serverWs.onClose((code, reason) => ws.close({ code, reason }));
+    ws.onMessage((raw) => {
+      if (typeof raw === "string") {
+        try {
+          const parsed = JSON.parse(raw) as { op?: string; kind?: string; key?: string; req?: number };
+          if (parsed.op === "subscribe" && parsed.kind === "server" && parsed.key === "rk-daemon") {
+            ws.send(JSON.stringify({ op: "ack", kind: "server", key: "rk-daemon", req: parsed.req, snapshot: daemonSessions }));
+            ws.send(JSON.stringify({ op: "event", kind: "server", key: "rk-daemon", type: "sessions", data: daemonSessions }));
+            return;
+          }
+        } catch {
+          // forward non-JSON or unrelated messages to backend
+        }
+      }
+      serverWs.send(raw);
+    });
+    ws.onClose((code, reason) => serverWs.close({ code, reason }));
+  });
   const windowId = createPinnedFitWindow(SESSION);
-  newWindow(SESSION, "operator");
-  const operator = listWindows(SESSION).find(({ name }) => name === "operator");
-  if (!operator) throw new Error("Operator fixture window is missing");
-  setWindowOption(operator.windowId, "@rk_win_role", "operator");
   await openPinnedFitWindow(page, windowId);
 
   const fit = page.getByRole("button", { name: FIT_BUTTON_LABEL });
-  await expect(page.getByTestId("quake-terminal-tongue")).toBeVisible();
+  await expect(page.getByTestId("quake-terminal-tongue")).toBeVisible({ timeout: READY_TIMEOUT });
   await expect(page.getByText("Pinned 200×50", { exact: true })).toBeVisible();
   await expect(page.getByText(/this view \d+×\d+/)).toBeVisible();
   expect(await visibleTerminalText(page, windowId)).not.toContain(FIT_PANE_HEADER);
@@ -123,7 +167,7 @@ test.describe("desktop split", () => {
     const fit = tile.getByRole("button", { name: FIT_BUTTON_LABEL });
     const label = tile.getByText("Pinned 200×50", { exact: true });
     const view = tile.getByText(/this view \d+×\d+/);
-    await expect(view).toBeVisible();
+    await expect(view).toBeVisible({ timeout: READY_TIMEOUT });
     await page.setViewportSize({ width: 736, height: 800 });
     await expect.poll(async () => (await tile.boundingBox())?.width ?? Infinity).toBeLessThan(125);
     await expect(view).toBeHidden();

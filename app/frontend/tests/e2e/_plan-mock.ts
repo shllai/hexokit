@@ -8,6 +8,7 @@ import type { Page } from "@playwright/test";
 import { emitPlans, mockStateSocket } from "./_state-socket-mock";
 
 export const SERVER = "default";
+export const DAEMON = "rk-daemon";
 
 function tmuxWindow(n: number, name: string) {
   return {
@@ -23,6 +24,9 @@ function tmuxWindow(n: number, name: string) {
 
 const SESSIONS = JSON.stringify([
   { name: "dev", windows: [tmuxWindow(1, "home-win"), tmuxWindow(2, "chart-win")] },
+]);
+
+const DAEMON_SESSIONS = JSON.stringify([
   {
     name: "_rk-operator",
     hidden: true,
@@ -190,7 +194,12 @@ export async function mockPlan(
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
   await page.route("**/api/servers", (route) =>
-    route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
+    route.fulfill({
+      json: [
+        { name: SERVER, sessionCount: 1 },
+        { name: DAEMON, sessionCount: 1 },
+      ],
+    }),
   );
   await page.route(/\/api\/plans(\?.*)?$/, (route) =>
     route.fulfill({
@@ -250,6 +259,9 @@ export async function mockPlan(
     stub.chartBodies.push(route.request().postDataJSON());
     await route.fulfill({ json: { server: SERVER, session: "dev", window_id: "@2", created: true } });
   });
-  await mockStateSocket(page, { sessions: SESSIONS });
+  await mockStateSocket(page, {
+    sessions: SESSIONS,
+    sessionsByServer: { [DAEMON]: DAEMON_SESSIONS },
+  });
   return stub;
 }

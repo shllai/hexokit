@@ -9,7 +9,7 @@
  * card and pushes a `plans` event.
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { mockPlan, SERVER } from "./_plan-mock";
+import { DAEMON, mockPlan, SERVER } from "./_plan-mock";
 import { openPalette } from "./_ready";
 
 async function openFromPill(page: Page, count = 3, first = "X-1 Where should the queue live?") {
@@ -279,7 +279,7 @@ for (const { name, viewport } of VIEWPORTS) {
         await expect(compose).toBeVisible();
         await expect(compose).toHaveValue(/Let's discuss G-1/);
       } else {
-        await expect(page).toHaveURL(new RegExp(`/${SERVER}/99(?:\\?|$)`));
+        await expect(page).toHaveURL(new RegExp(`/${DAEMON}/99(?:\\?|$)`));
         await expect(page.getByTestId("compose-strip-input")).toHaveValue(/Let's discuss G-1/);
       }
     });

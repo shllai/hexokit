@@ -51,8 +51,8 @@ for (const mobile of [false, true]) {
     await expect(sidebar.getByTestId("fleet-strip")).toHaveCount(0);
     await expect(sidebar.getByTestId("operator-placeholder-row")).toHaveCount(0);
     await expect(sidebar.getByTestId("operator-note-pulse")).toHaveCount(0);
-    await expect(sidebar.getByRole("button", { name: "Plans", exact: true })).toBeVisible();
-    await expect(sidebar.getByRole("button", { name: "Boards", exact: true })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: /^Plans(?:\s+\d+)?$/ })).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: /^Boards(?:\s+\d+)?$/ })).toBeVisible();
     await expect(sidebar.getByText("Work", { exact: true })).toBeVisible();
 
     await page.goto("/board/conductors");

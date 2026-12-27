@@ -13,8 +13,9 @@ import { mockStateSocket } from "./_state-socket-mock";
 // `@1` terminal route before driving the palette.
 
 const SERVER = "default";
+const DAEMON = "rk-daemon";
 
-function sessionsPayload(withOperator: boolean) {
+function sessionsPayload() {
   const work = {
     windowId: "@1",
     index: 0,
@@ -28,12 +29,16 @@ function sessionsPayload(withOperator: boolean) {
       { paneId: "%1", paneIndex: 0, cwd: "/tmp/wt", command: "zsh", isActive: true },
     ],
   };
-  return JSON.stringify([
-    { name: "dev", windows: [work] },
-    ...(withOperator
+  return JSON.stringify([{ name: "dev", windows: [work] }]);
+}
+
+function daemonSessionsPayload(withOperator: boolean) {
+  return JSON.stringify(
+    withOperator
       ? [
           {
             name: "_rk-operator",
+            hidden: true,
             windows: [
               {
                 windowId: "@9",
@@ -52,8 +57,8 @@ function sessionsPayload(withOperator: boolean) {
             ],
           },
         ]
-      : []),
-  ]);
+      : [],
+  );
 }
 
 type OpBehavior = { status: number; body: Record<string, unknown> };
@@ -71,7 +76,10 @@ async function mockBackend(page: Page, withOperator: boolean, behavior: OpBehavi
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
+      body: JSON.stringify([
+        { name: SERVER, sessionCount: 1 },
+        { name: DAEMON, sessionCount: 1 },
+      ]),
     }),
   );
   // The server-scoped operator-request seam — trailing `*` required
@@ -84,7 +92,10 @@ async function mockBackend(page: Page, withOperator: boolean, behavior: OpBehavi
       body: JSON.stringify(behavior.body),
     });
   });
-  await mockStateSocket(page, { sessions: sessionsPayload(withOperator) });
+  await mockStateSocket(page, {
+    sessions: sessionsPayload(),
+    sessionsByServer: { [DAEMON]: daemonSessionsPayload(withOperator) },
+  });
   return opBodies;
 }
 
