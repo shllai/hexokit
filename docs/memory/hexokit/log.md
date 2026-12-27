@@ -4,6 +4,8 @@
 ## 2026-12-27
 - **Update** [api-and-sockets](/hexokit/api-and-sockets.md) — Retire FleetStrip, role boards, and WORK operator rows; target singleton rk-daemon Host Operator in Quake Drawer and /plan/$id Operator tab (joq3)
 - **Update** [conductor](/hexokit/conductor.md) — Retire FleetStrip, role boards, and WORK operator rows; target singleton rk-daemon Host Operator in Quake Drawer and /plan/$id Operator tab (joq3)
+- **Update** [operator-state](/hexokit/operator-state.md) — Fix stale BranchMap race, defer auto-merge DoneAt until PR terminal, and auto-ready completed green draft PRs in planmachine (dbl7)
+- **Update** [plan-machine](/hexokit/plan-machine.md) — Fix stale BranchMap race, defer auto-merge DoneAt until PR terminal, and auto-ready completed green draft PRs in planmachine (dbl7)
 - **Update** [plan-machine](/hexokit/plan-machine.md) — Retire FleetStrip, role boards, and WORK operator rows; target singleton rk-daemon Host Operator in Quake Drawer and /plan/$id Operator tab (joq3)
 
 ## 2026-12-26

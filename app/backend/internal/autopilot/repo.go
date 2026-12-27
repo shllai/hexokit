@@ -142,6 +142,18 @@ func itemBranch(st *operator.State, a operator.Attempt) string {
 	return ""
 }
 
+func itemPRURL(st *operator.State, a operator.Attempt) string {
+	if a.Change != "" {
+		if be, ok := st.BranchMap[a.Change]; ok && be.PRURL != "" {
+			return be.PRURL
+		}
+	}
+	if be, ok := st.BranchMap[a.ID]; ok && be.PRURL != "" {
+		return be.PRURL
+	}
+	return ""
+}
+
 func (e *engine) worktreeForBranch(ctx context.Context, repo, branch string) (string, error) {
 	if safeBranch(branch) == "" {
 		return "", fmt.Errorf("invalid or empty worktree branch %q", branch)

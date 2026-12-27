@@ -191,7 +191,7 @@ func (g *ghSim) find(ref string) *simPR {
 		return g.prs[int(number)]
 	}
 	for _, p := range g.prs {
-		if p.Branch == ref {
+		if p.Branch == ref || p.URL == ref {
 			return p
 		}
 	}

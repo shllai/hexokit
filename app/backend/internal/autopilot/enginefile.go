@@ -43,6 +43,7 @@ type QueueSnapshotItem struct {
 	Branch          string
 	Pane            string
 	Session         string
+	Stage           string
 	Plain           bool
 	Runner          RunnerKind
 	Deliverable     DeliverableKind
@@ -93,6 +94,7 @@ func SnapshotQueue(statePath string, workspace ...string) ([]QueueSnapshotItem, 
 			Branch:          itemBranch(st, a),
 			Pane:            a.Pane,
 			Session:         a.Session,
+			Stage:           a.Stage,
 			Plain:           a.Plain,
 			Runner:          a.Runner,
 			Deliverable:     a.Deliverable,

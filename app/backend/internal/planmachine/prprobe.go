@@ -13,10 +13,11 @@ import (
 
 const ghProbeTimeout = 15 * time.Second
 
-// PRProbe queries and merges GitHub PRs directly so Plan Machine never trusts
-// Linear's GitHub webhook alone to prove code integration.
+// PRProbe queries, readies, and merges GitHub PRs directly so Plan Machine
+// never trusts Linear's GitHub webhook alone to prove code integration.
 type PRProbe interface {
 	FindIssuePR(ctx context.Context, repoDir, branch, issueKey string) (PRInfo, error)
+	ReadyPR(ctx context.Context, repoDir string, prNumber int) error
 	MergePR(ctx context.Context, repoDir string, prNumber int) error
 }
 
@@ -129,6 +130,14 @@ func containsWholeToken(haystack, needle string) bool {
 
 func isASCIIAlphaNum(b byte) bool {
 	return (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// ReadyPR marks a draft PR ready for review (used only under authority=deliver
+// before auto-merging a completed, checks-green PR whose base branch matches
+// policy).
+func (GHPRProbe) ReadyPR(ctx context.Context, repoDir string, prNumber int) error {
+	_, err := runGH(ctx, repoDir, "pr", "ready", strconv.Itoa(prNumber))
+	return err
 }
 
 // MergePR squash-merges an approved, checks-green PR (used only under

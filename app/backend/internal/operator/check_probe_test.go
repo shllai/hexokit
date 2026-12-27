@@ -149,3 +149,48 @@ func TestCheck_AttemptPRMergeFiresFreshDoneEvenIfAgentDoneAlreadyReported(t *tes
 		t.Fatalf("attempt = %+v", a)
 	}
 }
+
+func TestCheck_DeferredDoneAutoMergeProbesInlinePRAndStampsDoneAtOnMerge(t *testing.T) {
+	e := newCheckEnv(t)
+	trueVal := true
+	// Pane "%1" is absent (tab closed after ship: done), DoneAt is nil (deferred),
+	// and inline PR #1553 is attached.
+	e.seedAttempts(Attempt{
+		ID:          AttemptID(checkTestServer, "SHL-98"),
+		Workspace:   checkTestServer,
+		IssueKey:    "SHL-98",
+		Pane:        "%1",
+		Stage:       terminusStage,
+		Deliverable: DeliverablePR,
+		AutoMerge:   &trueVal,
+		MergeMode:   MergeModeMergeAuto,
+		Escalated:   map[string]interface{}{},
+		PR: &AttemptPR{
+			Number:     1553,
+			RepoNWO:    "shllai/hexokit",
+			CheckEvery: "5m",
+			DoneWhen:   `state == "MERGED"`,
+			Then:       "merge-auto: ready and merge",
+			Last:       map[string]interface{}{},
+		},
+		AddedAt: checkAdded, UpdatedAt: checkAdded,
+	})
+
+	// First probe runs even with DoneAt == nil and emits changed (never pane_death).
+	e.probeJSON(`{"state":"OPEN","mergedAt":null,"mergeable":"MERGEABLE","isDraft":true,"mergeStateStatus":"CLEAN"}`)
+	res := e.run()
+	wantKinds(t, "open draft", res.Changes, "plan:chk:SHL-98:changed")
+	if a := e.attempt("plan:chk:SHL-98"); a.IsDone() {
+		t.Fatalf("DoneAt should stay nil while PR is open draft: %+v", a)
+	}
+
+	// Merge transition stamps DoneAt, marks PR.Terminal="merged", and fires condPRDone.
+	e.advance(5 * time.Minute)
+	e.probeJSON(`{"state":"MERGED","mergedAt":"2026-11-11T12:10:00Z","mergeable":"MERGEABLE","isDraft":false,"mergeStateStatus":"CLEAN"}`)
+	res = e.run()
+	wantKinds(t, "merged", res.Changes, "plan:chk:SHL-98:changed", "plan:chk:SHL-98:done")
+	a := e.attempt("plan:chk:SHL-98")
+	if !a.IsDone() || a.PR.Terminal != "merged" || len(a.Reported) != 1 || a.Reported[0] != condPRDone {
+		t.Fatalf("merged deferred attempt = %+v", a)
+	}
+}

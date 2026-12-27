@@ -117,8 +117,10 @@ func (f *fakeLinear) UpdateProjectStatus(_ context.Context, _ string, statusType
 }
 
 type fakePRProbe struct {
-	prs    map[string]PRInfo
-	merged []int
+	prs      map[string]PRInfo
+	readied  []int
+	readyErr error
+	merged   []int
 }
 
 func (p *fakePRProbe) FindIssuePR(_ context.Context, _, _, key string) (PRInfo, error) {
@@ -126,6 +128,11 @@ func (p *fakePRProbe) FindIssuePR(_ context.Context, _, _, key string) (PRInfo, 
 		return pr, nil
 	}
 	return PRInfo{State: PRNone}, nil
+}
+
+func (p *fakePRProbe) ReadyPR(_ context.Context, _ string, num int) error {
+	p.readied = append(p.readied, num)
+	return p.readyErr
 }
 
 func (p *fakePRProbe) MergePR(_ context.Context, _ string, num int) error {
@@ -834,6 +841,8 @@ func (errPRProbe) FindIssuePR(context.Context, string, string, string) (PRInfo, 
 	return PRInfo{}, errors.New("gh unavailable")
 }
 
+func (errPRProbe) ReadyPR(context.Context, string, int) error { return nil }
+
 func (errPRProbe) MergePR(context.Context, string, int) error { return nil }
 
 func TestTick_OwnerHostFencing(t *testing.T) {
@@ -1489,6 +1498,286 @@ func TestTick_BaseBranchDispatchAndPRSafetyGuard(t *testing.T) {
 		}
 		if fl.graph.Issues[0].CanonicalState != linear.StateInReview {
 			t.Fatalf("state = %s, want In Review (no false escalation)", fl.graph.Issues[0].CanonicalState)
+		}
+	})
+}
+
+func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
+	resultComment := &linear.ResultRecord{Body: "## Result\n\nShipped PR #1553 cleanly.", Hash: "abc123"}
+
+	t.Run("completed green draft PR un-drafts and auto-merges under deliver + merge-auto and integration-branch", func(t *testing.T) {
+		for _, mode := range []string{linear.MergeModeMergeAuto, linear.MergeModeIntegrationBranch} {
+			t.Run(mode, func(t *testing.T) {
+				fl := newFakeLinear(
+					linear.ProjectPolicy{
+						Authority:  linear.AuthorityDeliver,
+						MergeMode:  mode,
+						ReviewCap:  3,
+						BaseBranch: "grid",
+					},
+					linear.Issue{
+						ID: "i1", Identifier: "SHL-98", Title: "Completed draft PR",
+						Kind: linear.KindBuild, Actor: linear.ActorAI,
+						CanonicalState: linear.StateInReview, Result: resultComment,
+					},
+				)
+				prp := &fakePRProbe{prs: map[string]PRInfo{
+					"SHL-98": {
+						Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553",
+						Title: "fix: SHL-98", State: PROpen,
+						HeadRef: "261227-ccfm-grid", BaseRefName: "grid",
+						IsDraft: true, ChecksGreen: true,
+					},
+				}}
+				env := Env{
+					Linear:    fl,
+					Workspace: "ws",
+					PR:        prp,
+					QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+						return []autopilot.QueueSnapshotItem{{
+							ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1",
+							Runner: autopilot.RunnerFab, Stage: "ship", Done: false,
+						}}, nil
+					},
+					LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+						return map[string]operator.PaneInfo{
+							"%1": {PaneID: "%1", Stage: "ship", DisplayState: "done", AgentState: "idle"},
+						}, nil
+					},
+				}
+
+				res, err := Tick(context.Background(), env, "abc", TickOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(prp.readied) != 1 || prp.readied[0] != 1553 {
+					t.Fatalf("readied = %v, want [1553]", prp.readied)
+				}
+				if len(prp.merged) != 1 || prp.merged[0] != 1553 {
+					t.Fatalf("merged = %v, want [1553]", prp.merged)
+				}
+				if fl.graph.Issues[0].CanonicalState != linear.StateDone {
+					t.Fatalf("state = %s, want Done", fl.graph.Issues[0].CanonicalState)
+				}
+				var sawAutoMerge bool
+				for _, a := range res.Actions {
+					if a.Kind == ActionAutoMerge && strings.Contains(a.Detail, "readied and auto-merged") {
+						sawAutoMerge = true
+					}
+				}
+				if !sawAutoMerge {
+					t.Fatalf("expected readied ActionAutoMerge in %+v", res.Actions)
+				}
+			})
+		}
+	})
+
+	t.Run("completed green draft PR with closed pane after ship un-drafts and auto-merges", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+			linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+		)
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-98": {Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553", State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+		}}
+		env := Env{
+			Linear: fl, Workspace: "ws", PR: prp,
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: "ship"}}, nil
+			},
+			LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+				return map[string]operator.PaneInfo{}, nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(prp.readied) != 1 || len(prp.merged) != 1 || fl.graph.Issues[0].CanonicalState != linear.StateDone {
+			t.Fatalf("readied=%v merged=%v state=%s", prp.readied, prp.merged, fl.graph.Issues[0].CanonicalState)
+		}
+	})
+
+	t.Run("dry-run reports would ready and auto-merge without calling ReadyPR or MergePR", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+			linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+		)
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-98": {Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553", State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+		}}
+		res, err := Tick(context.Background(), Env{Linear: fl, PR: prp}, "abc", TickOptions{DryRun: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prp.readied) != 0 || len(prp.merged) != 0 {
+			t.Fatalf("dry-run mutated PR: readied=%v merged=%v", prp.readied, prp.merged)
+		}
+		if !res.Changed || len(res.Actions) == 0 || res.Actions[0].Kind != ActionAutoMerge || res.Actions[0].Applied {
+			t.Fatalf("unexpected dry-run result: %+v", res)
+		}
+	})
+
+	t.Run("ReadyPR error logs warning and skips MergePR", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+			linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+		)
+		prp := &fakePRProbe{
+			prs: map[string]PRInfo{
+				"SHL-98": {Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553", State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+			},
+			readyErr: errors.New("gh pr ready: HTTP 500"),
+		}
+		res, err := Tick(context.Background(), Env{Linear: fl, PR: prp}, "abc", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prp.readied) != 1 || len(prp.merged) != 0 {
+			t.Fatalf("readied=%v merged=%v, want [1553] and []", prp.readied, prp.merged)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInReview {
+			t.Fatalf("state = %s, want In Review", fl.graph.Issues[0].CanonicalState)
+		}
+		if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "auto-ready PR #1553") {
+			t.Fatalf("warnings = %v, want auto-ready warning", res.Warnings)
+		}
+	})
+
+	t.Run("never un-drafts in-flight fab apply/review/hydrate/ship:active draft PRs", func(t *testing.T) {
+		for _, tc := range []struct {
+			stage   string
+			display string
+		}{
+			{"apply", "done"},
+			{"review", "active"},
+			{"hydrate", "done"},
+			{"ship", "active"},
+		} {
+			t.Run(tc.stage+":"+tc.display, func(t *testing.T) {
+				fl := newFakeLinear(
+					linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+					linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress, Result: resultComment},
+				)
+				prp := &fakePRProbe{prs: map[string]PRInfo{
+					"SHL-98": {Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553", State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+				}}
+				env := Env{
+					Linear: fl, Workspace: "ws", PR: prp,
+					QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+						return []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: tc.stage}}, nil
+					},
+					LivePanes: func(context.Context) (map[string]operator.PaneInfo, error) {
+						return map[string]operator.PaneInfo{"%1": {PaneID: "%1", Stage: tc.stage, DisplayState: tc.display, AgentState: "working"}}, nil
+					},
+				}
+				if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if len(prp.readied) != 0 || len(prp.merged) != 0 {
+					t.Fatalf("in-flight %s:%s draft PR was mutated: readied=%v merged=%v", tc.stage, tc.display, prp.readied, prp.merged)
+				}
+			})
+		}
+	})
+
+	t.Run("never un-drafts missing Result, wrong base, empty base, red checks, build authority, LivePanes error, or working plain pane", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			pol       linear.ProjectPolicy
+			iss       linear.Issue
+			pr        PRInfo
+			ap        []autopilot.QueueSnapshotItem
+			panes     map[string]operator.PaneInfo
+			panesErr  error
+			wantState string
+		}{
+			{
+				name:      "missing Result even at ship:done",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: nil},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Stage: "ship"}},
+				panes:     map[string]operator.PaneInfo{"%1": {PaneID: "%1", Stage: "ship", DisplayState: "done", AgentState: "idle"}},
+				wantState: linear.StateInReview,
+			},
+			{
+				name:      "wrong base_branch escalates without ReadyPR or MergePR",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, URL: "https://github.com/shllai/hexokit/pull/1553", State: PROpen, BaseRefName: "main", IsDraft: true, ChecksGreen: true},
+				wantState: linear.StateNeedsInput,
+			},
+			{
+				name:      "empty BaseRefName with policy base_branch fails closed",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "", IsDraft: true, ChecksGreen: true},
+				wantState: linear.StateInReview,
+			},
+			{
+				name:      "red/pending checks",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: false},
+				wantState: linear.StateInReview,
+			},
+			{
+				name:      "authority=build",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityBuild, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+				wantState: linear.StateInReview,
+			},
+			{
+				name:      "LivePanes error fails closed for unfinished live attempt",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab}},
+				panesErr:  errors.New("tmux unavailable"),
+				wantState: linear.StateInReview,
+			},
+			{
+				name:      "working plain pane",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerPlain}},
+				panes:     map[string]operator.PaneInfo{"%1": {PaneID: "%1", AgentState: "working"}},
+				wantState: linear.StateInReview,
+			},
+			{
+				name:      "crashed pre-ship fab attempt with gone pane",
+				pol:       linear.ProjectPolicy{Authority: linear.AuthorityDeliver, MergeMode: linear.MergeModeMergeAuto, BaseBranch: "grid"},
+				iss:       linear.Issue{ID: "i1", Identifier: "SHL-98", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview, Result: resultComment},
+				pr:        PRInfo{Number: 1553, State: PROpen, BaseRefName: "grid", IsDraft: true, ChecksGreen: true},
+				ap:        []autopilot.QueueSnapshotItem{{ID: AutopilotItemID("ws", "SHL-98"), Pane: "%1", Runner: autopilot.RunnerFab, Stage: "apply"}},
+				panes:     map[string]operator.PaneInfo{},
+				wantState: linear.StateInReview,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fl := newFakeLinear(tc.pol, tc.iss)
+				prp := &fakePRProbe{prs: map[string]PRInfo{"SHL-98": tc.pr}}
+				env := Env{Linear: fl, Workspace: "ws", PR: prp}
+				if tc.ap != nil {
+					ap := tc.ap
+					env.QueueSnapshot = func(context.Context) ([]autopilot.QueueSnapshotItem, error) { return ap, nil }
+				}
+				if tc.panes != nil || tc.panesErr != nil {
+					panes, pErr := tc.panes, tc.panesErr
+					env.LivePanes = func(context.Context) (map[string]operator.PaneInfo, error) { return panes, pErr }
+				}
+				if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if len(prp.readied) != 0 || len(prp.merged) != 0 {
+					t.Fatalf("%s: unexpectedly mutated PR: readied=%v merged=%v", tc.name, prp.readied, prp.merged)
+				}
+				if fl.graph.Issues[0].CanonicalState != tc.wantState {
+					t.Fatalf("%s: state = %s, want %s", tc.name, fl.graph.Issues[0].CanonicalState, tc.wantState)
+				}
+			})
 		}
 	})
 }

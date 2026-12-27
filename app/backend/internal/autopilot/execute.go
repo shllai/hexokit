@@ -95,7 +95,7 @@ func (e *engine) recordDone(ctx context.Context, d Decision) error {
 	if !ok {
 		return nil
 	}
-	if !a.IsDone() {
+	if !a.IsDone() && !a.DeferDoneUntilPRTerminal() {
 		now := e.env.now().UTC().Format(time.RFC3339)
 		if err := e.guarded(d.Item, d.fp, func(t *operator.Attempt) { t.DoneAt = &now }); err != nil {
 			e.writeFailed(d.Item, "completion marker not written", err)

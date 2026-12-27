@@ -52,6 +52,7 @@ type PaneInfo struct {
 	Change       string
 	Stage        string
 	DisplayState string
+	PRURL        string
 }
 
 // SnapshotPanes lists every pane of the named server. A dead server is an
@@ -65,7 +66,7 @@ func SnapshotPanes(ctx context.Context, server string) (map[string]PaneInfo, err
 	for id, r := range rows {
 		out[id] = PaneInfo{
 			PaneID: r.PaneID, Cwd: r.Cwd, Command: r.Command, AgentState: r.AgentState.String(),
-			Change: r.Change, Stage: r.Stage, DisplayState: r.DisplayState,
+			Change: r.Change, Stage: r.Stage, DisplayState: r.DisplayState, PRURL: r.PRURL,
 		}
 	}
 	return out, nil
