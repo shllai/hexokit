@@ -741,7 +741,7 @@ describe("PlanPage", () => {
       const iframe = within(modal).getByTitle("Preview host-operator-studies.html");
       expect(iframe).toHaveAttribute(
         "src",
-        "/api/plans/573761b6c268/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
+        "/api/plans/573761b6c268/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit&source=SHL-20",
       );
       expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
       fireEvent.keyDown(document, { key: "Escape" });

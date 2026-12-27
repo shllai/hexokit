@@ -397,7 +397,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(previewModal).toBeVisible();
     await expect(previewModal.locator("iframe")).toHaveAttribute(
       "src",
-      `/api/plans/${PLAN_ID}/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit`,
+      `/api/plans/${PLAN_ID}/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit&source=SHL-6`,
     );
     await page.keyboard.press("Escape");
     await expect(previewModal).toBeHidden();

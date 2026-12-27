@@ -213,6 +213,13 @@ func servePresentFile(w http.ResponseWriter, r *http.Request, root, rel string) 
 		http.NotFound(w, r)
 		return
 	}
+	servePresentOpenedFile(w, r, file)
+}
+
+// servePresentOpenedFile serves an already-resolved contained file with the
+// shared viewer-shell / X-Present-Format / ?raw=1 / ServeContent contract and
+// closes file before returning.
+func servePresentOpenedFile(w http.ResponseWriter, r *http.Request, file *os.File) {
 	defer file.Close()
 
 	info, err := file.Stat()

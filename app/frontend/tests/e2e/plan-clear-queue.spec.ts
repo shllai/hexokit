@@ -261,7 +261,7 @@ for (const { name, viewport } of VIEWPORTS) {
       await expect(previewModal).toBeVisible();
       await expect(previewModal.locator("iframe")).toHaveAttribute(
         "src",
-        "/api/plans/abc/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
+        "/api/plans/abc/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit&source=G-0",
       );
 
       await page.keyboard.press("Escape");

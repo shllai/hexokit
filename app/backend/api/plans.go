@@ -78,7 +78,8 @@ type planDeps struct {
 	operatorRoot func(ctx context.Context, server string) (string, error)
 	paneWindow   func(ctx context.Context, server, paneID string) (string, error)
 	capturePane  func(ctx context.Context, paneID string, lines int, server string) (string, error)
-	listServers  func(ctx context.Context) ([]string, error)
+	listServers      func(ctx context.Context) ([]string, error)
+	operatorAttempts func() ([]operator.Attempt, error)
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
 	workspaceTimeout time.Duration
@@ -90,6 +91,10 @@ type planDeps struct {
 	cacheOnce sync.Once
 	cache     *linear.HostCache
 	locks     keyedLocks
+
+	// artifactFetchAt throttles miss-only git fetches per resolved repo root.
+	artifactFetchMu sync.Mutex
+	artifactFetchAt map[string]time.Time
 }
 
 // keyedLocks serializes work sharing a key. Keys are taken only for issues and

@@ -23,7 +23,7 @@ describe("extractPlanArtifacts", () => {
         label: "host-operator-studies.html",
         displayPath: "docs/wiki/host-operator-studies.html",
         previewUrl:
-          "/api/plans/7ecdbd410aff/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
+          "/api/plans/7ecdbd410aff/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit&source=SHL-20",
         sourceKey: "SHL-20",
         sameOrigin: true,
       },
@@ -31,7 +31,7 @@ describe("extractPlanArtifacts", () => {
         label: "Notes",
         displayPath: "docs/specs/plan-to-plan/design-mock.md",
         previewUrl:
-          "/api/plans/7ecdbd410aff/artifacts/docs/specs/plan-to-plan/design-mock.md?repo=hexokit#s2",
+          "/api/plans/7ecdbd410aff/artifacts/docs/specs/plan-to-plan/design-mock.md?repo=hexokit&source=SHL-20#s2",
         sourceKey: "SHL-20",
         sameOrigin: true,
       },
@@ -112,13 +112,13 @@ describe("extractPlanArtifacts", () => {
     expect(out[0]).toMatchObject({
       label: "study.html",
       displayPath: "docs/wiki/study.html",
-      previewUrl: "/api/plans/7ecdbd410aff/artifacts/docs/wiki/study.html",
+      previewUrl: "/api/plans/7ecdbd410aff/artifacts/docs/wiki/study.html?source=SHL-20",
       sourceKey: "SHL-20",
       sameOrigin: true,
     });
   });
 
-  it("prefers per-source repo over defaultRepo", () => {
+  it("prefers per-source repo over defaultRepo and preserves existing query params and explicit source", () => {
     const out = extractPlanArtifacts({
       planSlug: "7ecdbd410aff",
       defaultRepo: "hexokit",
@@ -126,13 +126,27 @@ describe("extractPlanArtifacts", () => {
         {
           sourceKey: "SHL-30",
           repo: "shll-cli",
-          text: "See docs/design.md",
+          text: "See docs/design.md?v=2#intro",
+        },
+        {
+          sourceKey: "SHL-31",
+          text: "Explicit: docs/other.md?source=SHL-99&raw=1#end",
+        },
+        {
+          text: "No source: docs/plain.md",
         },
       ],
     });
     expect(out[0]?.previewUrl).toBe(
-      "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli",
+      "/api/plans/7ecdbd410aff/artifacts/docs/design.md?v=2&repo=shll-cli&source=SHL-30#intro",
     );
+    expect(out[1]?.previewUrl).toBe(
+      "/api/plans/7ecdbd410aff/artifacts/docs/other.md?source=SHL-99&raw=1&repo=hexokit#end",
+    );
+    expect(out[2]?.previewUrl).toBe(
+      "/api/plans/7ecdbd410aff/artifacts/docs/plain.md?repo=hexokit",
+    );
+    expect(out[2]?.sourceKey).toBeUndefined();
   });
 });
 
