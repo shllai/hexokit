@@ -7,6 +7,7 @@ import { setOperatorChatContext } from "@/lib/quake-terminal";
 import { hydrateComposeDrafts } from "@/lib/compose-draft-store";
 import type { ProjectSession } from "@/types";
 import { PlanPage } from "./plan-page";
+import { PLAN_INSPECTOR_WIDTH_STORAGE_KEY } from "./use-plan-inspector-resize";
 
 const mocks = vi.hoisted(() => ({
   params: { id: "573761b6c268" } as { id?: string },
@@ -300,6 +301,8 @@ function sampleDetail(mergeMode = "merge-auto"): PlanDetail {
 }
 
 beforeEach(() => {
+  window.localStorage.removeItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY);
+  Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
   mocks.params = { id: "573761b6c268" };
   mocks.isMobile = false;
   mocks.plansGen = 0;
@@ -1085,5 +1088,189 @@ describe("PlanPage", () => {
     expect(screen.getByTestId("mobile-plan-base-branch-badge")).toHaveTextContent(
       "base: feat/unified-op",
     );
+  });
+
+  it("renders a single Preview Artifact button in IssueInspector when upstream and issue repeat the same file via /present/ and repo path", async () => {
+    const dupDetail = sampleDetail("merge-auto");
+    dupDetail.project.policy = { ...dupDetail.project.policy!, default_repo: undefined };
+    dupDetail.issues = [
+      makeIssue("SHL-20", {
+        kind: "prototype",
+        repo: "hexokit",
+        canonical_state: "Done",
+        bucket: "DONE",
+        result: {
+          comment_id: "c-20",
+          body: [
+            "Presented: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000100",
+            "Committed: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+          ].join("\n"),
+          hash: "h20",
+          updated_at: "2026-12-27T10:00:00Z",
+        },
+      }),
+      makeIssue("SHL-21", {
+        kind: "decision",
+        repo: undefined,
+        canonical_state: "Ready",
+        bucket: "HITL_ACTIONABLE",
+        blocked_by: ["SHL-20"],
+        description: [
+          "Review /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000999",
+          "or `docs/wiki/gr-p1-grid-layout-prototype.html`.",
+        ].join("\n"),
+      }),
+    ];
+    dupDetail.clear_queue = [];
+    dupDetail.human_queue = ["SHL-21"];
+    mocks.getPlan.mockResolvedValue(dupDetail);
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("issue-inspector")).toBeInTheDocument());
+
+    const inspector = screen.getByTestId("issue-inspector");
+    const previewButtons = within(inspector).getAllByRole("button", { name: /Preview/ });
+    expect(previewButtons).toHaveLength(1);
+    expect(previewButtons[0]).toHaveTextContent("↗ Preview Artifact");
+
+    fireEvent.click(previewButtons[0]);
+    const iframe = within(screen.getByTestId("artifact-preview-modal")).getByTitle(
+      "Preview gr-p1-grid-layout-prototype.html",
+    );
+    expect(iframe).toHaveAttribute(
+      "src",
+      "/api/plans/573761b6c268/artifacts/docs/wiki/gr-p1-grid-layout-prototype.html?repo=hexokit&source=SHL-20",
+    );
+  });
+
+  it("resizes the desktop Issue Inspector via drag, keyboard, double-click, and palette with clamping and localStorage persistence", async () => {
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("issue-inspector-resize-handle")).toBeInTheDocument());
+
+    const split = screen.getByTestId("plan-dag-split");
+    const handle = screen.getByTestId("issue-inspector-resize-handle");
+    expect(split.style.getPropertyValue("--plan-inspector-width")).toBe("342px");
+    expect(handle).toHaveAttribute("role", "separator");
+    expect(handle).toHaveAttribute("aria-orientation", "vertical");
+    expect(handle).toHaveAttribute("aria-valuenow", "342");
+    expect(handle).toHaveAttribute("aria-valuemin", "280");
+    expect(handle).toHaveAttribute("aria-valuemax", "680");
+
+    // Drag left by 150px -> widens right-side inspector from 342px to 492px and lights sash.
+    fireEvent.pointerDown(handle, { clientX: 900, pointerId: 1, button: 0 });
+    expect(handle.className).toContain("rk-sash-lit");
+    expect(split.className).toContain("select-none");
+    expect(overlayCount("transient")).toBeGreaterThan(0);
+
+    fireEvent.pointerMove(document, { clientX: 750 });
+    expect(split.style.getPropertyValue("--plan-inspector-width")).toBe("492px");
+    expect(handle).toHaveAttribute("aria-valuenow", "492");
+
+    // Dragging way past max clamps to 680px.
+    fireEvent.pointerMove(document, { clientX: 100 });
+    expect(split.style.getPropertyValue("--plan-inspector-width")).toBe("680px");
+
+    // Dragging right past min clamps to 280px, then settle at 480px.
+    fireEvent.pointerMove(document, { clientX: 1200 });
+    expect(split.style.getPropertyValue("--plan-inspector-width")).toBe("280px");
+    fireEvent.pointerMove(document, { clientX: 762 }); // 342 + (900 - 762) = 480
+    fireEvent.pointerUp(document);
+
+    expect(handle.className).not.toContain("rk-sash-lit");
+    expect(document.body.style.cursor).toBe("");
+    expect(window.localStorage.getItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY)).toBe("480");
+    unmount();
+
+    // Remount restores persisted width from localStorage.
+    const second = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-dag-split")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-dag-split").style.getPropertyValue("--plan-inspector-width")).toBe("480px");
+
+    // Narrowing viewport below 60% clamps rendered width without corrupting stored preference.
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { value: 600, configurable: true, writable: true });
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByTestId("plan-dag-split").style.getPropertyValue("--plan-inspector-width")).toBe("360px");
+    expect(window.localStorage.getItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY)).toBe("480");
+
+    // Restore wide viewport -> persisted 480px resumes.
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByTestId("plan-dag-split").style.getPropertyValue("--plan-inspector-width")).toBe("480px");
+
+    // Keyboard controls: ArrowLeft widens (+24), ArrowRight narrows (-24), Home -> 280, End -> 680, Enter -> 342.
+    const handle2 = screen.getByTestId("issue-inspector-resize-handle");
+    fireEvent.keyDown(handle2, { key: "ArrowLeft" });
+    expect(handle2).toHaveAttribute("aria-valuenow", "504");
+    fireEvent.keyDown(handle2, { key: "ArrowRight", shiftKey: true });
+    expect(handle2).toHaveAttribute("aria-valuenow", "456");
+    fireEvent.keyDown(handle2, { key: "Home" });
+    expect(handle2).toHaveAttribute("aria-valuenow", "280");
+    fireEvent.keyDown(handle2, { key: "End" });
+    expect(handle2).toHaveAttribute("aria-valuenow", "680");
+    fireEvent.keyDown(handle2, { key: "Enter" });
+    expect(handle2).toHaveAttribute("aria-valuenow", "342");
+
+    // Widen again, then reset via double-click.
+    fireEvent.keyDown(handle2, { key: "ArrowLeft", shiftKey: true });
+    expect(handle2).toHaveAttribute("aria-valuenow", "390");
+    fireEvent.doubleClick(handle2);
+    expect(handle2).toHaveAttribute("aria-valuenow", "342");
+    expect(window.localStorage.getItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY)).toBe("342");
+
+    // Widen again, then reset via Command Palette action.
+    fireEvent.keyDown(handle2, { key: "ArrowLeft", shiftKey: true });
+    expect(handle2).toHaveAttribute("aria-valuenow", "390");
+    const lastPalette = mocks.registerPalette.mock.calls.at(-1)?.[0] as Array<{
+      id: string;
+      label: string;
+      onSelect: () => void;
+    }>;
+    const resetAction = lastPalette.find((a) => a.label === "Plan: Reset inspector width");
+    expect(resetAction).toBeDefined();
+    act(() => resetAction!.onSelect());
+    expect(handle2).toHaveAttribute("aria-valuenow", "342");
+    second.unmount();
+  });
+
+  it("handles corrupt, out-of-range, and throwing localStorage gracefully and omits resize handle on mobile", async () => {
+    window.localStorage.setItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY, "not-a-number");
+    const bad = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-dag-split")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-dag-split").style.getPropertyValue("--plan-inspector-width")).toBe("342px");
+    bad.unmount();
+
+    window.localStorage.setItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY, "9999");
+    const huge = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-dag-split")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-dag-split").style.getPropertyValue("--plan-inspector-width")).toBe("680px");
+    huge.unmount();
+
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    try {
+      const blocked = render(<PlanPage />);
+      await waitFor(() => expect(screen.getByTestId("issue-inspector-resize-handle")).toBeInTheDocument());
+      const handle = screen.getByTestId("issue-inspector-resize-handle");
+      expect(handle).toHaveAttribute("aria-valuenow", "342");
+      fireEvent.keyDown(handle, { key: "ArrowLeft" });
+      expect(handle).toHaveAttribute("aria-valuenow", "366");
+      blocked.unmount();
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
+
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-view")).toBeInTheDocument());
+    expect(screen.queryByTestId("issue-inspector-resize-handle")).toBeNull();
   });
 });

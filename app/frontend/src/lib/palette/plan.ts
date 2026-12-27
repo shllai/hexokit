@@ -85,6 +85,7 @@ export function buildPlanPageActions(opts: {
   onPreviewArtifact?: () => void;
   onSwitchToDag?: () => void;
   onSwitchToOperator?: () => void;
+  onResetInspectorWidth?: () => void;
 }): PlanPaletteAction[] {
   return [
     ...(opts.onSwitchToDag
@@ -115,6 +116,15 @@ export function buildPlanPageActions(opts: {
       label: "Plan: Fit DAG",
       onSelect: opts.onFitDag,
     },
+    ...(opts.onResetInspectorWidth
+      ? [
+          {
+            id: "plan-reset-inspector-width",
+            label: "Plan: Reset inspector width",
+            onSelect: opts.onResetInspectorWidth,
+          },
+        ]
+      : []),
     ...(opts.onToggleCanceled
       ? [
           {
