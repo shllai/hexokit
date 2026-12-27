@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-27T13:25:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T13:48:40Z", first_started_at: "2026-12-27T12:29:03Z", active_s: 3763}
     review: {started_at: "2026-12-27T13:48:40Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T13:51:26Z", first_started_at: "2026-12-27T13:08:21Z", active_s: 1180}
     hydrate: {started_at: "2026-12-27T13:51:26Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T13:55:28Z", first_started_at: "2026-12-27T13:51:26Z", active_s: 242}
-    ship: {started_at: "2026-12-27T13:55:28Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T13:55:28Z"}
-prs: []
+    ship: {started_at: "2026-12-27T13:55:28Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T14:01:51Z", first_started_at: "2026-12-27T13:55:28Z", active_s: 383}
+prs:
+    - https://github.com/shllai/hexokit/pull/1553
 change_type_source: explicit
 base_branch: grid
 true_impact:
-    added: 12508
-    deleted: 48
-    net: 12460
+    added: 12702
+    deleted: 71
+    net: 12631
     excluding:
         added: 11846
         deleted: 48
@@ -50,9 +51,9 @@ true_impact:
         added: 2925
         deleted: 0
         net: 2925
-    computed_at: "2026-12-27T13:55:29Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-27T14:01:51Z"
+    computed_at_stage: ship
 summary: Implement plain-file Grid workspace/tab/layout store, lazy hexomuxd reconciliation, /api/grid/* endpoints, and legacy compatibility bridges
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-27T13:55:29Z
+last_updated: 2026-12-27T14:01:51Z
