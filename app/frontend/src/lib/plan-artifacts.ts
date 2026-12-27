@@ -145,9 +145,13 @@ function classifyCandidate(
   const encodedPath = encodeRepoPath(normalizedRel);
   if (!encodedPath) return null;
 
+  const trimmedSource = sourceKey?.trim() || undefined;
   const params = new URLSearchParams(rawQuery);
   if (repo && !params.has("repo")) {
     params.set("repo", repo);
+  }
+  if (trimmedSource && !params.has("source")) {
+    params.set("source", trimmedSource);
   }
   const qs = params.toString();
   const previewUrl = `/api/plans/${encodeURIComponent(planSlug)}/artifacts/${encodedPath}${qs ? `?${qs}` : ""}${fragment}`;
@@ -156,9 +160,25 @@ function classifyCandidate(
     label: labelFromExplicit || basenameOf(normalizedRel),
     displayPath: normalizedRel,
     previewUrl,
-    sourceKey,
+    sourceKey: trimmedSource,
     sameOrigin: true,
   };
+}
+
+function artifactDedupeKey(artifact: PlanArtifact): string {
+  if (!artifact.previewUrl.startsWith("/api/plans/")) {
+    return artifact.previewUrl;
+  }
+  const hashIdx = artifact.previewUrl.indexOf("#");
+  const withoutHash = hashIdx >= 0 ? artifact.previewUrl.slice(0, hashIdx) : artifact.previewUrl;
+  const fragment = hashIdx >= 0 ? artifact.previewUrl.slice(hashIdx) : "";
+  const queryIdx = withoutHash.indexOf("?");
+  if (queryIdx < 0) return artifact.previewUrl;
+  const basePath = withoutHash.slice(0, queryIdx);
+  const params = new URLSearchParams(withoutHash.slice(queryIdx + 1));
+  params.delete("source");
+  const qs = params.toString();
+  return `${basePath}${qs ? `?${qs}` : ""}${fragment}`;
 }
 
 export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArtifact[] {
@@ -181,8 +201,9 @@ export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArt
       source.sourceKey,
       effectiveSelfOrigins,
     );
-    if (!artifact || seen.has(artifact.previewUrl)) return;
-    seen.add(artifact.previewUrl);
+    const key = artifact ? artifactDedupeKey(artifact) : "";
+    if (!artifact || seen.has(key)) return;
+    seen.add(key);
     out.push(artifact);
   };
 

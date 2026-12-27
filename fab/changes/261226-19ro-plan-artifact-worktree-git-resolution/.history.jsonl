@@ -1,0 +1,16 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2026-12-26T23:55:59Z"}
+{"args":"Fix Plan Machine artifact preview 404s when base repo checkout is stale or artifacts live in a worker git worktree","cmd":"fab-proceed","event":"command","ts":"2026-12-26T23:55:59Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-26T23:58:20Z"}
+{"action":"exit","duration_s":141,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-26T23:58:20Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-26T23:58:38Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-26T23:58:43Z"}
+{"action":"exit","driver":"fab-fff","duration_s":673,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-27T00:09:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-27T00:09:56Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"dc421ab0","rung":"pane","stage":"review","ts":"2026-12-27T00:11:11Z"}
+{"action":"end","cli":"pi","duration_s":283,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-neon","run":"dc421ab0","rung":"pane","stage":"review","state":"done","ts":"2026-12-27T00:15:54Z"}
+{"action":"exit","driver":"fab-fff","duration_s":375,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-27T00:16:11Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-27T00:16:11Z"}
+{"event":"review","result":"passed","ts":"2026-12-27T00:16:11Z"}
+{"action":"exit","driver":"fab-fff","duration_s":58,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-27T00:17:09Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-27T00:17:09Z"}
+{"action":"exit","driver":"git-pr","duration_s":345,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-27T00:22:54Z"}
