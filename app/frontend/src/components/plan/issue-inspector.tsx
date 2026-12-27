@@ -114,10 +114,15 @@ export function IssueInspector({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const moreRef = useRef<HTMLDivElement>(null);
+  const prevIssueIdRef = useRef(issue.identifier);
   useOccludes("transient", moreOpen);
 
-  // Reset per-issue transient composer state when selection changes.
+  // Reset per-issue transient composer state only when switching to another
+  // issue — never on initial mount, where useState already initialized the
+  // composer and a delayed passive effect would wipe early user input.
   useEffect(() => {
+    if (prevIssueIdRef.current === issue.identifier) return;
+    prevIssueIdRef.current = issue.identifier;
     const autoOpen = canAnswer && bucket === "HITL_ACTIONABLE";
     setAnswerOpen(autoOpen);
     setSelectedOptLabel(
