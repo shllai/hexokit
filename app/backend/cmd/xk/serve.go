@@ -677,6 +677,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 		// Kicked ticks use the tmux pipes and the stdio pool closed below.
 		apiServer.StopPlanKicks(shutdownCtx)
+		if err := apiServer.CloseGridService(); err != nil {
+			slog.Warn("gridstore shutdown error", "err", err)
+		}
 		// Close async ChatStats workers before tearing down tmux command pipes
 		// and stdioexec pools so in-flight calls drain cleanly.
 		chatStatsWorker.Close()

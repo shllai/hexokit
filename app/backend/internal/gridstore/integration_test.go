@@ -400,6 +400,7 @@ func TestIntegration_HexomuxdRestartManifestRestorableAndRespawn(t *testing.T) {
 
 func TestIntegration_CorruptJSONPreserved(t *testing.T) {
 	store := NewStore(t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
 	muxMgr := NewMuxManager(newShortMuxDir(t), "")
 	svc := NewService(store, muxMgr, ServiceOptions{})
 	ctx := context.Background()
@@ -408,9 +409,13 @@ func TestIntegration_CorruptJSONPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsPath := filepath.Join(store.Dir(), "workspaces", ws.ID+".json")
-	bad := []byte("{not-json")
-	if err := os.WriteFile(wsPath, bad, 0o600); err != nil {
+	dbPath := store.DBPath()
+	bad := "{not-json"
+	db, err := store.ensureOpen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE workspaces SET doc_json = ? WHERE id = ?`, bad, ws.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -418,11 +423,12 @@ func TestIntegration_CorruptJSONPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReconcileWorkspace corrupt should return StoreCorrupt, got err=%v", err)
 	}
-	if rec.StoreState != StoreCorrupt || rec.Path != wsPath {
-		t.Fatalf("expected StoreCorrupt for %s, got %+v", wsPath, rec)
+	if rec.StoreState != StoreCorrupt || rec.Path != dbPath {
+		t.Fatalf("expected StoreCorrupt for %s, got %+v", dbPath, rec)
 	}
-	if got, _ := os.ReadFile(wsPath); string(got) != string(bad) {
-		t.Fatalf("corrupt workspace file was altered: %q", got)
+	var gotRaw string
+	if err := db.QueryRow(`SELECT doc_json FROM workspaces WHERE id = ?`, ws.ID).Scan(&gotRaw); err != nil || gotRaw != bad {
+		t.Fatalf("corrupt workspace row was altered: %q (err=%v)", gotRaw, err)
 	}
 
 	// ReconcileHost also surfaces corrupt workspace honestly without overwriting.
@@ -433,14 +439,14 @@ func TestIntegration_CorruptJSONPreserved(t *testing.T) {
 
 	// Ensure MutateWorkspace returns *CorruptError
 	if _, _, _, merr := store.MutateWorkspace(ws.ID, 1, OpSpec{}, func(d *WorkspaceDoc) ([]byte, error) { return nil, nil }); merr == nil {
-		t.Fatal("expected error on MutateWorkspace of corrupt file")
+		t.Fatal("expected error on MutateWorkspace of corrupt row")
 	} else {
 		var ce *CorruptError
 		if !errors.As(merr, &ce) {
 			t.Fatalf("expected *CorruptError, got %T", merr)
 		}
 	}
-	_ = json.Valid(bad)
+	_ = json.Valid([]byte(bad))
 }
 
 func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {

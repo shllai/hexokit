@@ -55,6 +55,18 @@ func (s *Server) SetGridService(sv *gridstore.Service) {
 	s.gridServiceMu.Unlock()
 }
 
+// CloseGridService checkpoints and closes the active gridstore.Service if initialized.
+func (s *Server) CloseGridService() error {
+	s.gridServiceMu.Lock()
+	sv := s.gridService
+	s.gridService = nil
+	s.gridServiceMu.Unlock()
+	if sv == nil {
+		return nil
+	}
+	return sv.Close()
+}
+
 func (s *Server) getGridService() *gridstore.Service {
 	s.gridServiceMu.Lock()
 	defer s.gridServiceMu.Unlock()

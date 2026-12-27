@@ -13,7 +13,7 @@ The daemon MAY hold any state in memory for speed — indexes, caches, a working
 1. **Durable before acknowledged.** State the daemon originates (a user action, a setting, a layout change) MUST reach a durable source before the request that produced it succeeds. Memory is never the only copy: no write-behind, no periodic flush.
 2. **External writes win.** The durable sources are shared with other writers — fab-kit, agent hooks, `wt`, a user's own `tmux` commands. The in-memory copy MUST reconcile against them and yield on conflict; it SHALL NOT overwrite an external change with a stale value.
 
-Ephemeral process state — open connections, subscriptions, in-flight requests — is exempt; it dies with the process by nature. HexoKit SHALL NOT introduce a database server, ORM, or migration system: durable state the daemon owns lives as plain files.
+Ephemeral process state — open connections, subscriptions, in-flight requests — is exempt; it dies with the process by nature. HexoKit SHALL NOT introduce a database server, ORM, or migration framework. Durable state the daemon owns lives as plain files, with one narrow carve-out: a single local embedded SQLite file (`$XDG_STATE_HOME/hexokit/grid/state.db`, pure Go / zero CGo, WAL + `synchronous=FULL`) for transactional Grid workspace metadata (`host`, `workspaces`, `idempotency`, `closed`).
 
 Two bounded disk carve-outs exist under `$XDG_STATE_HOME/hexokit/`: **recovery backups** (layout snapshots — artifacts about the past; a user-facing recovery reader MAY serve them read-only — listing restorable snapshots and their stored layouts, and driving user-initiated restore — but live state never derives from a backup: no live-state query is ever answered from one) and **startup seed caches**, which MAY pre-fill in-memory state at process start but are NEVER authoritative — a fresh read of the durable sources always overwrites a seeded value, and deleting any of these files changes nothing but cold-start latency. A corrupt or absent carve-out file MUST degrade to the same behavior as a cold start.
 
@@ -86,4 +86,4 @@ This tool is part of the shll toolkit and MUST conform to the toolkit's publishe
 
 ## Governance
 
-**Version**: 3.4.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2026-12-26
+**Version**: 3.5.0 | **Ratified**: 2026-03-02 | **Last Amended**: 2026-12-27

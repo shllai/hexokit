@@ -1,18 +1,17 @@
 package gridstore
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"time"
-
-	"hexokit/internal/fsatomic"
 )
 
-// IdempotencyRingCap bounds the per-target op_id ring (grid/idempotency/<id>.json).
+// IdempotencyRingCap bounds the per-target op_id ring (per scope in state.db).
 const IdempotencyRingCap = 128
 
 // OpSpec identifies an idempotent mutation operation and its request payload digest.
@@ -45,57 +44,93 @@ type IdempotencyEntry struct {
 	At         time.Time       `json:"at"`
 }
 
-type idempotencyRing struct {
-	SchemaVersion int                `json:"schema_version"`
-	Entries       []IdempotencyEntry `json:"entries"`
-}
-
-func loadIdempotencyRing(path string) (idempotencyRing, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return idempotencyRing{SchemaVersion: SchemaVersion1}, nil
-		}
-		return idempotencyRing{}, err
+// CheckOpReplay inspects SQLite idempotency for scope ("host" or ws_id) without
+// mutating state. Used by Service before spawning hexomuxd PTYs.
+func (s *Store) CheckOpReplay(scope string, op OpSpec) ([]byte, bool, error) {
+	if op.OpID == "" {
+		return nil, false, nil
 	}
-	var ring idempotencyRing
-	if err := json.Unmarshal(data, &ring); err != nil {
-		// Corrupt idempotency ring degrades safely to empty rather than blocking
-		// future writes, while never touching the authoritative workspace/host JSON.
-		return idempotencyRing{SchemaVersion: SchemaVersion1}, nil
+	if err := ValidateOpID(op.OpID); err != nil {
+		return nil, false, err
 	}
-	if ring.SchemaVersion == 0 {
-		ring.SchemaVersion = SchemaVersion1
-	}
-	return ring, nil
-}
-
-func (r *idempotencyRing) find(opID string) (IdempotencyEntry, bool) {
-	for i := len(r.Entries) - 1; i >= 0; i-- {
-		if r.Entries[i].OpID == opID {
-			return r.Entries[i], true
+	if scope != "host" {
+		if err := ValidateWorkspaceID(scope); err != nil {
+			return nil, false, err
 		}
 	}
-	return IdempotencyEntry{}, false
-}
-
-func (r *idempotencyRing) appendBounded(entry IdempotencyEntry) {
-	r.SchemaVersion = SchemaVersion1
-	r.Entries = append(r.Entries, entry)
-	if len(r.Entries) > IdempotencyRingCap {
-		excess := len(r.Entries) - IdempotencyRingCap
-		r.Entries = append([]IdempotencyEntry(nil), r.Entries[excess:]...)
-	}
-}
-
-func saveIdempotencyRing(path string, ring idempotencyRing) error {
-	_ = fsatomic.CleanTempFiles(path)
-	data, err := json.MarshalIndent(ring, "", "  ")
+	var res []byte
+	var found bool
+	err := s.withReadTx(func(ctx context.Context, tx *sql.Tx) error {
+		var cerr error
+		res, found, cerr = checkIdempotencyTx(ctx, tx, scope, op)
+		return cerr
+	})
 	if err != nil {
-		return fmt.Errorf("marshal idempotency ring: %w", err)
+		return nil, false, err
 	}
-	if err := fsatomic.WriteFileSync(path, data, fileMode); err != nil {
-		return fmt.Errorf("write idempotency ring: %w", err)
+	return res, found, nil
+}
+
+func checkIdempotencyTx(ctx context.Context, tx *sql.Tx, scope string, op OpSpec) ([]byte, bool, error) {
+	if op.OpID == "" {
+		return nil, false, nil
+	}
+	var digest string
+	var resultJSON string
+	err := tx.QueryRowContext(ctx,
+		`SELECT digest, result_json FROM idempotency WHERE scope = ? AND op_id = ?`,
+		scope, op.OpID,
+	).Scan(&digest, &resultJSON)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if digest != op.Digest {
+		return nil, false, &IdempotencyConflictError{OpID: op.OpID}
+	}
+	return []byte(resultJSON), true, nil
+}
+
+func insertIdempotencyTx(ctx context.Context, tx *sql.Tx, scope string, entry IdempotencyEntry) error {
+	var wsCol sql.NullString
+	if scope != "host" {
+		wsCol = sql.NullString{String: scope, Valid: true}
+	}
+	at := entry.At.UTC()
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	resStr := string(entry.ResultJSON)
+	if resStr == "" {
+		resStr = "null"
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO idempotency (scope, workspace_id, op_id, digest, rev, result_json, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		scope, wsCol, entry.OpID, entry.Digest, entry.Rev, resStr, at.Format(time.RFC3339Nano),
+	); err != nil {
+		return fmt.Errorf("insert idempotency (%s/%s): %w", scope, entry.OpID, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM idempotency
+		 WHERE scope = ?
+		   AND seq NOT IN (
+		       SELECT seq FROM idempotency
+		       WHERE scope = ?
+		       ORDER BY seq DESC
+		       LIMIT ?
+		   )`,
+		scope, scope, IdempotencyRingCap,
+	); err != nil {
+		return fmt.Errorf("prune idempotency (%s): %w", scope, err)
 	}
 	return nil
+}
+
+func countIdempotencyTx(ctx context.Context, tx *sql.Tx, scope string) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM idempotency WHERE scope = ?`, scope).Scan(&n)
+	return n, err
 }

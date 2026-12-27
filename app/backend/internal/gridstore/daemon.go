@@ -22,6 +22,8 @@ const (
 	defaultDaemonStartTimeout = 5 * time.Second
 	defaultDialTimeout        = 2 * time.Second
 	daemonPollInterval        = 25 * time.Millisecond
+	muxLockTimeout            = 5 * time.Second
+	muxLockPoll               = 10 * time.Millisecond
 )
 
 // MuxManager supervises lazy per-workspace hexomuxd instances addressed by mux_id.
@@ -142,7 +144,7 @@ func (m *MuxManager) EnsureRunning(ctx context.Context, muxID string, ephemeral 
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := fsatomic.AcquireLock(lockPath, lockTimeout, lockPoll)
+	unlock, err := fsatomic.AcquireLock(lockPath, muxLockTimeout, muxLockPoll)
 	if err != nil {
 		return nil, err
 	}

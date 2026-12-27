@@ -21,7 +21,7 @@
 - Shell string construction for subprocess calls — always use `exec.CommandContext` with argument slices (Go)
 - Inline tmux command construction — all tmux interaction goes through `internal/tmux/` (Go)
 - Polling from the client — use the SSE stream, not `setInterval` + fetch
-- Database/ORM/migration imports — this project has no database by constitution
+- Database/ORM/migration imports — database servers, ORMs, and migration frameworks are banned by constitution; the sole narrow carve-out is pure-Go embedded SQLite (`modernc.org/sqlite`, WAL + `synchronous=FULL`) exclusively inside `internal/gridstore` for `$XDG_STATE_HOME/hexokit/grid/state.db`
 - Adding routes without explicit spec justification
 - Comment narration — comments must state constraints the code can't show (invariants, cross-file contracts, non-obvious "why"); never narrate the next line, mirror sibling code, address the reviewer ("this preserves X"), or cite change IDs / PR numbers (git history owns provenance)
 

@@ -1,16 +1,18 @@
 package gridstore
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
 func TestStoreCASExternalWriteIdempotencyAndCorruptSafety(t *testing.T) {
 	store := NewStore(t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
 	wsID := NewWorkspaceID()
 	doc := newTestWorkspace(wsID)
 
@@ -81,18 +83,28 @@ func TestStoreCASExternalWriteIdempotencyAndCorruptSafety(t *testing.T) {
 		t.Fatalf("expected *RevConflictError(current=2), got %v", err)
 	}
 
-	// External direct edit on disk (rev=7) wins on next read and mutation.
-	wsPath := filepath.Join(store.Dir(), "workspaces", wsID+".json")
+	// External direct SQLite write (rev=7) wins on next read and mutation.
 	extDoc, err := store.ReadWorkspace(wsID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	extDoc.Rev = 7
 	extDoc.Name = "ExternalEdit"
-	rawExt, _ := json.MarshalIndent(extDoc, "", "  ")
-	if err := os.WriteFile(wsPath, rawExt, 0o600); err != nil {
+	rawExt, _ := json.Marshal(extDoc)
+	extDSN, err := sqliteDSN(store.DBPath())
+	if err != nil {
 		t.Fatal(err)
 	}
+	extDB, err := sql.Open("sqlite", extDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extDB.Exec(`UPDATE workspaces SET rev = ?, name = ?, doc_json = ? WHERE id = ?`,
+		extDoc.Rev, extDoc.Name, string(rawExt), wsID); err != nil {
+		_ = extDB.Close()
+		t.Fatal(err)
+	}
+	_ = extDB.Close()
 
 	gotExt, err := store.ReadWorkspace(wsID)
 	if err != nil || gotExt.Rev != 7 || gotExt.Name != "ExternalEdit" {
@@ -120,15 +132,22 @@ func TestStoreCASExternalWriteIdempotencyAndCorruptSafety(t *testing.T) {
 		}
 		curRev = next.Rev
 	}
-	idemPath := filepath.Join(store.Dir(), "idempotency", wsID+".json")
-	ring, err := loadIdempotencyRing(idemPath)
-	if err != nil || len(ring.Entries) != IdempotencyRingCap {
-		t.Fatalf("idempotency ring len = %d, want %d (err=%v)", len(ring.Entries), IdempotencyRingCap, err)
+	var ringCount int
+	if err := store.withReadTx(func(ctx context.Context, tx *sql.Tx) error {
+		var cerr error
+		ringCount, cerr = countIdempotencyTx(ctx, tx, wsID)
+		return cerr
+	}); err != nil || ringCount != IdempotencyRingCap {
+		t.Fatalf("idempotency ring len = %d, want %d (err=%v)", ringCount, IdempotencyRingCap, err)
 	}
 
-	// Corrupt JSON must return *CorruptError and NEVER be overwritten.
-	corruptBytes := []byte(`{"schema_version":1,"broken":`)
-	if err := os.WriteFile(wsPath, corruptBytes, 0o600); err != nil {
+	// Corrupt doc_json must return *CorruptError and NEVER be overwritten.
+	corruptJSON := `{"schema_version":1,"broken":`
+	db, err := store.ensureOpen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE workspaces SET doc_json = ? WHERE id = ?`, corruptJSON, wsID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.ReadWorkspace(wsID); err == nil {
@@ -144,15 +163,43 @@ func TestStoreCASExternalWriteIdempotencyAndCorruptSafety(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected CorruptError on MutateWorkspace")
 	}
-	stillCorrupt, _ := os.ReadFile(wsPath)
+	var storedRaw string
+	if err := db.QueryRow(`SELECT doc_json FROM workspaces WHERE id = ?`, wsID).Scan(&storedRaw); err != nil {
+		t.Fatal(err)
+	}
+	if storedRaw != corruptJSON {
+		t.Fatalf("corrupt doc_json was overwritten: %q", storedRaw)
+	}
+
+	// Corrupt state.db file bytes on fresh open must return *CorruptError and NEVER be overwritten.
+	_ = store.Close()
+	corruptBytes := []byte("not-a-sqlite-database-header")
+	if err := os.WriteFile(store.DBPath(), corruptBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := NewStore(store.Dir())
+	t.Cleanup(func() { _ = fresh.Close() })
+	if _, err := fresh.ReadWorkspace(wsID); err == nil {
+		t.Fatal("expected CorruptError on corrupt state.db")
+	} else {
+		var ce *CorruptError
+		if !errors.As(err, &ce) || ce.Path != fresh.DBPath() {
+			t.Fatalf("expected *CorruptError(%s), got %T (%v)", fresh.DBPath(), err, err)
+		}
+	}
+	stillCorrupt, _ := os.ReadFile(fresh.DBPath())
 	if string(stillCorrupt) != string(corruptBytes) {
-		t.Fatalf("corrupt file was overwritten: %q", stillCorrupt)
+		t.Fatalf("corrupt state.db was overwritten: %q", stillCorrupt)
 	}
 }
 
 func TestClosedUndoRingCapAndOrder(t *testing.T) {
 	store := NewStore(t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
 	wsID := NewWorkspaceID()
+	if _, _, _, err := store.CreateWorkspace(newTestWorkspace(wsID), 0, OpSpec{}); err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
 
 	for i := 0; i < ClosedRingCap+4; i++ {
 		_, err := store.PushClosed(wsID, ClosedEntry{

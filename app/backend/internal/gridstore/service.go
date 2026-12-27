@@ -18,7 +18,7 @@ const (
 	serviceTimeout         = 8 * time.Second
 )
 
-// Service orchestrates durable plain-file Store mutations, lazy hexomuxd
+// Service orchestrates durable Store mutations, lazy hexomuxd
 // spawning/control, and live reconciliation.
 type Service struct {
 	store         *Store
@@ -46,8 +46,16 @@ func NewService(store *Store, mux *MuxManager, opts ServiceOptions) *Service {
 	}
 }
 
-// Store returns the underlying plain-file Store.
+// Store returns the underlying Store.
 func (sv *Service) Store() *Store { return sv.store }
+
+// Close checkpoints and closes the underlying Store.
+func (sv *Service) Close() error {
+	if sv == nil || sv.store == nil {
+		return nil
+	}
+	return sv.store.Close()
+}
 
 // CreateWorkspaceReq creates a new workspace (empty by default, zero hexomuxd spawned).
 type CreateWorkspaceReq struct {
@@ -363,29 +371,15 @@ func (sv *Service) CreateTab(ctx context.Context, wsIDOrSlug string, req CreateT
 }
 
 func (sv *Service) checkCreateTabReplay(wsID string, op OpSpec) (WorkspaceDoc, Tab, bool, error) {
-	if op.OpID == "" {
-		return WorkspaceDoc{}, Tab{}, false, nil
-	}
-	idemPath, err := sv.store.workspaceIdempotencyPath(wsID)
-	if err != nil {
+	resBytes, found, err := sv.store.CheckOpReplay(wsID, op)
+	if err != nil || !found {
 		return WorkspaceDoc{}, Tab{}, false, err
-	}
-	ring, err := loadIdempotencyRing(idemPath)
-	if err != nil {
-		return WorkspaceDoc{}, Tab{}, false, err
-	}
-	prev, found := ring.find(op.OpID)
-	if !found {
-		return WorkspaceDoc{}, Tab{}, false, nil
-	}
-	if prev.Digest != op.Digest {
-		return WorkspaceDoc{}, Tab{}, false, &IdempotencyConflictError{OpID: op.OpID}
 	}
 	var decoded struct {
 		Workspace WorkspaceDoc `json:"workspace"`
 		Tab       Tab          `json:"tab"`
 	}
-	if uerr := json.Unmarshal(prev.ResultJSON, &decoded); uerr == nil && decoded.Tab.ID != "" {
+	if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Tab.ID != "" {
 		return decoded.Workspace, decoded.Tab, true, nil
 	}
 	return WorkspaceDoc{}, Tab{}, false, nil
@@ -524,22 +518,15 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 	}
 	op := OpSpec{OpID: req.OpID, Digest: digest}
 
-	if op.OpID != "" {
-		if idemPath, ierr := sv.store.workspaceIdempotencyPath(wsID); ierr == nil {
-			if ring, rerr := loadIdempotencyRing(idemPath); rerr == nil {
-				if prev, found := ring.find(op.OpID); found {
-					if prev.Digest != op.Digest {
-						return WorkspaceDoc{}, Surface{}, false, &IdempotencyConflictError{OpID: op.OpID}
-					}
-					var decoded struct {
-						Workspace WorkspaceDoc `json:"workspace"`
-						Surface   Surface      `json:"surface"`
-					}
-					if uerr := json.Unmarshal(prev.ResultJSON, &decoded); uerr == nil && decoded.Surface.ID != "" {
-						return decoded.Workspace, decoded.Surface, true, nil
-					}
-				}
-			}
+	if resBytes, found, rerr := sv.store.CheckOpReplay(wsID, op); rerr != nil {
+		return WorkspaceDoc{}, Surface{}, false, rerr
+	} else if found {
+		var decoded struct {
+			Workspace WorkspaceDoc `json:"workspace"`
+			Surface   Surface      `json:"surface"`
+		}
+		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Surface.ID != "" {
+			return decoded.Workspace, decoded.Surface, true, nil
 		}
 	}
 
@@ -676,58 +663,60 @@ func (sv *Service) CloseSurface(ctx context.Context, wsIDOrSlug, surfaceID strin
 		return WorkspaceDoc{}, false, err
 	}
 
-	var closedSfc Surface
-	var closedRes Resource
 	var termToClose *TerminalResource
 
-	doc, _, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
-		sfc, ok := d.Surfaces[surfaceID]
-		if !ok {
-			return nil, ErrNotFound
-		}
-		res := d.Resources[sfc.ResourceID]
-		closedSfc = sfc
-		closedRes = res
+	doc, _, _, replay, err := sv.store.MutateWorkspaceWithClosed(
+		wsID,
+		req.ExpectedRev,
+		OpSpec{OpID: req.OpID, Digest: digest},
+		"",
+		func(d *WorkspaceDoc) ([]byte, *ClosedEntry, error) {
+			termToClose = nil
+			sfc, ok := d.Surfaces[surfaceID]
+			if !ok {
+				return nil, nil, ErrNotFound
+			}
+			res := d.Resources[sfc.ResourceID]
 
-		for _, tabID := range d.TabOrder {
-			tab := d.Tabs[tabID]
-			removed, derr := DetachSurface(&tab, surfaceID)
-			if derr != nil {
-				return nil, derr
+			for _, tabID := range d.TabOrder {
+				tab := d.Tabs[tabID]
+				removed, derr := DetachSurface(&tab, surfaceID)
+				if derr != nil {
+					return nil, nil, derr
+				}
+				if removed {
+					d.Tabs[tabID] = tab
+					break
+				}
 			}
-			if removed {
-				d.Tabs[tabID] = tab
-				break
-			}
-		}
-		delete(d.Surfaces, surfaceID)
+			delete(d.Surfaces, surfaceID)
 
-		//exhaustive:enforce
-		switch mode {
-		case CloseDetach:
-			// Keep Resource in d.Resources and keep PTY running.
-		case CloseTerminate:
-			delete(d.Resources, sfc.ResourceID)
-			if res.Kind == SurfaceTerminal && res.Terminal != nil {
-				tr := *res.Terminal
-				termToClose = &tr
+			var closedEntry *ClosedEntry
+			//exhaustive:enforce
+			switch mode {
+			case CloseDetach:
+				// Keep Resource in d.Resources and keep PTY running.
+			case CloseTerminate:
+				delete(d.Resources, sfc.ResourceID)
+				if res.Kind == SurfaceTerminal && res.Terminal != nil {
+					tr := *res.Terminal
+					termToClose = &tr
+				}
+				closedEntry = &ClosedEntry{
+					Kind:      ClosedSurface,
+					Surfaces:  []Surface{sfc},
+					Resources: []Resource{res},
+				}
 			}
-		}
-		return nil, nil
-	})
+			return nil, closedEntry, nil
+		},
+	)
 	if err != nil {
 		return WorkspaceDoc{}, false, err
 	}
 
-	if !replay && mode == CloseTerminate {
-		if termToClose != nil {
-			sv.bestEffortCloseTerminal(ctx, *termToClose)
-		}
-		_, _ = sv.store.PushClosed(wsID, ClosedEntry{
-			Kind:      ClosedSurface,
-			Surfaces:  []Surface{closedSfc},
-			Resources: []Resource{closedRes},
-		})
+	if !replay && mode == CloseTerminate && termToClose != nil {
+		sv.bestEffortCloseTerminal(ctx, *termToClose)
 	}
 	return doc, replay, nil
 }
@@ -753,53 +742,67 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 		return WorkspaceDoc{}, false, err
 	}
 
-	var closedTab Tab
-	var closedSurfaces []Surface
-	var closedResources []Resource
 	var termsToClose []TerminalResource
 
-	doc, _, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
-		tab, ok := d.Tabs[tabID]
-		if !ok {
-			return nil, ErrNotFound
-		}
-		closedTab = tab
-		closedSurfaces = nil
-		closedResources = nil
-		termsToClose = nil
-
-		for _, sfcID := range DFSSurfaces(tab.Layout) {
-			sfc, ok := d.Surfaces[sfcID]
+	doc, _, _, replay, err := sv.store.MutateWorkspaceWithClosed(
+		wsID,
+		req.ExpectedRev,
+		OpSpec{OpID: req.OpID, Digest: digest},
+		"",
+		func(d *WorkspaceDoc) ([]byte, *ClosedEntry, error) {
+			tab, ok := d.Tabs[tabID]
 			if !ok {
-				continue
+				return nil, nil, ErrNotFound
 			}
-			closedSurfaces = append(closedSurfaces, sfc)
-			if res, rok := d.Resources[sfc.ResourceID]; rok {
-				closedResources = append(closedResources, res)
-				//exhaustive:enforce
-				switch mode {
-				case CloseDetach:
-					// Keep Resource unattached and PTY alive.
-				case CloseTerminate:
-					delete(d.Resources, sfc.ResourceID)
-					if res.Kind == SurfaceTerminal && res.Terminal != nil {
-						termsToClose = append(termsToClose, *res.Terminal)
+			var closedSurfaces []Surface
+			var closedResources []Resource
+			termsToClose = nil
+
+			for _, sfcID := range DFSSurfaces(tab.Layout) {
+				sfc, ok := d.Surfaces[sfcID]
+				if !ok {
+					continue
+				}
+				closedSurfaces = append(closedSurfaces, sfc)
+				if res, rok := d.Resources[sfc.ResourceID]; rok {
+					closedResources = append(closedResources, res)
+					//exhaustive:enforce
+					switch mode {
+					case CloseDetach:
+						// Keep Resource unattached and PTY alive.
+					case CloseTerminate:
+						delete(d.Resources, sfc.ResourceID)
+						if res.Kind == SurfaceTerminal && res.Terminal != nil {
+							termsToClose = append(termsToClose, *res.Terminal)
+						}
 					}
 				}
+				delete(d.Surfaces, sfcID)
 			}
-			delete(d.Surfaces, sfcID)
-		}
 
-		delete(d.Tabs, tabID)
-		filtered := make([]string, 0, len(d.TabOrder))
-		for _, id := range d.TabOrder {
-			if id != tabID {
-				filtered = append(filtered, id)
+			delete(d.Tabs, tabID)
+			filtered := make([]string, 0, len(d.TabOrder))
+			for _, id := range d.TabOrder {
+				if id != tabID {
+					filtered = append(filtered, id)
+				}
 			}
-		}
-		d.TabOrder = filtered
-		return nil, nil
-	})
+			d.TabOrder = filtered
+
+			var closedEntry *ClosedEntry
+			if mode == CloseTerminate {
+				tabCopy := tab
+				closedEntry = &ClosedEntry{
+					Kind:      ClosedTab,
+					TabID:     tabID,
+					Tab:       &tabCopy,
+					Surfaces:  closedSurfaces,
+					Resources: closedResources,
+				}
+			}
+			return nil, closedEntry, nil
+		},
+	)
 	if err != nil {
 		return WorkspaceDoc{}, false, err
 	}
@@ -808,13 +811,6 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 		for _, tr := range termsToClose {
 			sv.bestEffortCloseTerminal(ctx, tr)
 		}
-		_, _ = sv.store.PushClosed(wsID, ClosedEntry{
-			Kind:      ClosedTab,
-			TabID:     tabID,
-			Tab:       &closedTab,
-			Surfaces:  closedSurfaces,
-			Resources: closedResources,
-		})
 	}
 	return doc, replay, nil
 }
@@ -904,22 +900,15 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 	}
 	op := OpSpec{OpID: req.OpID, Digest: digest}
 
-	if op.OpID != "" {
-		if idemPath, ierr := sv.store.workspaceIdempotencyPath(wsID); ierr == nil {
-			if ring, rerr := loadIdempotencyRing(idemPath); rerr == nil {
-				if prev, found := ring.find(op.OpID); found {
-					if prev.Digest != op.Digest {
-						return WorkspaceDoc{}, ReconciledTerminal{}, false, &IdempotencyConflictError{OpID: op.OpID}
-					}
-					var decoded struct {
-						Workspace WorkspaceDoc       `json:"workspace"`
-						Terminal  ReconciledTerminal `json:"terminal"`
-					}
-					if uerr := json.Unmarshal(prev.ResultJSON, &decoded); uerr == nil && decoded.Terminal.TerminalID != 0 {
-						return decoded.Workspace, decoded.Terminal, true, nil
-					}
-				}
-			}
+	if resBytes, found, rerr := sv.store.CheckOpReplay(wsID, op); rerr != nil {
+		return WorkspaceDoc{}, ReconciledTerminal{}, false, rerr
+	} else if found {
+		var decoded struct {
+			Workspace WorkspaceDoc       `json:"workspace"`
+			Terminal  ReconciledTerminal `json:"terminal"`
+		}
+		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Terminal.TerminalID != 0 {
+			return decoded.Workspace, decoded.Terminal, true, nil
 		}
 	}
 
@@ -1230,7 +1219,7 @@ type ReopenClosedReq struct {
 	TargetTabID string `json:"target_tab_id,omitempty"`
 }
 
-// ReopenClosed restores a ClosedEntry from grid/closed/<ws_id>/ into the workspace.
+// ReopenClosed restores a ClosedEntry from state.db into the workspace.
 func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string, req ReopenClosedReq) (WorkspaceDoc, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -1246,21 +1235,14 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 	}
 	op := OpSpec{OpID: req.OpID, Digest: digest}
 
-	// Check idempotency BEFORE LoadClosed so retries after DeleteClosed replay cleanly
+	// Check idempotency BEFORE LoadClosed so retries after closed-row delete replay cleanly
 	// without failing with ErrNotFound or spawning duplicate hexomuxd terminals.
-	if op.OpID != "" {
-		if idemPath, ierr := sv.store.workspaceIdempotencyPath(wsID); ierr == nil {
-			if ring, rerr := loadIdempotencyRing(idemPath); rerr == nil {
-				if prev, found := ring.find(op.OpID); found {
-					if prev.Digest != op.Digest {
-						return WorkspaceDoc{}, false, &IdempotencyConflictError{OpID: op.OpID}
-					}
-					var decoded WorkspaceDoc
-					if uerr := json.Unmarshal(prev.ResultJSON, &decoded); uerr == nil && decoded.ID != "" {
-						return decoded, true, nil
-					}
-				}
-			}
+	if resBytes, found, rerr := sv.store.CheckOpReplay(wsID, op); rerr != nil {
+		return WorkspaceDoc{}, false, rerr
+	} else if found {
+		var decoded WorkspaceDoc
+		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.ID != "" {
+			return decoded, true, nil
 		}
 	}
 
@@ -1306,50 +1288,56 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		newResources[oldRes.ID] = resCopy
 	}
 
-	doc, resBytes, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, op, func(d *WorkspaceDoc) ([]byte, error) {
-		sfcIDMap := make(map[string]string, len(entry.Surfaces))
-		for _, oldSfc := range entry.Surfaces {
-			newRes := newResources[oldSfc.ResourceID]
-			newSfcID := NewSurfaceID()
-			sfcIDMap[oldSfc.ID] = newSfcID
-			d.Resources[newRes.ID] = newRes
-			d.Surfaces[newSfcID] = Surface{
-				ID:         newSfcID,
-				Kind:       oldSfc.Kind,
-				ResourceID: newRes.ID,
-				Title:      oldSfc.Title,
-			}
-		}
-
-		if entry.Kind == ClosedTab && entry.Tab != nil {
-			newTab := *entry.Tab
-			newTab.ID = NewTabID()
-			if newTab.Layout != nil {
-				newTab.Layout = remapLayoutIDs(newTab.Layout, sfcIDMap, &newTab.FocusedStackID, entry.Tab.FocusedStackID)
-			}
-			d.Tabs[newTab.ID] = newTab
-			d.TabOrder = append(d.TabOrder, newTab.ID)
-		} else if len(entry.Surfaces) > 0 {
-			targetTabID := req.TargetTabID
-			if targetTabID == "" && len(d.TabOrder) > 0 {
-				targetTabID = d.TabOrder[0]
-			}
-			tab, ok := d.Tabs[targetTabID]
-			if !ok {
-				newTabID := NewTabID()
-				tab = Tab{ID: newTabID, Title: "Reopened"}
-				d.TabOrder = append(d.TabOrder, newTabID)
-				targetTabID = newTabID
-			}
+	doc, resBytes, _, replay, err := sv.store.MutateWorkspaceWithClosed(
+		wsID,
+		req.ExpectedRev,
+		op,
+		closedID,
+		func(d *WorkspaceDoc) ([]byte, *ClosedEntry, error) {
+			sfcIDMap := make(map[string]string, len(entry.Surfaces))
 			for _, oldSfc := range entry.Surfaces {
-				if err := InsertIntoStack(&tab, "", sfcIDMap[oldSfc.ID], -1); err != nil {
-					return nil, err
+				newRes := newResources[oldSfc.ResourceID]
+				newSfcID := NewSurfaceID()
+				sfcIDMap[oldSfc.ID] = newSfcID
+				d.Resources[newRes.ID] = newRes
+				d.Surfaces[newSfcID] = Surface{
+					ID:         newSfcID,
+					Kind:       oldSfc.Kind,
+					ResourceID: newRes.ID,
+					Title:      oldSfc.Title,
 				}
 			}
-			d.Tabs[targetTabID] = tab
-		}
-		return nil, nil
-	})
+
+			if entry.Kind == ClosedTab && entry.Tab != nil {
+				newTab := *entry.Tab
+				newTab.ID = NewTabID()
+				if newTab.Layout != nil {
+					newTab.Layout = remapLayoutIDs(newTab.Layout, sfcIDMap, &newTab.FocusedStackID, entry.Tab.FocusedStackID)
+				}
+				d.Tabs[newTab.ID] = newTab
+				d.TabOrder = append(d.TabOrder, newTab.ID)
+			} else if len(entry.Surfaces) > 0 {
+				targetTabID := req.TargetTabID
+				if targetTabID == "" && len(d.TabOrder) > 0 {
+					targetTabID = d.TabOrder[0]
+				}
+				tab, ok := d.Tabs[targetTabID]
+				if !ok {
+					newTabID := NewTabID()
+					tab = Tab{ID: newTabID, Title: "Reopened"}
+					d.TabOrder = append(d.TabOrder, newTabID)
+					targetTabID = newTabID
+				}
+				for _, oldSfc := range entry.Surfaces {
+					if err := InsertIntoStack(&tab, "", sfcIDMap[oldSfc.ID], -1); err != nil {
+						return nil, nil, err
+					}
+				}
+				d.Tabs[targetTabID] = tab
+			}
+			return nil, nil, nil
+		},
+	)
 	if err != nil {
 		for _, tr := range spawned {
 			sv.bestEffortCloseTerminal(ctx, tr)
@@ -1366,7 +1354,6 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		}
 		return doc, true, nil
 	}
-	_ = sv.store.DeleteClosed(wsID, closedID)
 	return doc, false, nil
 }
 
