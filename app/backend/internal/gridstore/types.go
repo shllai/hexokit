@@ -281,3 +281,77 @@ func ParseStoreHealth(s string) (StoreHealth, error) {
 		return "", fmt.Errorf("%w: unknown store health %q", ErrInvalidEnum, s)
 	}
 }
+
+// LayoutAction identifies a mutation action on POST /api/grid/workspaces/{wsId}/layout.
+type LayoutAction string
+
+const (
+	LayoutActionFocusStack      LayoutAction = "focus_stack"
+	LayoutActionSelectSurface   LayoutAction = "select_surface"
+	LayoutActionReorderStack    LayoutAction = "reorder_stack"
+	LayoutActionSetSplitWeights LayoutAction = "set_split_weights"
+)
+
+// String returns the canonical wire string.
+func (a LayoutAction) String() string {
+	//exhaustive:enforce
+	switch a {
+	case LayoutActionFocusStack:
+		return "focus_stack"
+	case LayoutActionSelectSurface:
+		return "select_surface"
+	case LayoutActionReorderStack:
+		return "reorder_stack"
+	case LayoutActionSetSplitWeights:
+		return "set_split_weights"
+	}
+	return string(a)
+}
+
+// ParseLayoutAction parses a canonical LayoutAction string.
+func ParseLayoutAction(s string) (LayoutAction, error) {
+	switch s {
+	case string(LayoutActionFocusStack):
+		return LayoutActionFocusStack, nil
+	case string(LayoutActionSelectSurface):
+		return LayoutActionSelectSurface, nil
+	case string(LayoutActionReorderStack):
+		return LayoutActionReorderStack, nil
+	case string(LayoutActionSetSplitWeights):
+		return LayoutActionSetSplitWeights, nil
+	default:
+		return "", fmt.Errorf("%w: unknown layout action %q", ErrInvalidEnum, s)
+	}
+}
+
+// ClosedKind identifies the subject kind of a ClosedEntry in grid/closed/<ws_id>/.
+type ClosedKind string
+
+const (
+	ClosedTab     ClosedKind = "tab"
+	ClosedSurface ClosedKind = "surface"
+)
+
+// String returns the canonical wire string.
+func (k ClosedKind) String() string {
+	//exhaustive:enforce
+	switch k {
+	case ClosedTab:
+		return "tab"
+	case ClosedSurface:
+		return "surface"
+	}
+	return string(k)
+}
+
+// ParseClosedKind parses a canonical ClosedKind string.
+func ParseClosedKind(s string) (ClosedKind, error) {
+	switch s {
+	case string(ClosedTab):
+		return ClosedTab, nil
+	case string(ClosedSurface):
+		return ClosedSurface, nil
+	default:
+		return "", fmt.Errorf("%w: unknown closed kind %q", ErrInvalidEnum, s)
+	}
+}

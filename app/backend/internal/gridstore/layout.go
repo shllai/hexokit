@@ -378,15 +378,24 @@ func MoveSurface(doc *WorkspaceDoc, surfaceID, targetTabID, targetStackID string
 	}
 
 	var sourceTabID string
+	var srcStack *LayoutNode
 	for _, tabID := range doc.TabOrder {
 		tab := doc.Tabs[tabID]
-		if FindSurfaceStack(tab.Layout, surfaceID) != nil {
+		if st := FindSurfaceStack(tab.Layout, surfaceID); st != nil {
 			sourceTabID = tabID
+			srcStack = st
 			break
 		}
 	}
 	if sourceTabID == "" {
 		return fmt.Errorf("%w: surface %s is not placed in any tab", ErrLayoutNotFound, surfaceID)
+	}
+
+	// Moving the sole surface in a stack back to its own stack is a no-op
+	// (detaching first would prune targetStackID and fail with ErrLayoutNotFound).
+	if sourceTabID == targetTabID && len(srcStack.SurfaceIDs) == 1 &&
+		(targetStackID == srcStack.ID || (targetStackID == "" && targetTab.FocusedStackID == srcStack.ID)) {
+		return ValidateWorkspace(*doc)
 	}
 
 	srcTab := doc.Tabs[sourceTabID]

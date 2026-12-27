@@ -3,6 +3,7 @@ package autopilot
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -37,12 +38,17 @@ func TestGridSpawnerPreservesGroupAndPlanDone(t *testing.T) {
 	}
 
 	store := gridstore.NewStore(t.TempDir())
-	muxDir := t.TempDir()
+	muxDir, err := os.MkdirTemp("", "ap-mux-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	muxMgr := gridstore.NewMuxManager(muxDir, "")
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
 
 	wsID := gridstore.NewWorkspaceID()
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
+	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		Rev:           1,
 		UpdatedAt:     time.Now().UTC(),
@@ -86,12 +92,6 @@ func TestGridSpawnerPreservesGroupAndPlanDone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GridSpawner.Spawn: %v", err)
 	}
-	t.Cleanup(func() {
-		_, _, _ = svc.CloseTab(context.Background(), wsID, res.WindowID, gridstore.CloseReq{
-			ExpectedRev: 2,
-			Mode:        string(gridstore.CloseTerminate),
-		})
-	})
 
 	if openedRes.WindowID != res.WindowID || res.Session != "plan-grid" || res.WorktreePath != wtDir || res.Branch != "261227-ccfm-grid" {
 		t.Fatalf("unexpected SpawnResult: %+v", res)

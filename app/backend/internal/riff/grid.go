@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -446,7 +445,7 @@ func readGitBranch(ctx context.Context, dir string) string {
 		return ""
 	}
 	b := strings.TrimSpace(string(out))
-	if errors.Is(err, context.DeadlineExceeded) || b == "HEAD" {
+	if b == "HEAD" {
 		return ""
 	}
 	return b

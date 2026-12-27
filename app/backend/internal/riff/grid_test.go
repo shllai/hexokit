@@ -2,6 +2,7 @@ package riff
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"testing"
 	"time"
@@ -15,11 +16,16 @@ func TestSpawnGridMultiTerminalSplitTab(t *testing.T) {
 	}
 
 	store := gridstore.NewStore(t.TempDir())
-	muxDir := t.TempDir()
+	muxDir, err := os.MkdirTemp("", "rf-mux-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	muxMgr := gridstore.NewMuxManager(muxDir, "")
 
 	wsID := gridstore.NewWorkspaceID()
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
+	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		Rev:           1,
 		UpdatedAt:     time.Now().UTC(),
@@ -62,17 +68,6 @@ func TestSpawnGridMultiTerminalSplitTab(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnGrid: %v", err)
 	}
-	t.Cleanup(func() {
-		c, cerr := muxMgr.DialExisting(context.Background(), wsID)
-		if cerr == nil {
-			defer c.Close()
-			if list, lerr := c.ListTerminals(context.Background()); lerr == nil {
-				for _, tm := range list {
-					_ = c.CloseTerminal(context.Background(), tm.Ref, true)
-				}
-			}
-		}
-	})
 
 	if len(res.TerminalIDs) != 2 || len(res.SurfaceIDs) != 2 || res.Branch != "feat/grid-riff" {
 		t.Fatalf("unexpected GridResult: %+v", res)

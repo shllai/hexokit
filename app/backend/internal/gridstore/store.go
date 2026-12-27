@@ -342,11 +342,35 @@ func (s *Store) MutateHost(
 
 // MutateWorkspace executes an atomic locked CAS mutation on <ws_id>.json with
 // idempotency checking before CAS, external-writes-win fresh reads, and
-// WriteFileSync durability before returning.
+// WriteFileSync durability before returning. Metadata changes affecting host.json
+// (Slug, Name, MuxID) must use MutateWorkspaceWithHost.
 func (s *Store) MutateWorkspace(
 	wsID string,
 	expectedRev int64,
 	op OpSpec,
+	fn func(*WorkspaceDoc) ([]byte, error),
+) (WorkspaceDoc, []byte, bool, error) {
+	return s.mutateWorkspace(wsID, expectedRev, op, false, fn)
+}
+
+// MutateWorkspaceWithHost executes an atomic locked CAS mutation on <ws_id>.json
+// coordinated with host.json (locking host.json.lock -> <ws_id>.json.lock in fixed
+// order) so slug collisions are rejected before <ws_id>.json is written and
+// host.json stays consistent on every return.
+func (s *Store) MutateWorkspaceWithHost(
+	wsID string,
+	expectedRev int64,
+	op OpSpec,
+	fn func(*WorkspaceDoc) ([]byte, error),
+) (WorkspaceDoc, []byte, bool, error) {
+	return s.mutateWorkspace(wsID, expectedRev, op, true, fn)
+}
+
+func (s *Store) mutateWorkspace(
+	wsID string,
+	expectedRev int64,
+	op OpSpec,
+	withHost bool,
 	fn func(*WorkspaceDoc) ([]byte, error),
 ) (WorkspaceDoc, []byte, bool, error) {
 	wsPath, err := s.workspacePath(wsID)
@@ -368,6 +392,17 @@ func (s *Store) MutateWorkspace(
 	}
 	if err := s.EnsureDirs(); err != nil {
 		return WorkspaceDoc{}, nil, false, err
+	}
+
+	// Fixed global lock order: host.json.lock (when coordinating host summary)
+	// before <ws_id>.json.lock.
+	if withHost {
+		unlockHost, err := fsatomic.AcquireLock(s.hostLockPath(), lockTimeout, lockPoll)
+		if err != nil {
+			return WorkspaceDoc{}, nil, false, err
+		}
+		defer unlockHost()
+		_ = fsatomic.CleanTempFiles(s.hostPath())
 	}
 
 	unlock, err := fsatomic.AcquireLock(wsLock, lockTimeout, lockPoll)
@@ -418,6 +453,42 @@ func (s *Store) MutateWorkspace(
 		return WorkspaceDoc{}, nil, false, err
 	}
 
+	summaryChanged := next.Slug != current.Slug || next.Name != current.Name || next.MuxID != current.MuxID
+	if summaryChanged && !withHost {
+		return WorkspaceDoc{}, nil, false, fmt.Errorf("%w: workspace summary change requires MutateWorkspaceWithHost", ErrValidation)
+	}
+
+	var nextHostBytes []byte
+	if withHost && summaryChanged {
+		host, herr := s.ReadHost()
+		if herr != nil {
+			return WorkspaceDoc{}, nil, false, herr
+		}
+		for otherID, other := range host.Workspaces {
+			if otherID != next.ID && other.Slug == next.Slug {
+				return WorkspaceDoc{}, nil, false, fmt.Errorf("%w: %q", ErrDuplicateSlug, next.Slug)
+			}
+		}
+		if _, ok := host.Workspaces[next.ID]; ok {
+			nextHost := cloneHost(host)
+			nextHost.Workspaces[next.ID] = WorkspaceSummary{
+				ID:    next.ID,
+				Slug:  next.Slug,
+				Name:  next.Name,
+				MuxID: next.MuxID,
+			}
+			nextHost.Rev = host.Rev + 1
+			nextHost.UpdatedAt = next.UpdatedAt
+			if err := ValidateHost(nextHost); err != nil {
+				return WorkspaceDoc{}, nil, false, err
+			}
+			nextHostBytes, err = json.MarshalIndent(nextHost, "", "  ")
+			if err != nil {
+				return WorkspaceDoc{}, nil, false, fmt.Errorf("marshal host.json: %w", err)
+			}
+		}
+	}
+
 	docBytes, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return WorkspaceDoc{}, nil, false, fmt.Errorf("marshal workspace %s: %w", wsID, err)
@@ -441,43 +512,12 @@ func (s *Store) MutateWorkspace(
 	if err := fsatomic.WriteFileSync(wsPath, docBytes, fileMode); err != nil {
 		return WorkspaceDoc{}, nil, false, fmt.Errorf("write workspace %s: %w", wsID, err)
 	}
-
-	// Keep host.json summary in sync if slug, name, or mux_id changed.
-	if next.Slug != current.Slug || next.Name != current.Name || next.MuxID != current.MuxID {
-		_ = s.syncHostSummary(WorkspaceSummary{
-			ID:    next.ID,
-			Slug:  next.Slug,
-			Name:  next.Name,
-			MuxID: next.MuxID,
-		})
+	if nextHostBytes != nil {
+		if err := fsatomic.WriteFileSync(s.hostPath(), nextHostBytes, fileMode); err != nil {
+			return WorkspaceDoc{}, nil, false, fmt.Errorf("write host.json: %w", err)
+		}
 	}
 	return next, resBytes, false, nil
-}
-
-func (s *Store) syncHostSummary(summary WorkspaceSummary) error {
-	unlock, err := fsatomic.AcquireLock(s.hostLockPath(), lockTimeout, lockPoll)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	host, err := s.ReadHost()
-	if err != nil {
-		return err
-	}
-	if _, ok := host.Workspaces[summary.ID]; !ok {
-		return nil
-	}
-	host.Workspaces[summary.ID] = summary
-	host.Rev++
-	host.UpdatedAt = time.Now().UTC()
-	if err := ValidateHost(host); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(host, "", "  ")
-	if err != nil {
-		return err
-	}
-	return fsatomic.WriteFileSync(s.hostPath(), data, fileMode)
 }
 
 // CreateWorkspace atomically persists a new <ws_id>.json and registers it in host.json.

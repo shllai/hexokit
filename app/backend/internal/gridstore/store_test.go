@@ -156,7 +156,7 @@ func TestClosedUndoRingCapAndOrder(t *testing.T) {
 
 	for i := 0; i < ClosedRingCap+4; i++ {
 		_, err := store.PushClosed(wsID, ClosedEntry{
-			Kind:  "tab",
+			Kind:  ClosedTab,
 			TabID: NewTabID(),
 			Tab:   &Tab{ID: NewTabID(), Title: fmt.Sprintf("closed-%d", i)},
 		})

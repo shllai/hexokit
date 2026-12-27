@@ -2,6 +2,7 @@ package gridstore
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,7 +94,7 @@ func ImportTmuxSnapshot(store *Store, snap *snapshot.Snapshot, opts ImportTmuxOp
 			if existingTabID, dup := windowToTab[win.ID]; dup && win.ID != "" {
 				if tagName != "" {
 					existing := doc.Tabs[existingTabID]
-					if !containsString(existing.Tags, tagName) {
+					if !slices.Contains(existing.Tags, tagName) {
 						existing.Tags = append(existing.Tags, tagName)
 						doc.Tabs[existingTabID] = existing
 					}
@@ -348,13 +349,4 @@ func parseLegacyNote(raw string) *TabNote {
 		return &TabNote{Text: raw, At: time.Now().Unix()}
 	}
 	return &TabNote{Text: text, At: at}
-}
-
-func containsString(slice []string, target string) bool {
-	for _, s := range slice {
-		if s == target {
-			return true
-		}
-	}
-	return false
 }

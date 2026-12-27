@@ -9,17 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
+	"sync"
 	"testing"
-	"time"
 
 	"hexokit/internal/gridstore"
 )
 
-func newTestGridAPI(t *testing.T) (http.Handler, *gridstore.Service, string) {
+func newTestGridAPI(t *testing.T) (http.Handler, *gridstore.Service, *gridstore.MuxManager) {
 	t.Helper()
 	muxDir, err := os.MkdirTemp("", "api-gmux-*")
 	if err != nil {
@@ -34,7 +30,7 @@ func newTestGridAPI(t *testing.T) (http.Handler, *gridstore.Service, string) {
 		Viewers: viewerLookupAdapter{reg: srv.HexomuxViewers()},
 	})
 	srv.SetGridService(svc)
-	return router, svc, muxDir
+	return router, svc, muxMgr
 }
 
 func doGridJSON(t *testing.T, router http.Handler, method, path string, body any) *httptest.ResponseRecorder {
@@ -61,7 +57,7 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 		t.Skip("hexomuxd not on PATH (run via just test-backend)")
 	}
 
-	router, svc, muxDir := newTestGridAPI(t)
+	router, svc, muxMgr := newTestGridAPI(t)
 
 	// 1. GET /api/grid/host starts empty
 	rec := doGridJSON(t, router, http.MethodGet, "/api/grid/host", nil)
@@ -89,18 +85,7 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 	}
 	wsID := createWSResp.Workspace.ID
 	t.Cleanup(func() {
-		if data, err := os.ReadFile(filepath.Join(muxDir, wsID, "hexomuxd.pid")); err == nil {
-			if pid, perr := strconv.Atoi(strings.TrimSpace(string(data))); perr == nil && pid > 0 {
-				_ = syscall.Kill(pid, syscall.SIGTERM)
-				deadline := time.Now().Add(2 * time.Second)
-				for time.Now().Before(deadline) {
-					if syscall.Kill(pid, 0) != nil {
-						break
-					}
-					time.Sleep(20 * time.Millisecond)
-				}
-			}
-		}
+		muxMgr.StopForTest(wsID)
 		_ = svc
 	})
 
@@ -251,4 +236,52 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 		t.Fatalf("delete workspace = %d: %s", recDel.Code, recDel.Body.String())
 	}
 	_ = tabBID
+}
+
+func TestGridAPI_ConcurrentLazyInitAndSlugCollision(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	router, srv := NewTestRouterWithRiffAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, nil, "test-host")
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			if idx%2 == 0 {
+				rec := doGridJSON(t, router, http.MethodGet, "/api/grid/host", nil)
+				if rec.Code != http.StatusOK {
+					t.Errorf("concurrent GET /api/grid/host = %d", rec.Code)
+				}
+			} else {
+				_ = srv.presetBindings()
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	// Create two workspaces and verify slug collision on POST /update returns 409.
+	rec1 := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces", map[string]any{
+		"expected_rev": 0, "slug": "alpha", "name": "Alpha",
+	})
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("create alpha = %d: %s", rec1.Code, rec1.Body.String())
+	}
+	rec2 := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces", map[string]any{
+		"expected_rev": 1, "slug": "beta", "name": "Beta",
+	})
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("create beta = %d: %s", rec2.Code, rec2.Body.String())
+	}
+	var ws2Resp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+	}
+	_ = json.Unmarshal(rec2.Body.Bytes(), &ws2Resp)
+
+	recCol := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+ws2Resp.Workspace.ID+"/update", map[string]any{
+		"expected_rev": ws2Resp.Workspace.Rev,
+		"slug":         "alpha",
+	})
+	if recCol.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on slug collision update, got %d: %s", recCol.Code, recCol.Body.String())
+	}
 }

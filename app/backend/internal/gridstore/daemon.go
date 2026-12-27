@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -248,4 +250,32 @@ func (m *MuxManager) resolveBinary() (string, error) {
 		return "", fmt.Errorf("gridstore: locate hexomuxd: %w", err)
 	}
 	return bin, nil
+}
+
+// StopForTest terminates the detached hexomuxd recorded in hexomuxd.pid for
+// muxID (used by test t.Cleanup hooks so no hexomuxd processes outlive tests).
+func (m *MuxManager) StopForTest(muxID string) {
+	stateDir, err := m.StateDir(muxID)
+	if err != nil {
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(stateDir, "hexomuxd.pid"))
+	if err != nil {
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(pid, 0) != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = syscall.Kill(pid, syscall.SIGKILL)
 }

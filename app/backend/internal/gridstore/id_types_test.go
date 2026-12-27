@@ -173,6 +173,29 @@ func TestClosedSetEnumsRoundTrip(t *testing.T) {
 	if _, err := ParseStoreHealth("bogus"); err == nil {
 		t.Fatal("expected error for bogus StoreHealth")
 	}
+
+	for _, a := range []LayoutAction{
+		LayoutActionFocusStack, LayoutActionSelectSurface,
+		LayoutActionReorderStack, LayoutActionSetSplitWeights,
+	} {
+		parsed, err := ParseLayoutAction(a.String())
+		if err != nil || parsed != a {
+			t.Fatalf("LayoutAction %q roundtrip = (%q, %v)", a, parsed, err)
+		}
+	}
+	if _, err := ParseLayoutAction("bogus"); err == nil {
+		t.Fatal("expected error for bogus LayoutAction")
+	}
+
+	for _, k := range []ClosedKind{ClosedTab, ClosedSurface} {
+		parsed, err := ParseClosedKind(k.String())
+		if err != nil || parsed != k {
+			t.Fatalf("ClosedKind %q roundtrip = (%q, %v)", k, parsed, err)
+		}
+	}
+	if _, err := ParseClosedKind("bogus"); err == nil {
+		t.Fatal("expected error for bogus ClosedKind")
+	}
 }
 
 func TestSchemaJSONRoundTrip(t *testing.T) {

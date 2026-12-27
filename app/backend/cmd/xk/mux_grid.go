@@ -492,7 +492,7 @@ func runMuxGridCapture(cmd *cobra.Command, target string, opts muxCaptureOpts) e
 		st := sc.State
 		statePtr = &st
 		if (st == string(tmux.AgentStateIdle) || st == string(tmux.AgentStateWaiting)) && sc.StateAt > 0 {
-			d := formatGridDuration(muxCaptureNowFn().Unix() - sc.StateAt)
+			d := tmux.FormatAgentDuration(muxCaptureNowFn().Unix() - sc.StateAt)
 			durPtr = &d
 		}
 	}
@@ -755,7 +755,7 @@ func runMuxGridPanes(cmd *cobra.Command, asJSON bool) error {
 			st := sc.State
 			statePtr = &st
 			if (st == string(tmux.AgentStateIdle) || st == string(tmux.AgentStateWaiting)) && sc.StateAt > 0 {
-				d := formatGridDuration(nowUnix - sc.StateAt)
+				d := tmux.FormatAgentDuration(nowUnix - sc.StateAt)
 				durPtr = &d
 			}
 		}
@@ -789,17 +789,4 @@ func runMuxGridPanes(cmd *cobra.Command, asJSON bool) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Session, r.Pane, r.WindowID, agent, r.Command, r.CWD)
 	}
 	return w.Flush()
-}
-
-func formatGridDuration(sec int64) string {
-	if sec < 0 {
-		sec = 0
-	}
-	if sec < 60 {
-		return fmt.Sprintf("%ds", sec)
-	}
-	if sec < 3600 {
-		return fmt.Sprintf("%dm", sec/60)
-	}
-	return fmt.Sprintf("%dh", sec/3600)
 }

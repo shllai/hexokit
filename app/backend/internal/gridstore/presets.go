@@ -109,27 +109,3 @@ func (s *Store) UpdatePresetBinding(wsID, tabID, newPreset string) error {
 	}
 	return fmt.Errorf("gridstore: preset update conflict on %s", wsID)
 }
-
-// SweepPresetRename renames every workspace/tab agent_preset matching from -> to.
-func (s *Store) SweepPresetRename(from, to string) (int, error) {
-	bindings, err := s.ListPresetBindings()
-	if err != nil {
-		return 0, err
-	}
-	updated := 0
-	for _, b := range bindings {
-		if b.Preset != from {
-			continue
-		}
-		if err := s.UpdatePresetBinding(b.WorkspaceID, b.TabID, to); err != nil {
-			return updated, err
-		}
-		updated++
-	}
-	return updated, nil
-}
-
-// SweepPresetDelete clears every workspace/tab agent_preset matching name.
-func (s *Store) SweepPresetDelete(name string) (int, error) {
-	return s.SweepPresetRename(name, "")
-}

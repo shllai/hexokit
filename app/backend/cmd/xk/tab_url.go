@@ -329,9 +329,6 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 		origin := parsed.Origin
 		canonical := strings.HasPrefix(strings.ToLower(origin), "https://")
 		fragSfc := parsed.SurfaceID
-		if !opts.pane && fragSfc == "" {
-			fragSfc = ""
-		}
 		formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, parsed.Server, parsed.TabID, fragSfc)
 		if err != nil {
 			return err

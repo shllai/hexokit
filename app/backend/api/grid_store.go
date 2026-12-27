@@ -50,27 +50,29 @@ func (a viewerLookupAdapter) ViewersFor(muxID string, terminalID uint64) []grids
 
 // SetGridService injects a custom gridstore.Service (used by tests and daemon startup).
 func (s *Server) SetGridService(sv *gridstore.Service) {
+	s.gridServiceMu.Lock()
 	s.gridService = sv
+	s.gridServiceMu.Unlock()
 }
 
 func (s *Server) getGridService() *gridstore.Service {
+	s.gridServiceMu.Lock()
+	defer s.gridServiceMu.Unlock()
 	if s.gridService != nil {
 		return s.gridService
 	}
-	s.gridServiceOnce.Do(func() {
-		store, err := gridstore.OpenDefaultStore()
-		if err != nil {
-			s.logger.Warn("gridstore default store unavailable", "error", err)
-			return
-		}
-		muxMgr := gridstore.NewDefaultMuxManager()
-		s.gridService = gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
-			Viewers: viewerLookupAdapter{reg: s.HexomuxViewers()},
-			Probes: gridstore.ServiceProbes{
-				CodeServerAvailable: s.probeGridCodeServer,
-				GUIAvailable:        s.probeGridGUI,
-			},
-		})
+	store, err := gridstore.OpenDefaultStore()
+	if err != nil {
+		s.logger.Warn("gridstore default store unavailable", "error", err)
+		return nil
+	}
+	muxMgr := gridstore.NewDefaultMuxManager()
+	s.gridService = gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{
+		Viewers: viewerLookupAdapter{reg: s.HexomuxViewers()},
+		Probes: gridstore.ServiceProbes{
+			CodeServerAvailable: s.probeGridCodeServer,
+			GUIAvailable:        s.probeGridGUI,
+		},
 	})
 	return s.gridService
 }

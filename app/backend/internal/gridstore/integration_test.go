@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"hexokit/internal/hexomux"
 )
 
 func newShortMuxDir(t *testing.T) string {
@@ -284,7 +286,7 @@ func TestIntegration_AtomicCrossTabMoveDetachTerminateAndDaemonRestart(t *testin
 		t.Fatalf("CloseTerminate: %v", err)
 	}
 	closedList, err := svc2.ListClosed(ctx, ws.ID)
-	if err != nil || len(closedList) != 1 || closedList[0].Kind != "surface" {
+	if err != nil || len(closedList) != 1 || closedList[0].Kind != ClosedSurface {
 		t.Fatalf("expected 1 closed surface entry, got (%+v, %v)", closedList, err)
 	}
 }
@@ -439,4 +441,264 @@ func TestIntegration_CorruptJSONPreserved(t *testing.T) {
 		}
 	}
 	_ = json.Valid(bad)
+}
+
+func TestIntegration_ReopenClosedIdempotentAndResourceLabel(t *testing.T) {
+	if _, err := exec.LookPath("hexomuxd"); err != nil {
+		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	}
+
+	store := NewStore(t.TempDir())
+	muxDir := newShortMuxDir(t)
+	muxMgr := NewMuxManager(muxDir, "")
+	svc := NewService(store, muxMgr, ServiceOptions{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "reopen-ws",
+		Name:        "Reopen",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+
+	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "t1",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 30"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, _, err = svc.CloseTab(ctx, ws.ID, tab.ID, CloseReq{ExpectedRev: ws.Rev, Mode: string(CloseTerminate)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := svc.ListClosed(ctx, ws.ID)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ListClosed = (%+v, %v)", entries, err)
+	}
+	closedID := entries[0].ID
+
+	reopenReq := ReopenClosedReq{ExpectedRev: ws.Rev, OpID: "reopen-1"}
+	wsAfter, wasReplay, err := svc.ReopenClosed(ctx, ws.ID, closedID, reopenReq)
+	if err != nil || wasReplay || len(wsAfter.TabOrder) != 1 {
+		t.Fatalf("ReopenClosed = (replay=%v, tabs=%v, err=%v)", wasReplay, wsAfter.TabOrder, err)
+	}
+
+	// Verify hexomuxd label matches persisted Resource.ID.
+	reopenedTab := wsAfter.Tabs[wsAfter.TabOrder[0]]
+	reopenedSfc := wsAfter.Surfaces[DFSSurfaces(reopenedTab.Layout)[0]]
+	reopenedRes := wsAfter.Resources[reopenedSfc.ResourceID]
+	rec, err := svc.ReconcileWorkspace(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLabel := rec.Surfaces[reopenedSfc.ID].Terminal.Labels["resource"]; gotLabel != reopenedRes.ID {
+		t.Fatalf("hexomuxd resource label = %q, want %q", gotLabel, reopenedRes.ID)
+	}
+
+	// Idempotent retry after DeleteClosed replays cleanly without spawning a duplicate terminal.
+	wsReplay, wasReplay2, err := svc.ReopenClosed(ctx, ws.ID, closedID, reopenReq)
+	if err != nil || !wasReplay2 || wsReplay.Rev != wsAfter.Rev {
+		t.Fatalf("ReopenClosed replay = (replay=%v, rev=%d, err=%v)", wasReplay2, wsReplay.Rev, err)
+	}
+	c, derr := muxMgr.DialExisting(ctx, ws.MuxID)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	defer c.Close()
+	terms, lerr := c.ListTerminals(ctx)
+	if lerr != nil || len(terms) != 1 {
+		t.Fatalf("expected exactly 1 terminal after idempotent retry, got %d (err=%v)", len(terms), lerr)
+	}
+
+	// Reusing op_id with mismatched payload returns *IdempotencyConflictError.
+	_, _, err = svc.ReopenClosed(ctx, ws.ID, closedID, ReopenClosedReq{
+		ExpectedRev: ws.Rev,
+		OpID:        "reopen-1",
+		TargetTabID: tab.ID,
+	})
+	var icErr *IdempotencyConflictError
+	if !errors.As(err, &icErr) {
+		t.Fatalf("expected *IdempotencyConflictError, got %v", err)
+	}
+}
+
+func TestIntegration_UpdateWorkspaceSlugCollisionAtomicity(t *testing.T) {
+	store := NewStore(t.TempDir())
+	svc := NewService(store, NewMuxManager(newShortMuxDir(t), ""), ServiceOptions{})
+	ctx := context.Background()
+
+	host, ws1, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{ExpectedRev: 0, Slug: "alpha", Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, ws2, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{ExpectedRev: host.Rev, Slug: "beta", Name: "Beta"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Attempt to rename beta -> alpha must fail with ErrDuplicateSlug and leave both files consistent.
+	dupSlug := "alpha"
+	if _, _, err := svc.UpdateWorkspace(ctx, ws2.ID, UpdateWorkspaceReq{
+		ExpectedRev: ws2.Rev,
+		Slug:        &dupSlug,
+	}); !errors.Is(err, ErrDuplicateSlug) {
+		t.Fatalf("expected ErrDuplicateSlug, got %v", err)
+	}
+
+	ws2Disk, err := store.ReadWorkspace(ws2.ID)
+	if err != nil || ws2Disk.Slug != "beta" || ws2Disk.Rev != ws2.Rev {
+		t.Fatalf("ws2 mutated on failed slug collision: %+v, err=%v", ws2Disk, err)
+	}
+	hostDisk, err := store.ReadHost()
+	if err != nil || hostDisk.Workspaces[ws2.ID].Slug != "beta" || hostDisk.Rev != host.Rev {
+		t.Fatalf("host.json diverged on failed slug collision: %+v, err=%v", hostDisk, err)
+	}
+	_ = ws1
+}
+
+func TestIntegration_CASRollbackClosesLeakedPTYAndUnattachedSurfaces(t *testing.T) {
+	if _, err := exec.LookPath("hexomuxd"); err != nil {
+		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	}
+
+	store := NewStore(t.TempDir())
+	muxDir := newShortMuxDir(t)
+	muxMgr := NewMuxManager(muxDir, "")
+	svc := NewService(store, muxMgr, ServiceOptions{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "rollback-ws",
+		Name:        "Rollback",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { muxMgr.StopForTest(ws.MuxID) })
+
+	// Create one initial terminal tab (rev=2).
+	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "t1",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 30"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stale expected_rev on CreateTab & AddSurface must roll back the spawned PTY on hexomuxd.
+	if _, _, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
+		ExpectedRev: 1, // stale!
+		Title:       "leaked",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 30"}},
+		},
+	}); err == nil {
+		t.Fatal("expected RevConflictError on CreateTab")
+	}
+
+	if _, _, _, err := svc.AddSurface(ctx, ws.ID, AddSurfaceReq{
+		ExpectedRev: 1, // stale!
+		TabID:       tab.ID,
+		Surface: SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 30"}},
+		},
+	}); err == nil {
+		t.Fatal("expected RevConflictError on AddSurface")
+	}
+
+	c, err := muxMgr.DialExisting(ctx, ws.MuxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	terms, err := c.ListTerminals(ctx)
+	if err != nil || len(terms) != 1 {
+		t.Fatalf("expected exactly 1 terminal after CAS rollbacks, got %d (err=%v)", len(terms), err)
+	}
+
+	// Create an unreferenced PTY directly on hexomuxd -> must appear in unattached_terminals.
+	extra, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{
+		Cols: 80,
+		Rows: 24,
+		Argv: []string{"/bin/sh", "-c", "sleep 30"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := svc.ReconcileWorkspace(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.UnattachedTerminals) != 1 || rec.UnattachedTerminals[0].TerminalID != extra.Ref.TerminalID || rec.UnattachedTerminals[0].State != TerminalUnattached {
+		t.Fatalf("expected unattached terminal %d, got %+v", extra.Ref.TerminalID, rec.UnattachedTerminals)
+	}
+}
+
+func TestIntegration_MoveSurfaceSelfStackNoOpAndIndexZero(t *testing.T) {
+	store := NewStore(t.TempDir())
+	svc := NewService(store, NewMuxManager(newShortMuxDir(t), ""), ServiceOptions{})
+	ctx := context.Background()
+
+	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{ExpectedRev: 0, Slug: "stack-ws", Name: "Stack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, tab, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "t1",
+		Surface:     &SurfaceSpec{Kind: SurfaceWebview, Webview: &WebviewResource{URL: "/a"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sfcA := DFSSurfaces(tab.Layout)[0]
+
+	// Moving sole surface back onto its own stack must succeed cleanly as a no-op.
+	ws, _, err = svc.MoveSurface(ctx, ws.ID, MoveSurfaceReq{
+		ExpectedRev:   ws.Rev,
+		SurfaceID:     sfcA,
+		TargetTabID:   tab.ID,
+		TargetStackID: tab.FocusedStackID,
+	})
+	if err != nil {
+		t.Fatalf("MoveSurface self-stack no-op failed: %v", err)
+	}
+
+	// AddSurface with Index: ptr(0) inserts at index 0 (front of stack).
+	zero := 0
+	ws, sfcB, _, err := svc.AddSurface(ctx, ws.ID, AddSurfaceReq{
+		ExpectedRev: ws.Rev,
+		TabID:       tab.ID,
+		Index:       &zero,
+		Surface:     SurfaceSpec{Kind: SurfaceWebview, Webview: &WebviewResource{URL: "/b"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotOrder := DFSSurfaces(ws.Tabs[tab.ID].Layout)
+	if len(gotOrder) != 2 || gotOrder[0] != sfcB.ID || gotOrder[1] != sfcA {
+		t.Fatalf("expected [%s, %s] after Index=0 insert, got %v", sfcB.ID, sfcA, gotOrder)
+	}
 }

@@ -479,8 +479,8 @@ type Server struct {
 	hexomuxSchedCfg    HexomuxSchedConfig
 
 	// Grid plain-file workspace/tab/layout store (/api/grid/*).
-	gridServiceOnce sync.Once
-	gridService     *gridstore.Service
+	gridServiceMu sync.Mutex
+	gridService   *gridstore.Service
 }
 
 type tailnetController interface {

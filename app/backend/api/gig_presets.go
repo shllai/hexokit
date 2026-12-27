@@ -245,10 +245,8 @@ func (s *Server) afterPresetBindingsChange(err error) {
 // the workspace, group and tab options naming an agent preset.
 func (s *Server) presetBindings() gigsettings.PresetBindings {
 	var gs *gridstore.Store
-	if s.gridService != nil {
-		gs = s.gridService.Store()
-	} else if st, err := gridstore.OpenDefaultStore(); err == nil {
-		gs = st
+	if sv := s.getGridService(); sv != nil {
+		gs = sv.Store()
 	}
 	return tmuxPresetBindings{s: s, grid: gs}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -65,13 +66,18 @@ func TestMuxGridSendCapturePanesKill(t *testing.T) {
 	}
 
 	store := gridstore.NewStore(t.TempDir())
-	muxDir := t.TempDir()
+	muxDir, err := os.MkdirTemp("", "xk-mux-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(muxDir) })
 	muxMgr := gridstore.NewMuxManager(muxDir, "")
 	stateDir := t.TempDir()
 	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{AgentStateDir: stateDir})
 
 	wsID := gridstore.NewWorkspaceID()
-	_, _, _, err := store.CreateWorkspace(gridstore.WorkspaceDoc{
+	t.Cleanup(func() { muxMgr.StopForTest(wsID) })
+	_, _, _, err = store.CreateWorkspace(gridstore.WorkspaceDoc{
 		SchemaVersion: gridstore.SchemaVersion1,
 		Rev:           1,
 		UpdatedAt:     time.Now().UTC(),
@@ -111,17 +117,6 @@ func TestMuxGridSendCapturePanesKill(t *testing.T) {
 	sfcID := gridstore.DFSSurfaces(tab.Layout)[0]
 	resID := wsDoc.Surfaces[sfcID].ResourceID
 	termID := wsDoc.Resources[resID].Terminal.TerminalID
-
-	t.Cleanup(func() {
-		if c, cerr := muxMgr.DialExisting(context.Background(), wsID); cerr == nil {
-			defer c.Close()
-			if list, lerr := c.ListTerminals(context.Background()); lerr == nil {
-				for _, tm := range list {
-					_ = c.CloseTerminal(context.Background(), tm.Ref, true)
-				}
-			}
-		}
-	})
 
 	origStore := muxGridStoreFn
 	origMux := muxGridMuxManagerFn

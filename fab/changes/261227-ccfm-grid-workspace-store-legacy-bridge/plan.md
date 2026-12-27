@@ -148,21 +148,21 @@ Every `Store` mutation (`MutateHost`, `MutateWorkspace`) SHALL acquire a persist
 
 - [x] T003 Create prefixed Crockford Base32 ULID generator/validators (`ws_`, `tab_`, `stk_`, `sfc_`, `res_`), slug/tag/op_id allowlists, closed-set enums (`Parse*`/`String()`), and Schema v1 structs in `app/backend/internal/gridstore/id.go`, `types.go`, and `schema.go` <!-- R2 -->
 - [x] T004 Implement structural invariant validation (`ValidateWorkspace`, `ValidateHost`) and layout tree operations (`InsertIntoStack`, `SplitStack`, `DetachSurface`, `MoveSurface`, `ReorderStackSurfaces`, `SetSplitWeights`, `SelectSurface`, `FocusStack`, `DFSStacks`, `DFSSurfaces`) in `app/backend/internal/gridstore/validate.go` and `layout.go` with comprehensive unit tests <!-- R2, R4 -->
-- [x] T005 Implement plain-file locked `Store` with per-file `flock`, orphan `.tmp-*` cleanup, external-writes-win fresh reads, bounded 128-entry `op_id` idempotency ring (checked before CAS with SHA-256 digest verification), CAS `expected_rev` conflict detection, corrupt-JSON fail-closed protection, and bounded 10-entry recently-closed undo ring in `app/backend/internal/gridstore/store.go`, `idempotency.go`, and `closed.go` with unit tests <!-- R3 -->
+- [x] T005 Implement plain-file locked `Store` with per-file `flock`, orphan `.tmp-*` cleanup, external-writes-win fresh reads, bounded 128-entry `op_id` idempotency ring (checked before CAS with SHA-256 digest verification), CAS `expected_rev` conflict detection, corrupt-JSON fail-closed protection, and bounded 10-entry recently-closed undo ring in `app/backend/internal/gridstore/store.go`, `idempotency.go`, and `closed.go` with unit tests <!-- R3 --> <!-- rework: prevent host/workspace slug divergence on UpdateWorkspace slug collision; type ClosedEntry.Kind -->
 - [x] T006 Implement `MuxManager` (lazy detached `Setsid` per-workspace `hexomuxd` startup under start-lock flock, `--shards 2`, `--no-manifest` for ephemeral workspaces, `DialExisting` without spawning) and `AgentStateSidecar` (`agent-state/<mux_id>/<terminal_id>.json` read/write) in `app/backend/internal/gridstore/daemon.go` and `agentstate.go` <!-- R5, R6 -->
-- [x] T007 Implement live reconciliation (`ReconcileWorkspace`, `ReconcileHost` joining `WorkspaceDoc` + `hexomuxd` `ListTerminals`/`DescribeTerminal` + read-only `manifest.json` offline fallback + `HexomuxViewerRegistry` + agent-state sidecars) and two-phase terminal lifecycle service (`CreateWorkspace`, `CreateTab`, `AddSurface`, `MoveSurface`, `CloseSurface`, `CloseTab`, `UpdateLayout`, `RespawnResource`, `AttachResource`, `ReopenClosed`) in `app/backend/internal/gridstore/reconcile.go` and `service.go` <!-- R4, R5, R6 -->
+- [x] T007 Implement live reconciliation (`ReconcileWorkspace`, `ReconcileHost` joining `WorkspaceDoc` + `hexomuxd` `ListTerminals`/`DescribeTerminal` + read-only `manifest.json` offline fallback + `HexomuxViewerRegistry` + agent-state sidecars) and two-phase terminal lifecycle service (`CreateWorkspace`, `CreateTab`, `AddSurface`, `MoveSurface`, `CloseSurface`, `CloseTab`, `UpdateLayout`, `RespawnResource`, `AttachResource`, `ReopenClosed`) in `app/backend/internal/gridstore/reconcile.go` and `service.go` <!-- R4, R5, R6 --> <!-- rework: fix ReopenClosed op_id idempotent retry before LoadClosed + close spawned PTY on replay/rollback; remove zero-call-site Service.Mux(); type UpdateLayoutReq.Action; fix MoveSurface self-stack no-op and index-0 handling -->
 
 ### Phase 3: Integration & Edge Cases
 
-- [x] T008 Implement uniform `GET`/`POST` `/api/grid/*` HTTP handlers in `app/backend/api/grid_store.go` and wire them (plus `SetGridService` / default initialization) into `app/backend/api/router.go` without altering legacy tmux routes <!-- R7 -->
+- [x] T008 Implement uniform `GET`/`POST` `/api/grid/*` HTTP handlers in `app/backend/api/grid_store.go` and wire them (plus `SetGridService` / default initialization) into `app/backend/api/router.go` without altering legacy tmux routes <!-- R7 --> <!-- rework: fix data race on Server.gridService lazy init in grid_store.go and gig_presets.go -->
 - [x] T009 Extend `app/backend/internal/tabaddr/ref.go` and `tabaddr.go` for Grid canonical URLs (`/{workspace_slug}/{tab_id}[#<surface_id>|<kind>|web/<n>|%P]`), implement `gridstore.ResolveTarget` in `app/backend/internal/gridstore/resolve.go`, and update `app/backend/cmd/xk/tab_url.go` for `HEXOMUX_TERMINAL_ID`/`HEXOMUX_SOCKET` resolution with tests <!-- R8 -->
-- [x] T010 Implement `xk agent hook` `HEXOMUX_*` sidecar path in `app/backend/cmd/xk/agent_hook.go`, Grid 2-tier `Tab > Workspace` preset resolution + rename/delete sweep in `app/backend/internal/gridstore/presets.go`, `app/backend/cmd/xk/gig_context.go`, and `app/backend/api/gig_presets.go`, and operator `--group` Grid spawner bridge in `app/backend/internal/gridstore/operator_bridge.go` and `app/backend/internal/autopilot/grid_spawn.go` (preserving `Attempt.Group` & `PlanDone`) with tests <!-- R9 -->
-- [x] T011 Implement `xk mux` HexoMux backend dispatch (`send`, `capture`, `kill`, `await`, `panes`) in `app/backend/cmd/xk/mux_grid.go` and existing `mux*.go` entrypoints, `xk riff` Grid split-tab spawn (`--grid` / Grid workspace / `HEXOMUX_*`) in `app/backend/internal/riff/grid.go` and `app/backend/cmd/xk/riff.go`, and read-only `xk grid import-tmux <server>` in `app/backend/internal/gridstore/import_tmux.go`, `app/backend/cmd/xk/grid.go`, and `app/backend/cmd/xk/root.go` with tests <!-- R10 -->
-- [x] T012 Write real isolated `hexomuxd` integration test suites in `app/backend/internal/gridstore/integration_test.go` and `app/backend/api/grid_store_test.go` verifying atomic cross-tab moves (unchanged `terminal_id`/`incarnation`/`shell_pid`), stale-revision `409` conflicts, external-edit wins, idempotent retries & digest mismatch `409`, empty workspaces & webview-only tabs (zero `hexomuxd`), `CloseDetach` vs `CloseTerminate`, corrupt JSON preservation, Go daemon restart survival, and `hexomuxd` restart `manifest.json` → `restorable` → `respawn` recovery <!-- R3, R4, R5, R6, R7 -->
+- [x] T010 Implement `xk agent hook` `HEXOMUX_*` sidecar path in `app/backend/cmd/xk/agent_hook.go`, Grid 2-tier `Tab > Workspace` preset resolution + rename/delete sweep in `app/backend/internal/gridstore/presets.go`, `app/backend/cmd/xk/gig_context.go`, and `app/backend/api/gig_presets.go`, and operator `--group` Grid spawner bridge in `app/backend/internal/gridstore/operator_bridge.go` and `app/backend/internal/autopilot/grid_spawn.go` (preserving `Attempt.Group` & `PlanDone`) with tests <!-- R9 --> <!-- rework: remove unused SweepPresetRename/SweepPresetDelete or wire them; clean up hexomuxd PID in presets_operator_test.go and autopilot/grid_spawn_test.go -->
+- [x] T011 Implement `xk mux` HexoMux backend dispatch (`send`, `capture`, `kill`, `await`, `panes`) in `app/backend/cmd/xk/mux_grid.go` and existing `mux*.go` entrypoints, `xk riff` Grid split-tab spawn (`--grid` / Grid workspace / `HEXOMUX_*`) in `app/backend/internal/riff/grid.go` and `app/backend/cmd/xk/riff.go`, and read-only `xk grid import-tmux <server>` in `app/backend/internal/gridstore/import_tmux.go`, `app/backend/cmd/xk/grid.go`, and `app/backend/cmd/xk/root.go` with tests <!-- R10 --> <!-- rework: clean up hexomuxd PID in riff/grid_test.go and cmd/xk/grid_test.go; reuse tmux.FormatAgentDuration in mux_grid.go -->
+- [x] T012 Write real isolated `hexomuxd` integration test suites in `app/backend/internal/gridstore/integration_test.go` and `app/backend/api/grid_store_test.go` verifying atomic cross-tab moves (unchanged `terminal_id`/`incarnation`/`shell_pid`), stale-revision `409` conflicts, external-edit wins, idempotent retries & digest mismatch `409`, empty workspaces & webview-only tabs (zero `hexomuxd`), `CloseDetach` vs `CloseTerminate`, corrupt JSON preservation, Go daemon restart survival, and `hexomuxd` restart `manifest.json` → `restorable` → `respawn` recovery <!-- R3, R4, R5, R6, R7 --> <!-- rework: add tests for ReopenClosed idempotent retry, UpdateWorkspace slug collision atomicity, and CAS rollback PTY cleanup -->
 
 ### Phase 4: Polish
 
-- [x] T013 Run `just lint`, `just test-backend`, and `just test-backend-race` (enforcing ≤5 min target, 6 min wall timeout) and fix any lint, exhaustive-switch, race, or test issues across all touched packages <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9, R10 -->
+- [x] T013 Run `just lint`, `just test-backend`, and `just test-backend-race` (enforcing ≤5 min target, 6 min wall timeout) and fix any lint, exhaustive-switch, race, or test issues across all touched packages <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9, R10 --> <!-- rework: re-verify full lint, test-backend, and test-backend-race after rework -->
 
 ## Execution Order
 
@@ -175,49 +175,57 @@ Every `Store` mutation (`MutateHost`, `MutateWorkspace`) SHALL acquire a persist
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `fsatomic.WriteFileSync` syncs file and parent directory across atomic rename, `fsatomic.CleanTempFiles` purges `.tmp-*` litter, and `apphome.{GridDir,MuxDir,AgentStateDir}` resolve under the active state home
-- [ ] A-002 R2: `internal/gridstore` defines Schema v1 structs, prefixed ULIDs (`ws_`, `tab_`, `stk_`, `sfc_`, `res_`), closed-set `Parse*`/`String()` enums, strict allowlist validators, and `ValidateWorkspace` enforcing 1:1 single-placement and normalized split weights
-- [ ] A-003 R3: `Store` mutations use per-file `flock`, fresh disk reads (external edits win), bounded 128-entry `op_id` idempotency ring before CAS, `expected_rev` CAS conflict rejection, corrupt-JSON non-overwrite protection, and bounded 10-entry `grid/closed/<ws_id>/` undo ring
-- [ ] A-004 R4: Layout tree operations execute intra-tab and cross-tab moves atomically in one workspace file rename without restarting terminals, and separate `CloseDetach` (keep running unattached) from `CloseTerminate` (close PTY + push closed ring)
-- [ ] A-005 R5: `MuxManager` lazily spawns detached (`Setsid`) per-workspace `hexomuxd` daemons only when the first terminal is created (`--shards 2`, `--no-manifest` when ephemeral) and never terminates them on Go server shutdown
-- [ ] A-006 R6: `ReconcileWorkspace` and `ReconcileHost` join disk state with live/restarted `hexomuxd`, `manifest.json` offline fallback, `HexomuxViewerRegistry`, and agent-state sidecars into honest `live | exited | restorable | missing | daemon_unavailable | unattached` and non-terminal surface states
-- [ ] A-007 R7: Uniform `GET`/`POST` `/api/grid/*` endpoints are registered in `api/router.go` with `409 Conflict` CAS/idempotency contracts while leaving all legacy tmux endpoints and `/ws/terminals` untouched
-- [ ] A-008 R8: `internal/tabaddr`, `gridstore.ResolveTarget`, `GET /api/grid/resolve`, and `xk tab url` support Grid canonical URLs (`/{workspace_slug}/{tab_id}[#<frag>]`) and bridge legacy numeric `/{ws}/{N}`, `#%P`, `#web/<n>`, and `#<kind>` targets without breaking tmux URL tests
-- [ ] A-009 R9: `xk agent hook` writes `agent-state/<mux_id>/<terminal_id>.json` under `HEXOMUX_*` (exit 0), `autopilot` Grid spawn bridge tags tabs with `Attempt.Group` while preserving `PlanDone`, `xk gig-context` resolves `Tab > Workspace` presets under `HEXOMUX_*`, and `api/gig_presets.go` rename/delete sweeps `grid/workspaces/*.json`
-- [ ] A-010 R10: `xk mux` (`send`, `capture`, `kill`, `await`, `panes`) dispatches to `internal/hexomux` for Grid targets, `xk riff` spawns N terminals into one split Grid tab via `wt create` + `autoLayout(N)`, and `xk grid import-tmux` performs read-only legacy tmux import with `@rk_ses_agent_preset` propagation
+- [x] A-001 R1: `fsatomic.WriteFileSync` syncs file and parent directory across atomic rename, `fsatomic.CleanTempFiles` purges `.tmp-*` litter, and `apphome.{GridDir,MuxDir,AgentStateDir}` resolve under the active state home
+- [x] A-002 R2: `internal/gridstore` defines Schema v1 structs, prefixed ULIDs (`ws_`, `tab_`, `stk_`, `sfc_`, `res_`), closed-set `Parse*`/`String()` enums, strict allowlist validators, and `ValidateWorkspace` enforcing 1:1 single-placement and normalized split weights
+- [x] A-003 R3: `Store` mutations use per-file `flock`, fresh disk reads (external edits win), bounded 128-entry `op_id` idempotency ring before CAS, `expected_rev` CAS conflict rejection, corrupt-JSON non-overwrite protection, and bounded 10-entry `grid/closed/<ws_id>/` undo ring
+- [x] A-004 R4: Layout tree operations execute intra-tab and cross-tab moves atomically in one workspace file rename without restarting terminals, and separate `CloseDetach` (keep running unattached) from `CloseTerminate` (close PTY + push closed ring)
+- [x] A-005 R5: `MuxManager` lazily spawns detached (`Setsid`) per-workspace `hexomuxd` daemons only when the first terminal is created (`--shards 2`, `--no-manifest` when ephemeral) and never terminates them on Go server shutdown
+- [x] A-006 R6: `ReconcileWorkspace` and `ReconcileHost` join disk state with live/restarted `hexomuxd`, `manifest.json` offline fallback, `HexomuxViewerRegistry`, and agent-state sidecars into honest `live | exited | restorable | missing | daemon_unavailable | unattached` and non-terminal surface states
+- [x] A-007 R7: Uniform `GET`/`POST` `/api/grid/*` endpoints are registered in `api/router.go` with `409 Conflict` CAS/idempotency contracts while leaving all legacy tmux endpoints and `/ws/terminals` untouched
+- [x] A-008 R8: `internal/tabaddr`, `gridstore.ResolveTarget`, `GET /api/grid/resolve`, and `xk tab url` support Grid canonical URLs (`/{workspace_slug}/{tab_id}[#<frag>]`) and bridge legacy numeric `/{ws}/{N}`, `#%P`, `#web/<n>`, and `#<kind>` targets without breaking tmux URL tests
+- [x] A-009 R9: `xk agent hook` writes `agent-state/<mux_id>/<terminal_id>.json` under `HEXOMUX_*` (exit 0), `autopilot` Grid spawn bridge tags tabs with `Attempt.Group` while preserving `PlanDone`, `xk gig-context` resolves `Tab > Workspace` presets under `HEXOMUX_*`, and `api/gig_presets.go` rename/delete sweeps `grid/workspaces/*.json`
+- [x] A-010 R10: `xk mux` (`send`, `capture`, `kill`, `await`, `panes`) dispatches to `internal/hexomux` for Grid targets, `xk riff` spawns N terminals into one split Grid tab via `wt create` + `autoLayout(N)`, and `xk grid import-tmux` performs read-only legacy tmux import with `@rk_ses_agent_preset` propagation
 
 ### Scenario Coverage
 
-- [ ] A-011 R4: Real-`hexomuxd` integration test verifies atomic cross-tab move increments `rev` once, prunes/collapses source layout, and keeps live `(terminal_id, incarnation, shell_pid)` unchanged
-- [ ] A-012 R3: Tests verify stale `expected_rev` returns `409 Conflict` with `{current_rev, workspace}` without mutating disk, and external file edits win on subsequent reads/writes
-- [ ] A-013 R3: Tests verify idempotent `op_id` retries replay the committed result after `rev` advances and mismatched `op_id` payload digests return `409 Conflict`
-- [ ] A-014 R2: Tests verify empty workspaces (`tab_order: []`) and webview/vscode/gui-only tabs work with zero `hexomuxd` processes started
-- [ ] A-015 R5: Real-`hexomuxd` integration test verifies Go `api.Server` shutdown and restart rebuilds full workspace state from plain files while keeping running `hexomuxd` terminals live with identical `(terminal_id, incarnation, shell_pid)`
-- [ ] A-016 R6: Real-`hexomuxd` integration test (with manifest persistence enabled) verifies killing and restarting `hexomuxd` surfaces honest `restorable` state (never auto-launched), and respawning preserves `terminal_id`, increments `incarnation`, and updates `WorkspaceDoc.last_incarnation` atomically
+- [x] A-011 R4: Real-`hexomuxd` integration test verifies atomic cross-tab move increments `rev` once, prunes/collapses source layout, and keeps live `(terminal_id, incarnation, shell_pid)` unchanged
+- [x] A-012 R3: Tests verify stale `expected_rev` returns `409 Conflict` with `{current_rev, workspace}` without mutating disk, and external file edits win on subsequent reads/writes
+- [x] A-013 R3: Tests verify idempotent `op_id` retries replay the committed result after `rev` advances and mismatched `op_id` payload digests return `409 Conflict`
+- [x] A-014 R2: Tests verify empty workspaces (`tab_order: []`) and webview/vscode/gui-only tabs work with zero `hexomuxd` processes started
+- [x] A-015 R5: Real-`hexomuxd` integration test verifies Go `api.Server` shutdown and restart rebuilds full workspace state from plain files while keeping running `hexomuxd` terminals live with identical `(terminal_id, incarnation, shell_pid)`
+- [x] A-016 R6: Real-`hexomuxd` integration test (with manifest persistence enabled) verifies killing and restarting `hexomuxd` surfaces honest `restorable` state (never auto-launched), and respawning preserves `terminal_id`, increments `incarnation`, and updates `WorkspaceDoc.last_incarnation` atomically
 
 ### Edge Cases & Error Handling
 
-- [ ] A-017 R3: Corrupt workspace JSON surfaces `store_state: "corrupt"` with parse error and path and is never overwritten by reads or mutations
-- [ ] A-018 R4: `CloseDetach` leaves the terminal resource running in `detached_resources` (re-attachable without PTY restart), while `CloseTerminate` closes the PTY and records an undo entry in `grid/closed/<ws_id>/`; closing `vscode`/`gui` never stops host services
-- [ ] A-019 R6: Two-phase terminal create best-effort closes the created PTY if the subsequent CAS store commit fails, and unreferenced live terminals in `hexomuxd` surface in `unattached_terminals`
-- [ ] A-020 R9: `xk agent hook` preserves its strict exit-0 never-fail contract on invalid/unwritable `HEXOMUX_*` inputs
+- [x] A-017 R3: Corrupt workspace JSON surfaces `store_state: "corrupt"` with parse error and path and is never overwritten by reads or mutations
+- [x] A-018 R4: `CloseDetach` leaves the terminal resource running in `detached_resources` (re-attachable without PTY restart), while `CloseTerminate` closes the PTY and records an undo entry in `grid/closed/<ws_id>/`; closing `vscode`/`gui` never stops host services
+- [x] A-019 R6: Two-phase terminal create best-effort closes the created PTY if the subsequent CAS store commit fails, and unreferenced live terminals in `hexomuxd` surface in `unattached_terminals`
+- [x] A-020 R9: `xk agent hook` preserves its strict exit-0 never-fail contract on invalid/unwritable `HEXOMUX_*` inputs
 
 ### Security
 
-- [ ] A-021 R2: All user-supplied IDs (`ws_id`, `tab_id`, `stk_id`, `sfc_id`, `res_id`, `mux_id`, `slug`, `op_id`, `closed_id`) are validated against strict allowlists rejecting `/`, `\`, `..`, NUL, and control characters before any filesystem path construction or subprocess execution (Constitution §I)
-- [ ] A-022 R5: Every `hexomuxd`, `wt`, and `tmux` subprocess call uses `exec.CommandContext` with explicit argument slices and bounded timeouts — zero shell strings (Constitution §I)
+- [x] A-021 R2: All user-supplied IDs (`ws_id`, `tab_id`, `stk_id`, `sfc_id`, `res_id`, `mux_id`, `slug`, `op_id`, `closed_id`) are validated against strict allowlists rejecting `/`, `\`, `..`, NUL, and control characters before any filesystem path construction or subprocess execution (Constitution §I)
+- [x] A-022 R5: Every `hexomuxd`, `wt`, and `tmux` subprocess call uses `exec.CommandContext` with explicit argument slices and bounded timeouts — zero shell strings (Constitution §I)
 
 ### Code Quality
 
-- [ ] A-023 Pattern consistency: New Go packages follow surrounding HexoKit conventions, named closed-set types with `Parse*` functions, and `//exhaustive:enforce` switches where appropriate
-- [ ] A-024 No unnecessary duplication: Reuses `internal/hexomux`, `internal/fsatomic`, `internal/apphome`, `internal/tabaddr`, `internal/wt`, and `internal/validate` instead of reimplementing utilities
-- [ ] A-025 Verification & Fast Feedback: `just lint`, `just test-backend`, and `just test-backend-race` all pass cleanly within the 5-minute target (6-minute wall limit) with zero database/ORM imports
+- [x] A-023 Pattern consistency: New Go packages follow surrounding HexoKit conventions, named closed-set types with `Parse*` functions, and `//exhaustive:enforce` switches where appropriate
+- [x] A-024 No unnecessary duplication: Reuses `internal/hexomux`, `internal/fsatomic`, `internal/apphome`, `internal/tabaddr`, `internal/wt`, and `internal/validate` instead of reimplementing utilities
+- [x] A-025 Verification & Fast Feedback: `just lint`, `just test-backend`, and `just test-backend-race` all pass cleanly within the 5-minute target (6-minute wall limit) with zero database/ORM imports
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant (legacy tmux routes and snapshot code remain intentionally active for zero-loss rollback).
+
+## Deferred Findings
+
+- should-fix — `app/backend/cmd/xk/mux_grid.go:605-690` — `runMuxGridAwait` ignores targets beyond `args[0]` and dials a fresh `hexomuxd` socket every 150ms instead of reusing a single client / `WaitTerminal` (`TERMINAL_WAIT`).
 
 ## Assumptions
 

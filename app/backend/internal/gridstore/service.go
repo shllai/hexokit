@@ -49,9 +49,6 @@ func NewService(store *Store, mux *MuxManager, opts ServiceOptions) *Service {
 // Store returns the underlying plain-file Store.
 func (sv *Service) Store() *Store { return sv.store }
 
-// Mux returns the underlying MuxManager.
-func (sv *Service) Mux() *MuxManager { return sv.mux }
-
 // CreateWorkspaceReq creates a new workspace (empty by default, zero hexomuxd spawned).
 type CreateWorkspaceReq struct {
 	ExpectedRev  int64               `json:"expected_rev"`
@@ -136,7 +133,8 @@ type UpdateWorkspaceReq struct {
 	TagStyles    *map[string]TagStyle `json:"tag_styles,omitempty"`
 }
 
-// UpdateWorkspace updates workspace metadata atomically.
+// UpdateWorkspace updates workspace metadata atomically (coordinating host.json
+// slug uniqueness before mutating <ws_id>.json).
 func (sv *Service) UpdateWorkspace(_ context.Context, wsIDOrSlug string, req UpdateWorkspaceReq) (WorkspaceDoc, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -146,7 +144,7 @@ func (sv *Service) UpdateWorkspace(_ context.Context, wsIDOrSlug string, req Upd
 	if err != nil {
 		return WorkspaceDoc{}, false, err
 	}
-	doc, _, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
+	doc, _, replay, err := sv.store.MutateWorkspaceWithHost(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
 		if req.Slug != nil {
 			d.Slug = *req.Slug
 		}
@@ -353,6 +351,9 @@ func (sv *Service) CreateTab(ctx context.Context, wsIDOrSlug string, req CreateT
 		return WorkspaceDoc{}, Tab{}, false, err
 	}
 	if wasReplay {
+		if spawnedTerm != nil {
+			sv.bestEffortCloseTerminal(ctx, *spawnedTerm)
+		}
 		var decoded createTabResult
 		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Tab.ID != "" {
 			return decoded.Workspace, decoded.Tab, true, nil
@@ -501,7 +502,7 @@ type AddSurfaceReq struct {
 	OpID          string      `json:"op_id,omitempty"`
 	TabID         string      `json:"tab_id"`
 	TargetStackID string      `json:"target_stack_id,omitempty"`
-	Index         int         `json:"index,omitempty"`
+	Index         *int        `json:"index,omitempty"` // nil appends; non-nil inserts at index (0 = front)
 	SplitDir      string      `json:"split_dir,omitempty"` // "" -> stack; "h"|"v" -> split
 	SplitAfter    bool        `json:"split_after,omitempty"`
 	SplitRatio    float64     `json:"split_ratio,omitempty"`
@@ -579,9 +580,9 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 				return nil, serr
 			}
 		} else {
-			idx := req.Index
-			if idx == 0 {
-				idx = -1
+			idx := -1
+			if req.Index != nil {
+				idx = *req.Index
 			}
 			if ierr := InsertIntoStack(&tab, req.TargetStackID, sfc.ID, idx); ierr != nil {
 				return nil, ierr
@@ -599,6 +600,9 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 		return WorkspaceDoc{}, Surface{}, false, err
 	}
 	if wasReplay {
+		if res.Kind == SurfaceTerminal && res.Terminal != nil {
+			sv.bestEffortCloseTerminal(ctx, *res.Terminal)
+		}
 		var decoded addResult
 		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Surface.ID != "" {
 			return decoded.Workspace, decoded.Surface, true, nil
@@ -614,7 +618,7 @@ type MoveSurfaceReq struct {
 	SurfaceID     string `json:"surface_id"`
 	TargetTabID   string `json:"target_tab_id"`
 	TargetStackID string `json:"target_stack_id,omitempty"`
-	Index         int    `json:"index,omitempty"`
+	Index         *int   `json:"index,omitempty"` // nil appends; non-nil inserts at index (0 = front)
 }
 
 // MoveSurface executes an atomic intra-tab or cross-tab move with zero PTY restarts.
@@ -627,9 +631,9 @@ func (sv *Service) MoveSurface(_ context.Context, wsIDOrSlug string, req MoveSur
 	if err != nil {
 		return WorkspaceDoc{}, false, err
 	}
-	idx := req.Index
-	if idx == 0 {
-		idx = -1
+	idx := -1
+	if req.Index != nil {
+		idx = *req.Index
 	}
 	doc, _, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
 		return nil, MoveSurface(d, req.SurfaceID, req.TargetTabID, req.TargetStackID, idx)
@@ -720,7 +724,7 @@ func (sv *Service) CloseSurface(ctx context.Context, wsIDOrSlug, surfaceID strin
 			sv.bestEffortCloseTerminal(ctx, *termToClose)
 		}
 		_, _ = sv.store.PushClosed(wsID, ClosedEntry{
-			Kind:      "surface",
+			Kind:      ClosedSurface,
 			Surfaces:  []Surface{closedSfc},
 			Resources: []Resource{closedRes},
 		})
@@ -805,7 +809,7 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 			sv.bestEffortCloseTerminal(ctx, tr)
 		}
 		_, _ = sv.store.PushClosed(wsID, ClosedEntry{
-			Kind:      "tab",
+			Kind:      ClosedTab,
 			TabID:     tabID,
 			Tab:       &closedTab,
 			Surfaces:  closedSurfaces,
@@ -817,19 +821,23 @@ func (sv *Service) CloseTab(ctx context.Context, wsIDOrSlug, tabID string, req C
 
 // UpdateLayoutReq mutates focus, active surface, stack ordering, or split weights.
 type UpdateLayoutReq struct {
-	ExpectedRev int64     `json:"expected_rev"`
-	OpID        string    `json:"op_id,omitempty"`
-	TabID       string    `json:"tab_id"`
-	Action      string    `json:"action"` // "focus_stack" | "select_surface" | "reorder_stack" | "set_split_weights"
-	StackID     string    `json:"stack_id,omitempty"`
-	SurfaceID   string    `json:"surface_id,omitempty"`
-	SurfaceIDs  []string  `json:"surface_ids,omitempty"`
-	Path        []int     `json:"path,omitempty"`
-	Weights     []float64 `json:"weights,omitempty"`
+	ExpectedRev int64        `json:"expected_rev"`
+	OpID        string       `json:"op_id,omitempty"`
+	TabID       string       `json:"tab_id"`
+	Action      LayoutAction `json:"action"`
+	StackID     string       `json:"stack_id,omitempty"`
+	SurfaceID   string       `json:"surface_id,omitempty"`
+	SurfaceIDs  []string     `json:"surface_ids,omitempty"`
+	Path        []int        `json:"path,omitempty"`
+	Weights     []float64    `json:"weights,omitempty"`
 }
 
 // UpdateLayout executes a layout mutation on tab_id atomically.
 func (sv *Service) UpdateLayout(_ context.Context, wsIDOrSlug string, req UpdateLayoutReq) (WorkspaceDoc, bool, error) {
+	action, err := ParseLayoutAction(string(req.Action))
+	if err != nil {
+		return WorkspaceDoc{}, false, err
+	}
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
 		return WorkspaceDoc{}, false, err
@@ -843,25 +851,24 @@ func (sv *Service) UpdateLayout(_ context.Context, wsIDOrSlug string, req Update
 		if !ok {
 			return nil, ErrNotFound
 		}
-		switch req.Action {
-		case "focus_stack":
+		//exhaustive:enforce
+		switch action {
+		case LayoutActionFocusStack:
 			if err := FocusStack(&tab, req.StackID); err != nil {
 				return nil, err
 			}
-		case "select_surface":
+		case LayoutActionSelectSurface:
 			if err := SelectSurface(&tab, req.SurfaceID); err != nil {
 				return nil, err
 			}
-		case "reorder_stack":
+		case LayoutActionReorderStack:
 			if err := ReorderStackSurfaces(&tab, req.StackID, req.SurfaceIDs); err != nil {
 				return nil, err
 			}
-		case "set_split_weights":
+		case LayoutActionSetSplitWeights:
 			if err := SetSplitWeights(&tab, req.Path, req.Weights); err != nil {
 				return nil, err
 			}
-		default:
-			return nil, fmt.Errorf("%w: unknown layout action %q", ErrValidation, req.Action)
 		}
 		d.Tabs[req.TabID] = tab
 		return nil, nil
@@ -968,6 +975,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 	}
 
 	var info hexomux.TerminalInfo
+	createdNew := false
 	if existing != nil {
 		var cwdPtr *string
 		if cwd != "" {
@@ -1008,6 +1016,7 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		if err != nil {
 			return WorkspaceDoc{}, ReconciledTerminal{}, false, err
 		}
+		createdNew = true
 	}
 
 	_ = client.SetLabels(tctx, hexomux.TerminalSetLabelsMsg{
@@ -1057,9 +1066,15 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		return json.Marshal(out)
 	})
 	if err != nil {
+		if createdNew {
+			_ = client.CloseTerminal(context.Background(), info.Ref, true)
+		}
 		return WorkspaceDoc{}, ReconciledTerminal{}, false, err
 	}
 	if wasReplay {
+		if createdNew {
+			_ = client.CloseTerminal(context.Background(), info.Ref, true)
+		}
 		var decoded respawnResult
 		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.Terminal.TerminalID != 0 {
 			return decoded.Workspace, decoded.Terminal, true, nil
@@ -1074,7 +1089,7 @@ type AttachResourceReq struct {
 	OpID          string  `json:"op_id,omitempty"`
 	TabID         string  `json:"tab_id"`
 	TargetStackID string  `json:"target_stack_id,omitempty"`
-	Index         int     `json:"index,omitempty"`
+	Index         *int    `json:"index,omitempty"` // nil appends; non-nil inserts at index (0 = front)
 	SplitDir      string  `json:"split_dir,omitempty"`
 	SplitAfter    bool    `json:"split_after,omitempty"`
 	SplitRatio    float64 `json:"split_ratio,omitempty"`
@@ -1174,9 +1189,9 @@ func (sv *Service) AttachResource(_ context.Context, wsIDOrSlug, resID string, r
 				return nil, serr
 			}
 		} else {
-			idx := req.Index
-			if idx == 0 {
-				idx = -1
+			idx := -1
+			if req.Index != nil {
+				idx = *req.Index
 			}
 			if ierr := InsertIntoStack(&tab, req.TargetStackID, sfc.ID, idx); ierr != nil {
 				return nil, ierr
@@ -1221,6 +1236,34 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 	if err != nil {
 		return WorkspaceDoc{}, false, err
 	}
+
+	digest, err := DigestPayload(struct {
+		ClosedID string          `json:"closed_id"`
+		Req      ReopenClosedReq `json:"req"`
+	}{ClosedID: closedID, Req: req})
+	if err != nil {
+		return WorkspaceDoc{}, false, err
+	}
+	op := OpSpec{OpID: req.OpID, Digest: digest}
+
+	// Check idempotency BEFORE LoadClosed so retries after DeleteClosed replay cleanly
+	// without failing with ErrNotFound or spawning duplicate hexomuxd terminals.
+	if op.OpID != "" {
+		if idemPath, ierr := sv.store.workspaceIdempotencyPath(wsID); ierr == nil {
+			if ring, rerr := loadIdempotencyRing(idemPath); rerr == nil {
+				if prev, found := ring.find(op.OpID); found {
+					if prev.Digest != op.Digest {
+						return WorkspaceDoc{}, false, &IdempotencyConflictError{OpID: op.OpID}
+					}
+					var decoded WorkspaceDoc
+					if uerr := json.Unmarshal(prev.ResultJSON, &decoded); uerr == nil && decoded.ID != "" {
+						return decoded, true, nil
+					}
+				}
+			}
+		}
+	}
+
 	entry, err := sv.store.LoadClosed(wsID, closedID)
 	if err != nil {
 		return WorkspaceDoc{}, false, err
@@ -1233,36 +1276,28 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		return WorkspaceDoc{}, false, err
 	}
 
-	digest, err := DigestPayload(struct {
-		ClosedID string          `json:"closed_id"`
-		Req      ReopenClosedReq `json:"req"`
-	}{ClosedID: closedID, Req: req})
-	if err != nil {
-		return WorkspaceDoc{}, false, err
-	}
-
 	// Recreate terminal resources via hexomuxd (best-effort rollback on store failure).
 	newResources := make(map[string]Resource, len(entry.Resources))
 	var spawned []TerminalResource
 	for _, oldRes := range entry.Resources {
+		newResID := NewResourceID()
 		resCopy := oldRes
-		resCopy.ID = NewResourceID()
+		resCopy.ID = newResID
 		if resCopy.Kind == SurfaceTerminal && resCopy.Terminal != nil {
 			spec := TerminalSpawnSpec{}
 			if resCopy.Terminal.Spawn != nil {
 				spec = *resCopy.Terminal.Spawn
 			}
-			_, createdRes, serr := sv.prepareSurfaceResource(ctx, wsSnap, SurfaceSpec{
+			_, createdRes, serr := sv.prepareSurfaceResourceWithID(ctx, wsSnap, SurfaceSpec{
 				Kind:     SurfaceTerminal,
 				Terminal: &spec,
-			})
+			}, NewSurfaceID(), newResID)
 			if serr != nil {
 				for _, tr := range spawned {
 					sv.bestEffortCloseTerminal(ctx, tr)
 				}
 				return WorkspaceDoc{}, false, serr
 			}
-			createdRes.ID = resCopy.ID
 			resCopy = createdRes
 			if resCopy.Terminal != nil {
 				spawned = append(spawned, *resCopy.Terminal)
@@ -1271,7 +1306,7 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		newResources[oldRes.ID] = resCopy
 	}
 
-	doc, _, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
+	doc, resBytes, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, op, func(d *WorkspaceDoc) ([]byte, error) {
 		sfcIDMap := make(map[string]string, len(entry.Surfaces))
 		for _, oldSfc := range entry.Surfaces {
 			newRes := newResources[oldSfc.ResourceID]
@@ -1286,7 +1321,7 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 			}
 		}
 
-		if entry.Kind == "tab" && entry.Tab != nil {
+		if entry.Kind == ClosedTab && entry.Tab != nil {
 			newTab := *entry.Tab
 			newTab.ID = NewTabID()
 			if newTab.Layout != nil {
@@ -1321,10 +1356,18 @@ func (sv *Service) ReopenClosed(ctx context.Context, wsIDOrSlug, closedID string
 		}
 		return WorkspaceDoc{}, false, err
 	}
-	if !replay {
-		_ = sv.store.DeleteClosed(wsID, closedID)
+	if replay {
+		for _, tr := range spawned {
+			sv.bestEffortCloseTerminal(ctx, tr)
+		}
+		var decoded WorkspaceDoc
+		if uerr := json.Unmarshal(resBytes, &decoded); uerr == nil && decoded.ID != "" {
+			return decoded, true, nil
+		}
+		return doc, true, nil
 	}
-	return doc, replay, nil
+	_ = sv.store.DeleteClosed(wsID, closedID)
+	return doc, false, nil
 }
 
 func remapLayoutIDs(node *LayoutNode, sfcMap map[string]string, newFocused *string, oldFocused string) *LayoutNode {
@@ -1361,12 +1404,14 @@ func remapLayoutIDs(node *LayoutNode, sfcMap map[string]string, newFocused *stri
 }
 
 func (sv *Service) prepareSurfaceResource(ctx context.Context, ws WorkspaceDoc, spec SurfaceSpec) (Surface, Resource, error) {
+	return sv.prepareSurfaceResourceWithID(ctx, ws, spec, NewSurfaceID(), NewResourceID())
+}
+
+func (sv *Service) prepareSurfaceResourceWithID(ctx context.Context, ws WorkspaceDoc, spec SurfaceSpec, sfcID, resID string) (Surface, Resource, error) {
 	kind, err := ParseSurfaceKind(string(spec.Kind))
 	if err != nil {
 		return Surface{}, Resource{}, err
 	}
-	sfcID := NewSurfaceID()
-	resID := NewResourceID()
 	sfc := Surface{
 		ID:         sfcID,
 		Kind:       kind,

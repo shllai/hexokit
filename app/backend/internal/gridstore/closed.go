@@ -26,7 +26,7 @@ type ClosedEntry struct {
 	ID          string     `json:"id"`
 	ClosedAt    time.Time  `json:"closed_at"`
 	WorkspaceID string     `json:"workspace_id"`
-	Kind        string     `json:"kind"` // "tab" | "surface"
+	Kind        ClosedKind `json:"kind"`
 	TabID       string     `json:"tab_id,omitempty"`
 	Tab         *Tab       `json:"tab,omitempty"`
 	Surfaces    []Surface  `json:"surfaces,omitempty"`
@@ -43,6 +43,9 @@ func (s *Store) closedDir(wsID string) (string, error) {
 // PushClosed appends entry to <dir>/closed/<ws_id>/<unix-nanos>.json, assigning
 // ID and ClosedAt, and prunes oldest entries beyond ClosedRingCap.
 func (s *Store) PushClosed(wsID string, entry ClosedEntry) (ClosedEntry, error) {
+	if _, err := ParseClosedKind(string(entry.Kind)); err != nil {
+		return entry, err
+	}
 	dir, err := s.closedDir(wsID)
 	if err != nil {
 		return entry, err
