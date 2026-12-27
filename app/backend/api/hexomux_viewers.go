@@ -8,12 +8,6 @@ import (
 	"hexokit/internal/hexomux"
 )
 
-// HexomuxViewerKey identifies a terminal inside a workspace mux daemon.
-type HexomuxViewerKey struct {
-	MuxID      string
-	TerminalID uint64
-}
-
 // HexomuxViewer describes an active /ws/grid/terminals viewer subscription.
 type HexomuxViewer struct {
 	ClientID     string           `json:"clientId"`

@@ -9,15 +9,6 @@ type Message interface {
 	EncodePayload() ([]byte, error)
 }
 
-// EncodeMessageFrames encodes msg into one or more bounded wire frames.
-func EncodeMessageFrames(msg Message, requestID uint32, maxFramePayload uint32, streamID uint32) ([]Frame, error) {
-	payload, err := msg.EncodePayload()
-	if err != nil {
-		return nil, err
-	}
-	return FragmentPayload(uint16(msg.Opcode()), requestID, payload, min(maxFramePayload, MaxFramePayloadLen), streamID)
-}
-
 // DecodeReassembled decodes a ReassembledMessage into its requestID and typed Message.
 func DecodeReassembled(rm *ReassembledMessage) (uint32, Message, error) {
 	if rm == nil {
@@ -538,42 +529,6 @@ func (m GridUpdateMsg) EncodePayload() ([]byte, error) {
 		}
 	}
 	return w.Bytes(), nil
-}
-
-// GridFrameSeqHeader extracts (TerminalRef, baseSeq, frameSeq) from raw GRID_SNAPSHOT or GRID_UPDATE
-// payload bytes without decoding cell rows — used by the zero-reencode relay scheduler.
-func ParseGridFrameHeader(opcode Opcode, payload []byte) (ref TerminalRef, baseSeq uint64, frameSeq uint64, err error) {
-	r := NewWireReader(payload)
-	ref, err = decodeTerminalRef(r)
-	if err != nil {
-		return TerminalRef{}, 0, 0, err
-	}
-	switch opcode {
-	case OpcodeGridSnapshot:
-		frameSeq, err = r.ReadUint64()
-		if err != nil {
-			return TerminalRef{}, 0, 0, err
-		}
-		if frameSeq == 0 {
-			return TerminalRef{}, 0, 0, fmt.Errorf("%w: frame_seq must be >= 1", ErrInvalidValue)
-		}
-		return ref, 0, frameSeq, nil
-	case OpcodeGridUpdate:
-		baseSeq, err = r.ReadUint64()
-		if err != nil {
-			return TerminalRef{}, 0, 0, err
-		}
-		frameSeq, err = r.ReadUint64()
-		if err != nil {
-			return TerminalRef{}, 0, 0, err
-		}
-		if baseSeq == 0 || frameSeq <= baseSeq {
-			return TerminalRef{}, 0, 0, fmt.Errorf("%w: invalid grid update seq %d -> %d", ErrInvalidValue, baseSeq, frameSeq)
-		}
-		return ref, baseSeq, frameSeq, nil
-	default:
-		return TerminalRef{}, 0, 0, fmt.Errorf("%w: expected grid frame opcode, got %s", ErrInvalidValue, opcode)
-	}
 }
 
 // --- Interactive Input & Resize ---

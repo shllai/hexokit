@@ -105,26 +105,26 @@ HexoKit SHALL pin `shllai/hexomux` `v0.1.3` with SHA256 verification via `config
 ### Phase 1: Setup
 
 - [x] T001 [P] Add `configs/hexomux/pinned-version.env` (`HEXOMUX_VERSION=0.1.3` with all 4 platform SHA256 digests), add `scripts/ensure-pinned-hexomux.sh` (fail-closed SHA256 + `hexomuxd --version` verification + cache), and prepend the pinned hexomux bin dir to `PATH` in `scripts/test-backend.sh` and `scripts/test-backend-race.sh` (respecting `RK_TEST_STOCK_HEXOMUX=1`) <!-- R9 -->
-- [x] T002 [P] Implement HMXP v1 binary reader/writer primitives, 20-byte frame header, protocol limits, `Fragmenter`, and interleaved `Reassembler` in `app/backend/internal/hexomux/wire.go` and `app/backend/internal/hexomux/frame.go` <!-- R1 -->
+- [x] T002 [P] Implement HMXP v1 binary reader/writer primitives, 20-byte frame header, protocol limits, `Fragmenter`, and interleaved `Reassembler` in `app/backend/internal/hexomux/wire.go` and `app/backend/internal/hexomux/frame.go` <!-- R1 --> <!-- rework: remove zero-call-sites (*Reassembler).Clear -->
 
 ### Phase 2: Core Implementation
 
-- [x] T003 Implement all HMXP v1 closed-set enums (with `Parse*` and `String()`), capability bitmask constants (`1<<0..1<<14`), `GridRow` RLE/style/color/wide-CJK/grapheme/hyperlink codec, and encode/decode for all v1 opcodes (`0x0001..=0x0803`) in `app/backend/internal/hexomux/types.go`, `app/backend/internal/hexomux/grid.go`, and `app/backend/internal/hexomux/messages.go` <!-- R2 -->
+- [x] T003 Implement all HMXP v1 closed-set enums (with `Parse*` and `String()`), capability bitmask constants (`1<<0..1<<14`), `GridRow` RLE/style/color/wide-CJK/grapheme/hyperlink codec, and encode/decode for all v1 opcodes (`0x0001..=0x0803`) in `app/backend/internal/hexomux/types.go`, `app/backend/internal/hexomux/grid.go`, and `app/backend/internal/hexomux/messages.go` <!-- R2 --> <!-- rework: remove zero-call-sites ParseGridFrameHeader, EncodeMessageFrames, DecodeCellContentKind -->
 - [x] T004 Implement concurrent-safe `Client` over `AF_UNIX` (`Dial`, `HELLO`/`WELCOME` negotiation, `request_id` RPC correlation, outbound fragmentation, typed lifecycle/subscribe/input/resize/scrollback/metadata/ping methods, decoded + raw-payload push dispatch, and clean `Close()`) in `app/backend/internal/hexomux/client.go` <!-- R3 -->
 - [x] T005 [P] Implement `ValidateMuxID` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`) and `SocketResolver` / `StateDirResolver` (`<apphome.StateDir()>/mux/<mux_id>/hexomux.sock`) in `app/backend/internal/hexomux/resolver.go` <!-- R3 -->
-- [x] T006 Implement the `/ws/grid/terminals` WebSocket relay protocol, per-`(wsClient, mux_id)` lazy `hexomux.Client` pool, JSON control/input/event + raw HMXP v1 binary frame dispatch, stale-incarnation & read-only gating, ownership takeover, scrollback paging, and ordered terminal event forwarding in `app/backend/api/hexomux_ws.go` <!-- R4 -->
-- [x] T007 Implement the single-writer priority scheduler (control/events > focused stream > round-robin streams), bounded visual queues (8 frames/stream, 8 MiB/connection byte cap) with `GRID_UPDATE` coalesce + automatic `RESYNC` on overflow/seq-gap, slow-client disconnect cleanup, and ephemeral `HexomuxViewerRegistry` accounting in `app/backend/api/hexomux_ws_sched.go` and `app/backend/api/hexomux_viewers.go` <!-- R7 -->
+- [x] T006 Implement the `/ws/grid/terminals` WebSocket relay protocol, per-`(wsClient, mux_id)` lazy `hexomux.Client` pool, JSON control/input/event + raw HMXP v1 binary frame dispatch, stale-incarnation & read-only gating, ownership takeover, scrollback paging, and ordered terminal event forwarding in `app/backend/api/hexomux_ws.go` <!-- R4 --> <!-- rework: fix st.incarnation data race in handleResync; preserve reqId on validateStreamOp errors -->
+- [x] T007 Implement the single-writer priority scheduler (control/events > focused stream > round-robin streams), bounded visual queues (8 frames/stream, 8 MiB/connection byte cap) with `GRID_UPDATE` coalesce + automatic `RESYNC` on overflow/seq-gap, slow-client disconnect cleanup, and ephemeral `HexomuxViewerRegistry` accounting in `app/backend/api/hexomux_ws_sched.go` and `app/backend/api/hexomux_viewers.go` <!-- R7 --> <!-- rework: remove zero-call-sites HexomuxViewerKey and write-only gridOutFrame.visualBytes; re-arm resyncPending on transient sendResync RPC error -->
 
 ### Phase 3: Integration & Edge Cases
 
 - [x] T008 Wire `hexomux.SocketResolver`, `HexomuxViewerRegistry`, `Server` options/getters, and `GET /ws/grid/terminals` route into `app/backend/api/router.go` (leaving `/ws/terminals` untouched) <!-- R4 -->
 - [x] T009 [P] Write comprehensive unit tests in `app/backend/internal/hexomux/codec_test.go` covering framing bounds, malformed input rejection, interleaved fragmentation/reassembly, all v1 message & `GridRow` round-trips, `ValidateMuxID`, and golden v1 `.hmx` wire stream decoding <!-- R1 -->
 - [x] T010 Write real isolated `hexomuxd` integration tests in `app/backend/internal/hexomux/client_integration_test.go` verifying handshake/capabilities, terminal lifecycle, streaming, single-owner input & owner-only resize, `TAKE_OWNERSHIP`, stale-incarnation rejection, `CAP_SCROLLBACK` paging, ordered `TERMINAL_EVENT`s, and client disconnect survival <!-- R3 -->
-- [x] T011 Write real isolated `hexomuxd` WebSocket relay integration tests in `app/backend/api/hexomux_ws_test.go` verifying Origin policy, cross-stream isolation & focused-stream priority, reconnect/resync, owner vs observer rejection & takeover, stale-incarnation safety, scrollback & ordered events, slow-client bounds, viewer accounting, and Go daemon restart survival <!-- R5 -->
+- [x] T011 Write real isolated `hexomuxd` WebSocket relay integration tests in `app/backend/api/hexomux_ws_test.go` verifying Origin policy, cross-stream isolation & focused-stream priority, reconnect/resync, owner vs observer rejection & takeover, stale-incarnation safety, scrollback & ordered events, slow-client bounds, viewer accounting, and Go daemon restart survival <!-- R5 --> <!-- rework: add real-hexomuxd sibling-flood focused-stream responsiveness test (A-010); cover beforeLineId/fromLineId anchors + reqId error correlation; strengthen slow-client backpressure volume -->
 
 ### Phase 4: Polish
 
-- [x] T012 Run `just lint`, `just test-backend ./internal/hexomux/... ./api`, and `just test-backend-race ./internal/hexomux/... ./api -run "TestHexomux|TestGridWS"` and verify all checks pass cleanly within Fast Feedback budgets <!-- R9 -->
+- [x] T012 Run `just lint`, `just test-backend ./internal/hexomux/... ./api`, and `just test-backend-race ./internal/hexomux/... ./api -run "TestHexomux|TestGridWS"` and verify all checks pass cleanly within Fast Feedback budgets <!-- R9 --> <!-- rework: re-verify lint + race tests after rework -->
 
 ## Execution Order
 
@@ -136,45 +136,49 @@ HexoKit SHALL pin `shllai/hexomux` `v0.1.3` with SHA256 verification via `config
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/hexomux` encodes/decodes 20-byte HMXP v1 frames, enforces all protocol payload/fragment/stream limits, and reassembles interleaved fragmented streams without blocking unfragmented frames
-- [ ] A-002 R2: `internal/hexomux` encodes/decodes all v1 message groups (`0x0001..=0x0803`), capabilities (`1<<0..1<<14`), `GridRow` RLE/style/wide-CJK/grapheme/RGB/hyperlink cells, and decodes v1 golden binary wire fixtures accurately
-- [ ] A-003 R3: `internal/hexomux.Client` dials Unix domain sockets with context timeouts, negotiates `HELLO`/`WELCOME`, correlates concurrent RPCs, dispatches decoded + raw push payloads, closes cleanly without killing terminals, and resolves `mux_id` sockets through `ValidateMuxID` + `SocketResolver`
-- [ ] A-004 R4: `GET /ws/grid/terminals` enforces `checkSharedWSOrigin`, multiplexes multiple terminal subscriptions across one or more `mux_id` daemons over JSON + raw HMXP v1 binary frames using one lazy Unix socket per `(wsClient, mux_id)`, and leaves `/ws/terminals` untouched
-- [ ] A-005 R5: Relay enforces `incarnation` addressing, rejects observer `input*`/`resize` with `ReadOnly` while keeping the observer live, supports `takeOwnership: true` with `OwnershipChanged`, and rejects stale incarnations after respawn with `IncarnationMismatch`
-- [ ] A-006 R6: Relay supports `CAP_SCROLLBACK` paging (`offsetFromBottom`, `beforeLineId`, `fromLineId`) with correlated binary `SCROLLBACK_PAGE` frames and forwards ordered one-shot `TERMINAL_EVENT` frames with monotonic `eventSeq` without replaying them on `RESYNC`
-- [ ] A-007 R7: Relay runs a single-writer priority scheduler (control/events > focused stream > round-robin streams) with bounded visual queues (8 frames/stream, 8 MiB/conn) that coalesce+`RESYNC` slow streams or close stalled clients without blocking siblings, and maintains accurate ephemeral `HexomuxViewerRegistry` accounting
-- [ ] A-008 R8: Stopping and restarting Go `api.Server` leaves running `hexomuxd` terminals alive and allows reconnecting WebSocket clients to reattach to the same `(terminal_id, incarnation)`, receive fresh snapshots, send input, and rebuild viewer accounting
-- [ ] A-009 R9: `configs/hexomux/pinned-version.env` + `scripts/ensure-pinned-hexomux.sh` download and SHA256-verify `hexomuxd v0.1.3` fail-closed, wired into `scripts/test-backend.sh` and `scripts/test-backend-race.sh`
+- [x] A-001 R1: `internal/hexomux` encodes/decodes 20-byte HMXP v1 frames, enforces all protocol payload/fragment/stream limits, and reassembles interleaved fragmented streams without blocking unfragmented frames
+- [x] A-002 R2: `internal/hexomux` encodes/decodes all v1 message groups (`0x0001..=0x0803`), capabilities (`1<<0..1<<14`), `GridRow` RLE/style/wide-CJK/grapheme/RGB/hyperlink cells, and decodes v1 golden binary wire fixtures accurately
+- [x] A-003 R3: `internal/hexomux.Client` dials Unix domain sockets with context timeouts, negotiates `HELLO`/`WELCOME`, correlates concurrent RPCs, dispatches decoded + raw push payloads, closes cleanly without killing terminals, and resolves `mux_id` sockets through `ValidateMuxID` + `SocketResolver`
+- [x] A-004 R4: `GET /ws/grid/terminals` enforces `checkSharedWSOrigin`, multiplexes multiple terminal subscriptions across one or more `mux_id` daemons over JSON + raw HMXP v1 binary frames using one lazy Unix socket per `(wsClient, mux_id)`, and leaves `/ws/terminals` untouched
+- [x] A-005 R5: Relay enforces `incarnation` addressing, rejects observer `input*`/`resize` with `ReadOnly` while keeping the observer live, supports `takeOwnership: true` with `OwnershipChanged`, and rejects stale incarnations after respawn with `IncarnationMismatch`
+- [x] A-006 R6: Relay supports `CAP_SCROLLBACK` paging (`offsetFromBottom`, `beforeLineId`, `fromLineId`) with correlated binary `SCROLLBACK_PAGE` frames and forwards ordered one-shot `TERMINAL_EVENT` frames with monotonic `eventSeq` without replaying them on `RESYNC`
+- [x] A-007 R7: Relay runs a single-writer priority scheduler (control/events > focused stream > round-robin streams) with bounded visual queues (8 frames/stream, 8 MiB/conn) that coalesce+`RESYNC` slow streams or close stalled clients without blocking siblings, and maintains accurate ephemeral `HexomuxViewerRegistry` accounting
+- [x] A-008 R8: Stopping and restarting Go `api.Server` leaves running `hexomuxd` terminals alive and allows reconnecting WebSocket clients to reattach to the same `(terminal_id, incarnation)`, receive fresh snapshots, send input, and rebuild viewer accounting
+- [x] A-009 R9: `configs/hexomux/pinned-version.env` + `scripts/ensure-pinned-hexomux.sh` download and SHA256-verify `hexomuxd v0.1.3` fail-closed, wired into `scripts/test-backend.sh` and `scripts/test-backend-race.sh`
 
 ### Scenario Coverage
 
-- [ ] A-010 R4: Real isolated `hexomuxd` integration test verifies cross-stream isolation across multiple terminals on one WebSocket and focused-stream responsiveness under sibling flood
-- [ ] A-011 R6: Real isolated `hexomuxd` integration test verifies reconnect/resync fresh snapshot recovery with zero one-shot event replay and `CAP_SCROLLBACK` paging across anchors
-- [ ] A-012 R5: Real isolated `hexomuxd` integration test verifies owner vs observer `ReadOnly` rejection, owner-only resize propagation, `TAKE_OWNERSHIP` handoff, and stale-incarnation `IncarnationMismatch` after respawn
-- [ ] A-013 R7: Real isolated `hexomuxd` integration test verifies slow-client memory bounds, healthy sibling non-blocking progress, clean disconnect teardown, and accurate `HexomuxViewerRegistry` updates
-- [ ] A-014 R8: Real isolated `hexomuxd` integration test verifies Go `api.Server` shutdown/restart survival against a continuously running `hexomuxd` terminal
+- [x] A-010 R4: Real isolated `hexomuxd` integration test verifies cross-stream isolation across multiple terminals on one WebSocket and focused-stream responsiveness under sibling flood
+- [x] A-011 R6: Real isolated `hexomuxd` integration test verifies reconnect/resync fresh snapshot recovery with zero one-shot event replay and `CAP_SCROLLBACK` paging across anchors
+- [x] A-012 R5: Real isolated `hexomuxd` integration test verifies owner vs observer `ReadOnly` rejection, owner-only resize propagation, `TAKE_OWNERSHIP` handoff, and stale-incarnation `IncarnationMismatch` after respawn
+- [x] A-013 R7: Real isolated `hexomuxd` integration test verifies slow-client memory bounds, healthy sibling non-blocking progress, clean disconnect teardown, and accurate `HexomuxViewerRegistry` updates
+- [x] A-014 R8: Real isolated `hexomuxd` integration test verifies Go `api.Server` shutdown/restart survival against a continuously running `hexomuxd` terminal
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R1: Unit tests verify strict rejection of bad magic, unsupported protocol version, unknown flags, non-zero reserved bytes, invalid booleans, invalid UTF-8, bad enum tags, column-sum mismatches, oversized payloads, and trailing unread bytes
-- [ ] A-016 R4: Stream-level errors (`TerminalNotFound`, `ReadOnly`, `IncarnationMismatch`, `TerminalExited`, invalid `muxId`) emit JSON `error` frames and never close the multiplexed WebSocket
+- [x] A-015 R1: Unit tests verify strict rejection of bad magic, unsupported protocol version, unknown flags, non-zero reserved bytes, invalid booleans, invalid UTF-8, bad enum tags, column-sum mismatches, oversized payloads, and trailing unread bytes
+- [x] A-016 R4: Stream-level errors (`TerminalNotFound`, `ReadOnly`, `IncarnationMismatch`, `TerminalExited`, invalid `muxId`) emit JSON `error` frames and never close the multiplexed WebSocket
 
 ### Security
 
-- [ ] A-017 R3: `ValidateMuxID` rejects path traversal (`..`, `/`, `\`), control bytes, and overlong IDs before any socket path construction or dial; all test `hexomuxd` subprocess spawns use `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution §I)
-- [ ] A-018 R4: `/ws/grid/terminals` enforces `checkSharedWSOrigin` rejecting cross-site browser upgrades and bounds inbound frame reads to 4 MiB
+- [x] A-017 R3: `ValidateMuxID` rejects path traversal (`..`, `/`, `\`), control bytes, and overlong IDs before any socket path construction or dial; all test `hexomuxd` subprocess spawns use `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution §I)
+- [x] A-018 R4: `/ws/grid/terminals` enforces `checkSharedWSOrigin` rejecting cross-site browser upgrades and bounds inbound frame reads to 4 MiB
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New Go packages and handlers match HexoKit conventions (`api/terminals_ws.go`, `internal/apphome`, closed-set types with `Parse*`, `exhaustive`-clean `switch` statements)
-- [ ] A-020 No unnecessary duplication: Reuses `checkSharedWSOrigin`, `resolvePeerName`, `clientkind.TerminalDevice`, and `apphome.StateDir` rather than duplicating Origin/peer/path utilities
-- [ ] A-021 Lint & race clean: `just lint` and `just test-backend-race` pass on all touched packages within Constitution § Fast Feedback budgets (≤5 min target, 6 min wall limit)
+- [x] A-019 Pattern consistency: New Go packages and handlers match HexoKit conventions (`api/terminals_ws.go`, `internal/apphome`, closed-set types with `Parse*`, `exhaustive`-clean `switch` statements)
+- [x] A-020 No unnecessary duplication: Reuses `checkSharedWSOrigin`, `resolvePeerName`, `clientkind.TerminalDevice`, and `apphome.StateDir` rather than duplicating Origin/peer/path utilities
+- [x] A-021 Lint & race clean: `just lint` and `just test-backend-race` pass on all touched packages within Constitution § Fast Feedback budgets (≤5 min target, 6 min wall limit)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant
 
 ## Assumptions
 

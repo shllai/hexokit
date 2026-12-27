@@ -281,17 +281,6 @@ const (
 	CellContentGrapheme CellContentKind = 3
 )
 
-// DecodeCellContentKind validates a raw 2-bit CellContentKind value.
-func DecodeCellContentKind(raw uint8) (CellContentKind, error) {
-	k := CellContentKind(raw)
-	//exhaustive:enforce
-	switch k {
-	case CellContentEmpty, CellContentASCII, CellContentRune, CellContentGrapheme:
-		return k, nil
-	}
-	return 0, fmt.Errorf("%w: invalid cell content kind %d", ErrInvalidValue, raw)
-}
-
 // String returns the canonical CellContentKind string.
 func (k CellContentKind) String() string {
 	//exhaustive:enforce

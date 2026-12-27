@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -376,6 +378,85 @@ func TestGridWS_CrossStreamIsolationAndInvalidMuxID(t *testing.T) {
 	if gridMessagesContain(msgs, 2, "STREAM_ONE_TOKEN", t) {
 		t.Fatalf("cross-stream bleed: stream 2 received STREAM_ONE_TOKEN")
 	}
+}
+
+func TestGridWS_FocusedStreamResponsiveUnderSiblingFlood(t *testing.T) {
+	rig := newGridTestRig(t)
+	c := rig.startDaemon(t, "mux_flood")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	focusTerm, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatalf("CreateTerminal focusTerm: %v", err)
+	}
+	floodTerm, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatalf("CreateTerminal floodTerm: %v", err)
+	}
+
+	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
+	srv.SetHexomuxResolver(rig.resolver)
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	gc, _, err := dialGridWS(t, ts.URL, nil)
+	if err != nil {
+		t.Fatalf("dialGridWS: %v", err)
+	}
+
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_flood", "terminalId": focusTerm.Ref.TerminalID, "priority": "high"})
+	gc.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "muxId": "mux_flood", "terminalId": floodTerm.Ref.TerminalID, "priority": "high"})
+	gc.sendJSON(t, map[string]any{"op": "focus", "id": 1})
+
+	gc.waitFor(t, 3*time.Second, "both snapshots", func(msgs []wsMsg) bool {
+		var s1, s2 bool
+		for _, m := range msgs {
+			if m.isBinary && m.binKind == gridBinKindSnapshot {
+				if m.binStream == 1 {
+					s1 = true
+				}
+				if m.binStream == 2 {
+					s2 = true
+				}
+			}
+		}
+		return s1 && s2
+	})
+
+	// Start a continuous high-rate sibling flood on stream 2.
+	gc.sendJSON(t, map[string]any{
+		"op":          "inputText",
+		"id":          2,
+		"incarnation": floodTerm.Ref.Incarnation,
+		"text":        "i=1; while [ $i -le 1500 ]; do printf 'SIBLING_FLOOD_%04d_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\n' \"$i\"; i=$((i+1)); done; echo FLOOD_END\n",
+	})
+
+	// Wait until stream 2 is actively streaming flood updates.
+	gc.waitFor(t, 3*time.Second, "active sibling flood updates", func(msgs []wsMsg) bool {
+		return gridMessagesContain(msgs, 2, "SIBLING_FLOOD_", t)
+	})
+
+	// Send an interactive command on focused stream 1 during the flood and assert bounded echo latency.
+	start := time.Now()
+	gc.sendJSON(t, map[string]any{
+		"op":          "inputText",
+		"id":          1,
+		"incarnation": focusTerm.Ref.Incarnation,
+		"text":        "echo FOCUSED_UNDER_FLOOD_OK\n",
+	})
+	gc.waitFor(t, 1500*time.Millisecond, "focused stream echo during sibling flood", func(msgs []wsMsg) bool {
+		return gridMessagesContain(msgs, 1, "FOCUSED_UNDER_FLOOD_OK", t)
+	})
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Fatalf("focused stream echo took too long under flood: %v", elapsed)
+	}
+
+	// Sibling continues streaming cleanly to completion.
+	gc.waitFor(t, 5*time.Second, "sibling flood completion", func(msgs []wsMsg) bool {
+		return gridMessagesContain(msgs, 2, "FLOOD_END", t)
+	})
 }
 
 func TestGridWS_SchedulerFocusPriorityAndCoalesce(t *testing.T) {
@@ -747,7 +828,7 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 		}
 	}
 
-	// ScrollbackGet with reqId correlation.
+	// ScrollbackGet with reqId correlation across offsetFromBottom, beforeLineId, and fromLineId.
 	gc.sendJSON(t, map[string]any{
 		"op":          "scrollbackGet",
 		"id":          5,
@@ -764,18 +845,95 @@ func TestGridWS_ScrollbackAndOrderedEvents(t *testing.T) {
 		}
 		return false
 	})
+	var page1 hexomux.ScrollbackPageMsg
 	for _, m := range sbMsgs {
 		if m.isBinary && m.binKind == gridBinKindScrollback && m.binReqID == 77 {
 			decoded, err := hexomux.DecodeMessage(hexomux.OpcodeScrollbackPage, m.binPayload)
 			if err != nil {
 				t.Fatalf("DecodeMessage(ScrollbackPage): %v", err)
 			}
-			page := decoded.(hexomux.ScrollbackPageMsg)
-			if len(page.Rows) == 0 {
+			page1 = decoded.(hexomux.ScrollbackPageMsg)
+			if len(page1.Rows) == 0 {
 				t.Fatalf("expected non-empty scrollback rows")
 			}
 		}
 	}
+
+	gc.sendJSON(t, map[string]any{
+		"op":          "scrollbackGet",
+		"id":          5,
+		"reqId":       78,
+		"incarnation": term.Ref.Incarnation,
+		"anchor":      map[string]any{"kind": "beforeLineId", "lineId": page1.FirstLineID},
+		"limit":       10,
+	})
+	sbOlderMsgs := gc.waitFor(t, 2*time.Second, "SCROLLBACK_PAGE reqId 78 (beforeLineId)", func(msgs []wsMsg) bool {
+		for _, m := range msgs {
+			if m.isBinary && m.binKind == gridBinKindScrollback && m.binStream == 5 && m.binReqID == 78 {
+				return true
+			}
+		}
+		return false
+	})
+	var pageOlder hexomux.ScrollbackPageMsg
+	for _, m := range sbOlderMsgs {
+		if m.isBinary && m.binKind == gridBinKindScrollback && m.binReqID == 78 {
+			decoded, err := hexomux.DecodeMessage(hexomux.OpcodeScrollbackPage, m.binPayload)
+			if err != nil {
+				t.Fatalf("DecodeMessage(beforeLineId): %v", err)
+			}
+			pageOlder = decoded.(hexomux.ScrollbackPageMsg)
+			if len(pageOlder.Rows) == 0 || pageOlder.FirstLineID >= page1.FirstLineID {
+				t.Fatalf("invalid beforeLineId page: first=%d vs page1=%d", pageOlder.FirstLineID, page1.FirstLineID)
+			}
+		}
+	}
+
+	gc.sendJSON(t, map[string]any{
+		"op":          "scrollbackGet",
+		"id":          5,
+		"reqId":       79,
+		"incarnation": term.Ref.Incarnation,
+		"anchor":      map[string]any{"kind": "fromLineId", "lineId": pageOlder.FirstLineID},
+		"limit":       5,
+	})
+	sbFromMsgs := gc.waitFor(t, 2*time.Second, "SCROLLBACK_PAGE reqId 79 (fromLineId)", func(msgs []wsMsg) bool {
+		for _, m := range msgs {
+			if m.isBinary && m.binKind == gridBinKindScrollback && m.binStream == 5 && m.binReqID == 79 {
+				return true
+			}
+		}
+		return false
+	})
+	for _, m := range sbFromMsgs {
+		if m.isBinary && m.binKind == gridBinKindScrollback && m.binReqID == 79 {
+			decoded, err := hexomux.DecodeMessage(hexomux.OpcodeScrollbackPage, m.binPayload)
+			if err != nil {
+				t.Fatalf("DecodeMessage(fromLineId): %v", err)
+			}
+			pageFrom := decoded.(hexomux.ScrollbackPageMsg)
+			if len(pageFrom.Rows) == 0 || pageFrom.FirstLineID != pageOlder.FirstLineID {
+				t.Fatalf("fromLineId first=%d, want %d", pageFrom.FirstLineID, pageOlder.FirstLineID)
+			}
+		}
+	}
+
+	// ScrollbackGet validation failure preserves caller reqId in JSON error frame.
+	gc.sendJSON(t, map[string]any{
+		"op":     "scrollbackGet",
+		"id":     5,
+		"reqId":  80,
+		"anchor": map[string]any{"kind": "offsetFromBottom", "offset": 0},
+		"limit":  10,
+	})
+	gc.waitFor(t, 2*time.Second, "scrollbackGet validation error preserves reqId 80", func(msgs []wsMsg) bool {
+		for _, m := range msgs {
+			if hasJSONField(m, "op", "error") && hasJSONField(m, "code", "InvalidArgument") && strings.Contains(m.text, `"reqId":80`) {
+				return true
+			}
+		}
+		return false
+	})
 
 	// Verify inputRaw & inputPaste base64 paths work without error.
 	gc.sendJSON(t, map[string]any{
@@ -803,9 +961,18 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	term, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
+	// Large grid (200x80) so full-screen redraws rapidly saturate the stalled client's socket buffer.
+	floodTerm, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{
+		Cols: 200,
+		Rows: 80,
+		Argv: []string{"/bin/sh", "-c", `i=0; while :; do printf "FLOOD_%06d_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n" "$i"; i=$((i+1)); done`},
+	})
 	if err != nil {
-		t.Fatalf("CreateTerminal: %v", err)
+		t.Fatalf("CreateTerminal floodTerm: %v", err)
+	}
+	healthyTerm, err := c.CreateTerminal(ctx, hexomux.TerminalCreateMsg{Cols: 80, Rows: 24, Argv: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatalf("CreateTerminal healthyTerm: %v", err)
 	}
 
 	router, srv := NewTestRouterAndServer(slog.New(slog.NewTextHandler(io.Discard, nil)), &mockSessionFetcher{}, &mockTmuxOps{}, "test-host")
@@ -813,72 +980,93 @@ func TestGridWS_SlowClientBoundsAndHealthySibling(t *testing.T) {
 	srv.SetHexomuxSchedConfig(HexomuxSchedConfig{
 		ControlQueueDepth: 32,
 		VisualQueueDepth:  4,
-		ConnByteCap:       16 * 1024,
-		WriteWait:         250 * time.Millisecond,
+		ConnByteCap:       8 * 1024,
+		WriteWait:         100 * time.Millisecond,
 	})
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	// Healthy client subscribes as owner.
+	// Healthy client subscribes to both floodTerm and healthyTerm.
 	healthy, _, err := dialGridWS(t, ts.URL, nil)
 	if err != nil {
 		t.Fatalf("dial healthy: %v", err)
 	}
-	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_slow", "terminalId": term.Ref.TerminalID})
-	healthy.waitFor(t, 2*time.Second, "healthy subscribed", func(msgs []wsMsg) bool {
-		return len(msgs) >= 2
+	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_slow", "terminalId": floodTerm.Ref.TerminalID})
+	healthy.sendJSON(t, map[string]any{"op": "subscribe", "id": 2, "muxId": "mux_slow", "terminalId": healthyTerm.Ref.TerminalID})
+	healthy.sendJSON(t, map[string]any{"op": "focus", "id": 2})
+	healthy.waitFor(t, 2*time.Second, "healthy subscribed to both streams", func(msgs []wsMsg) bool {
+		var s1, s2 bool
+		for _, m := range msgs {
+			if m.isBinary && m.binKind == gridBinKindSnapshot {
+				if m.binStream == 1 {
+					s1 = true
+				}
+				if m.binStream == 2 {
+					s2 = true
+				}
+			}
+		}
+		return s1 && s2
 	})
 
-	// Stalled client connects with raw gorilla Conn and intentionally NEVER reads after initial handshake.
+	// Stalled client connects with a tiny pre-connect SO_RCVBUF and NEVER reads after subscribing.
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/grid/terminals"
 	hdr := http.Header{"Origin": []string{ts.URL}}
-	stalledConn, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	stalledDialer := websocket.Dialer{
+		NetDialContext: (&net.Dialer{
+			Control: func(network, address string, rc syscall.RawConn) error {
+				return rc.Control(func(fd uintptr) {
+					_ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4096)
+				})
+			},
+		}).DialContext,
+	}
+	stalledConn, _, err := stalledDialer.Dial(wsURL, hdr)
 	if err != nil {
 		t.Fatalf("dial stalled: %v", err)
 	}
 	defer stalledConn.Close()
-	subReq, _ := json.Marshal(map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_slow", "terminalId": term.Ref.TerminalID, "readOnly": true})
+	subReq, _ := json.Marshal(map[string]any{"op": "subscribe", "id": 1, "muxId": "mux_slow", "terminalId": floodTerm.Ref.TerminalID, "readOnly": true})
 	if err := stalledConn.WriteMessage(websocket.TextMessage, subReq); err != nil {
 		t.Fatalf("stalled write: %v", err)
 	}
 
-	// Wait until registry sees both viewers.
+	// Wait until registry sees both viewers on floodTerm.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(srv.HexomuxViewers().ViewersFor("mux_slow", term.Ref.TerminalID)) == 2 {
+		if len(srv.HexomuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)) == 2 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if got := len(srv.HexomuxViewers().ViewersFor("mux_slow", term.Ref.TerminalID)); got != 2 {
+	if got := len(srv.HexomuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)); got != 2 {
 		t.Fatalf("expected 2 viewers, got %d", got)
 	}
 
-	// Flood output from the terminal so the stalled socket's TCP buffer / control/visual queues saturate.
-	// Shrink TCP recv buffer on stalledConn so kernel buffer fills quickly on loopback, or flood enough bytes.
-	healthy.sendJSON(t, map[string]any{
-		"op":          "inputText",
-		"id":          1,
-		"incarnation": term.Ref.Incarnation,
-		"text":        "i=1; while [ $i -le 300 ]; do echo \"FLOOD_LINE_${i}_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"; i=$((i+1)); done; echo HEALTHY_DONE\n",
-	})
-
-	healthy.waitFor(t, 5*time.Second, "healthy sibling receives HEALTHY_DONE", func(msgs []wsMsg) bool {
-		return gridMessagesContain(msgs, 1, "HEALTHY_DONE", t)
-	})
-
-	// Close stalledConn and verify viewer accounting cleans up cleanly.
-	_ = stalledConn.Close()
-	deadline = time.Now().Add(2 * time.Second)
+	// While floodTerm continuously floods, the server's backpressure / WriteWait must drop the stalled viewer
+	// cleanly without waiting for stalledConn.Close().
+	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(srv.HexomuxViewers().ViewersFor("mux_slow", term.Ref.TerminalID)) == 1 {
+		if len(srv.HexomuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)) == 1 {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(25 * time.Millisecond)
 	}
-	if got := len(srv.HexomuxViewers().ViewersFor("mux_slow", term.Ref.TerminalID)); got != 1 {
-		t.Fatalf("expected 1 viewer after stalled disconnect, got %d", got)
+	if got := len(srv.HexomuxViewers().ViewersFor("mux_slow", floodTerm.Ref.TerminalID)); got != 1 {
+		t.Fatalf("expected server to drop stalled viewer leaving 1 healthy viewer, got %d", got)
 	}
+
+	// Healthy sibling remains completely unblocked and responsive.
+	healthy.sendJSON(t, map[string]any{
+		"op":          "inputText",
+		"id":          2,
+		"incarnation": healthyTerm.Ref.Incarnation,
+		"text":        "echo HEALTHY_DONE\n",
+	})
+	healthy.waitFor(t, 2*time.Second, "healthy sibling receives HEALTHY_DONE", func(msgs []wsMsg) bool {
+		return gridMessagesContain(msgs, 2, "HEALTHY_DONE", t)
+	})
+	_ = stalledConn.Close()
 }
 
 func TestGridWS_GoDaemonRestartSurvival(t *testing.T) {

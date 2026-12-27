@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -53,9 +54,8 @@ func (c HexomuxSchedConfig) resolved() HexomuxSchedConfig {
 }
 
 type gridOutFrame struct {
-	isText      bool
-	payload     []byte
-	visualBytes int
+	isText  bool
+	payload []byte
 }
 
 type visualQueueItem struct {
@@ -275,11 +275,32 @@ func (hc *gridWSConn) sendResync(st *gridStream, client *hexomux.Client, ref hex
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
 	err := client.Resync(ctx, ref, lastSeq)
-	if err != nil {
+	if err == nil {
+		return
+	}
+	var we *hexomux.WireError
+	permanent := errors.Is(err, hexomux.ErrClientClosed) ||
+		(errors.As(err, &we) && (we.Code == hexomux.ErrorTerminalNotFound || we.Code == hexomux.ErrorIncarnationMismatch || we.Code == hexomux.ErrorTerminalExited))
+	if permanent {
 		hc.schedMu.Lock()
 		st.resyncInFlight = false
+		st.resyncPending = false
+		st.needsResync = false
 		hc.schedMu.Unlock()
+		return
 	}
+	select {
+	case <-hc.done:
+		return
+	case <-time.After(50 * time.Millisecond):
+	}
+	hc.schedMu.Lock()
+	st.resyncInFlight = false
+	if !hc.closed && !hc.slowClose.Load() && !st.closed && st.needsResync {
+		st.resyncPending = true
+		hc.dispatchResyncsLocked()
+	}
+	hc.schedMu.Unlock()
 }
 
 // runWriter is the single writer goroutine draining priority lanes:
@@ -370,9 +391,8 @@ func (hc *gridWSConn) popStreamVisualLocked(st *gridStream) gridOutFrame {
 	hc.dispatchResyncsLocked()
 
 	return gridOutFrame{
-		isText:      false,
-		payload:     item.payload,
-		visualBytes: len(item.payload),
+		isText:  false,
+		payload: item.payload,
 	}
 }
 

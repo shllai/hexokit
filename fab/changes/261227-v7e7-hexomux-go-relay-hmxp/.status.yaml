@@ -8,15 +8,15 @@ issues:
 progress:
     intake: done
     apply: done
-    review: active
-    hydrate: pending
+    review: done
+    hydrate: active
     ship: pending
     review-pr: pending
 plan:
     generated: true
     task_count: 12
     acceptance_count: 21
-    acceptance_completed: 0
+    acceptance_completed: 21
 confidence:
     certain: 5
     confident: 3
@@ -31,25 +31,26 @@ confidence:
         disambiguation: 83.8
 stage_metrics:
     intake: {started_at: "2026-12-27T10:04:08Z", driver: fab-new, iterations: 1, completed_at: "2026-12-27T10:11:10Z", first_started_at: "2026-12-27T10:04:08Z", active_s: 157}
-    apply: {started_at: "2026-12-27T10:11:10Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T10:37:46Z", first_started_at: "2026-12-27T10:11:10Z", active_s: 1596}
-    review: {started_at: "2026-12-27T10:37:46Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T10:37:46Z"}
+    apply: {started_at: "2026-12-27T10:45:39Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T10:52:15Z", first_started_at: "2026-12-27T10:11:10Z", active_s: 1992}
+    review: {started_at: "2026-12-27T10:52:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T10:53:59Z", first_started_at: "2026-12-27T10:37:46Z", active_s: 577}
+    hydrate: {started_at: "2026-12-27T10:53:59Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T10:53:59Z"}
 prs: []
 change_type_source: explicit
 base_branch: grid
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 11212
+    deleted: 4
+    net: 11208
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 10767
+        deleted: 4
+        net: 10763
     tests:
-        added: 0
+        added: 2257
         deleted: 0
-        net: 0
-    computed_at: "2026-12-27T10:37:46Z"
+        net: 2257
+    computed_at: "2026-12-27T10:52:15Z"
     computed_at_stage: apply
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-27T10:37:46Z
+last_updated: 2026-12-27T10:53:59Z

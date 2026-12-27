@@ -168,8 +168,6 @@ type gridStream struct {
 	terminalID  uint64
 	incarnation uint64
 	readOnly    bool
-	isOwner     bool
-	priority    hexomux.Priority
 
 	// Protected by hc.schedMu:
 	pendingSub      bool
@@ -381,7 +379,6 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 		muxEntry:   entry,
 		terminalID: ctl.TerminalID,
 		readOnly:   ctl.ReadOnly,
-		priority:   prio,
 		pendingSub: true,
 	}
 	if ctl.Incarnation != nil {
@@ -445,8 +442,6 @@ func (hc *gridWSConn) handleSubscribe(ctl gridControlIn) {
 		return
 	}
 	st.incarnation = resp.Ref.Incarnation
-	st.priority = resp.Priority
-	st.isOwner = isOwner
 	st.pendingSub = false
 
 	// Queue `subscribed` FIRST, then flush any buffered push frames in order.
@@ -629,9 +624,6 @@ func (hc *gridWSConn) onMuxTerminalEvent(entry *muxClientEntry, msg hexomux.Term
 		hc.schedMu.Unlock()
 		return
 	}
-	if msg.Event.Kind == hexomux.TerminalEventOwnershipChanged {
-		st.isOwner = msg.Event.IsOwner
-	}
 	if st.pendingSub {
 		st.deferredControl = append(st.deferredControl, payload)
 		hc.schedMu.Unlock()
@@ -746,15 +738,15 @@ func (hc *gridWSConn) handleUnsubscribe(id uint32) {
 }
 
 func (hc *gridWSConn) handleResync(ctl gridControlIn) {
-	st, ok := hc.getActiveStream(ctl.ID)
+	_, termID, inc, client, ok := hc.snapshotActiveStream(ctl.ID)
 	if !ok {
 		hc.emitError(ctl.ID, 0, hexomux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return
 	}
-	ref := hexomux.TerminalRef{TerminalID: st.terminalID, Incarnation: st.incarnation}
+	ref := hexomux.TerminalRef{TerminalID: termID, Incarnation: inc}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.Resync(ctx, ref, ctl.LastSeenSeq); err != nil {
+	if err := client.Resync(ctx, ref, ctl.LastSeenSeq); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
@@ -765,21 +757,18 @@ func (hc *gridWSConn) handleSetPriority(ctl gridControlIn) {
 		hc.emitError(ctl.ID, 0, hexomux.ErrorInvalidArgument.String(), err.Error())
 		return
 	}
-	st, ok := hc.getActiveStream(ctl.ID)
+	muxID, termID, _, client, ok := hc.snapshotActiveStream(ctl.ID)
 	if !ok {
 		hc.emitError(ctl.ID, 0, hexomux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.SetPriority(ctx, st.terminalID, prio, ctl.MaxFPS); err != nil {
+	if err := client.SetPriority(ctx, termID, prio, ctl.MaxFPS); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 		return
 	}
-	hc.schedMu.Lock()
-	st.priority = prio
-	hc.schedMu.Unlock()
-	hc.s.HexomuxViewers().UpdatePriority(hc.clientID, st.muxID, st.terminalID, prio)
+	hc.s.HexomuxViewers().UpdatePriority(hc.clientID, muxID, termID, prio)
 }
 
 func (hc *gridWSConn) handleFocus(id uint32) {
@@ -793,48 +782,49 @@ func (hc *gridWSConn) handleFocus(id uint32) {
 	hc.signalWake()
 }
 
-func (hc *gridWSConn) validateStreamOp(id uint32, incarnation *uint64, requireWrite bool) (*gridStream, hexomux.TerminalRef, bool) {
+func (hc *gridWSConn) validateStreamOp(id uint32, reqID uint32, incarnation *uint64, requireWrite bool) (*hexomux.Client, hexomux.TerminalRef, bool) {
 	hc.schedMu.Lock()
 	st := hc.streams[id]
-	if st == nil || st.closed || st.pendingSub {
+	if st == nil || st.closed || st.pendingSub || st.muxEntry == nil || st.muxEntry.client == nil {
 		hc.schedMu.Unlock()
-		hc.emitError(id, 0, hexomux.ErrorTerminalNotFound.String(), "stream not subscribed")
+		hc.emitError(id, reqID, hexomux.ErrorTerminalNotFound.String(), "stream not subscribed")
 		return nil, hexomux.TerminalRef{}, false
 	}
 	knownInc := st.incarnation
 	readOnly := st.readOnly
 	termID := st.terminalID
+	client := st.muxEntry.client
 	hc.schedMu.Unlock()
 
 	if incarnation == nil || *incarnation == 0 {
-		hc.emitError(id, 0, hexomux.ErrorInvalidArgument.String(), "incarnation is required")
+		hc.emitError(id, reqID, hexomux.ErrorInvalidArgument.String(), "incarnation is required")
 		return nil, hexomux.TerminalRef{}, false
 	}
 	if knownInc > 0 && *incarnation < knownInc {
-		hc.emitError(id, 0, hexomux.ErrorIncarnationMismatch.String(), fmt.Sprintf("stale incarnation %d (current %d)", *incarnation, knownInc))
+		hc.emitError(id, reqID, hexomux.ErrorIncarnationMismatch.String(), fmt.Sprintf("stale incarnation %d (current %d)", *incarnation, knownInc))
 		return nil, hexomux.TerminalRef{}, false
 	}
 	if requireWrite && readOnly {
-		hc.emitError(id, 0, hexomux.ErrorReadOnly.String(), "subscription is read-only")
+		hc.emitError(id, reqID, hexomux.ErrorReadOnly.String(), "subscription is read-only")
 		return nil, hexomux.TerminalRef{}, false
 	}
-	return st, hexomux.TerminalRef{TerminalID: termID, Incarnation: *incarnation}, true
+	return client, hexomux.TerminalRef{TerminalID: termID, Incarnation: *incarnation}, true
 }
 
 func (hc *gridWSConn) handleInputText(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.InputText(ctx, ref, ctl.Text); err != nil {
+	if err := client.InputText(ctx, ref, ctl.Text); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleInputKey(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
@@ -859,13 +849,13 @@ func (hc *gridWSConn) handleInputKey(ctl gridControlIn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.InputKey(ctx, ref, key, mods, kind); err != nil {
+	if err := client.InputKey(ctx, ref, key, mods, kind); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleInputPaste(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
@@ -886,13 +876,13 @@ func (hc *gridWSConn) handleInputPaste(ctl gridControlIn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.InputPaste(ctx, ref, data); err != nil {
+	if err := client.InputPaste(ctx, ref, data); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleInputRaw(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
@@ -903,13 +893,13 @@ func (hc *gridWSConn) handleInputRaw(ctl gridControlIn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.InputRaw(ctx, ref, raw); err != nil {
+	if err := client.InputRaw(ctx, ref, raw); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleInputMouse(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
@@ -930,25 +920,25 @@ func (hc *gridWSConn) handleInputMouse(ctl gridControlIn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.InputMouse(ctx, ref, kind, btn, ctl.Col, ctl.Row, mods); err != nil {
+	if err := client.InputMouse(ctx, ref, kind, btn, ctl.Col, ctl.Row, mods); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleInputFocus(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.InputFocus(ctx, ref, ctl.Focused); err != nil {
+	if err := client.InputFocus(ctx, ref, ctl.Focused); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleResize(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, true)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, 0, ctl.Incarnation, true)
 	if !ok {
 		return
 	}
@@ -958,13 +948,13 @@ func (hc *gridWSConn) handleResize(ctl gridControlIn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
 	defer cancel()
-	if err := st.muxEntry.client.Resize(ctx, ref, ctl.Cols, ctl.Rows, ctl.CellWidthPx, ctl.CellHeightPx); err != nil {
+	if err := client.Resize(ctx, ref, ctl.Cols, ctl.Rows, ctl.CellWidthPx, ctl.CellHeightPx); err != nil {
 		hc.emitWireOrInternalError(ctl.ID, 0, err)
 	}
 }
 
 func (hc *gridWSConn) handleScrollbackGet(ctl gridControlIn) {
-	st, ref, ok := hc.validateStreamOp(ctl.ID, ctl.Incarnation, false)
+	client, ref, ok := hc.validateStreamOp(ctl.ID, ctl.ReqID, ctl.Incarnation, false)
 	if !ok {
 		return
 	}
@@ -989,8 +979,7 @@ func (hc *gridWSConn) handleScrollbackGet(ctl gridControlIn) {
 
 	reqID := ctl.ReqID
 	limit := ctl.Limit
-	client := st.muxEntry.client
-	streamID := st.id
+	streamID := ctl.ID
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hexomuxRPCTimeout)
@@ -1005,12 +994,18 @@ func (hc *gridWSConn) handleScrollbackGet(ctl gridControlIn) {
 	}()
 }
 
-func (hc *gridWSConn) getActiveStream(id uint32) (*gridStream, bool) {
+func (hc *gridWSConn) snapshotActiveStream(id uint32) (muxID string, termID uint64, inc uint64, client *hexomux.Client, ok bool) {
 	hc.schedMu.Lock()
 	st := hc.streams[id]
-	ok := st != nil && !st.closed && !st.pendingSub
+	if st != nil && !st.closed && !st.pendingSub && st.muxEntry != nil && st.muxEntry.client != nil {
+		muxID = st.muxID
+		termID = st.terminalID
+		inc = st.incarnation
+		client = st.muxEntry.client
+		ok = true
+	}
 	hc.schedMu.Unlock()
-	return st, ok
+	return muxID, termID, inc, client, ok
 }
 
 func (hc *gridWSConn) removeStreamOrderLocked(id uint32) {

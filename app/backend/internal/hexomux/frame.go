@@ -323,11 +323,6 @@ func (r *Reassembler) InflightCount() int {
 	return len(r.inflight)
 }
 
-// Clear drops all in-flight fragmented streams.
-func (r *Reassembler) Clear() {
-	clear(r.inflight)
-}
-
 // Push feeds a validated Frame into the reassembler.
 // Returns (msg, nil) when a logical message completes, or (nil, nil) when
 // awaiting additional fragments.
