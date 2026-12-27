@@ -1,0 +1,24 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-27T12:20:37Z"}
+{"args":"SHL-99 GR2 Browser terminal renderer wired to live HexoMux relay","cmd":"fab-new","event":"command","ts":"2026-12-27T12:20:37Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-27T12:22:57Z"}
+{"action":"exit","duration_s":140,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-27T12:22:57Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-27T12:27:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-27T12:28:09Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"c6c41345","rung":"pane","stage":"apply","ts":"2026-12-27T12:30:36Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-27T12:32:14Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-27T12:34:49Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-27T12:35:40Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-27T12:36:51Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-27T12:37:40Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-27T12:37:40Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-27T12:39:53Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-27T12:40:30Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-27T12:41:30Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-27T12:42:47Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-27T12:45:17Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-27T12:46:50Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-27T12:54:48Z"}
+{"action":"done","event":"task","task":"T014","ts":"2026-12-27T13:06:06Z"}
+{"action":"end","cli":"pi","duration_s":2138,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"c6c41345","rung":"pane","stage":"apply","state":"done","ts":"2026-12-27T13:06:14Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2306,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-27T13:06:35Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-27T13:06:35Z"}

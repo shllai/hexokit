@@ -26,6 +26,14 @@ const ControlGalleryPage = import.meta.env.DEV
     )
   : null;
 
+const GridTerminalHarnessPage = import.meta.env.DEV
+  ? lazy(() =>
+      import("@/components/grid-terminal/grid-terminal-harness").then((m) => ({
+        default: m.GridTerminalHarnessPage,
+      })),
+    )
+  : null;
+
 // The window-id ↔ URL-segment mapping and the `?view=` search validation are
 // pure functions in `@/lib/router-url` (a leaf module, so their unit tests
 // don't import this file's full route tree — and with it xterm's import-time
@@ -143,6 +151,14 @@ const controlGalleryRoute = ControlGalleryPage
     })
   : null;
 
+const gridTerminalHarnessRoute = GridTerminalHarnessPage
+  ? createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/__grid-terminal",
+      component: GridTerminalHarnessPage,
+    })
+  : null;
+
 // Canonical page names (spoken/doc vocabulary — see docs/memory/hexokit/ui-patterns.md):
 //   /                  → Host         (HostOverviewPage — global home / server list)
 //   /$server           → tmux Server  (ServerShell — a single server's view)
@@ -160,6 +176,7 @@ const routeTree = rootRoute.addChildren([
     boardRoute,
     planRoute,
     ...(controlGalleryRoute ? [controlGalleryRoute] : []),
+    ...(gridTerminalHarnessRoute ? [gridTerminalHarnessRoute] : []),
     serverLayoutRoute.addChildren([serverIndexRoute, terminalRoute]),
   ]),
 ]);
