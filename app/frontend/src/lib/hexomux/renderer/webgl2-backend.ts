@@ -156,6 +156,7 @@ export class WebGL2Backend implements RendererBackend {
 
   private syncedAtlasGen = -1;
   private syncedDirtyVer = -1;
+  private loseContextExt: WEBGL_lose_context | null = null;
   private readonly builder = new PaneInstanceBuilder();
 
   private readonly onLost = (e: Event) => {
@@ -173,6 +174,7 @@ export class WebGL2Backend implements RendererBackend {
       this.callbacks.onContextRestored();
     } catch {
       this.contextLost = true;
+      this.callbacks.onContextLost();
     }
   };
 
@@ -215,8 +217,9 @@ export class WebGL2Backend implements RendererBackend {
   }
 
   simulateLoss(): void {
-    const ext = this.gl?.getExtension("WEBGL_lose_context");
+    const ext = this.loseContextExt ?? this.gl?.getExtension("WEBGL_lose_context") ?? null;
     if (ext) {
+      this.loseContextExt = ext;
       ext.loseContext();
     } else {
       this.canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
@@ -224,9 +227,8 @@ export class WebGL2Backend implements RendererBackend {
   }
 
   simulateRestore(): void {
-    const ext = this.gl?.getExtension("WEBGL_lose_context");
-    if (ext) {
-      ext.restoreContext();
+    if (this.loseContextExt) {
+      this.loseContextExt.restoreContext();
     } else {
       this.canvas.dispatchEvent(new Event("webglcontextrestored"));
     }
@@ -317,11 +319,15 @@ export class WebGL2Backend implements RendererBackend {
       if (this.atlasTex) gl.deleteTexture(this.atlasTex);
     }
     this.gl = null;
+    this.loseContextExt = null;
   }
 
   private initGLResources(): void {
     const gl = this.gl;
     if (!gl) return;
+    if (!this.loseContextExt) {
+      this.loseContextExt = gl.getExtension("WEBGL_lose_context");
+    }
 
     this.quadVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVbo);

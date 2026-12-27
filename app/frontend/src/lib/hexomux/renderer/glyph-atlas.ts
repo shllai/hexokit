@@ -144,10 +144,6 @@ export class GlyphAtlas {
     return true;
   }
 
-  invalidate(): void {
-    this.resetAtlas(this.atlasWidth, this.atlasHeight);
-  }
-
   getOrRasterize(
     text: string,
     bold: boolean,
@@ -215,15 +211,6 @@ export class GlyphAtlas {
     this.entries.set(key, entry);
     this.gpuSyncVersion++;
     return entry;
-  }
-
-  readPixels(): Uint8ClampedArray | null {
-    if (!this.ctx) return null;
-    try {
-      return this.ctx.getImageData(0, 0, this.atlasWidth, this.atlasHeight).data;
-    } catch {
-      return null;
-    }
   }
 
   private initCanvas(width: number, height: number): void {

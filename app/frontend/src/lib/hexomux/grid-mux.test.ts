@@ -284,4 +284,53 @@ describe("GridTerminalMux", () => {
 
     mux.close();
   });
+
+  it("blocks resize and input frames after ownershipChanged demotes owner until regained", () => {
+    const mux = new GridTerminalMux();
+    const handle = mux.subscribe({ muxId: "default", terminalId: 1 });
+    const ws = MockWebSocket.instances[0];
+    ws.simulateOpen();
+    ws.simulateJson({
+      op: "subscribed",
+      id: handle.id,
+      muxId: "default",
+      terminalId: 1,
+      incarnation: 3,
+      priority: "high",
+      effectiveMaxFps: 60,
+      isOwner: true,
+    });
+
+    expect(handle.inputText("ok")).toBe(true);
+    expect(handle.resize(80, 24)).toBe(true);
+
+    // Demoted via ownershipChanged
+    ws.simulateJson({
+      op: "terminalEvent",
+      id: handle.id,
+      terminalId: 1,
+      incarnation: 3,
+      eventSeq: 1,
+      event: { type: "ownershipChanged", ownerConnected: true, isOwner: false },
+    });
+    expect(handle.isOwner).toBe(false);
+    expect(handle.inputText("blocked")).toBe(false);
+    expect(handle.inputKey("Enter")).toBe(false);
+    expect(handle.resize(90, 30)).toBe(false);
+
+    // Regained via ownershipChanged
+    ws.simulateJson({
+      op: "terminalEvent",
+      id: handle.id,
+      terminalId: 1,
+      incarnation: 3,
+      eventSeq: 2,
+      event: { type: "ownershipChanged", ownerConnected: true, isOwner: true },
+    });
+    expect(handle.isOwner).toBe(true);
+    expect(handle.inputText("restored")).toBe(true);
+    expect(handle.resize(90, 30)).toBe(true);
+
+    mux.close();
+  });
 });

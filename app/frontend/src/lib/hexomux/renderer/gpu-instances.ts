@@ -1,6 +1,6 @@
 import { CellAttr, CellContentKind, CellWidth, type CursorShape } from "../types";
 import { cellText, type GlyphAtlas } from "./glyph-atlas";
-import type { RGBTuple } from "./palette";
+import { blendRgb, type RGBTuple } from "./palette";
 import type { PaneRenderFrame } from "./types-renderer";
 
 export const SOLID_FLOATS_PER_INSTANCE = 9;
@@ -10,14 +10,6 @@ export const SOLID_KIND_RECT = 0;
 export const SOLID_KIND_CURLY = 1;
 export const SOLID_KIND_DOTTED = 2;
 export const SOLID_KIND_DASHED = 3;
-
-function blendRgb(fg: RGBTuple, bg: RGBTuple, ratio: number): RGBTuple {
-  return {
-    r: Math.round(fg.r * ratio + bg.r * (1 - ratio)),
-    g: Math.round(fg.g * ratio + bg.g * (1 - ratio)),
-    b: Math.round(fg.b * ratio + bg.b * (1 - ratio)),
-  };
-}
 
 class FloatGrowBuffer {
   data: Float32Array;
@@ -111,6 +103,18 @@ export class PaneInstanceBuilder {
   }
 
   build(frame: PaneRenderFrame, atlas: GlyphAtlas): { width: number; height: number } {
+    const startGen = atlas.atlasGeneration;
+    const dims = this.buildOnce(frame, atlas);
+    // If rasterizing glyphs caused the atlas to grow or compact mid-frame,
+    // earlier glyph instances in this pass carry stale UVs — rebuild once so
+    // the entire frame aligns to the current atlas generation.
+    if (atlas.atlasGeneration !== startGen) {
+      return this.buildOnce(frame, atlas);
+    }
+    return dims;
+  }
+
+  private buildOnce(frame: PaneRenderFrame, atlas: GlyphAtlas): { width: number; height: number } {
     this.solids.reset();
     this.glyphs.reset();
 

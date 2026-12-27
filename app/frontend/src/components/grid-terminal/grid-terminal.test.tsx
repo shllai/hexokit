@@ -18,6 +18,8 @@ import {
   type GridRow,
   type GridSnapshotMsg,
 } from "@/lib/hexomux/types";
+import { GridRendererEngine } from "@/lib/hexomux/renderer/engine";
+import type { PaneRenderFrame } from "@/lib/hexomux/renderer/types-renderer";
 import { GridTerminal } from "./grid-terminal";
 
 function makeRow(text: string, cols = 20, hyperlinkId = 0): GridRow {
@@ -204,6 +206,11 @@ describe("<GridTerminal>", () => {
       value: { writeText: writeTextSpy },
     });
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    let capturedProvider: (() => PaneRenderFrame | null) | null = null;
+    vi.spyOn(GridRendererEngine.prototype, "registerPane").mockImplementation((_id, provider) => {
+      capturedProvider = provider;
+      return () => {};
+    });
 
     render(
       <ThemeProvider>
@@ -309,6 +316,7 @@ describe("<GridTerminal>", () => {
     });
     fireEvent.mouseMove(vp, { clientX: 4, clientY: 4 });
     expect(screen.getByTestId("grid-blocked-link-badge")).toBeInTheDocument();
+    expect((capturedProvider as (() => PaneRenderFrame | null) | null)?.()?.hoveredHyperlinkId).toBe(77);
     fireEvent.mouseDown(vp, { button: 0, clientX: 4, clientY: 4 });
     expect(screen.getByTestId("grid-blocked-link-toast")).toBeInTheDocument();
     expect(openSpy).not.toHaveBeenCalled();

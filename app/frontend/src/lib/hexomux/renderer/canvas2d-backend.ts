@@ -1,15 +1,7 @@
 import { CellAttr, CellContentKind, CellWidth, type CursorShape } from "../types";
 import { cellText, type GlyphAtlas } from "./glyph-atlas";
-import { rgbToCss, type RGBTuple, type ResolvedPalette } from "./palette";
+import { blendRgb, rgbToCss, type ResolvedPalette } from "./palette";
 import type { PaneRenderFrame, RendererBackend } from "./types-renderer";
-
-function blendRgb(fg: RGBTuple, bg: RGBTuple, ratio: number): RGBTuple {
-  return {
-    r: Math.round(fg.r * ratio + bg.r * (1 - ratio)),
-    g: Math.round(fg.g * ratio + bg.g * (1 - ratio)),
-    b: Math.round(fg.b * ratio + bg.b * (1 - ratio)),
-  };
-}
 
 function drawUnderline(
   ctx: CanvasRenderingContext2D,

@@ -1,3 +1,4 @@
+import { mouseTrackingFromModes } from "@/lib/hexomux/grid-state";
 import {
   KeyModifier,
   TerminalMode,
@@ -5,6 +6,8 @@ import {
   type MouseEventKind,
   type MouseTrackingMode,
 } from "@/lib/hexomux/types";
+
+export { mouseTrackingFromModes };
 
 export interface MouseCellCoords {
   col: number;
@@ -28,13 +31,6 @@ export function clientToCellCoords(
     col: Math.max(0, Math.min(Math.max(0, cols - 1), col)),
     row: Math.max(0, Math.min(Math.max(0, rows - 1), row)),
   };
-}
-
-export function mouseTrackingFromModes(modes: number): MouseTrackingMode {
-  if ((modes & TerminalMode.MouseAnyEvent) !== 0) return "anyEvent";
-  if ((modes & TerminalMode.MouseButtonEvent) !== 0) return "buttonEvent";
-  if ((modes & TerminalMode.MouseX10) !== 0) return "x10";
-  return "off";
 }
 
 export function shouldForwardMouseToTerminal(

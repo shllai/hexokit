@@ -136,8 +136,6 @@ export class ScrollbackManager {
 
     if (this.altScreenActive) {
       this.viewportOffset = 0;
-    } else if ((page.flags & ScrollbackPageFlag.AnchorEvicted) !== 0) {
-      this.viewportOffset = Math.min(this.viewportOffset, page.totalLines);
     } else {
       this.viewportOffset = Math.min(this.viewportOffset, page.totalLines);
     }
@@ -200,14 +198,13 @@ export class ScrollbackManager {
       return [];
     }
     const pageLimit = Math.min(DEFAULT_SCROLLBACK_PAGE_SIZE, MAX_SCROLLBACK_PAGE_ROWS);
-    // Start from bottom if we don't yet know newestLineId
-    if (this.newestLineId === null) {
-      const firstPage = await fetcher({ kind: "offsetFromBottom", offset: 0 }, pageLimit);
-      this.applyPage(firstPage);
-    }
+    // Always fetch the newest page at offsetFromBottom=0 so lines scrolled
+    // into history after an earlier scroll-up are never omitted.
+    const firstPage = await fetcher({ kind: "offsetFromBottom", offset: 0 }, pageLimit);
+    this.applyPage(firstPage);
 
-    let fetched = this.lineCache.size;
-    let cursorLineId = this.oldestCachedLineId();
+    let fetched = firstPage.rows.length;
+    let cursorLineId = firstPage.rows.length > 0 ? firstPage.firstLineId : null;
     while (
       cursorLineId !== null &&
       this.earliestLineId !== null &&
@@ -270,14 +267,6 @@ export class ScrollbackManager {
     if (this.newestLineId === null || offsetFromBottom < 0) return undefined;
     const targetId = this.newestLineId - BigInt(offsetFromBottom);
     return this.lineCache.get(targetId);
-  }
-
-  private oldestCachedLineId(): bigint | null {
-    let min: bigint | null = null;
-    for (const id of this.lineCache.keys()) {
-      if (min === null || id < min) min = id;
-    }
-    return min;
   }
 
   private hasCachedRange(startFromBottom: number, endFromBottom: number): boolean {

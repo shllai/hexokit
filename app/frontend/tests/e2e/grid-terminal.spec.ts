@@ -331,16 +331,14 @@ test.describe("Grid Terminal Renderer (real hexomuxd)", () => {
     expect(download.suggestedFilename()).toMatch(/\.txt$/);
 
     // WebGL context loss -> Canvas2D fallback -> Restore
+    const diag = page.getByTestId("harness-diagnostics");
+    await expect(diag).toHaveAttribute("data-backend", "webgl2");
     await page.getByTestId("harness-lose-webgl").click();
-    await expect(page.getByTestId("harness-diagnostics")).toHaveAttribute(
-      "data-backend",
-      "canvas2d",
-    );
-    await expect(page.getByTestId("harness-diagnostics")).toHaveAttribute(
-      "data-context-losses",
-      "1",
-    );
+    await expect(diag).toHaveAttribute("data-backend", "canvas2d");
+    await expect(diag).toHaveAttribute("data-context-losses", "1");
     await page.getByTestId("harness-restore-webgl").click();
+    await expect(diag).toHaveAttribute("data-backend", "webgl2");
+    await expect(diag).toHaveAttribute("data-context-losses", "1");
 
     expect(errors).toEqual([]);
   });

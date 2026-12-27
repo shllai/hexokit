@@ -39,8 +39,12 @@ export function rgbToCss(c: RGBTuple, alpha = 1): string {
   return `rgba(${c.r},${c.g},${c.b},${alpha.toFixed(3)})`;
 }
 
-export function packRgbaFloat(c: RGBTuple, alpha = 1): [number, number, number, number] {
-  return [c.r / 255, c.g / 255, c.b / 255, alpha];
+export function blendRgb(fg: RGBTuple, bg: RGBTuple, ratio: number): RGBTuple {
+  return {
+    r: Math.round(fg.r * ratio + bg.r * (1 - ratio)),
+    g: Math.round(fg.g * ratio + bg.g * (1 - ratio)),
+    b: Math.round(fg.b * ratio + bg.b * (1 - ratio)),
+  };
 }
 
 const CUBE_STEPS = [0, 95, 135, 175, 215, 255] as const;

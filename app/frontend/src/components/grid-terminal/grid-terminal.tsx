@@ -282,6 +282,7 @@ export function GridTerminal({
     resolvedPalette,
     isFocused,
     interactiveOwner,
+    hoveredHyperlinkId: hoveredLink?.hyperlinkId ?? 0,
     findMatches,
     findMatchIdx,
     searchRowsCache,
@@ -297,6 +298,7 @@ export function GridTerminal({
     resolvedPalette,
     isFocused,
     interactiveOwner,
+    hoveredHyperlinkId: hoveredLink?.hyperlinkId ?? 0,
     findMatches,
     findMatchIdx,
     searchRowsCache,
@@ -362,11 +364,15 @@ export function GridTerminal({
       const {
         resolvedPalette: pal,
         isFocused: focusedNow,
+        hoveredHyperlinkId,
         findMatches: matches,
         findMatchIdx: activeMatchIdx,
         searchRowsCache: allSearchRows,
       } = callbacksRef.current;
-      const searchOffset = Math.max(0, allSearchRows.length - frame.rows - totalSb);
+      // allSearchRows ends at the bottom of the live screen (sbCachedCount + frame.rows),
+      // so absRow (0..totalSb+frame.rows-1) maps cleanly even when totalSb exceeds MAX_CACHED_SCROLLBACK_LINES.
+      const cachedSbCount = Math.max(0, allSearchRows.length - frame.rows);
+      const searchShift = cachedSbCount - totalSb;
 
       return {
         canvas,
@@ -382,14 +388,15 @@ export function GridTerminal({
         blinkVisible: blinkVisibleRef.current || readReducedMotion(),
         rowsData: rows,
         palette: pal,
-        hoveredHyperlinkId: hoveredLink?.hyperlinkId ?? 0,
+        hoveredHyperlinkId,
         getSelectionForRow: normSel
           ? (vRow: number) => selectionForViewportRow(normSel, topAbsRow + vRow, frame.cols)
           : undefined,
         getMatchesForRow:
           matches.length > 0
             ? (vRow: number) => {
-                const targetSearchRow = topAbsRow + vRow + searchOffset;
+                const targetSearchRow = topAbsRow + vRow + searchShift;
+                if (targetSearchRow < 0) return [];
                 const spans: Array<{ startCol: number; endCol: number; isActive: boolean }> = [];
                 for (let i = 0; i < matches.length; i++) {
                   if (matches[i].rowIndex === targetSearchRow) {
@@ -862,7 +869,10 @@ export function GridTerminal({
               const next = scrollbackRef.current.scrollToOffset(total);
               setScrollOffset(next);
               if (frame) {
-                void scrollbackRef.current.ensureVisibleRange(frame.rows, scrollbackFetcher);
+                void scrollbackRef.current
+                  .ensureVisibleRange(frame.rows, scrollbackFetcher)
+                  .then(() => requestPaneRender())
+                  .catch(() => {});
               }
             }
           },

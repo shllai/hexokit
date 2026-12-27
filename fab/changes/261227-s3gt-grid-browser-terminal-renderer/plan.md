@@ -151,25 +151,25 @@ The change SHALL ship colocated Vitest unit tests, a real-`hexomuxd` Playwright 
 - [x] T001 Wire pinned `hexomuxd` into e2e rig & setup (`scripts/test-e2e.sh`, `justfile`) so `ensure-pinned-hexomux.sh` is prepended to `PATH` unless `RK_TEST_STOCK_HEXOMUX=1` <!-- R13 -->
 - [x] T002 Create TypeScript HMXP v1 wire types, constants, bitflags, and strict binary codec (`app/frontend/src/lib/hexomux/types.ts`, `app/frontend/src/lib/hexomux/codec.ts`) with unit tests verifying all 8 golden `.hmx` fixtures and malformed-frame rejection (`app/frontend/src/lib/hexomux/codec.test.ts`) <!-- R1 -->
 - [x] T003 Implement authoritative `GridTerminalState` buffer, `baseSeq` gap resync signaling, `?2026` synchronized output staging with 150 ms safety cap, monotonic `eventSeq` deduplication, and bounded hyperlink table (`app/frontend/src/lib/hexomux/grid-state.ts`, `app/frontend/src/lib/hexomux/grid-state.test.ts`) <!-- R2 -->
-- [x] T004 Implement singleton multiplexed `/ws/grid/terminals` transport client (`app/frontend/src/lib/hexomux/grid-mux.ts`, `app/frontend/src/lib/hexomux/grid-mux.test.ts`) with reconnect, heartbeat, visibility/priority scheduling, focus routing, and independent multi-stream switching <!-- R3 -->
+- [x] T004 Implement singleton multiplexed `/ws/grid/terminals` transport client (`app/frontend/src/lib/hexomux/grid-mux.ts`, `app/frontend/src/lib/hexomux/grid-mux.test.ts`) with reconnect, heartbeat, visibility/priority scheduling, focus routing, and independent multi-stream switching <!-- R3 --> <!-- rework: enforce st.isOwner in GridTerminalMux.canWriteStream() -->
 
 ### Phase 2: Shared GPU / Glyph-Atlas Renderer
 
-- [x] T005 [P] Implement theme & ANSI/256/truecolor palette resolver (`app/frontend/src/lib/hexomux/renderer/palette.ts`, `palette.test.ts`) wired to HexoKit's `ThemePalette` <!-- R5 -->
-- [x] T006 [P] Implement DPR-aware shared shelf-packed `GlyphAtlas` supporting monochrome text, bold/italic variants, wide CJK, and full-RGBA color emoji/ZWJ graphemes (`app/frontend/src/lib/hexomux/renderer/glyph-atlas.ts`, `glyph-atlas.test.ts`) <!-- R4 -->
-- [x] T007 Implement Canvas2D, shared single-context WebGL2, and WebGPU renderer backends plus shared `GridRendererEngine` with backend cascade, rAF dirty-pane scheduling, all SGR/underline/cursor styles, and context-loss recovery (`app/frontend/src/lib/hexomux/renderer/{canvas2d-backend,webgl2-backend,webgpu-backend,engine}.ts`, `engine.test.ts`) <!-- R4 -->
+- [x] T005 [P] Implement theme & ANSI/256/truecolor palette resolver (`app/frontend/src/lib/hexomux/renderer/palette.ts`, `palette.test.ts`) wired to HexoKit's `ThemePalette` <!-- R5 --> <!-- rework: remove unused packRgbaFloat and export shared blendRgb -->
+- [x] T006 [P] Implement DPR-aware shared shelf-packed `GlyphAtlas` supporting monochrome text, bold/italic variants, wide CJK, and full-RGBA color emoji/ZWJ graphemes (`app/frontend/src/lib/hexomux/renderer/glyph-atlas.ts`, `glyph-atlas.test.ts`) <!-- R4 --> <!-- rework: remove unused GlyphAtlas.invalidate() and GlyphAtlas.readPixels() -->
+- [x] T007 Implement Canvas2D, shared single-context WebGL2, and WebGPU renderer backends plus shared `GridRendererEngine` with backend cascade, rAF dirty-pane scheduling, all SGR/underline/cursor styles, and context-loss recovery (`app/frontend/src/lib/hexomux/renderer/{canvas2d-backend,webgl2-backend,webgpu-backend,engine}.ts`, `engine.test.ts`) <!-- R4 --> <!-- rework: cache WEBGL_lose_context extension before loseContext() so simulateRestore() calls restoreContext() instead of returning null on lost context -->
 
 ### Phase 3: Terminal Interaction, Scrollback, Safety & Component Integration
 
 - [x] T008 [P] Implement safe URL validator (`app/frontend/src/lib/hexomux/safe-url.ts`, `safe-url.test.ts`) and OSC 52 clipboard consent controller + UI bar (`app/frontend/src/lib/hexomux/clipboard-consent.ts`, `clipboard-consent.test.ts`, `app/frontend/src/components/grid-terminal/clipboard-consent-bar.tsx`) <!-- R9 -->
-- [x] T009 [P] Implement `CAP_SCROLLBACK` paged scrollback manager (`app/frontend/src/lib/hexomux/scrollback-manager.ts`, `scrollback-manager.test.ts`) and search + plain-text/Markdown export engine (`app/frontend/src/lib/hexomux/terminal-search.ts`, `terminal-search.test.ts`) <!-- R11 -->
-- [x] T010 [P] Implement keyboard shortcuts + `Option as Meta`, cursor-anchored IME composition, mouse reporting + focus events, large UTF-8 paste chunker, and wrapped-line-aware selection helpers (`app/frontend/src/components/grid-terminal/{input-keyboard,input-ime,input-mouse,selection}.ts`, plus colocated unit tests) <!-- R7 -->
-- [x] T011 Implement bounded accessible text layer (`app/frontend/src/components/grid-terminal/accessible-layer.tsx`, `accessible-layer.test.tsx`) and assemble full `<GridTerminal>` component integrating owner/observer sizing & takeover, FindBar, OSC 8 hover card, OSC 9;4 `TtyProgress`, clipboard consent, scrollback/export, and shared GPU engine (`app/frontend/src/components/grid-terminal/grid-terminal.tsx`, `grid-terminal.test.tsx`) <!-- R6 -->
+- [x] T009 [P] Implement `CAP_SCROLLBACK` paged scrollback manager (`app/frontend/src/lib/hexomux/scrollback-manager.ts`, `scrollback-manager.test.ts`) and search + plain-text/Markdown export engine (`app/frontend/src/lib/hexomux/terminal-search.ts`, `terminal-search.test.ts`) <!-- R11 --> <!-- rework: make loadAllForInspection always fetch newest scrollback from offsetFromBottom=0 before walking backwards -->
+- [x] T010 [P] Implement keyboard shortcuts + `Option as Meta`, cursor-anchored IME composition, mouse reporting + focus events, large UTF-8 paste chunker, and wrapped-line-aware selection helpers (`app/frontend/src/components/grid-terminal/{input-keyboard,input-ime,input-mouse,selection}.ts`, plus colocated unit tests) <!-- R7 --> <!-- rework: deduplicate mouseTrackingFromModes by importing single shared helper from grid-state.ts -->
+- [x] T011 Implement bounded accessible text layer (`app/frontend/src/components/grid-terminal/accessible-layer.tsx`, `accessible-layer.test.tsx`) and assemble full `<GridTerminal>` component integrating owner/observer sizing & takeover, FindBar, OSC 8 hover card, OSC 9;4 `TtyProgress`, clipboard consent, scrollback/export, and shared GPU engine (`app/frontend/src/components/grid-terminal/grid-terminal.tsx`, `grid-terminal.test.tsx`) <!-- R6 --> <!-- rework: read hoveredLink from ref inside registerPane callback so OSC 8 hover underline renders; add .then(requestPaneRender).catch(() => {}) on onScrollToTop; fix search highlight offset alignment when totalScrollbackLines exceeds cache cap -->
 
 ### Phase 4: Dev Harness, Real-`hexomuxd` Playwright E2E & `just demo`
 
 - [x] T012 Create dev-only multi-pane harness component (`app/frontend/src/components/grid-terminal/grid-terminal-harness.tsx`) and register lazy `/__grid-terminal` route exclusively under `import.meta.env.DEV` in `app/frontend/src/router.tsx` <!-- R13 -->
-- [x] T013 Build isolated `hexomuxd` Playwright helper (`app/frontend/tests/e2e/_hexomux.ts`) and full Playwright e2e test suite (`app/frontend/tests/e2e/grid-terminal.spec.ts`) with Test Intent JSDoc comments covering rendering fidelity, no duplicate ordered effects across resync, safe clipboard/URL handling, independent multi-pane switching, owner/observer takeover, context-loss recovery, and complete interaction inventory <!-- R14 -->
+- [x] T013 Build isolated `hexomuxd` Playwright helper (`app/frontend/tests/e2e/_hexomux.ts`) and full Playwright e2e test suite (`app/frontend/tests/e2e/grid-terminal.spec.ts`) with Test Intent JSDoc comments covering rendering fidelity, no duplicate ordered effects across resync, safe clipboard/URL handling, independent multi-pane switching, owner/observer takeover, context-loss recovery, and complete interaction inventory <!-- R14 --> <!-- rework: assert data-backend actually returns to webgl2 after Restore WebGL in grid-terminal.spec.ts -->
 - [x] T014 Create `just demo` PR evidence spec (`app/frontend/tests/demo/grid-terminal-renderer.demo.ts`), run full verification (`just test-frontend`, `just test-e2e grid-terminal`, `just lint`, `just build`, `just demo grid-terminal-renderer`), and ensure all shards stay well within the 5 min / 6 min budget <!-- R14 -->
 
 ## Execution Order
@@ -183,53 +183,61 @@ The change SHALL ship colocated Vitest unit tests, a real-`hexomuxd` Playwright 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: TypeScript HMXP v1 binary codec decodes all 8 golden `.hmx` fixtures cleanly and rejects malformed payloads fail-closed
-- [ ] A-002 R2: `GridTerminalState` applies atomic snapshots and dirty-row updates, triggers `resync` on `baseSeq` gaps, buffers `?2026` synchronized output with a bounded 150 ms cap, and deduplicates ordered `terminalEvent` frames by monotonic `eventSeq`
-- [ ] A-003 R3: `GridTerminalMux` multiplexes concurrent subscriptions on one `/ws/grid/terminals` socket with reconnect, heartbeat, focus/priority routing, and independent multi-stream switching
-- [ ] A-004 R4: Shared `GridRendererEngine` and `GlyphAtlas` cascade WebGPU → single-context WebGL2 → Canvas2D across multiple panes and recover cleanly from GPU context loss
-- [ ] A-005 R5: Renderer accurately displays ThemePalette + ANSI 16/256 + 24-bit RGB truecolor, all SGR & underline styles, all 4 cursor shapes, wide CJK, and color emoji/ZWJ graphemes
-- [ ] A-006 R6: Owner vs observer sizing and input gating prevent observers from sending `resize`/`input*` frames and support explicit `Take control` (`takeOwnership`) handoff
-- [ ] A-007 R7: Keyboard shortcuts (preserving global app chords), `Option as Meta`, and cursor-anchored IME composition with preedit preview work cleanly without double-sending
-- [ ] A-008 R8: Mouse reporting (with Shift-bypass selection), focus events, and large bracketed paste (with safe UTF-8 chunking above 256 KiB) work end-to-end
-- [ ] A-009 R9: Text selection (drag, word, wrapped logical line, Shift-extend) copies cleanly, and OSC 52 `clipboardSet` events require explicit user consent under the default `"ask"` policy
-- [ ] A-010 R10: OSC 8 hyperlinks validate schemes strictly (`http:`/`https:`/`mailto:` only), highlight on hover with safe card/activation, and OSC 9;4 progress events drive `TtyProgress`
-- [ ] A-011 R11: `CAP_SCROLLBACK` paged scrollback handles `historyEpoch` and all page flags, supports `FindBar` search with highlights/navigation, and exports scrollback + live rows
-- [ ] A-012 R12: Accessible text layer mirrors visible rows with bounded DOM size (`<= rows`) and announces status/ownership/consent changes politely
-- [ ] A-013 R13: `/__grid-terminal` is strictly `import.meta.env.DEV`-only (absent in prod build) and `scripts/test-e2e.sh` + `justfile` wire pinned `hexomuxd` cleanly
+- [x] A-001 R1: TypeScript HMXP v1 binary codec decodes all 8 golden `.hmx` fixtures cleanly and rejects malformed payloads fail-closed
+- [x] A-002 R2: `GridTerminalState` applies atomic snapshots and dirty-row updates, triggers `resync` on `baseSeq` gaps, buffers `?2026` synchronized output with a bounded 150 ms cap, and deduplicates ordered `terminalEvent` frames by monotonic `eventSeq`
+- [x] A-003 R3: `GridTerminalMux` multiplexes concurrent subscriptions on one `/ws/grid/terminals` socket with reconnect, heartbeat, focus/priority routing, and independent multi-stream switching
+- [x] A-004 R4: Shared `GridRendererEngine` and `GlyphAtlas` cascade WebGPU → single-context WebGL2 → Canvas2D across multiple panes and recover cleanly from GPU context loss
+- [x] A-005 R5: Renderer accurately displays ThemePalette + ANSI 16/256 + 24-bit RGB truecolor, all SGR & underline styles, all 4 cursor shapes, wide CJK, and color emoji/ZWJ graphemes
+- [x] A-006 R6: Owner vs observer sizing and input gating prevent observers from sending `resize`/`input*` frames and support explicit `Take control` (`takeOwnership`) handoff
+- [x] A-007 R7: Keyboard shortcuts (preserving global app chords), `Option as Meta`, and cursor-anchored IME composition with preedit preview work cleanly without double-sending
+- [x] A-008 R8: Mouse reporting (with Shift-bypass selection), focus events, and large bracketed paste (with safe UTF-8 chunking above 256 KiB) work end-to-end
+- [x] A-009 R9: Text selection (drag, word, wrapped logical line, Shift-extend) copies cleanly, and OSC 52 `clipboardSet` events require explicit user consent under the default `"ask"` policy
+- [x] A-010 R10: OSC 8 hyperlinks validate schemes strictly (`http:`/`https:`/`mailto:` only), highlight on hover with safe card/activation, and OSC 9;4 progress events drive `TtyProgress`
+- [x] A-011 R11: `CAP_SCROLLBACK` paged scrollback handles `historyEpoch` and all page flags, supports `FindBar` search with highlights/navigation, and exports scrollback + live rows
+- [x] A-012 R12: Accessible text layer mirrors visible rows with bounded DOM size (`<= rows`) and announces status/ownership/consent changes politely
+- [x] A-013 R13: `/__grid-terminal` is strictly `import.meta.env.DEV`-only (absent in prod build) and `scripts/test-e2e.sh` + `justfile` wire pinned `hexomuxd` cleanly
 
 ### Behavioral Correctness
 
-- [ ] A-014 R2: Resyncing or reconnecting a stream never replays already-processed ordered effects (bell, OSC 52 consent prompt, OSC 9;4 progress, hyperlink define)
-- [ ] A-015 R3: Existing tmux `/ws/terminals` relay, `RelayMux`, `TerminalClient`, and `/$server/$window` routes remain completely untouched and passing
+- [x] A-014 R2: Resyncing or reconnecting a stream never replays already-processed ordered effects (bell, OSC 52 consent prompt, OSC 9;4 progress, hyperlink define)
+- [x] A-015 R3: Existing tmux `/ws/terminals` relay, `RelayMux`, `TerminalClient`, and `/$server/$window` routes remain completely untouched and passing
 
 ### Scenario Coverage
 
-- [ ] A-016 R14: Colocated Vitest unit tests cover codec (8 golden fixtures), state/sync/dedup, mux, atlas/backends/context-loss, input/IME/mouse/paste/selection, clipboard consent, safe URL, scrollback/find/export, and accessible layer
-- [ ] A-017 R14: Real-`hexomuxd` Playwright e2e suite (`grid-terminal.spec.ts`) passes within the ≤5 min target / 6 min wall-clock limit and carries required `Proves:` + `Steps:` JSDoc intent comments
-- [ ] A-018 R14: `just demo grid-terminal-renderer` succeeds on desktop and mobile viewports against the isolated rig and real `hexomuxd`
+- [x] A-016 R14: Colocated Vitest unit tests cover codec (8 golden fixtures), state/sync/dedup, mux, atlas/backends/context-loss, input/IME/mouse/paste/selection, clipboard consent, safe URL, scrollback/find/export, and accessible layer
+- [x] A-017 R14: Real-`hexomuxd` Playwright e2e suite (`grid-terminal.spec.ts`) passes within the ≤5 min target / 6 min wall-clock limit and carries required `Proves:` + `Steps:` JSDoc intent comments
+- [x] A-018 R14: `just demo grid-terminal-renderer` succeeds on desktop and mobile viewports against the isolated rig and real `hexomuxd`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-019 R4: Simulated WebGL2 context loss immediately falls back to Canvas2D with zero uncaught errors and restores GPU rendering cleanly upon `webglcontextrestored`
-- [ ] A-020 R11: `ScrollbackPageFlags` (`AnchorEvicted`, `HistoryTruncated`, `AltScreenActive`) and `historyEpoch` invalidation recover gracefully without crashing or displaying corrupted rows
-- [ ] A-021 R6: Stale incarnation operations are rejected safely and closed/exited terminals transition cleanly to exited state without unhandled promise rejections
+- [x] A-019 R4: Simulated WebGL2 context loss immediately falls back to Canvas2D with zero uncaught errors and restores GPU rendering cleanly upon `webglcontextrestored`
+- [x] A-020 R11: `ScrollbackPageFlags` (`AnchorEvicted`, `HistoryTruncated`, `AltScreenActive`) and `historyEpoch` invalidation recover gracefully without crashing or displaying corrupted rows
+- [x] A-021 R6: Stale incarnation operations are rejected safely and closed/exited terminals transition cleanly to exited state without unhandled promise rejections
 
 ### Code Quality
 
-- [ ] A-022 Pattern consistency: TypeScript modules use strict type narrowing (no unsafe `as` casts), clean decomposition (no >50-line god functions without clear reason), and follow existing HexoKit frontend conventions
-- [ ] A-023 No unnecessary duplication: Reuses existing `FindBar`, `TtyProgress`, `ThemePalette`/`ThemeContext`, `copyToClipboard`, `downloadBlobFile`, and `dispatchTerminalLink` utilities
-- [ ] A-024 Build and lint clean: `pnpm --dir app/frontend build` (TypeScript 7 `tsc --noEmit && vite build`), `just test-frontend`, and `just lint` pass with zero errors
+- [x] A-022 Pattern consistency: TypeScript modules use strict type narrowing (no unsafe `as` casts), clean decomposition (no >50-line god functions without clear reason), and follow existing HexoKit frontend conventions
+- [x] A-023 No unnecessary duplication: Reuses existing `FindBar`, `TtyProgress`, `ThemePalette`/`ThemeContext`, `copyToClipboard`, `downloadBlobFile`, and `dispatchTerminalLink` utilities
+- [x] A-024 Build and lint clean: `pnpm --dir app/frontend build` (TypeScript 7 `tsc --noEmit && vite build`), `just test-frontend`, and `just lint` pass with zero errors
 
 ### Security
 
-- [ ] A-025 R9: Untrusted OSC 52 `clipboardSet` events cannot overwrite the system clipboard without explicit user consent
-- [ ] A-026 R10: Unsafe OSC 8 URL schemes (`javascript:`, `data:`, `file:`, `vbscript:`, control characters) are strictly blocked from navigation and `window.open`
+- [x] A-025 R9: Untrusted OSC 52 `clipboardSet` events cannot overwrite the system clipboard without explicit user consent
+- [x] A-026 R10: Unsafe OSC 8 URL schemes (`javascript:`, `data:`, `file:`, `vbscript:`, control characters) are strictly blocked from navigation and `window.open`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
+
+## Deferred Findings
+
+- should-fix — `docs/memory/hexokit/ui/routes-and-shell.md` — Missing cross-reference for the dev-only `/__grid-terminal` harness route and frontend `/ws/grid/terminals` consumer (hydrate stage should document these).
 
 ## Assumptions
 

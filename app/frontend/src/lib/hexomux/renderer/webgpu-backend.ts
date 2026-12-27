@@ -160,9 +160,17 @@ const GPU_TEX_USAGE_RENDER_ATTACHMENT = 0x0010;
 
 const QUAD_VERTS = new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]);
 
+/**
+ * Single shared offscreen WebGPU renderer across all mounted panes in a tab.
+ * Renders onto one offscreen WebGPU canvas and blits onto each pane's 2D
+ * display canvas so pane canvases stay strictly "2d" across WebGPU/WebGL2/Canvas2D
+ * promotion and fallback transitions without context-mode lock-in.
+ */
 export class WebGPUBackend implements RendererBackend {
   readonly kind = "webgpu" as const;
 
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: GpuLikeCanvasContext;
   private readonly device: GpuLikeDevice;
   private readonly format: string;
   private readonly quadBuf: GpuLikeBuffer;
@@ -185,16 +193,25 @@ export class WebGPUBackend implements RendererBackend {
   private syncedDirtyVer = -1;
   private lost = false;
 
-  private readonly configuredCanvases = new WeakSet<HTMLCanvasElement>();
   private readonly builder = new PaneInstanceBuilder();
 
   private constructor(
+    canvas: HTMLCanvasElement,
+    ctx: GpuLikeCanvasContext,
     device: GpuLikeDevice,
     format: string,
     onLost: (reason: string) => void,
   ) {
+    this.canvas = canvas;
+    this.ctx = ctx;
     this.device = device;
     this.format = format;
+
+    this.ctx.configure({
+      device: this.device,
+      format: this.format,
+      alphaMode: "opaque",
+    });
 
     void device.lost.then((info) => {
       this.lost = true;
@@ -306,14 +323,15 @@ export class WebGPUBackend implements RendererBackend {
       if (!adapter) return null;
       const device = await adapter.requestDevice();
       const format = nav.gpu.getPreferredCanvasFormat();
-      // Verify webgpu canvas context creation actually works in this environment.
-      const probe = document.createElement("canvas");
-      const probeCtx = probe.getContext("webgpu") as unknown as GpuLikeCanvasContext | null;
-      if (!probeCtx || typeof probeCtx.configure !== "function") {
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext("webgpu") as unknown as GpuLikeCanvasContext | null;
+      if (!ctx || typeof ctx.configure !== "function") {
         device.destroy?.();
         return null;
       }
-      return new WebGPUBackend(device, format, onLost);
+      return new WebGPUBackend(canvas, ctx, device, format, onLost);
     } catch {
       return null;
     }
@@ -321,22 +339,17 @@ export class WebGPUBackend implements RendererBackend {
 
   renderPane(frame: PaneRenderFrame, atlas: GlyphAtlas): boolean {
     if (this.lost) return false;
-    const ctx = frame.canvas.getContext("webgpu") as unknown as GpuLikeCanvasContext | null;
-    if (!ctx) return false;
+    const targetCtx = frame.canvas.getContext("2d");
+    if (!targetCtx) return false;
 
     const { width, height } = this.builder.build(frame, atlas);
     if (frame.canvas.width !== width || frame.canvas.height !== height) {
       frame.canvas.width = width;
       frame.canvas.height = height;
     }
-
-    if (!this.configuredCanvases.has(frame.canvas)) {
-      ctx.configure({
-        device: this.device,
-        format: this.format,
-        alphaMode: "opaque",
-      });
-      this.configuredCanvases.add(frame.canvas);
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
     }
 
     this.syncAtlasTexture(atlas);
@@ -381,7 +394,7 @@ export class WebGPUBackend implements RendererBackend {
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: ctx.getCurrentTexture().createView(),
+          view: this.ctx.getCurrentTexture().createView(),
           clearValue: { r: bg.r / 255, g: bg.g / 255, b: bg.b / 255, a: 1 },
           loadOp: "clear",
           storeOp: "store",
@@ -409,6 +422,8 @@ export class WebGPUBackend implements RendererBackend {
 
     pass.end();
     this.device.queue.submit([encoder.finish()]);
+
+    targetCtx.drawImage(this.canvas, 0, 0, width, height, 0, 0, width, height);
     return true;
   }
 

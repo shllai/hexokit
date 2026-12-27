@@ -133,4 +133,51 @@ describe("ScrollbackManager", () => {
     const all = await mgr.loadAllForInspection(fetcher);
     expect(all).toHaveLength(4);
   });
+
+  it("loadAllForInspection refreshes newest uncached lines after scrolling up and receiving new output", async () => {
+    const mgr = new ScrollbackManager();
+    mgr.onGridState(2, false);
+
+    // Earlier scroll-up cached lines 1..2 (newestLineId = 2n)
+    mgr.applyPage(
+      makePage({
+        totalLines: 2,
+        offsetFromBottom: 0,
+        firstLineId: 1n,
+        flags: 0,
+        labels: ["old1", "old2"],
+      }),
+    );
+
+    // 2 new lines enter scrollback while scrolled up
+    mgr.onGridState(4, false);
+
+    const fetcher = vi.fn(async (anchor) => {
+      if (anchor.kind === "offsetFromBottom") {
+        return makePage({
+          totalLines: 4,
+          offsetFromBottom: 0,
+          firstLineId: 3n,
+          flags: ScrollbackPageFlag.HasMoreOlder,
+          labels: ["new3", "new4"],
+        });
+      }
+      return makePage({
+        totalLines: 4,
+        offsetFromBottom: 2,
+        firstLineId: 1n,
+        flags: 0,
+        labels: ["old1", "old2"],
+      });
+    });
+
+    const all = await mgr.loadAllForInspection(fetcher);
+    expect(all).toHaveLength(4);
+    expect(all.map((r) => String.fromCharCode(r.cells[0].charCode, r.cells[3].charCode))).toEqual([
+      "o1",
+      "o2",
+      "n3",
+      "n4",
+    ]);
+  });
 });

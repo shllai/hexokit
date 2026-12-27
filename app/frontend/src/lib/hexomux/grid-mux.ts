@@ -398,7 +398,7 @@ export class GridTerminalMux {
   }
 
   private canWriteStream(st: InternalStream): boolean {
-    return !st.closed && !st.opts.readOnly && st.incarnation > 0;
+    return !st.closed && !st.opts.readOnly && st.isOwner && st.incarnation > 0;
   }
 
   private unsubscribeStream(id: number): void {

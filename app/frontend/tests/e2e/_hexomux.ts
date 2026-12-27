@@ -21,10 +21,6 @@ function stateHomeDir(): string {
   return join(process.env.HOME || "/tmp", ".local", "state");
 }
 
-export function hexomuxSocketPath(muxId: string): string {
-  return join(stateHomeDir(), "hexokit", "mux", muxId, "hexomux.sock");
-}
-
 function encodeFrame(opcode: number, requestId: number, payload: Uint8Array): Buffer {
   const out = Buffer.allocUnsafe(FRAME_HEADER_LEN + payload.byteLength);
   out.write("HMXP", 0, 4, "ascii");

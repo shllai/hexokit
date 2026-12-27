@@ -216,7 +216,18 @@ describe("GridRendererEngine & Backends", () => {
 
   it("handles WebGL2 context loss -> immediate Canvas2D fallback -> context restored recovery", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const listeners = new Map<string, Array<(e: Event) => void>>();
+    let lost = false;
+    let glCanvasEl: HTMLCanvasElement | null = null;
+    const loseExt = {
+      loseContext: () => {
+        lost = true;
+        glCanvasEl?.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      },
+      restoreContext: () => {
+        lost = false;
+        glCanvasEl?.dispatchEvent(new Event("webglcontextrestored"));
+      },
+    };
     const mockGl = {
       VERTEX_SHADER: 1,
       FRAGMENT_SHADER: 2,
@@ -242,17 +253,19 @@ describe("GridRendererEngine & Backends", () => {
       SRC_ALPHA: 22,
       ONE_MINUS_SRC_ALPHA: 23,
       TRIANGLES: 24,
-      isContextLost: () => false,
-      getExtension: () => null,
-      createShader: () => ({}),
+      isContextLost: () => lost,
+      // Mirror WebGL spec: getExtension returns null once context is lost.
+      getExtension: (name: string) =>
+        !lost && name === "WEBGL_lose_context" ? loseExt : null,
+      createShader: () => (lost ? null : {}),
       shaderSource: () => {},
       compileShader: () => {},
-      getShaderParameter: () => true,
+      getShaderParameter: () => !lost,
       deleteShader: () => {},
-      createProgram: () => ({}),
+      createProgram: () => (lost ? null : {}),
       attachShader: () => {},
       linkProgram: () => {},
-      getProgramParameter: () => true,
+      getProgramParameter: () => !lost,
       deleteProgram: () => {},
       getUniformLocation: () => ({}),
       createBuffer: () => ({}),
@@ -288,15 +301,11 @@ describe("GridRendererEngine & Backends", () => {
     vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
       const el = origCreateElement(tag);
       if (el instanceof HTMLCanvasElement) {
-        const origAdd = el.addEventListener.bind(el);
-        vi.spyOn(el, "addEventListener").mockImplementation((type, fn) => {
-          const list = listeners.get(type) ?? [];
-          list.push(fn as (e: Event) => void);
-          listeners.set(type, list);
-          origAdd(type, fn);
-        });
         vi.spyOn(el, "getContext").mockImplementation(((kind: string) => {
-          if (kind === "webgl2") return mockGl as unknown as WebGL2RenderingContext;
+          if (kind === "webgl2") {
+            glCanvasEl = el;
+            return mockGl as unknown as WebGL2RenderingContext;
+          }
           if (kind === "2d") return makeMock2DContext() as unknown as CanvasRenderingContext2D;
           return null;
         }) as typeof el.getContext);
@@ -331,9 +340,10 @@ describe("GridRendererEngine & Backends", () => {
     expect(engine.getDiagnostics().contextLossCount).toBe(1);
     expect(warnSpy).toHaveBeenCalled();
 
-    // Simulate restore -> resumes WebGL2
+    // Simulate restore via cached WEBGL_lose_context -> resumes WebGL2 with no second loss
     engine.simulateContextRestored();
     expect(engine.activeBackend).toBe("webgl2");
+    expect(engine.getDiagnostics().contextLossCount).toBe(1);
     engine.dispose();
   });
 
@@ -385,24 +395,59 @@ describe("GridRendererEngine & Backends", () => {
     vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
       const el = origCreateElement(tag);
       if (el instanceof HTMLCanvasElement) {
+        // Enforce real browser canvas single-context-mode lock-in so any
+        // attempt to call getContext("webgpu") on a "2d"-locked display
+        // canvas (or vice versa) returns null just like Chromium does.
+        let lockedMode: string | null = null;
         vi.spyOn(el, "getContext").mockImplementation(((kind: string) => {
+          if (lockedMode !== null && lockedMode !== kind) return null;
           if (kind === "webgpu") {
+            lockedMode = "webgpu";
             return {
               configure: () => {},
               getCurrentTexture: () => ({ createView: () => ({}), destroy: () => {} }),
             } as unknown as RenderingContext;
           }
-          if (kind === "2d") return makeMock2DContext() as unknown as CanvasRenderingContext2D;
+          if (kind === "2d") {
+            lockedMode = "2d";
+            return makeMock2DContext() as unknown as CanvasRenderingContext2D;
+          }
           return null;
         }) as typeof el.getContext);
       }
       return el;
     });
 
-    const engine = new GridRendererEngine("webgpu");
+    const { canvas: displayCanvas, ctx: displayCtx } = makeCanvasWith2D();
+    const palette = new ResolvedPalette(DEFAULT_DARK_THEME.palette);
+
+    // Start in auto (Canvas2D synchronously, then promote to WebGPU) onto a
+    // single 2D-locked display canvas.
+    const engine = new GridRendererEngine("auto");
+    engine.registerPane("p1", () => ({
+      canvas: displayCanvas,
+      cols: 3,
+      rows: 1,
+      modes: 0,
+      cursor: { col: 0, row: 0, visible: true, shape: "block", blinking: false },
+      cursorVisibleNow: true,
+      focused: true,
+      blinkVisible: true,
+      rowsData: [makeTestRow()],
+      palette,
+      hoveredHyperlinkId: 0,
+    }));
+    engine.flushDirtyPanes();
+    expect(engine.activeBackend).toBe("canvas2d");
+
     await vi.waitFor(() => {
       expect(engine.activeBackend).toBe("webgpu");
     });
+
+    displayCtx.calls.length = 0;
+    engine.requestRender("p1");
+    engine.flushDirtyPanes();
+    expect(displayCtx.calls.some((c) => c.op === "drawImage")).toBe(true);
 
     resolveLost({ message: "GPU reset" });
     await vi.waitFor(() => {
@@ -411,7 +456,56 @@ describe("GridRendererEngine & Backends", () => {
     expect(engine.getDiagnostics().contextLossCount).toBe(1);
     expect(warnSpy).toHaveBeenCalled();
 
+    // Verify fallback still renders onto the same 2D display canvas
+    displayCtx.calls.length = 0;
+    engine.requestRender("p1");
+    engine.flushDirtyPanes();
+    expect(displayCtx.calls.some((c) => c.op === "fillText")).toBe(true);
+
     engine.dispose();
     Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
+  });
+
+  it("rebuilds instances once if GlyphAtlas grows mid-frame", () => {
+    const atlas = new GlyphAtlas({ fontSizeCss: 48, dpr: 2 });
+    const palette = new ResolvedPalette(DEFAULT_DARK_THEME.palette);
+    const builder = new PaneInstanceBuilder();
+
+    // Fill atlas almost to 1024x1024 capacity so a single frame crosses the threshold
+    for (let i = 0; i < 160; i++) {
+      atlas.getOrRasterize(String.fromCodePoint(0x4e00 + i), false, false, CellWidth.Wide);
+    }
+    const genBefore = atlas.atlasGeneration;
+
+    const cells: GridCell[] = [];
+    for (let i = 0; i < 40; i++) {
+      cells.push({
+        contentKind: CellContentKind.Rune,
+        charCode: 0x5000 + i,
+        grapheme: "",
+        width: CellWidth.Wide,
+        style: DEFAULT_CELL_STYLE,
+      });
+    }
+    const frame: PaneRenderFrame = {
+      canvas: document.createElement("canvas"),
+      cols: cells.length,
+      rows: 1,
+      modes: 0,
+      cursor: { col: 0, row: 0, visible: false, shape: "block", blinking: false },
+      cursorVisibleNow: false,
+      focused: true,
+      blinkVisible: true,
+      rowsData: [{ flags: RowFlag.None, cells }],
+      palette,
+      hoveredHyperlinkId: 0,
+    };
+
+    builder.build(frame, atlas);
+    expect(atlas.atlasGeneration).toBeGreaterThan(genBefore);
+    // All 40 glyphs must carry the post-growth UVs matching the current atlas size
+    const firstGlyphWidthPx = builder.glyphs.data[2];
+    const firstU1MinusU0 = builder.glyphs.data[6] - builder.glyphs.data[4];
+    expect(firstU1MinusU0).toBeCloseTo(firstGlyphWidthPx / atlas.width, 5);
   });
 });
