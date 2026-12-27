@@ -21,7 +21,7 @@ const EMPTY_CRON: CronListResponse = { entries: [], deliveries: [] };
  */
 export function useCronData(server: string): CronListResponse {
   const { sessionsByServer } = useSessionContext();
-  const sessions = sessionsByServer.get(server);
+  const sseSignal = server === "all" ? sessionsByServer : sessionsByServer.get(server);
   const [state, setState] = useState<{ server: string; data: CronListResponse }>({
     server: "",
     data: EMPTY_CRON,
@@ -41,7 +41,7 @@ export function useCronData(server: string): CronListResponse {
     return () => {
       cancelled = true;
     };
-  }, [server, sessions]);
+  }, [server, sseSignal]);
 
   return server && state.server === server ? state.data : EMPTY_CRON;
 }

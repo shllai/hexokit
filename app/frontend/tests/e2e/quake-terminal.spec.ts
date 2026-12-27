@@ -74,14 +74,21 @@ import { mockStateSocket } from "./_state-socket-mock";
 // DataTransfer file (Chromium populates clipboardData from the init).
 
 const SERVER = "default";
-/** A second tmux server for the per-server draft spec; the state-socket
- *  mock's `sessions` fallback serves it the same operator payload. */
+const DAEMON = "rk-daemon";
+/** A second tmux server for workspace-switch & All-scope specs. */
 const OTHER_SERVER = "other";
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 
 const NOW = Math.floor(Date.now() / 1000);
 
-function sessionsPayload(withOperator: boolean, operatorState = "idle", watched = false, operatorName = "operator", webOnly = false) {
+function sessionsPayload(
+  withOperator: boolean,
+  operatorState = "idle",
+  watched = false,
+  operatorName = "operator",
+  webOnly = false,
+  idSuffix = "",
+) {
   const work = {
     windowId: "@1",
     index: 0,
@@ -109,7 +116,7 @@ function sessionsPayload(withOperator: boolean, operatorState = "idle", watched 
     isActiveWindow: false,
     activityTimestamp: 0,
     monitored: true,
-    monitoredChange: "wuiu",
+    monitoredChange: `wuiu${idSuffix}`,
     monitoredStage: "review",
     monitoredRepo: "/home/user/code/run-kit",
     agentState: "waiting",
@@ -120,7 +127,7 @@ function sessionsPayload(withOperator: boolean, operatorState = "idle", watched 
   };
   const operatorTracked = [
     {
-      id: "wuiu",
+      id: `wuiu${idSuffix}`,
       kind: "fab-change",
       pane: "%2",
       windowId: "@2",
@@ -129,7 +136,7 @@ function sessionsPayload(withOperator: boolean, operatorState = "idle", watched 
       updatedAt: NOW - 120,
     },
     {
-      id: "n3",
+      id: `n3${idSuffix}`,
       kind: "note",
       refs: ["bf1l"],
       latestNote: N3_NOTES[2],
@@ -168,6 +175,36 @@ function sessionsPayload(withOperator: boolean, operatorState = "idle", watched 
         ]
       : []),
   ]);
+}
+
+function daemonSessionsPayload(withOperator: boolean, operatorState = "idle", watched = false, operatorName = "operator") {
+  return JSON.stringify(
+    withOperator
+      ? [
+          {
+            name: "_rk-operator",
+            hidden: true,
+            ...(watched ? { operatorLastTickAt: NOW - 60 } : {}),
+            windows: [
+              {
+                windowId: "@9",
+                index: 0,
+                name: operatorName,
+                worktreePath: "/tmp/op",
+                activity: "idle",
+                isActiveWindow: false,
+                activityTimestamp: 0,
+                role: "operator",
+                agentState: operatorState,
+                panes: [
+                  { paneId: "%9", paneIndex: 0, cwd: "/tmp/op", command: "claude", isActive: true },
+                ],
+              },
+            ],
+          },
+        ]
+      : [],
+  );
 }
 
 type SendBehavior = { status: number; body: Record<string, unknown> };
@@ -265,6 +302,7 @@ async function mockBackend(
       contentType: "application/json",
       body: JSON.stringify([
         { name: SERVER, sessionCount: 1 },
+        { name: DAEMON, sessionCount: 1 },
         ...(secondaryServer ? [{ name: secondaryServer, sessionCount: 1 }] : []),
       ]),
     }),
@@ -291,16 +329,45 @@ async function mockBackend(
       body: JSON.stringify(behavior.body),
     });
   });
-  // The cron read seam — same trailing-`*` rule.
-  await page.route("**/api/cron*", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: CRON }),
-  );
-  // The Activity read seam and the trigger door — same trailing-`*` rule; the
-  // wake bodies are recorded for the Check now spec.
-  // Once a wake has posted, the next activity read is held briefly so the
-  // button's transient `check queued` state is observable.
+  await page.route("**/api/cron*", (route) => {
+    const reqServer = new URL(route.request().url()).searchParams.get("server");
+    if (reqServer === "all") {
+      const base = JSON.parse(CRON);
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          entries: [
+            { ...base.entries[0], server: SERVER },
+            { ...base.entries[0], id: "b4g0", name: "other tick", server: secondaryServer ?? OTHER_SERVER },
+          ],
+          deliveries: [
+            { ...base.deliveries[0], server: SERVER },
+            { ...base.deliveries[0], entry: "b4g0", name: "other tick", server: secondaryServer ?? OTHER_SERVER },
+          ],
+        }),
+      });
+    }
+    return route.fulfill({ status: 200, contentType: "application/json", body: CRON });
+  });
   await page.route("**/api/operator/activity*", async (route) => {
     if (wakeBodies.length > 0) await new Promise((resolve) => setTimeout(resolve, 1_500));
+    const reqServer = new URL(route.request().url()).searchParams.get("server");
+    if (reqServer === "all") {
+      const base = JSON.parse(ACTIVITY);
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          server: "all",
+          in_flight: null,
+          rows: [
+            { ...base.rows[0], server: SERVER },
+            { ...base.rows[1], server: secondaryServer ?? OTHER_SERVER },
+          ],
+        }),
+      });
+    }
     await route.fulfill({ status: 200, contentType: "application/json", body: ACTIVITY });
   });
   await page.route("**/api/operator/wake", (route) => {
@@ -323,10 +390,22 @@ async function mockBackend(
     });
   });
   await mockStateSocket(page, {
-    sessions: sessionsPayload(withOperator, operatorState, watched, "operator", webOnly),
-    sessionsByServer: secondaryServer
-      ? { [secondaryServer]: sessionsPayload(true, "idle", false, "secondary-operator") }
-      : undefined,
+    sessions: sessionsPayload(false, "idle", watched, "operator", webOnly),
+    sessionsByServer: {
+      [DAEMON]: daemonSessionsPayload(withOperator, operatorState, watched, "operator"),
+      ...(secondaryServer
+        ? {
+            [secondaryServer]: sessionsPayload(
+              false,
+              "idle",
+              watched,
+              "operator",
+              false,
+              `-${secondaryServer}`,
+            ),
+          }
+        : {}),
+    },
   });
   return { sendBodies, requestCalls, notesRequests, wakeBodies };
 }
@@ -384,7 +463,7 @@ const composeInput = (page: Page) => page.getByTestId("quake-terminal-compose-in
 
 /** The operator window's route (what every mobile quake terminal entry point
  *  navigates to) — `/default/9` with the origin window carried in `?from=`. */
-const OPERATOR_PATH = `/${SERVER}/9`;
+const OPERATOR_PATH = `/${DAEMON}/9`;
 
 function operatorUrl(from?: string) {
   const url = new URL(`http://localhost${OPERATOR_PATH}`);
@@ -417,10 +496,13 @@ async function gotoWindowMobile(page: Page, windowId = "@1") {
     .toBe(true);
 }
 
+const QUAKE_CHORD = process.platform === "darwin" ? "Meta+j" : "Shift+Control+j";
+const INSERT_KEYCAP = process.platform === "darwin" ? "⌥⏎" : "Alt+⏎";
+
 /** Open the desktop drawer from rest: one chord press focuses the docked
  *  compose textarea AND opens the drawer (the two-state toggle). */
 async function openDrawerViaChord(page: Page) {
-  await page.keyboard.press("Shift+Control+j");
+  await page.keyboard.press(QUAKE_CHORD);
   await expect(composeInput(page)).toBeFocused();
   await expect(drawer(page)).toBeVisible();
 }
@@ -453,19 +535,21 @@ test.describe("Quake terminal", () => {
     await mockWebTab(page, true);
     await gotoWindow(page);
 
-    await page.keyboard.press("Shift+Control+j");
+    await page.keyboard.press(QUAKE_CHORD);
     await expect(composeInput(page)).toBeFocused();
     await expect(drawer(page)).toBeVisible();
     await expect(drawer(page).getByTestId("quake-terminal-header")).toBeVisible();
-    await expect(drawer(page).getByText("default", { exact: true })).toBeVisible();
+    await expect(drawer(page).getByTestId("quake-terminal-host-label")).toHaveText(
+      "Host Operator · rk-daemon",
+    );
     await expect(drawer(page).locator(".xterm")).toBeAttached({ timeout: 10_000 });
     // The docked compose carries Insert and Send controls with keycap pills.
     await expect(drawer(page).getByTestId("quake-terminal-compose")).toBeVisible();
-    await expect(drawer(page).getByTestId("quake-terminal-compose-insert").locator("kbd")).toHaveText("Alt+⏎");
+    await expect(drawer(page).getByTestId("quake-terminal-compose-insert").locator("kbd")).toHaveText(INSERT_KEYCAP);
     await expect(drawer(page).getByTestId("quake-terminal-compose-send").locator("kbd")).toHaveText("⏎");
     await expect(drawer(page).getByText("◉ OPERATOR")).toHaveCount(0);
 
-    await page.keyboard.press("Shift+Control+j");
+    await page.keyboard.press(QUAKE_CHORD);
     await expect(drawer(page)).toHaveCount(0);
 
     await openDrawerViaChord(page);
@@ -595,7 +679,7 @@ test.describe("Quake terminal", () => {
     await expect(drawer(page)).toBeHidden();
     await openOperatorFromMenu(page);
     await expect(composeInput(page)).toHaveValue("half-written");
-    await page.keyboard.press("Shift+Control+j");
+    await page.keyboard.press(QUAKE_CHORD);
     await expect(page.getByTestId("quake-terminal-context")).toBeHidden();
   });
 
@@ -1071,7 +1155,7 @@ test.describe("Quake terminal", () => {
     await page.goto(OPERATOR_PATH);
     await expect(page.locator(".xterm").first()).toBeVisible();
 
-    await page.keyboard.press("Shift+Control+j");
+    await page.keyboard.press(QUAKE_CHORD);
 
     await expect(drawer(page)).toBeVisible();
     await expect(drawer(page).getByTestId("quake-terminal-compose-input")).toBeFocused();
@@ -1100,122 +1184,51 @@ test.describe("Quake terminal", () => {
   });
 
   /**
-   * Proves: Open Operators board focuses the drawer's operator even when
-   * another workspace uses the same tmux window ID.
-   * Steps:
-   * 1. Mock two workspaces with operators and open the second workspace's drawer on Cron.
-   * 2. Click Open Operators board.
-   * 3. Verify both panes are present, the second xterm receives keyboard focus, and the drawer closes.
-   */
-  test("the drawer opens Operators and focuses the right workspace pane", async ({ page }) => {
-    const secondaryServer = "zz-role-workspace";
-    await mockBackend(page, true, SEND_OK, "idle", false, secondaryServer);
-    await page.goto(`/${secondaryServer}/1`);
-    await expect(page.locator(".xterm").first()).toBeVisible();
-
-    const paletteInput = await openPalette(page);
-    await paletteInput.fill("Show cron");
-    await page.getByRole("option", { name: /^Operator: Show cron/ }).click();
-    await drawer(page).getByRole("button", { name: "Open Operators board" }).click();
-
-    await expect(page).toHaveURL("/board/operators");
-    const firstPane = page.getByRole("group", { name: "board pane operator", exact: true });
-    const secondPane = page.getByRole("group", { name: "board pane secondary-operator", exact: true });
-    await expect(firstPane).toBeVisible();
-    await expect(secondPane).toHaveClass(/border-accent-green/);
-    await expect(firstPane).not.toHaveClass(/border-accent-green/);
-    await expect(drawer(page)).toHaveCount(0);
-    await expect(secondPane.locator(".xterm-helper-textarea")).toBeFocused();
-  });
-
-  /**
-   * Proves: a palette opened during the board handoff keeps keyboard focus
-   * after xterm mounts and its typing stays off the terminal relay.
-   * Steps:
-   * 1. Hold font loading on Operators and open the board from the drawer.
-   * 2. Open the palette before releasing the terminal's fonts.
-   * 3. Wait for the relay to attach and type into the focused control.
-   * 4. Verify the palette kept the text and the relay received only a later
-   *    key typed with the terminal explicitly focused.
-   */
-  test("the palette keeps keyboard input while an operator pane finishes mounting", async ({ page }) => {
-    await mockBackend(page, true);
-    const relayInput: string[] = [];
-    let boardStreamOpened = false;
-    await page.routeWebSocket(/\/ws\/terminals/, (socket) => {
-      socket.onMessage((frame) => {
-        if (typeof frame !== "string") {
-          // Binary frames carry input after the four-byte stream id.
-          relayInput.push(frame.subarray(4).toString());
-          return;
-        }
-        const { op, id, isolate } = JSON.parse(frame);
-        if (op === "open") {
-          socket.send(JSON.stringify({ op: "opened", id }));
-          if (isolate) boardStreamOpened = true;
-        }
-      });
-    });
-    await page.addInitScript(() => {
-      const load = document.fonts.load.bind(document.fonts);
-      const boardFonts = new Promise<void>((resolve) => {
-        document.addEventListener("release-board-terminal-fonts", () => resolve(), { once: true });
-      });
-      document.fonts.load = async (...args) => {
-        if (location.pathname === "/board/operators") await boardFonts;
-        return load(...args);
-      };
-    });
-    await gotoWindow(page);
-    await openDrawerViaChord(page);
-    await drawer(page).getByRole("button", { name: "Open Operators board" }).click();
-    await expect(page).toHaveURL("/board/operators");
-    await expect(drawer(page)).toHaveCount(0);
-
-    const paletteInput = await openPalette(page);
-    await expect(paletteInput).toBeFocused();
-    const terminalInput = page.getByRole("group", { name: "board pane operator", exact: true })
-      .locator(".xterm-helper-textarea");
-    await expect(terminalInput).toHaveCount(0);
-    await page.evaluate(() => document.dispatchEvent(new Event("release-board-terminal-fonts")));
-    await expect(terminalInput).toBeAttached();
-    await expect.poll(() => boardStreamOpened).toBe(true);
-    await page.keyboard.type("probe");
-
-    await expect(paletteInput).toBeFocused();
-    await expect(paletteInput).toHaveValue("probe");
-    expect(relayInput).toEqual([]);
-
-    await page.keyboard.press("Escape");
-    await terminalInput.focus();
-    await page.keyboard.type("z");
-    await expect.poll(() => relayInput.join("")).toBe("z");
-  });
-
-  /**
-   * Proves: the palette handoff follows the drawer's selected workspace from
-   * a board route and gives that operator's terminal keyboard focus.
+   * Proves: Current workspace | All scope toggle works across Tasks, Activity,
+   * and Cron segments in the Quake Drawer — defaulting to Current workspace
+   * on a regular workspace route, showing workspace pills in All mode, and
+   * navigating worker clicks across workspaces.
    *
    * Steps:
-   * 1. Mock two operator workspaces and open the drawer on Conductors.
-   * 2. Choose the second workspace and invoke Open Operators board from the palette.
-   * 3. Verify the board route opens with the second xterm input focused.
+   * 1. Mock two workspaces (default and other) with watched workers plus rk-daemon's Host Operator.
+   * 2. Open Quake Drawer on /default/%401 and switch to Tasks.
+   * 3. Assert scope defaults to Current workspace (default) showing 2 tracked items.
+   * 4. Switch to All; assert workspace pills appear for default and other, and clicking other's worker navigates to /other/2.
+   * 5. Switch to Activity and Cron in All mode; assert multi-workspace pills render.
    */
-  test("the palette opens Operators at the workspace picked in the drawer", async ({ page }) => {
-    const secondaryServer = "zz-role-workspace";
-    await mockBackend(page, true, SEND_OK, "idle", false, secondaryServer);
-    await page.goto("/board/conductors");
-    await expect(page.getByText(/No Conductor is running/)).toBeVisible();
-    await page.keyboard.press("Shift+Control+j");
-    await drawer(page).getByRole("combobox", { name: "Operator workspace" }).selectOption(secondaryServer);
+  test("Current workspace | All scope toggle works across Tasks, Activity, and Cron", async ({
+    page,
+  }) => {
+    await mockBackend(page, true, SEND_OK, "idle", true, OTHER_SERVER);
+    await gotoWindow(page);
 
-    const paletteInput = await openPalette(page);
-    await paletteInput.fill("Open Operators board");
-    await page.getByRole("option", { name: "Operator: Open Operators board" }).click();
+    await openDrawerViaChord(page);
+    const d = drawer(page);
+    await d.getByRole("tab", { name: "Tasks" }).click();
 
-    await expect(page).toHaveURL("/board/operators");
-    const selected = page.getByRole("group", { name: "board pane secondary-operator", exact: true });
-    await expect(selected.locator(".xterm-helper-textarea")).toBeFocused();
+    await expect(d.getByTestId("quake-scope-filter")).toBeVisible();
+    await expect(d.getByTestId("quake-scope-current")).toHaveAttribute("aria-pressed", "true");
+    await expect(d.getByTestId("quake-scope-current")).toContainText("default");
+    await expect(d.getByTestId("watched-tasks-summary")).toHaveText("2 tracked · 1 watched");
+
+    await d.getByTestId("quake-scope-all").click();
+    await expect(d.getByTestId("quake-scope-all")).toHaveAttribute("aria-pressed", "true");
+    await expect(d.getByTestId("watched-row-workspace").filter({ hasText: OTHER_SERVER }).first()).toBeVisible();
+
+    await d.getByRole("tab", { name: "Activity" }).click();
+    await expect(d.getByTestId("operator-activity-server").filter({ hasText: OTHER_SERVER })).toBeVisible();
+
+    await d.getByRole("tab", { name: "Cron" }).click();
+    await expect(d.getByTestId("cron-entry-server").filter({ hasText: OTHER_SERVER })).toBeVisible();
+
+    await d.getByRole("tab", { name: "Tasks" }).click();
+    const otherNav = d
+      .getByTestId("watched-row")
+      .filter({ hasText: OTHER_SERVER })
+      .getByTestId("watched-row-navigate");
+    await otherNav.click();
+    await expect(page).toHaveURL(`/${OTHER_SERVER}/2`, { timeout: 10_000 });
+    await expect(d).toHaveCount(0);
   });
 
   /**
@@ -1317,7 +1330,7 @@ test.describe("Quake terminal", () => {
     await expect(drawer(page)).toBeVisible();
     const empty = page.getByTestId("quake-terminal-empty");
     await expect(empty.getByTestId("quake-terminal-start-operator")).toBeVisible();
-    await expect(empty).toContainText("no operator on this workspace — run xk operator");
+    await expect(empty).toContainText("no host operator running — run xk operator");
     await expect(drawer(page).locator(".xterm")).toHaveCount(0);
 
     await expect(composeInput(page)).toHaveAttribute("readonly", "");
@@ -1337,51 +1350,28 @@ test.describe("Quake terminal", () => {
   });
 
   /**
-   * Proves: the quake compose draft is scoped to the tmux server — it is keyed
-   * by the operator window it addresses, so text typed in the drawer on one
-   * server never appears in another server's drawer, and it is still there
-   * (persisted across the full page load) when the user comes back.
+   * Proves: the docked draft persists under singleton rk-daemon across
+   * workspace route switches.
    *
    * Steps:
-   * 1. Mock the backend with an operator window, then override `/api/servers`
-   *    with TWO servers (`default` and `other`); the state-socket mock's
-   *    fallback serves the same operator payload for both keys.
-   * 2. Land on `default`'s terminal route, open the drawer via the chord, type
-   *    into the docked compose.
-   * 3. Load `other`'s terminal route, open the drawer; assert the docked
-   *    compose is empty and editable (an operator resolves there too).
-   * 4. Load `default`'s terminal route again, open the drawer; assert the
-   *    typed text is back.
+   * 1. Mock two workspaces (default, other) plus rk-daemon's Host Operator.
+   * 2. Land on default's terminal route, open the drawer, and type a draft.
+   * 3. Navigate to other's terminal route, open the drawer, and verify the
+   *    same draft persists.
    */
-  test("the docked draft is per tmux server — another server's drawer is empty and the text returns", async ({
+  test("the docked draft persists across workspace switches under rk-daemon", async ({
     page,
   }) => {
-    await mockBackend(page, true);
-    // Registered after mockBackend's single-server stub, so this handler wins.
-    await page.route("**/api/servers", (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify([
-          { name: SERVER, sessionCount: 1 },
-          { name: OTHER_SERVER, sessionCount: 1 },
-        ]),
-      }),
-    );
+    await mockBackend(page, true, SEND_OK, "idle", false, OTHER_SERVER);
     await gotoWindow(page);
     await openDrawerViaChord(page);
-    await composeInput(page).fill("for default");
-    await expect(composeInput(page)).toHaveValue("for default");
+    await composeInput(page).fill("for host operator");
+    await expect(composeInput(page)).toHaveValue("for host operator");
 
     await page.goto(`/${OTHER_SERVER}/%401`);
     await expect(page.getByText("feature-work").first()).toBeVisible({ timeout: 10_000 });
     await openDrawerViaChord(page);
-    await expect(composeInput(page)).toHaveValue("");
-    await expect(composeInput(page)).not.toHaveAttribute("readonly");
-
-    await gotoWindow(page);
-    await openDrawerViaChord(page);
-    await expect(composeInput(page)).toHaveValue("for default");
+    await expect(composeInput(page)).toHaveValue("for host operator");
   });
 
   /**
@@ -1447,7 +1437,7 @@ test.describe("Quake terminal", () => {
     await openDrawerViaChord(page);
     const strip = drawer(page).getByTestId("quake-terminal-compose");
     await expect(strip.getByTestId("quake-terminal-context")).toContainText(
-      'from: @1 "feature-work"',
+      'from: default/@1 "feature-work"',
     );
 
     await composeInput(page).fill("can you check the failing test?");
@@ -1466,27 +1456,24 @@ test.describe("Quake terminal", () => {
   });
 
   /**
-   * Proves: dismissing the context chip (✕) drops the envelope — the next
-   * send rides the direct lane byte-identically (POST
-   * /api/windows/{operatorId}/send with `{text, mode: "submit",
-   * target: "agent"}`), and no operator-request fires.
+   * Proves: dismissing the context chip (✕) surfaces `+ Re-attach context` and
+   * drops the envelope; clicking `+ Re-attach context` restores the chip.
    *
    * Steps:
-   * 1. Mock the backend with an operator window; land on the @1 terminal
-   *    route.
-   * 2. Open the drawer via the chord; dismiss the strip's chip via its ✕
-   *    button and assert it disappears.
-   * 3. Type a message into the docked textarea and press Enter.
-   * 4. Assert exactly one direct-send call at @9 with the agent-target body
-   *    and an empty operator-request list.
+   * 1. Mock the backend with rk-daemon's Host Operator; land on @1.
+   * 2. Open the drawer, dismiss the chip via ✕, and verify `+ Re-attach context` appears.
+   * 3. Send a message; verify direct send on rk-daemon with no operator-request call.
+   * 4. Click `+ Re-attach context`; verify the `from: default/@1 "feature-work"` chip returns.
    */
-  test("dismissing the chip returns sends to the direct lane", async ({ page }) => {
+  test("dismissing the chip returns sends to the direct lane and + Re-attach context restores it", async ({ page }) => {
     const { sendBodies, requestCalls } = await mockBackend(page, true);
     await gotoWindow(page);
 
     await openDrawerViaChord(page);
     await page.getByRole("button", { name: "Detach tab context" }).click();
     await expect(page.getByTestId("quake-terminal-context")).toHaveCount(0);
+    const restoreBtn = page.getByTestId("quake-terminal-context-restore");
+    await expect(restoreBtn).toHaveText("+ Re-attach context");
 
     await composeInput(page).fill("plain message");
     await composeInput(page).press("Enter");
@@ -1495,6 +1482,11 @@ test.describe("Quake terminal", () => {
       { text: "plain message", mode: "submit", target: "agent", append: true },
     ]);
     expect(requestCalls).toEqual([]);
+
+    await restoreBtn.click();
+    await expect(page.getByTestId("quake-terminal-context")).toContainText(
+      'from: default/@1 "feature-work"',
+    );
   });
 
   /**
@@ -1657,7 +1649,7 @@ test.describe("Quake terminal", () => {
     // compose), the chord still collapses a pinned drawer.
     await openOperatorFromMenu(page);
     await expect(composeInput(page)).toBeFocused();
-    await page.keyboard.press("Shift+Control+j");
+    await page.keyboard.press(QUAKE_CHORD);
     await expect(drawer(page)).toHaveCount(0);
 
     // Every open starts unpinned.
@@ -1756,7 +1748,7 @@ test.describe("Quake terminal", () => {
     await expect(composeInput(page)).not.toBeFocused();
     await expect(drawer(page)).toBeVisible();
 
-    await page.keyboard.press("Shift+Control+j");
+    await page.keyboard.press(QUAKE_CHORD);
     await expect(drawer(page)).toHaveCount(0);
     await openOperatorFromMenu(page);
     await expect(composeInput(page)).toBeFocused();
@@ -2073,7 +2065,7 @@ test.describe("Quake terminal", () => {
       .getByRole("menuitem", { name: /^Operator/ })
       .click();
 
-    await expectOperatorRoute(page, "@1");
+    await expectOperatorRoute(page, "default/@1");
     await expect(drawer(page)).toHaveCount(0);
     await expect(chevron).toBeVisible();
     await expect(page.getByRole("toolbar", { name: "Terminal keys" })).toBeVisible();
@@ -2118,7 +2110,7 @@ test.describe("Quake terminal", () => {
     ).toHaveCount(0);
 
     await tongue.click();
-    await expectOperatorRoute(page, "@1");
+    await expectOperatorRoute(page, "default/@1");
     await expect(tongue).toHaveAttribute("data-tongue-state", "return");
     await expect(page.getByTestId("quake-terminal-tongue-waiting")).toHaveCount(0);
 
@@ -2157,7 +2149,7 @@ test.describe("Quake terminal", () => {
     await gotoWindowMobile(page);
 
     await page.getByTestId("quake-terminal-tongue").click();
-    await expectOperatorRoute(page, "@1");
+    await expectOperatorRoute(page, "default/@1");
     await expect
       .poll(
         () =>
@@ -2167,7 +2159,7 @@ test.describe("Quake terminal", () => {
         { timeout: 10_000 },
       )
       .toBe(true);
-    await expect(page.getByTestId("quake-terminal-context")).toContainText('from: @1 "feature-work"');
+    await expect(page.getByTestId("quake-terminal-context")).toContainText('from: default/@1 "feature-work"');
 
     const stripInput = page.getByTestId("compose-strip-input");
     await stripInput.fill("can you check the failing test?");
@@ -2187,15 +2179,14 @@ test.describe("Quake terminal", () => {
 
   /**
    * Proves: the `?from=` chip's LABEL is the secondary return affordance — a
-   * tap on `from: @1 "feature-work"` navigates back to the origin window's
-   * terminal route (the chip's ✕ stays dismiss-only, exercised by the
-   * dismissal test below).
+   * tap on `from: default/@1 "feature-work"` navigates back to the origin window's
+   * terminal route.
    *
    * Steps:
    * 1. Set the 375×812 viewport; pre-enable the compose strip; mock the
-   *    backend with an operator window; land on the @1 terminal route.
-   * 2. Tap the tongue; assert the operator route with `?from=@1` and the chip.
-   * 3. Tap the chip's label button (`Back to @1 "feature-work"`).
+   *    backend with rk-daemon's Host Operator; land on the @1 terminal route.
+   * 2. Tap the tongue; assert the operator route with `?from=default/@1` and the chip.
+   * 3. Tap the chip's label button (`Back to default/@1 "feature-work"`).
    * 4. Assert the URL is back at the @1 terminal route.
    */
   test("mobile: the ?from= chip label navigates back to the origin window", async ({ page }) => {
@@ -2205,12 +2196,12 @@ test.describe("Quake terminal", () => {
     await gotoWindowMobile(page);
 
     await page.getByTestId("quake-terminal-tongue").click();
-    await expectOperatorRoute(page, "@1");
-    await expect(page.getByTestId("quake-terminal-context")).toContainText('from: @1 "feature-work"');
+    await expectOperatorRoute(page, "default/@1");
+    await expect(page.getByTestId("quake-terminal-context")).toContainText('from: default/@1 "feature-work"');
 
     await page
       .getByTestId("quake-terminal-context")
-      .getByRole("button", { name: 'Back to @1 "feature-work"' })
+      .getByRole("button", { name: 'Back to default/@1 "feature-work"' })
       .click();
 
     // The router serializes window @1 as the bare segment `1` (router-url.ts).
@@ -2227,7 +2218,7 @@ test.describe("Quake terminal", () => {
    * Steps:
    * 1. Set the 375×812 viewport; pre-enable the compose strip; mock the
    *    backend with an operator window; land directly on the operator route
-   *    with `?from=@1`.
+   *    with `?from=default/@1`.
    * 2. Dismiss the chip via its ✕; assert it disappears.
    * 3. Type and Send; assert one direct `{text, mode: "submit"}` send and an
    *    empty operator-request list.
@@ -2241,7 +2232,7 @@ test.describe("Quake terminal", () => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await page.addInitScript(() => localStorage.setItem("hexokit-compose-strip", "true"));
     const { sendBodies, requestCalls } = await mockBackend(page, true);
-    await page.goto(operatorUrl("@1"));
+    await page.goto(operatorUrl("default/@1"));
     await expect
       .poll(
         () =>
@@ -2340,7 +2331,7 @@ test.describe("Quake terminal", () => {
         .click();
     }
 
-    await expect(page.getByText("no operator on this workspace — run xk operator")).toHaveCount(1);
+    await expect(page.getByText("no host operator running — run xk operator")).toHaveCount(1);
     expect(page.url()).toContain(WINDOW_URL);
     await expect(drawer(page)).toHaveCount(0);
   });
@@ -2373,7 +2364,7 @@ test.describe("Quake terminal", () => {
     const zone = page.getByTestId("clock-zone-cron");
     await expect(zone).toBeVisible({ timeout: 10_000 });
     await expect(zone.getByTestId("cron-list-row-a3f9")).toBeVisible();
-    await expect(page.getByText("no operator on this workspace — run xk operator")).toHaveCount(0);
+    await expect(page.getByText("no host operator running — run xk operator")).toHaveCount(0);
     await expect(drawer(page)).toHaveCount(0);
   });
 
@@ -2407,7 +2398,7 @@ test.describe("Quake terminal", () => {
 
     await paletteInput.press("Enter");
     await expect(paletteInput).toHaveCount(0);
-    await expectOperatorRoute(page, "@1");
+    await expectOperatorRoute(page, "default/@1");
     await expect(page.getByTestId("compose-strip-input")).toHaveValue("the fence deploy is wedged");
     expect(requestCalls).toEqual([]);
     expect(sendBodies).toEqual([]);

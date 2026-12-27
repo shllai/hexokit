@@ -278,7 +278,6 @@ export function IssueInspector({
     }
     requestQuakeTerminal({
       action: "open",
-      server: targetServer ?? undefined,
       draft: prompt,
     });
   };

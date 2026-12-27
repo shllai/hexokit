@@ -16,6 +16,7 @@ import type { PlanArtifact } from "@/lib/plan-artifacts";
 import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
 import { BUCKET_META, describePRPill, normalizeBucket } from "./plan-buckets";
+import { PlanOperatorPane } from "./plan-operator-pane";
 
 const MOBILE_BUCKET_ORDER: readonly PlanBucket[] = [
   "AI_RUNNING",
@@ -46,6 +47,11 @@ export function MobilePlanView({
   onMutated,
   onDiscussWithOperator,
   onPreviewArtifact,
+  tab,
+  onTabChange,
+  operatorFocusSignal = 0,
+  pendingOperatorDraft = null,
+  onClearPendingOperatorDraft,
 }: {
   detail: PlanDetail;
   visibleIssues: readonly PlanIssue[];
@@ -63,8 +69,18 @@ export function MobilePlanView({
   onMutated: () => void;
   onDiscussWithOperator?: (issue: PlanIssue, prompt: string) => void;
   onPreviewArtifact?: (artifact: PlanArtifact) => void;
+  tab?: "frontier" | "graph" | "operator";
+  onTabChange?: (next: "frontier" | "graph" | "operator") => void;
+  operatorFocusSignal?: number;
+  pendingOperatorDraft?: string | null;
+  onClearPendingOperatorDraft?: () => void;
 }) {
-  const [tab, setTab] = useState<"frontier" | "graph">("frontier");
+  const [internalTab, setInternalTab] = useState<"frontier" | "graph" | "operator">("frontier");
+  const activeTab = tab ?? internalTab;
+  const setTab = (next: "frontier" | "graph" | "operator") => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -131,15 +147,17 @@ export function MobilePlanView({
         <div
           role="tablist"
           aria-label="Mobile plan view"
+          data-testid="mobile-plan-view-tabs"
           className="inline-flex rounded border border-border bg-bg-inset p-0.5"
         >
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "frontier"}
+            data-testid="mobile-plan-tab-frontier"
+            aria-selected={activeTab === "frontier"}
             onClick={() => setTab("frontier")}
-            className={`min-h-[28px] coarse:min-h-[36px] rounded px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-              tab === "frontier"
+            className={`min-h-[28px] coarse:min-h-[36px] rounded px-2 font-mono text-[11px] font-semibold transition-colors ${
+              activeTab === "frontier"
                 ? "bg-bg-well text-accent-green"
                 : "text-text-secondary hover:text-text-primary"
             }`}
@@ -149,15 +167,30 @@ export function MobilePlanView({
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "graph"}
+            data-testid="mobile-plan-tab-graph"
+            aria-selected={activeTab === "graph"}
             onClick={() => setTab("graph")}
-            className={`min-h-[28px] coarse:min-h-[36px] rounded px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-              tab === "graph"
+            className={`min-h-[28px] coarse:min-h-[36px] rounded px-2 font-mono text-[11px] font-semibold transition-colors ${
+              activeTab === "graph"
                 ? "bg-bg-well text-accent-green"
                 : "text-text-secondary hover:text-text-primary"
             }`}
           >
             Graph
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="mobile-plan-tab-operator"
+            aria-selected={activeTab === "operator"}
+            onClick={() => setTab("operator")}
+            className={`min-h-[28px] coarse:min-h-[36px] rounded px-2 font-mono text-[11px] font-semibold transition-colors ${
+              activeTab === "operator"
+                ? "bg-bg-well text-accent-green"
+                : "text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            Operator
           </button>
         </div>
 
@@ -207,9 +240,19 @@ export function MobilePlanView({
         )}
       </div>
 
-      {/* Scrollable tab body */}
+      {/* Tab body */}
+      {activeTab === "operator" ? (
+        <PlanOperatorPane
+          detail={detail}
+          compact
+          focusSignal={operatorFocusSignal}
+          pendingDraft={pendingOperatorDraft}
+          onClearPendingDraft={onClearPendingOperatorDraft}
+          onMutated={onMutated}
+        />
+      ) : (
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3">
-        {tab === "frontier" ? (
+        {activeTab === "frontier" ? (
           <div className="flex flex-col gap-3">
             {/* Highlighted Clear Queue summary card */}
             <section
@@ -431,6 +474,7 @@ export function MobilePlanView({
           </div>
         )}
       </div>
+      )}
 
       {/* Full-screen Mobile Issue Inspector Sheet */}
       {sheetActive && selectedIssue && (
@@ -466,7 +510,11 @@ export function MobilePlanView({
                 onOpenClearQueue(k);
               }}
               onMutated={onMutated}
-              onDiscussWithOperator={onDiscussWithOperator}
+              onDiscussWithOperator={(iss, prompt) => {
+                setInspectorOpen(false);
+                setTab("operator");
+                onDiscussWithOperator?.(iss, prompt);
+              }}
               onPreviewArtifact={onPreviewArtifact}
             />
           </div>

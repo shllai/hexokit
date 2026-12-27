@@ -3,7 +3,6 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { CommandPalette, type PaletteAction } from "./command-palette";
 import { buildNavActions } from "@/lib/palette/nav";
 import { buildUpdateActions } from "@/lib/palette/update";
-import { BUILTIN_BOARDS, boardLabel } from "@/lib/builtin-boards";
 
 /**
  * Tests for the board-related palette entries — covers conditional visibility
@@ -201,9 +200,9 @@ describe("CmdK Board Actions", () => {
   afterEach(cleanup);
 
   it("renders the board switches in board list order after searching", () => {
-    const actions = [...BUILTIN_BOARDS, { name: "main" }].map(({ name }) => ({
+    const actions = [{ name: "alpha" }, { name: "main" }].map(({ name }) => ({
       id: `board-switch-${name}`,
-      label: `Board: Switch to ${boardLabel(name)}`,
+      label: `Board: Switch to ${name}`,
       onSelect: vi.fn(),
     }));
     render(<CommandPalette actions={actions} />);
@@ -211,16 +210,16 @@ describe("CmdK Board Actions", () => {
     const input = screen.getByPlaceholderText(/^Type a command/);
     fireEvent.change(input, { target: { value: "Board: Switch to" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
-      "Board: Switch to Conductors", "Board: Switch to Operators", "Board: Switch to main",
+      "Board: Switch to main", "Board: Switch to alpha",
     ]);
     fireEvent.change(input, { target: { value: "main" } });
     expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual(["Board: Switch to main"]);
   });
 
   it("ranks an exact pinned-board match ahead of a longer name", () => {
-    const actions = [...BUILTIN_BOARDS, { name: "prod-legacy" }, { name: "prod" }].map(({ name }) => ({
+    const actions = [{ name: "prod-legacy" }, { name: "prod" }].map(({ name }) => ({
       id: `board-switch-${name}`,
-      label: `Board: Switch to ${boardLabel(name)}`,
+      label: `Board: Switch to ${name}`,
       onSelect: vi.fn(),
     }));
     render(<CommandPalette actions={actions} />);

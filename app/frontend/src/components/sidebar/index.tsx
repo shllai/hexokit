@@ -55,7 +55,7 @@ import { useMergedSessions } from "@/contexts/optimistic-context";
 import { countWaitingInSessions } from "@/lib/waiting";
 import { deriveEffectiveSessionOrder } from "@/lib/palette/move";
 import { readLastWindow, resolveServerLandingWindow } from "@/lib/last-window-per-server";
-import { BoardsSection, FleetStrip, WINDOW_DRAG_MIME } from "./boards-section";
+import { BoardsSection, WINDOW_DRAG_MIME } from "./boards-section";
 import { PlansSection } from "./plans-section";
 import { SectionRail } from "./section-rail";
 import { HostPanel } from "./host-panel";
@@ -67,7 +67,7 @@ import { AnchoredAgentPresetChooser } from "./agent-preset-chooser";
 import { SessionRow } from "./session-row";
 import { WindowPanel } from "./status-panel";
 import { WindowRow } from "./window-row";
-import { FilterIcon, HeadsetIcon } from "./icons";
+import { FilterIcon } from "./icons";
 import { ServerCardContent } from "./server-card";
 import { AnchoredSwatchPopover } from "./anchored-popover";
 import {
@@ -77,7 +77,6 @@ import {
   railRestBand,
   railHeldBand,
   RAIL_HELD_SEAM,
-  NoteLine,
 } from "./row-flyout-card";
 
 /** Shallow element-wise compare of two flat string arrays (same length, same
@@ -150,8 +149,7 @@ function writeCollapsedSessions(map: Record<string, boolean>): void {
  *  Space activation derives the right handler + args with no type assertions. */
 type RowIdentity =
   | { kind: "window"; server: string; session: string; windowId: string; ghost: boolean }
-  | { kind: "session"; server: string; session: string; firstWindowId: string }
-  | { kind: "operator-placeholder"; server: string };
+  | { kind: "session"; server: string; session: string; firstWindowId: string };
 
 export type SidebarProps = {
   /** Identifies the "active" server for visual treatment + default expanded
@@ -216,15 +214,6 @@ export type SidebarProps = {
    *  `onForkWindow`): when omitted — e.g. the board-route sidebar — no row
    *  offers a popout. */
   tabPopout?: TabPopoutSeam;
-  /** Open the operator compose dialog from the pinned operator row
-   *  (260822-wyn3). Optional (mirrors `onForkWindow`): when omitted — e.g. the
-   *  board-route sidebar — the pinned row renders no compose icon. */
-  onOperatorCompose?: (server: string) => void;
-  /** Activate the operator PLACEHOLDER row (the pinned slot's operator-less
-   *  form — the shell's drawer opener). Optional (mirrors
-   *  `onOperatorCompose`): when omitted — e.g. the board-route sidebar — no
-   *  placeholder renders. */
-  onOperatorPlaceholder?: (server: string) => void;
   onKillServer: (name: string) => void;
   /** Optional waiting-badge click (260714-r7rq): navigate to the next waiting
    *  window in a session (the target renders its own stored layout). Passed
@@ -263,8 +252,6 @@ export function Sidebar({
   onForkWindow,
   onFixTabName,
   tabPopout,
-  onOperatorCompose,
-  onOperatorPlaceholder,
   onKillServer,
   onWaitingBadgeClick,
   onSidebarResizeStart,
@@ -275,6 +262,13 @@ export function Sidebar({
   const ctx = useSessionContext();
   const { servers, sessionsByServer, isConnectedByServer, refreshServers, attachServer } = ctx;
   const planQueue = usePlanQueue();
+  const hasHostOperator = useMemo(
+    () =>
+      (sessionsByServer.get(DAEMON_SERVER) ?? []).some((s) =>
+        s.windows.some((w) => !isGhostWindow(w) && w.role === "operator"),
+      ),
+    [sessionsByServer],
+  );
   const boundPlans = useMemo(
     () =>
       planQueue?.plans
@@ -1736,9 +1730,6 @@ export function Sidebar({
         e.preventDefault();
         if (isWindow) break; // leaf — no-op
         const rightKey = currentEl ? rowKeyOf(currentEl) : null;
-        // The operator placeholder is also a leaf (no aria-expanded) — never
-        // treat it as a collapsible session.
-        if (rightKey != null && identityForKey(rightKey)?.kind === "operator-placeholder") break;
         const expanded = currentEl?.getAttribute("aria-expanded") === "true";
         if (!expanded) {
           // collapsed session → expand (focus stays on the session row)
@@ -1795,10 +1786,6 @@ export function Sidebar({
           // SF-2: call the handler DIRECTLY with the typed identity — no brittle
           // DOM `.click()` synthesis or magic-string aria-label coupling.
           onSelectWindow(identity.server, identity.session, identity.windowId);
-        } else if (identity.kind === "operator-placeholder") {
-          // The operator-less pinned-slot row: activation is the shell-wired
-          // drawer opener, never window navigation (there is no window).
-          onOperatorPlaceholder?.(identity.server);
         } else {
           // Session row: select its first window (no-op if the session is empty,
           // i.e. no first window to activate).
@@ -1827,7 +1814,7 @@ export function Sidebar({
       default:
         break;
     }
-  }, [getVisibleRows, rowKeyOf, rovingKey, moveRovingTo, toggleSession, identityForKey, onSelectWindow, onOperatorPlaceholder, isSelectableWindow, seedFromOpenTab, toggleWindowSelection]);
+  }, [getVisibleRows, rowKeyOf, rovingKey, moveRovingTo, toggleSession, identityForKey, onSelectWindow, isSelectableWindow, seedFromOpenTab, toggleWindowSelection]);
 
   /**
    * Escape-to-clear (260807-nf9f) — a CAPTURE-phase handler, deliberately
@@ -2011,10 +1998,6 @@ export function Sidebar({
           deliberately NOT the top-bar's "HexoKit home" aria-label, which e2e
           selects by label and must stay unique on desktop. */}
       {isMobile && <SidebarBrand />}
-
-      {/* Always-on 2-up Fleet Strip for the built-in Conductors and Operators
-          role boards — independent of BoardsSection visibility/collapse. */}
-      <FleetStrip />
 
       {/* Plans — top-level bound + unbound Linear plans, above Boards. */}
       {plansSectionVisible && (
@@ -2239,10 +2222,9 @@ export function Sidebar({
                 onForkWindow={onForkWindow}
                 onFixTabName={onFixTabName}
                 tabPopout={tabPopout}
+                hasOperator={hasHostOperator}
                 splitState={splitState}
                 onToggleSplitTab={onToggleSplitTab}
-                onOperatorCompose={onOperatorCompose}
-                onOperatorPlaceholder={onOperatorPlaceholder}
                 onWindowDragStart={handleDragStart}
                 onWindowDragOver={handleDragOver}
                 onWindowDrop={handleDrop}
@@ -2765,13 +2747,9 @@ type ServerGroupProps = {
   /** Forwarded to each `WindowRow` → its popout card rows + popped marker.
    *  Optional — see `SidebarProps.tabPopout`. */
   tabPopout?: TabPopoutSeam;
-  /** Forwarded ONLY to the pinned operator row's `WindowRow` → its trailing
-   *  compose icon (260822-wyn3). Optional — see `SidebarProps.onOperatorCompose`. */
-  onOperatorCompose?: (server: string) => void;
-  /** The operator-less pinned slot's activation (the placeholder row).
-   *  Optional — see `SidebarProps.onOperatorPlaceholder`; when omitted no
-   *  placeholder renders. */
-  onOperatorPlaceholder?: (server: string) => void;
+  /** Whether the singleton Host Operator on rk-daemon is live (gates Flyout
+   *  Fix tab name + SessionCard Update annotations). */
+  hasOperator: boolean;
   onWindowDragStart: (e: React.DragEvent, server: string, session: string, index: number, windowId: string, name: string) => void;
   onWindowDragOver: (e: React.DragEvent, server: string, session: string, index: number) => void;
   onWindowDrop: (e: React.DragEvent, server: string, session: string, index: number) => void;
@@ -2867,8 +2845,7 @@ function ServerGroupInner(props: ServerGroupProps) {
     onForkWindow,
     onFixTabName,
     tabPopout,
-    onOperatorCompose,
-    onOperatorPlaceholder,
+    hasOperator,
     onWindowDragStart,
     onWindowDragOver,
     onWindowDrop,
@@ -2972,28 +2949,6 @@ function ServerGroupInner(props: ServerGroupProps) {
   // Operator pinned row (260813-ifya): the one window on this server carrying
   // `role === "operator"` (the `@rk_win_role` window option) renders ONCE, pinned
   // at the top of this group's session area — MOVED out of its session group
-  // (excluded from that group's window rows below), never copied. The backend
-  // enforces server-scoped radio (at most one carrier per server); the first
-  // carrier wins defensively here. Ghost rows are never carriers (no real
-  // windowId / no options). No operator ⇒ null ⇒ the pinned slot renders the
-  // PLACEHOLDER row instead, but only when the shell wired
-  // `onOperatorPlaceholder` (an unwired sidebar — the board route — renders
-  // nothing, the DOM identical to before).
-  const operatorEntry = useMemo(() => {
-    for (const session of orderedSessions) {
-      for (const win of session.windows) {
-        if (!isGhostWindow(win) && win.role === "operator") {
-          return { sessionName: session.name, win, operatorStale: session.operatorStale, operatorLastTickAt: session.operatorLastTickAt };
-        }
-      }
-    }
-    return null;
-  }, [orderedSessions]);
-
-  // Derived availability input for the Fix tab name flyout row: one boolean,
-  // shared by every row in the group (the rest of the rule is row-local —
-  // subject agent session ref + not-the-operator's-own-row).
-  const hasOperator = operatorEntry !== null;
   // Build this group's roving-row identity slice + a cheap visible-set
   // signature. The slice maps each row key → typed identity for direct
   // Enter/Space activation in the parent (no DOM `.click()` synthesis). The
@@ -3007,25 +2962,6 @@ function ServerGroupInner(props: ServerGroupProps) {
     const slice = new Map<string, RowIdentity>();
     const sigParts: string[] = [];
     if (isOpen) {
-      // The pinned operator row renders ABOVE all session groups, so its key
-      // leads the visible-row order regardless of its home session's collapse
-      // state (it is no longer painted inside that group). The operator-less
-      // placeholder takes the same leading slot when wired.
-      if (operatorEntry) {
-        const opRowKey = `${server}:${operatorEntry.win.windowId}`;
-        slice.set(opRowKey, {
-          kind: "window",
-          server,
-          session: operatorEntry.sessionName,
-          windowId: operatorEntry.win.windowId,
-          ghost: false,
-        });
-        sigParts.push(opRowKey);
-      } else if (onOperatorPlaceholder) {
-        const placeholderRowKey = `${server}:operator-placeholder`;
-        slice.set(placeholderRowKey, { kind: "operator-placeholder", server });
-        sigParts.push(placeholderRowKey);
-      }
       for (const session of visibleSessions) {
         const sessionRowKey = `${server}:${session.name}`;
         const firstWindowId = session.windows[0]?.windowId ?? "";
@@ -3040,9 +2976,6 @@ function ServerGroupInner(props: ServerGroupProps) {
         if (!isCollapsed) {
           for (const win of session.windows) {
             const ghost = isGhostWindow(win);
-            // The operator window's row lives at the top of the group (above);
-            // it must not ALSO register inside its session group.
-            if (operatorEntry && !ghost && win.windowId === operatorEntry.win.windowId) continue;
             // Globally-unique roving key: tmux ids (@N) collide across servers,
             // so namespace by server. Mirrors the WindowRow `data-row-key`.
             const winRowKey = `${server}:${ghost ? `ghost-${win.optimisticId}` : win.windowId}`;
@@ -3059,7 +2992,7 @@ function ServerGroupInner(props: ServerGroupProps) {
       }
     }
     return { rowSlice: slice, rowSignature: sigParts.join("|") };
-  }, [isOpen, visibleSessions, collapsed, server, operatorEntry, onOperatorPlaceholder, currentSessionName]);
+  }, [isOpen, visibleSessions, collapsed, server, currentSessionName]);
 
   // This group's DATA window keys — every real window the SSE snapshot knows for
   // this server, whether or not its session is expanded and whether or not the
@@ -3377,117 +3310,6 @@ function ServerGroupInner(props: ServerGroupProps) {
 
       {isOpen && (
         <>
-          {/* Pinned operator row (260813-ifya): the ordinary WindowRow for this
-              server's `role === "operator"` window, MOVED to the top of the
-              group's session area (and excluded from its session group below).
-              Placement is the ONLY difference — no badge, frame, or divider.
-              Not draggable (it does not participate in window drag-reorder);
-              it still joins the roving-tabindex tree via rowKey/tabIndex.
-              It sits OUTSIDE the session-list container so its full-width
-              tinted slab (scanlines) shares an edge with the tinted group
-              header above and with the first session row below — rows sit
-              flush with no gaps (the container keeps only pb-1, separating
-              this group from the next server's header). */}
-          {operatorEntry && (
-            <>
-            <WindowRow
-              win={operatorEntry.win}
-              session={operatorEntry.sessionName}
-              operatorStale={operatorEntry.operatorStale}
-              operatorLastTickAt={operatorEntry.operatorLastTickAt}
-              isSelected={
-                currentSessionName === operatorEntry.sessionName &&
-                (currentWindowId != null
-                  ? currentWindowId === operatorEntry.win.windowId
-                  : operatorEntry.win.isActiveWindow)
-              }
-              isDragOver={false}
-              isDragSource={dragSource?.keys?.includes(`${server}:${operatorEntry.win.windowId}`) ?? false}
-              isDragSetMember={dragSource?.keys?.includes(`${server}:${operatorEntry.win.windowId}`) ?? false}
-              color={operatorEntry.win.color}
-              marker={operatorEntry.win.marker}
-              rowTints={rowTints}
-              rowBorders={rowBorders}
-              editingWindow={editingWindow}
-              editingName={editingName}
-              inputRef={inputRef}
-              server={server}
-              boards={allBoards}
-              boardsLoading={boardsLoading}
-              isPinnedToAny={pinnedSet.has(`${server}:${operatorEntry.win.windowId}`)}
-              isPinnedToActiveBoard={isPinnedToActiveBoardFor(server, operatorEntry.win.windowId)}
-              isPinnedToBoard={pinnedToBoard}
-              pinnedBoard={boardForWindow(server, operatorEntry.win.windowId)}
-              onNavigateToBoard={onNavigateToBoard}
-              tabIndex={rovingKey === `${server}:${operatorEntry.win.windowId}` ? 0 : -1}
-              rowKey={`${server}:${operatorEntry.win.windowId}`}
-              ariaLevel={2}
-              isBulkSelected={selectedWindows.has(`${server}:${operatorEntry.win.windowId}`)}
-              selectionActive={selectedWindows.size > 0}
-              onRowClick={onWindowRowClick}
-              isOnScreenSplitPartner={splitState.onScreenPartnerKeys.has(`${server}:${operatorEntry.win.windowId}`)}
-              splitHostCount={splitState.hostCountByKey.get(`${server}:${operatorEntry.win.windowId}`)}
-              splitAwayHolderName={splitState.awayHolderNameByKey.get(`${server}:${operatorEntry.win.windowId}`)}
-              onToggleSplitTab={isCurrent ? onToggleSplitTab : undefined}
-              onSelectWindow={onSelectWindow}
-              onStartEditing={onWindowStartEditing}
-              onWindowNameChange={onWindowNameChange}
-              onRenameKeyDown={onWindowRenameKeyDown}
-              onRenameBlur={onWindowRenameBlur}
-              onKillClick={onWindowRowKill}
-              draggable={false}
-              onColorChange={onWindowColorChange}
-              onMarkerChange={onWindowMarkerChange}
-              onFlairChange={onWindowFlairChange}
-              onForkWindow={server === DAEMON_SERVER ? undefined : onForkWindow}
-              onFixTabName={onFixTabName}
-              tabPopout={tabPopout}
-              onOperatorCompose={onOperatorCompose}
-              hasOperator={hasOperator}
-            />
-            {/* Note pulse: the operator window's @rk_win_note one-liner under
-                its pinned row (the row-flyout note-line idiom). Degrade-to-
-                absent — no note ⇒ nothing renders, no reserved space. */}
-            {operatorEntry.win.note && (
-              <div
-                data-testid="operator-note-pulse"
-                className="truncate pl-[26px] pr-2 pb-0.5 text-[11px]"
-              >
-                <NoteLine win={operatorEntry.win} />
-              </div>
-            )}
-            </>
-          )}
-          {!operatorEntry && onOperatorPlaceholder && (
-            // Operator placeholder row: the pinned slot's operator-less form —
-            // the operator's constant landmark stays put so the Start
-            // affordance is discoverable. No status dot, trailing cluster,
-            // marker well, flyout, or drag; it joins the roving-tabindex tree
-            // as the group's LEADING row (`${server}:operator-placeholder`),
-            // and activation — pointer click, or Enter/Space through the
-            // tree's typed-identity path — calls the shell-wired handler,
-            // never window navigation (there is no window). It is excluded
-            // from the selection registry and dataKeys (no real windowId to
-            // select). Once a carrier appears, the ordinary pinned WindowRow
-            // takes the slot back — no animation.
-            <div
-              role="treeitem"
-              aria-level={2}
-              aria-selected={false}
-              data-testid="operator-placeholder-row"
-              data-row-key={`${server}:operator-placeholder`}
-              tabIndex={rovingKey === `${server}:operator-placeholder` ? 0 : -1}
-              draggable={false}
-              onClick={() => onOperatorPlaceholder(server)}
-              className="flex w-full cursor-pointer items-center gap-1.5 py-px pl-[30px] pr-2 text-left text-xs text-text-secondary transition-colors min-h-[24px] hover:text-text-primary coarse:min-h-[36px] coarse:pl-[44px]"
-            >
-              <span className="shrink-0" aria-hidden="true">
-                <HeadsetIcon />
-              </span>
-              <span className="truncate">operator</span>
-              <span className="ml-auto shrink-0">not running</span>
-            </div>
-          )}
           <div className="pb-1">
           {visibleSessions.length === 0 && sessions.length === 0 ? (
             server === DAEMON_SERVER ? (
@@ -3515,15 +3337,7 @@ function ServerGroupInner(props: ServerGroupProps) {
                 (collapsed[`${server}:${session.name}`] ?? false) &&
                 session.name !== currentSessionName;
               const isGhostSession = "optimistic" in session && session.optimistic;
-              // Move-don't-copy (260813-ifya): the operator window's row is
-              // pinned at the top of the group, so it leaves this session's
-              // window rows (the group renders one fewer row). Ghost rows are
-              // never the carrier.
-              const renderedWindows = operatorEntry
-                ? session.windows.filter(
-                    (w) => isGhostWindow(w) || w.windowId !== operatorEntry.win.windowId,
-                  )
-                : session.windows;
+              const renderedWindows = session.windows;
               // Stable per-row tree handles + position metadata (W3C APG).
               const sessionRowKey = `${server}:${session.name}`;
               const windowGroupId = `windows-${server}-${session.name}`;

@@ -14,8 +14,16 @@ import { formatDuration } from "@/lib/format";
  */
 export function CronStaleBanner({ server }: { server: string }) {
   const { sessionsByServer } = useSessionContext();
-  const sessions = useMemo(() => sessionsByServer.get(server) ?? [], [sessionsByServer, server]);
-  const staleSession = sessions.find((s) => s.operatorStale === true);
+  const staleSession = useMemo(() => {
+    if (server === "all") {
+      for (const list of sessionsByServer.values()) {
+        const hit = list.find((s) => s.operatorStale === true);
+        if (hit) return hit;
+      }
+      return undefined;
+    }
+    return (sessionsByServer.get(server) ?? []).find((s) => s.operatorStale === true);
+  }, [sessionsByServer, server]);
   if (!staleSession) return null;
   return (
     <div

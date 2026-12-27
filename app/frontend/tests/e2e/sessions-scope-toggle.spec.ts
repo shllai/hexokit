@@ -141,13 +141,13 @@ test.describe("Sidebar — WORK workspace filter & density", () => {
   });
 
   /**
-   * Proves: on a board route (`/board/conductors`), the `WORK` filter bar
+   * Proves: on a board route (`/board/review`), the `WORK` filter bar
    * narrows to the remembered workspace (`hexokit-server`) by default and
    * widens to all workspaces when `All` is clicked.
    *
    * Steps:
    * 1. Navigate to `/${TMUX_SERVER_A}` so `hexokit-server` records A.
-   * 2. Click `Conductors` in the fleet strip to navigate to `/board/conductors`.
+   * 2. Navigate to `/board/review`.
    * 3. Assert A's filter chip is pressed and A's group row renders without a
    *    workspace header while B's header is absent.
    * 4. Click `All`; assert Quiet Swatch headers for both A and B appear.
@@ -163,12 +163,12 @@ test.describe("Sidebar — WORK workspace filter & density", () => {
       timeout: 10_000,
     });
 
-    await page.getByRole("button", { name: /^Conductors/ }).click();
-    await expect(page).toHaveURL(/\/board\/conductors$/);
+    await page.goto("/board/review");
+    await expect(page).toHaveURL(/\/board\/review$/);
 
     const chipA = page.getByTestId(`work-filter-chip-${TMUX_SERVER_A}`);
     const allChip = page.getByTestId("work-filter-all");
-    await expect(chipA).toHaveAttribute("aria-pressed", "true");
+    await expect(chipA).toHaveAttribute("aria-pressed", "true", { timeout: READY_TIMEOUT });
     await expect(page.locator(`[data-server='${TMUX_SERVER_B}']`)).toHaveCount(0);
 
     await allChip.click();

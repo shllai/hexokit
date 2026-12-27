@@ -38,7 +38,8 @@ vi.mock("@tanstack/react-router", () => ({
 
 // The cron entry actions fetch the current server's entries (wuiu R14) —
 // mocked per-test; the default is an empty list (both actions disabled).
-vi.mock("@/api/client", () => ({
+vi.mock("@/api/client", async (importActual) => ({
+  ...(await importActual<typeof import("@/api/client")>()),
   getCron: vi.fn().mockResolvedValue({ entries: [], deliveries: [] }),
   muteCron: vi.fn().mockResolvedValue({ ok: true }),
   deleteCron: vi.fn().mockResolvedValue({ ok: true }),
@@ -63,7 +64,7 @@ import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { InstanceNameValueProvider } from "@/contexts/instance-name-context";
 import { narrowTailscaleSignal } from "@/lib/tailscale-signal";
 import * as screenBreakStore from "@/lib/screen-break-store";
-import { registerQuakeDrawerTarget, setQuakeMachineState } from "@/lib/quake-terminal";
+import { setQuakeMachineState } from "@/lib/quake-terminal";
 import type { ProjectSession, WindowInfo } from "@/types";
 
 // The help-topic twins' only seam is `openHelpTopic`; the registry stays real
@@ -887,11 +888,8 @@ describe("useGlobalPaletteActions — Cron entry actions (wuiu R14)", () => {
 
 describe("useGlobalPaletteActions — operator page entries", () => {
   // The two gates under test: `Operator: Start operator` is listed iff the
-  // resolved server has NO operator window (both form factors); `Operator:
-  // Open Operators board` is listed iff the desktop machine is open AND a target
-  // resolves (the pin entry's gating precedent).
+  // resolved server has NO operator window on rk-daemon (both form factors).
   const mockStartOperator = vi.mocked(startOperator);
-  let releaseDrawerTarget: (() => void) | undefined;
 
   function win(overrides: Partial<WindowInfo>): WindowInfo {
     return {
@@ -908,7 +906,6 @@ describe("useGlobalPaletteActions — operator page entries", () => {
 
   const NO_OPERATOR: ProjectSession[] = [{ name: "main", windows: [win({ windowId: "@1" })] }];
   const WITH_OPERATOR: ProjectSession[] = [
-    { name: "main", windows: [win({ windowId: "@1" })] },
     { name: "_rk-operator", hidden: true, windows: [win({ windowId: "@9", name: "operator", role: "operator" })] },
   ];
 
@@ -924,7 +921,7 @@ describe("useGlobalPaletteActions — operator page entries", () => {
             <NewSheetProvider>
             <StandaloneSessionContextProvider
               value={{
-                servers: [{ name: "srv1", sessionCount: 1 }],
+                servers: [{ name: "srv1", sessionCount: 1 }, { name: "rk-daemon", sessionCount: 1 }],
                 serversLoaded: true,
                 sessionsByServer,
               }}
@@ -950,77 +947,43 @@ describe("useGlobalPaletteActions — operator page entries", () => {
     cleanup();
     localStorage.clear();
     vi.unstubAllGlobals();
-    releaseDrawerTarget?.();
-    releaseDrawerTarget = undefined;
     setQuakeMachineState("rest");
   });
 
-  it("lists Operator: Start operator iff the resolved server has no operator window", () => {
-    renderWithSessions(new Map([["srv1", NO_OPERATOR]]));
+  it("lists Operator: Start operator iff rk-daemon has no Host Operator window", () => {
+    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]));
     expect(ids()).toContain("operator-start");
 
     cleanup();
-    renderWithSessions(new Map([["srv1", WITH_OPERATOR]]));
+    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", WITH_OPERATOR]]));
     expect(ids()).not.toContain("operator-start");
   });
 
   it("Start operator onSelect posts and navigates to the new operator window's route", async () => {
-    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "srv1" });
-    renderWithSessions(new Map([["srv1", NO_OPERATOR]]));
+    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "rk-daemon" });
+    renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]));
 
     act(() => captured.find((a) => a.id === "operator-start")?.onSelect());
 
     await waitFor(() =>
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/$server/$window",
-        params: { server: "srv1", window: "@7" },
+        params: { server: "rk-daemon", window: "@7" },
       }),
     );
     expect(mockStartOperator).toHaveBeenCalledWith("srv1", undefined);
   });
 
-  it("Start operator on a same-server terminal route posts the viewed window", async () => {
-    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "srv1" });
-    renderWithSessions(new Map([["srv1", NO_OPERATOR]]), [{ params: { server: "srv1", window: "@1" } }]);
+  it("Start operator on a terminal route posts the viewed window", async () => {
+    mockStartOperator.mockResolvedValue({ windowId: "@7", server: "rk-daemon" });
+    renderWithSessions(
+      new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]),
+      [{ params: { server: "srv1", window: "@1" } }],
+    );
 
     act(() => captured.find((a) => a.id === "operator-start")?.onSelect());
 
     await waitFor(() => expect(mockStartOperator).toHaveBeenCalledWith("srv1", "@1"));
-  });
-
-  it("lists Operator: Open Operators board only while the machine is open with a resolved target, after the pin entry", () => {
-    renderWithSessions(new Map([["srv1", WITH_OPERATOR]]));
-    // Machine at rest → neither pin nor open-as-tab is listed.
-    expect(ids()).not.toContain("quake-terminal-open-as-tab");
-    expect(ids()).not.toContain("quake-terminal-pin");
-
-    cleanup();
-    setQuakeMachineState("open");
-    releaseDrawerTarget = registerQuakeDrawerTarget({ server: "srv1", windowId: "@9" });
-    renderWithSessions(new Map([["srv1", WITH_OPERATOR]]));
-    const order = ids();
-    expect(order).toContain("quake-terminal-open-as-tab");
-    expect(order.indexOf("quake-terminal-open-as-tab")).toBeGreaterThan(
-      order.indexOf("quake-terminal-pin"),
-    );
-
-    // Open machine but no operator → no target → absent.
-    cleanup();
-    releaseDrawerTarget();
-    renderWithSessions(new Map([["srv1", WITH_OPERATOR]]));
-    expect(ids()).not.toContain("quake-terminal-open-as-tab");
-  });
-
-  it("offers the drawer's board handoff when its operator belongs to a different workspace", () => {
-    setQuakeMachineState("open");
-    releaseDrawerTarget = registerQuakeDrawerTarget({ server: "other", windowId: "@7" });
-    renderWithSessions(new Map([["srv1", NO_OPERATOR]]));
-
-    const action = captured.find((a) => a.id === "quake-terminal-open-as-tab");
-    expect(action?.label).toBe("Operator: Open Operators board");
-    act(() => action?.onSelect());
-
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "operators" } });
   });
 
 });

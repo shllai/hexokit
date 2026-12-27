@@ -28,6 +28,9 @@ function tmuxWindow(n: number, name: string) {
 
 const SESSIONS = JSON.stringify([
   { name: "dev", windows: [tmuxWindow(1, "home-win"), tmuxWindow(2, "chart-win")] },
+]);
+
+const DAEMON_SESSIONS = JSON.stringify([
   {
     name: "_rk-operator",
     hidden: true,
@@ -42,6 +45,7 @@ const SESSIONS = JSON.stringify([
         activityTimestamp: 0,
         role: "operator",
         agentState: "waiting",
+        panes: [{ paneId: "%99", paneIndex: 0, cwd: "/tmp/plan", command: "claude", isActive: true }],
       },
     ],
   },
@@ -53,6 +57,7 @@ export type PlanDagStub = {
   rejects: Array<{ key: string; reason: string }>;
   moves: Array<{ key: string; state: string }>;
   binds: Array<{ slug: string; server: string }>;
+  sends: Array<Record<string, unknown>>;
   refreshes: number;
 };
 
@@ -72,6 +77,7 @@ export async function mockPlanDag(
     rejects: [],
     moves: [],
     binds: [],
+    sends: [],
     refreshes: 0,
   };
 
@@ -637,7 +643,7 @@ export async function mockPlanDag(
     workspaces: [...p.workspaces],
     counts: p.counts ? { ...p.counts } : undefined,
   }));
-  const serverNames = Array.from(new Set([PLAN_SERVER, ...(options?.extraServers ?? [])]));
+  const serverNames = Array.from(new Set([PLAN_SERVER, "rk-daemon", ...(options?.extraServers ?? [])]));
 
   const buildDetail = () => {
     recomputeReactive();
@@ -819,6 +825,51 @@ export async function mockPlanDag(
     });
   });
 
-  await mockStateSocket(page, { sessions: SESSIONS });
+  await page.route("**/api/windows/*/send*", async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    stub.sends.push(body);
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/cron*", (route) =>
+    route.fulfill({
+      json: {
+        entries: [
+          {
+            id: "op-tick",
+            name: "operator tick",
+            schedule: { kind: "backoff", min: "60s", max: "30m" },
+            target: { kind: "role", role: "operator" },
+            payload: "tick",
+            lastFired: 0,
+            nextFire: Math.floor(Date.now() / 1000) + 600,
+            server: PLAN_SERVER,
+          },
+        ],
+        deliveries: [],
+      },
+    }),
+  );
+  await page.route("**/api/operator/activity*", (route) =>
+    route.fulfill({
+      json: {
+        server: PLAN_SERVER,
+        in_flight: null,
+        rows: [
+          {
+            ts: Math.floor(Date.now() / 1000) - 60,
+            entry: "lp01",
+            reason: "schedule",
+            outcome: "no change",
+            rung: 1,
+            server: PLAN_SERVER,
+          },
+        ],
+      },
+    }),
+  );
+  await mockStateSocket(page, {
+    sessions: SESSIONS,
+    sessionsByServer: { "rk-daemon": DAEMON_SESSIONS },
+  });
   return stub;
 }

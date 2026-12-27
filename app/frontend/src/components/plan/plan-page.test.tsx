@@ -3,7 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import type { BlockerCard, PlanDetail, PlanIssue } from "@/api/client";
 import { _resetForTests as resetOverlayPresence, count as overlayCount } from "@/lib/overlay-presence";
-import { QUAKE_TERMINAL_EVENT, type QuakeTerminalRequest } from "@/lib/quake-terminal";
+import { setOperatorChatContext } from "@/lib/quake-terminal";
+import { hydrateComposeDrafts } from "@/lib/compose-draft-store";
+import type { ProjectSession } from "@/types";
 import { PlanPage } from "./plan-page";
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   rejectPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
   chartPlanIssue: vi.fn(),
+  bindPlan: vi.fn(),
+  servers: [] as { name: string; sessionCount: number }[],
+  sessionsByServer: new Map<string, ProjectSession[]>(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -53,6 +58,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
   rejectPlanIssue: mocks.rejectPlanIssue,
   movePlanIssue: mocks.movePlanIssue,
   chartPlanIssue: mocks.chartPlanIssue,
+  bindPlan: mocks.bindPlan,
 }));
 
 vi.mock("@/hooks/use-is-mobile", () => ({
@@ -84,11 +90,13 @@ vi.mock("@/contexts/chrome-context", () => ({
   useChromeDispatch: () => ({ setSidebarOpen: vi.fn(), dismissSidebar: vi.fn() }),
 }));
 
-vi.mock("@/contexts/session-context", () => ({
+vi.mock("@/contexts/session-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/contexts/session-context")>()),
   useSessionContext: () => ({
-    servers: [],
-    sessionsByServer: new Map(),
+    servers: mocks.servers,
+    sessionsByServer: mocks.sessionsByServer,
     isConnectedByServer: new Map(),
+    attachServer: vi.fn(),
   }),
   usePlansGen: () => mocks.plansGen,
 }));
@@ -112,6 +120,13 @@ vi.mock("@/contexts/plan-context", () => ({
 
 vi.mock("@/components/toast", () => ({
   useToast: () => ({ addToast: mocks.addToast }),
+  useOptionalToast: () => ({ addToast: mocks.addToast }),
+}));
+
+vi.mock("@/components/terminal-client", () => ({
+  TerminalClient: ({ server, windowId }: { server: string; windowId: string }) => (
+    <div data-testid="embedded-terminal" data-server={server} data-window-id={windowId} />
+  ),
 }));
 
 vi.mock("@/components/shell/shell", () => ({
@@ -288,6 +303,37 @@ beforeEach(() => {
   mocks.params = { id: "573761b6c268" };
   mocks.isMobile = false;
   mocks.plansGen = 0;
+  mocks.servers = [
+    { name: "rk-daemon", sessionCount: 1 },
+    { name: "hexokit", sessionCount: 1 },
+  ];
+  mocks.sessionsByServer = new Map([
+    [
+      "rk-daemon",
+      [
+        {
+          name: "_rk-operator",
+          hidden: true,
+          windows: [
+            {
+              index: 0,
+              windowId: "@9",
+              name: "operator",
+              worktreePath: "/tmp",
+              activity: "idle",
+              isActiveWindow: true,
+              activityTimestamp: 0,
+              role: "operator",
+              agentState: "active",
+            },
+          ],
+        },
+      ],
+    ],
+  ]);
+  setOperatorChatContext(null);
+  hydrateComposeDrafts();
+  mocks.bindPlan.mockReset().mockResolvedValue({ name: "Plan to Plan" });
   mocks.getPlan.mockResolvedValue(sampleDetail("merge-auto"));
   mocks.refreshPlan.mockResolvedValue(sampleDetail("merge-auto"));
   mocks.updatePlanPolicy.mockResolvedValue({
@@ -702,72 +748,112 @@ describe("PlanPage", () => {
     ];
     mocks.getPlan.mockResolvedValue(base);
 
-    const quakeRequests: QuakeTerminalRequest[] = [];
-    const onQuake = (e: Event) => {
-      quakeRequests.push((e as CustomEvent<QuakeTerminalRequest>).detail);
-    };
-    document.addEventListener(QUAKE_TERMINAL_EVENT, onQuake);
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("issue-inspector")).toBeInTheDocument());
+    const inspector = screen.getByTestId("issue-inspector");
 
-    try {
-      render(<PlanPage />);
-      await waitFor(() => expect(screen.getByTestId("issue-inspector")).toBeInTheDocument());
-      const inspector = screen.getByTestId("issue-inspector");
+    // Unbound plan disables Chart in Tab with explicit inline hint, while Discuss with Operator stays enabled.
+    const chartBtn = within(inspector).getByRole("button", { name: "◆ Chart in Tab" });
+    expect(chartBtn).toBeDisabled();
+    expect(within(inspector).getByTestId("inspector-unbound-chart-hint")).toHaveTextContent(
+      "Bind a workspace to chart in tab — Discuss with Operator works now.",
+    );
 
-      // Unbound plan disables Chart in Tab with explicit inline hint, while Discuss with Operator stays enabled.
-      const chartBtn = within(inspector).getByRole("button", { name: "◆ Chart in Tab" });
-      expect(chartBtn).toBeDisabled();
-      expect(within(inspector).getByTestId("inspector-unbound-chart-hint")).toHaveTextContent(
-        "Bind a workspace to chart in tab — Discuss with Operator works now.",
-      );
-      const discussBtn = within(inspector).getByRole("button", { name: "Discuss with Operator" });
-      expect(discussBtn).toBeEnabled();
-      fireEvent.click(discussBtn);
-      expect(quakeRequests).toHaveLength(1);
-      expect(quakeRequests[0]).toMatchObject({
-        action: "open",
-        draft: "Let's discuss SHL-18 (Title SHL-18) in plan Plan to Plan (573761b6c268).",
-      });
+    // Command palette includes Plan: Discuss with Operator, Preview artifact, and tab switches.
+    const lastPaletteCall = mocks.registerPalette.mock.calls.at(-1)?.[0] as Array<{ label: string }>;
+    expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Discuss with Operator");
+    expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Preview artifact");
+    expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Switch to DAG view");
+    expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Switch to Operator tab");
 
-      // Command palette includes Plan: Discuss with Operator and Plan: Preview artifact.
-      const lastPaletteCall = mocks.registerPalette.mock.calls.at(-1)?.[0] as Array<{ label: string }>;
-      expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Discuss with Operator");
-      expect(lastPaletteCall.map((a) => a.label)).toContain("Plan: Preview artifact");
+    // Preview Artifact opens modal with modal overlay presence and iframe src.
+    fireEvent.click(within(inspector).getByTestId("inspector-preview-artifact-btn"));
+    const modal = screen.getByTestId("artifact-preview-modal");
+    expect(modal).toBeInTheDocument();
+    expect(overlayCount("modal")).toBe(1);
+    const iframe = within(modal).getByTitle("Preview host-operator-studies.html");
+    expect(iframe).toHaveAttribute(
+      "src",
+      "/api/plans/573761b6c268/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
+    );
+    expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("artifact-preview-modal")).toBeNull();
+    expect(overlayCount("modal")).toBe(0);
 
-      // Preview Artifact opens modal with modal overlay presence and iframe src.
-      fireEvent.click(within(inspector).getByTestId("inspector-preview-artifact-btn"));
-      const modal = screen.getByTestId("artifact-preview-modal");
-      expect(modal).toBeInTheDocument();
-      expect(overlayCount("modal")).toBe(1);
-      const iframe = within(modal).getByTitle("Preview host-operator-studies.html");
-      expect(iframe).toHaveAttribute(
-        "src",
-        "/api/plans/573761b6c268/artifacts/docs/wiki/host-operator-studies.html?repo=hexokit",
-      );
-      expect(iframe).toHaveAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups");
-      fireEvent.keyDown(document, { key: "Escape" });
-      expect(screen.queryByTestId("artifact-preview-modal")).toBeNull();
-      expect(overlayCount("modal")).toBe(0);
+    // Select stuck_agent SHL-13 -> shows live pane tail + collapse toggle + More actions transient overlay.
+    fireEvent.click(screen.getByTestId("dag-node-SHL-13"));
+    const tailBox = within(inspector).getByTestId("stuck-pane-tail");
+    expect(tailBox).toHaveTextContent("LIVE PANE TAIL (ws/@64 · idle 9m)");
+    expect(within(tailBox).getByTestId("stuck-pane-tail-pre")).toHaveTextContent("Body Timeout Error");
+    const toggleTail = within(tailBox).getByRole("button", { name: /Hide tail/ });
+    expect(toggleTail).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggleTail);
+    expect(within(tailBox).queryByTestId("stuck-pane-tail-pre")).toBeNull();
 
-      // Select stuck_agent SHL-13 -> shows live pane tail + collapse toggle + More actions transient overlay.
-      fireEvent.click(screen.getByTestId("dag-node-SHL-13"));
-      const tailBox = within(inspector).getByTestId("stuck-pane-tail");
-      expect(tailBox).toHaveTextContent("LIVE PANE TAIL (ws/@64 · idle 9m)");
-      expect(within(tailBox).getByTestId("stuck-pane-tail-pre")).toHaveTextContent("Body Timeout Error");
-      const toggleTail = within(tailBox).getByRole("button", { name: /Hide tail/ });
-      expect(toggleTail).toHaveAttribute("aria-expanded", "true");
-      fireEvent.click(toggleTail);
-      expect(within(tailBox).queryByTestId("stuck-pane-tail-pre")).toBeNull();
+    // ⋯ More actions popover registers transient overlay presence and houses Ready ↔ Backlog + 2-step Cancel.
+    fireEvent.click(within(inspector).getByTestId("inspector-more-actions-btn"));
+    expect(within(inspector).getByTestId("inspector-more-menu")).toBeInTheDocument();
+    expect(overlayCount("transient")).toBe(1);
+    fireEvent.click(within(inspector).getByRole("menuitem", { name: "✕ Cancel issue…" }));
+    expect(overlayCount("transient")).toBe(0);
+    expect(within(inspector).getByRole("group", { name: "Confirm cancel" })).toBeInTheDocument();
 
-      // ⋯ More actions popover registers transient overlay presence and houses Ready ↔ Backlog + 2-step Cancel.
-      fireEvent.click(within(inspector).getByTestId("inspector-more-actions-btn"));
-      expect(within(inspector).getByTestId("inspector-more-menu")).toBeInTheDocument();
-      expect(overlayCount("transient")).toBe(1);
-      fireEvent.click(within(inspector).getByRole("menuitem", { name: "✕ Cancel issue…" }));
-      expect(overlayCount("transient")).toBe(0);
-      expect(within(inspector).getByRole("group", { name: "Confirm cancel" })).toBeInTheDocument();
-    } finally {
-      document.removeEventListener(QUAKE_TERMINAL_EVENT, onQuake);
-    }
+    // Discuss with Operator switches into the embedded Operator tab, pre-fills draft, and keeps unbound Wave 0 usable.
+    const discussBtn = within(inspector).getByRole("button", { name: "Discuss with Operator" });
+    expect(discussBtn).toBeEnabled();
+    fireEvent.click(discussBtn);
+    const pane = await screen.findByTestId("plan-operator-pane");
+    expect(pane).toBeInTheDocument();
+    expect(screen.queryByTestId("frontier-strip")).toBeNull();
+    expect(screen.getByTestId("plan-operator-unbound-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("embedded-terminal")).toHaveAttribute("data-server", "rk-daemon");
+    const input = screen.getByTestId("plan-operator-compose-input") as HTMLTextAreaElement;
+    expect(input.value).toBe("Let's discuss SHL-13 (Title SHL-13) in plan Plan to Plan (573761b6c268).");
+    expect(input).toHaveFocus();
+  });
+
+  it("supports desktop DAG | Operator tab switching, unbound Bind workspace, and mobile Frontier | Graph | Operator", async () => {
+    const unbound = { ...sampleDetail("merge-auto"), workspaces: [] };
+    mocks.getPlan.mockResolvedValue(unbound);
+
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-view-tabs")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-tab-dag")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("plan-tab-operator")).toHaveAttribute("aria-selected", "false");
+
+    fireEvent.click(screen.getByTestId("plan-tab-operator"));
+    expect(screen.getByTestId("plan-tab-operator")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("plan-operator-unbound-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent("Plan: Plan to Plan");
+
+    fireEvent.click(screen.getByTestId("plan-operator-bind-workspace"));
+    fireEvent.click(within(screen.getByTestId("plan-operator-bind-menu")).getByRole("button", { name: "hexokit" }));
+    await waitFor(() => expect(mocks.bindPlan).toHaveBeenCalledWith("573761b6c268", "hexokit"));
+
+    // Switch back to DAG tab.
+    fireEvent.click(screen.getByTestId("plan-tab-dag"));
+    expect(screen.getByTestId("frontier-strip")).toBeInTheDocument();
+    unmount();
+
+    // Mobile 375px Frontier | Graph | Operator + Discuss handoff from mobile inspector sheet.
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-view-tabs")).toBeInTheDocument());
+    expect(screen.getByTestId("mobile-plan-tab-operator")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("mobile-plan-tab-operator"));
+    expect(screen.getByTestId("plan-operator-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("plan-operator-unbound-banner")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("mobile-plan-tab-frontier"));
+    fireEvent.click(screen.getAllByText(/SHL-14/)[0]);
+    const sheet = screen.getByTestId("mobile-issue-inspector");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Discuss with Operator" }));
+    await waitFor(() => expect(screen.queryByTestId("mobile-issue-inspector")).toBeNull());
+    expect(screen.getByTestId("mobile-plan-tab-operator")).toHaveAttribute("aria-selected", "true");
+    const mobileInput = screen.getByTestId("plan-operator-compose-input") as HTMLTextAreaElement;
+    expect(mobileInput.value).toContain("SHL-14");
   });
 
   it("toggles Project Map drawer and refetches on /ws/state event: plans without polling", async () => {

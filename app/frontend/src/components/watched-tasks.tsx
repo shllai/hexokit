@@ -2,6 +2,7 @@ import { NeedsYouBand } from "@/components/needs-you-band";
 import { useTransientStatus } from "@/components/operator-note-composer";
 import { WatchedTable } from "@/components/watched-table";
 import {
+  collectAllWorkspaceTrackedRows,
   collectNeedsYou,
   collectTrackedRows,
   watchedWorkerRows,
@@ -10,53 +11,39 @@ import {
 import { formatDuration } from "@/lib/format";
 import type { ProjectSession } from "@/types";
 
-/**
- * The operator tracked-list segment body — the quake terminal's Tasks
- * segment (desktop drawer, dense) and the mobile operator route's `?tab=tasks`
- * content slot. A projection over the sessions payload taken by PROP: no hook,
- * no timer — every relative age is computed at render from `Date.now()` and
- * the sessions SSE cadence is the clock. The only fetch is the table's
- * on-expand read of one item's full notes. Never an error state: absent
- * facets degrade to hint lines. The rows come from rk's operator state file
- * (fab's while no rk file exists), each carrying its latest note.
- *
- * Rows come from `collectTrackedRows` (the operator's WHOLE tracked list —
- * pane-bearing workers and pane-less items, done items dimmed), falling back
- * to `collectWatchedRows`-derived worker rows when no session carries
- * `operatorTracked` (an older backend). Above the table a one-line summary
- * (`watched-tasks-summary`) reads `{N} tracked · {W} watched` — N every item
- * (done included — the count that matches `rk operator track list`), W the
- * live worker rows.
- *
- * Anatomy top→bottom: (1) a pinned staleness banner rendered exactly when the
- * server's sessions report `operatorStale` (the server's own 15-minute
- * verdict — the frontend never re-derives the threshold), carrying the tick
- * age or `no recent check` when no session carries one; (2) the Needs-you
- * band (open escalations and waiting prompts, only when any exist) and the
- * transient note-saved status line; (3) the summary line and the scroll body
- * holding the shared `WatchedTable` when rows exist; (4) otherwise a centered
- * hint line — `no server resolved` / `No operator on
- * this server` / `No tracked items` (an absent state file reads as an empty
- * list by the backend's tolerant parse, so an empty list is a state, not an
- * error).
- */
 export function WatchedTasks({
   server,
   sessions,
+  sessionsByServer,
   onNavigate,
   dense = false,
+  hasHostOperator,
 }: {
   server: string;
   sessions: ProjectSession[];
-  onNavigate: (windowId: string) => void;
+  /** Supplied when `server === "all"` to aggregate across all workspaces + rk-daemon. */
+  sessionsByServer?: ReadonlyMap<string, ProjectSession[]>;
+  onNavigate: (windowId: string, rowServer?: string) => void;
   /** Quake terminal variant: tighter cell/header padding; the six columns stay. */
   dense?: boolean;
+  /** Singleton Host Operator presence (rk-daemon) when known. */
+  hasHostOperator?: boolean;
 }) {
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const { stale, tickAgeSeconds, hasOperator } = watchlistStatus(sessions, nowSeconds);
+  const aggregated =
+    server === "all" && sessionsByServer
+      ? collectAllWorkspaceTrackedRows(sessionsByServer, nowSeconds)
+      : null;
+  const singleStatus = watchlistStatus(sessions, nowSeconds);
+  const stale = aggregated ? aggregated.stale : singleStatus.stale;
+  const tickAgeSeconds = aggregated ? aggregated.tickAgeSeconds : singleStatus.tickAgeSeconds;
+  const hasOperator =
+    hasHostOperator ?? (aggregated ? aggregated.hasOperator : singleStatus.hasOperator);
   // Older-backend fallback: no `operatorTracked` on any session ⇒ the
   // monitored-derived worker rows.
-  const rows = collectTrackedRows(sessions) ?? watchedWorkerRows(sessions);
+  const rows = aggregated
+    ? aggregated.rows
+    : (collectTrackedRows(sessions) ?? watchedWorkerRows(sessions));
 
   const needs = collectNeedsYou(rows);
   const [noteStatus, showNoteStatus] = useTransientStatus();
@@ -68,7 +55,7 @@ export function WatchedTasks({
     : rows.length > 0
       ? null
       : !hasOperator
-        ? "No operator on this workspace"
+        ? "No host operator running"
         : "No tracked items";
 
   return (

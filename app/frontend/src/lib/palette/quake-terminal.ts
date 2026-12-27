@@ -1,8 +1,5 @@
 import {
   QUAKE_GEOMETRY_DEFAULT,
-  OPEN_OPERATORS_BOARD_LABEL,
-  openOperatorsBoard,
-  type OperatorsBoardNavigate,
   requestQuakeTerminal,
   setQuakeMachineState,
   setQuakePinned,
@@ -143,17 +140,6 @@ export function buildQuakeTerminalPinAction(pinned: boolean): QuakeTerminalPalet
       // re-assert can never open a closed drawer.
       setQuakeMachineState("open");
     },
-  };
-}
-
-export function buildQuakeTerminalOpenOperatorsBoardAction(
-  target: { server: string; windowId: string },
-  navigate: OperatorsBoardNavigate,
-): QuakeTerminalPaletteAction {
-  return {
-    id: "quake-terminal-open-as-tab",
-    label: `Operator: ${OPEN_OPERATORS_BOARD_LABEL}`,
-    onSelect: () => openOperatorsBoard(target, navigate),
   };
 }
 

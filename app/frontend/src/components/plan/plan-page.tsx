@@ -1,17 +1,21 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
+  DAEMON_SERVER,
   getPlan,
   safeHttpUrl,
   updatePlanPolicy,
   type PlanBucket,
   type PlanDetail,
+  type PlanIssue,
   type PlanMergeMode,
 } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { LogoSpinner } from "@/components/logo-spinner";
+import { OperatorStateGlyph } from "@/components/operator-state-glyph";
 import { Shell } from "@/components/shell/shell";
 import { Sidebar } from "@/components/sidebar";
+import { HeadsetIcon } from "@/components/sidebar/icons";
 import { StatusBar } from "@/components/status-bar";
 import { useToast } from "@/components/toast";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
@@ -26,13 +30,18 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { usePlanDetail } from "@/hooks/use-plan";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
+import { setComposeText } from "@/lib/compose-draft-store";
 import { buildPlanPageActions } from "@/lib/palette/plan";
 import {
   buildDiscussPrompt,
   extractIssueArtifacts,
   type PlanArtifact,
 } from "@/lib/plan-artifacts";
-import { requestQuakeTerminal } from "@/lib/quake-terminal";
+import {
+  resolveHostOperatorTarget,
+  setOperatorChatContext,
+} from "@/lib/quake-terminal";
+import { entryKey } from "@/store/window-store";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { DagCanvas } from "./dag-canvas";
 import { computeDagLayout, filterVisiblePlanIssues } from "./dag-layout";
@@ -45,6 +54,7 @@ import {
   normalizeBucket,
 } from "./plan-buckets";
 import { PlanMapDrawer } from "./plan-map-drawer";
+import { PlanOperatorPane } from "./plan-operator-pane";
 
 const ALL_MERGE_MODES: readonly PlanMergeMode[] = [
   "merge-auto",
@@ -133,6 +143,32 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
+  const [desktopTab, setDesktopTab] = useState<"dag" | "operator">("dag");
+  const [mobileTab, setMobileTab] = useState<"frontier" | "graph" | "operator">("frontier");
+  const [operatorFocusSignal, setOperatorFocusSignal] = useState(0);
+  const [pendingOperatorDraft, setPendingOperatorDraft] = useState<string | null>(null);
+
+  const { target: hostOperatorTarget } = useMemo(
+    () => resolveHostOperatorTarget(sessionsByServer),
+    [sessionsByServer],
+  );
+
+  // Stamp active plan context into the Host Operator chat-context store so both
+  // the embedded Operator tab and ⌘J Quake Drawer attach `Plan: <name>`.
+  const planSlug = detail?.project.slug_id ?? planId;
+  const planName = detail?.project.name ?? planId;
+  const planPrimaryWorkspace = detail?.workspaces[0] ?? null;
+  useEffect(() => {
+    setOperatorChatContext({
+      kind: "plan",
+      slugId: planSlug,
+      name: planName,
+      workspace: planPrimaryWorkspace,
+    });
+  }, [planSlug, planName, planPrimaryWorkspace]);
+  useEffect(() => {
+    return () => setOperatorChatContext(null);
+  }, []);
 
   const visibleIssues = useMemo(
     () => filterVisiblePlanIssues(detail?.issues ?? [], showCanceled),
@@ -300,20 +336,40 @@ function PlanPageContent({ planId }: { planId: string }) {
     () => extractIssueArtifacts(detail, selectedIssue, selectedCard),
     [detail, selectedIssue, selectedCard],
   );
+  const handleDiscussIssue = useCallback(
+    (_issue: PlanIssue, prompt: string) => {
+      if (hostOperatorTarget) {
+        setComposeText(entryKey(DAEMON_SERVER, hostOperatorTarget.window.windowId), prompt);
+        setPendingOperatorDraft(null);
+      } else {
+        setPendingOperatorDraft(prompt);
+      }
+      setDesktopTab("operator");
+      setMobileTab("operator");
+      setOperatorFocusSignal((n) => n + 1);
+    },
+    [hostOperatorTarget],
+  );
   const handleDiscussSelected = useCallback(() => {
     if (!detail || !selectedIssue) return;
-    requestQuakeTerminal({
-      action: "open",
-      server: detail.workspaces[0] ?? undefined,
-      draft: buildDiscussPrompt(detail, selectedIssue),
-    });
-  }, [detail, selectedIssue]);
+    handleDiscussIssue(selectedIssue, buildDiscussPrompt(detail, selectedIssue));
+  }, [detail, selectedIssue, handleDiscussIssue]);
+  const clearPendingOperatorDraft = useCallback(() => setPendingOperatorDraft(null), []);
 
   // Register /plan/$id-specific Cmd+K palette actions (Constitution V)
   const queueOpen = planQueue?.isOpen ?? false;
   const paletteActions = useMemo(
     () =>
       buildPlanPageActions({
+        onSwitchToDag: () => {
+          setDesktopTab("dag");
+          setMobileTab("frontier");
+        },
+        onSwitchToOperator: () => {
+          setDesktopTab("operator");
+          setMobileTab("operator");
+          setOperatorFocusSignal((n) => n + 1);
+        },
         onToggleMap: () => setMapOpen((v) => !v),
         onFitDag: () => setFitSignal((n) => n + 1),
         onToggleCanceled:
@@ -338,11 +394,14 @@ function PlanPageContent({ planId }: { planId: string }) {
   );
   useRegisterPaletteActions(paletteActions);
 
-  // Clear stale policy error & preview modal on plan or issue switch
+  // Clear stale policy error, preview modal, and tab selection on plan switch
   useEffect(() => {
     setPolicyError(null);
     setOptimisticMergeMode(null);
     setPreviewArtifact(null);
+    setDesktopTab("dag");
+    setMobileTab("frontier");
+    setPendingOperatorDraft(null);
   }, [planId]);
   useEffect(() => {
     setPreviewArtifact(null);
@@ -514,7 +573,13 @@ function PlanPageContent({ planId }: { planId: string }) {
                 onSelectIssue={handleSelectIssue}
                 onOpenClearQueue={openQueue}
                 onMutated={refetchQuietly}
+                onDiscussWithOperator={handleDiscussIssue}
                 onPreviewArtifact={setPreviewArtifact}
+                tab={mobileTab}
+                onTabChange={setMobileTab}
+                operatorFocusSignal={operatorFocusSignal}
+                pendingOperatorDraft={pendingOperatorDraft}
+                onClearPendingOperatorDraft={clearPendingOperatorDraft}
               />
             </>
           ) : (
@@ -525,6 +590,49 @@ function PlanPageContent({ planId }: { planId: string }) {
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-chrome px-3 py-1.5 font-mono text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Plan view tabs"
+                    data-testid="plan-view-tabs"
+                    className="inline-flex rounded border border-border bg-bg-inset p-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="plan-tab-dag"
+                      aria-selected={desktopTab === "dag"}
+                      onClick={() => setDesktopTab("dag")}
+                      className={`min-h-[22px] rounded px-2 font-mono text-[11px] font-semibold transition-colors ${
+                        desktopTab === "dag"
+                          ? "bg-bg-well text-accent-green"
+                          : "text-text-secondary hover:text-text-primary"
+                      }`}
+                    >
+                      DAG
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid="plan-tab-operator"
+                      aria-selected={desktopTab === "operator"}
+                      onClick={() => setDesktopTab("operator")}
+                      className={`inline-flex min-h-[22px] items-center gap-1 rounded px-2 font-mono text-[11px] font-semibold transition-colors ${
+                        desktopTab === "operator"
+                          ? "bg-bg-well text-accent-green"
+                          : "text-text-secondary hover:text-text-primary"
+                      }`}
+                    >
+                      <HeadsetIcon size={12} />
+                      <span>Operator</span>
+                      {hostOperatorTarget && (
+                        <OperatorStateGlyph
+                          agentState={hostOperatorTarget.window.agentState}
+                          dotTestId="plan-tab-operator-dot"
+                        />
+                      )}
+                    </button>
+                  </div>
+
                   {detail.workspaces.length > 0 ? (
                     detail.workspaces.map((ws) => (
                       <Link
@@ -621,163 +729,176 @@ function PlanPageContent({ planId }: { planId: string }) {
                 </div>
               )}
 
-              <PlanMapDrawer
-                open={mapOpen}
-                content={detail.project.content}
-                policy={detail.project.policy}
-                openReviewPRs={openReviewPRs}
-              />
-
-              {/* Frontier Filter Strip + Capacity Pill */}
-              <div
-                data-testid="frontier-strip"
-                className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 border-b border-border bg-bg-card px-2 py-1.5"
-              >
-                <div className="flex flex-wrap items-center gap-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={filterBucket === "ALL"}
-                    onClick={() => setFilterBucket("ALL")}
-                    className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors ${
-                      filterBucket === "ALL"
-                        ? "border-accent-green bg-bg-well text-text-primary"
-                        : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
-                    }`}
-                  >
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-primary" />
-                    All <strong>{visibleIssues.length}</strong>
-                  </button>
-                  {visibleFilterGroups.map((group, groupIdx) => (
-                    <Fragment key={group.id}>
-                      {groupIdx > 0 && (
-                        <span
-                          aria-hidden="true"
-                          data-testid="frontier-group-divider"
-                          className="mx-0.5 h-3.5 shrink-0 border-l border-border"
-                        />
-                      )}
-                      <div
-                        role="group"
-                        aria-label={`${group.label} status filters`}
-                        data-testid={`frontier-group-${group.id}`}
-                        className="inline-flex flex-wrap items-center gap-0.5"
-                      >
-                        {group.buckets.map((bk) => {
-                          const meta = BUCKET_META[bk];
-                          const active = filterBucket === bk;
-                          const isZero = counts[bk] === 0;
-                          return (
-                            <button
-                              key={bk}
-                              type="button"
-                              data-testid={`bucket-chip-${bk}`}
-                              aria-pressed={active}
-                              onClick={() => {
-                                if (active) {
-                                  setFilterBucket("ALL");
-                                  return;
-                                }
-                                if (bk === "CANCELED" && !showCanceled) {
-                                  setShowCanceled(true);
-                                }
-                                setFilterBucket(bk);
-                              }}
-                              className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors ${
-                                active
-                                  ? "border-accent-green bg-bg-well text-text-primary"
-                                  : isZero
-                                    ? "border-border/70 bg-bg-card text-text-secondary opacity-65 hover:border-accent hover:text-text-primary hover:opacity-100"
-                                    : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
-                              }`}
-                            >
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                style={{ background: meta.color }}
-                              />
-                              {meta.short} <strong>{counts[bk]}</strong>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </Fragment>
-                  ))}
-                  {emptyBucketCount > 0 && (
-                    <button
-                      type="button"
-                      data-testid="frontier-empty-toggle"
-                      aria-expanded={showEmptyBuckets}
-                      aria-label={
-                        showEmptyBuckets
-                          ? "Hide empty status buckets"
-                          : `Show ${emptyBucketCount} empty status buckets`
-                      }
-                      onClick={() => setShowEmptyBuckets((v) => !v)}
-                      className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-border bg-bg-inset px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
-                    >
-                      {showEmptyBuckets ? "Hide empty" : `+${emptyBucketCount} empty`}
-                    </button>
-                  )}
-                  {canceledCount > 0 && (
-                    <button
-                      type="button"
-                      data-testid="frontier-show-canceled-toggle"
-                      aria-pressed={showCanceled}
-                      onClick={handleToggleShowCanceled}
-                      className={controlClass({
-                        variant: "toggle",
-                        base: "inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors",
-                        pressed: showCanceled,
-                      })}
-                    >
-                      Show canceled ({canceledCount})
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  data-testid="plan-capacity-pill"
-                  className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
-                    capFull
-                      ? "border-marker-ink text-marker-ink"
-                      : "border-border text-text-secondary"
-                  }`}
-                >
-                  Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
-                  {reviewCap}
-                  {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
-                  {detail.plan_complete ? " · Plan Complete" : ""}
-                </div>
-              </div>
-
-              {/* DAG Canvas + Right-Side Issue Inspector */}
-              <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_342px]">
-                <DagCanvas
-                  layout={layout}
-                  selectedKey={selectedIssue?.identifier ?? null}
-                  filterBucket={filterBucket}
-                  onSelectIssue={handleSelectIssue}
-                  fitSignal={fitSignal}
-                  hiddenCanceledCount={hiddenCanceledCount}
+              {desktopTab === "operator" ? (
+                <PlanOperatorPane
+                  detail={detail}
+                  focusSignal={operatorFocusSignal}
+                  pendingDraft={pendingOperatorDraft}
+                  onClearPendingDraft={clearPendingOperatorDraft}
+                  onMutated={refetchQuietly}
                 />
-                <aside
-                  aria-label="Issue Inspector"
-                  data-testid="issue-inspector"
-                  className="max-h-full overflow-y-auto border-t border-border bg-bg-card p-3.5 lg:border-l lg:border-t-0"
-                >
-                  {selectedIssue ? (
-                    <IssueInspector
-                      detail={detail}
-                      issue={selectedIssue}
+              ) : (
+                <>
+                  <PlanMapDrawer
+                    open={mapOpen}
+                    content={detail.project.content}
+                    policy={detail.project.policy}
+                    openReviewPRs={openReviewPRs}
+                  />
+
+                  {/* Frontier Filter Strip + Capacity Pill */}
+                  <div
+                    data-testid="frontier-strip"
+                    className="flex flex-wrap items-center justify-between gap-x-1 gap-y-1 border-b border-border bg-bg-card px-2 py-1.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-0.5">
+                      <button
+                        type="button"
+                        aria-pressed={filterBucket === "ALL"}
+                        onClick={() => setFilterBucket("ALL")}
+                        className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors ${
+                          filterBucket === "ALL"
+                            ? "border-accent-green bg-bg-well text-text-primary"
+                            : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
+                        }`}
+                      >
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-primary" />
+                        All <strong>{visibleIssues.length}</strong>
+                      </button>
+                      {visibleFilterGroups.map((group, groupIdx) => (
+                        <Fragment key={group.id}>
+                          {groupIdx > 0 && (
+                            <span
+                              aria-hidden="true"
+                              data-testid="frontier-group-divider"
+                              className="mx-0.5 h-3.5 shrink-0 border-l border-border"
+                            />
+                          )}
+                          <div
+                            role="group"
+                            aria-label={`${group.label} status filters`}
+                            data-testid={`frontier-group-${group.id}`}
+                            className="inline-flex flex-wrap items-center gap-0.5"
+                          >
+                            {group.buckets.map((bk) => {
+                              const meta = BUCKET_META[bk];
+                              const active = filterBucket === bk;
+                              const isZero = counts[bk] === 0;
+                              return (
+                                <button
+                                  key={bk}
+                                  type="button"
+                                  data-testid={`bucket-chip-${bk}`}
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    if (active) {
+                                      setFilterBucket("ALL");
+                                      return;
+                                    }
+                                    if (bk === "CANCELED" && !showCanceled) {
+                                      setShowCanceled(true);
+                                    }
+                                    setFilterBucket(bk);
+                                  }}
+                                  className={`inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors ${
+                                    active
+                                      ? "border-accent-green bg-bg-well text-text-primary"
+                                      : isZero
+                                        ? "border-border/70 bg-bg-card text-text-secondary opacity-65 hover:border-accent hover:text-text-primary hover:opacity-100"
+                                        : "border-border bg-bg-card text-text-secondary hover:border-accent hover:text-text-primary"
+                                  }`}
+                                >
+                                  <span
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ background: meta.color }}
+                                  />
+                                  {meta.short} <strong>{counts[bk]}</strong>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </Fragment>
+                      ))}
+                      {emptyBucketCount > 0 && (
+                        <button
+                          type="button"
+                          data-testid="frontier-empty-toggle"
+                          aria-expanded={showEmptyBuckets}
+                          aria-label={
+                            showEmptyBuckets
+                              ? "Hide empty status buckets"
+                              : `Show ${emptyBucketCount} empty status buckets`
+                          }
+                          onClick={() => setShowEmptyBuckets((v) => !v)}
+                          className="inline-flex items-center whitespace-nowrap rounded border border-dashed border-border bg-bg-inset px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] text-text-secondary transition-colors hover:border-accent hover:text-text-primary"
+                        >
+                          {showEmptyBuckets ? "Hide empty" : `+${emptyBucketCount} empty`}
+                        </button>
+                      )}
+                      {canceledCount > 0 && (
+                        <button
+                          type="button"
+                          data-testid="frontier-show-canceled-toggle"
+                          aria-pressed={showCanceled}
+                          onClick={handleToggleShowCanceled}
+                          className={controlClass({
+                            variant: "toggle",
+                            base: "inline-flex items-center gap-0.5 whitespace-nowrap rounded border px-1 py-0.5 font-mono text-[9.5px] tracking-[-0.03em] transition-colors",
+                            pressed: showCanceled,
+                          })}
+                        >
+                          Show canceled ({canceledCount})
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      data-testid="plan-capacity-pill"
+                      className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
+                        capFull
+                          ? "border-marker-ink text-marker-ink"
+                          : "border-border text-text-secondary"
+                      }`}
+                    >
+                      Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
+                      {reviewCap}
+                      {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
+                      {detail.plan_complete ? " · Plan Complete" : ""}
+                    </div>
+                  </div>
+
+                  {/* DAG Canvas + Right-Side Issue Inspector */}
+                  <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_342px]">
+                    <DagCanvas
+                      layout={layout}
+                      selectedKey={selectedIssue?.identifier ?? null}
+                      filterBucket={filterBucket}
                       onSelectIssue={handleSelectIssue}
-                      onOpenClearQueue={openQueue}
-                      onMutated={refetchQuietly}
-                      onPreviewArtifact={setPreviewArtifact}
+                      fitSignal={fitSignal}
+                      hiddenCanceledCount={hiddenCanceledCount}
                     />
-                  ) : (
-                    <p className="text-xs text-text-secondary">Select an issue to inspect.</p>
-                  )}
-                </aside>
-              </div>
+                    <aside
+                      aria-label="Issue Inspector"
+                      data-testid="issue-inspector"
+                      className="max-h-full overflow-y-auto border-t border-border bg-bg-card p-3.5 lg:border-l lg:border-t-0"
+                    >
+                      {selectedIssue ? (
+                        <IssueInspector
+                          detail={detail}
+                          issue={selectedIssue}
+                          onSelectIssue={handleSelectIssue}
+                          onOpenClearQueue={openQueue}
+                          onMutated={refetchQuietly}
+                          onDiscussWithOperator={handleDiscussIssue}
+                          onPreviewArtifact={setPreviewArtifact}
+                        />
+                      ) : (
+                        <p className="text-xs text-text-secondary">Select an issue to inspect.</p>
+                      )}
+                    </aside>
+                  </div>
+                </>
+              )}
             </>
           )}
         </main>

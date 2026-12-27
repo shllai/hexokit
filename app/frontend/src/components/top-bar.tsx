@@ -1,7 +1,6 @@
 import type { TerminalToolbar } from "@/contexts/top-bar-slot-context";
 import { TerminalHeading, type TerminalHeadingRename } from "./minimal-terminal";
 import { createPortal } from "react-dom";
-import { boardLabel, builtinBoard } from "@/lib/builtin-boards";
 import { useCallback, useState, useRef, useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { BreadcrumbDropdown } from "@/components/breadcrumb-dropdown";
@@ -1998,8 +1997,8 @@ export function TopBar({
                       caret (260813-kvk7) — the heading reads `Board: <name>`. */}
                   <PageHeadingDisplay
                     prefix={BOARD_PREFIX}
-                    name={boardLabel(boardName)}
-                    ariaLabel={`Board ${boardLabel(boardName)}`}
+                    name={boardName}
+                    ariaLabel={`Board ${boardName}`}
                   />
                   <BoardSwitcher boardName={boardName} boards={boards ?? []} />
                 </>
@@ -2849,9 +2848,9 @@ function BoardSwitcher({
   const navigate = useNavigate();
 
   const boardItems: BreadcrumbDropdownItem[] = boards.map((b) => ({
-    label: b.label ?? boardLabel(b.name),
+    label: b.label ?? b.name,
     href: `/board/${encodeURIComponent(b.name)}`,
-    current: b.name === (builtinBoard(boardName)?.name ?? boardName),
+    current: b.name === boardName,
   }));
 
   const handleNavigate = useCallback(

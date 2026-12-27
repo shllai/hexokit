@@ -1,6 +1,3 @@
-import { BUILTIN_BOARDS, boardLabel } from "@/lib/builtin-boards";
-import { useActiveBoardName } from "@/hooks/use-active-board";
-import { computeRoleBoardToggleTarget, recordNonRoleBoardRoute } from "@/lib/role-board-toggle";
 import { AnnouncementsProvider, useAnnouncements } from "@/contexts/announcements-context";
 import { AnnouncementPreview, useAnnouncementPreviewPlacement } from "@/components/announcement-preview";
 import { NoticeStrip } from "@/components/notice-strip";
@@ -63,7 +60,7 @@ import { parseLeafAddress, pruneDeadLeaves } from "@/lib/layout-tree";
 import { parsePopLeaf, popoutTitle, popoutToggleAction, popoutToggleTarget, readPopped, reducePopped, writePopped, type TabPopoutSeam } from "@/lib/popout";
 import { focusPopoutWindow, openPopoutWindow, popoutFailureMessage, usePoppedSet, usePopoutPresence, usePopoutRegistry } from "@/hooks/use-popout";
 import { focusIsEngaged, hasReclaimableMatch, shouldSuppressChord, withShortcutHints, formatCombo } from "@/lib/keybindings";
-import { requestQuakeTerminal, findOperatorWindow, resolveQuakeServer } from "@/lib/quake-terminal";
+import { requestQuakeTerminal, findOperatorWindow } from "@/lib/quake-terminal";
 import { WEB_FIND_OPEN_EVENT } from "@/lib/find-in-page";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import { EXPORT_EVENT } from "@/lib/terminal-export";
@@ -747,7 +744,11 @@ function AppLayoutContent() {
     servers: layoutServers,
     isConnectedByServer: layoutConnectedByServer,
     sessionOrderByServer: layoutSessionOrderByServer,
+    attachServer: layoutAttachServer,
   } = useSessionContext();
+  useEffect(() => {
+    layoutAttachServer(DAEMON_SERVER);
+  }, [layoutAttachServer]);
   const fallbackConnected =
     layoutServers.length > 0 && layoutServers.every((s) => layoutConnectedByServer.get(s.name));
   const stripConnected =
@@ -763,7 +764,6 @@ function AppLayoutContent() {
 
   const { zenActive } = useZenState();
   const matches = useMatches();
-  const activeBoardName = useActiveBoardName();
   let layoutServerParam: string | undefined;
   let zenWindowParam: string | undefined;
   for (let i = matches.length - 1; i >= 0; i--) {
@@ -771,20 +771,6 @@ function AppLayoutContent() {
     if (layoutServerParam === undefined && typeof p.server === "string") layoutServerParam = p.server;
     if (zenWindowParam === undefined && typeof p.window === "string") zenWindowParam = p.window;
   }
-  useEffect(() => {
-    if (activeBoardName !== null) {
-      recordNonRoleBoardRoute({ to: "/board/$name", params: { name: activeBoardName } });
-    } else if (layoutServerParam !== undefined && zenWindowParam !== undefined) {
-      recordNonRoleBoardRoute({
-        to: "/$server/$window",
-        params: { server: layoutServerParam, window: zenWindowParam },
-      });
-    } else if (layoutServerParam !== undefined) {
-      recordNonRoleBoardRoute({ to: "/$server", params: { server: layoutServerParam } });
-    } else {
-      recordNonRoleBoardRoute({ to: "/" });
-    }
-  }, [activeBoardName, layoutServerParam, zenWindowParam]);
 
   const workspaceLauncherRef = useRef<WorkspaceLauncherController | null>(null);
   const workspaceLauncherPhaseRef = useRef<WorkspaceLauncherPhase>("idle");
@@ -905,10 +891,6 @@ function AppLayoutContent() {
   // the host overview and NotFound routes, which mount no AppShell/BoardPage).
   useKeybindingDispatch(
     {
-      "board-switch-conductors": () =>
-        navigate(computeRoleBoardToggleTarget("conductors", activeBoardName)),
-      "board-switch-operators": () =>
-        navigate(computeRoleBoardToggleTarget("operators", activeBoardName)),
       "new-app-window": canNewShellWindow() ? () => void newShellWindow() : undefined,
       "close-app-window": canCloseShellWindow() ? () => void closeShellWindow() : undefined,
       // The quake terminal chord works from everywhere the SPA runs (Host,
@@ -1177,33 +1159,21 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
     };
   }, [isPaletteOpen]);
 
-  // The Ask-operator fallback row's availability gate: resolve the quake terminal's
-  // server context (route server, else sole/last-viewed/first listed) and
-  // check its sessions payload for an operator window. Servers with no
-  // attached sessions slice resolve operator-less — the row is omitted, not
-  // disabled.
-  const { servers, sessionsByServer } = useSessionContext();
-  const routeServer = useCurrentServerFromRoute();
-  // Most-recently-viewed server — the same ephemeral rule the quake terminal itself
-  // applies (quake-terminal.tsx); passing null here would resolve the FIRST
-  // listed server on Host/Board while the quake terminal opens on the last-viewed.
-  const lastViewedRef = useRef<string | null>(null);
-  if (routeServer) lastViewedRef.current = routeServer;
-  const quakeServer = resolveQuakeServer(routeServer, servers.map((s) => s.name), lastViewedRef.current);
+  // The Ask-operator fallback row's availability gate: check the singleton
+  // Host Operator on rk-daemon (always attached at the layout level).
+  const { sessionsByServer } = useSessionContext();
   const hasOperator =
-    quakeServer !== null &&
-    findOperatorWindow(sessionsByServer.get(quakeServer) ?? []) !== undefined;
+    findOperatorWindow(sessionsByServer.get(DAEMON_SERVER) ?? []) !== undefined;
   const askOperator = useMemo(
     () => ({
       hasOperator,
       onAsk: (query: string) =>
         requestQuakeTerminal({
           action: "open",
-          server: quakeServer ?? undefined,
           send: query,
         }),
     }),
-    [hasOperator, quakeServer],
+    [hasOperator],
   );
 
   const resolveQueryAction = useCallback(
@@ -1631,12 +1601,12 @@ function AppShell() {
   // snapshot (not the URL). Undefined until the snapshot resolves the window.
   const sessionName = currentSession?.name;
 
-  // Operator presence on this server — availability input (a) of the Fix tab
-  // name palette entry / flyout row (the rest of the rule is subject-local:
-  // agent session ref + not-the-operator's-own-window).
+  // Operator presence on rk-daemon — availability input (a) of the Fix tab
+  // name palette entry / flyout row and Operator compose palette verbs.
+  const daemonSessions = ctx.sessionsByServer.get(DAEMON_SERVER) ?? NO_SESSIONS;
   const hasOperatorWindow = useMemo(
-    () => sessions.some((s) => s.windows.some((w) => w.role === "operator")),
-    [sessions],
+    () => findOperatorWindow(daemonSessions) !== undefined,
+    [daemonSessions],
   );
 
   // The window every capability/render consumer below sees. The code root
@@ -4245,20 +4215,9 @@ function AppShell() {
   }, []);
 
   // Open the operator compose dialog with the entry point's pre-selected mode
-  // (260822-wyn3): the palette verbs pass their own mode; the pinned operator
-  // row's compose icon passes just the server and lands on the spawn default.
-  // The server is always the CURRENT one — the dialog is gated on this
-  // server's operator.
+  // (260822-wyn3): the palette verbs pass their own mode.
   const handleOperatorCompose = useCallback((_srv: string, mode: "spawn" | "find" = "spawn") => {
     setOperatorComposeMode(mode);
-  }, []);
-
-  // The sidebar's operator placeholder row (no operator window on the server)
-  // opens the quake terminal drawer on the Terminal segment, where
-  // the Start operator button sits. Identity-arg []-dep callback — the
-  // memoized ServerGroup prop contract.
-  const handleOperatorPlaceholder = useCallback((srv: string) => {
-    requestQuakeTerminal({ action: "open", server: srv, segment: "terminal" });
   }, []);
 
   // Navigate to a freshly-created agent window on `srv`. When `srv` IS the
@@ -5400,9 +5359,9 @@ function AppShell() {
   const boardActions: PaletteAction[] = useMemo(() => {
     // No `currentBoardName` here — AppShell isn't on a board route, so no
     // entry is ever annotated `(current)` from this route's list.
-    const switchEntries = [...BUILTIN_BOARDS, ...boardSummaries].map((b) => ({
+    const switchEntries = boardSummaries.map((b) => ({
       id: `board-switch-${b.name}`,
-      label: `Board: Switch to ${boardLabel(b.name)}`,
+      label: `Board: Switch to ${b.name}`,
       onSelect: () => navigate({ to: "/board/$name", params: { name: b.name } }),
     }));
 
@@ -7115,8 +7074,6 @@ function AppShell() {
       "create-session": fromPalette("create-session"),
       "create-window": !externalModalOpen && !launcherActive ? fromPalette("create-window") : undefined,
       "kill-window": fromPalette("kill-window"),
-      "board-switch-conductors": () => navigate(computeRoleBoardToggleTarget("conductors", null)),
-      "board-switch-operators": () => navigate(computeRoleBoardToggleTarget("operators", null)),
       // ⇧⌘T reopen closed tab (mac shell) — the palette entry's stack gating
       // IS the chord gating: an empty mirror mounts no entry, so fromPalette
       // yields no handler and the chord falls through untouched.
@@ -7302,14 +7259,6 @@ function AppShell() {
     [isDaemonServer, windowParam, isMobile, popoutPosture, externalModalOpen],
   );
   useKeybindingDispatch(keybindingHandlers, holdKeybindingHandlers);
-
-  useEffect(() => {
-    if (windowParam !== undefined) {
-      recordNonRoleBoardRoute({ to: "/$server/$window", params: { server, window: windowParam } });
-    } else {
-      recordNonRoleBoardRoute({ to: "/$server", params: { server } });
-    }
-  }, [server, windowParam]);
 
   const displayName = currentWindow?.name ?? windowParam ?? "";
   const displaySession = sessionName ?? "";
@@ -7741,8 +7690,6 @@ function AppShell() {
       onForkWindow={handleForkWindow}
       onFixTabName={handleFixTabName}
       tabPopout={tabPopout}
-      onOperatorCompose={hasOperatorWindow ? handleOperatorCompose : undefined}
-      onOperatorPlaceholder={handleOperatorPlaceholder}
       onKillServer={requestKillServer}
       onSidebarResizeStart={isMobile ? undefined : handleCornerResizeStart}
       splitState={sidebarSplitState}

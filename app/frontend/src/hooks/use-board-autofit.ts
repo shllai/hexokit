@@ -1,45 +1,41 @@
 import { useCallback, useEffect, useState } from "react";
-import { builtinBoard, defaultBoardAutofit } from "@/lib/builtin-boards";
 
 /** Per-board autofit-preference localStorage key prefix. */
 export const BOARD_AUTOFIT_LOCALSTORAGE_PREFIX = "hexokit:board-autofit:";
 
 /**
  * Stored sentinels for explicit autofit overrides. When the key is absent
- * (`null`), `readAutofit` falls back to `defaultBoardAutofit(board)` (`true`
- * for `conductors`, `false` for `operators` and pinned boards). Any other
- * malformed value reads as `false`.
+ * (`null`), `readAutofit` falls back to `false` (off). Any other malformed
+ * value reads as `false`.
  */
 const AUTOFIT_ON = "on";
 const AUTOFIT_OFF = "off";
 
 function storageKey(board: string): string {
-  const canonical = builtinBoard(board)?.name ?? board;
-  return `${BOARD_AUTOFIT_LOCALSTORAGE_PREFIX}${canonical}`;
+  return `${BOARD_AUTOFIT_LOCALSTORAGE_PREFIX}${board}`;
 }
 
 function readAutofit(board: string): boolean {
-  const fallback = defaultBoardAutofit(board);
-  if (typeof window === "undefined") return fallback;
+  if (typeof window === "undefined") return false;
   try {
     const raw = window.localStorage.getItem(storageKey(board));
-    if (raw === null) return fallback;
+    if (raw === null) return false;
     if (raw === AUTOFIT_ON) return true;
     if (raw === AUTOFIT_OFF) return false;
     return false;
   } catch {
     // localStorage unavailable — fall back to board default.
-    return fallback;
+    return false;
   }
 }
 
 function writeAutofit(board: string, on: boolean) {
   if (typeof window === "undefined") return;
   try {
-    if (on === defaultBoardAutofit(board)) {
+    if (!on) {
       window.localStorage.removeItem(storageKey(board));
     } else {
-      window.localStorage.setItem(storageKey(board), on ? AUTOFIT_ON : AUTOFIT_OFF);
+      window.localStorage.setItem(storageKey(board), AUTOFIT_ON);
     }
   } catch {
     // localStorage unavailable / quota exceeded — non-fatal.

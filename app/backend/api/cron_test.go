@@ -1614,3 +1614,108 @@ func TestCronEditRespawnFieldsNeedRespawnPolicy(t *testing.T) {
 	}
 	expectNoWake(t, tracker, before, "cron edit without respawn policy")
 }
+
+func TestCronListServerAll(t *testing.T) {
+	const T = int64(1_700_000_000)
+
+	t.Run("merges entries and newest-first deliveries across servers and ignores cursor files", func(t *testing.T) {
+		dir := setupCronState(t)
+		writeCronEntries(t, dir, "ws-a", `entries:
+  - id: a001
+    name: alpha tick
+    schedule: {kind: every, interval: 1h}
+    target: {kind: session, session: s1}
+    payload: ping a
+`)
+		writeCronEntries(t, dir, "ws-b", `entries:
+  - id: b001
+    name: beta tick
+    schedule: {kind: every, interval: 30m}
+    target: {kind: session, session: s2}
+    payload: ping b
+`)
+		// Cursor file must not be parsed as a server named "ws-a.cursor".
+		if err := os.WriteFile(filepath.Join(dir, "ws-a.cursor.yaml"), []byte("cursor: 123\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ws-a.log"),
+			[]byte(`{"ts":`+jsonNumber(T+100)+`,"entry":"a001","target":"%1","reason":"schedule","outcome":"delivered"}`+"\n"+
+				`{"ts":`+jsonNumber(T+300)+`,"entry":"a001","target":"%1","reason":"wake","outcome":"delivered"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "ws-b.log"),
+			[]byte(`{"ts":`+jsonNumber(T+200)+`,"entry":"b001","target":"%2","reason":"schedule","outcome":"delivered"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
+		server.cronFactsFn = func(_ context.Context, srv string, _ []cron.Entry) cron.ServerFacts {
+			switch srv {
+			case "ws-a":
+				return cron.ServerFacts{Targets: map[string]cron.TargetFacts{"a001": {PaneID: "%1", AgentState: "idle"}}}
+			case "ws-b":
+				return cron.ServerFacts{Targets: map[string]cron.TargetFacts{"b001": {PaneID: "%2", AgentState: "idle"}}}
+			default:
+				t.Fatalf("unexpected server passed to cronFactsFn: %q", srv)
+				return cron.ServerFacts{}
+			}
+		}
+
+		rec := httptest.NewRecorder()
+		server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=all", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Entries    []cronEntryJSON    `json:"entries"`
+			Deliveries []cronDeliveryJSON `json:"deliveries"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Entries) != 2 {
+			t.Fatalf("entries = %+v, want 2", body.Entries)
+		}
+		if body.Entries[0].Server != "ws-a" || body.Entries[0].ID != "a001" ||
+			body.Entries[1].Server != "ws-b" || body.Entries[1].ID != "b001" {
+			t.Errorf("entries server attribution = %+v", body.Entries)
+		}
+		if len(body.Deliveries) != 3 {
+			t.Fatalf("deliveries = %+v, want 3", body.Deliveries)
+		}
+		wantOrder := []struct {
+			srv string
+			ts  int64
+		}{
+			{"ws-a", T + 300},
+			{"ws-b", T + 200},
+			{"ws-a", T + 100},
+		}
+		for i, w := range wantOrder {
+			if body.Deliveries[i].Server != w.srv || body.Deliveries[i].TS != w.ts {
+				t.Errorf("deliveries[%d] = %+v, want server=%s ts=%d", i, body.Deliveries[i], w.srv, w.ts)
+			}
+		}
+	})
+
+	t.Run("absent cron dir returns empty arrays at 200", func(t *testing.T) {
+		state := t.TempDir()
+		t.Setenv("XDG_STATE_HOME", state)
+		server, _ := newWakeSeamServer(t, &mockTmuxOps{})
+		rec := httptest.NewRecorder()
+		server.buildRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cron?server=all", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+		}
+		var body struct {
+			Entries    []cronEntryJSON    `json:"entries"`
+			Deliveries []cronDeliveryJSON `json:"deliveries"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Entries == nil || len(body.Entries) != 0 || body.Deliveries == nil || len(body.Deliveries) != 0 {
+			t.Errorf("body = %+v, want empty non-nil slices", body)
+		}
+	})
+}

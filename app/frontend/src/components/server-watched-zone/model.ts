@@ -4,6 +4,7 @@
 // computed by the caller and passed in as `nowSeconds` so the zone re-derives
 // on the SSE cadence alone.
 
+import { DAEMON_SERVER } from "@/api/client";
 import { isGhostWindow } from "@/contexts/optimistic-context";
 import { isWaiting } from "@/lib/waiting";
 import type { OperatorTrackedItem, ProjectSession, WindowInfo } from "@/types";
@@ -12,10 +13,11 @@ import type { OperatorTrackedItem, ProjectSession, WindowInfo } from "@/types";
  *  resolves to a live non-ghost window in `sessions` (its window facets render
  *  through the watched row and it navigates); every other item — pane-less
  *  (note / queued fab-change / github-pr / shell / task) or a pane no window
- *  carries — is an `item` row. */
+ *  carries — is an `item` row. `server` identifies the owning workspace when
+ *  aggregated host-wide. */
 export type TrackedRow =
-  | { kind: "worker"; item: OperatorTrackedItem; session: string; win: WindowInfo; done: boolean }
-  | { kind: "item"; item: OperatorTrackedItem; done: boolean };
+  | { kind: "worker"; item: OperatorTrackedItem; session: string; win: WindowInfo; done: boolean; server?: string }
+  | { kind: "item"; item: OperatorTrackedItem; done: boolean; server?: string };
 
 /** One watched row per non-ghost window with `monitored === true` (the pane
  *  join of the operator state file's tracked list, done items excluded),
@@ -115,6 +117,7 @@ export type NeedsYouRow = {
   action: string;
   detail?: string;
   windowId?: string;
+  server?: string;
   updatedAt: number;
 };
 
@@ -166,6 +169,7 @@ export function collectNeedsYou(rows: TrackedRow[]): NeedsYouRow[] {
         action: reason ? `${action} · ${reason}` : action,
         ...detailFields,
         windowId: row.win.windowId,
+        ...(row.server ? { server: row.server } : {}),
         updatedAt,
       });
     } else if (reason !== null) {
@@ -175,6 +179,7 @@ export function collectNeedsYou(rows: TrackedRow[]): NeedsYouRow[] {
         action: reason,
         ...detailFields,
         windowId: row.kind === "worker" ? row.win.windowId : undefined,
+        ...(row.server ? { server: row.server } : {}),
         updatedAt,
       });
     }
@@ -201,4 +206,52 @@ export function watchlistStatus(
   const hasOperator =
     tickAt > 0 || sessions.some((s) => s.windows.some((w) => w.role === "operator"));
   return { stale, tickAgeSeconds, hasOperator };
+}
+
+/** Aggregate tracked rows and watchlist status across all workspaces + rk-daemon,
+ *  deduplicating host-wide items by `id` (preferring live worker rows). */
+export function collectAllWorkspaceTrackedRows(
+  sessionsByServer: ReadonlyMap<string, ProjectSession[]>,
+  nowSeconds: number,
+): { rows: TrackedRow[]; stale: boolean; tickAgeSeconds: number | null; hasOperator: boolean } {
+  const orderedServers = Array.from(sessionsByServer.keys()).sort((a, b) => {
+    if (a === DAEMON_SERVER && b !== DAEMON_SERVER) return 1;
+    if (b === DAEMON_SERVER && a !== DAEMON_SERVER) return -1;
+    return a.localeCompare(b);
+  });
+
+  const rows: TrackedRow[] = [];
+  const seenById = new Map<string, number>();
+  let stale = false;
+  let latestTickAt = 0;
+  let hasOperator = false;
+
+  for (const srv of orderedServers) {
+    const srvSessions = sessionsByServer.get(srv) ?? [];
+    const status = watchlistStatus(srvSessions, nowSeconds);
+    if (status.stale) stale = true;
+    if (status.hasOperator) hasOperator = true;
+    for (const s of srvSessions) {
+      latestTickAt = Math.max(latestTickAt, s.operatorLastTickAt ?? 0);
+    }
+
+    const srvRows = collectTrackedRows(srvSessions) ?? watchedWorkerRows(srvSessions);
+    for (const row of srvRows) {
+      const tagged: TrackedRow = { ...row, server: srv };
+      if (row.item.id !== "") {
+        const existingIdx = seenById.get(row.item.id);
+        if (existingIdx !== undefined) {
+          if (rows[existingIdx].kind !== "worker" && tagged.kind === "worker") {
+            rows[existingIdx] = tagged;
+          }
+          continue;
+        }
+        seenById.set(row.item.id, rows.length);
+      }
+      rows.push(tagged);
+    }
+  }
+
+  const tickAgeSeconds = latestTickAt > 0 ? Math.max(0, nowSeconds - latestTickAt) : null;
+  return { rows, stale, tickAgeSeconds, hasOperator };
 }

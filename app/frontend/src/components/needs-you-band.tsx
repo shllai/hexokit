@@ -21,7 +21,7 @@ export function NeedsYouBand({
 }: {
   rows: NeedsYouRow[];
   server: string;
-  onNavigate: (windowId: string) => void;
+  onNavigate: (windowId: string, rowServer?: string) => void;
   onSaved: (status: string) => void;
 }) {
   const [composingId, setComposingId] = useState<string | null>(null);
@@ -35,53 +35,68 @@ export function NeedsYouBand({
     >
       <h3 className="text-xs font-mono text-signal-yellow">Needs you · {rows.length}</h3>
       <ul className="mt-1 flex flex-col gap-1">
-        {rows.map((row) => (
-          <li
-            key={row.id}
-            data-testid="needs-you-row"
-            data-item-id={row.id}
-            data-kind={row.kind}
-            className="text-xs font-mono"
-          >
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-text-primary">{row.id}</span>
-              <span className="min-w-0 flex-1 break-words text-text-secondary">{row.action}</span>
-              {row.windowId !== undefined && (
-                <Control
-                  variant="wide"
-                  data-testid="needs-you-open-pane"
-                  className="px-2 text-xs"
-                  onClick={() => row.windowId !== undefined && onNavigate(row.windowId)}
-                >
-                  open pane
-                </Control>
+        {rows.map((row) => {
+          const rowServer = row.server ?? (server !== "all" ? server : "");
+          return (
+            <li
+              key={`${rowServer}:${row.id}`}
+              data-testid="needs-you-row"
+              data-item-id={row.id}
+              data-kind={row.kind}
+              className="text-xs font-mono"
+            >
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {server === "all" && row.server && (
+                  <span
+                    data-testid="needs-you-workspace"
+                    className="rounded border border-border bg-bg-inset px-1 py-px text-[10px] text-text-secondary"
+                  >
+                    {row.server}
+                  </span>
+                )}
+                <span className="text-text-primary">{row.id}</span>
+                <span className="min-w-0 flex-1 break-words text-text-secondary">{row.action}</span>
+                {row.windowId !== undefined && (
+                  <Control
+                    variant="wide"
+                    data-testid="needs-you-open-pane"
+                    className="px-2 text-xs"
+                    onClick={() => {
+                      if (row.windowId === undefined) return;
+                      if (row.server !== undefined) onNavigate(row.windowId, row.server);
+                      else onNavigate(row.windowId);
+                    }}
+                  >
+                    open pane
+                  </Control>
+                )}
+                {rowServer !== "" && (
+                  <Control
+                    variant="wide"
+                    data-testid="needs-you-note"
+                    aria-expanded={composingId === row.id}
+                    className="px-2 text-xs"
+                    onClick={() => setComposingId(composingId === row.id ? null : row.id)}
+                  >
+                    note…
+                  </Control>
+                )}
+              </div>
+              {row.detail !== undefined && <NeedsYouDetail detail={row.detail} />}
+              {composingId === row.id && rowServer !== "" && (
+                <OperatorNoteComposer
+                  server={rowServer}
+                  itemId={row.id}
+                  onCancel={() => setComposingId(null)}
+                  onSaved={(status) => {
+                    setComposingId(null);
+                    onSaved(status);
+                  }}
+                />
               )}
-              {server !== "" && (
-                <Control
-                  variant="wide"
-                  data-testid="needs-you-note"
-                  aria-expanded={composingId === row.id}
-                  className="px-2 text-xs"
-                  onClick={() => setComposingId(composingId === row.id ? null : row.id)}
-                >
-                  note…
-                </Control>
-              )}
-            </div>
-            {row.detail !== undefined && <NeedsYouDetail detail={row.detail} />}
-            {composingId === row.id && (
-              <OperatorNoteComposer
-                server={server}
-                itemId={row.id}
-                onCancel={() => setComposingId(null)}
-                onSaved={(status) => {
-                  setComposingId(null);
-                  onSaved(status);
-                }}
-              />
-            )}
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

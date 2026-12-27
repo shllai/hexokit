@@ -83,8 +83,28 @@ export function buildPlanPageActions(opts: {
   onSetMergeMode: (mode: PlanMergeMode) => void;
   onDiscuss?: () => void;
   onPreviewArtifact?: () => void;
+  onSwitchToDag?: () => void;
+  onSwitchToOperator?: () => void;
 }): PlanPaletteAction[] {
   return [
+    ...(opts.onSwitchToDag
+      ? [
+          {
+            id: "plan-tab-dag",
+            label: "Plan: Switch to DAG view",
+            onSelect: opts.onSwitchToDag,
+          },
+        ]
+      : []),
+    ...(opts.onSwitchToOperator
+      ? [
+          {
+            id: "plan-tab-operator",
+            label: "Plan: Switch to Operator tab",
+            onSelect: opts.onSwitchToOperator,
+          },
+        ]
+      : []),
     {
       id: "plan-toggle-map",
       label: "Plan: Toggle project map",

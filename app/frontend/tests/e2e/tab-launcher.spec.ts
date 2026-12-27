@@ -140,33 +140,6 @@ test.beforeEach(async ({ page }) => {
 
 test.describe("tab & split launcher and board shortcuts", () => {
   /**
-   * Proves: Conductors and Operators boards toggle via `⌘O` and `⇧⌘O` and
-   * return to the prior tab on repeat press, while `⌘D` no longer opens the
-   * Conductors board.
-   *
-   * Steps:
-   * 1. Spoof macOS platform; mock backend; navigate to `/default/1`.
-   * 2. Press `Meta+KeyO` → URL navigates to `/board/conductors`.
-   * 3. Press `Shift+Meta+KeyO` → URL navigates to `/board/operators`.
-   * 4. Press `Shift+Meta+KeyO` again → URL returns to `/default/1`.
-   */
-  test("⌘O and ⇧⌘O toggle Conductors and Operators boards", async ({ page }) => {
-    await spoofMacPlatform(page);
-    await mockBackend(page);
-    await page.goto(`/${SERVER}/1`);
-    await expect(page.getByText("win-one").first()).toBeVisible();
-
-    await page.keyboard.press("Meta+KeyO");
-    await expect(page).toHaveURL(/\/board\/conductors$/);
-
-    await page.keyboard.press("Shift+Meta+KeyO");
-    await expect(page).toHaveURL(/\/board\/operators$/);
-
-    await page.keyboard.press("Shift+Meta+KeyO");
-    await expect(page).toHaveURL(new RegExp(`/${SERVER}/1(?:$|[/?#])`));
-  });
-
-  /**
    * Proves: a quick tap (`< 180 ms`) of `⌘D` renders no launcher flash,
    * creates a detached tab (`detached: true`), and splits `@rk_win_layout`
    * horizontally (`h(tty,@9/tty)`) on a wide viewport and vertically

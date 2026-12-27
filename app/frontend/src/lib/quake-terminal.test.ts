@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import {
   ASK_OPERATOR_MIN_QUERY,
   LEGACY_QUAKE_GEOMETRY_KEY,
@@ -11,7 +11,10 @@ import {
   clampQuakeGeometry,
   clampQuakeOpacity,
   cycleQuakeMachine,
+  dismissOperatorChatChip,
   findOperatorWindow,
+  formatPlanContextMessage,
+  getActiveOperatorChatContext,
   getQuakeComposeEngaged,
   getQuakeMachineState,
   getQuakePinned,
@@ -19,14 +22,16 @@ import {
   isQuakeTerminalRequest,
   isQuakeTerminalTarget,
   operatorComposeKey,
-  openOperatorsBoard,
   QUAKE_TERMINAL_ROOT_ATTR,
   readQuakeGeometry,
   readQuakeOpacity,
   resetOperatorComposeFlags,
+  resolveHostOperatorTarget,
   resolveQuakeServer,
+  restoreOperatorChatChip,
   sendOperatorBareEnter,
   sendOperatorMessage,
+  setOperatorChatContext,
   setQuakeComposeEngaged,
   setQuakeMachineState,
   setQuakePinned,
@@ -41,8 +46,6 @@ import {
   writeQuakeOpacity,
 } from "./quake-terminal";
 import { act, renderHook } from "@testing-library/react";
-import { clearOperatorBoardFocus, requestOperatorBoardFocus, useOperatorBoardFocus } from "./operator-board-focus";
-import { acquire } from "./overlay-presence";
 import {
   getComposeDraft,
   getComposeSentHistory,
@@ -55,10 +58,12 @@ import type { ProjectSession, WindowInfo } from "@/types";
 
 const mockSend = vi.hoisted(() => vi.fn());
 const mockUpload = vi.hoisted(() => vi.fn());
+const mockOperatorRequest = vi.hoisted(() => vi.fn());
 vi.mock("@/api/client", async (importActual) => ({
   ...(await importActual<typeof import("@/api/client")>()),
   sendToWindow: mockSend,
   uploadFile: mockUpload,
+  sendOperatorRequest: mockOperatorRequest,
 }));
 
 function win(overrides: Partial<WindowInfo>): WindowInfo {
@@ -78,38 +83,76 @@ function session(name: string, windows: WindowInfo[]): ProjectSession {
   return { name, windows };
 }
 
-it("buffers the workspace and window for the Operators board to consume once", () => {
-  const navigate = vi.fn();
-  setQuakeMachineState("open");
-  openOperatorsBoard({ server: "second", windowId: "@9" }, navigate);
-  const { result } = renderHook(useOperatorBoardFocus);
-  const request = result.current;
-  expect(request).toEqual({ server: "second", windowId: "@9" });
-  expect(navigate).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "operators" } });
-  expect(getQuakeMachineState()).toBe("rest");
-  if (request) act(() => clearOperatorBoardFocus(request));
-  expect(result.current).toBeNull();
-});
+describe("resolveHostOperatorTarget", () => {
+  it("resolves only from rk-daemon sessions", () => {
+    const map = new Map<string, ProjectSession[]>([
+      ["work", [session("_rk-operator", [win({ windowId: "@1", role: "operator" })])]],
+      ["rk-daemon", [session("_rk-operator", [win({ windowId: "@9", role: "operator" })])]],
+    ]);
+    const resolved = resolveHostOperatorTarget(map);
+    expect(resolved.server).toBe("rk-daemon");
+    expect(resolved.target?.window.windowId).toBe("@9");
 
-it("keeps the handoff while the originating overlay closes and cancels when another opens", () => {
-  const closeDrawer = acquire("modal");
-  const request = requestOperatorBoardFocus({ server: "second", windowId: "@9" });
-  const { result } = renderHook(useOperatorBoardFocus);
-  act(closeDrawer);
-  expect(result.current).toBe(request);
-
-  act(() => {
-    const closePalette = acquire("modal");
-    closePalette();
+    const withoutDaemon = new Map<string, ProjectSession[]>([
+      ["work", [session("_rk-operator", [win({ windowId: "@1", role: "operator" })])]],
+    ]);
+    expect(resolveHostOperatorTarget(withoutDaemon)).toEqual({
+      server: "rk-daemon",
+      target: undefined,
+    });
   });
-  expect(result.current).toBeNull();
-  expect(clearOperatorBoardFocus(request)).toBe(false);
 });
 
-it.each(["pointerdown", "keydown", "focusin"])("cancels the handoff on a later %s", (type) => {
-  const request = requestOperatorBoardFocus({ server: "second", windowId: "@9" });
-  act(() => { document.body.dispatchEvent(new Event(type, { bubbles: true })); });
-  expect(clearOperatorBoardFocus(request)).toBe(false);
+describe("OperatorChatContext & formatPlanContextMessage", () => {
+  beforeEach(() => {
+    setOperatorChatContext(null);
+    resetOperatorComposeFlags();
+    mockSend.mockReset().mockResolvedValue({ ok: true });
+    mockOperatorRequest.mockReset().mockResolvedValue({ ok: true });
+  });
+
+  afterEach(() => {
+    setOperatorChatContext(null);
+  });
+
+  it("routes window context via user-message, plan context via structured envelope, and dismissed/null direct", async () => {
+    const target = {
+      window: win({ windowId: "@9", role: "operator" }),
+      sessionName: "_rk-operator",
+    };
+
+    setOperatorChatContext({ kind: "window", server: "p2p", windowId: "@63", name: "worker" });
+    await sendOperatorMessage("rk-daemon", target, "check tests");
+    expect(mockOperatorRequest).toHaveBeenCalledWith("p2p", "@63", "user-message", "check tests");
+    expect(mockSend).not.toHaveBeenCalled();
+
+    dismissOperatorChatChip();
+    expect(getActiveOperatorChatContext()).toBeNull();
+    await sendOperatorMessage("rk-daemon", target, "direct message");
+    expect(mockSend).toHaveBeenCalledWith("rk-daemon", "@9", "direct message", "submit", "agent", {
+      append: true,
+    });
+
+    restoreOperatorChatChip();
+    expect(getActiveOperatorChatContext()).toEqual({
+      kind: "window",
+      server: "p2p",
+      windowId: "@63",
+      name: "worker",
+    });
+
+    mockSend.mockClear();
+    setOperatorChatContext({ kind: "plan", slugId: "shl-25", name: "Host Operator", workspace: null });
+    await sendOperatorMessage("rk-daemon", target, "brainstorm wave 0");
+    expect(mockSend).toHaveBeenCalledWith(
+      "rk-daemon",
+      "@9",
+      '[plan: shl-25 "Host Operator" (unbound)]\n\nbrainstorm wave 0',
+      "submit",
+      "agent",
+      { append: true },
+    );
+  });
 });
 
 describe("resolveQuakeServer", () => {

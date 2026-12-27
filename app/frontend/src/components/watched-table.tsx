@@ -57,7 +57,7 @@ export function WatchedTable({
   rows: TrackedRow[];
   stale: boolean;
   nowSeconds: number;
-  onNavigate: (windowId: string) => void;
+  onNavigate: (windowId: string, rowServer?: string) => void;
   /** Scope of the on-demand note fetch. Omitted by mounts whose rows carry no
    *  item notes (the WATCHED zone); an expanded note then shows the latest only. */
   server?: string;
@@ -70,7 +70,8 @@ export function WatchedTable({
   const tabLinkCtx = useTabLinkContext();
   const optionalToast = useOptionalToast();
   const { copiedKey: copiedWorkerId, copy: copyWorkerLink } = useCopyFeedback<string>();
-  const effectiveLinkServer = server ?? linkServer;
+  const isAll = server === "all";
+  const effectiveLinkServer = server && server !== "all" ? server : linkServer;
 
   const columns = useMemo<DataTableColumn<TrackedRow>[]>(
     () => [
@@ -81,9 +82,18 @@ export function WatchedTable({
         size: 160,
         minSize: 80,
         cell: (row) => {
+          const workspaceBadge = isAll && row.server ? (
+            <span
+              data-testid="watched-row-workspace"
+              className="shrink-0 rounded border border-border bg-bg-inset px-1 py-px text-[10px] font-mono text-text-secondary"
+            >
+              {row.server}
+            </span>
+          ) : null;
           if (row.kind !== "worker") {
             return (
               <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                {workspaceBadge}
                 <span className="px-1.5 py-0.5 rounded bg-accent/10 text-accent">
                   {row.item.kind || "item"}
                 </span>
@@ -91,21 +101,27 @@ export function WatchedTable({
               </span>
             );
           }
-          const workerUrl = effectiveLinkServer
+          const rowLinkServer = row.server ?? effectiveLinkServer;
+          const workerUrl = rowLinkServer
             ? buildCanonicalTabUrl({
                 canonicalUrl: tabLinkCtx.canonicalUrl,
                 windowOrigin: tabLinkCtx.windowOrigin,
-                server: effectiveLinkServer,
+                server: rowLinkServer,
                 windowId: row.win.windowId,
               })
             : null;
-          const copied = copiedWorkerId === row.win.windowId;
+          const copied = copiedWorkerId === `${rowLinkServer ?? ""}:${row.win.windowId}`;
           return (
             <div className="group/wrow flex items-center gap-1 min-w-0 max-w-full">
+              {workspaceBadge}
               <button
                 type="button"
                 data-testid="watched-row-navigate"
-                onClick={() => onNavigate(row.win.windowId)}
+                onClick={() =>
+                  row.server !== undefined
+                    ? onNavigate(row.win.windowId, row.server)
+                    : onNavigate(row.win.windowId)
+                }
                 className="flex items-center gap-1.5 min-w-0 flex-1 text-left text-text-primary hover:text-accent-green"
               >
                 <StatusDot win={row.win} />
@@ -119,7 +135,7 @@ export function WatchedTable({
                     aria-label={`Copy tab link for ${row.win.name}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      copyWorkerLink(row.win.windowId, workerUrl);
+                      copyWorkerLink(`${rowLinkServer ?? ""}:${row.win.windowId}`, workerUrl);
                       optionalToast?.addToast(`Copied ${workerUrl}`);
                     }}
                     className={`shrink-0 flex h-[20px] w-[20px] coarse:h-[28px] coarse:w-[28px] items-center justify-center rounded transition-opacity opacity-0 group-hover/wrow:opacity-100 focus-visible:opacity-100 coarse:opacity-100 ${
@@ -189,7 +205,7 @@ export function WatchedTable({
             <ItemNoteCell
               item={row.item}
               note={row.item.latestNote}
-              server={server}
+              server={row.server ?? (server && server !== "all" ? server : undefined)}
               nowSeconds={nowSeconds}
               dense={dense}
             />
@@ -213,7 +229,7 @@ export function WatchedTable({
           ),
       },
     ],
-    [stale, nowSeconds, onNavigate, server, effectiveLinkServer, tabLinkCtx, copiedWorkerId, copyWorkerLink, optionalToast, dense],
+    [stale, nowSeconds, onNavigate, server, effectiveLinkServer, isAll, tabLinkCtx, copiedWorkerId, copyWorkerLink, optionalToast, dense],
   );
 
   return (
@@ -222,7 +238,9 @@ export function WatchedTable({
       label={dense ? "Operator Tasks" : "Watched"}
       columns={columns}
       rows={rows}
-      rowKey={(row) => `${row.kind}:${row.item.id}`}
+      rowKey={(row) =>
+        `${row.server ?? ""}:${row.kind}:${row.item.id || (row.kind === "worker" ? row.win.windowId : "")}`
+      }
       initialSort={null}
       dense={dense}
       rowProps={(row) => ({

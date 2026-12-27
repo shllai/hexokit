@@ -1,10 +1,8 @@
-import { BUILTIN_BOARDS } from "@/lib/builtin-boards";
-import { clearOperatorBoardFocus, requestOperatorBoardFocus } from "@/lib/operator-board-focus";
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ProjectSession, WindowInfo } from "@/types";
 import type { QuakeSegment } from "@/components/terminal-activity-tabs";
-import { sendOperatorRequest, sendToWindow, uploadFile } from "@/api/client";
-import { SessionContext, useCurrentServerFromRoute } from "@/contexts/session-context";
+import { DAEMON_SERVER, sendOperatorRequest, sendToWindow, uploadFile } from "@/api/client";
+import { SessionContext } from "@/contexts/session-context";
 import {
   clearComposeDraft,
   getComposeDraft,
@@ -142,54 +140,6 @@ export function drainPendingQuakeRequest(): QuakeTerminalRequest | null {
   return req;
 }
 
-export const OPEN_OPERATORS_BOARD_LABEL = "Open Operators board";
-
-type QuakeDrawerTarget = { server: string; windowId: string };
-let quakeDrawerTarget: QuakeDrawerTarget | null = null;
-const drawerTargetListeners = new Set<() => void>();
-
-function setQuakeDrawerTarget(target: QuakeDrawerTarget | null): void {
-  quakeDrawerTarget = target;
-  for (const listener of drawerTargetListeners) listener();
-}
-
-// The drawer owns workspace overrides that route-level consumers cannot derive.
-export function registerQuakeDrawerTarget(target: QuakeDrawerTarget): () => void {
-  setQuakeDrawerTarget(target);
-  return () => {
-    if (quakeDrawerTarget === target) setQuakeDrawerTarget(null);
-  };
-}
-
-function subscribeQuakeDrawerTarget(listener: () => void): () => void {
-  drawerTargetListeners.add(listener);
-  return () => { drawerTargetListeners.delete(listener); };
-}
-
-function getQuakeDrawerTarget() {
-  return quakeDrawerTarget;
-}
-
-export function useQuakeDrawerTarget() {
-  return useSyncExternalStore(subscribeQuakeDrawerTarget, getQuakeDrawerTarget, getQuakeDrawerTarget);
-}
-
-export type OperatorsBoardNavigate = (opts: {
-  to: "/board/$name";
-  params: { name: string };
-}) => void | Promise<void>;
-
-export function openOperatorsBoard(
-  target: QuakeDrawerTarget,
-  navigate: OperatorsBoardNavigate,
-): void {
-  const request = requestOperatorBoardFocus(target);
-  const [, operators] = BUILTIN_BOARDS;
-  void Promise.resolve(navigate({ to: "/board/$name", params: { name: operators.name } }))
-    .catch(() => clearOperatorBoardFocus(request));
-  setQuakeMachineState("rest");
-}
-
 /** Type guard for the event detail (tolerant of foreign CustomEvents). */
 export function isQuakeTerminalRequest(detail: unknown): detail is QuakeTerminalRequest {
   if (typeof detail !== "object" || detail === null) return false;
@@ -244,21 +194,31 @@ export function shouldShowAskOperatorRow(query: string, matchCount: number, hasO
 }
 
 /**
- * Validate a `?from=` search value against one server's sessions payload: the
- * origin window it names, or null for an absent, self, or unknown id. The ONE
- * validation both consumers apply — the quake terminal's chat-subject stamping
- * and the tongue's return tap — so the two paths cannot drift (cross-server
- * ids are excluded by resolving against the route server's own sessions).
+ * Validate a `?from=` search value against the sessions map: supports both
+ * `server/@N` cross-server origins (e.g. `p2p/@63`) and same-server `@N`.
+ * Returns `{ server, window }` or null for an absent, self, or unknown id.
  */
 export function resolveFromOrigin(
   raw: unknown,
   routeWindow: string | null,
   sessions: ProjectSession[],
-): WindowInfo | null {
+  sessionsByServer?: ReadonlyMap<string, readonly ProjectSession[]>,
+  routeServer?: string | null,
+): { server: string; window: WindowInfo } | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
+  const slashIdx = raw.indexOf("/");
+  if (slashIdx > 0) {
+    const originServer = raw.slice(0, slashIdx);
+    const id = urlSegmentToWindowId(raw.slice(slashIdx + 1));
+    if (originServer === routeServer && id === routeWindow) return null;
+    const srvSessions = sessionsByServer?.get(originServer);
+    const win = srvSessions ? resolveFocusedWindow(srvSessions, id) : null;
+    return win ? { server: originServer, window: win } : null;
+  }
   const id = urlSegmentToWindowId(raw);
   if (id === routeWindow) return null;
-  return resolveFocusedWindow(sessions, id);
+  const win = resolveFocusedWindow(sessions, id);
+  return win ? { server: routeServer ?? DAEMON_SERVER, window: win } : null;
 }
 
 // ── Per-viewer persisted preferences (Constitution IV — localStorage) ────────
@@ -626,87 +586,138 @@ export function takeQuakeRestoreOrigin(): HTMLElement | null {
 // "submit", "agent")` for messages, `uploadFile` + a `"raw"` insert per
 // returned path for files (staged into the TUI composer, never submitted).
 
-// ── Chat-subject store (the templated chat lane's context chip) ──────────────
+// ── Chat-context store (route context chips: window | plan | null) ───────────
 //
-// On a terminal route the quake terminal stamps the route's window here — or,
-// on the operator window's own route, the validated `?from=` origin window
-// (only when the quake terminal's resolved server IS the route's server —
-// window ids are server-scoped, so a pinned/picked cross-server retarget must
-// never attach a foreign id). Module state, like the compose seam, so the
-// docked compose strip and the operator route's compose strip render one chip
-// in lockstep — and so the send forks read the CURRENT attachment at send time
-// rather than a captured closure (a pendingSend delivered in the same commit
-// as a chip reset must see the reset).
+// Terminal routes stamp `{ kind: "window", server, windowId, name }` (or the
+// validated `?from=` origin on the Host Operator's own route); `/plan/$id`
+// stamps `{ kind: "plan", slugId, name, workspace }`; host-wide routes stamp
+// `null`. Both the Quake Drawer and `PlanOperatorPane` / `ComposeStrip` read
+// this store so sends fork at send time based on current attachment.
+
+export type OperatorChatContext =
+  | { kind: "window"; server: string; windowId: string; name: string | null }
+  | { kind: "plan"; slugId: string; name: string; workspace: string | null };
 
 export type OperatorChatSubject = {
-  /** The server the subject window lives on — the fork applies only when the
-   *  send's resolved server matches. */
+  /** The server the subject window lives on. */
   server: string;
   windowId: string;
   /** Display name for the chip; null while the sessions payload lags. */
   name: string | null;
 };
 
-export type OperatorChatChipState = {
-  subject: OperatorChatSubject | null;
+export type OperatorChatContextState = {
+  context: OperatorChatContext | null;
   /** Dismissal is ephemeral per-viewer state (Constitution IV): it clears on a
-   *  subject change and on `resetOperatorChatChip` (quake terminal
-   *  re-engage). */
+   *  context identity change and on `restoreOperatorChatChip`. */
   dismissed: boolean;
 };
 
-let chatChipState: OperatorChatChipState = { subject: null, dismissed: false };
+export type OperatorChatChipState = {
+  subject: OperatorChatSubject | null;
+  dismissed: boolean;
+};
+
+let chatContextState: OperatorChatContextState = { context: null, dismissed: false };
 const chatChipListeners = new Set<() => void>();
 
-function patchChatChip(next: OperatorChatChipState): void {
-  chatChipState = next;
+function patchChatContext(next: OperatorChatContextState): void {
+  chatContextState = next;
   for (const listener of chatChipListeners) listener();
 }
 
-/** Stamp the current chat subject (the route window, or null off terminal
- *  routes). A change of subject identity resets dismissal; a same-subject
- *  restamp (e.g. the name resolving) preserves it. */
+function sameChatContextIdentity(
+  prev: OperatorChatContext | null,
+  next: OperatorChatContext | null,
+): boolean {
+  if (prev === null || next === null) return prev === next;
+  if (prev.kind === "window" && next.kind === "window") {
+    return prev.server === next.server && prev.windowId === next.windowId;
+  }
+  if (prev.kind === "plan" && next.kind === "plan") {
+    return prev.slugId === next.slugId;
+  }
+  return false;
+}
+
+/** Stamp the current route context (`window`, `plan`, or `null`). A change of
+ *  identity resets dismissal; a same-identity restamp (e.g. name or workspace
+ *  resolving) preserves it. */
+export function setOperatorChatContext(context: OperatorChatContext | null): void {
+  const sameIdentity = sameChatContextIdentity(chatContextState.context, context);
+  patchChatContext({ context, dismissed: sameIdentity ? chatContextState.dismissed : false });
+}
+
+/** Backwards-compatible helper for window-subject callers and tests. */
 export function setOperatorChatSubject(subject: OperatorChatSubject | null): void {
-  const prev = chatChipState.subject;
-  const sameIdentity =
-    prev !== null &&
-    subject !== null &&
-    prev.server === subject.server &&
-    prev.windowId === subject.windowId;
-  patchChatChip({ subject, dismissed: sameIdentity ? chatChipState.dismissed : false });
+  setOperatorChatContext(subject ? { kind: "window", ...subject } : null);
 }
 
 /** Detach the context for subsequent sends (the chip's ✕). */
 export function dismissOperatorChatChip(): void {
-  patchChatChip({ ...chatChipState, dismissed: true });
+  patchChatContext({ ...chatContextState, dismissed: true });
 }
 
-/** Re-attach the context — fired when the quake terminal re-engages (the
- *  machine leaves rest). */
+/** Re-attach a dismissed context chip (via `+ Re-attach context` or drawer re-engage). */
+export function restoreOperatorChatChip(): void {
+  patchChatContext({ ...chatContextState, dismissed: false });
+}
+
+/** Alias for `restoreOperatorChatChip` fired when the quake terminal re-engages. */
 export function resetOperatorChatChip(): void {
-  patchChatChip({ ...chatChipState, dismissed: false });
+  restoreOperatorChatChip();
 }
 
-/** The subject a send on `server` should attach, read at send time: null when
- *  none stamped, dismissed, or stamped for a different server. */
+/** Active (non-dismissed) context for the singleton Host Operator, read at send time. */
+export function getActiveOperatorChatContext(): OperatorChatContext | null {
+  return chatContextState.dismissed ? null : chatContextState.context;
+}
+
+/** The window subject a send on `server` should attach, read at send time. */
 export function getOperatorChatTarget(server: string | null): OperatorChatSubject | null {
-  const { subject, dismissed } = chatChipState;
-  if (!server || !subject || dismissed || subject.server !== server) return null;
-  return subject;
+  const { context, dismissed } = chatContextState;
+  if (!server || !context || dismissed || context.kind !== "window") return null;
+  if (server !== DAEMON_SERVER && context.server !== server) return null;
+  return { server: context.server, windowId: context.windowId, name: context.name };
 }
 
-/** Subscribe to the chip state (both compose surfaces render from this). */
-export function useOperatorChatChip(): OperatorChatChipState {
-  const [state, setState] = useState(chatChipState);
+/** Subscribe to the full discriminated route context chip state. */
+export function useOperatorChatContext(): OperatorChatContextState {
+  const [state, setState] = useState(chatContextState);
   useEffect(() => {
-    const listener = () => setState(chatChipState);
+    const listener = () => setState(chatContextState);
     chatChipListeners.add(listener);
-    setState(chatChipState);
+    setState(chatContextState);
     return () => {
       chatChipListeners.delete(listener);
     };
   }, []);
   return state;
+}
+
+/** Subscribe to window-subject chip state (`ComposeStrip` compatibility). */
+export function useOperatorChatChip(): OperatorChatChipState {
+  const { context, dismissed } = useOperatorChatContext();
+  return useMemo(
+    () => ({
+      subject:
+        context?.kind === "window"
+          ? { server: context.server, windowId: context.windowId, name: context.name }
+          : null,
+      dismissed,
+    }),
+    [context, dismissed],
+  );
+}
+
+/** Format a message with the structured plan context envelope. */
+export function formatPlanContextMessage(
+  ctx: Extract<OperatorChatContext, { kind: "plan" }>,
+  text: string,
+): string {
+  const scope = ctx.workspace ? `workspace: ${ctx.workspace}` : "unbound";
+  const label = ctx.name.replaceAll('"', '\\"');
+  return `[plan: ${ctx.slugId} "${label}" (${scope})]\n\n${text}`;
 }
 
 /** The in-flight facts about a send against one server's operator. Never
@@ -800,9 +811,21 @@ export async function sendOperatorMessage(
   if (value.trim() === "") return false;
   patchFlags(server, { sending: true });
   try {
-    const subject = getOperatorChatTarget(server);
-    if (subject) {
-      await sendOperatorRequest(server, subject.windowId, "user-message", value);
+    const activeCtx = getActiveOperatorChatContext();
+    if (
+      activeCtx?.kind === "window" &&
+      (server === DAEMON_SERVER || activeCtx.server === server)
+    ) {
+      await sendOperatorRequest(activeCtx.server, activeCtx.windowId, "user-message", value);
+    } else if (activeCtx?.kind === "plan") {
+      await sendToWindow(
+        server,
+        target.window.windowId,
+        formatPlanContextMessage(activeCtx, value),
+        "submit",
+        "agent",
+        { append: true },
+      );
     } else {
       await sendToWindow(server, target.window.windowId, value, "submit", "agent", {
         append: true,
@@ -941,46 +964,40 @@ export function isQuakeTerminalTarget(target: EventTarget | null): boolean {
 // ── Shared quake-terminal-context resolution ─────────────────────────────────
 
 /**
- * Pure resolution shared by the quake terminal's read-only surfaces (the
- * quake launcher and mobile tongue): the quake terminal's server rule (route
- * server wins, then sole/last-viewed/first listed) plus the operator-window
- * lookup on the resolved server's sessions payload.
+ * Resolve the singleton Host Operator on `DAEMON_SERVER` (`rk-daemon`).
  */
-export function resolveQuakeTerminalTarget(
-  routeServer: string | null,
-  servers: readonly string[],
+export function resolveHostOperatorTarget(
   sessionsByServer: ReadonlyMap<string, readonly ProjectSession[]> | undefined,
-  lastViewed: string | null,
-): { server: string | null; target: OperatorWindowTarget | undefined } {
-  const server = resolveQuakeServer(routeServer, servers, lastViewed);
-  const target = server ? findOperatorWindow(sessionsByServer?.get(server) ?? []) : undefined;
-  return { server, target };
+): { server: string; target: OperatorWindowTarget | undefined } {
+  return {
+    server: DAEMON_SERVER,
+    target: findOperatorWindow(sessionsByServer?.get(DAEMON_SERVER) ?? []),
+  };
 }
 
 /**
- * The quake terminal's resolved server + operator window for surfaces that
- * only READ the context and lack their own route server (the mobile tongue) —
- * wraps `resolveQuakeTerminalTarget` with the shared route-server walk.
- * `lastViewed` is tracked ephemerally per consumer (no persistence —
- * Constitution IV), matching the quake terminal's own ref.
+ * Resolve the quake terminal's singleton Host Operator target (`rk-daemon`).
+ */
+export function resolveQuakeTerminalTarget(
+  sessionsByServer: ReadonlyMap<string, readonly ProjectSession[]> | undefined,
+): { server: string; target: OperatorWindowTarget | undefined } {
+  return resolveHostOperatorTarget(sessionsByServer);
+}
+
+/**
+ * The singleton Host Operator target on `rk-daemon` for read-only surfaces
+ * (`QuakeTerminalTongue`, palette actions).
  *
- * Tolerant of a missing provider: quake terminal chrome must
- * degrade to "no operator" (never crash) when mounted outside SessionProvider
- * — e.g. isolated component tests (the useUpdateNotification precedent).
+ * Tolerant of a missing provider: degrades to `{ server: "rk-daemon", target: undefined }`.
  */
 export function useQuakeTerminalContext(): {
-  server: string | null;
+  server: string;
   target: OperatorWindowTarget | undefined;
 } {
   const ctx = useContext(SessionContext);
-  const routeServer = useCurrentServerFromRoute();
-  const lastViewedRef = useRef<string | null>(null);
-  if (routeServer) lastViewedRef.current = routeServer;
-  const servers = ctx?.servers ?? [];
-  const serverNames = useMemo(() => servers.map((s) => s.name), [servers]);
   const sessionsByServer = ctx?.sessionsByServer;
   return useMemo(
-    () => resolveQuakeTerminalTarget(routeServer, serverNames, sessionsByServer, lastViewedRef.current),
-    [routeServer, serverNames, sessionsByServer],
+    () => resolveHostOperatorTarget(sessionsByServer),
+    [sessionsByServer],
   );
 }

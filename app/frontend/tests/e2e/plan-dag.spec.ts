@@ -418,19 +418,21 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   /**
    * Proves: on an unbound plan (`workspaces: []`), `IssueInspector` disables
    * `Chart in Tab` with an explicit inline explanation, keeps
-   * `Discuss with Operator` enabled (opening the Operator drawer with a
-   * pre-filled unsent draft), and `Custom answer` finalizes directly without
-   * picking a preset chip.
+   * `Discuss with Operator` enabled (switching `/plan/$id` to the embedded
+   * `Operator` tab with a pre-filled unsent draft, unbound Wave 0 banner,
+   * and `Plan: Plan to Plan` context chip), and `Custom answer` finalizes
+   * directly without picking a preset chip.
    *
    * Steps:
    * 1. Mock an unbound plan (`unbound: true`) and open `/plan/573761b6c268`.
    * 2. Verify `◆ Chart in Tab` is disabled and `inspector-unbound-chart-hint`
    *    names workspace binding + Operator availability.
-   * 3. Click `Discuss with Operator` and verify the Operator drawer opens with
-   *    a pre-filled unsent draft mentioning `SHL-14`, then press `Escape` to
-   *    close the Operator drawer.
-   * 4. Type a custom answer on `SHL-14` without picking a preset chip and click
-   *    `✓ Finalize Decision → Done`, asserting the recorded custom answer.
+   * 3. Click `Discuss with Operator` and verify `/plan/$id` switches to the
+   *    embedded `Operator` tab showing `plan-operator-pane`, the unbound
+   *    Wave 0 banner with `Bind workspace`, the `Plan: Plan to Plan` chip,
+   *    and a pre-filled unsent draft mentioning `SHL-14`.
+   * 4. Switch back to the `DAG` tab, type a custom answer on `SHL-14` without
+   *    picking a preset chip, and click `✓ Finalize Decision → Done`.
    */
   test("supports unbound Discuss with Operator draft, disabled Chart in Tab hint, and Custom answer finalization", async ({
     page,
@@ -447,11 +449,18 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     );
 
     await inspector.getByRole("button", { name: "Discuss with Operator" }).click();
-    const compose = page.getByTestId("quake-terminal-compose-input");
-    await expect(compose).toBeVisible();
+    const operatorPane = page.getByTestId("plan-operator-pane");
+    await expect(operatorPane).toBeVisible();
+    await expect(operatorPane.getByTestId("plan-operator-unbound-banner")).toBeVisible();
+    await expect(operatorPane.getByTestId("plan-operator-bind-workspace")).toBeVisible();
+    await expect(operatorPane.getByTestId("quake-terminal-context")).toContainText(
+      "Plan: Plan to Plan",
+    );
+    const compose = operatorPane.getByTestId("plan-operator-compose-input");
     await expect(compose).toHaveValue(/Let's discuss SHL-14/);
-    await page.keyboard.press("Escape");
-    await expect(compose).toBeHidden();
+
+    await page.getByTestId("plan-view-tabs").getByRole("tab", { name: "DAG" }).click();
+    await expect(inspector).toBeVisible();
 
     await inspector
       .getByPlaceholder("Custom answer or rationale (no chip required)…")
@@ -673,6 +682,83 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("dag-node-SHL-19")).toHaveCount(0);
   });
+
+  /**
+   * Proves: on desktop `/plan/$id` exposes the `DAG | Operator` tablist (and
+   * `Plan: Switch to Operator tab` / `Plan: Switch to DAG view` palette actions),
+   * renders `PlanOperatorPane` backed by `rk-daemon`'s Host Operator with the
+   * dismissible/re-attachable `Plan: Plan to Plan` chip, prefixes sends with the
+   * plan envelope when attached, and supports `Tasks | Activity | Cron` with
+   * `Current workspace | All` scope filtering.
+   *
+   * Steps:
+   * 1. Mock the bound plan and Host Operator on `rk-daemon`, and open `/plan/$id`.
+   * 2. Verify `plan-view-tabs` has `DAG` (selected) and `Operator`.
+   * 3. Switch to `Operator` via `Cmd+K` (`Plan: Switch to Operator tab`) and
+   *    assert `plan-operator-pane`, `Host Operator (rk-daemon)`, and the
+   *    `Plan: Plan to Plan` chip render.
+   * 4. Send a message with the chip attached, assert the `[plan: ...]` prefix;
+   *    dismiss the chip, send another message, assert unprefixed text; click
+   *    `+ Re-attach context` and verify the chip returns.
+   * 5. Switch to `Activity`, verify `Current workspace | All` toggle works, and
+   *    return to `DAG` via `Cmd+K` (`Plan: Switch to DAG view`).
+   */
+  test("desktop DAG | Operator tab switches via tabs and palette, sends with Plan chip, and supports scope toggle", async ({
+    page,
+  }) => {
+    const stub = await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const viewTabs = page.getByTestId("plan-view-tabs");
+    await expect(viewTabs).toBeVisible({ timeout: 10_000 });
+    await expect(viewTabs.getByRole("tab", { name: "DAG" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    const p1 = await openPalette(page);
+    await p1.fill("Plan: Switch to Operator tab");
+    await page.keyboard.press("Enter");
+
+    const pane = page.getByTestId("plan-operator-pane");
+    await expect(pane).toBeVisible();
+    await expect(pane).toContainText("Host Operator (rk-daemon)");
+    await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+
+    const input = pane.getByTestId("plan-operator-compose-input");
+    await input.fill("Check review queue");
+    await input.press("Enter");
+    await expect.poll(() => stub.sends.length).toBe(1);
+    expect(String(stub.sends[0].text)).toContain(
+      `[plan: ${PLAN_ID} "Plan to Plan" (workspace: ${PLAN_SERVER})]`,
+    );
+    expect(String(stub.sends[0].text)).toContain("Check review queue");
+
+    await pane.getByRole("button", { name: "Detach plan context" }).click();
+    await expect(pane.getByTestId("quake-terminal-context")).toHaveCount(0);
+    await expect(pane.getByTestId("quake-terminal-context-restore")).toHaveText(
+      "+ Re-attach context",
+    );
+
+    await input.fill("Unscoped ping");
+    await input.press("Enter");
+    await expect.poll(() => stub.sends.length).toBe(2);
+    expect(stub.sends[1].text).toBe("Unscoped ping");
+
+    await pane.getByTestId("quake-terminal-context-restore").click();
+    await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+
+    await pane.getByRole("tab", { name: "Activity" }).click();
+    await expect(pane.getByTestId("quake-scope-current")).toHaveAttribute("aria-pressed", "true");
+    await expect(pane.getByTestId("operator-activity-row")).toHaveCount(1);
+    await pane.getByTestId("quake-scope-all").click();
+    await expect(pane.getByTestId("quake-scope-all")).toHaveAttribute("aria-pressed", "true");
+
+    const p2 = await openPalette(page);
+    await p2.fill("Plan: Switch to DAG view");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("dag-viewport")).toBeVisible();
+  });
 });
 
 test.describe("Plan DAG Mobile (375x812)", () => {
@@ -890,6 +976,43 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     await mobileToggle.click();
     await expect(mobileToggle).toHaveAttribute("aria-pressed", "false");
     await expect(mobileView.getByRole("button", { name: /SHL-19 ·/ })).toHaveCount(0);
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  /**
+   * Proves: at `375x812` mobile viewport, `/plan/$id` exposes the
+   * `Frontier | Graph | Operator` tablist, embeds `PlanOperatorPane` with the
+   * `Plan: Plan to Plan` context chip (and unbound Wave 0 banner when unbound),
+   * and maintains zero horizontal page overflow.
+   *
+   * Steps:
+   * 1. Mock an unbound plan and open `/plan/$id` at `375x812`.
+   * 2. Verify `Frontier`, `Graph`, and `Operator` tabs are rendered.
+   * 3. Tap `Operator`, assert `plan-operator-pane`, the unbound Wave 0 banner,
+   *    and the `Plan: Plan to Plan` context chip are visible.
+   * 4. Verify `document.documentElement.scrollWidth <= clientWidth`.
+   */
+  test("renders Frontier | Graph | Operator at 375px with embedded unbound Operator pane and zero overflow", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { unbound: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const mobileView = page.getByTestId("mobile-plan-view");
+    await expect(mobileView).toBeVisible({ timeout: 10_000 });
+    await expect(mobileView.getByRole("tab", { name: "Frontier" })).toBeVisible();
+    await expect(mobileView.getByRole("tab", { name: "Graph" })).toBeVisible();
+    await expect(mobileView.getByRole("tab", { name: "Operator" })).toBeVisible();
+
+    await mobileView.getByRole("tab", { name: "Operator" }).click();
+    const pane = mobileView.getByTestId("plan-operator-pane");
+    await expect(pane).toBeVisible();
+    await expect(pane.getByTestId("plan-operator-unbound-banner")).toBeVisible();
+    await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

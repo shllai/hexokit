@@ -23,7 +23,7 @@ import { resolveFocusedWindow } from "@/lib/focused-pane-window";
 import { useOptionalToast } from "@/components/toast";
 import { setComposeText } from "@/lib/compose-draft-store";
 import { focusComposeStrip } from "@/lib/compose-strip-events";
-import { ApiError, startOperator } from "@/api/client";
+import { ApiError, DAEMON_SERVER, startOperator } from "@/api/client";
 import { entryKey } from "@/store/window-store";
 import {
   classifyComposeEnter,
@@ -46,10 +46,7 @@ import {
   isQuakeTerminalRequest,
   isQuakeTerminalTarget,
   requestQuakeTerminal,
-  OPEN_OPERATORS_BOARD_LABEL,
-  openOperatorsBoard,
-  registerQuakeDrawerTarget,
-  resolveQuakeServer,
+  resolveHostOperatorTarget,
   resolveFromOrigin,
   sendOperatorBareEnter,
   sendOperatorMessage,
@@ -57,7 +54,7 @@ import {
   setQuakeComposeEngaged,
   setQuakeMachineState,
   setQuakePinned,
-  setOperatorChatSubject,
+  setOperatorChatContext,
   setOperatorComposeText,
   takeQuakeRestoreOrigin,
   QUAKE_GEOMETRY_DEFAULT,
@@ -66,6 +63,7 @@ import {
   useQuakeOpacity,
   useQuakePinned,
   useQuakeComposeEngaged,
+  useOperatorChatContext,
   useOperatorCompose,
   useQuakeTerminalContext,
   type OperatorWindowTarget,
@@ -83,7 +81,7 @@ const NO_OPERATOR_HINT_THROTTLE_MS = 4000;
 
 /** The established operator-absent message — the desktop drawer renders it as
  *  its hint line, mobile activations toast it. */
-const NO_OPERATOR_HINT = "no operator on this workspace — run xk operator";
+const NO_OPERATOR_HINT = "no host operator running — run xk operator";
 
 /** No SSE event says "the start you requested produced no window". The daemon
  *  answers the POST within its 30 s receipt bound (operatorStartReceiptTimeout
@@ -255,8 +253,6 @@ export function QuakeTerminal() {
   // True once the drawer has left its raised start pose — the enter slide is
   // the transition between these two poses.
   const [entered, setEntered] = useState(false);
-  const [pinnedServer, setPinnedServer] = useState<string | null>(null);
-  const [pickerServer, setPickerServer] = useState<string | null>(null);
   const [pendingSend, setPendingSend] = useState<string | null>(null);
   const [pendingDraft, setPendingDraft] = useState<string | null>(null);
   // Start operator (the operator-less body's button): the in-flight
@@ -284,6 +280,7 @@ export function QuakeTerminal() {
   // or localStorage write), defaulting to Terminal and resetting on
   // close; a seam request carrying `segment` sets it on open.
   const [segment, setSegment] = useState<QuakeSegment>("terminal");
+  const [userScopeChoice, setUserScopeChoice] = useState<"current" | "all" | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   // The embedded terminal's focus handle (TerminalClient's focusRef seam) —
@@ -293,44 +290,31 @@ export function QuakeTerminal() {
   const toast = useOptionalToast();
   const noOperatorHintAtRef = useRef(0);
 
-  const { servers, sessionsByServer, isConnectedByServer, subscribeNotify } = useSessionContext();
+  const { sessionsByServer, isConnectedByServer, subscribeNotify, attachServer } = useSessionContext();
 
-  // Route server — the shared deepest-first route-param walk (param names are
-  // unique across the route tree).
+  // Always attach rk-daemon SSE so singleton Host Operator state is live on every route.
+  useEffect(() => {
+    attachServer(DAEMON_SERVER);
+  }, [attachServer]);
+
+  // Route server + window + plan detection via deepest-first route-param walk.
   const routeServer = useCurrentServerFromRoute();
-  // Route window — the same deepest-first walk over the window param: a
-  // terminal route yields the quake terminal's chat subject (or, on the
-  // operator
-  // window's own route, the `?from=` origin does), every other route none.
   const matches = useMatches();
   let routeWindow: string | null = null;
+  let onPlanRoute = false;
   for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as { window?: string };
-    if (typeof p.window === "string" && p.window.length > 0) {
+    const p = (matches[i]?.params ?? {}) as { window?: string; id?: string };
+    if (routeWindow === null && typeof p.window === "string" && p.window.length > 0) {
       routeWindow = p.window;
-      break;
+    }
+    if (typeof p.id === "string" && p.id.length > 0) {
+      onPlanRoute = true;
     }
   }
-  // The mobile navigation arm's origin-context carrier (the `?layout=` idiom:
-  // raw string, validated against the sessions payload at stamp time).
   const search = useSearch({ strict: false });
 
-  // Most-recently-viewed server, remembered ephemerally for the picker
-  // default on param-less routes (no persistence — Constitution IV).
-  const lastViewedRef = useRef<string | null>(null);
-  if (routeServer) lastViewedRef.current = routeServer;
-
-  const serverNames = useMemo(() => servers.map((s) => s.name), [servers]);
-  const showPicker = routeServer === null && serverNames.length > 1;
-  const server =
-    pickerServer ?? pinnedServer ?? resolveQuakeServer(routeServer, serverNames, lastViewedRef.current);
-
-  // A pinned/picked server is scoped to the route it was requested from — a
-  // navigation retargets the quake terminal to the new route's server.
-  useEffect(() => {
-    setPinnedServer(null);
-    setPickerServer(null);
-  }, [routeServer]);
+  // Singleton Host Operator target always lives on DAEMON_SERVER (rk-daemon).
+  const server = DAEMON_SERVER;
 
   // ── Slide machinery ─────────────────────────────────────────────────────
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -478,19 +462,13 @@ export function QuakeTerminal() {
   // reads current-render values.
   const mobileRequestRef = useRef<(detail: QuakeTerminalRequest) => void>(() => {});
   mobileRequestRef.current = (detail) => {
-    const srv =
-      detail.server ?? resolveQuakeServer(routeServer, serverNames, lastViewedRef.current);
-    const tgt = srv ? findOperatorWindow(sessionsByServer.get(srv) ?? []) : undefined;
-    // "No operator" is only knowable once the server's sessions have loaded:
-    // a freshly attached server carries an empty slice before its first
-    // `sessions` event, and treating that as operator-less would route past
-    // an operator that exists. Until then the hint toast (below) answers.
-    const loaded = srv ? isConnectedByServer.get(srv) === true : false;
-    if (srv && loaded && !tgt && detail.segment === "cron") {
-      void navigate({ to: "/$server", params: { server: srv }, hash: CRON_ZONE_HASH });
+    const { server: daemonSrv, target: tgt } = resolveHostOperatorTarget(sessionsByServer);
+    const loaded = routeServer ? isConnectedByServer.get(routeServer) === true : false;
+    if (routeServer && loaded && !tgt && detail.segment === "cron") {
+      void navigate({ to: "/$server", params: { server: routeServer }, hash: CRON_ZONE_HASH });
       return;
     }
-    if (!srv || !tgt) {
+    if (!tgt) {
       const now = Date.now();
       if (now - noOperatorHintAtRef.current >= NO_OPERATOR_HINT_THROTTLE_MS) {
         noOperatorHintAtRef.current = now;
@@ -498,27 +476,26 @@ export function QuakeTerminal() {
       }
       return;
     }
-    const onOperatorRoute = routeServer === srv && routeWindow === tgt.window.windowId;
+    const onOperatorRoute = routeServer === daemonSrv && routeWindow === tgt.window.windowId;
     if (onOperatorRoute) {
-      operatorRouteRequestRef.current(detail, srv, tgt.window.windowId);
+      operatorRouteRequestRef.current(detail, daemonSrv, tgt.window.windowId);
       return;
     }
     const requestedTab =
       detail.segment !== undefined && detail.segment !== "terminal" ? detail.segment : undefined;
-    // A non-terminal segment rides the navigation's search — merged with the
-    // `?from=` origin carrier on a cross-route navigation.
-    const from = routeServer === srv && routeWindow !== null ? routeWindow : undefined;
+    const from =
+      routeServer && routeWindow !== null ? `${routeServer}/${routeWindow}` : undefined;
     void navigate({
       to: "/$server/$window",
-      params: { server: srv, window: tgt.window.windowId },
+      params: { server: daemonSrv, window: tgt.window.windowId },
       search: requestedTab !== undefined
         ? (from ? { from, tab: requestedTab } : { tab: requestedTab })
         : (from ? { from } : {}),
     });
     if (detail.send !== undefined) {
-      setComposeText(entryKey(srv, tgt.window.windowId), detail.send);
+      setComposeText(entryKey(daemonSrv, tgt.window.windowId), detail.send);
     } else if (detail.draft !== undefined) {
-      setComposeText(entryKey(srv, tgt.window.windowId), detail.draft);
+      setComposeText(entryKey(daemonSrv, tgt.window.windowId), detail.draft);
     }
   };
 
@@ -541,7 +518,6 @@ export function QuakeTerminal() {
       } else {
         setQuakeMachineState("open");
       }
-      if (detail.server) setPinnedServer(detail.server);
       if (detail.send !== undefined) {
         setPendingSend(detail.send);
         setPendingDraft(null);
@@ -694,48 +670,69 @@ export function QuakeTerminal() {
   const rendered = open || closing;
 
   const target = useMemo(
-    () => (server ? findOperatorWindow(sessionsByServer.get(server) ?? []) : undefined),
-    [server, sessionsByServer],
+    () => findOperatorWindow(sessionsByServer.get(DAEMON_SERVER) ?? []),
+    [sessionsByServer],
   );
-  const operatorWindowId = target?.window.windowId;
-  useEffect(() => {
-    if (isMobile || machine !== "open" || !server || !operatorWindowId) return;
-    return registerQuakeDrawerTarget({ server, windowId: operatorWindowId });
-  }, [isMobile, machine, operatorWindowId, server]);
 
-  // The chat subject. On an ordinary terminal route it is the route's window;
-  // on the operator window's OWN route it is the validated `?from=` origin
-  // window (the mobile navigation's context carrier — the numeric segment
-  // form is accepted like the path parse, and an unknown, cross-server, or
-  // self id attaches nothing: a subject must never be the send's own target).
-  // Either way it attaches only when the quake terminal's resolved server IS
-  // the
-  // route's server (a pinned/picked cross-server retarget must not attach a
-  // foreign window id — window ids are server-scoped). Stamped into the lib's
-  // chat-subject store — both compose surfaces render the chip from it, and
-  // the send forks read it AT SEND TIME, so a pendingSend delivered in the
-  // same commit as a reset sees the reset, never a stale closure.
-  const onTerminalRoute = routeServer !== null && routeWindow !== null && server === routeServer;
+  // Stamp route context into the chat-context store (`window` on terminal
+  // routes, `null` on host/server/board routes; `PlanPage` owns `plan` context
+  // when `onPlanRoute` is true).
+  const onTerminalRoute = routeServer !== null && routeWindow !== null;
   const onOperatorRoute =
-    onTerminalRoute && target !== undefined && routeWindow === target.window.windowId;
-  const fromWindow = useMemo(() => {
-    if (!onOperatorRoute || !server) return null;
-    return resolveFromOrigin(search.from, routeWindow, sessionsByServer.get(server) ?? []);
-  }, [onOperatorRoute, server, search.from, routeWindow, sessionsByServer]);
+    onTerminalRoute &&
+    routeServer === DAEMON_SERVER &&
+    target !== undefined &&
+    routeWindow === target.window.windowId;
+  const fromOrigin = useMemo(() => {
+    if (!onOperatorRoute) return null;
+    return resolveFromOrigin(
+      search.from,
+      routeWindow,
+      sessionsByServer.get(DAEMON_SERVER) ?? [],
+      sessionsByServer,
+      routeServer,
+    );
+  }, [onOperatorRoute, search.from, routeWindow, sessionsByServer, routeServer]);
+  const subjectServer = !onTerminalRoute
+    ? null
+    : onOperatorRoute
+      ? (fromOrigin?.server ?? null)
+      : routeServer;
   const subjectWindowId = !onTerminalRoute
     ? null
     : onOperatorRoute
-      ? (fromWindow?.windowId ?? null)
+      ? (fromOrigin?.window.windowId ?? null)
       : routeWindow;
   const subjectName = useMemo(() => {
-    if (!subjectWindowId || !server) return null;
-    return resolveFocusedWindow(sessionsByServer.get(server) ?? [], subjectWindowId)?.name ?? null;
-  }, [subjectWindowId, server, sessionsByServer]);
-  useEffect(() => {
-    setOperatorChatSubject(
-      subjectWindowId && server ? { server, windowId: subjectWindowId, name: subjectName } : null,
+    if (!subjectWindowId || !subjectServer) return null;
+    if (onOperatorRoute && fromOrigin) return fromOrigin.window.name;
+    return (
+      resolveFocusedWindow(sessionsByServer.get(subjectServer) ?? [], subjectWindowId)?.name ?? null
     );
-  }, [server, subjectWindowId, subjectName]);
+  }, [subjectWindowId, subjectServer, onOperatorRoute, fromOrigin, sessionsByServer]);
+  useEffect(() => {
+    if (onPlanRoute && !onTerminalRoute) return;
+    setOperatorChatContext(
+      subjectWindowId && subjectServer
+        ? { kind: "window", server: subjectServer, windowId: subjectWindowId, name: subjectName }
+        : null,
+    );
+  }, [onPlanRoute, onTerminalRoute, subjectServer, subjectWindowId, subjectName]);
+
+  const { context: chatContext } = useOperatorChatContext();
+  const scopeWorkspace =
+    routeServer && routeServer !== DAEMON_SERVER
+      ? routeServer
+      : onPlanRoute && chatContext?.kind === "plan" && chatContext.workspace
+        ? chatContext.workspace
+        : null;
+  useEffect(() => {
+    setUserScopeChoice(null);
+  }, [scopeWorkspace]);
+  const effectiveScope: "current" | "all" = scopeWorkspace
+    ? (userScopeChoice ?? "current")
+    : "all";
+  const scopeServer = effectiveScope === "current" && scopeWorkspace ? scopeWorkspace : "all";
 
   // Chip dismissal is scoped to one engagement: re-engaging the quake
   // terminal — the
@@ -938,9 +935,9 @@ export function QuakeTerminal() {
   // server carrying `operatorLastTickAt > 0`; operator-less servers and older
   // backends carry no field and render nothing. Render-time only — the
   // sessions SSE cadence is the clock, never a timer.
-  const tickSession = server
-    ? sessionsByServer.get(server)?.find((s) => (s.operatorLastTickAt ?? 0) > 0)
-    : undefined;
+  const tickSession = (sessionsByServer.get(DAEMON_SERVER) ?? []).find(
+    (s) => (s.operatorLastTickAt ?? 0) > 0,
+  );
   const tickStale = tickSession?.operatorStale === true;
   const tickAge = tickSession
     ? formatDuration(Math.max(0, Math.floor(Date.now() / 1000) - (tickSession.operatorLastTickAt ?? 0)))
@@ -1050,22 +1047,9 @@ export function QuakeTerminal() {
       >
         <QuakeSegments value={segment} onChange={setSegment} className="" />
         <div className="ml-auto flex min-w-0 items-center gap-2 truncate whitespace-nowrap">
-          {showPicker ? (
-            <select
-              aria-label="Operator workspace"
-              value={server ?? ""}
-              onChange={(e) => setPickerServer(e.target.value)}
-              className="bg-transparent text-text-secondary outline-none cursor-pointer"
-            >
-              {serverNames.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            server && <span className="text-text-secondary">{server}</span>
-          )}
+          <span className="text-text-secondary" data-testid="quake-terminal-host-label">
+            Host Operator · {DAEMON_SERVER}
+          </span>
           {agentState && (
             <span className="text-text-secondary" data-testid="quake-terminal-state">
               · {agentState}
@@ -1098,16 +1082,6 @@ export function QuakeTerminal() {
         >
           ⌖
         </button>
-        {server && target && (
-          <Control
-            variant="icon"
-            aria-label={OPEN_OPERATORS_BOARD_LABEL}
-            data-testid="quake-terminal-open-as-tab"
-            onClick={() => openOperatorsBoard({ server, windowId: target.window.windowId }, navigate)}
-          >
-            ⤢
-          </Control>
-        )}
         <button
           type="button"
           aria-label="Collapse quake terminal"
@@ -1117,25 +1091,54 @@ export function QuakeTerminal() {
           ▼
         </button>
       </div>
+      {segment !== "terminal" && (
+        <div
+          data-testid="quake-scope-filter"
+          role="group"
+          aria-label="Scope filter"
+          className="flex items-center gap-1 border-b border-border px-2 py-1 text-xs shrink-0"
+        >
+          <button
+            type="button"
+            disabled={!scopeWorkspace}
+            aria-pressed={effectiveScope === "current"}
+            data-testid="quake-scope-current"
+            onClick={() => setUserScopeChoice("current")}
+            className={controlClass({
+              variant: "toggle",
+              base: "rounded border px-2 py-0.5 text-[11px] font-mono disabled:opacity-40 disabled:cursor-not-allowed",
+              pressed: effectiveScope === "current",
+            })}
+          >
+            {scopeWorkspace ? `Current workspace (${scopeWorkspace})` : "Current workspace"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={effectiveScope === "all"}
+            data-testid="quake-scope-all"
+            onClick={() => setUserScopeChoice("all")}
+            className={controlClass({
+              variant: "toggle",
+              base: "rounded border px-2 py-0.5 text-[11px] font-mono",
+              pressed: effectiveScope === "all",
+            })}
+          >
+            All
+          </button>
+        </div>
+      )}
       {segment !== "terminal" ? (
         segment === "tasks" ? (
-          // One relay stream max per drawer: the TerminalClient is UNMOUNTED
-          // while Tasks shows. A row click navigates through the
-          // router to the window's terminal route and collapses the drawer
-          // explicitly — the outside-click collapse stands down for clicks
-          // inside the quake terminal's DOM, so the handler drives the
-          // machine to
-          // rest itself.
           <WatchedTasks
-            server={server ?? ""}
-            sessions={server ? (sessionsByServer.get(server) ?? []) : []}
-            onNavigate={(windowId) => {
-              if (!server) return;
+            server={scopeServer}
+            sessions={scopeServer === "all" ? [] : (sessionsByServer.get(scopeServer) ?? [])}
+            sessionsByServer={sessionsByServer}
+            hasHostOperator={target !== undefined}
+            onNavigate={(windowId, rowServer) => {
+              const destServer = rowServer ?? scopeWorkspace ?? DAEMON_SERVER;
               void navigate({
                 to: "/$server/$window",
-                params: { server, window: windowId },
-                // Empty search: the destination window resolves its own stored
-                // layout (the cross-server sidebar-select form).
+                params: { server: destServer, window: windowId },
                 search: {},
               });
               setQuakeMachineState("rest");
@@ -1143,26 +1146,26 @@ export function QuakeTerminal() {
             dense
           />
         ) : (
-          // Same one-relay-stream rule for Activity and the cron tabs (the
-          // keyed remount on switching back is cheap). The stale banner
-          // mounts above Activity only; an unresolved server renders the
-          // tab's own hint line.
           segment === "activity" ? (
             <>
-              <CronStaleBanner server={server ?? ""} />
-              <OperatorActivity server={server ?? ""} />
+              <CronStaleBanner server={scopeServer} />
+              <OperatorActivity server={scopeServer} />
             </>
           ) : (
-            <CronConsole server={server ?? ""} inline />
+            <CronConsole
+              server={scopeServer}
+              defaultCreateServer={scopeWorkspace ?? undefined}
+              inline
+            />
           )
         )
-      ) : target && server ? (
+      ) : target ? (
         <div className="flex-1 min-h-0 flex flex-col px-1 py-0.5">
           <TerminalClient
-            key={`${server}:${target.window.windowId}`}
+            key={`${DAEMON_SERVER}:${target.window.windowId}`}
             sessionName={target.sessionName}
             windowId={target.window.windowId}
-            server={server}
+            server={DAEMON_SERVER}
             wsRef={wsRef}
             focusRef={terminalFocusRef}
             registerFocus={false}
@@ -1170,59 +1173,40 @@ export function QuakeTerminal() {
           />
         </div>
       ) : (
-        // The operator-less body: the Start operator button is the on-screen
-        // door onto POST /api/operator/start; the hint line stays as the
-        // sub-line. Success needs no local transition — the SSE sessions
-        // payload carries the new operator window, `target` resolves, and
-        // this body unmounts; the pending state is released by the
-        // target-resolves effect above, not by this unmount (a 409
-        // operator_exists is the same outcome: the operator appeared under
-        // us). Any other failure re-arms the button and renders the server's
-        // message inline, for the server it was produced on.
         <div
           className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 px-4 text-xs"
           data-testid="quake-terminal-empty"
         >
-          {server && (
-            <Control
-              variant="wide"
-              data-testid="quake-terminal-start-operator"
-              disabled={startPending}
-              aria-busy={startPending}
-              onClick={() => {
-                if (startPending) return;
-                const requested = server;
-                const gen = ++startGenRef.current;
-                latestStartGenRef.current.set(requested, gen);
-                setStartPendingByServer((prev) =>
-                  new Map(prev).set(requested, { gen, startedAt: Date.now() }),
-                );
-                setStartError((prev) => (prev?.server === requested ? null : prev));
-                // The viewed window counts only when it lives on the server
-                // being started — the quake terminal's pinned/picked server
-                // can differ from the route's, and a window on another server
-                // is not where the operator will run.
-                startOperator(
-                  requested,
-                  routeServer === requested && routeWindow !== null ? routeWindow : undefined,
-                ).catch((err: unknown) => {
-                  if (err instanceof ApiError && err.code === "operator_exists") return;
-                  // An older attempt's late rejection: a newer click owns this
-                  // server's slot and its outcome is still pending.
-                  if (latestStartGenRef.current.get(requested) !== gen) return;
-                  setStartPendingByServer((prev) => withoutStartPending(prev, requested, gen));
-                  setStartError({
-                    server: requested,
-                    message: err instanceof Error ? err.message : "Operator start failed",
-                  });
+          <Control
+            variant="wide"
+            data-testid="quake-terminal-start-operator"
+            disabled={startPending}
+            aria-busy={startPending}
+            onClick={() => {
+              if (startPending) return;
+              const gen = ++startGenRef.current;
+              latestStartGenRef.current.set(DAEMON_SERVER, gen);
+              setStartPendingByServer((prev) =>
+                new Map(prev).set(DAEMON_SERVER, { gen, startedAt: Date.now() }),
+              );
+              setStartError((prev) => (prev?.server === DAEMON_SERVER ? null : prev));
+              const startSubject = routeServer ?? DAEMON_SERVER;
+              const viewedWin = routeServer && routeWindow !== null ? routeWindow : undefined;
+              startOperator(startSubject, viewedWin).catch((err: unknown) => {
+                if (err instanceof ApiError && err.code === "operator_exists") return;
+                if (latestStartGenRef.current.get(DAEMON_SERVER) !== gen) return;
+                setStartPendingByServer((prev) => withoutStartPending(prev, DAEMON_SERVER, gen));
+                setStartError({
+                  server: DAEMON_SERVER,
+                  message: err instanceof Error ? err.message : "Operator start failed",
                 });
-              }}
-            >
-              {startPending ? "starting…" : "Start operator"}
-            </Control>
-          )}
+              });
+            }}
+          >
+            {startPending ? "starting…" : "Start operator"}
+          </Control>
           <span className="text-text-secondary">{NO_OPERATOR_HINT}</span>
-          {startError !== null && startError.server === server && (
+          {startError !== null && startError.server === DAEMON_SERVER && (
             <span role="alert" data-testid="quake-terminal-start-error" className="text-signal-red">
               {startError.message}
             </span>
@@ -1460,7 +1444,7 @@ function QuakeCompose({
           />
           → operator
         </span>
-        <OperatorContextChip server={server} compact />
+        <OperatorContextChip server={server} compact showHostWide showRestore />
         <span className="ml-auto shrink-0 text-right text-text-secondary text-[10px]">
           {`Enter sends · ⇧Enter newline · ${composeInsertKeycap()} inserts · Esc back to terminal`}
         </span>
@@ -1573,25 +1557,34 @@ export function QuakeTerminalTongue() {
   const search = useSearch({ strict: false });
   const matches = useMatches();
   let routeWindow: string | null = null;
+  let onPlanRoute = false;
   for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as { window?: string };
-    if (typeof p.window === "string" && p.window.length > 0) {
+    const p = (matches[i]?.params ?? {}) as { window?: string; id?: string };
+    if (routeWindow === null && typeof p.window === "string" && p.window.length > 0) {
       routeWindow = p.window;
-      break;
+    }
+    if (typeof p.id === "string" && p.id.length > 0) {
+      onPlanRoute = true;
     }
   }
-  if (!isMobile || !target) return null;
+  if (!isMobile || !target || onPlanRoute) return null;
   // Window ids are server-scoped, so the operator-route check needs the
   // server to match too.
   const onOperatorRoute = routeServer === server && routeWindow === target.window.windowId;
   if (onOperatorRoute) {
     const onReturn = () => {
       if (server) {
-        const origin = resolveFromOrigin(search.from, routeWindow, sessionsByServer?.get(server) ?? []);
+        const origin = resolveFromOrigin(
+          search.from,
+          routeWindow,
+          sessionsByServer?.get(server) ?? [],
+          sessionsByServer,
+          routeServer,
+        );
         if (origin) {
           void navigate({
             to: "/$server/$window",
-            params: { server, window: origin.windowId },
+            params: { server: origin.server, window: origin.window.windowId },
             search: {},
           });
           return;

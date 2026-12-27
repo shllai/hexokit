@@ -64,7 +64,7 @@ describe("PinPopover cold start (zero boards)", () => {
     const input = screen.getByLabelText("Pin to new board");
     fireEvent.change(input, { target: { value: name } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(screen.getByText(`"${name}" is a built-in board`)).toBeInTheDocument();
+    expect(screen.getByText(`"${name}" is a reserved board name`)).toBeInTheDocument();
     expect(pin).not.toHaveBeenCalled();
   });
 

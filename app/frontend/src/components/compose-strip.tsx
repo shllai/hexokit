@@ -6,7 +6,7 @@ import { useFileUpload } from "@/hooks/use-file-upload";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { chordHintFor } from "@/lib/keybindings";
-import { ApiError, sendOperatorRequest, sendToWindow, type WindowSendMode } from "@/api/client";
+import { ApiError, DAEMON_SERVER, sendOperatorRequest, sendToWindow, type WindowSendMode } from "@/api/client";
 import { useToast } from "@/components/toast";
 import { controlClass } from "@/components/control";
 import { INPUT_FOCUS } from "@/components/controls";
@@ -395,8 +395,9 @@ function ComposeStripExpanded({
   const operatorChatServer =
     focused !== null &&
     chatChip.subject !== null &&
-    chatChip.subject.server === focused.server &&
-    chatChip.subject.windowId !== focused.windowId
+    (chatChip.subject.server === focused.server
+      ? chatChip.subject.windowId !== focused.windowId
+      : focused.server === DAEMON_SERVER)
       ? focused.server
       : null;
   // The header-row × fires the exact same toggle as the bottom-bar `>_` chip

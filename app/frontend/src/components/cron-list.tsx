@@ -35,9 +35,24 @@ import type { CronEntry } from "@/api/client";
  * An unresolvable server degrades to the quake terminal's absent/hint state
  * and fires no request.
  */
-export function CronList({ server, inline = false }: { server: string; inline?: boolean }) {
+export function CronList({
+  server,
+  inline = false,
+  defaultCreateServer,
+}: {
+  server: string;
+  inline?: boolean;
+  defaultCreateServer?: string;
+}) {
   const { entries } = useCronData(server);
-  return <CronListView server={server} entries={entries} inline={inline} />;
+  return (
+    <CronListView
+      server={server}
+      entries={entries}
+      inline={inline}
+      defaultCreateServer={defaultCreateServer}
+    />
+  );
 }
 
 /**
@@ -51,18 +66,25 @@ export function CronListView({
   server,
   entries,
   inline = false,
+  defaultCreateServer,
 }: {
   server: string;
   entries: CronEntry[];
   inline?: boolean;
+  defaultCreateServer?: string;
 }) {
-  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<{ id: string; server?: string } | null>(null);
   const [creating, setCreating] = useState(false);
 
-  const selectedEntry = selectedEntryId
-    ? entries.find((e) => e.id === selectedEntryId)
+  const selectedEntry = selectedTarget
+    ? entries.find(
+        (e) =>
+          e.id === selectedTarget.id &&
+          (!selectedTarget.server || !e.server || e.server === selectedTarget.server),
+      )
     : undefined;
 
+  const createServer = server !== "all" ? server : defaultCreateServer;
   const nowSeconds = Math.floor(Date.now() / 1000);
 
   const columns = useMemo<DataTableColumn<CronEntry>[]>(
@@ -73,7 +95,19 @@ export function CronListView({
         sortValue: cronEntryLabel,
         size: 200,
         minSize: 80,
-        cell: (entry) => cronEntryLabel(entry),
+        cell: (entry) => (
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            {server === "all" && entry.server && (
+              <span
+                data-testid="cron-entry-server"
+                className="shrink-0 rounded border border-border bg-bg-inset px-1 py-px text-[10px] font-mono text-text-secondary"
+              >
+                {entry.server}
+              </span>
+            )}
+            <span className="truncate">{cronEntryLabel(entry)}</span>
+          </span>
+        ),
       },
       {
         id: "target",
@@ -163,7 +197,7 @@ export function CronListView({
         },
       },
     ],
-    [nowSeconds],
+    [nowSeconds, server],
   );
 
   if (!server) {
@@ -185,9 +219,10 @@ export function CronListView({
       <div className="shrink-0 border-b border-border px-3 py-1.5 flex">
         <button
           type="button"
-          onClick={() => setCreating(true)}
+          disabled={!createServer}
+          onClick={() => createServer && setCreating(true)}
           data-testid="cron-list-new"
-          className={`rk-glint ${settingsButtonClass}`}
+          className={`rk-glint ${settingsButtonClass} disabled:opacity-40 disabled:cursor-not-allowed`}
         >
           + New entry
         </button>
@@ -212,7 +247,7 @@ export function CronListView({
             label="Cron List"
             columns={columns}
             rows={entries}
-            rowKey={(entry) => entry.id}
+            rowKey={(entry) => `${entry.server ?? ""}:${entry.id}`}
             initialSort={{ id: "next", desc: false }}
             dense={inline}
             cellClassName="coarse:min-h-[44px]"
@@ -221,11 +256,11 @@ export function CronListView({
               role: "button",
               tabIndex: 0,
               className: `cursor-pointer${isCronDimmed(entry) ? " opacity-50" : ""}`,
-              onClick: () => setSelectedEntryId(entry.id),
+              onClick: () => setSelectedTarget({ id: entry.id, server: entry.server }),
               onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  setSelectedEntryId(entry.id);
+                  setSelectedTarget({ id: entry.id, server: entry.server });
                 }
               },
             })}
@@ -234,13 +269,15 @@ export function CronListView({
       </div>
       {selectedEntry && (
         <CronEntryDetailSheet
-          server={server}
+          server={selectedEntry.server || server}
           entry={selectedEntry}
-          onClose={() => setSelectedEntryId(null)}
+          onClose={() => setSelectedTarget(null)}
           inline={inline}
         />
       )}
-      {creating && <CronCreateDialog server={server} onClose={() => setCreating(false)} />}
+      {creating && createServer && (
+        <CronCreateDialog server={createServer} onClose={() => setCreating(false)} />
+      )}
     </div>
   );
 }

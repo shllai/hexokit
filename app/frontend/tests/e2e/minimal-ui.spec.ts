@@ -322,7 +322,7 @@ test("Row 1 stays persistent across routes and StatusBar expands/collapses via â
   await expect(strip.getByTestId("new-split-caret")).toHaveText("+ New");
   await expect(page.locator("header")).toHaveCSS("height", "36px");
 
-  await page.goto("/board/operators");
+  await page.goto("/board/review");
   await expect(strip).toHaveCSS("height", "32px");
   await expect(strip.getByTestId("new-split-caret")).toHaveText("+ New");
   await expect(page.locator("header")).toHaveCSS("height", "36px");

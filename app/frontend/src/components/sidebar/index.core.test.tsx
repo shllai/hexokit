@@ -1409,7 +1409,7 @@ describe("Sidebar", () => {
   });
 
   describe("PLANS section & bound workspace header badge", () => {
-    it("mounts PLANS above BOARDS, removes boxed WORK plan cards, adds sibling ◈ badge on bound headers, and keeps FleetStrip + pinned operator rows", () => {
+    it("mounts PLANS above BOARDS, removes boxed WORK plan cards, adds sibling ◈ badge on bound headers, and omits retired FleetStrip + pinned operator rows", () => {
       localStorage.setItem("hexokit-panel-sessions-scope", "all");
       mockTopBarMode = {
         mode: "plan",
@@ -1536,9 +1536,10 @@ describe("Sidebar", () => {
         </ThemeProvider>,
       );
 
-      // FleetStrip and pinned operator row remain intact.
-      expect(screen.getByTestId("fleet-strip")).toBeInTheDocument();
-      expect(screen.getByText("operator")).toBeInTheDocument();
+      // Retired FleetStrip and pinned operator row are absent.
+      expect(screen.queryByTestId("fleet-strip")).toBeNull();
+      expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
+      expect(screen.queryByText("operator")).toBeNull();
 
       // PLANS section renders above BOARDS.
       const plansItem = screen.getByTestId("sidebar-plan-item-573761b6c268");

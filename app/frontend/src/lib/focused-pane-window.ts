@@ -19,7 +19,7 @@ import type { FocusedPane } from "@/contexts/focused-pane-context";
  * has not arrived yet).
  */
 export function resolveFocusedWindow(
-  sessions: ProjectSession[],
+  sessions: readonly ProjectSession[],
   windowId: string,
 ): WindowInfo | null {
   for (const session of sessions) {

@@ -4,7 +4,6 @@ import {
   buildQuakeTerminalAction,
   buildQuakeTerminalActivityAction,
   buildQuakeTerminalCronAction,
-  buildQuakeTerminalOpenOperatorsBoardAction,
   buildQuakeTerminalPinAction,
   buildQuakeTerminalResetSizeAction,
   buildQuakeTerminalTasksAction,
@@ -235,36 +234,6 @@ describe("buildQuakeTerminalPinAction", () => {
     expect(getQuakePinned()).toBe(false);
     expect(getQuakeMachineState()).toBe("open");
   });
-});
-
-describe("buildQuakeTerminalOpenOperatorsBoardAction", () => {
-  beforeEach(() => {
-    setQuakeMachineState("open");
-  });
-  afterEach(() => {
-    setQuakeMachineState("rest");
-    vi.restoreAllMocks();
-  });
-
-  it("is the chord-less palette twin of the header control", () => {
-    const action = buildQuakeTerminalOpenOperatorsBoardAction(
-      { server: "srv1", windowId: "@9" },
-      vi.fn(),
-    );
-    expect(action).toMatchObject({
-      id: "quake-terminal-open-as-tab",
-      label: "Operator: Open Operators board",
-    });
-    expect(action.shortcut).toBeUndefined();
-  });
-
-  it("onSelect opens the Operators board and rests the machine", () => {
-    const navigate = vi.fn();
-    buildQuakeTerminalOpenOperatorsBoardAction({ server: "srv1", windowId: "@9" }, navigate).onSelect();
-    expect(navigate).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "operators" } });
-    expect(getQuakeMachineState()).toBe("rest");
-  });
-
 });
 
 describe("buildOperatorStartAction", () => {

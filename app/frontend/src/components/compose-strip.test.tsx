@@ -2673,7 +2673,7 @@ describe("ComposeStrip operator chat lane", () => {
   it("a plain submit rides the templated chat lane at the subject window and clears the draft", async () => {
     mountOperatorRoute();
 
-    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: @5 "origin"');
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: srv/@5 "origin"');
     act(() => fireEvent.change(input(), { target: { value: "check the deploy" } }));
     await act(async () => {
       fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
@@ -2730,7 +2730,7 @@ describe("ComposeStrip operator chat lane", () => {
     mountOperatorRoute();
     navigateMock.mockReset();
 
-    fireEvent.click(screen.getByRole("button", { name: 'Back to @5 "origin"' }));
+    fireEvent.click(screen.getByRole("button", { name: 'Back to srv/@5 "origin"' }));
 
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/$server/$window",

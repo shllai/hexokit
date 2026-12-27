@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   listBoards,
   getBoard,
@@ -6,7 +6,6 @@ import {
   type BoardEntry,
 } from "@/api/boards";
 import { useSessionContext } from "@/contexts/session-context";
-import { BUILTIN_BOARDS, deriveRoleBoardEntries, deriveRoleBoardStats, type BuiltinBoard } from "@/lib/builtin-boards";
 
 /** Debounce window for coalescing rapid state-socket events into one re-fetch. */
 const REFETCH_DEBOUNCE_MS = 50;
@@ -36,25 +35,6 @@ function useBoardServers(enabled: boolean) {
     if (enabled) for (const { name } of servers) attachServer(name);
   }, [enabled, servers, attachServer]);
   return context;
-}
-
-export function useRoleBoardEntries(role: BuiltinBoard["role"] | undefined) {
-  const { servers, serversLoaded, sessionsByServer, sessionsReceivedByServer } =
-    useBoardServers(role !== undefined);
-  const entries = useMemo(
-    () => role ? deriveRoleBoardEntries(servers, sessionsByServer, role) : [],
-    [servers, sessionsByServer, role],
-  );
-  const isLoading = !serversLoaded || servers.some(({ name }) => !sessionsReceivedByServer.get(name));
-  return { entries, isLoading };
-}
-
-export function useBuiltinBoardSummaries() {
-  const { servers, sessionsByServer } = useBoardServers(true);
-  return useMemo(() => BUILTIN_BOARDS.map((board) => ({
-    ...board,
-    ...deriveRoleBoardStats(servers, sessionsByServer, board.role),
-  })), [servers, sessionsByServer]);
 }
 
 /**

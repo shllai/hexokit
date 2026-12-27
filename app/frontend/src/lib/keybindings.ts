@@ -297,8 +297,6 @@ export const DEFAULT_BINDINGS: readonly KeyBinding[] = [
   // stay live inside real text inputs — the compose strip is the motivating
   // focus home; the chords are modifier combos that never insert text.
   { actionId: "sidebar-toggle", code: "KeyS", tier: "shifted", macTier: "cmd", scope: "global", kind: "builtin", label: "Toggle sidebar", mapLabel: "sidebar", ignoreInputs: true },
-  { actionId: "board-switch-conductors", code: "KeyO", tier: "shifted", macTier: "cmd", scope: "global", kind: "builtin", label: "Toggle Conductors board", description: "enter or leave the Conductors board", mapLabel: "conductors", ignoreInputs: true },
-  { actionId: "board-switch-operators", code: "", tier: "shifted", macCode: "KeyO", scope: "global", kind: "builtin", label: "Toggle Operators board", description: "enter or leave the Operators board", mapLabel: "operators", ignoreInputs: true },
   // ⌘J/⇧Ctrl+J quake terminal — a chrome-level opener in the ⌘B
   // sidebar-toggle class. KeyJ carries no claim in any tier on either host:
   // ⌘J is page-interceptable in a mac browser (the ⌘L/⌘D class, per the
@@ -767,6 +765,8 @@ export function parseOverrides(raw: string | null): BindingOverrides {
     overrides["quake-terminal"] = overrides["operator-console"];
   }
   delete overrides["operator-console"];
+  delete overrides["board-switch-conductors"];
+  delete overrides["board-switch-operators"];
   return overrides;
 }
 

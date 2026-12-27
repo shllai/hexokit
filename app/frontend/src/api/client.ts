@@ -2906,6 +2906,7 @@ export interface CronWakeOn {
  *  timed one-shot `nextFire` equals `schedule.at` until the fire is logged,
  *  then it is absent. */
 export interface CronEntry {
+  server?: string;
   id: string;
   name?: string;
   /** Present (`"operator-loop"`) on the target-less operator-loop entry: it
@@ -2945,6 +2946,7 @@ export interface CronEntry {
  *  fired `once` entry is removed, and its line keeps the name) — empty for
  *  any other since-deleted entry. */
 export interface CronDelivery {
+  server?: string;
   ts: number;
   entry: string;
   name?: string;
@@ -3094,6 +3096,7 @@ export interface OperatorActivityRun {
  *  `trigger:<why>`), `outcome` the raw loop-line outcome ("" while the run is
  *  in flight), `rung` the backoff-ladder position at the line. */
 export interface OperatorActivityRow {
+  server?: string;
   ts: number;
   entry: string;
   reason: string;

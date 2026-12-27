@@ -22,7 +22,7 @@ export function useOperatorActivity(server: string): {
   refetch: () => void;
 } {
   const { sessionsByServer } = useSessionContext();
-  const sessions = sessionsByServer.get(server);
+  const sseSignal = server === "all" ? sessionsByServer : sessionsByServer.get(server);
   const [state, setState] = useState<{
     server: string;
     data: OperatorActivityResponse;
@@ -44,7 +44,7 @@ export function useOperatorActivity(server: string): {
     return () => {
       cancelled = true;
     };
-  }, [server, sessions, tick]);
+  }, [server, sseSignal, tick]);
 
   const refetch = useCallback(() => setTick((n) => n + 1), []);
   const live = server !== "" && state.server === server;

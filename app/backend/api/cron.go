@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"sort"
 	"time"
 
 	"hexokit/internal/cron"
@@ -31,6 +33,7 @@ import (
 // camelCase per the API convention (the on-disk YAML's snake_case never
 // crosses the HTTP edge).
 type cronEntryJSON struct {
+	Server        string           `json:"server,omitempty"`
 	ID            string           `json:"id"`
 	Name          string           `json:"name,omitempty"`
 	Run           string           `json:"run,omitempty"` // "operator-loop" for a target-less loop entry
@@ -160,6 +163,7 @@ const cronIdleRecheckTimeout = 5 * time.Second
 // the name the line itself carries (a one-shot's lines do — the tick removes
 // the entry after its fire) and is otherwise empty.
 type cronDeliveryJSON struct {
+	Server       string `json:"server,omitempty"`
 	TS           int64  `json:"ts"`
 	Entry        string `json:"entry"`
 	Name         string `json:"name,omitempty"`
@@ -251,9 +255,13 @@ const cronFactsTimeout = 5 * time.Second
 // {"entries": [], "deliveries": []} at 200, never a 404.
 func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
 	server := serverFromRequest(r)
-	dir, err := cron.DefaultDir()
+	dir, err := s.cronDir()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if server == serverAll {
+		s.handleCronListAll(w, r, dir)
 		return
 	}
 	entriesPath, err := cron.EntriesPath(dir, server)
@@ -303,6 +311,84 @@ func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
 		return runFiles.lookup(r.Context(), s.cronRunsDirFn, server, runID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "deliveries": cronDeliveriesToJSON(log, entries, runs)})
+}
+
+func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir string) {
+	slugs, err := listCronServerSlugs(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"entries":    []cronEntryJSON{},
+				"deliveries": []cronDeliveryJSON{},
+			})
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	now := s.now()
+	allEntries := []cronEntryJSON{}
+	allDeliveries := []cronDeliveryJSON{}
+
+	for _, srv := range slugs {
+		entriesPath, err := cron.EntriesPath(dir, srv)
+		if err != nil {
+			continue
+		}
+		entries, diags := cron.LoadEntries(entriesPath)
+		cronLogDiagnostics(srv, diags)
+
+		logPath, err := cron.LogPath(dir, srv)
+		if err != nil {
+			continue
+		}
+		log := cron.ReadLog(logPath)
+
+		facts := map[string]cron.TargetFacts{}
+		var recheckAt time.Time
+		if s.cronFactsFn != nil && len(entries) > 0 {
+			ctx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
+			gathered := s.cronFactsFn(ctx, srv, entries)
+			cancel()
+			facts = gathered.Targets
+			cronLogDiagnostics(srv, gathered.Diags)
+			recheckCtx, recheckCancel := context.WithTimeout(r.Context(), cronIdleRecheckTimeout)
+			recheckAt = operatorloop.IdleRecheck(recheckCtx, srv, gathered.LoopWindows)
+			recheckCancel()
+		}
+
+		for _, e := range entries {
+			f, ok := facts[e.ID]
+			if e.IsLoop() {
+				f = cron.TargetFacts{LoopRecheckAt: recheckAt}
+			} else if !ok {
+				f = cron.TargetFacts{Unresolved: "no target facts gathered"}
+			}
+			item := cronEntryToJSON(srv, e, cron.DeriveEntry(e, log, f, now), now)
+			item.Server = srv
+			allEntries = append(allEntries, item)
+		}
+
+		var runFiles cronRunFiles
+		runs := func(runID string) (string, string) {
+			return runFiles.lookup(r.Context(), s.cronRunsDirFn, srv, runID)
+		}
+		delivs := cronDeliveriesToJSON(log, entries, runs)
+		for i := range delivs {
+			delivs[i].Server = srv
+		}
+		allDeliveries = append(allDeliveries, delivs...)
+	}
+
+	sort.SliceStable(allDeliveries, func(i, j int) bool {
+		return allDeliveries[i].TS > allDeliveries[j].TS
+	})
+	if len(allDeliveries) > maxCronDeliveries {
+		allDeliveries = allDeliveries[:maxCronDeliveries]
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"entries": allEntries, "deliveries": allDeliveries})
 }
 
 // cronScheduleBody is the schedule field shape of the create and edit bodies:

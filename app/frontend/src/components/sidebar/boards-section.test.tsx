@@ -14,13 +14,8 @@ vi.mock("@tanstack/react-router", () => ({
 // hook boundary. useBoardListReorder (the drag hook under test for wiring) stays
 // REAL — it only touches @/api/boards on drag, which is mocked below.
 let mockBoards: { name: string; pinCount: number }[] = [];
-let mockBuiltins: { name: string; label: string; memberCount: number; activeCount?: number; waitingCount?: number }[] = [
-  { name: "conductors", label: "Conductors", memberCount: 0, activeCount: 0, waitingCount: 0 },
-  { name: "operators", label: "Operators", memberCount: 3, activeCount: 1, waitingCount: 0 },
-];
 vi.mock("@/hooks/use-boards", () => ({
   useBoards: () => ({ boards: mockBoards, isLoading: false, error: null }),
-  useBuiltinBoardSummaries: () => mockBuiltins,
 }));
 
 // API seam: pinWindow (drag-to-pin drop) and setBoardOrder (reorder write) are
@@ -46,8 +41,7 @@ vi.mock("@/components/toast", () => ({
   useToast: () => ({ addToast: addToastMock }),
 }));
 
-import { BoardsSection, FleetStrip } from "./boards-section";
-import { recordNonRoleBoardRoute, resetRoleBoardReturnTarget } from "@/lib/role-board-toggle";
+import { BoardsSection } from "./boards-section";
 
 /** A minimal mutable dataTransfer bag, mirroring index.test.tsx's
  *  makeDataTransfer. */
@@ -74,12 +68,7 @@ const BOARD_LIST_REORDER_MIME = "application/x-board-list-reorder";
 afterEach(() => {
   cleanup();
   mockPathname = "/board/review";
-  resetRoleBoardReturnTarget();
   mockBoards = [];
-  mockBuiltins = [
-    { name: "conductors", label: "Conductors", memberCount: 0, activeCount: 0, waitingCount: 0 },
-    { name: "operators", label: "Operators", memberCount: 3, activeCount: 1, waitingCount: 0 },
-  ];
   mockNavigate.mockClear();
   pinWindowMock.mockClear();
   setBoardOrderMock.mockClear();
@@ -102,63 +91,11 @@ describe("BoardsSection — reorder wiring", () => {
     expect(review).toHaveAttribute("draggable", "true");
   });
 
-  it("renders FleetStrip role pills with icons, status dots, member counts, and no drag handlers while BoardsSection lists only pinned boards", () => {
+  it("renders only user-pinned boards (no FleetStrip)", () => {
     mockBoards = [{ name: "review", pinCount: 1 }];
-    render(
-      <>
-        <FleetStrip />
-        <BoardsSection />
-      </>,
-    );
-    const fleetRows = screen.getByTestId("fleet-strip").querySelectorAll("li");
-    expect(Array.from(fleetRows).map((row) => row.textContent)).toEqual(["Conductors0", "Operators3"]);
-    expect(screen.getByTestId("conductor-icon")).toBeInTheDocument();
-    expect(screen.getByTestId("operator-headset-icon")).toBeInTheDocument();
-    expect(screen.getByTestId("fleet-dot-conductors")).toHaveClass("border-dashed");
-    expect(screen.getByTestId("fleet-dot-operators")).toHaveClass("bg-accent-green");
-
-    const operators = screen.getByRole("button", { name: "Operators, 3 members" });
-    expect(operators).not.toHaveAttribute("draggable");
-    const transfer = makeDataTransfer([WINDOW_DRAG_MIME]);
-    transfer.setData("application/json", JSON.stringify({ server: "default", windowId: "@1" }));
-    fireEvent.drop(operators, { dataTransfer: transfer });
-    expect(pinWindowMock).not.toHaveBeenCalled();
-
-    fireEvent.click(operators);
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "operators" } });
-  });
-
-  it("renders WaitingBadge and yellow waiting dot on FleetStrip when a role board has waiting members", () => {
-    mockBuiltins = [
-      { name: "conductors", label: "Conductors", memberCount: 1, activeCount: 0, waitingCount: 0 },
-      { name: "operators", label: "Operators", memberCount: 2, activeCount: 0, waitingCount: 1 },
-    ];
-    render(<FleetStrip />);
-    expect(screen.getByTestId("fleet-dot-conductors")).toHaveClass("bg-text-secondary");
-    expect(screen.getByTestId("fleet-dot-operators")).toHaveClass("bg-signal-yellow", "rk-waiting-halo");
-    expect(screen.getByTestId("waiting-badge")).toHaveTextContent("1");
-  });
-
-  it("shows tooltips with effective chords on FleetStrip pills and toggles back out when clicking the active role pill", () => {
-    render(<FleetStrip />);
-    const conductorsBtn = screen.getByRole("button", { name: "Conductors, 0 members" });
-    fireEvent.focus(conductorsBtn);
-    const tip = screen.getByRole("tooltip");
-    expect(tip).toHaveTextContent("Conductors");
-    expect(tip).toHaveTextContent("Shift+Ctrl+O");
-
-    // When already on /board/conductors, clicking the active Conductors pill exits back to the recorded non-role-board route.
-    cleanup();
-    mockPathname = "/board/conductors";
-    recordNonRoleBoardRoute({ to: "/$server/$window", params: { server: "work", window: "@2" } });
-    render(<FleetStrip />);
-    const activeConductors = screen.getByRole("button", { name: "Conductors, 0 members" });
-    expect(activeConductors).toHaveAttribute("aria-current", "page");
-    fireEvent.click(activeConductors);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "work", window: "@2" },
-    });
+    render(<BoardsSection />);
+    expect(screen.queryByTestId("fleet-strip")).toBeNull();
+    expect(screen.getByText("review")).toBeInTheDocument();
   });
 
   it("marks the active board's row with aria-current=page", () => {

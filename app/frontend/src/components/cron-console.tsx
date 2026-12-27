@@ -17,14 +17,22 @@ const SHEET_ANCHOR_TO_CONSOLE =
  * pass straight through (the desktop drawer mounts inline, the operator route
  * not).
  */
-export function CronConsole({ server, inline = false }: { server: string; inline?: boolean }) {
+export function CronConsole({
+  server,
+  inline = false,
+  defaultCreateServer,
+}: {
+  server: string;
+  inline?: boolean;
+  defaultCreateServer?: string;
+}) {
   return (
     <div className="relative flex-1 min-w-0 min-h-0 flex flex-col" data-testid="cron-console">
       <div
         className={`shrink-0 max-h-[40%] min-h-0 flex flex-col ${SHEET_ANCHOR_TO_CONSOLE}`}
         data-testid="cron-console-registry"
       >
-        <CronList server={server} inline={inline} />
+        <CronList server={server} inline={inline} defaultCreateServer={defaultCreateServer} />
       </div>
       <div
         className={`flex-1 min-h-0 flex flex-col border-t border-border ${SHEET_ANCHOR_TO_CONSOLE}`}

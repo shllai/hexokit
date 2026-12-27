@@ -450,3 +450,50 @@ describe("Check now", () => {
     await waitFor(() => expect(calls.wakes).toHaveLength(2));
   });
 });
+
+describe("OperatorActivity server=all mode", () => {
+  it("renders workspace pills, fetches run brief/log via row.server, and sends empty server on Check now", async () => {
+    const calls = installFetch({
+      activityFor: () => ({
+        server: "all",
+        in_flight: null,
+        rows: [
+          {
+            server: "ws-b",
+            ts: NOW - 10,
+            entry: "host",
+            reason: "wake",
+            outcome: "ran · ok · 5s",
+            rung: 0,
+            fire: RUN,
+            check: check({ items: 1 }),
+            run: { id: RUN, outcome: "ok", duration_s: 5, has_brief: true, has_log: true },
+          },
+          {
+            server: "_rk-host",
+            ts: NOW - 20,
+            entry: "host",
+            reason: "schedule",
+            outcome: "no change",
+            rung: 1,
+          },
+        ],
+      }),
+    });
+
+    renderActivity("all");
+    const pills = await screen.findAllByTestId("operator-activity-server");
+    expect(pills.map((p) => p.textContent)).toEqual(["ws-b", "_rk-host"]);
+
+    const rows = screen.getAllByTestId("operator-activity-row");
+    fireEvent.click(within(rows[0]).getByRole("button"));
+    expect(await screen.findByText("# the brief")).toBeInTheDocument();
+    expect(calls.files.sort()).toEqual([
+      `/api/operator/runs/ws-b/${RUN}/brief`,
+      `/api/operator/runs/ws-b/${RUN}/log`,
+    ]);
+
+    fireEvent.click(screen.getByTestId("operator-activity-check-now"));
+    await waitFor(() => expect(calls.wakes).toEqual([JSON.stringify({ server: "" })]));
+  });
+});

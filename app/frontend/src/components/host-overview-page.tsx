@@ -32,7 +32,7 @@ import { countWaitingInSessions } from "@/lib/waiting";
 import { HostMetrics } from "@/components/host-metrics";
 import { SystemCard } from "@/components/system-card";
 import { ExternalGlyph, ShieldGlyph } from "@/components/top-bar-icons";
-import { useBoards, useBuiltinBoardSummaries } from "@/hooks/use-boards";
+import { useBoards } from "@/hooks/use-boards";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { usePlanList } from "@/hooks/use-plan";
 import { useBoardListReorder } from "@/hooks/use-board-list-reorder";
@@ -267,7 +267,6 @@ export function HostOverviewPage() {
   }, [hostServices]);
 
   const { boards, isLoading: boardsLoading } = useBoards();
-  const builtins = useBuiltinBoardSummaries();
   const planQueue = usePlanQueue();
   const standalonePlans = usePlanList(planQueue === null, { includeUnbound: true });
   const plans = (planQueue ? (planQueue.plans ?? planQueue.boundPlans) : standalonePlans.plans) ?? [];
@@ -688,12 +687,9 @@ export function HostOverviewPage() {
                   : `${boards.length} board${boards.length !== 1 ? "s" : ""}`}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {[...builtins, ...orderedBoards].map((board) => {
-                  const builtin = "memberCount" in board;
-                  const drag = builtin ? undefined : getBoardTileProps(board.name);
+                {orderedBoards.map((board) => {
+                  const drag = getBoardTileProps(board.name);
                   const isDragSource = isBoardDragging && draggingBoardName === board.name;
-                  const count = builtin ? board.memberCount : board.pinCount;
-                  const noun = builtin ? "member" : "pin";
                   return (
                     <button
                       key={board.name}
@@ -702,10 +698,10 @@ export function HostOverviewPage() {
                       className={`bg-bg-card border border-border rounded p-4 text-left hover:border-text-secondary transition-colors min-h-[60px]${isDragSource ? " opacity-50" : ""}`}
                     >
                       <div className="text-text-primary font-medium text-sm">
-                        {builtin ? board.label : board.name}
+                        {board.name}
                       </div>
                       <div className="text-text-secondary text-xs mt-1">
-                        {count} {noun}{count !== 1 ? "s" : ""}
+                        {board.pinCount} pin{board.pinCount !== 1 ? "s" : ""}
                       </div>
                     </button>
                   );

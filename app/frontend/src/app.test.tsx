@@ -1564,25 +1564,13 @@ describe("desktop operator route and role boards", () => {
     localStorage.clear();
   });
 
-  it("lists role boards first in the terminal route command palette", async () => {
-    renderAt(["/srv/0"]);
-    await waitFor(() => expect(readRouteActions?.()
-      .filter(({ id }) => id.startsWith("board-switch-"))
-      .map(({ label }) => label).slice(0, 2)).toEqual([
-        "Board: Switch to Conductors", "Board: Switch to Operators",
-      ]));
-  });
+  it("renders NotFoundPage for retired role board routes /board/conductors and /board/operators", async () => {
+    renderAt(["/board/Conductors"]);
+    expect(await screen.findByText("Page not found")).toBeInTheDocument();
 
-  it("toggles into /board/conductors on Shift+Ctrl+O and back to the tab on a second press", async () => {
-    const router = renderAt(["/srv/0"]);
-    await screen.findByTestId("mock-surface-layout");
-    expect(router.state.location.href).toBe("/srv/0");
-
-    fireEvent.keyDown(window, { code: "KeyO", key: "O", ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(router.state.location.href).toBe("/board/conductors"));
-
-    fireEvent.keyDown(window, { code: "KeyO", key: "O", ctrlKey: true, shiftKey: true });
-    await waitFor(() => expect(router.state.location.href).toBe("/srv/0"));
+    cleanup();
+    renderAt(["/board/operators"]);
+    expect(await screen.findByText("Page not found")).toBeInTheDocument();
   });
 
   it("suppresses create-window and split-new-tab chords while a modal is open", async () => {
@@ -1616,27 +1604,6 @@ describe("desktop operator route and role boards", () => {
     fireEvent.keyDown(window, { code: "KeyY", key: "Y", ctrlKey: true, shiftKey: true });
     fireEvent.keyUp(window, { code: "KeyY", key: "Y" });
     await waitFor(() => expect(apiSpies.createWindow).toHaveBeenCalledTimes(1));
-  });
-
-  it("shows the Conductors start command as code after sessions have loaded", async () => {
-    renderAt(["/board/Conductors"]);
-    const code = await screen.findByText("xk conductor", { selector: "code" });
-    expect(code).toBeInTheDocument();
-    expect(code).toHaveClass("bg-bg-inset", "border", "border-border", "rounded");
-    expect(screen.getByText(/No Conductor is running/)).toBeInTheDocument();
-    expect(screen.queryByText(/No panes pinned/)).not.toBeInTheDocument();
-  });
-
-  it("waits to show empty-board help until the first payload arrives", async () => {
-    sessionsReceived = false;
-    try {
-      renderAt(["/board/conductors"]);
-      expect(await screen.findByRole("main")).toBeInTheDocument();
-      expect(screen.queryByText(/No Conductor is running/)).not.toBeInTheDocument();
-      expect(screen.queryByText(/No panes pinned/)).not.toBeInTheDocument();
-    } finally {
-      sessionsReceived = true;
-    }
   });
 
   it("renders the desktop operator route as a plain terminal without forced compose", async () => {

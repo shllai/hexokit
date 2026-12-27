@@ -356,4 +356,23 @@ describe("CronLog show loop toggle", () => {
     renderLog(SERVER);
     expect(await screen.findByTestId("cron-delivery-row-gone")).toBeInTheDocument();
   });
+
+  it("renders workspace pills on deliveries in server=all mode", async () => {
+    installFetch({
+      entries: [],
+      deliveries: [
+        {
+          server: "ws-a",
+          ts: NOW_SEC - 30,
+          entry: "a001",
+          name: "alpha job",
+          target: "%1",
+          reason: "schedule",
+          outcome: "delivered",
+        },
+      ],
+    });
+    renderLog("all");
+    expect(await screen.findByTestId("cron-delivery-server")).toHaveTextContent("ws-a");
+  });
 });

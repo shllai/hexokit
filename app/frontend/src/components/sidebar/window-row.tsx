@@ -49,7 +49,7 @@ import {
   selectCell,
   stepStage,
 } from "./marker-pad";
-import { CloseIcon, prGlyphIcon, ComposeIcon, HeadsetIcon, PopOutIcon } from "./icons";
+import { CloseIcon, prGlyphIcon, HeadsetIcon, PopOutIcon } from "./icons";
 import { tabPopoutLeaf, type TabPopoutSeam } from "@/lib/popout";
 import { PinIcon } from "@/components/pin-icon";
 import {
@@ -183,11 +183,6 @@ type WindowRowProps = {
    *  — the board-route sidebar, mobile, a shell without `windows.popout` —
    *  the row offers no popout. */
   tabPopout?: TabPopoutSeam;
-  /** Open the operator compose dialog (260822-wyn3). Identity-arg like its
-   *  siblings (the row binds the server). Optional (mirrors `onForkWindow`):
-   *  when omitted — ordinary window rows, the board-route sidebar — no compose
-   *  icon renders; only the pinned operator row's mount site passes it. */
-  onOperatorCompose?: (server: string) => void;
   /** Whether the server has an operator window — availability input for the
    *  flyout's Fix tab name row (the row itself carries the rest of the rule). */
   hasOperator?: boolean;
@@ -293,7 +288,6 @@ function WindowRowInner({
   onForkWindow,
   onFixTabName,
   tabPopout,
-  onOperatorCompose,
   hasOperator = false,
   operatorStale = false,
   operatorLastTickAt,
@@ -1233,19 +1227,6 @@ function WindowRowInner({
               </span>
             );
           })()}
-        {onOperatorCompose && (
-          <button
-            type="button"
-            aria-label="Compose task for operator"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOperatorCompose(srv);
-            }}
-            className="text-text-secondary hover:text-text-primary transition-opacity cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 px-0.5 min-w-[24px] min-h-[24px] flex items-center justify-center"
-          >
-            <ComposeIcon />
-          </button>
-        )}
         {/* Popped marker (fine pointers): while the tab's terminal is live in
             its own window, a persistent pop-out glyph left of the pin; a
             click focuses that window. Coarse pointers reach the same verbs

@@ -80,9 +80,12 @@ function renderPair(sessionsByServer?: Map<string, ProjectSession[]>) {
   return render(
     <StandaloneSessionContextProvider
       value={{
-        servers: [{ name: "srv1", sessionCount: 1 }],
+        servers: [
+          { name: "srv1", sessionCount: 1 },
+          { name: "rk-daemon", sessionCount: 1 },
+        ],
         serversLoaded: true,
-        sessionsByServer: sessionsByServer ?? new Map([["srv1", operatorSessions()]]),
+        sessionsByServer: sessionsByServer ?? new Map([["rk-daemon", operatorSessions()]]),
       }}
     >
       <QuakeLauncherFocusCapture />
@@ -192,9 +195,9 @@ describe("QuakeLauncher", () => {
 
   it("the probe copy drops every test id so the live button is the only match", () => {
     stubDesktop();
-    renderPair(new Map([["srv1", operatorSessions("active")]]));
+    renderPair(new Map([["rk-daemon", operatorSessions("active")]]));
     act(() =>
-      setOperatorComposeText("srv1", OPERATOR_TARGET, "draft"),
+      setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "draft"),
     );
     render(<QuakeLauncher routeServer={null} routeWindow={null} probe />);
 
@@ -208,12 +211,12 @@ describe("QuakeLauncher", () => {
     render(
       <StandaloneSessionContextProvider
         value={{
-          servers: [{ name: "srv1", sessionCount: 1 }],
+          servers: [{ name: "rk-daemon", sessionCount: 1 }],
           serversLoaded: true,
-          sessionsByServer: new Map([["srv1", operatorSessions("waiting")]]),
+          sessionsByServer: new Map([["rk-daemon", operatorSessions("waiting")]]),
         }}
       >
-        <QuakeLauncher routeServer="srv1" routeWindow="@9" />
+        <QuakeLauncher routeServer="rk-daemon" routeWindow="@9" />
       </StandaloneSessionContextProvider>,
     );
 
@@ -232,9 +235,9 @@ describe("QuakeLauncher", () => {
     render(
       <StandaloneSessionContextProvider
         value={{
-          servers: [{ name: "srv1", sessionCount: 1 }],
+          servers: [{ name: "srv1", sessionCount: 1 }, { name: "rk-daemon", sessionCount: 1 }],
           serversLoaded: true,
-          sessionsByServer: new Map([["srv1", operatorSessions()]]),
+          sessionsByServer: new Map([["rk-daemon", operatorSessions()]]),
         }}
       >
         <QuakeLauncher routeServer="srv1" routeWindow="@1" />
@@ -252,7 +255,7 @@ describe("QuakeLauncher", () => {
     ["idle", "bg-text-secondary"],
   ])("the glyph maps %s to its live-state dot color", (agentState, colorClass) => {
     stubDesktop();
-    renderPair(new Map([["srv1", operatorSessions(agentState)]]));
+    renderPair(new Map([["rk-daemon", operatorSessions(agentState)]]));
 
     const dot = screen.getByTestId("quake-launcher-state");
     expect(dot).toHaveAttribute("data-state", agentState);
@@ -286,7 +289,7 @@ describe("QuakeLauncher", () => {
 
   it("with no operator the click still opens the drawer (its Start-operator hint)", () => {
     stubDesktop();
-    renderPair(new Map([["srv1", [{ name: "main", windows: [win({})] }]]]));
+    renderPair(new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]));
 
     fireEvent.click(screen.getByTestId("quake-launcher"));
     expect(getQuakeMachineState()).toBe("open");
@@ -355,11 +358,12 @@ describe("QuakeLauncher", () => {
     outside.remove();
   });
 
-  it("the draft dot follows the shared store per server — the other server's launcher has none and it returns", () => {
+  it("the draft dot follows the singleton rk-daemon Host Operator store across workspace switches", () => {
     stubDesktop();
     const sessionsByServer = new Map([
-      ["a", operatorSessions()],
-      ["b", operatorSessions()],
+      ["a", [{ name: "main", windows: [win({ windowId: "@1" })] }]],
+      ["b", [{ name: "main", windows: [win({ windowId: "@2" })] }]],
+      ["rk-daemon", operatorSessions()],
     ]);
     const tree = (routeServer: string) => (
       <StandaloneSessionContextProvider
@@ -367,6 +371,7 @@ describe("QuakeLauncher", () => {
           servers: [
             { name: "a", sessionCount: 1 },
             { name: "b", sessionCount: 1 },
+            { name: "rk-daemon", sessionCount: 1 },
           ],
           serversLoaded: true,
           sessionsByServer,
@@ -377,31 +382,28 @@ describe("QuakeLauncher", () => {
     );
     const { rerender } = render(tree("a"));
     expect(screen.queryByTestId("quake-launcher-draft")).toBeNull();
-    act(() => setOperatorComposeText("a", OPERATOR_TARGET, "for a"));
+    act(() => setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "for host"));
     expect(screen.getByTestId("quake-launcher-draft")).toBeInTheDocument();
 
     rerender(tree("b"));
-    expect(screen.queryByTestId("quake-launcher-draft")).toBeNull();
-
-    rerender(tree("a"));
     expect(screen.getByTestId("quake-launcher-draft")).toBeInTheDocument();
 
     // Whitespace alone is not a draft.
-    act(() => setOperatorComposeText("a", OPERATOR_TARGET, "   "));
+    act(() => setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "   "));
     expect(screen.queryByTestId("quake-launcher-draft")).toBeNull();
   });
 
   it.each(["label", "glyph"] as const)("the %s form keeps the draft dot", (form) => {
     stubDesktop();
     renderPair();
-    act(() => setOperatorComposeText("srv1", OPERATOR_TARGET, "draft"));
+    act(() => setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "draft"));
     cleanup();
     render(
       <StandaloneSessionContextProvider
         value={{
-          servers: [{ name: "srv1", sessionCount: 1 }],
+          servers: [{ name: "rk-daemon", sessionCount: 1 }],
           serversLoaded: true,
-          sessionsByServer: new Map([["srv1", operatorSessions()]]),
+          sessionsByServer: new Map([["rk-daemon", operatorSessions()]]),
         }}
       >
         <QuakeLauncher routeServer={null} routeWindow={null} form={form} />
@@ -423,16 +425,16 @@ describe("QuakeLauncher", () => {
       expect(tooltipText(screen.getByTestId("quake-launcher"))).toMatch(/^Ask the operator \(.+\)$/);
     });
 
-    it("starts the operator when none resolves on the server", () => {
+    it("starts the operator when none resolves on rk-daemon", () => {
       stubDesktop();
-      renderPair(new Map([["srv1", [{ name: "main", windows: [win({})] }]]]));
+      renderPair(new Map([["rk-daemon", [{ name: "main", windows: [win({})] }]]]));
       expect(tooltipText(screen.getByTestId("quake-launcher"))).toMatch(/^Start the operator \(.+\)$/);
     });
 
     it("appends the unsent-draft note", () => {
       stubDesktop();
       renderPair();
-      act(() => setOperatorComposeText("srv1", OPERATOR_TARGET, "half-written"));
+      act(() => setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "half-written"));
       expect(tooltipText(screen.getByTestId("quake-launcher"))).toMatch(
         /^Ask the operator \(.+\) · unsent draft$/,
       );
@@ -451,7 +453,7 @@ describe("QuakeLauncher", () => {
   it("the chord engages from rest — the docked textarea focused with any draft, caret at its end", () => {
     stubDesktop();
     renderPair();
-    act(() => setOperatorComposeText("srv1", OPERATOR_TARGET, "half-written draft"));
+    act(() => setOperatorComposeText("rk-daemon", OPERATOR_TARGET, "half-written draft"));
 
     act(() => requestQuakeTerminal({ action: "toggle" }));
     expect(getQuakeMachineState()).toBe("open");

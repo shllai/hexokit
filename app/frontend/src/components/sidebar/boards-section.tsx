@@ -1,22 +1,15 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useBoards, useBuiltinBoardSummaries } from "@/hooks/use-boards";
+import { useBoards } from "@/hooks/use-boards";
 import { useBoardListReorder } from "@/hooks/use-board-list-reorder";
 import { usePinActions } from "@/hooks/use-pin-actions";
 import { pinWindow } from "@/api/boards";
 import { writeLastPinnedBoard } from "@/lib/last-pinned-board";
 import { parseDragSelectionKeys } from "@/lib/selection";
 import { batchToast, executeSelectionBatch } from "@/lib/palette/selection";
-import { builtinBoard } from "@/lib/builtin-boards";
-import { computeRoleBoardToggleTarget, type RoleBoardName } from "@/lib/role-board-toggle";
-import { chordHintFor } from "@/lib/keybindings";
-import { useKeybindings } from "@/hooks/use-keybindings";
 import { useActiveBoardName } from "@/hooks/use-active-board";
-import { Tip, TipGroup } from "@/components/tip";
 import { useToast } from "@/components/toast";
 import { PinIcon } from "@/components/pin-icon";
-import { WaitingBadge } from "@/components/waiting-badge";
-import { ConductorIcon, HeadsetIcon } from "./icons";
 import { CollapsiblePanel } from "./collapsible-panel";
 
 /** Marker MIME the window-row drag start (sidebar/index.tsx) sets alongside
@@ -32,90 +25,6 @@ function boardRowClass(active: boolean) {
       ? "bg-bg-chrome-raised text-text-primary font-medium"
       : "text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised"
   }`;
-}
-
-function fleetPillClass(active: boolean) {
-  return `w-full flex items-center justify-between gap-1 px-1.5 py-0.5 rounded border text-left transition-colors min-h-[26px] coarse:min-h-[36px] ${
-    active
-      ? "bg-accent-green/15 border-accent-green text-text-primary font-medium"
-      : "bg-bg-card border-border text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised"
-  }`;
-}
-
-function fleetDotClass(memberCount: number, activeCount = 0, waitingCount = 0) {
-  if (waitingCount > 0) {
-    return "w-[7px] h-[7px] rounded-full shrink-0 bg-signal-yellow rk-waiting-halo";
-  }
-  if (activeCount > 0) {
-    return "w-[7px] h-[7px] rounded-full shrink-0 bg-accent-green";
-  }
-  if (memberCount > 0) {
-    return "w-[7px] h-[7px] rounded-full shrink-0 bg-text-secondary";
-  }
-  return "w-[7px] h-[7px] rounded-full shrink-0 border border-dashed border-text-secondary/60";
-}
-
-/**
- * Always-on 2-column command strip for the built-in `Conductors` and
- * `Operators` role boards, rendered as the first desktop row of `Sidebar`
- * (`33px` tall so the `border-t-[3px]` of the section below aligns with the
- * `>_ Terminal` tile header's `h-[35px] border-b-[3px]`) so collapsing or
- * hiding `BoardsSection` never hides the fleet views.
- */
-export function FleetStrip() {
-  const builtins = useBuiltinBoardSummaries();
-  const navigate = useNavigate();
-  const activeBoardName = useActiveBoardName();
-  const { bindings, host } = useKeybindings();
-
-  return (
-    <TipGroup>
-      <ul
-        data-testid="fleet-strip"
-        className="grid grid-cols-2 gap-1 px-1.5 h-[33px] coarse:h-auto coarse:py-1 items-center shrink-0"
-      >
-        {builtins.map((board) => {
-          const { name, label, memberCount } = board;
-          const activeCount = "activeCount" in board && typeof board.activeCount === "number" ? board.activeCount : 0;
-          const waitingCount = "waitingCount" in board && typeof board.waitingCount === "number" ? board.waitingCount : 0;
-          const isActive = activeBoardName !== null && builtinBoard(activeBoardName)?.name === name;
-          const chord = chordHintFor(`board-switch-${name}`, bindings, host.platform);
-          return (
-            <li key={name} className="min-w-0">
-              <Tip label={label} kbd={chord}>
-                <button
-                  type="button"
-                  onClick={() => navigate(computeRoleBoardToggleTarget(name as RoleBoardName, activeBoardName))}
-                  aria-current={isActive ? "page" : undefined}
-                  aria-label={`${label}, ${memberCount} ${memberCount === 1 ? "member" : "members"}`}
-                  className={fleetPillClass(isActive)}
-                >
-                  <span className="flex items-center gap-1 min-w-0">
-                    <span
-                      data-testid={`fleet-dot-${name}`}
-                      aria-hidden="true"
-                      className={fleetDotClass(memberCount, activeCount, waitingCount)}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={`shrink-0 inline-flex ${name === "conductors" ? "text-signal-purple" : ""}`}
-                    >
-                      {name === "conductors" ? <ConductorIcon /> : <HeadsetIcon />}
-                    </span>
-                    <span className="truncate text-xs">{label}</span>
-                  </span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    {waitingCount > 0 ? <WaitingBadge count={waitingCount} /> : null}
-                    <span className="text-xs text-text-secondary shrink-0 tabular-nums">{memberCount}</span>
-                  </span>
-                </button>
-              </Tip>
-            </li>
-          );
-        })}
-      </ul>
-    </TipGroup>
-  );
 }
 
 export function BoardsSection({

@@ -264,17 +264,17 @@ describe("TopBar", () => {
       expect(screen.queryByLabelText("Switch hierarchy")).not.toBeInTheDocument();
     });
 
-    it("shows title case for built-in board headings and switch targets", () => {
+    it("renders board headings and switch targets verbatim", () => {
       renderTopBar({
         mode: "board",
         currentWindow: null,
-        boardName: "OPERATORS",
-        boards: [{ name: "conductors" }, { name: "operators" }, { name: "review" }],
+        boardName: "review",
+        boards: [{ name: "main" }, { name: "review" }],
       });
-      expect(screen.getByLabelText("Board Operators")).toBeInTheDocument();
+      expect(screen.getByLabelText("Board review")).toBeInTheDocument();
       fireEvent.click(screen.getByLabelText("Switch board"));
       expect(screen.getAllByRole("menuitem").slice(1).map((item) => item.textContent?.replace("✓", "").trim()))
-        .toEqual(["Conductors", "Operators", "review"]);
+        .toEqual(["main", "review"]);
     });
 
     it("renders `Workspace: <server>` display heading (no rename) in server mode", () => {

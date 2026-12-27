@@ -265,4 +265,30 @@ describe("CronList", () => {
     expect(screen.getByTestId("cron-list-unresolved")).toHaveTextContent("no workspace resolved");
     expect(stub).not.toHaveBeenCalled();
   });
+
+  it("renders workspace pills in server=all mode and routes entry detail sheet to entry.server", async () => {
+    installFetch({
+      entries: [
+        {
+          server: "ws-b",
+          id: "b001",
+          name: "beta job",
+          schedule: { kind: "every", interval: "5m" },
+          target: { kind: "session", session: "s2" },
+          payload: "ping",
+          lastFired: 0,
+          nextFire: NOW_SEC + 120,
+        },
+      ],
+      deliveries: [],
+    });
+    render(
+      <StandaloneSessionContextProvider value={{ currentServer: null }}>
+        <CronList server="all" defaultCreateServer="ws-b" />
+      </StandaloneSessionContextProvider>,
+    );
+    expect(await screen.findByTestId("cron-entry-server")).toHaveTextContent("ws-b");
+    fireEvent.click(screen.getByTestId("cron-list-row-b001"));
+    expect(await screen.findByRole("dialog", { name: "Cron entry beta job" })).toBeInTheDocument();
+  });
 });

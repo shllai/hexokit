@@ -169,9 +169,6 @@ type RenderOpts = {
   onSelectWindow?: (server: string, session: string, windowId: string) => void;
   /** Override the Sidebar's onCreateWindow prop. */
   onCreateWindow?: (server: string, session: string) => void;
-  /** Wire the operator placeholder row's activation handler (the shell's
-   *  drawer opener) — absent ⇒ no placeholder renders (the board route). */
-  onOperatorPlaceholder?: (server: string) => void;
   onToggleSplitTab?: (server: string, windowId: string) => void;
   onSplitSelection?: (server: string, keys: string[]) => void;
   attachServer?: (name: string) => void;
@@ -227,7 +224,6 @@ function sidebarTree(opts: RenderOpts = {}) {
                         onWindowMarkerChange={opts.onWindowMarkerChange}
                         onKillServer={opts.onKillServer ?? vi.fn()}
                         agentPresetControls={opts.agentPresetControls}
-                        onOperatorPlaceholder={opts.onOperatorPlaceholder}
                         onToggleSplitTab={opts.onToggleSplitTab}
                         onSplitSelection={opts.onSplitSelection}
                       />
@@ -3555,10 +3551,7 @@ describe("Sidebar — desktop selected-row autoscroll (nris)", () => {
   });
 });
 
-describe("Sidebar — operator pinned row (260813-ifya)", () => {
-  // A window carrying `role: "operator"` (the `@rk_win_role` option) is pinned at
-  // the top of its server group's session area — MOVED out of its session
-  // group (rendered exactly once), with no badge/chrome, and not draggable.
+describe("Sidebar — retired per-workspace operator pinned rows and hidden sessions", () => {
   const OPERATOR_SESSIONS: ProjectSession[] = [
     {
       name: "main",
@@ -3570,347 +3563,6 @@ describe("Sidebar — operator pinned row (260813-ifya)", () => {
     },
   ];
 
-  function renderOperatorSidebar(opts: RenderOpts = {}) {
-    return renderSidebar({
-      currentServer: "primary",
-      sessionsByServer: new Map([
-        ["primary", OPERATOR_SESSIONS],
-        ["alpha", []],
-        ["beta", []],
-      ]),
-      ...opts,
-    });
-  }
-
-  function rowByKey(key: string): HTMLElement | null {
-    return document.querySelector(`[role="tree"] [data-row-key="${key}"]`);
-  }
-
-  it("pins the operator window's row above all session groups, rendered exactly once", () => {
-    renderOperatorSidebar();
-
-    // Exactly one row for the operator window in the whole tree (move, not copy).
-    const rows = document.querySelectorAll('[role="tree"] [data-row-key="primary:@1"]');
-    expect(rows).toHaveLength(1);
-
-    // The pinned row paints BEFORE the session group wrapper (directly under
-    // the group content's top, above all session groups).
-    const sessionGroup = document.querySelector('[data-session-group="main"]')!;
-    expect(
-      rows[0].compareDocumentPosition(sessionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it("excludes the operator window from its session group's rows (one fewer row)", () => {
-    renderOperatorSidebar();
-
-    const sessionGroup = document.querySelector('[data-session-group="main"]')!;
-    const inGroup = Array.from(sessionGroup.querySelectorAll("[data-row-key]")).map((el) =>
-      el.getAttribute("data-row-key"),
-    );
-    expect(inGroup).toEqual(["primary:@0", "primary:@2"]);
-  });
-
-  it("renders the pinned row with the window name only (no session prefix)", () => {
-    renderOperatorSidebar();
-    const pinned = rowByKey("primary:@1")!;
-    // The row's name span carries just the window name.
-    const nameSpan = pinned.querySelector("button .truncate")!;
-    expect(nameSpan).toHaveTextContent(/^operator$/);
-  });
-
-  it("renders no pinned row or placeholder when no window carries the role", () => {
-    // Default fixture (PRIMARY_SESSIONS) has no role field.
-    renderSidebar({ currentServer: "primary" });
-
-    // One window row total, and the group content's FIRST child is the session
-    // group wrapper itself — no placeholder/wrapper element above it.
-    expect(document.querySelectorAll('[role="tree"] [data-row-key^="primary:@"]')).toHaveLength(1);
-    const content = document.querySelector('[data-session-group="main"]')!.parentElement!;
-    expect(content.firstElementChild).toBe(
-      document.querySelector('[data-session-group="main"]'),
-    );
-  });
-
-  it("is not draggable, while ordinary session-group rows stay draggable", () => {
-    renderOperatorSidebar();
-
-    expect(rowByKey("primary:@1")).toHaveAttribute("draggable", "false");
-    expect(rowByKey("primary:@0")).toHaveAttribute("draggable", "true");
-  });
-
-  it("participates in roving tabindex as the first row of the group", () => {
-    renderOperatorSidebar();
-
-    // Initial tab stop is the pinned row (it leads the group's visible rows).
-    const tabbable = Array.from(
-      document.querySelectorAll('[role="tree"] [role="treeitem"][tabindex="0"]'),
-    );
-    expect(tabbable).toHaveLength(1);
-    expect(tabbable[0]).toBe(rowByKey("primary:@1"));
-
-    // ArrowDown walks past it into the session row, exactly like any other row.
-    const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); });
-    expect(rowByKey("primary:@1")).toHaveAttribute("tabindex", "-1");
-    const sessionRow = document.querySelector('[data-session-row="primary:main"]') ??
-      document.querySelector('[role="treeitem"][tabindex="0"]');
-    expect(sessionRow).not.toBeNull();
-    expect(sessionRow).toHaveAttribute("tabindex", "0");
-  });
-
-  it("hides the pinned row when its server group is collapsed (no floating orphan)", () => {
-    // Collapse the primary group via its persisted key (scope defaults to ALL,
-    // so per-server collapse applies — the current server is not force-open).
-    localStorage.setItem("hexokit-panel-sessions-primary", "false");
-    renderOperatorSidebar();
-
-    expect(
-      screen.getByRole("button", { name: /Expand primary groups/ }),
-    ).toHaveAttribute("aria-expanded", "false");
-    expect(rowByKey("primary:@1")).toBeNull();
-
-    // Expanding the group brings the pinned row back.
-    fireEvent.click(screen.getByRole("button", { name: /Expand primary groups/ }));
-    expect(rowByKey("primary:@1")).not.toBeNull();
-  });
-
-  it("keeps the pinned row visible when its HOME SESSION is collapsed", () => {
-    // The row no longer lives inside the session group, so per-session
-    // collapse does not hide it (the group renders zero window rows).
-    // No-current-window route state: the CURRENT session would render
-    // expanded despite its exception (derived expand), defeating the fold
-    // this test needs.
-    localStorage.setItem(SESSION_COLLAPSED_STORAGE_KEY, JSON.stringify({ "primary:main": true }));
-    renderOperatorSidebar({ currentSession: null, currentWindowId: null });
-
-    expect(rowByKey("primary:@1")).not.toBeNull();
-    expect(rowByKey("primary:@0")).toBeNull();
-    expect(rowByKey("primary:@2")).toBeNull();
-  });
-
-  it("pins at the top of a non-current server's group on the multi-server tree", () => {
-    renderSidebar({
-      currentServer: "primary",
-      sessionsByServer: new Map([
-        ["primary", PRIMARY_SESSIONS],
-        [
-          "alpha",
-          [
-            {
-              name: "ops",
-              windows: [
-                { index: 0, windowId: "@0", name: "worker", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0 },
-                { index: 1, windowId: "@1", name: "operator", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0, role: "operator" },
-              ],
-            },
-          ],
-        ],
-        ["beta", []],
-      ]),
-    });
-
-    // Alpha's group starts collapsed on the ALL tree; open it.
-    fireEvent.click(screen.getByRole("button", { name: /Expand alpha groups/ }));
-
-    const rows = document.querySelectorAll('[role="tree"] [data-row-key="alpha:@1"]');
-    expect(rows).toHaveLength(1);
-    const sessionGroup = document.querySelector('[data-session-group="ops"]')!;
-    expect(
-      rows[0].compareDocumentPosition(sessionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    // Excluded from its session group there too.
-    const inGroup = Array.from(sessionGroup.querySelectorAll("[data-row-key]")).map((el) =>
-      el.getAttribute("data-row-key"),
-    );
-    expect(inGroup).toEqual(["alpha:@0"]);
-  });
-
-  it("clicking the pinned row selects its operator window without dispatching the quake terminal", () => {
-    const onSelectWindow = vi.fn();
-    const onQuakeRequest = vi.fn();
-    renderOperatorSidebar({ onSelectWindow });
-    document.addEventListener(QUAKE_TERMINAL_EVENT, onQuakeRequest);
-
-    fireEvent.click(rowByKey("primary:@1")!.querySelector("button")!);
-    document.removeEventListener(QUAKE_TERMINAL_EVENT, onQuakeRequest);
-
-    expect(onSelectWindow).toHaveBeenCalledWith("primary", "main", "@1");
-    expect(onQuakeRequest).not.toHaveBeenCalled();
-  });
-
-  it("Enter/Space on the pinned row selects its operator window without dispatching the quake terminal", () => {
-    const onSelectWindow = vi.fn();
-    const onQuakeRequest = vi.fn();
-    renderOperatorSidebar({ onSelectWindow });
-    document.addEventListener(QUAKE_TERMINAL_EVENT, onQuakeRequest);
-
-    // Walk the roving cursor onto the pinned row (it leads the group's rows,
-    // one ArrowUp from the session row).
-    const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowUp" }); });
-    expect(rowByKey("primary:@1")).toHaveAttribute("tabindex", "0");
-
-    act(() => { fireEvent.keyDown(tree, { key: "Enter" }); });
-    expect(onSelectWindow).toHaveBeenCalledWith("primary", "main", "@1");
-    expect(onQuakeRequest).not.toHaveBeenCalled();
-
-    onSelectWindow.mockClear();
-    act(() => { fireEvent.keyDown(tree, { key: " " }); });
-    document.removeEventListener(QUAKE_TERMINAL_EVENT, onQuakeRequest);
-
-    expect(onSelectWindow).toHaveBeenCalledWith("primary", "main", "@1");
-    expect(onQuakeRequest).not.toHaveBeenCalled();
-  });
-
-  it("renders the note pulse line under the pinned row when @rk_win_note is set", () => {
-    renderOperatorSidebar({
-      sessionsByServer: new Map([
-        [
-          "primary",
-          [
-            {
-              name: "main",
-              windows: [
-                { index: 1, windowId: "@1", name: "operator", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0, role: "operator", note: "watching deploys", noteEpoch: Math.floor(Date.now() / 1000) },
-              ],
-            },
-          ],
-        ],
-        ["alpha", []],
-        ["beta", []],
-      ]),
-    });
-
-    const pulse = screen.getByTestId("operator-note-pulse");
-    expect(pulse).toHaveTextContent("watching deploys");
-    // The pulse renders under the pinned row, not above it.
-    const row = rowByKey("primary:@1")!;
-    expect(row.compareDocumentPosition(pulse) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("renders no pulse line (and reserves no space) when no note is set", () => {
-    renderOperatorSidebar();
-    expect(screen.queryByTestId("operator-note-pulse")).toBeNull();
-  });
-});
-
-describe("Sidebar — operator placeholder row", () => {
-  // No window on the server carries `role: "operator"` (PRIMARY_SESSIONS has
-  // no role field): the pinned slot renders the placeholder — but only when
-  // the shell wired `onOperatorPlaceholder`.
-  const OPERATOR_CARRIER: ProjectSession[] = [
-    {
-      name: "main",
-      windows: [
-        { index: 0, windowId: "@0", name: "shell", worktreePath: "~/a", activity: "idle", isActiveWindow: true, activityTimestamp: 0 },
-        { index: 1, windowId: "@1", name: "operator", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0, role: "operator" },
-      ],
-    },
-  ];
-
-  it("renders the placeholder in the pinned slot when wired, nothing when not", () => {
-    renderSidebar({ onOperatorPlaceholder: vi.fn() });
-
-    const placeholder = screen.getByTestId("operator-placeholder-row");
-    expect(placeholder).toHaveTextContent("operator");
-    expect(placeholder).toHaveTextContent("not running");
-    expect(placeholder).toHaveAttribute("role", "treeitem");
-    expect(placeholder).toHaveAttribute("aria-selected", "false");
-    expect(placeholder).toHaveAttribute("draggable", "false");
-    // It paints BEFORE the first session group wrapper — the pinned slot.
-    const sessionGroup = document.querySelector('[data-session-group="main"]')!;
-    expect(
-      placeholder.compareDocumentPosition(sessionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    cleanup();
-    renderSidebar();
-    expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
-  });
-
-  it("calls the handler with the server on pointer click", () => {
-    const onOperatorPlaceholder = vi.fn();
-    renderSidebar({ onOperatorPlaceholder });
-
-    fireEvent.click(screen.getByTestId("operator-placeholder-row"));
-
-    expect(onOperatorPlaceholder).toHaveBeenCalledWith("primary");
-  });
-
-  it("leads the group's roving order and activates on Enter through the tree path", () => {
-    const onOperatorPlaceholder = vi.fn();
-    renderSidebar({ onOperatorPlaceholder });
-
-    // The placeholder is the group's first tab stop.
-    const tabbable = Array.from(
-      document.querySelectorAll('[role="tree"] [role="treeitem"][tabindex="0"]'),
-    );
-    expect(tabbable).toHaveLength(1);
-    expect(tabbable[0]).toBe(screen.getByTestId("operator-placeholder-row"));
-
-    // Enter on the roving row activates the handler — not window navigation.
-    const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "Enter" }); });
-    expect(onOperatorPlaceholder).toHaveBeenCalledWith("primary");
-
-    // ArrowDown walks past it into the session row, like any other row.
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); });
-    expect(screen.getByTestId("operator-placeholder-row")).toHaveAttribute("tabindex", "-1");
-  });
-
-  it("is excluded from the multi-select registry (x is a no-op on it)", () => {
-    renderSidebar({ onOperatorPlaceholder: vi.fn() });
-
-    const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "x" }); });
-
-    expect(screen.queryByTestId("selection-bar")).toBeNull();
-  });
-
-  it("ArrowRight treats the placeholder as a leaf — no phantom collapse entry", () => {
-    renderSidebar({ onOperatorPlaceholder: vi.fn() });
-
-    const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowRight" }); });
-
-    // A session-shaped ArrowRight would persist "primary:operator-placeholder".
-    expect(localStorage.getItem(SESSION_COLLAPSED_STORAGE_KEY)).toBeNull();
-    // Focus never moved off the placeholder.
-    expect(screen.getByTestId("operator-placeholder-row")).toHaveAttribute("tabindex", "0");
-  });
-
-  it("swaps to the ordinary pinned row once a carrier appears (no animation, no overlap)", () => {
-    const view = renderSidebar({ onOperatorPlaceholder: vi.fn() });
-    expect(screen.getByTestId("operator-placeholder-row")).toBeInTheDocument();
-
-    rerenderSidebar(view.rerender, {
-      onOperatorPlaceholder: vi.fn(),
-      sessionsByServer: new Map([
-        ["primary", OPERATOR_CARRIER],
-        ["alpha", []],
-        ["beta", []],
-      ]),
-    });
-
-    expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
-    expect(
-      document.querySelectorAll('[role="tree"] [data-row-key="primary:@1"]'),
-    ).toHaveLength(1);
-  });
-
-  it("hides with its server group when the group is collapsed", () => {
-    localStorage.setItem("hexokit-panel-sessions-primary", "false");
-    renderSidebar({ onOperatorPlaceholder: vi.fn() });
-
-    expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
-  });
-});
-
-describe("Sidebar — hidden operator-home sessions (skcr)", () => {
-  // A session carrying `hidden: true` (the backend's content-conditional
-  // `_rk-operator` marker — every window operator) is excluded from the
-  // SESSIONS groups while its windows still source the pinned operator row.
   const HIDDEN_SESSIONS: ProjectSession[] = [
     {
       name: "work",
@@ -3928,91 +3580,40 @@ describe("Sidebar — hidden operator-home sessions (skcr)", () => {
     },
   ];
 
-  function renderHiddenSidebar(opts: RenderOpts = {}) {
-    return renderSidebar({
+  it("does not pin role=operator windows above session groups and keeps no placeholder or note pulse", () => {
+    renderSidebar({
+      currentServer: "primary",
+      sessionsByServer: new Map([
+        ["primary", OPERATOR_SESSIONS],
+        ["alpha", []],
+        ["beta", []],
+      ]),
+    });
+
+    expect(screen.queryByTestId("fleet-strip")).toBeNull();
+    expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
+    expect(screen.queryByTestId("operator-note-pulse")).toBeNull();
+
+    const sessionGroup = document.querySelector('[data-session-group="main"]')!;
+    const inGroup = Array.from(sessionGroup.querySelectorAll("[data-row-key]")).map((el) =>
+      el.getAttribute("data-row-key"),
+    );
+    expect(inGroup).toEqual(["primary:@0", "primary:@1", "primary:@2"]);
+  });
+
+  it("filters hidden _rk-operator sessions from WORK while keeping visible sessions", () => {
+    renderSidebar({
       currentServer: "primary",
       sessionsByServer: new Map([
         ["primary", HIDDEN_SESSIONS],
         ["alpha", []],
         ["beta", []],
       ]),
-      ...opts,
     });
-  }
-
-  function rowByKey(key: string): HTMLElement | null {
-    return document.querySelector(`[role="tree"] [data-row-key="${key}"]`);
-  }
-
-  it("renders no session group for the hidden session, but keeps the visible ones", () => {
-    renderHiddenSidebar();
 
     expect(document.querySelector('[data-session-group="_rk-operator"]')).toBeNull();
     expect(document.querySelector('[data-session-group="work"]')).not.toBeNull();
-  });
-
-  it("still sources the pinned operator row from the hidden session's window", () => {
-    renderHiddenSidebar();
-
-    const rows = document.querySelectorAll('[role="tree"] [data-row-key="primary:@1"]');
-    expect(rows).toHaveLength(1);
-    // The pinned row paints above the remaining (visible) session group.
-    const sessionGroup = document.querySelector('[data-session-group="work"]')!;
-    expect(
-      rows[0].compareDocumentPosition(sessionGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-
-  it("leads roving order with the pinned row, followed by the visible session row", () => {
-    renderHiddenSidebar();
-
-    const tabbable = Array.from(
-      document.querySelectorAll('[role="tree"] [role="treeitem"][tabindex="0"]'),
-    );
-    expect(tabbable).toHaveLength(1);
-    expect(tabbable[0]).toBe(rowByKey("primary:@1"));
-
-    // ArrowDown walks from the pinned row onto the visible session row — the
-    // hidden session contributes no row to the walk.
-    const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); });
-    expect(rowByKey("primary:@1")).toHaveAttribute("tabindex", "-1");
-    const sessionRow = document.querySelector('[data-session-row="primary:work"]') ??
-      document.querySelector('[role="treeitem"][tabindex="0"]');
-    expect(sessionRow).not.toBeNull();
-    expect(sessionRow).toHaveAttribute("tabindex", "0");
-  });
-
-  it("keeps a mixed (not hidden) _rk-operator session visible, with the operator row pinned only", () => {
-    renderSidebar({
-      currentServer: "primary",
-      sessionsByServer: new Map([
-        [
-          "primary",
-          [
-            {
-              name: "_rk-operator",
-              windows: [
-                { index: 0, windowId: "@1", name: "operator", worktreePath: "~/a", activity: "idle", isActiveWindow: true, activityTimestamp: 0, role: "operator" },
-                { index: 1, windowId: "@3", name: "worker", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0 },
-              ],
-            },
-          ],
-        ],
-        ["alpha", []],
-        ["beta", []],
-      ]),
-    });
-
-    const sessionGroup = document.querySelector('[data-session-group="_rk-operator"]');
-    expect(sessionGroup).not.toBeNull();
-    // The operator window's row renders exactly once (pinned), and the group
-    // keeps only the non-operator row — the retained move-don't-copy skip.
-    expect(document.querySelectorAll('[role="tree"] [data-row-key="primary:@1"]')).toHaveLength(1);
-    const inGroup = Array.from(sessionGroup!.querySelectorAll("[data-row-key]")).map((el) =>
-      el.getAttribute("data-row-key"),
-    );
-    expect(inGroup).toEqual(["primary:@3"]);
+    expect(document.querySelector('[role="tree"] [data-row-key="primary:@1"]')).toBeNull();
   });
 });
 

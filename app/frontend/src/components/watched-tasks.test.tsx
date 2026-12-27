@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup, within, waitFor } from "@testing-li
 import { getOperatorNotes } from "@/api/client";
 import { makeSession, makeWindow } from "@/test-utils/fixtures";
 import { WatchedTasks } from "./watched-tasks";
+import type { ProjectSession } from "@/types";
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
@@ -109,14 +110,81 @@ describe("WatchedTasks", () => {
     expect(screen.queryByTestId("watched-table")).toBeNull();
   });
 
-  it("no operator window and no tick renders `No operator on this workspace`", () => {
+  it("no operator window and no tick renders `No host operator running`", () => {
     renderTasks({
       server: "srv1",
       sessions: [makeSession({ windows: [makeWindow({ windowId: "@1" })] })],
     });
     expect(screen.getByTestId("watched-tasks-hint")).toHaveTextContent(
-      "No operator on this workspace",
+      "No host operator running",
     );
+  });
+
+  it("aggregates tracked rows across workspaces in server='all' mode, deduplicates host-wide items, and navigates with rowServer", () => {
+    const onNavigate = vi.fn();
+    const sessionsByServer = new Map<string, ProjectSession[]>([
+      [
+        "ws-a",
+        [
+          makeSession({
+            name: "work",
+            operatorLastTickAt: NOW - 15,
+            operatorTracked: [
+              { id: "chg-a", kind: "fab-change", windowId: "@1", stage: "apply", updatedAt: NOW - 30 },
+              { id: "shared-host-item", kind: "github-pr", updatedAt: NOW - 40 },
+            ],
+            windows: [makeWindow({ windowId: "@1", name: "worker-a", monitored: true, monitoredChange: "chg-a" })],
+          }),
+        ],
+      ],
+      [
+        "ws-b",
+        [
+          makeSession({
+            name: "work",
+            operatorTracked: [
+              { id: "chg-b", kind: "fab-change", windowId: "@2", stage: "review", updatedAt: NOW - 20 },
+            ],
+            windows: [makeWindow({ windowId: "@2", name: "worker-b", monitored: true, monitoredChange: "chg-b" })],
+          }),
+        ],
+      ],
+      [
+        "rk-daemon",
+        [
+          makeSession({
+            name: "_rk-operator",
+            hidden: true,
+            operatorTracked: [
+              { id: "shared-host-item", kind: "github-pr", updatedAt: NOW - 40 },
+            ],
+            windows: [makeWindow({ windowId: "@9", name: "operator", role: "operator" })],
+          }),
+        ],
+      ],
+    ]);
+
+    render(
+      <WatchedTasks
+        server="all"
+        sessions={[]}
+        sessionsByServer={sessionsByServer}
+        hasHostOperator
+        onNavigate={onNavigate}
+        dense
+      />,
+    );
+
+    expect(screen.getByTestId("watched-tasks-summary")).toHaveTextContent("3 tracked · 2 watched");
+    expect(screen.getAllByTestId("watched-row-workspace").map((el) => el.textContent)).toEqual([
+      "ws-a",
+      "ws-a",
+      "ws-b",
+    ]);
+
+    const navButtons = screen.getAllByTestId("watched-row-navigate");
+    fireEvent.click(navButtons[1]);
+    expect(onNavigate).toHaveBeenCalledWith("@2", "ws-b");
   });
 
   it("an operator with an empty tracked list renders `No tracked items`", () => {

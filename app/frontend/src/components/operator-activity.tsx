@@ -207,6 +207,7 @@ function ActivityRow({ server, row }: { server: string; row: OperatorActivityRow
 
   const nowSec = Math.floor(Date.now() / 1000);
   const run = row.run;
+  const rowServer = row.server || (server !== "all" ? server : "");
   const checkText = checkSummary(row);
   const runText = runSummary(row);
   return (
@@ -220,6 +221,14 @@ function ActivityRow({ server, row }: { server: string; row: OperatorActivityRow
         className="cursor-pointer px-3 py-1.5 text-xs font-mono hover:bg-bg-card coarse:min-h-[44px]"
       >
         <div className="flex items-baseline gap-2">
+          {server === "all" && row.server && (
+            <span
+              data-testid="operator-activity-server"
+              className="shrink-0 rounded border border-border bg-bg-inset px-1 py-px text-[10px] text-text-secondary"
+            >
+              {row.server}
+            </span>
+          )}
           <span className="text-text-primary" data-testid="operator-activity-trigger">
             {triggerLabel(row)}
           </span>
@@ -261,8 +270,12 @@ function ActivityRow({ server, row }: { server: string; row: OperatorActivityRow
               </ul>
             </section>
           )}
-          {run?.has_brief && <RunFilePane server={server} runId={run.id} kind="brief" title="Brief" />}
-          {run?.has_log && <RunFilePane server={server} runId={run.id} kind="log" title="Run log" />}
+          {run?.has_brief && rowServer && (
+            <RunFilePane server={rowServer} runId={run.id} kind="brief" title="Brief" />
+          )}
+          {run?.has_log && rowServer && (
+            <RunFilePane server={rowServer} runId={run.id} kind="log" title="Run log" />
+          )}
         </div>
       )}
     </li>
@@ -278,8 +291,8 @@ type WakeState =
 // A running row's ts can be the fetch time (its record may be unreadable), so
 // it keys on the run id alone to keep an expanded row open across refetches.
 function rowKey(row: OperatorActivityRow): string {
-  if (row.running) return `running:${row.fire ?? ""}`;
-  return `line:${row.ts}:${row.fire ?? ""}:${row.reason}:${row.outcome}`;
+  if (row.running) return `running:${row.server ?? ""}:${row.fire ?? ""}`;
+  return `line:${row.server ?? ""}:${row.ts}:${row.fire ?? ""}:${row.reason}:${row.outcome}`;
 }
 
 export function OperatorActivity({ server }: { server: string }) {
@@ -309,7 +322,7 @@ export function OperatorActivity({ server }: { server: string }) {
   const checkNow = () => {
     if (inFlight || wake.kind === "sending") return;
     setWake({ kind: "sending" });
-    postOperatorWake(server).then(
+    postOperatorWake(server === "all" ? "" : server).then(
       () => {
         setWake({ kind: "queued", since: fetchedAtRef.current });
         refetch();

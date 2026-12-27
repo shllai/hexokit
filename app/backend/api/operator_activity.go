@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -39,6 +40,9 @@ const (
 
 	// truncatedHeader flags a run file served short of its full length.
 	truncatedHeader = "X-Rk-Truncated"
+
+	// serverAll requests host-wide merged views across all workspaces.
+	serverAll = "all"
 )
 
 // activityCheck is a row's check record: what the fire's check found. items
@@ -74,6 +78,7 @@ type activityRun struct {
 // activityRow is one fire. Fire is the id joining the check and run records:
 // the line's fire id, else its run id. Rung is the ladder position at the line.
 type activityRow struct {
+	Server  string         `json:"server,omitempty"`
 	TS      int64          `json:"ts"`
 	Entry   string         `json:"entry"`
 	Reason  string         `json:"reason"`
@@ -124,6 +129,10 @@ func (s *Server) handleOperatorActivity(w http.ResponseWriter, r *http.Request) 
 	server := r.URL.Query().Get("server")
 	if msg := validate.ValidateServerName(server); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if server == serverAll {
+		s.handleOperatorActivityAll(w, r)
 		return
 	}
 	out := activityResponse{Server: server, Rows: []activityRow{}}
@@ -178,6 +187,165 @@ func (s *Server) handleOperatorActivity(w http.ResponseWriter, r *http.Request) 
 	}
 	out.Rows = rows
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleOperatorActivityAll(w http.ResponseWriter, r *http.Request) {
+	out := activityResponse{Server: serverAll, Rows: []activityRow{}}
+	var allHostLines []operatorloop.HostLogLine
+	if hostLogPath, err := s.hostLoopLogPath(); err == nil {
+		allHostLines = operatorloop.ReadHostLog(hostLogPath)
+	}
+
+	hostLinesBySrv := map[string][]operatorloop.HostLogLine{}
+	for _, l := range allHostLines {
+		hostLinesBySrv[l.Server] = append(hostLinesBySrv[l.Server], l)
+	}
+
+	var rows []activityRow
+	if len(allHostLines) > 0 {
+		for srv, lines := range hostLinesBySrv {
+			srvRows := hostLoopActivityRows(lines)
+			for i := range srvRows {
+				srvRows[i].Server = srv
+			}
+			rows = append(rows, srvRows...)
+		}
+	} else if dir, err := s.cronDir(); err == nil {
+		if slugs, derr := listCronServerSlugs(dir); derr == nil {
+			for _, srv := range slugs {
+				var entries []cron.Entry
+				var legacyLines []cron.LogLine
+				if path, perr := cron.EntriesPath(dir, srv); perr == nil {
+					entries, _ = cron.LoadEntries(path)
+				}
+				if path, perr := cron.LogPath(dir, srv); perr == nil {
+					legacyLines = cron.ReadLog(path)
+				}
+				srvRows := loopActivityRows(entries, legacyLines)
+				for i := range srvRows {
+					srvRows[i].Server = srv
+				}
+				rows = append(rows, srvRows...)
+			}
+		}
+	}
+
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].TS > rows[j].TS })
+	if len(rows) > maxActivityRows {
+		rows = rows[:maxActivityRows]
+	}
+
+	runsDirs := map[string]string{}
+	runsDirFor := func(srv string) string {
+		if srv == "" {
+			return ""
+		}
+		if dir, ok := runsDirs[srv]; ok {
+			return dir
+		}
+		dir, err := s.operatorRunsDir(r.Context(), srv)
+		if err != nil {
+			dir = ""
+		}
+		runsDirs[srv] = dir
+		return dir
+	}
+
+	for i := range rows {
+		joinActivityRecords(runsDirFor(rows[i].Server), &rows[i])
+	}
+
+	candidateScopes := make([]string, 0, len(hostLinesBySrv)+1)
+	seenScope := map[string]bool{operator.HostScope: true}
+	candidateScopes = append(candidateScopes, operator.HostScope)
+	for srv := range hostLinesBySrv {
+		if srv != "" && !seenScope[srv] {
+			seenScope[srv] = true
+			candidateScopes = append(candidateScopes, srv)
+		}
+	}
+	sort.Strings(candidateScopes)
+
+	var leadRows []activityRow
+	if wins, err := s.listRunWindows(r.Context(), daemon.ServerSocket); err == nil && len(wins) > 0 {
+		for _, win := range wins {
+			srv := win.Workspace
+			rDir := runsDirFor(srv)
+			if srv == "" && operatorloop.ValidRunID(win.RunID) {
+				for _, scope := range candidateScopes {
+					candDir := runsDirFor(scope)
+					if candDir != "" && runFileExists(operatorloop.RecordPath, candDir, win.RunID) {
+						srv = scope
+						rDir = candDir
+						break
+					}
+				}
+			}
+			running, started := runningActivityRow(rDir, win.RunID, nil, nil, hostLinesBySrv[srv])
+			if srv == "" && running.Run != nil {
+				if p, perr := operatorloop.RecordPath(rDir, win.RunID); perr == nil {
+					if rec, rerr := operatorloop.ReadRecord(p); rerr == nil {
+						srv = rec.Server
+					}
+				}
+			}
+			running.Server = srv
+			if out.InFlight == nil {
+				out.InFlight = &activityInFlight{ID: win.RunID, StartedAt: started}
+			}
+			if !hasFire(rows, win.RunID) && !hasFire(leadRows, win.RunID) {
+				leadRows = append(leadRows, running)
+			}
+		}
+	}
+	for _, scope := range candidateScopes {
+		if qRow, ok := queuedActivityRow(scope, runsDirFor(scope), hostLinesBySrv[scope], nil, nil); ok {
+			if !hasFire(rows, qRow.Fire) && !hasFire(leadRows, qRow.Fire) {
+				qRow.Server = scope
+				leadRows = append(leadRows, qRow)
+			}
+		}
+	}
+	if len(leadRows) > 0 {
+		rows = append(leadRows, rows...)
+	}
+	if rows == nil {
+		rows = []activityRow{}
+	}
+	out.Rows = rows
+	writeJSON(w, http.StatusOK, out)
+}
+
+func listCronServerSlugs(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var slugs []string
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		name := de.Name()
+		var slug string
+		switch {
+		case strings.HasSuffix(name, ".cursor.yaml"):
+			continue
+		case strings.HasSuffix(name, ".yaml"):
+			slug = strings.TrimSuffix(name, ".yaml")
+		case strings.HasSuffix(name, ".log"):
+			slug = strings.TrimSuffix(name, ".log")
+		default:
+			continue
+		}
+		if cron.ValidSlug(slug) && !seen[slug] {
+			seen[slug] = true
+			slugs = append(slugs, slug)
+		}
+	}
+	sort.Strings(slugs)
+	return slugs, nil
 }
 
 func (s *Server) activityRunWindows(ctx context.Context, server, runsDir string) []tmux.RunWindow {

@@ -22,6 +22,7 @@ import { mockStateSocket, emitSessions } from "./_state-socket-mock";
 // segment's registry has a row.
 
 const SERVER = "default";
+const DAEMON = "rk-daemon";
 const NOW = Math.floor(Date.now() / 1000);
 
 function sessionsPayload(withOperator: boolean) {
@@ -94,7 +95,10 @@ async function mockBackend(page: Page, withOperator: boolean, behavior?: StartBe
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
+      body: JSON.stringify([
+        { name: SERVER, sessionCount: 1 },
+        { name: DAEMON, sessionCount: 1 },
+      ]),
     }),
   );
   await page.route("**/api/cron*", (route) =>
@@ -111,12 +115,17 @@ async function mockBackend(page: Page, withOperator: boolean, behavior?: StartBe
       });
     });
   }
-  await mockStateSocket(page, { sessions: sessionsPayload(withOperator) });
+  await mockStateSocket(page, {
+    sessions: sessionsPayload(false),
+    sessionsByServer: {
+      [DAEMON]: sessionsPayload(withOperator),
+    },
+  });
   return { startCalls, startBodies };
 }
 
 const WINDOW_URL = `/${SERVER}/%401`;
-const OPERATOR_PATH = `/${SERVER}/9`;
+const OPERATOR_PATH = `/${DAEMON}/9`;
 
 async function gotoWindow(page: Page) {
   await page.goto(WINDOW_URL);
@@ -168,28 +177,28 @@ test.describe("operator page (desktop)", () => {
    * Proves: the Start operator button in the drawer's operator-less body
    * posts to /api/operator/start carrying the viewed Terminal-route window
    * (`{"window":"@1"}`, so the daemon derives its pane cwd), holds its
-   * pending state, and unmounts itself once the sessions payload carries the
-   * new operator window (the drawer's embed mounts on the resolved target) —
-   * no client polling.
+   * pending state, and unmounts itself once rk-daemon's sessions payload carries
+   * the new Host Operator window — no client polling, and no pinned operator row
+   * or placeholder row in WORK.
    *
    * Steps:
-   * 1. Mock the backend without an operator; land on the @1 route and open
+   * 1. Mock the backend without a Host Operator on rk-daemon; land on @1 and open
    *    the drawer via the palette.
-   * 2. Click Start operator; assert one POST fired with the viewed window in
+   * 2. Verify operator-placeholder-row is absent from the sidebar.
+   * 3. Click Start operator; assert one POST fired with the viewed window in
    *    the body, the button reads `starting…` and is disabled.
-   * 3. Push the operator-bearing sessions payload; assert the empty body and
-   *    button are gone and the drawer's terminal embed is up.
+   * 4. Push the operator-bearing sessions payload on rk-daemon; assert the empty
+   *    body is gone and the drawer's terminal embed is up.
    */
-  test("Start operator posts, pends, and unmounts when the operator appears in the sessions payload", async ({
+  test("Start operator posts, pends, and unmounts when rk-daemon carries the Host Operator", async ({
     page,
   }) => {
     const { startCalls, startBodies } = await mockBackend(page, false, {
       status: 202,
-      body: { windowId: "@9", server: SERVER },
+      body: { windowId: "@9", server: DAEMON },
     });
     await gotoWindow(page);
-    // The placeholder row is the pinned slot's operator-less form.
-    await expect(page.getByTestId("operator-placeholder-row")).toBeVisible();
+    await expect(page.getByTestId("operator-placeholder-row")).toHaveCount(0);
 
     const paletteInput = await openPalette(page);
     await paletteInput.fill("Open quake terminal");
@@ -206,13 +215,10 @@ test.describe("operator page (desktop)", () => {
     expect(new URL(startCalls[0]).searchParams.get("server")).toBe(SERVER);
     expect(JSON.parse(startBodies[0])).toEqual({ window: "@1" });
 
-    // The SSE-equivalent repaint: the operator window arrives.
-    emitSessions(SERVER, sessionsPayload(true));
+    // The SSE-equivalent repaint: the Host Operator window arrives on rk-daemon.
+    emitSessions(DAEMON, sessionsPayload(true));
     await expect(page.getByTestId("quake-terminal-empty")).toHaveCount(0);
     await expect(drawer(page).locator(".xterm")).toHaveCount(1);
-    // The placeholder row swapped to the real pinned row.
-    await expect(page.getByTestId("operator-placeholder-row")).toHaveCount(0);
-    await expect(page.locator('[data-row-key="default:@9"]')).toBeVisible();
   });
 
   /**
@@ -220,8 +226,8 @@ test.describe("operator page (desktop)", () => {
    * under the button) and re-arms the button — no toast, no navigation.
    *
    * Steps:
-   * 1. Mock the backend without an operator, the Start stub answering 502
-   *    with the CLI's precondition line; open the drawer.
+   * 1. Mock the backend without a Host Operator on rk-daemon, the Start stub
+   *    answering 502; open the drawer.
    * 2. Click Start operator.
    * 3. Assert the inline error line carries the stubbed message and the
    *    button is enabled again.
@@ -248,34 +254,5 @@ test.describe("operator page (desktop)", () => {
     await expect(errorLine).toHaveText("run-kit operator: fab not found on PATH — install fab-kit");
     await expect(button).toBeEnabled();
     await expect(button).toHaveText("Start operator");
-  });
-
-  /**
-   * Proves: the sidebar's operator placeholder row opens the drawer on the
-   * Terminal segment (where the Start button sits) when activated
-   * from the keyboard — Enter through the roving-tabindex tree path.
-   *
-   * Steps:
-   * 1. Mock the backend without an operator; land on the @1 route.
-   * 2. Press Enter on the placeholder row.
-   * 3. Assert the drawer is open on Terminal with the Start button.
-   */
-  test("Enter on the placeholder row opens the drawer on Terminal with the Start button", async ({
-    page,
-  }) => {
-    await mockBackend(page, false);
-    await gotoWindow(page);
-
-    const row = page.getByTestId("operator-placeholder-row");
-    await expect(row).toBeVisible();
-    await row.press("Enter");
-
-    await expect(drawer(page)).toBeVisible();
-    const tabs = drawer(page).getByTestId("terminal-activity-tabs");
-    await expect(tabs.getByRole("tab", { name: "Terminal" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    await expect(page.getByTestId("quake-terminal-start-operator")).toBeVisible();
   });
 });

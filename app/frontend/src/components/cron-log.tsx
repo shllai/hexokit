@@ -57,15 +57,23 @@ export function CronLog({ server, inline = false }: { server: string; inline?: b
   const [showLoop, setShowLoop] = useState(false);
 
   const selectedEntry = selectedDelivery
-    ? entries.find((e) => e.id === selectedDelivery.entry)
+    ? entries.find(
+        (e) =>
+          e.id === selectedDelivery.entry &&
+          (!selectedDelivery.server || !e.server || e.server === selectedDelivery.server),
+      )
     : undefined;
 
   const nowMs = Date.now();
 
   const visible = useMemo(() => {
     if (showLoop) return deliveries;
-    const loopIds = new Set(entries.filter((e) => e.run === OPERATOR_LOOP_RUN).map((e) => e.id));
-    return deliveries.filter((d) => !loopIds.has(d.entry));
+    const loopKeys = new Set(
+      entries
+        .filter((e) => e.run === OPERATOR_LOOP_RUN)
+        .map((e) => `${e.server ?? ""}:${e.id}`),
+    );
+    return deliveries.filter((d) => !loopKeys.has(`${d.server ?? ""}:${d.entry}`));
   }, [deliveries, entries, showLoop]);
 
   const columns = useMemo<DataTableColumn<CronDelivery>[]>(
@@ -76,7 +84,19 @@ export function CronLog({ server, inline = false }: { server: string; inline?: b
         sortValue: (delivery) => delivery.name || delivery.entry,
         size: 200,
         minSize: 80,
-        cell: (delivery) => delivery.name || delivery.entry,
+        cell: (delivery) => (
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            {server === "all" && delivery.server && (
+              <span
+                data-testid="cron-delivery-server"
+                className="shrink-0 rounded border border-border bg-bg-inset px-1 py-px text-[10px] font-mono text-text-secondary"
+              >
+                {delivery.server}
+              </span>
+            )}
+            <span className="truncate">{delivery.name || delivery.entry}</span>
+          </span>
+        ),
       },
       {
         id: "outcome",
@@ -100,7 +120,7 @@ export function CronLog({ server, inline = false }: { server: string; inline?: b
           `${formatDuration(Math.max(0, Math.floor(nowMs / 1000 - delivery.ts)))} ago`,
       },
     ],
-    [nowMs],
+    [nowMs, server],
   );
 
   if (!server) {
@@ -150,7 +170,9 @@ export function CronLog({ server, inline = false }: { server: string; inline?: b
             label="Cron Log"
             columns={columns}
             rows={visible}
-            rowKey={(delivery) => `${delivery.ts}-${delivery.entry}-${deliveries.indexOf(delivery)}`}
+            rowKey={(delivery) =>
+              `${delivery.server ?? ""}-${delivery.ts}-${delivery.entry}-${deliveries.indexOf(delivery)}`
+            }
             initialSort={null}
             dense={inline}
             cellClassName="coarse:min-h-[44px]"
@@ -158,7 +180,12 @@ export function CronLog({ server, inline = false }: { server: string; inline?: b
               const testId = `cron-delivery-row-${delivery.entry}`;
               // The detail sheet needs the live entry — a delivery for a
               // since-deleted entry stays valid history but opens nothing.
-              if (!entries.some((e) => e.id === delivery.entry)) {
+              const hasLiveEntry = entries.some(
+                (e) =>
+                  e.id === delivery.entry &&
+                  (!delivery.server || !e.server || e.server === delivery.server),
+              );
+              if (!hasLiveEntry) {
                 return {
                   "data-testid": testId,
                   "aria-disabled": "true",
@@ -183,7 +210,7 @@ export function CronLog({ server, inline = false }: { server: string; inline?: b
       </div>
       {selectedEntry && (
         <CronEntryDetailSheet
-          server={server}
+          server={selectedEntry.server || selectedDelivery?.server || server}
           entry={selectedEntry}
           delivery={selectedDelivery ?? undefined}
           onClose={() => setSelectedDelivery(null)}

@@ -10,7 +10,7 @@ import { controlClass } from "@/components/control";
 import { Tip } from "@/components/tip";
 import {
   isQuakeTerminalTarget,
-  resolveQuakeTerminalTarget,
+  resolveHostOperatorTarget,
   setQuakeMachineState,
   setQuakeRestoreOrigin,
   useQuakeComposeEngaged,
@@ -42,24 +42,15 @@ export type LauncherForm = "full" | "label" | "glyph";
  * its test harness doesn't mock. Tolerant of a missing SessionProvider: it
  * degrades to "no operator", never crashes.
  */
-export function useQuakeLauncher({ routeServer }: LauncherProps) {
+export function useQuakeLauncher(_props: LauncherProps) {
   const ctx = useContext(SessionContext);
-  const lastViewedRef = useRef<string | null>(null);
-  if (routeServer) lastViewedRef.current = routeServer;
-  const servers = ctx?.servers ?? [];
   const sessionsByServer = ctx?.sessionsByServer;
   const { server, target } = useMemo(
-    () =>
-      resolveQuakeTerminalTarget(
-        routeServer,
-        servers.map((s) => s.name),
-        sessionsByServer,
-        lastViewedRef.current,
-      ),
-    [routeServer, servers, sessionsByServer],
+    () => resolveHostOperatorTarget(sessionsByServer),
+    [sessionsByServer],
   );
-  // The draft is the resolved operator's — the same key the drawer's docked
-  // strip reads, so the dot and the docked textarea agree.
+  // The draft is the singleton Host Operator's on rk-daemon — the same key
+  // the drawer and PlanOperatorPane read.
   const compose = useOperatorCompose(server, target);
   const { byAction, host } = useKeybindings();
   const binding = byAction.get("quake-terminal");
