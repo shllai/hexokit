@@ -2005,6 +2005,7 @@ export function Sidebar({
           activePlanId={activePlanId}
           onOpenPlan={handleOpenPlan}
           onOpenPlanQueue={handleOpenPlanQueue}
+          onOpenWorkspace={openServerOverview}
           onSidebarResizeStart={onSidebarResizeStart}
         />
       )}

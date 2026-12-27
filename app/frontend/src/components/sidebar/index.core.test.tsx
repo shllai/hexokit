@@ -1568,7 +1568,8 @@ describe("Sidebar", () => {
       });
 
       const needsPill = screen.getByTestId("sidebar-plan-needs-573761b6c268");
-      expect(needsPill).toHaveTextContent("Needs You (4)");
+      expect(needsPill).toHaveTextContent("4");
+      expect(needsPill).toHaveAttribute("aria-label", "Plan Needs You (4)");
       fireEvent.click(needsPill);
       expect(mockNavigate).toHaveBeenCalledWith({
         to: "/plan/$id",
