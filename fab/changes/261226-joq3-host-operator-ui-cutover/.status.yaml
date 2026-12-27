@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-27T01:47:52Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T01:57:16Z", first_started_at: "2026-12-26T23:58:22Z", active_s: 5701}
     review: {started_at: "2026-12-27T01:57:16Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T02:03:39Z", first_started_at: "2026-12-27T01:23:59Z", active_s: 1816}
     hydrate: {started_at: "2026-12-27T02:03:39Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T02:09:26Z", first_started_at: "2026-12-27T02:03:39Z", active_s: 347}
-    ship: {started_at: "2026-12-27T02:09:26Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T02:09:26Z"}
-prs: []
+    ship: {started_at: "2026-12-27T02:09:26Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T02:13:02Z", first_started_at: "2026-12-27T02:09:26Z", active_s: 216}
+prs:
+    - https://github.com/shllai/hexokit/pull/1547
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 4461
-    deleted: 3594
-    net: 867
+    added: 4621
+    deleted: 3773
+    net: 848
     excluding:
         added: 3947
         deleted: 3594
@@ -50,9 +51,9 @@ true_impact:
         added: 937
         deleted: 874
         net: 63
-    computed_at: "2026-12-27T02:09:26Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-27T02:13:03Z"
+    computed_at_stage: ship
 summary: Retire FleetStrip, role boards, and WORK operator rows; target singleton rk-daemon Host Operator in Quake Drawer and /plan/$id Operator tab
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-27T02:09:26Z
+last_updated: 2026-12-27T02:13:03Z
