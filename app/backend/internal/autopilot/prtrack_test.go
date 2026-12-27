@@ -114,3 +114,88 @@ func TestTrackPR_DryRunLeavesAttemptUnchanged(t *testing.T) {
 		t.Fatal("dry-run wrote PR")
 	}
 }
+
+func TestTrackPR_AutoMergeOpenPRDefersDoneAtAndMergedStampsDoneAt(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	h.queue(operator.MergeModeMergeAuto,
+		Entry{ID: "open-draft", Repo: foo.Dir, Task: "t1"},
+		Entry{ID: "already-merged", Repo: foo.Dir, Task: "t2"},
+	)
+	h.attachBranch("open-draft", "b-open")
+	h.attachBranch("already-merged", "b-merged")
+	if err := operator.Mutate(h.env.StatePath, func(st *operator.State) error {
+		st.Attempts[operator.IndexOfAttempt(st.Attempts, "open-draft")].Pane = "%901"
+		st.Attempts[operator.IndexOfAttempt(st.Attempts, "already-merged")].Pane = "%902"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.gh.add(1553, "b-open")
+	h.gh.add(1554, "b-merged").State = "MERGED"
+
+	openPane := "%901"
+	mergedPane := "%902"
+	h.panes.panes[openPane] = operator.PaneInfo{PaneID: openPane, Change: "c-open", Stage: "ship", DisplayState: "done"}
+	h.panes.panes[mergedPane] = operator.PaneInfo{PaneID: mergedPane, Change: "c-merged", Stage: "ship", DisplayState: "done"}
+
+	res := h.step()
+	if !hasAction(res, ActPRTracked, "open-draft") {
+		t.Fatalf("expected pr-tracked for open-draft: %+v", res)
+	}
+	openAttempt := h.attempt("open-draft")
+	if openAttempt.IsDone() {
+		t.Fatalf("open-draft DoneAt must stay nil while PR is open: %+v", openAttempt)
+	}
+	if openAttempt.PR == nil || openAttempt.PR.Number != 1553 || openAttempt.PR.Then != prTrackThen {
+		t.Fatalf("open-draft PR = %+v", openAttempt.PR)
+	}
+	mergedAttempt := h.attempt("already-merged")
+	if !mergedAttempt.IsDone() || mergedAttempt.PR == nil || mergedAttempt.PR.Terminal != prTrackedMerged {
+		t.Fatalf("already-merged = %+v", mergedAttempt)
+	}
+
+	// Next step is a no-op (no thrashing while DoneAt is deferred).
+	if res2 := h.step(); len(res2.Actions) != 0 {
+		t.Fatalf("second step unexpectedly acted: %+v", res2)
+	}
+
+	// Even if the authoring pane closes after PR tracking, open-draft stays QueueDone (never respawns).
+	delete(h.panes.panes, openPane)
+	spawnsBefore := h.spawn.n
+	if res3 := h.step(); len(res3.Actions) != 0 || h.spawn.n != spawnsBefore {
+		t.Fatalf("closed pane after PR tracking respawned/acted: res=%+v spawns=%d->%d", res3, spawnsBefore, h.spawn.n)
+	}
+}
+
+func TestTrackPR_FallsBackToBranchMapPRURL(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	h.queue(operator.MergeModeMergeAuto, Entry{ID: "shl98", Repo: foo.Dir, Task: "t"})
+	h.gh.add(1553, "261227-ccfm-grid")
+	if err := operator.Mutate(h.env.StatePath, func(st *operator.State) error {
+		idx := operator.IndexOfAttempt(st.Attempts, "shl98")
+		st.Attempts[idx].Pane = "%903"
+		st.Attempts[idx].Change = "261227-ccfm-grid"
+		st.Attempts[idx].Branch = "plan-shl-98"
+		st.BranchMap["261227-ccfm-grid"] = operator.BranchMapEntry{
+			Branch:    "plan-shl-98",
+			Repo:      foo.Dir,
+			Workspace: h.env.Server,
+			PRURL:     "https://example.test/pull/1553",
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pane := "%903"
+	h.panes.panes[pane] = operator.PaneInfo{PaneID: pane, Change: "261227-ccfm-grid", Stage: "ship", DisplayState: "done"}
+
+	res := h.step()
+	if !hasAction(res, ActPRTracked, "shl98") {
+		t.Fatalf("expected PR tracked via BranchMap.PRURL fallback: %+v", res)
+	}
+	if a := h.attempt("shl98"); a.PR == nil || a.PR.Number != 1553 {
+		t.Fatalf("attempt PR = %+v, want #1553", a.PR)
+	}
+}
