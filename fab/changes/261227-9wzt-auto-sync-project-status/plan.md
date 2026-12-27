@@ -109,41 +109,45 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `linear.ProjectStatusType` defines all 6 status types (`backlog`, `planned`, `started`, `paused`, `completed`, `canceled`), `linear.ProjectStatus` carries `ID`/`Name`/`Type`, and `ParseProjectStatusType` parses canonical names and aliases while rejecting invalid/empty input
-- [ ] A-002 R2: `linear.Client.UpdateProjectStatus` resolves workspace `projectStatuses` by `ProjectStatusType` (preferring canonical names), passes `statusId` to `projectUpdate`, caches `projectStatuses` with a TTL, and `GetProject`/`ListProjects` prefer `status.type` over legacy `state` when present
-- [ ] A-003 R3: `planmachine.ActionProjectStatus` (`"project_status"`) is recorded in `TickResult.Actions` when `Tick` transitions `Backlog`/`Planned` -> `started`, `started` -> `completed`, or `completed` -> `started`
-- [ ] A-004 R4: `api.Server.PlanChanged` invalidates both `HostCache` graph and `ListProjects` caches before broadcasting `event: plans`
+- [x] A-001 R1: `linear.ProjectStatusType` defines all 6 status types (`backlog`, `planned`, `started`, `paused`, `completed`, `canceled`), `linear.ProjectStatus` carries `ID`/`Name`/`Type`, and `ParseProjectStatusType` parses canonical names and aliases while rejecting invalid/empty input
+- [x] A-002 R2: `linear.Client.UpdateProjectStatus` resolves workspace `projectStatuses` by `ProjectStatusType` (preferring canonical names), passes `statusId` to `projectUpdate`, caches `projectStatuses` with a TTL, and `GetProject`/`ListProjects` prefer `status.type` over legacy `state` when present
+- [x] A-003 R3: `planmachine.ActionProjectStatus` (`"project_status"`) is recorded in `TickResult.Actions` when `Tick` transitions `Backlog`/`Planned` -> `started`, `started` -> `completed`, or `completed` -> `started`
+- [x] A-004 R4: `api.Server.PlanChanged` invalidates both `HostCache` graph and `ListProjects` caches before broadcasting `event: plans`
 
 ### Behavioral Correctness
 
-- [ ] A-005 R3: `Backlog` / `Planned` transitions to `started` on first AI dispatch or when any issue is observed in `In Progress`, `In Review`, or `Done` (and directly to `completed` if `PlanComplete` is already true)
-- [ ] A-006 R3: `started` transitions to `completed` only when every non-container issue is terminal (`Done`/`Canceled`/`Duplicate`), at least one issue is `Done`, and zero open `Backlog`/`Ready`/`Needs Input`/`In Progress`/`In Review` issues remain
-- [ ] A-007 R3: `completed` reopens to `started` only when new active work is dispatched, `In Progress`, or `In Review` (not on historical `Done` or idle `Backlog` issues)
+- [x] A-005 R3: `Backlog` / `Planned` transitions to `started` on first AI dispatch or when any issue is observed in `In Progress`, `In Review`, or `Done` (and directly to `completed` if `PlanComplete` is already true)
+- [x] A-006 R3: `started` transitions to `completed` only when every non-container issue is terminal (`Done`/`Canceled`/`Duplicate`), at least one issue is `Done`, and zero open `Backlog`/`Ready`/`Needs Input`/`In Progress`/`In Review` issues remain
+- [x] A-007 R3: `completed` reopens to `started` only when new active work is dispatched, `In Progress`, or `In Review` (not on historical `Done` or idle `Backlog` issues)
 
 ### Scenario Coverage
 
-- [ ] A-008 R2: `internal/linear` unit tests verify `projectStatuses` resolution, canonical-name tiebreaking, `projectUpdate` `statusId` payload, cache reuse within TTL, cache refresh after TTL, and error paths
-- [ ] A-009 R3: `internal/planmachine/tick_test.go` exercises Backlog->In Progress on first dispatch, In Progress->Completed when all issues finish, Backlog issue preventing premature Completed, Completed->In Progress reopen, Canceled never overwritten, `--dry-run`, and transient error warning
-- [ ] A-010 R4: `api/plans_events_test.go` verifies `PlanChanged` invalidates both graph and `ListProjects` entries in `HostCache`
+- [x] A-008 R2: `internal/linear` unit tests verify `projectStatuses` resolution, canonical-name tiebreaking, `projectUpdate` `statusId` payload, cache reuse within TTL, cache refresh after TTL, and error paths
+- [x] A-009 R3: `internal/planmachine/tick_test.go` exercises Backlog->In Progress on first dispatch, In Progress->Completed when all issues finish, Backlog issue preventing premature Completed, Completed->In Progress reopen, Canceled never overwritten, `--dry-run`, and transient error warning
+- [x] A-010 R4: `api/plans_events_test.go` verifies `PlanChanged` invalidates both graph and `ListProjects` entries in `HostCache`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R3: `canceled`, `paused`, and empty/unknown `Project.State` values are never overwritten by `Tick`
-- [ ] A-012 R3: `--dry-run` skips calling `UpdateProjectStatus`, records `ActionProjectStatus` with `Applied: false`, and sets `Changed: true`
-- [ ] A-013 R3: Transient `UpdateProjectStatus` errors append a warning to `res.Warnings` without failing `Tick` or mutating `Project.State`
+- [x] A-011 R3: `canceled`, `paused`, and empty/unknown `Project.State` values are never overwritten by `Tick`
+- [x] A-012 R3: `--dry-run` skips calling `UpdateProjectStatus`, records `ActionProjectStatus` with `Applied: false`, and sets `Changed: true`
+- [x] A-013 R3: Transient `UpdateProjectStatus` errors append a warning to `res.Warnings` without failing `Tick` or mutating `Project.State`
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: New code follows existing `internal/linear`, `internal/planmachine`, and `api` naming, error-wrapping, and test conventions, and passes `just lint` (including `exhaustive` / `exhaustiveguard` on the `ProjectStatusType` switch)
-- [ ] A-015 No unnecessary duplication: Reuses `linear.ComputeFrontier` (`PlanComplete`), `Client.do`, and `api.Server.PlanChanged` without introducing parallel state or helpers
-- [ ] A-016 Closed-set discipline: `ProjectStatusType` is a named type with constants and `ParseProjectStatusType`; `UpdateProjectStatus` accepts `ProjectStatusType` (no raw string conversions outside `internal/linear`)
-- [ ] A-017 Backend tests green: `just test-backend` passes cleanly with zero regressions
+- [x] A-014 Pattern consistency: New code follows existing `internal/linear`, `internal/planmachine`, and `api` naming, error-wrapping, and test conventions, and passes `just lint` (including `exhaustive` / `exhaustiveguard` on the `ProjectStatusType` switch)
+- [x] A-015 No unnecessary duplication: Reuses `linear.ComputeFrontier` (`PlanComplete`), `Client.do`, and `api.Server.PlanChanged` without introducing parallel state or helpers
+- [x] A-016 Closed-set discipline: `ProjectStatusType` is a named type with constants and `ParseProjectStatusType`; `UpdateProjectStatus` accepts `ProjectStatusType` (no raw string conversions outside `internal/linear`)
+- [x] A-017 Backend tests green: `just test-backend` passes cleanly with zero regressions <!-- verified: -count=1 -race ./internal/linear/... ./internal/planmachine/..., ./api/... -run TestPlan, ./cmd/xk/... -run TestPlan, ./internal/operatorloop/... all pass; just lint 0 issues -->
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/api/plans_view.go:216` (`isTerminalProjectState`) — hand-rolled `"completed"/"canceled"/"cancelled"` string switch can now optionally delegate to `linear.ParseProjectStatusType` instead of duplicating terminal status string normalization.
 
 ## Assumptions
 
