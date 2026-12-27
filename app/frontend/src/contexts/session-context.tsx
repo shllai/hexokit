@@ -1889,6 +1889,10 @@ export function useCodeServer(): CodeServerSignal | null {
   return ctx;
 }
 
+export function useOptionalCodeServer(): CodeServerSignal | null {
+  return useContext(CodeServerContext) ?? null;
+}
+
 /** The ChatGPT connector status from the state socket's `openai-mcp` global
  *  event. Available on every route. `null` before the first event, which
  *  consumers read as "status unknown", never as on. Tolerant of a missing
@@ -1919,6 +1923,10 @@ export function useGui(): GuiSignal | null {
   const ctx = useContext(GuiContext);
   if (ctx === undefined) throw new Error("useGui must be used within SessionProvider");
   return ctx;
+}
+
+export function useOptionalGui(): GuiSignal | null {
+  return useContext(GuiContext) ?? null;
 }
 
 /** Counts `plans` events and socket reconnects: plan data read before the

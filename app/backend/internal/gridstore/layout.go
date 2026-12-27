@@ -232,6 +232,53 @@ func SplitStack(tab *Tab, targetStackID string, dir SplitDir, after bool, ratio 
 	return newStackID, nil
 }
 
+// SplitRoot wraps tab.Layout in a new root SplitNode along dir with a new stack
+// holding newSurfaceID. If tab.Layout is nil, it creates a single root stack.
+func SplitRoot(tab *Tab, dir SplitDir, after bool, ratio float64, newSurfaceID string) (string, error) {
+	if tab == nil {
+		return "", fmt.Errorf("%w: nil tab", ErrLayoutInvalid)
+	}
+	if _, err := ParseSplitDir(string(dir)); err != nil {
+		return "", err
+	}
+	if err := ValidateSurfaceID(newSurfaceID); err != nil {
+		return "", err
+	}
+	if tab.Layout == nil {
+		if err := InsertIntoStack(tab, "", newSurfaceID, -1); err != nil {
+			return "", err
+		}
+		return tab.FocusedStackID, nil
+	}
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 || ratio >= 1 {
+		ratio = 0.5
+	}
+	newStackID := NewStackID()
+	newStack := &LayoutNode{
+		Type:            LayoutStack,
+		ID:              newStackID,
+		ActiveSurfaceID: newSurfaceID,
+		SurfaceIDs:      []string{newSurfaceID},
+	}
+	if after {
+		tab.Layout = &LayoutNode{
+			Type:     LayoutSplit,
+			Dir:      dir,
+			Weights:  []float64{1.0 - ratio, ratio},
+			Children: []*LayoutNode{tab.Layout, newStack},
+		}
+	} else {
+		tab.Layout = &LayoutNode{
+			Type:     LayoutSplit,
+			Dir:      dir,
+			Weights:  []float64{ratio, 1.0 - ratio},
+			Children: []*LayoutNode{newStack, tab.Layout},
+		}
+	}
+	tab.FocusedStackID = newStackID
+	return newStackID, nil
+}
+
 func replaceNode(node *LayoutNode, stackID string, fn func(*LayoutNode) *LayoutNode) (*LayoutNode, bool) {
 	if node == nil {
 		return nil, false
@@ -260,13 +307,17 @@ func replaceNode(node *LayoutNode, stackID string, fn func(*LayoutNode) *LayoutN
 // collapsing single-child splits upward, normalizing remaining split weights,
 // and repairing FocusedStackID.
 func DetachSurface(tab *Tab, surfaceID string) (bool, error) {
+	return detachSurface(tab, "", surfaceID)
+}
+
+func detachSurface(tab *Tab, stackID, surfaceID string) (bool, error) {
 	if tab == nil {
 		return false, fmt.Errorf("%w: nil tab", ErrLayoutInvalid)
 	}
 	if tab.Layout == nil {
 		return false, nil
 	}
-	next, removed, err := detachFromNode(tab.Layout, surfaceID)
+	next, removed, err := detachFromNode(tab.Layout, stackID, surfaceID)
 	if err != nil || !removed {
 		return removed, err
 	}
@@ -286,13 +337,16 @@ func DetachSurface(tab *Tab, surfaceID string) (bool, error) {
 	return true, nil
 }
 
-func detachFromNode(node *LayoutNode, surfaceID string) (*LayoutNode, bool, error) {
+func detachFromNode(node *LayoutNode, stackID, surfaceID string) (*LayoutNode, bool, error) {
 	if node == nil {
 		return nil, false, nil
 	}
 	//exhaustive:enforce
 	switch node.Type {
 	case LayoutStack:
+		if stackID != "" && node.ID != stackID {
+			return node, false, nil
+		}
 		idx := -1
 		for i, id := range node.SurfaceIDs {
 			if id == surfaceID {
@@ -321,7 +375,7 @@ func detachFromNode(node *LayoutNode, surfaceID string) (*LayoutNode, bool, erro
 
 	case LayoutSplit:
 		for i, child := range node.Children {
-			nextChild, removed, err := detachFromNode(child, surfaceID)
+			nextChild, removed, err := detachFromNode(child, stackID, surfaceID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -359,56 +413,132 @@ func detachFromNode(node *LayoutNode, surfaceID string) (*LayoutNode, bool, erro
 	return node, false, nil
 }
 
+// MoveSurfaceOptions configures MoveSurfaceWithOptions for stack merges and
+// atomic split-on-move placements.
+type MoveSurfaceOptions struct {
+	SurfaceID     string
+	TargetTabID   string
+	TargetStackID string
+	Index         int
+	SplitDir      string
+	SplitAfter    bool
+	SplitRatio    float64
+	SplitRoot     bool
+}
+
 // MoveSurface atomically moves surfaceID from its current tab/stack into
 // targetTabID (and optional targetStackID, or focused/first/new stack) at index
 // (-1 appends) within doc without touching any backing resource or PTY.
 func MoveSurface(doc *WorkspaceDoc, surfaceID, targetTabID, targetStackID string, index int) error {
+	return MoveSurfaceWithOptions(doc, MoveSurfaceOptions{
+		SurfaceID:     surfaceID,
+		TargetTabID:   targetTabID,
+		TargetStackID: targetStackID,
+		Index:         index,
+	})
+}
+
+// MoveSurfaceWithOptions atomically moves surfaceID into a target stack, a new
+// sibling split beside targetStackID, or a new root split wrapping targetTabID
+// using insert-before-remove normalization.
+func MoveSurfaceWithOptions(doc *WorkspaceDoc, opts MoveSurfaceOptions) error {
 	if doc == nil {
 		return fmt.Errorf("%w: nil workspace doc", ErrLayoutInvalid)
 	}
-	if _, ok := doc.Surfaces[surfaceID]; !ok {
-		return fmt.Errorf("%w: surface %s not found", ErrLayoutNotFound, surfaceID)
+	if _, ok := doc.Surfaces[opts.SurfaceID]; !ok {
+		return fmt.Errorf("%w: surface %s not found", ErrLayoutNotFound, opts.SurfaceID)
 	}
-	targetTab, ok := doc.Tabs[targetTabID]
+	targetTab, ok := doc.Tabs[opts.TargetTabID]
 	if !ok {
-		return fmt.Errorf("%w: target tab %s not found", ErrLayoutNotFound, targetTabID)
+		return fmt.Errorf("%w: target tab %s not found", ErrLayoutNotFound, opts.TargetTabID)
 	}
-	if targetStackID != "" && targetTab.Layout != nil && FindStack(targetTab.Layout, targetStackID) == nil {
-		return fmt.Errorf("%w: target stack %s not in tab %s", ErrLayoutNotFound, targetStackID, targetTabID)
+	if opts.TargetStackID != "" && targetTab.Layout != nil && FindStack(targetTab.Layout, opts.TargetStackID) == nil {
+		return fmt.Errorf("%w: target stack %s not in tab %s", ErrLayoutNotFound, opts.TargetStackID, opts.TargetTabID)
 	}
 
 	var sourceTabID string
 	var srcStack *LayoutNode
 	for _, tabID := range doc.TabOrder {
 		tab := doc.Tabs[tabID]
-		if st := FindSurfaceStack(tab.Layout, surfaceID); st != nil {
+		if st := FindSurfaceStack(tab.Layout, opts.SurfaceID); st != nil {
 			sourceTabID = tabID
 			srcStack = st
 			break
 		}
 	}
 	if sourceTabID == "" {
-		return fmt.Errorf("%w: surface %s is not placed in any tab", ErrLayoutNotFound, surfaceID)
+		return fmt.Errorf("%w: surface %s is not placed in any tab", ErrLayoutNotFound, opts.SurfaceID)
+	}
+
+	if opts.SplitDir != "" {
+		splitDir, err := ParseSplitDir(opts.SplitDir)
+		if err != nil {
+			return err
+		}
+		// Splitting a sole-surface stack with itself (or a 1-stack tab at root
+		// with itself) is a safe no-op.
+		if sourceTabID == opts.TargetTabID && len(srcStack.SurfaceIDs) == 1 {
+			if !opts.SplitRoot && (opts.TargetStackID == srcStack.ID || (opts.TargetStackID == "" && targetTab.FocusedStackID == srcStack.ID)) {
+				return ValidateWorkspace(*doc)
+			}
+			if opts.SplitRoot && targetTab.Layout != nil && targetTab.Layout.Type == LayoutStack && targetTab.Layout.ID == srcStack.ID {
+				return ValidateWorkspace(*doc)
+			}
+		}
+
+		// Insert-before-remove: add new split stack first, then remove from srcStack.ID.
+		dstTab := doc.Tabs[opts.TargetTabID]
+		if opts.SplitRoot {
+			if _, err := SplitRoot(&dstTab, splitDir, opts.SplitAfter, opts.SplitRatio, opts.SurfaceID); err != nil {
+				return err
+			}
+		} else {
+			if _, err := SplitStack(&dstTab, opts.TargetStackID, splitDir, opts.SplitAfter, opts.SplitRatio, opts.SurfaceID); err != nil {
+				return err
+			}
+		}
+		doc.Tabs[opts.TargetTabID] = dstTab
+
+		srcTab := doc.Tabs[sourceTabID]
+		if _, err := detachSurface(&srcTab, srcStack.ID, opts.SurfaceID); err != nil {
+			return err
+		}
+		doc.Tabs[sourceTabID] = srcTab
+		return ValidateWorkspace(*doc)
 	}
 
 	// Moving the sole surface in a stack back to its own stack is a no-op
 	// (detaching first would prune targetStackID and fail with ErrLayoutNotFound).
-	if sourceTabID == targetTabID && len(srcStack.SurfaceIDs) == 1 &&
-		(targetStackID == srcStack.ID || (targetStackID == "" && targetTab.FocusedStackID == srcStack.ID)) {
+	if sourceTabID == opts.TargetTabID && len(srcStack.SurfaceIDs) == 1 &&
+		(opts.TargetStackID == srcStack.ID || (opts.TargetStackID == "" && targetTab.FocusedStackID == srcStack.ID)) {
 		return ValidateWorkspace(*doc)
 	}
 
+	// Reordering within the same multi-surface stack detaches from srcStack.ID
+	// before inserting at the requested index; otherwise insert-before-remove.
+	if sourceTabID == opts.TargetTabID && opts.TargetStackID == srcStack.ID {
+		srcTab := doc.Tabs[sourceTabID]
+		if _, err := detachSurface(&srcTab, srcStack.ID, opts.SurfaceID); err != nil {
+			return err
+		}
+		if err := InsertIntoStack(&srcTab, opts.TargetStackID, opts.SurfaceID, opts.Index); err != nil {
+			return err
+		}
+		doc.Tabs[sourceTabID] = srcTab
+		return ValidateWorkspace(*doc)
+	}
+
+	dstTab := doc.Tabs[opts.TargetTabID]
+	if err := InsertIntoStack(&dstTab, opts.TargetStackID, opts.SurfaceID, opts.Index); err != nil {
+		return err
+	}
+	doc.Tabs[opts.TargetTabID] = dstTab
+
 	srcTab := doc.Tabs[sourceTabID]
-	if _, err := DetachSurface(&srcTab, surfaceID); err != nil {
+	if _, err := detachSurface(&srcTab, srcStack.ID, opts.SurfaceID); err != nil {
 		return err
 	}
 	doc.Tabs[sourceTabID] = srcTab
-
-	dstTab := doc.Tabs[targetTabID]
-	if err := InsertIntoStack(&dstTab, targetStackID, surfaceID, index); err != nil {
-		return err
-	}
-	doc.Tabs[targetTabID] = dstTab
 	return ValidateWorkspace(*doc)
 }
 

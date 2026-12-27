@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hexokit/internal/hexomux"
+	"hexokit/internal/validate"
 )
 
 const (
@@ -611,17 +612,23 @@ func (sv *Service) AddSurface(ctx context.Context, wsIDOrSlug string, req AddSur
 	return updated, sfc, wasReplay, nil
 }
 
-// MoveSurfaceReq moves a surface across stacks or tabs atomically in one file write.
+// MoveSurfaceReq moves a surface across stacks or tabs (or into a new split)
+// atomically in one file write.
 type MoveSurfaceReq struct {
-	ExpectedRev   int64  `json:"expected_rev"`
-	OpID          string `json:"op_id,omitempty"`
-	SurfaceID     string `json:"surface_id"`
-	TargetTabID   string `json:"target_tab_id"`
-	TargetStackID string `json:"target_stack_id,omitempty"`
-	Index         *int   `json:"index,omitempty"` // nil appends; non-nil inserts at index (0 = front)
+	ExpectedRev   int64   `json:"expected_rev"`
+	OpID          string  `json:"op_id,omitempty"`
+	SurfaceID     string  `json:"surface_id"`
+	TargetTabID   string  `json:"target_tab_id"`
+	TargetStackID string  `json:"target_stack_id,omitempty"`
+	Index         *int    `json:"index,omitempty"` // nil appends; non-nil inserts at index (0 = front)
+	SplitDir      string  `json:"split_dir,omitempty"`
+	SplitAfter    bool    `json:"split_after,omitempty"`
+	SplitRatio    float64 `json:"split_ratio,omitempty"`
+	SplitRoot     bool    `json:"split_root,omitempty"`
 }
 
-// MoveSurface executes an atomic intra-tab or cross-tab move with zero PTY restarts.
+// MoveSurface executes an atomic intra-tab or cross-tab move (including
+// split-on-move) with zero PTY restarts.
 func (sv *Service) MoveSurface(_ context.Context, wsIDOrSlug string, req MoveSurfaceReq) (WorkspaceDoc, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -636,7 +643,106 @@ func (sv *Service) MoveSurface(_ context.Context, wsIDOrSlug string, req MoveSur
 		idx = *req.Index
 	}
 	doc, _, replay, err := sv.store.MutateWorkspace(wsID, req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
-		return nil, MoveSurface(d, req.SurfaceID, req.TargetTabID, req.TargetStackID, idx)
+		return nil, MoveSurfaceWithOptions(d, MoveSurfaceOptions{
+			SurfaceID:     req.SurfaceID,
+			TargetTabID:   req.TargetTabID,
+			TargetStackID: req.TargetStackID,
+			Index:         idx,
+			SplitDir:      req.SplitDir,
+			SplitAfter:    req.SplitAfter,
+			SplitRatio:    req.SplitRatio,
+			SplitRoot:     req.SplitRoot,
+		})
+	})
+	return doc, replay, err
+}
+
+// UpdateSurfaceReq partially updates surface title and/or backing webview/vscode
+// target fields under CAS expected_rev and op_id idempotency.
+type UpdateSurfaceReq struct {
+	ExpectedRev         *int64  `json:"expected_rev"`
+	OpID                string  `json:"op_id,omitempty"`
+	Title               *string `json:"title,omitempty"`
+	WebviewURL          *string `json:"webview_url,omitempty"`
+	VSCodeFolder        *string `json:"vscode_folder,omitempty"`
+	VSCodeWorkspaceFile *string `json:"vscode_workspace_file,omitempty"`
+}
+
+// UpdateSurface atomically updates surface metadata and/or backing target fields.
+func (sv *Service) UpdateSurface(_ context.Context, wsIDOrSlug, surfaceID string, req UpdateSurfaceReq) (WorkspaceDoc, bool, error) {
+	if req.ExpectedRev == nil {
+		return WorkspaceDoc{}, false, fmt.Errorf("%w: expected_rev is required", ErrValidation)
+	}
+	if err := ValidateSurfaceID(surfaceID); err != nil {
+		return WorkspaceDoc{}, false, err
+	}
+	if req.Title != nil && hasUnsafeControlOnly(*req.Title) {
+		return WorkspaceDoc{}, false, fmt.Errorf("%w: invalid surface title", ErrValidation)
+	}
+	if req.WebviewURL != nil {
+		trimmed := strings.TrimSpace(*req.WebviewURL)
+		if trimmed == "" {
+			return WorkspaceDoc{}, false, fmt.Errorf("%w: webview_url cannot be empty", ErrValidation)
+		}
+		if msg := validate.ValidateWebTabURL(trimmed); msg != "" {
+			return WorkspaceDoc{}, false, fmt.Errorf("%w: %s", ErrValidation, msg)
+		}
+	}
+	if req.VSCodeFolder != nil && strings.TrimSpace(*req.VSCodeFolder) != "" {
+		if msg := validate.ValidatePath(*req.VSCodeFolder, "vscode_folder"); msg != "" {
+			return WorkspaceDoc{}, false, fmt.Errorf("%w: %s", ErrValidation, msg)
+		}
+	}
+	if req.VSCodeWorkspaceFile != nil && strings.TrimSpace(*req.VSCodeWorkspaceFile) != "" {
+		if msg := validate.ValidatePath(*req.VSCodeWorkspaceFile, "vscode_workspace_file"); msg != "" {
+			return WorkspaceDoc{}, false, fmt.Errorf("%w: %s", ErrValidation, msg)
+		}
+	}
+
+	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
+	if err != nil {
+		return WorkspaceDoc{}, false, err
+	}
+	digest, err := DigestPayload(struct {
+		SurfaceID string           `json:"surface_id"`
+		Req       UpdateSurfaceReq `json:"req"`
+	}{SurfaceID: surfaceID, Req: req})
+	if err != nil {
+		return WorkspaceDoc{}, false, err
+	}
+
+	doc, _, replay, err := sv.store.MutateWorkspace(wsID, *req.ExpectedRev, OpSpec{OpID: req.OpID, Digest: digest}, func(d *WorkspaceDoc) ([]byte, error) {
+		sfc, ok := d.Surfaces[surfaceID]
+		if !ok {
+			return nil, ErrNotFound
+		}
+		res, rok := d.Resources[sfc.ResourceID]
+		if !rok {
+			return nil, ErrNotFound
+		}
+		if req.WebviewURL != nil && (sfc.Kind != SurfaceWebview || res.Webview == nil) {
+			return nil, fmt.Errorf("%w: surface %s is not a webview", ErrValidation, surfaceID)
+		}
+		if (req.VSCodeFolder != nil || req.VSCodeWorkspaceFile != nil) && (sfc.Kind != SurfaceVSCode || res.VSCode == nil) {
+			return nil, fmt.Errorf("%w: surface %s is not a vscode surface", ErrValidation, surfaceID)
+		}
+		if req.Title != nil {
+			sfc.Title = strings.TrimSpace(*req.Title)
+			d.Surfaces[surfaceID] = sfc
+		}
+		if req.WebviewURL != nil {
+			res.Webview.URL = strings.TrimSpace(*req.WebviewURL)
+			d.Resources[sfc.ResourceID] = res
+		}
+		if req.VSCodeFolder != nil {
+			res.VSCode.Folder = strings.TrimSpace(*req.VSCodeFolder)
+			d.Resources[sfc.ResourceID] = res
+		}
+		if req.VSCodeWorkspaceFile != nil {
+			res.VSCode.WorkspaceFile = strings.TrimSpace(*req.VSCodeWorkspaceFile)
+			d.Resources[sfc.ResourceID] = res
+		}
+		return nil, nil
 	})
 	return doc, replay, err
 }

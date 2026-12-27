@@ -320,6 +320,10 @@ export function useChromeState(): ChromeState {
   return state;
 }
 
+export function useOptionalChromeState(): ChromeState | null {
+  return useContext(ChromeStateContext);
+}
+
 export function useChromeDispatch(): ChromeDispatch {
   const dispatch = useContext(ChromeDispatchContext);
   if (!dispatch) throw new Error("useChromeDispatch must be used within ChromeProvider");

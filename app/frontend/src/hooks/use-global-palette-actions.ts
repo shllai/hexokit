@@ -1079,6 +1079,17 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     askCancel,
   ]);
 
+  const gridOpenEntry: PaletteAction = useMemo(
+    () => ({
+      id: "grid-open-workspace",
+      label: "Grid: Open Grid Workspace",
+      onSelect: () => {
+        void navigate({ to: "/grid" });
+      },
+    }),
+    [navigate],
+  );
+
   return useMemo(
     () =>
       // Every registered action with a palette entry renders its EFFECTIVE
@@ -1086,10 +1097,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       // formatted per platform and reflecting overrides; disabled bindings
       // (user-disabled or browser-reserved) render no hint (260730-g40a).
       withShortcutHints(
-        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions],
+        [...navActions, ...terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, ...helpTopicActions, ...announcementActions, ...noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, ...settingsAgentPresetEntries, ...settingsPresetEntries, settingsAllEntry, ...settingsPlaceEntries, ...remoteActions, ...panelActions, ...(statusBarToggleEntry ? [statusBarToggleEntry] : []), ...cronActions, ...sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, ...(quakeMachine === "open" ? [quakeTerminalPinEntry] : []), ...(operatorStartEntry ? [operatorStartEntry] : []), ...hostMenuActions, ...hostCycleActions, ...appWindowActions, ...appZoomActions, ...updateActions, ...checkActions, ...maintenanceActions, ...versionActions, mcpEndpointEntry, ...openAIMCPActions, ...easterEggActions, ...telemetryActions, telemetryDetailsAction, ...workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, ...hopActions, ...(agentLinkEntry ? [agentLinkEntry] : []), ...planActions, gridOpenEntry],
         bindingByAction,
         bindingHost.platform,
       ),
-    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, bindingByAction, bindingHost],
+    [navActions, terminalFontActions, refreshEntry, helpEntry, shortcutsEntry, helpTopicActions, announcementActions, noticeActions, settingsEntry, settingsAppearanceEntry, settingsAgentsEntry, settingsAgentPresetEntries, settingsPresetEntries, settingsAllEntry, settingsPlaceEntries, remoteActions, panelActions, statusBarToggleEntry, cronActions, sidebarActions, sessionsScopeToggleEntry, quakeTerminalEntry, quakeTerminalTasksEntry, quakeTerminalActivityEntry, quakeTerminalCronEntry, operatorCheckNowEntry, quakeTerminalResetSizeEntry, quakeMachine, quakeTerminalPinEntry, operatorStartEntry, hostMenuActions, hostCycleActions, appWindowActions, appZoomActions, updateActions, checkActions, maintenanceActions, versionActions, mcpEndpointEntry, openAIMCPActions, easterEggActions, telemetryActions, telemetryDetailsAction, workspaceHeaderActions, createServerEntry, workspaceLauncherEntry, hopActions, agentLinkEntry, planActions, gridOpenEntry, bindingByAction, bindingHost],
   );
 }

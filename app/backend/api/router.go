@@ -1672,6 +1672,7 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/grid/workspaces/{wsId}/tabs/{tabId}/close", s.handleGridTabClose)
 	r.Post("/api/grid/workspaces/{wsId}/surfaces/add", s.handleGridSurfaceAdd)
 	r.Post("/api/grid/workspaces/{wsId}/surfaces/move", s.handleGridSurfaceMove)
+	r.Post("/api/grid/workspaces/{wsId}/surfaces/{surfaceId}/update", s.handleGridSurfaceUpdate)
 	r.Post("/api/grid/workspaces/{wsId}/surfaces/{surfaceId}/close", s.handleGridSurfaceClose)
 	r.Post("/api/grid/workspaces/{wsId}/layout", s.handleGridLayout)
 	r.Post("/api/grid/workspaces/{wsId}/resources/{resId}/respawn", s.handleGridResourceRespawn)

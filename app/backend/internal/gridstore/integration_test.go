@@ -702,3 +702,103 @@ func TestIntegration_MoveSurfaceSelfStackNoOpAndIndexZero(t *testing.T) {
 		t.Fatalf("expected [%s, %s] after Index=0 insert, got %v", sfcB.ID, sfcA, gotOrder)
 	}
 }
+
+func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
+	if _, err := exec.LookPath("hexomuxd"); err != nil {
+		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	}
+
+	store := NewStore(t.TempDir())
+	muxDir := newShortMuxDir(t)
+	muxMgr := NewMuxManager(muxDir, "")
+	svc := NewService(store, muxMgr, ServiceOptions{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	_, ws, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "split-move-ws",
+		Name:        "Split Move",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { killDaemonForMux(t, muxDir, ws.MuxID) })
+
+	ws, tabA, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "Tab A",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 60"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sfcTerm := DFSSurfaces(tabA.Layout)[0]
+
+	ws, tabB, _, err := svc.CreateTab(ctx, ws.ID, CreateTabReq{
+		ExpectedRev: ws.Rev,
+		Title:       "Tab B",
+		Surface: &SurfaceSpec{
+			Kind:    SurfaceWebview,
+			Webview: &WebviewResource{URL: "https://example.com"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stkB := tabB.FocusedStackID
+
+	recBefore, err := svc.ReconcileWorkspace(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeTerm := recBefore.Surfaces[sfcTerm].Terminal
+	if beforeTerm == nil || beforeTerm.State != TerminalLive || beforeTerm.ShellPID == nil {
+		t.Fatalf("expected live terminal before split-move, got %+v", beforeTerm)
+	}
+
+	preRev := ws.Rev
+	ws, _, err = svc.MoveSurface(ctx, ws.ID, MoveSurfaceReq{
+		ExpectedRev:   preRev,
+		OpID:          "split-move-1",
+		SurfaceID:     sfcTerm,
+		TargetTabID:   tabB.ID,
+		TargetStackID: stkB,
+		SplitDir:      "h",
+		SplitAfter:    true,
+		SplitRatio:    0.5,
+	})
+	if err != nil {
+		t.Fatalf("MoveSurface split-on-move: %v", err)
+	}
+	if ws.Rev != preRev+1 {
+		t.Fatalf("rev = %d, want %d", ws.Rev, preRev+1)
+	}
+	if ws.Tabs[tabA.ID].Layout != nil {
+		t.Fatalf("Tab A should have nil layout after sole surface split-moved out, got %+v", ws.Tabs[tabA.ID].Layout)
+	}
+	if ws.Tabs[tabB.ID].Layout == nil || ws.Tabs[tabB.ID].Layout.Type != LayoutSplit {
+		t.Fatalf("Tab B should be a split layout, got %+v", ws.Tabs[tabB.ID].Layout)
+	}
+
+	recAfter, err := svc.ReconcileWorkspace(ctx, ws.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterTerm := recAfter.Surfaces[sfcTerm].Terminal
+	if afterTerm == nil || afterTerm.State != TerminalLive || afterTerm.ShellPID == nil {
+		t.Fatalf("expected live terminal after split-move, got %+v", afterTerm)
+	}
+	if afterTerm.TerminalID != beforeTerm.TerminalID ||
+		afterTerm.Incarnation != beforeTerm.Incarnation ||
+		*afterTerm.ShellPID != *beforeTerm.ShellPID {
+		t.Fatalf("terminal restarted on split-move: before=(%d,%d,%d) after=(%d,%d,%d)",
+			beforeTerm.TerminalID, beforeTerm.Incarnation, *beforeTerm.ShellPID,
+			afterTerm.TerminalID, afterTerm.Incarnation, *afterTerm.ShellPID)
+	}
+}

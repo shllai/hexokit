@@ -426,6 +426,29 @@ func (s *Server) handleGridSurfaceMove(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// POST /api/grid/workspaces/{wsId}/surfaces/{surfaceId}/update
+func (s *Server) handleGridSurfaceUpdate(w http.ResponseWriter, r *http.Request) {
+	sv := s.requireGridService(w)
+	if sv == nil {
+		return
+	}
+	wsID := chi.URLParam(r, "wsId")
+	sfcID := chi.URLParam(r, "surfaceId")
+	var req gridstore.UpdateSurfaceReq
+	if !decodeGridBody(w, r, &req) {
+		return
+	}
+	ws, replay, err := sv.UpdateSurface(r.Context(), wsID, sfcID, req)
+	if err != nil {
+		s.writeGridError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"workspace":         ws,
+		"idempotent_replay": replay,
+	})
+}
+
 // POST /api/grid/workspaces/{wsId}/surfaces/{surfaceId}/close
 func (s *Server) handleGridSurfaceClose(w http.ResponseWriter, r *http.Request) {
 	sv := s.requireGridService(w)

@@ -16,6 +16,12 @@ const PlanPage = lazy(() =>
   import("@/components/plan/plan-page").then((m) => ({ default: m.PlanPage })),
 );
 
+const GridWorkspacePage = lazy(() =>
+  import("@/components/grid/grid-workspace-page").then((m) => ({
+    default: m.GridWorkspacePage,
+  })),
+);
+
 // The control gallery is a DEV-harness route, never a product page: the lazy
 // import and the route below exist only under import.meta.env.DEV, so the prod
 // build dead-code-eliminates both and serves no gallery route (the route table
@@ -141,6 +147,26 @@ const planRoute = createRoute({
   component: PlanPage,
 });
 
+const gridIndexRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/grid",
+  component: GridWorkspacePage,
+});
+
+const gridWorkspaceRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/grid/$workspace",
+  parseParams: (params) => ({ workspace: params.workspace }),
+  component: GridWorkspacePage,
+});
+
+const gridTabRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/grid/$workspace/$tab",
+  parseParams: (params) => ({ workspace: params.workspace, tab: params.tab }),
+  component: GridWorkspacePage,
+});
+
 // Dev-only harness route; `ControlGalleryPage` is null in prod builds, so the
 // route registers only where the page exists.
 const controlGalleryRoute = ControlGalleryPage
@@ -175,6 +201,9 @@ const routeTree = rootRoute.addChildren([
     indexRoute,
     boardRoute,
     planRoute,
+    gridIndexRoute,
+    gridWorkspaceRoute,
+    gridTabRoute,
     ...(controlGalleryRoute ? [controlGalleryRoute] : []),
     ...(gridTerminalHarnessRoute ? [gridTerminalHarnessRoute] : []),
     serverLayoutRoute.addChildren([serverIndexRoute, terminalRoute]),

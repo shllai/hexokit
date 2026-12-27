@@ -285,3 +285,169 @@ func TestGridAPI_ConcurrentLazyInitAndSlugCollision(t *testing.T) {
 		t.Fatalf("expected 409 on slug collision update, got %d: %s", recCol.Code, recCol.Body.String())
 	}
 }
+
+func TestGridAPI_SurfaceUpdateAndSplitMove(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	router, _, _ := newTestGridAPI(t)
+
+	// Create workspace
+	recWS := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces", map[string]any{
+		"expected_rev": 0,
+		"slug":         "docs",
+		"name":         "Docs",
+	})
+	if recWS.Code != http.StatusOK {
+		t.Fatalf("create ws = %d: %s", recWS.Code, recWS.Body.String())
+	}
+	var wsResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+	}
+	_ = json.Unmarshal(recWS.Body.Bytes(), &wsResp)
+	wsID := wsResp.Workspace.ID
+
+	// Create webview tab
+	recTab := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/tabs", map[string]any{
+		"expected_rev": wsResp.Workspace.Rev,
+		"title":        "web",
+		"surface": map[string]any{
+			"kind":    "webview",
+			"title":   "Home",
+			"webview": map[string]any{"url": "https://example.com"},
+		},
+	})
+	if recTab.Code != http.StatusOK {
+		t.Fatalf("create tab = %d: %s", recTab.Code, recTab.Body.String())
+	}
+	var tabResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+		Tab       gridstore.Tab          `json:"tab"`
+	}
+	_ = json.Unmarshal(recTab.Body.Bytes(), &tabResp)
+	tabID := tabResp.Tab.ID
+	sfcWeb := gridstore.DFSSurfaces(tabResp.Tab.Layout)[0]
+
+	// Add VS Code surface into same stack
+	recCode := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/add", map[string]any{
+		"expected_rev": tabResp.Workspace.Rev,
+		"tab_id":       tabID,
+		"surface": map[string]any{
+			"kind":   "vscode",
+			"title":  "IDE",
+			"vscode": map[string]any{"folder": "/tmp/a"},
+		},
+	})
+	if recCode.Code != http.StatusOK {
+		t.Fatalf("add vscode = %d: %s", recCode.Code, recCode.Body.String())
+	}
+	var codeResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+		Surface   gridstore.Surface      `json:"surface"`
+	}
+	_ = json.Unmarshal(recCode.Body.Bytes(), &codeResp)
+	sfcCode := codeResp.Surface.ID
+
+	// 1. Update webview title & URL
+	recUpd := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+sfcWeb+"/update", map[string]any{
+		"expected_rev": codeResp.Workspace.Rev,
+		"op_id":        "upd-web-1",
+		"title":        "Docs Home",
+		"webview_url":  "https://example.com/docs",
+	})
+	if recUpd.Code != http.StatusOK {
+		t.Fatalf("update surface = %d: %s", recUpd.Code, recUpd.Body.String())
+	}
+	var updResp struct {
+		Workspace        gridstore.WorkspaceDoc `json:"workspace"`
+		IdempotentReplay bool                   `json:"idempotent_replay"`
+	}
+	_ = json.Unmarshal(recUpd.Body.Bytes(), &updResp)
+	if updResp.IdempotentReplay {
+		t.Fatal("first update should not be idempotent replay")
+	}
+	if updResp.Workspace.Surfaces[sfcWeb].Title != "Docs Home" {
+		t.Fatalf("title = %q, want Docs Home", updResp.Workspace.Surfaces[sfcWeb].Title)
+	}
+	resID := updResp.Workspace.Surfaces[sfcWeb].ResourceID
+	if updResp.Workspace.Resources[resID].Webview.URL != "https://example.com/docs" {
+		t.Fatalf("webview url = %q", updResp.Workspace.Resources[resID].Webview.URL)
+	}
+
+	// Idempotent replay with same expected_rev & op_id -> 200 idempotent_replay: true
+	recUpdReplay := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+sfcWeb+"/update", map[string]any{
+		"expected_rev": codeResp.Workspace.Rev,
+		"op_id":        "upd-web-1",
+		"title":        "Docs Home",
+		"webview_url":  "https://example.com/docs",
+	})
+	if recUpdReplay.Code != http.StatusOK {
+		t.Fatalf("idempotent replay = %d: %s", recUpdReplay.Code, recUpdReplay.Body.String())
+	}
+	var replayResp struct {
+		IdempotentReplay bool `json:"idempotent_replay"`
+	}
+	_ = json.Unmarshal(recUpdReplay.Body.Bytes(), &replayResp)
+	if !replayResp.IdempotentReplay {
+		t.Fatal("expected idempotent_replay=true")
+	}
+
+	// Stale rev -> 409 rev_conflict
+	recStale := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+sfcWeb+"/update", map[string]any{
+		"expected_rev": codeResp.Workspace.Rev,
+		"title":        "Stale",
+	})
+	if recStale.Code != http.StatusConflict {
+		t.Fatalf("expected 409 rev_conflict, got %d: %s", recStale.Code, recStale.Body.String())
+	}
+
+	// Invalid URL scheme -> 400
+	recBadURL := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+sfcWeb+"/update", map[string]any{
+		"expected_rev": updResp.Workspace.Rev,
+		"webview_url":  "javascript:alert(1)",
+	})
+	if recBadURL.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on javascript URL, got %d: %s", recBadURL.Code, recBadURL.Body.String())
+	}
+
+	// Wrong kind (webview_url on vscode surface) -> 400
+	recWrongKind := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+sfcCode+"/update", map[string]any{
+		"expected_rev": updResp.Workspace.Rev,
+		"webview_url":  "https://example.com",
+	})
+	if recWrongKind.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on kind mismatch, got %d: %s", recWrongKind.Code, recWrongKind.Body.String())
+	}
+
+	// Update vscode folder -> 200
+	recVS := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+sfcCode+"/update", map[string]any{
+		"expected_rev":  updResp.Workspace.Rev,
+		"vscode_folder": "/tmp/b",
+	})
+	if recVS.Code != http.StatusOK {
+		t.Fatalf("update vscode = %d: %s", recVS.Code, recVS.Body.String())
+	}
+	var vsResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+	}
+	_ = json.Unmarshal(recVS.Body.Bytes(), &vsResp)
+
+	// Split-on-move HTTP endpoint splits sfcCode out of the shared stack horizontally
+	recMoveSplit := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/move", map[string]any{
+		"expected_rev":    vsResp.Workspace.Rev,
+		"surface_id":      sfcCode,
+		"target_tab_id":   tabID,
+		"target_stack_id": tabResp.Tab.FocusedStackID,
+		"split_dir":       "h",
+		"split_after":     true,
+		"split_ratio":     0.5,
+	})
+	if recMoveSplit.Code != http.StatusOK {
+		t.Fatalf("split-on-move HTTP = %d: %s", recMoveSplit.Code, recMoveSplit.Body.String())
+	}
+	var moveResp struct {
+		Workspace gridstore.WorkspaceDoc `json:"workspace"`
+	}
+	_ = json.Unmarshal(recMoveSplit.Body.Bytes(), &moveResp)
+	if moveResp.Workspace.Tabs[tabID].Layout.Type != gridstore.LayoutSplit {
+		t.Fatalf("expected split layout after move, got %+v", moveResp.Workspace.Tabs[tabID].Layout)
+	}
+}

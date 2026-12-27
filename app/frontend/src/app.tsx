@@ -286,6 +286,8 @@ import type { ProjectSession, WindowInfo } from "@/types";
 
 import { selectWindow, selectPane, createWindow, forkWindow, closePane, killWindow, moveWindow, moveWindowToSession, reloadTmuxConfig, initTmuxConf, setWindowColor as setWindowColorApi, setWindowMarker as setWindowMarkerApi, setWindowRole, setWindowNote, setWindowOptions, borrowLayout, returnLayout, setSessionColor as setSessionColorApi, setSessionOrder, setServerOrder, setServerColor as setServerColorApi, setServerProtected, setSessionAgentPreset as setSessionAgentPresetApi, setServerAgentPreset as setServerAgentPresetApi, setWindowAgentPreset as setWindowAgentPresetApi, sendToWindow, sendOperatorRequest, sendServerOperatorRequest, refreshStatus, isInfraServer, spawnRiff, getWtTargets, startOperator, getHopRepos, addHopRepo, sortSessionWindows, addWebTab, selectWebTab, removeWebTab, moveWebTab, reopenClosedWindow, dismissClosedWindow, resumeClosedWindow, muteCron, pinCron, deleteCron, postSettings, restartGui, launchGuiApp, getSettingsEntries, fetchGuiStatus, resizeGui, fetchCodeBridge, openFileInCode, restartCodeServer, getHosts, DAEMON_SERVER, ApiError, HttpError, type SortWindowsBy, type CronEntry, type HopReposResponse } from "@/api/client";
 import { useCronData } from "@/hooks/use-cron";
+import { resolveGridTarget } from "@/api/grid-client";
+import { parseGridCanonicalRef } from "@/lib/grid-chords";
 import {
   buildCanonicalTabLinksForKeys,
   buildTabLinkActions,
@@ -1177,8 +1179,49 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
   );
 
   const resolveQueryAction = useCallback(
-    (query: string) =>
-      resolvePasteJumpAction({
+    (query: string): PaletteAction | null => {
+      const gridRef = parseGridCanonicalRef(query);
+      if (gridRef) {
+        return {
+          id: "grid-paste-jump",
+          label: `Grid: Jump to ${gridRef.workspace}${gridRef.tab ? `/${gridRef.tab}` : ""}${gridRef.fragment ? `#${gridRef.fragment}` : ""}`,
+          onSelect: () => {
+            if (!gridRef.tab) {
+              void navigate({
+                to: "/grid/$workspace",
+                params: { workspace: gridRef.workspace },
+              });
+              return;
+            }
+            void resolveGridTarget({
+              workspace: gridRef.workspace,
+              tab: gridRef.tab,
+              fragment: gridRef.fragment,
+            })
+              .then((resolved) => {
+                void navigate({
+                  to: "/grid/$workspace/$tab",
+                  params: {
+                    workspace: resolved.workspace_slug,
+                    tab: resolved.tab_id,
+                  },
+                  hash: resolved.surface_id || gridRef.fragment || undefined,
+                });
+              })
+              .catch(() => {
+                void navigate({
+                  to: "/grid/$workspace/$tab",
+                  params: {
+                    workspace: gridRef.workspace,
+                    tab: gridRef.tab!,
+                  },
+                  hash: gridRef.fragment || undefined,
+                });
+              });
+          },
+        };
+      }
+      return resolvePasteJumpAction({
         query,
         selfOrigins: [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin, selfHints?.canonicalUrl],
         selfNames: [
@@ -1208,7 +1251,8 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
         onOpenExternal: (url) => {
           window.open(url, "_blank", "noopener,noreferrer");
         },
-      }),
+      });
+    },
     [
       tabLinkCtx.canonicalUrl,
       tabLinkCtx.windowOrigin,

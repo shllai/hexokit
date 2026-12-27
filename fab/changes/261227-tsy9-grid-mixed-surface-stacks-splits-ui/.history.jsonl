@@ -1,0 +1,25 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-27T15:18:52Z"}
+{"args":"SHL-100: GR3 · Mixed-surface tab stacks and splits UI (Terminal, Webview, VS Code, GUI)","cmd":"fab-new","event":"command","ts":"2026-12-27T15:18:52Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-27T15:20:50Z"}
+{"action":"exit","duration_s":118,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-27T15:20:50Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-27T15:25:16Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-27T15:25:35Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"378922be","rung":"pane","stage":"apply","ts":"2026-12-27T15:27:33Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-27T15:29:57Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-27T15:31:05Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-27T15:32:59Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-27T15:32:59Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-27T15:34:44Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-27T15:35:48Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-27T15:37:40Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-27T15:39:47Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-27T15:40:52Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-27T15:41:09Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-27T15:44:56Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-27T15:45:47Z"}
+{"action":"done","event":"task","task":"T013","ts":"2026-12-27T15:53:02Z"}
+{"action":"done","event":"task","task":"T014","ts":"2026-12-27T15:54:02Z"}
+{"action":"done","event":"task","task":"T015","ts":"2026-12-27T16:08:29Z"}
+{"action":"end","cli":"pi","duration_s":2461,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"378922be","rung":"pane","stage":"apply","state":"done","ts":"2026-12-27T16:08:34Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2607,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-27T16:09:02Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-27T16:09:02Z"}
