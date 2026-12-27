@@ -82,39 +82,43 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `CaptureServer` captures `@rk_srv_plan_project` and `@rk_srv_protected` best-effort onto `Snapshot`, `RestoreWithOptions` reapplies both non-fatally when present, and excluded `@rk_srv_*` options remain omitted
-- [ ] A-002 R2: `ListLayoutWindows`, `CaptureServer`, `CaptureWindow`, and `WindowOptionOps` round-trip `@rk_win_plan_issue` while preserving backward compatibility with legacy shorter format lines
-- [ ] A-003 R3: `Store.HasRestorableSnapshot` returns `true` only for valid non-infra workspaces with a non-tombstoned `{server}.json` (`DiedAt == nil`) and `false` for tombstoned, dismissed, retired, missing, or corrupt entries
-- [ ] A-004 R4: `GCStaleWorkspacesWithOptions` preserves workspaces with restorable snapshots or open non-terminal PRs (`Attempt.PR` or unfinished `WatchKindGitHubPR`), honors `DeferPurge`, enforces `DefaultStaleWorkspaceGrace = 30m`, and purges genuinely dead workspaces cleanly
-- [ ] A-005 R5: `HostLoop` passes snapshot restorability and post-startup `DeferPurge` into GC, and `cmd/xk/serve.go` starts `hostLoop` after `ReconcileOnStartup` and `startAutorestoreOnBoot`
+- [x] A-001 R1: `CaptureServer` captures `@rk_srv_plan_project` and `@rk_srv_protected` best-effort onto `Snapshot`, `RestoreWithOptions` reapplies both non-fatally when present, and excluded `@rk_srv_*` options remain omitted
+- [x] A-002 R2: `ListLayoutWindows`, `CaptureServer`, `CaptureWindow`, and `WindowOptionOps` round-trip `@rk_win_plan_issue` while preserving backward compatibility with legacy shorter format lines
+- [x] A-003 R3: `Store.HasRestorableSnapshot` returns `true` only for valid non-infra workspaces with a non-tombstoned `{server}.json` (`DiedAt == nil`) and `false` for tombstoned, dismissed, retired, missing, or corrupt entries
+- [x] A-004 R4: `GCStaleWorkspacesWithOptions` preserves workspaces with restorable snapshots or open non-terminal PRs (`Attempt.PR` or unfinished `WatchKindGitHubPR`), honors `DeferPurge`, enforces `DefaultStaleWorkspaceGrace = 30m`, and purges genuinely dead workspaces cleanly
+- [x] A-005 R5: `HostLoop` passes snapshot restorability and post-startup `DeferPurge` into GC, and `cmd/xk/serve.go` starts `hostLoop` after `ReconcileOnStartup` and `startAutorestoreOnBoot`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: Existing snapshots without `planProject`/`protected`/`planIssue` decode and restore identically without invoking `SetPlanProject` or `MarkServerProtected`
-- [ ] A-007 R4: `PreserveWorkspace` executes outside `state.yaml.lock` so no external I/O runs while holding the lock, and `GCWorkspace` remains immediate and unconditional on explicit kill
+- [x] A-006 R1: Existing snapshots without `planProject`/`protected`/`planIssue` decode and restore identically without invoking `SetPlanProject` or `MarkServerProtected`
+- [x] A-007 R4: `PreserveWorkspace` executes outside `state.yaml.lock` so no external I/O runs while holding the lock, and `GCWorkspace` remains immediate and unconditional on explicit kill
 
 ### Scenario Coverage
 
-- [ ] A-008 R1: Unit tests exercise capture, `ContentEqual`, restore, and best-effort error notes for `@rk_srv_plan_project` and `@rk_srv_protected`
-- [ ] A-009 R2: Unit tests exercise `parseLayoutWindows`, `CaptureServer`, `CaptureWindow`, `WindowOptionOps`, and `Restore` for `@rk_win_plan_issue`
-- [ ] A-010 R3: Unit tests exercise `Store.HasRestorableSnapshot` for live, tombstoned, dismissed, retired, infra, missing, and corrupt states
-- [ ] A-011 R4: Unit tests exercise GC preservation for restorable snapshots, open Draft PRs (`Attempt.PR` + `WatchKindGitHubPR`), `DeferPurge`, PR terminal transition enabling GC, and clean purge of dead workspaces after 30m
-- [ ] A-012 R5: `HostLoop` tests verify preservation across a >30m pending-restore window, startup deferral, and clean purge after tombstone/dismiss
+- [x] A-008 R1: Unit tests exercise capture, `ContentEqual`, restore, and best-effort error notes for `@rk_srv_plan_project` and `@rk_srv_protected`
+- [x] A-009 R2: Unit tests exercise `parseLayoutWindows`, `CaptureServer`, `CaptureWindow`, `WindowOptionOps`, and `Restore` for `@rk_win_plan_issue`
+- [x] A-010 R3: Unit tests exercise `Store.HasRestorableSnapshot` for live, tombstoned, dismissed, retired, infra, missing, and corrupt states
+- [x] A-011 R4: Unit tests exercise GC preservation for restorable snapshots, open Draft PRs (`Attempt.PR` + `WatchKindGitHubPR`), `DeferPurge`, PR terminal transition enabling GC, and clean purge of dead workspaces after 30m
+- [x] A-012 R5: `HostLoop` tests verify preservation across a >30m pending-restore window, startup deferral, and clean purge after tombstone/dismiss
 
 ### Edge Cases & Error Handling
 
-- [ ] A-013 R1: Best-effort read failures on `GetPlanProject` / `IsProtectedServer` log at debug without failing `CaptureServer`, and write failures on restore add `Report.Notes` without failing `RestoreWithOptions`
-- [ ] A-014 R4: When a preserved or open-PR workspace ceases to be preserved/open, `workspace_missing_since` starts fresh rather than immediately expiring from a stale prior stamp
+- [x] A-013 R1: Best-effort read failures on `GetPlanProject` / `IsProtectedServer` log at debug without failing `CaptureServer`, and write failures on restore add `Report.Notes` without failing `RestoreWithOptions`
+- [x] A-014 R4: When a preserved or open-PR workspace ceases to be preserved/open, `workspace_missing_since` starts fresh rather than immediately expiring from a stale prior stamp
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code follows surrounding Go idioms, naming, injectable test seams, and Constitution I/II invariants
-- [ ] A-016 Verification passes: `just test-backend` and `just lint` pass cleanly with zero failures
+- [x] A-015 Pattern consistency: New code follows surrounding Go idioms, naming, injectable test seams, and Constitution I/II invariants
+- [x] A-016 Verification passes: `just test-backend` and `just lint` pass cleanly with zero failures
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+None — this change adds new durability coverage and GC guards without making existing code redundant.
 
 ## Assumptions
 
