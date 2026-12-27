@@ -122,5 +122,17 @@ describe("buildPlanPageActions", () => {
       onSetMergeMode,
     });
     expect(withoutCanceled.map((a) => a.id)).not.toContain("plan-toggle-canceled");
+    expect(withoutCanceled.map((a) => a.id)).not.toContain("plan-reset-inspector-width");
+
+    const onResetInspectorWidth = vi.fn();
+    const withReset = buildPlanPageActions({
+      onToggleMap,
+      onFitDag,
+      onSetMergeMode,
+      onResetInspectorWidth,
+    });
+    expect(withReset.map((a) => a.label)).toContain("Plan: Reset inspector width");
+    withReset.find((a) => a.id === "plan-reset-inspector-width")?.onSelect();
+    expect(onResetInspectorWidth).toHaveBeenCalledTimes(1);
   });
 });

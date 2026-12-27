@@ -148,6 +148,196 @@ describe("extractPlanArtifacts", () => {
     );
     expect(out[2]?.sourceKey).toBeUndefined();
   });
+
+  it("collapses /present/ URLs differing only by volatile ?v= cache-buster", () => {
+    const out = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      sources: [
+        {
+          sourceKey: "SHL-20",
+          text: [
+            "First: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000001",
+            "Refreshed: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000999",
+            "Plain: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html",
+          ].join("\n"),
+        },
+      ],
+    });
+
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      label: "gr-p1-grid-layout-prototype.html",
+      previewUrl: "/present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000001",
+      sameOrigin: true,
+    });
+  });
+
+  it("collapses /api/plans/*/artifacts/* URLs for the same path when repo= is empty on one side, keeping explicit repo and separating distinct explicit repos", () => {
+    // Upstream has repo: hexokit, decision issue has no repo (and no defaultRepo).
+    const upstreamFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      sources: [
+        {
+          sourceKey: "SHL-20",
+          repo: "hexokit",
+          text: "Artifact: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+        },
+        {
+          sourceKey: "SHL-21",
+          text: "Review `docs/wiki/gr-p1-grid-layout-prototype.html?v=2`",
+        },
+      ],
+    });
+    expect(upstreamFirst).toHaveLength(1);
+    expect(upstreamFirst[0]?.previewUrl).toBe(
+      "/api/plans/7ecdbd410aff/artifacts/docs/wiki/gr-p1-grid-layout-prototype.html?repo=hexokit&source=SHL-20",
+    );
+
+    // Reverse order: repo-less source first, explicit-repo source second upgrades in place.
+    const repoLessFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      sources: [
+        {
+          sourceKey: "SHL-21",
+          text: "See [Grid Layout](docs/wiki/gr-p1-grid-layout-prototype.html)",
+        },
+        {
+          sourceKey: "SHL-20",
+          repo: "hexokit",
+          text: "Saved at `docs/wiki/gr-p1-grid-layout-prototype.html`",
+        },
+      ],
+    });
+    expect(repoLessFirst).toHaveLength(1);
+    expect(repoLessFirst[0]).toMatchObject({
+      label: "Grid Layout",
+      previewUrl:
+        "/api/plans/7ecdbd410aff/artifacts/docs/wiki/gr-p1-grid-layout-prototype.html?repo=hexokit&source=SHL-20",
+    });
+
+    // Two distinct explicit repos on the same path stay separate.
+    const distinctRepos = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        { sourceKey: "SHL-20", repo: "hexokit", text: "docs/design.md" },
+        { sourceKey: "SHL-21", repo: "shll-cli", text: "docs/design.md" },
+      ],
+    });
+    expect(distinctRepos).toHaveLength(2);
+    expect(distinctRepos.map((a) => a.previewUrl)).toEqual([
+      "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=hexokit&source=SHL-20",
+      "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli&source=SHL-21",
+    ]);
+
+    // Explicit non-default repo + repo-less source inheriting defaultRepo collapse in either order.
+    const explicitNonDefaultFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        { sourceKey: "SHL-20", repo: "shll-cli", text: "Artifact: `docs/design.md`" },
+        { sourceKey: "SHL-21", text: "Review `docs/design.md`" },
+      ],
+    });
+    expect(explicitNonDefaultFirst).toHaveLength(1);
+    expect(explicitNonDefaultFirst[0]?.previewUrl).toBe(
+      "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli&source=SHL-20",
+    );
+
+    const defaultedFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        { sourceKey: "SHL-21", text: "Review [CLI Design](docs/design.md)" },
+        { sourceKey: "SHL-20", repo: "shll-cli", text: "Artifact: `docs/design.md`" },
+      ],
+    });
+    expect(defaultedFirst).toHaveLength(1);
+    expect(defaultedFirst[0]).toMatchObject({
+      label: "CLI Design",
+      previewUrl: "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli&source=SHL-20",
+    });
+  });
+
+  it("collapses /present/.../<basename> and repo-relative path for the same basename into one durable /api/plans/ entry in either order", () => {
+    // /present/ first, repo-relative path second -> upgrades slot in place to durable /api/plans/ URL.
+    const presentFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      selfOrigins: ["https://mbp.tail.ts.net"],
+      sources: [
+        {
+          sourceKey: "SHL-20",
+          text: [
+            "Preview: [Grid Prototype](https://mbp.tail.ts.net/present/hexokit/deadbeef/gr-p1-grid-layout-prototype.html?v=1735000001)",
+            "Repo file: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+          ].join("\n"),
+        },
+        {
+          sourceKey: "SHL-21",
+          text: "Again: /present/hexokit/deadbeef/gr-p1-grid-layout-prototype.html?v=1735000555",
+        },
+      ],
+    });
+    expect(presentFirst).toHaveLength(1);
+    expect(presentFirst[0]).toMatchObject({
+      label: "Grid Prototype",
+      displayPath: "docs/wiki/gr-p1-grid-layout-prototype.html",
+      previewUrl:
+        "/api/plans/7ecdbd410aff/artifacts/docs/wiki/gr-p1-grid-layout-prototype.html?repo=hexokit&source=SHL-20",
+      sameOrigin: true,
+    });
+
+    // Repo-relative path first, /present/ second -> suppresses duplicate /present/ entry.
+    const repoFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        {
+          sourceKey: "SHL-20",
+          text: "Repo file: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+        },
+        {
+          sourceKey: "SHL-21",
+          text: "Presented: /present/hexokit/deadbeef/gr-p1-grid-layout-prototype.html?v=1735000001",
+        },
+      ],
+    });
+    expect(repoFirst).toHaveLength(1);
+    expect(repoFirst[0]).toMatchObject({
+      label: "gr-p1-grid-layout-prototype.html",
+      displayPath: "docs/wiki/gr-p1-grid-layout-prototype.html",
+      previewUrl:
+        "/api/plans/7ecdbd410aff/artifacts/docs/wiki/gr-p1-grid-layout-prototype.html?repo=hexokit&source=SHL-20",
+    });
+  });
+
+  it("keeps genuinely distinct artifacts separate (different basenames, distinct repo paths sharing a basename, external URLs)", () => {
+    const out = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        {
+          sourceKey: "SHL-20",
+          text: [
+            "docs/v1/index.html",
+            "docs/v2/index.html",
+            "/present/hexokit/deadbeef/other-study.html?v=1",
+            "https://example.com/index.html",
+            "/files/index.html",
+          ].join("\n"),
+        },
+      ],
+    });
+
+    expect(out.map((a) => a.displayPath)).toEqual([
+      "docs/v1/index.html",
+      "docs/v2/index.html",
+      "/present/hexokit/deadbeef/other-study.html?v=1",
+      "https://example.com/index.html",
+      "/files/index.html",
+    ]);
+  });
 });
 
 describe("extractIssueArtifacts", () => {
@@ -212,5 +402,46 @@ describe("extractIssueArtifacts", () => {
     expect(gateArtifacts[0]?.sourceKey).toBe("SHL-20");
 
     expect(extractIssueArtifacts(detail, build)).toEqual([]);
+  });
+
+  it("deduplicates presented + repo-path + repo-less references across upstream ## Result and issue description", () => {
+    const dupUpstream: PlanIssue = {
+      ...upstream,
+      result: {
+        ...upstream.result!,
+        body: [
+          "Presented: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000100",
+          "Committed: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+        ].join("\n"),
+      },
+    };
+    const dupDecision: PlanIssue = {
+      ...gate,
+      identifier: "SHL-22",
+      kind: "decision",
+      repo: undefined,
+      description: [
+        "Pick layout from /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000999",
+        "and `docs/wiki/gr-p1-grid-layout-prototype.html`.",
+      ].join("\n"),
+      blocked_by: ["SHL-20"],
+    };
+    const noDefaultRepoDetail: PlanDetail = {
+      ...detail,
+      project: {
+        ...detail.project,
+        policy: { ...detail.project.policy!, default_repo: undefined },
+      },
+      issues: [dupUpstream, dupDecision],
+    };
+
+    const artifacts = extractIssueArtifacts(noDefaultRepoDetail, dupDecision);
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]).toMatchObject({
+      label: "gr-p1-grid-layout-prototype.html",
+      displayPath: "docs/wiki/gr-p1-grid-layout-prototype.html",
+      previewUrl:
+        "/api/plans/7ecdbd410aff/artifacts/docs/wiki/gr-p1-grid-layout-prototype.html?repo=hexokit&source=SHL-20",
+    });
   });
 });

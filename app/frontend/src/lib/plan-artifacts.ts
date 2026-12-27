@@ -77,14 +77,20 @@ function defaultSelfOrigins(): Array<string | null> {
   return [];
 }
 
+interface ClassifiedArtifact {
+  artifact: PlanArtifact;
+  explicitRepo: boolean;
+}
+
 function classifyCandidate(
   rawToken: string,
   explicitLabel: string | undefined,
   planSlug: string,
-  repo: string,
+  sourceRepo: string,
+  defaultRepo: string,
   sourceKey: string | undefined,
   selfOrigins: ReadonlyArray<string | null | undefined>,
-): PlanArtifact | null {
+): ClassifiedArtifact | null {
   const trimmed = rawToken.trim();
   if (!trimmed || hasTraversalSegment(trimmed)) return null;
 
@@ -97,11 +103,14 @@ function classifyCandidate(
     rewritten.startsWith("/proxy/")
   ) {
     return {
-      label: labelFromExplicit || basenameOf(rewritten),
-      displayPath: rewritten,
-      previewUrl: rewritten,
-      sourceKey,
-      sameOrigin: true,
+      artifact: {
+        label: labelFromExplicit || basenameOf(rewritten),
+        displayPath: rewritten,
+        previewUrl: rewritten,
+        sourceKey,
+        sameOrigin: true,
+      },
+      explicitRepo: false,
     };
   }
 
@@ -113,11 +122,14 @@ function classifyCandidate(
       if (parsed.protocol !== "https:") return null;
       if (!EXTERNAL_DOC_EXT_RE.test(parsed.pathname)) return null;
       return {
-        label: labelFromExplicit || basenameOf(parsed.pathname),
-        displayPath: safe,
-        previewUrl: safe,
-        sourceKey,
-        sameOrigin: false,
+        artifact: {
+          label: labelFromExplicit || basenameOf(parsed.pathname),
+          displayPath: safe,
+          previewUrl: safe,
+          sourceKey,
+          sameOrigin: false,
+        },
+        explicitRepo: false,
       };
     } catch {
       return null;
@@ -130,13 +142,7 @@ function classifyCandidate(
 
   if (!REPO_REL_PATH_RE.test(rewritten)) return null;
 
-  const hashIdx = rewritten.indexOf("#");
-  const withoutHash = hashIdx >= 0 ? rewritten.slice(0, hashIdx) : rewritten;
-  const fragment = hashIdx >= 0 ? rewritten.slice(hashIdx) : "";
-  const queryIdx = withoutHash.indexOf("?");
-  const rawPath = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
-  const rawQuery = queryIdx >= 0 ? withoutHash.slice(queryIdx + 1) : "";
-
+  const { basePath: rawPath, params, fragment } = parseUrlParts(rewritten);
   const normalizedRel = rawPath.replace(/^\.\//, "");
   if (!DOC_EXT_RE.test(normalizedRel) || hasTraversalSegment(normalizedRel)) {
     return null;
@@ -146,9 +152,11 @@ function classifyCandidate(
   if (!encodedPath) return null;
 
   const trimmedSource = sourceKey?.trim() || undefined;
-  const params = new URLSearchParams(rawQuery);
-  if (repo && !params.has("repo")) {
-    params.set("repo", repo);
+  const queryRepo = params.get("repo")?.trim() ?? "";
+  const explicitRepo = Boolean(queryRepo || sourceRepo);
+  const effectiveRepo = queryRepo || sourceRepo || defaultRepo;
+  if (effectiveRepo && !params.has("repo")) {
+    params.set("repo", effectiveRepo);
   }
   if (trimmedSource && !params.has("source")) {
     params.set("source", trimmedSource);
@@ -157,54 +165,176 @@ function classifyCandidate(
   const previewUrl = `/api/plans/${encodeURIComponent(planSlug)}/artifacts/${encodedPath}${qs ? `?${qs}` : ""}${fragment}`;
 
   return {
-    label: labelFromExplicit || basenameOf(normalizedRel),
-    displayPath: normalizedRel,
-    previewUrl,
-    sourceKey: trimmedSource,
-    sameOrigin: true,
+    artifact: {
+      label: labelFromExplicit || basenameOf(normalizedRel),
+      displayPath: normalizedRel,
+      previewUrl,
+      sourceKey: trimmedSource,
+      sameOrigin: true,
+    },
+    explicitRepo,
   };
 }
 
-function artifactDedupeKey(artifact: PlanArtifact): string {
-  if (!artifact.previewUrl.startsWith("/api/plans/")) {
-    return artifact.previewUrl;
-  }
-  const hashIdx = artifact.previewUrl.indexOf("#");
-  const withoutHash = hashIdx >= 0 ? artifact.previewUrl.slice(0, hashIdx) : artifact.previewUrl;
-  const fragment = hashIdx >= 0 ? artifact.previewUrl.slice(hashIdx) : "";
+interface ParsedUrlParts {
+  basePath: string;
+  params: URLSearchParams;
+  fragment: string;
+}
+
+function parseUrlParts(url: string): ParsedUrlParts {
+  const hashIdx = url.indexOf("#");
+  const withoutHash = hashIdx >= 0 ? url.slice(0, hashIdx) : url;
+  const fragment = hashIdx >= 0 ? url.slice(hashIdx) : "";
   const queryIdx = withoutHash.indexOf("?");
-  if (queryIdx < 0) return artifact.previewUrl;
-  const basePath = withoutHash.slice(0, queryIdx);
-  const params = new URLSearchParams(withoutHash.slice(queryIdx + 1));
-  params.delete("source");
+  if (queryIdx < 0) {
+    return { basePath: withoutHash, params: new URLSearchParams(), fragment };
+  }
+  return {
+    basePath: withoutHash.slice(0, queryIdx),
+    params: new URLSearchParams(withoutHash.slice(queryIdx + 1)),
+    fragment,
+  };
+}
+
+function formatCanonicalKey(basePath: string, params: URLSearchParams, fragment: string): string {
+  params.sort();
   const qs = params.toString();
   return `${basePath}${qs ? `?${qs}` : ""}${fragment}`;
+}
+
+function hasCustomLabel(artifact: PlanArtifact): boolean {
+  return artifact.label !== basenameOf(artifact.previewUrl);
+}
+
+function mergePreferredLabel(preferred: PlanArtifact, fallback: PlanArtifact): PlanArtifact {
+  if (!hasCustomLabel(preferred) && hasCustomLabel(fallback)) {
+    return { ...preferred, label: fallback.label };
+  }
+  return preferred;
+}
+
+function isPlanArtifactUrl(url: string): boolean {
+  return url.startsWith("/api/plans/");
+}
+
+function isPresentUrl(url: string): boolean {
+  return url.startsWith("/present/");
+}
+
+function planArtifactIdentity(artifact: PlanArtifact): {
+  pathKey: string;
+  repo: string;
+  basename: string;
+} {
+  const { basePath, params, fragment } = parseUrlParts(artifact.previewUrl);
+  const repo = params.get("repo")?.trim() ?? "";
+  params.delete("source");
+  params.delete("v");
+  params.delete("repo");
+  return {
+    pathKey: formatCanonicalKey(basePath, params, fragment),
+    repo,
+    basename: basenameOf(basePath),
+  };
+}
+
+function presentArtifactIdentity(artifact: PlanArtifact): {
+  key: string;
+  basename: string;
+} {
+  const { basePath, params, fragment } = parseUrlParts(artifact.previewUrl);
+  params.delete("v");
+  return {
+    key: formatCanonicalKey(basePath, params, fragment),
+    basename: basenameOf(basePath),
+  };
 }
 
 export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArtifact[] {
   if (!opts.planSlug) return [];
   const effectiveSelfOrigins = opts.selfOrigins ?? defaultSelfOrigins();
-  const seen = new Set<string>();
-  const out: PlanArtifact[] = [];
+  const defaultRepo = opts.defaultRepo?.trim() || "";
+  const slots: Array<PlanArtifact | null> = [];
+  const planEntriesByPathKey = new Map<
+    string,
+    Array<{ index: number; repo: string; explicitRepo: boolean }>
+  >();
+  const planArtifactBasenames = new Set<string>();
+  const seenPresentKeys = new Set<string>();
+  const presentSlotsByBasename = new Map<string, number[]>();
+  const seenOtherUrls = new Set<string>();
 
   const pushIfValid = (
     token: string,
     explicitLabel: string | undefined,
     source: PlanArtifactSource,
   ) => {
-    const repo = source.repo?.trim() || opts.defaultRepo?.trim() || "";
-    const artifact = classifyCandidate(
+    const sourceRepo = source.repo?.trim() || "";
+    const classified = classifyCandidate(
       token,
       explicitLabel,
       opts.planSlug,
-      repo,
+      sourceRepo,
+      defaultRepo,
       source.sourceKey,
       effectiveSelfOrigins,
     );
-    const key = artifact ? artifactDedupeKey(artifact) : "";
-    if (!artifact || seen.has(key)) return;
-    seen.add(key);
-    out.push(artifact);
+    if (!classified) return;
+    const { artifact, explicitRepo } = classified;
+
+    if (isPlanArtifactUrl(artifact.previewUrl)) {
+      const id = planArtifactIdentity(artifact);
+      const existingList = planEntriesByPathKey.get(id.pathKey) ?? [];
+      const compatible =
+        existingList.find((entry) => entry.repo === id.repo) ??
+        existingList.find((entry) => !entry.explicitRepo || !explicitRepo);
+      if (compatible) {
+        if ((!compatible.explicitRepo && explicitRepo) || (!compatible.repo && id.repo)) {
+          const prev = slots[compatible.index];
+          slots[compatible.index] = prev ? mergePreferredLabel(artifact, prev) : artifact;
+          compatible.repo = id.repo;
+          compatible.explicitRepo = compatible.explicitRepo || explicitRepo;
+        }
+        return;
+      }
+
+      planArtifactBasenames.add(id.basename);
+      const matchingPresentSlots = presentSlotsByBasename.get(id.basename);
+      let targetIndex: number;
+      if (matchingPresentSlots && matchingPresentSlots.length > 0) {
+        targetIndex = matchingPresentSlots[0];
+        const prev = slots[targetIndex];
+        slots[targetIndex] = prev ? mergePreferredLabel(artifact, prev) : artifact;
+        for (let i = 1; i < matchingPresentSlots.length; i++) {
+          slots[matchingPresentSlots[i]] = null;
+        }
+        presentSlotsByBasename.delete(id.basename);
+      } else {
+        targetIndex = slots.length;
+        slots.push(artifact);
+      }
+      existingList.push({ index: targetIndex, repo: id.repo, explicitRepo });
+      planEntriesByPathKey.set(id.pathKey, existingList);
+      return;
+    }
+
+    if (isPresentUrl(artifact.previewUrl)) {
+      const id = presentArtifactIdentity(artifact);
+      if (seenPresentKeys.has(id.key)) return;
+      seenPresentKeys.add(id.key);
+      if (planArtifactBasenames.has(id.basename)) return;
+      const index = slots.length;
+      slots.push(artifact);
+      const list = presentSlotsByBasename.get(id.basename) ?? [];
+      list.push(index);
+      presentSlotsByBasename.set(id.basename, list);
+      return;
+    }
+
+    if (seenOtherUrls.has(artifact.previewUrl)) return;
+    seenOtherUrls.add(artifact.previewUrl);
+    slots.push(artifact);
   };
 
   for (const source of opts.sources) {
@@ -237,7 +367,7 @@ export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArt
     }
   }
 
-  return out;
+  return slots.filter((entry): entry is PlanArtifact => entry !== null);
 }
 
 export function extractIssueArtifacts(

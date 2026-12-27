@@ -759,6 +759,108 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("dag-viewport")).toBeVisible();
   });
+
+  /**
+   * Proves: `/plan/$id` deduplicates presented (`/present/...?v=...`) and
+   * repo-relative (`docs/wiki/...`) references to the same artifact into a
+   * single Preview button in both Issue Inspector and Clear Queue, and lets
+   * desktop users drag-resize the right-side Issue Inspector panel with
+   * localStorage persistence across reload and double-click reset to 342px.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` with `duplicateArtifacts: true` and select
+   *    gate `SHL-18` whose upstream `## Result` and description repeat the same
+   *    HTML file via two `/present/...?v=` URLs and a repo-relative path.
+   * 2. Assert `issue-inspector` renders exactly one Preview button (`↗ Preview
+   *    Artifact`) pointing at the durable `/api/plans/.../artifacts/...` route,
+   *    and verify Clear Queue also renders one Preview button for `SHL-18`.
+   * 3. Measure the default Issue Inspector width (`342px`), drag
+   *    `issue-inspector-resize-handle` left by `160px`, assert the panel
+   *    widens to `~502px` and persists `"hexokit-plan-inspector-width"`.
+   * 4. Reload `/plan/573761b6c268` and verify the widened width restores, then
+   *    double-click the handle and verify reset to `342px`.
+   */
+  test("deduplicates artifact preview buttons and persists Issue Inspector resize across reload", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { duplicateArtifacts: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const inspector = page.getByTestId("issue-inspector");
+    await expect(inspector).toBeVisible({ timeout: 10_000 });
+
+    // 1. Select SHL-18 (upstream + description repeat /present/ + repo-relative path)
+    await page.getByTestId("dag-node-SHL-18").click();
+    const previewBtns = inspector.getByRole("button", { name: /Preview/ });
+    await expect(previewBtns).toHaveCount(1);
+    await expect(previewBtns.first()).toHaveText("↗ Preview Artifact");
+
+    await previewBtns.first().click();
+    const modal = page.getByTestId("artifact-preview-modal");
+    await expect(modal).toBeVisible();
+    await expect(modal.locator("iframe")).toHaveAttribute(
+      "src",
+      /\/api\/plans\/573761b6c268\/artifacts\/docs\/wiki\/gr-p1-grid-layout-prototype\.html\?repo=hexokit&source=SHL-6$/,
+    );
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeHidden();
+
+    // 2. Clear Queue renders a single Preview button for SHL-18 too
+    await page.getByTestId("plan-header-needs-you").click();
+    const drawer = page.getByRole("dialog", { name: "Clear Queue" });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole("button", { name: "Skip" }).click();
+    await drawer.getByRole("button", { name: "Skip" }).click();
+    await expect(drawer.getByRole("heading", { level: 3 })).toContainText("SHL-18");
+    const cqPreviewBtns = drawer.getByRole("button", { name: /Preview/ });
+    await expect(cqPreviewBtns).toHaveCount(1);
+    await expect(cqPreviewBtns.first()).toHaveText("↗ Preview Artifact");
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+
+    // 3. Drag the Issue Inspector resize handle left by 160px
+    const handle = page.getByTestId("issue-inspector-resize-handle");
+    await expect(handle).toBeVisible();
+    const initialBox = await inspector.boundingBox();
+    expect(initialBox).not.toBeNull();
+    expect(Math.round(initialBox!.width)).toBe(342);
+
+    const handleBox = await handle.boundingBox();
+    expect(handleBox).not.toBeNull();
+    const startX = handleBox!.x + handleBox!.width / 2;
+    const startY = handleBox!.y + handleBox!.height / 2;
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX - 160, startY, { steps: 8 });
+    await page.mouse.up();
+
+    const widenedBox = await inspector.boundingBox();
+    expect(widenedBox).not.toBeNull();
+    expect(Math.round(widenedBox!.width)).toBeGreaterThanOrEqual(495);
+    expect(Math.round(widenedBox!.width)).toBeLessThanOrEqual(510);
+
+    const stored = await page.evaluate(() =>
+      window.localStorage.getItem("hexokit-plan-inspector-width"),
+    );
+    expect(Number(stored)).toBeGreaterThanOrEqual(495);
+
+    // 4. Reload restores persisted width, and double-click resets to 342px
+    await page.reload();
+    await expect(inspector).toBeVisible({ timeout: 10_000 });
+    const restoredBox = await inspector.boundingBox();
+    expect(restoredBox).not.toBeNull();
+    expect(Math.round(restoredBox!.width)).toBe(Number(stored));
+
+    await page.getByTestId("issue-inspector-resize-handle").dblclick();
+    const resetBox = await inspector.boundingBox();
+    expect(resetBox).not.toBeNull();
+    expect(Math.round(resetBox!.width)).toBe(342);
+    const storedAfterReset = await page.evaluate(() =>
+      window.localStorage.getItem("hexokit-plan-inspector-width"),
+    );
+    expect(storedAfterReset).toBe("342");
+  });
 });
 
 test.describe("Plan DAG Mobile (375x812)", () => {
@@ -1013,6 +1115,40 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     await expect(pane).toBeVisible();
     await expect(pane.getByTestId("plan-operator-unbound-banner")).toBeVisible();
     await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  /**
+   * Proves: at `375x812` mobile viewport, `/plan/$id` deduplicates presented
+   * and repo-relative artifact references into a single Preview button inside
+   * the Mobile Inspector sheet and does not mount the desktop resize handle.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` with `duplicateArtifacts: true` at `375x812`.
+   * 2. Assert `issue-inspector-resize-handle` is absent on mobile.
+   * 3. Tap `SHL-18` to open the Mobile Inspector sheet and assert it renders a
+   *    single `↗ Preview Artifact` button with zero horizontal overflow.
+   */
+  test("deduplicates artifact preview buttons on 375px mobile and omits resize handle", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { duplicateArtifacts: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const mobileView = page.getByTestId("mobile-plan-view");
+    await expect(mobileView).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("issue-inspector-resize-handle")).toHaveCount(0);
+
+    await mobileView.getByRole("button", { name: /SHL-18/ }).first().click();
+    const sheet = page.getByTestId("mobile-issue-inspector");
+    await expect(sheet).toBeVisible();
+    const previewBtns = sheet.getByRole("button", { name: /Preview/ });
+    await expect(previewBtns).toHaveCount(1);
+    await expect(previewBtns.first()).toHaveText("↗ Preview Artifact");
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

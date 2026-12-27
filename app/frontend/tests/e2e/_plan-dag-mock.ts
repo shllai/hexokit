@@ -68,6 +68,7 @@ export async function mockPlanDag(
     unbound?: boolean;
     extraServers?: readonly string[];
     extraPlans?: readonly PlanRow[];
+    duplicateArtifacts?: boolean;
   },
 ): Promise<PlanDagStub> {
   let gen = 7;
@@ -81,11 +82,21 @@ export async function mockPlanDag(
     refreshes: 0,
   };
 
+  const duplicateArtifacts = Boolean(options?.duplicateArtifacts);
+  const shl6ResultBody = duplicateArtifacts
+    ? [
+        "## Result",
+        "Merged PR #1421.",
+        "Presented: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000100",
+        "Repo file: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+      ].join("\n")
+    : "## Result\nMerged PR #1421.\nStudy: `docs/wiki/host-operator-studies.html`";
+
   let policy = {
     authority: "build",
     merge_mode: "merge-auto",
     review_cap: 1,
-    default_repo: "hexokit",
+    default_repo: duplicateArtifacts ? "" : "hexokit",
   };
 
   const allIssues: PlanIssue[] = [
@@ -111,7 +122,7 @@ export async function mockPlanDag(
       canceled_blockers: [],
       result: {
         comment_id: "c-shl6",
-        body: "## Result\nMerged PR #1421.\nStudy: `docs/wiki/host-operator-studies.html`",
+        body: shl6ResultBody,
         hash: "4a19d0e1",
         updated_at: "2026-12-24T19:15:00Z",
       },
@@ -290,7 +301,14 @@ export async function mockPlanDag(
       identifier: "SHL-18",
       title: "Gate: Approve Constitution IV /plan/$id route amendment",
       url: "https://linear.app/shllai/issue/SHL-18",
-      description: "## Question\nConfirm admitting /plan/$id to Constitution Principle IV?",
+      description: duplicateArtifacts
+        ? [
+            "## Question",
+            "Confirm admitting /plan/$id to Constitution Principle IV?",
+            "Preview: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=1735000999",
+            "File: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+          ].join("\n")
+        : "## Question\nConfirm admitting /plan/$id to Constitution Principle IV?",
       kind: "gate",
       actor: "human",
       repo: "",
@@ -600,7 +618,7 @@ export async function mockPlanDag(
             key: "SHL-6",
             title: "internal/linear Go client & host cache",
             url: "https://linear.app/shllai/issue/SHL-6",
-            result: "## Result\nMerged PR #1421.\nStudy: `docs/wiki/host-operator-studies.html`",
+            result: shl6ResultBody,
           },
         ],
         actions: ["answer", "reject", "chart"],
@@ -724,6 +742,13 @@ export async function mockPlanDag(
       status: 200,
       contentType: "text/html; charset=utf-8",
       body: "<!doctype html><html><body><h1>Mock Study Option A</h1></body></html>",
+    }),
+  );
+  await page.route("**/present/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=utf-8",
+      body: "<!doctype html><html><body><h1>Presented Prototype</h1></body></html>",
     }),
   );
   await page.route(`**/api/plans/${PLAN_ID}`, (route) =>
