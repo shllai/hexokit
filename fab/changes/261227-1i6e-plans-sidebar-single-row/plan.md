@@ -89,35 +89,35 @@ Colocated unit tests (`plans-section.test.tsx`, `index.core.test.tsx`), Playwrig
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Each plan in `PlansSection` renders as a single full-bleed row (`min-h-[24px] coarse:min-h-[36px]`, no `divide-y` hairlines, full-row active/hover `bg-bg-chrome-raised` fill) with `◈`/`◇` glyph and truncated title, and `<CollapsiblePanel>` uses `defaultHeight={160}` with `autoHeightWhenUnset`.
-- [ ] A-002 R2: Trailing slot follows strict priority (`{needsYou}` compact yellow pill > red `!` error > green `✓` complete > muted tabular `{done}/{total}`), with `aria-label="Plan Needs You (${needsYou})"` and zero `(0)` pills.
-- [ ] A-003 R3: Unbound rows render `Bind ▾` (`sidebar-plan-bind-${slug}`) obeying the One Hover-Reveal Contract on fine pointers and always reachable on coarse pointers (even when `needsYou > 0`), opening a `document.body`-portalled `useAnchoredPopoverPos` popover (`sidebar-plan-bind-popover-${slug}`) with existing-workspace binding and `+ Create workspace`.
-- [ ] A-004 R4: Fine-pointer row hover/focus opens a `useRowFlyout` card (`PopupTitleBar` `Plan · <name>`, `plan-flyout-facts`, and `CardActionRow`s for `Open DAG`, `Clear Queue`, `Open workspace`, `Bind workspace…`, `+ Create workspace`), suppressed on coarse pointers and while the Bind popover is open.
+- [x] A-001 R1: Each plan in `PlansSection` renders as a single full-bleed row (`min-h-[24px] coarse:min-h-[36px]`, no `divide-y` hairlines, full-row active/hover `bg-bg-chrome-raised` fill) with `◈`/`◇` glyph and truncated title, and `<CollapsiblePanel>` uses `defaultHeight={160}` with `autoHeightWhenUnset`.
+- [x] A-002 R2: Trailing slot follows strict priority (`{needsYou}` compact yellow pill > red `!` error > green `✓` complete > muted tabular `{done}/{total}`), with `aria-label="Plan Needs You (${needsYou})"` and zero `(0)` pills.
+- [x] A-003 R3: Unbound rows render `Bind ▾` (`sidebar-plan-bind-${slug}`) obeying the One Hover-Reveal Contract on fine pointers and always reachable on coarse pointers (even when `needsYou > 0`), opening a `document.body`-portalled `useAnchoredPopoverPos` popover (`sidebar-plan-bind-popover-${slug}`) with existing-workspace binding and `+ Create workspace`.
+- [x] A-004 R4: Fine-pointer row hover/focus opens a `useRowFlyout` card (`PopupTitleBar` `Plan · <name>`, `plan-flyout-facts`, and `CardActionRow`s for `Open DAG`, `Clear Queue`, `Open workspace`, `Bind workspace…`, `+ Create workspace`), suppressed on coarse pointers and while the Bind popover is open.
 
 ### Behavioral Correctness
 
-- [ ] A-005 R2: Clicking the compact `{needsYou}` pill opens Clear Queue without triggering row link navigation.
-- [ ] A-006 R3: Portalled Bind popover stays open and toasts error on `bindPlan` rejection, closes and toasts info on success, disables actions while in flight, and dismisses on `Escape` and outside `pointerdown` without dismissing on clicks inside the portal.
-- [ ] A-007 R4: Clicking `Bind workspace…` in the flyout card closes the flyout card before opening the portalled Bind popover (close-then-open idiom), and `Open workspace (<ws>)` calls `openServerOverview(ws)`.
+- [x] A-005 R2: Clicking the compact `{needsYou}` pill opens Clear Queue without triggering row link navigation.
+- [x] A-006 R3: Portalled Bind popover stays open and toasts error on `bindPlan` rejection, closes and toasts info on success, disables actions while in flight, and dismisses on `Escape` and outside `pointerdown` without dismissing on clicks inside the portal.
+- [x] A-007 R4: Clicking `Bind workspace…` in the flyout card closes the flyout card before opening the portalled Bind popover (close-then-open idiom), and `Open workspace (<ws>)` calls `openServerOverview(ws)`.
 
 ### Removal Verification
 
-- [ ] A-008 R1: Row 2 (`→ <workspace>`, `done` suffix, `sidebar-plan-unbound-*` badge) and `divide-y divide-border/40` are removed from `plans-section.tsx` while Host Overview's `host-plan-unbound-*` remains intact.
+- [x] A-008 R1: Row 2 (`→ <workspace>`, `done` suffix, `sidebar-plan-unbound-*` badge) and `divide-y divide-border/40` are removed from `plans-section.tsx` while Host Overview's `host-plan-unbound-*` remains intact.
 
 ### Scenario Coverage
 
-- [ ] A-009 R5: Unit tests (`just test-frontend` on `plans-section.test.tsx` and `index.core.test.tsx`) and Playwright E2E tests (`just test-e2e "plan-dag"`, desktop + 375 px mobile) pass with updated JSDoc intent comments.
-- [ ] A-010 R5: `plans-sidebar.demo.ts` runs cleanly under `just demo plans-sidebar` on desktop and mobile with zero horizontal overflow at 375 px.
+- [x] A-009 R5: Unit tests (`just test-frontend` on `plans-section.test.tsx` and `index.core.test.tsx`) and Playwright E2E tests (`just test-e2e "plan-dag"`, desktop + 375 px mobile) pass with updated JSDoc intent comments.
+- [x] A-010 R5: `plans-sidebar.demo.ts` runs cleanly under `just demo plans-sidebar` on desktop and mobile with zero horizontal overflow at 375 px.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R3: Unbound plan with `needsYou > 0` keeps both `{needsYou}` and `Bind ▾` reachable on desktop (via hover-reveal) and 375 px mobile (inline `coarse:static`) without overlapping text or causing horizontal overflow.
-- [ ] A-012 R4: Bound plan with `plan.error` shows red `!` on the row and full error text inside the flyout card facts line.
+- [x] A-011 R3: Unbound plan with `needsYou > 0` keeps both `{needsYou}` and `Bind ▾` reachable on desktop (via hover-reveal) and 375 px mobile (inline `coarse:static`) without overlapping text or causing horizontal overflow.
+- [x] A-012 R4: Bound plan with `plan.error` shows red `!` on the row and full error text inside the flyout card facts line.
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: Reuses `useRowFlyout`, `PopupTitleBar`, `CardActionList`, `CardActionRow`, `useAnchoredPopoverPos`, and `sidebar/icons.tsx` stroke SVGs without duplicating utilities or adding type-assertion casts.
-- [ ] A-014 Component modularity: `PlansSection`, `PlanRowItem`, `PlanCardContent`, and `AnchoredPlanBindPopover` remain focused without god functions or comment narration.
+- [x] A-013 Pattern consistency: Reuses `useRowFlyout`, `PopupTitleBar`, `CardActionList`, `CardActionRow`, `useAnchoredPopoverPos`, and `sidebar/icons.tsx` stroke SVGs without duplicating utilities or adding type-assertion casts.
+- [x] A-014 Component modularity: `PlansSection`, `PlanRowItem`, `PlanCardContent`, and `AnchoredPlanBindPopover` remain focused without god functions or comment narration.
 
 ## Assumptions
 
@@ -128,3 +128,12 @@ Colocated unit tests (`plans-section.test.tsx`, `index.core.test.tsx`), Playwrig
 | 3 | Confident | Anchor portalled Bind popover to the plan row (`align="end"`, width `216`, measured height) with outside-click check covering both row and portal wrapper refs | Prevents `CollapsiblePanel` scroll clipping and prevents clicks inside the portalled popover from triggering the outside-click dismiss handler | S:85 R:95 A:95 D:90 |
 
 3 assumptions (1 certain, 2 confident, 0 tentative).
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/sidebar/plans-section.tsx:366-418` — Clicking an unbound row's plan link (`<a>`) or `{needsYou}` pill while that row's portalled Bind popover is open does not close the popover because both targets sit inside `rowAnchorRef` (`anchorRef.current?.contains(target)` is true), leaving the `zIndex: 100` popover floating above `/plan/$id` or `ClearQueueDrawer` (`z-40`) until `Escape` or another outside click; call `onCloseBindPopover()` in those `onClick` handlers or narrow the `pointerdown` exemption to the `Bind ▾` trigger ref.
+- should-fix — `app/frontend/src/components/sidebar/plans-section.tsx:163-267` — `AnchoredPlanBindPopover` portals to `document.body` without moving focus into the popover on mount (unlike sibling portalled popovers `SwatchPopover` and `AgentPresetChooser`), so pressing `Tab` after opening via keyboard moves to the next sidebar row rather than into the workspace bind buttons.
