@@ -285,16 +285,7 @@ any token matching gig's grammar and uses the resolved CLI name as the
 no-op (exit 0, writes nothing). Process facts for the ancestor walk come from
 the same cached CLI's `process` block.
 
-**Flow** (`runAgentHookGigEvent` / `runAgentHook` → `applyAgentHookOps`): (1)
-`$TMUX_PANE` guard — unset → exit 0 with no subprocess; (2) decode/parse the
-moment (unknown → no write) and resolve the CLI from the seed cache; (3)
-canonicalize the CLI name; (4) decode the stdin payload (`readHookGigEvent` or
-`readHookInput`) and apply the gates (Codex lifecycle/ownership projection,
-`idle`/`cancelled`, mid-turn boot gate — see § Codex Lifecycle Projection and
-§ Agent Session Identity → Writer); (5) resolve the pid (directly from
-`event.PID` when `> 0`, else via `resolveAgentPID`); (6) flush pane-option
-mutations via `applyAgentHookOps` (`hookOptionBatch`). Every failure path is
-silent and returns without error.
+**Flow** (`runAgentHookGigEvent` / `runAgentHook` → `applyAgentHookOps` / `applyGridAgentHookOps`): (1) target guard — check `$TMUX_PANE`; when absent, check `HEXOMUX_TERMINAL_ID` + `HEXOMUX_SOCKET` (`agentHookHexomuxEnvFn`, validating `mux_id := filepath.Base(filepath.Dir(sock))` via `hexomux.ValidateMuxID` and positive `uint64` terminal ID); if neither is present, exit 0 with no I/O; (2) decode/parse the moment (unknown → no write) and resolve the CLI from the seed cache; (3) canonicalize the CLI name; (4) decode the stdin payload (`readHookGigEvent` or `readHookInput`) and apply the gates (Codex lifecycle/ownership projection, `idle`/`cancelled`, mid-turn boot gate — see § Codex Lifecycle Projection and § Agent Session Identity → Writer); (5) resolve the pid (directly from `event.PID` when `> 0`, else via `resolveAgentPID`); (6) flush pane-option mutations via `applyAgentHookOps` (`hookOptionBatch`) in tmux mode, or atomically update `$XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json` via `gridstore.UpdateAgentState` (`applyGridAgentHookOps`, recording `Incarnation`, `PID`, `State`/`StateAt`, `AgentSession`, `AgentTurn`, and `AgentResult`) in Grid `hexomuxd` mode. Every failure path (including invalid `HEXOMUX_*` tokens or unwritable state dirs) is silent and returns without error, preserving the strict exit-0 never-fail contract. (`261227-ccfm`)
 
 **Comm-validated ancestor walk** (`resolveAgentPID(ctx, startPPID, proc gigfacts.Process)`, bound
 **5**): walks up from `os.Getppid()` comparing each ancestor against the CLI's

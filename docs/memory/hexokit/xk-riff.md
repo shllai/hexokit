@@ -620,3 +620,13 @@ No integration tests invoke real `wt`/`tmux` — the pure helpers remain the uni
 **Why**: `gig who` validates CLI support (exiting `1` on mismatch) while `gig start` applies the posture on launch; dropping `--preset` on an approval refusal would silently fall back to the default CLI or mask the refusal message.
 **Rejected**: Passing `--approval` only to `gig who` (launched agent would ignore the posture) or retrying all exit-1 `gig who` errors without `--preset` (swallows approval-mode refusals).
 *Introduced by*: 261221-zau2-approval-modes-and-gig-mcp
+
+## Grid Split-Tab Spawn (`riff.SpawnGrid`)
+
+`internal/riff/grid.go` (`SpawnGrid`) and `cmd/xk/riff.go` (`--grid`, `--workspace <ws>`, `--group <tag>`, or automatic detection when `$TMUX` is absent and `HEXOMUX_SOCKET` is set) spawn multi-terminal layouts directly into a Grid workspace without creating tmux sessions or windows:
+
+1. Resolves the target workspace (`--workspace`, else first host workspace) and resolves the 2-tier Grid agent preset (`Tab.agent_preset > Workspace.agent_preset`, recording explicit `--agent-preset` on the new tab).
+2. Creates a git worktree via `wt create --json --non-interactive --open skip` (`buildWtCreateArgs`, Constitution §III), or uses `ExistingWorktree` when supplied.
+3. Lazily starts the workspace `hexomuxd` via `MuxManager.EnsureRunning` and creates `N` terminals via `CreateTerminal` at `worktreePath` (rolling back created PTYs if any create or store commit fails).
+4. Commits one Grid `Tab` via `Store.MutateWorkspace` stamped with `Tags: [group]` + `OriginGroup: group` and a `LayoutNode` tree matching `autoLayout(N)` (`even-horizontal` 2-child `SplitNode` for `N == 2`, balanced 2D `SplitNode` grid for `tiled`, or single `LayoutStack` for `N == 1`) with one `Stack` per spawned terminal. (`261227-ccfm`)
+

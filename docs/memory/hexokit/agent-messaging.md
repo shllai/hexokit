@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "The xk mux tmux-substrate commands for messaging, pane inspection, and server operations. Covers target resolution, state gates, confirmed sends and raw paste, await readiness and fleet wake, cursor-aware capture classification, and text and JSON receipts."
+description: "The xk mux substrate commands for messaging, pane inspection, and server operations across tmux and Grid hexomuxd terminals, plus xk grid import-tmux. Covers target resolution, state gates, confirmed sends and raw paste, await readiness and fleet wake, cursor-aware capture classification, and text and JSON receipts."
 ---
 # Agent-to-Agent Messaging (`xk mux`)
 
@@ -1163,3 +1163,16 @@ prove the TUI is up regardless of size; constitution IV/settings-home forbids a
 new env var and a settings key would be a knob nobody should turn.
 **Rejected**: a `ReadyOpts` field or config key — surface area with no caller.
 *Introduced by*: 260906-dm30-await-ready-narrow-pane-verdict
+
+## Grid (`hexomuxd`) Backend Dispatch and `xk grid import-tmux`
+
+`xk mux` also dispatches directly to `internal/hexomux` (`cmd/xk/mux_grid.go`) when targeting a Grid terminal via `--mux <mux_id>`, a Grid ULID target (`tab_<ulid>`, `sfc_<ulid>`, `res_<ulid>`, or `<ws_slug>/tab_<ulid>`), or `HEXOMUX_SOCKET`/`HEXOMUX_TERMINAL_ID` when `$TMUX` is absent (`-L` unset). Existing tmux paths remain unchanged when none of these triggers match. (261227-ccfm)
+
+- **`send`**: Checks the `$XDG_STATE_HOME/hexokit/agent-state/<mux_id>/<terminal_id>.json` sidecar gate unless `--force` (refusing `active` and `waiting` without `--answer`), then sends `InputText` + `InputKey(KeyEnter)` (`--no-enter` stages without Enter), `InputPaste` (`--raw`), or `InputKey` (`--key`, supporting `C-`/`M-`/`S-` modifiers). Optional `--await` polls sidecar state transitions and nests `awaitReceipt` under `--json`.
+- **`capture`**: Subscribes (`PriorityLow | SubscribeRequestInitialSnapshot`) to render live `GridSnapshotMsg.RowsData` (and `GetScrollback` when `--lines` exceeds screen rows) to plain text enriched with `DescribeTerminal` (`Cwd`), sidecar `agent_state` + `tmux.FormatAgentDuration`, and optional `--classify` (`promptscan.Scan`).
+- **`kill`**: Enforces the same `active`/`waiting` sidecar gate unless `--force` and invokes `CloseTerminal` on `hexomuxd`.
+- **`await`**: Polls `ListTerminals` (reporting `gone` when missing/exited) alongside the agent-state sidecar (`--until`, `--after-active`) and optional `--file`.
+- **`panes`**: Enumerates terminals via `ListTerminals` + `DescribeTerminal` + `ReadAllAgentStates` (`muxPanesRow` table or `--json`).
+
+`xk grid import-tmux <server> [--slug <slug>] [--name <name>] [--json]` (`cmd/xk/grid.go`) runs `snapshot.CaptureServer` read-only and translates sessions, windows, panes, web tabs, code roots, `@rk_ses_color` (`tag_styles`), `legacy_window_id`/`legacy_pane_id`, and `@rk_ses_agent_preset` (propagated onto tabs lacking `@rk_win_agent_preset`) into a new Grid workspace via `gridstore.ImportTmuxSnapshot` without modifying tmux or `snapshots/`.
+
