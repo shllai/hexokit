@@ -98,35 +98,39 @@ Under `--dry-run`, `Tick` MUST NOT call `ReadyPR` or `MergePR` and SHALL record 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `operator.Check` updates `st.BranchMap[row.Change]`, `Attempt.Branch`, and `Watch.Scope["branch"]` whenever `obs.branches[row.Cwd]` observes a different non-empty branch after an initial `BranchMap` write, and preserves `.status.yaml` `PRURL` on `BranchMapEntry`
-- [ ] A-002 R2: `autopilot.trackPR` falls back to `BranchMap[a.Change].PRURL` when branch-based `gh pr view` reports no PR found
-- [ ] A-003 R3: `Attempt.DoneAt` remains unset after `ship: done` for `deliverable: pr` + `auto_merge: true` attempts while the PR is absent/open/draft, and is stamped when the PR is terminal (`MERGED`/`CLOSED`)
-- [ ] A-004 R4: `operator.Check` probes open inline `Attempt.PR` records while `DoneAt` is deferred, avoids spurious `pane_death`/respawn when the pane closes after `ship` with an attached PR, and stamps `DoneAt` + emits `condPRDone` on merge/close
-- [ ] A-005 R5: `planmachine.Tick` calls `PRProbe.ReadyPR` then `MergePR` for completed green draft PRs under `authority: deliver` + (`merge-auto` or `integration-branch` with matching `base_branch`) when `iss.Result != nil` and the worker finished `ship`
+- [x] A-001 R1: `operator.Check` updates `st.BranchMap[row.Change]`, `Attempt.Branch`, and `Watch.Scope["branch"]` whenever `obs.branches[row.Cwd]` observes a different non-empty branch after an initial `BranchMap` write, and preserves `.status.yaml` `PRURL` on `BranchMapEntry`
+- [x] A-002 R2: `autopilot.trackPR` falls back to `BranchMap[a.Change].PRURL` when branch-based `gh pr view` reports no PR found
+- [x] A-003 R3: `Attempt.DoneAt` remains unset after `ship: done` for `deliverable: pr` + `auto_merge: true` attempts while the PR is absent/open/draft, and is stamped when the PR is terminal (`MERGED`/`CLOSED`)
+- [x] A-004 R4: `operator.Check` probes open inline `Attempt.PR` records while `DoneAt` is deferred, avoids spurious `pane_death`/respawn when the pane closes after `ship` with an attached PR, and stamps `DoneAt` + emits `condPRDone` on merge/close
+- [x] A-005 R5: `planmachine.Tick` calls `PRProbe.ReadyPR` then `MergePR` for completed green draft PRs under `authority: deliver` + (`merge-auto` or `integration-branch` with matching `base_branch`) when `iss.Result != nil` and the worker finished `ship`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R3: Non-auto-merge (`auto_merge: false`, `cherry-pick-ladder`, `stacked-prs`), `deliverable: result`, and early `stop_stage` (`intake`/`hydrate`) attempts preserve existing `DoneAt` completion semantics without regression
-- [ ] A-007 R5: In-flight `apply`/`review`/`hydrate` draft PRs, missing-`## Result` draft PRs, red-check draft PRs, `authority: build` draft PRs, and wrong-base or empty-base draft PRs (when `policy.BaseBranch != ""`) are NEVER un-drafted or merged
+- [x] A-006 R3: Non-auto-merge (`auto_merge: false`, `cherry-pick-ladder`, `stacked-prs`), `deliverable: result`, and early `stop_stage` (`intake`/`hydrate`) attempts preserve existing `DoneAt` completion semantics without regression
+- [x] A-007 R5: In-flight `apply`/`review`/`hydrate` draft PRs, missing-`## Result` draft PRs, red-check draft PRs, `authority: build` draft PRs, and wrong-base or empty-base draft PRs (when `policy.BaseBranch != ""`) are NEVER un-drafted or merged
 
 ### Scenario Coverage
 
-- [ ] A-008 R1: Unit test exercises `fab-new` (`plan-shl-98`) → `git checkout -b <change>` transition with `.status.yaml` `PRURL` preservation for both attempts and watches
-- [ ] A-009 R3: Unit tests exercise `ship: done` leaving `DoneAt` unset for `auto_merge: true` unmerged/draft PRs, inline PR probing while deferred, and `DoneAt` + `condPRDone` upon merge
-- [ ] A-010 R5: Unit tests exercise `planmachine.Tick` auto-ready + auto-merge on completed green draft PRs and refusal on in-flight `apply`, wrong-base, empty-base, and missing-`## Result` draft PRs
+- [x] A-008 R1: Unit test exercises `fab-new` (`plan-shl-98`) → `git checkout -b <change>` transition with `.status.yaml` `PRURL` preservation for both attempts and watches
+- [x] A-009 R3: Unit tests exercise `ship: done` leaving `DoneAt` unset for `auto_merge: true` unmerged/draft PRs, inline PR probing while deferred, and `DoneAt` + `condPRDone` upon merge
+- [x] A-010 R5: Unit tests exercise `planmachine.Tick` auto-ready + auto-merge on completed green draft PRs and refusal on in-flight `apply`, wrong-base, empty-base, and missing-`## Result` draft PRs
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R5: `planmachine.Tick` handles `--dry-run` (no `ReadyPR`/`MergePR` calls), `ReadyPR` failure (warning logged, `MergePR` skipped), and `LivePanes` error (fail-closed, no auto-ready) cleanly
+- [x] A-011 R5: `planmachine.Tick` handles `--dry-run` (no `ReadyPR`/`MergePR` calls), `ReadyPR` failure (warning logged, `MergePR` skipped), and `LivePanes` error (fail-closed, no auto-ready) cleanly
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency: All `gh` subprocess invocations use `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution I), no shell strings, no magic strings without named constants, and existing backend tests (`just test-backend`) and lint pass cleanly
+- [x] A-012 Pattern consistency: All `gh` subprocess invocations use `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution I), no shell strings, no magic strings without named constants, and existing backend tests (`just test-backend`) and lint pass cleanly
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+- None — this change fixes live branch refresh, deferred `DoneAt`, and draft PR auto-ready without making existing code redundant.
 
 ## Assumptions
 
