@@ -1,0 +1,22 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-27T10:04:08Z"}
+{"args":"SHL-97: HexoKit Go relay for hexomuxd (Wire Protocol v1 HMXP)","cmd":"fab-new","event":"command","ts":"2026-12-27T10:04:08Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-27T10:06:45Z"}
+{"action":"exit","duration_s":157,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-27T10:06:45Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-27T10:10:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-27T10:11:10Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"2cd14532","rung":"pane","stage":"apply","ts":"2026-12-27T10:13:35Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-27T10:14:33Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-27T10:15:22Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-27T10:19:26Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-27T10:20:43Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-27T10:20:43Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-27T10:23:42Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-27T10:23:42Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-27T10:23:42Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-27T10:24:39Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-27T10:25:56Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-27T10:31:00Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-27T10:37:22Z"}
+{"action":"end","cli":"pi","duration_s":1431,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"2cd14532","rung":"pane","stage":"apply","state":"done","ts":"2026-12-27T10:37:26Z"}
+{"action":"exit","driver":"fab-fff","duration_s":1596,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-27T10:37:46Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-27T10:37:46Z"}

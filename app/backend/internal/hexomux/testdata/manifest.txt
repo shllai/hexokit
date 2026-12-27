@@ -1,0 +1,10 @@
+# HexoMux Wire Protocol v1 Golden Fixtures
+# Format: <filename> | <bytes> | <wire_frames> | <logical_messages> | <description>
+normal_screen_basic.hmx | 522 | 4 | 4 | Handshake + normal screen snapshot + dirty-row update with ANSI/256 colors and SGR styles
+alternate_screen_switch.hmx | 745 | 4 | 4 | Normal -> Alternate screen switch, alt-screen dirty update, and return to Normal screen
+truecolor_gradient.hmx | 7852 | 1 | 1 | 24-bit RGB foreground, background, and colored curly underline gradient grid
+wide_cjk_and_wraps.hmx | 249 | 1 | 1 | Wide CJK (Wide + SpacerTail), end-of-row SpacerHead padding, and soft-wrapped rows
+emoji_graphemes.hmx | 228 | 1 | 1 | Multi-codepoint UTF-8 grapheme clusters (ZWJ family, flags, skin tone, combining marks)
+cursor_shapes_and_modes.hmx | 675 | 5 | 5 | All cursor shapes (Block, Underline, Bar, HollowBlock), visibility/blink toggles, and terminal modes
+interleaved_streams_and_fragmentation.hmx | 20531 | 28 | 9 | Interleaved multi-terminal streams with fragmented snapshot + priority delta + ordered one-shot events
+metadata_ownership_and_lifecycle.hmx | 1396 | 22 | 22 | Restorable state, TERMINAL_DESCRIBE/SET_LABELS, TAKE_OWNERSHIP + OwnershipChanged, and SUBSCRIBE_LIFECYCLE stream

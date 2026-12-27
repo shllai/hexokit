@@ -28,6 +28,7 @@ import (
 	"hexokit/internal/gigfacts"
 	"hexokit/internal/gigsettings"
 	"hexokit/internal/gui"
+	"hexokit/internal/hexomux"
 	"hexokit/internal/hop"
 	"hexokit/internal/hosts"
 	"hexokit/internal/mcp"
@@ -469,6 +470,12 @@ type Server struct {
 	// /ws/terminals viewer display (lazily initialized on first upgrade).
 	peerResolverOnce sync.Once
 	peerResolver     *peerResolver
+
+	// HexoMux Grid relay dependencies (/ws/grid/terminals).
+	hexomuxResolver    hexomux.SocketResolver
+	hexomuxViewersOnce sync.Once
+	hexomuxViewers     *HexomuxViewerRegistry
+	hexomuxSchedCfg    HexomuxSchedConfig
 }
 
 type tailnetController interface {
@@ -1275,6 +1282,31 @@ func (s *Server) SetTailnet(tc tailnetController) {
 	s.tailnet = tc
 }
 
+// SetHexomuxResolver sets the SocketResolver used by /ws/grid/terminals.
+func (s *Server) SetHexomuxResolver(r hexomux.SocketResolver) {
+	s.hexomuxResolver = r
+}
+
+func (s *Server) getHexomuxResolver() hexomux.SocketResolver {
+	if s.hexomuxResolver != nil {
+		return s.hexomuxResolver
+	}
+	return hexomux.StateDirResolver{}
+}
+
+// HexomuxViewers returns the Server's ephemeral HexomuxViewerRegistry.
+func (s *Server) HexomuxViewers() *HexomuxViewerRegistry {
+	s.hexomuxViewersOnce.Do(func() {
+		s.hexomuxViewers = NewHexomuxViewerRegistry()
+	})
+	return s.hexomuxViewers
+}
+
+// SetHexomuxSchedConfig overrides /ws/grid/terminals queue bounds (used in tests).
+func (s *Server) SetHexomuxSchedConfig(cfg HexomuxSchedConfig) {
+	s.hexomuxSchedCfg = cfg
+}
+
 // NotifyHostsChanged broadcasts a host-global `event: hosts` frame with a
 // monotonically increasing generation counter to all connected /ws/state clients.
 func (s *Server) NotifyHostsChanged() {
@@ -1616,6 +1648,10 @@ func (s *Server) buildRouter() chi.Router {
 	// pane relay streams (replaces the retired per-pane GET /relay/{windowId} +
 	// handleRelay; see api/terminals_ws.go).
 	r.Get("/ws/terminals", s.handleTerminalsWS)
+
+	// Grid terminals socket — authenticated multiplexed HMXP v1 relay to
+	// hexomuxd Unix domain sockets (see api/hexomux_ws.go).
+	r.Get("/ws/grid/terminals", s.handleGridTerminalsWS)
 
 	// GUI relay — the raw RFB byte stream of the host desktop over WS (binary
 	// frames only; the backend never listens on TCP itself). See api/gui_ws.go.
