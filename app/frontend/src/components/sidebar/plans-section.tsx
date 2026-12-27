@@ -1,10 +1,38 @@
-import { useEffect, useRef, useState } from "react";
-import { bindPlan, DAEMON_SERVER, type PlanCounts, type PlanRow } from "@/api/client";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  bindPlan,
+  DAEMON_SERVER,
+  type PlanCounts,
+  type PlanRow,
+  type ServerInfo,
+} from "@/api/client";
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useSessionContext } from "@/contexts/session-context";
 import { useOptionalToast } from "@/components/toast";
+import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import { useAnchoredPopoverPos } from "./anchored-popover";
 import { CollapsiblePanel } from "./collapsible-panel";
+import {
+  ComposeIcon,
+  PlansSectionIcon,
+  PlugIcon,
+  PlusIcon,
+  PopOutIcon,
+} from "./icons";
+import { PopupTitleBar, PopupTitleBarSecondary } from "./popup-title-bar";
+import { CardActionList, CardActionRow, useRowFlyout } from "./row-flyout-card";
+
+const BIND_POPOVER_WIDTH = 216;
+const BIND_POPOVER_APPROX_HEIGHT = 128;
 
 function totalIssues(counts: PlanCounts): number {
   return (
@@ -19,9 +47,9 @@ function totalIssues(counts: PlanCounts): number {
   );
 }
 
-function planRowClass(active: boolean): string {
-  return `w-full flex items-center justify-between gap-1.5 pl-4 pr-2 py-0.5 transition-colors ${
-    active
+function planRowClass(active: boolean, held: boolean): string {
+  return `group/plan relative w-full flex items-center justify-between gap-1.5 pl-4 pr-2 py-px min-h-[24px] coarse:min-h-[36px] transition-colors ${
+    active || held
       ? "bg-bg-chrome-raised text-text-primary"
       : "text-text-secondary hover:text-text-primary hover:bg-bg-chrome-raised"
   }`;
@@ -31,13 +59,417 @@ export type PlansSectionProps = {
   activePlanId: string | null;
   onOpenPlan: (slug: string) => void;
   onOpenPlanQueue: (slug: string) => void;
+  onOpenWorkspace?: (workspace: string) => void;
   onSidebarResizeStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
 };
+
+function PlanCardContent({
+  plan,
+  title,
+  isBound,
+  needsYou,
+  onOpenPlan,
+  onOpenPlanQueue,
+  onOpenWorkspace,
+  onOpenBindPopover,
+  onCreateWorkspace,
+}: {
+  plan: PlanRow;
+  title: string;
+  isBound: boolean;
+  needsYou: number;
+  onOpenPlan: () => void;
+  onOpenPlanQueue: () => void;
+  onOpenWorkspace?: (workspace: string) => void;
+  onOpenBindPopover: () => void;
+  onCreateWorkspace: () => void;
+}) {
+  const segments: string[] = isBound
+    ? [`workspace: ${plan.workspaces.join(", ")}`]
+    : ["Unbound", "Linear project"];
+
+  if (plan.counts) {
+    const total = totalIssues(plan.counts);
+    if (isBound || total > 0) {
+      segments.push(`${plan.counts.done}/${total} done`);
+    }
+  }
+  if (needsYou > 0) {
+    segments.push(`${needsYou} needs you`);
+  }
+  if (isBound && plan.plan_complete) {
+    segments.push("complete");
+  }
+
+  return (
+    <>
+      <PopupTitleBar>
+        <PopupTitleBarSecondary>Plan · </PopupTitleBarSecondary>
+        {title}
+      </PopupTitleBar>
+      <span data-testid="plan-flyout-facts" className="text-text-secondary break-words">
+        {segments.join(" · ")}
+        {plan.error ? (
+          <>
+            {" · "}
+            <span className="text-signal-red">{plan.error}</span>
+          </>
+        ) : null}
+      </span>
+      <CardActionList>
+        <CardActionRow
+          icon={<PlansSectionIcon />}
+          label="Open DAG"
+          testid="plan-flyout-open-dag"
+          onClick={onOpenPlan}
+        />
+        {needsYou > 0 && (
+          <CardActionRow
+            icon={<ComposeIcon />}
+            label={`Clear Queue (${needsYou})`}
+            testid="plan-flyout-clear-queue"
+            onClick={onOpenPlanQueue}
+          />
+        )}
+        {isBound &&
+          onOpenWorkspace &&
+          plan.workspaces.map((ws) => (
+            <CardActionRow
+              key={ws}
+              icon={<PopOutIcon />}
+              label={`Open workspace (${ws})`}
+              testid={`plan-flyout-open-ws-${ws}`}
+              onClick={() => onOpenWorkspace(ws)}
+            />
+          ))}
+        {!isBound && (
+          <>
+            <CardActionRow
+              icon={<PlugIcon />}
+              label="Bind workspace…"
+              testid="plan-flyout-bind-action"
+              onClick={onOpenBindPopover}
+            />
+            <CardActionRow
+              icon={<PlusIcon />}
+              label="+ Create workspace"
+              testid="plan-flyout-create-ws"
+              onClick={onCreateWorkspace}
+            />
+          </>
+        )}
+      </CardActionList>
+    </>
+  );
+}
+
+function AnchoredPlanBindPopover({
+  plan,
+  title,
+  anchorRef,
+  liveWorkspaces,
+  isBindingAny,
+  onBindExisting,
+  onCreateWorkspace,
+  onClose,
+}: {
+  plan: PlanRow;
+  title: string;
+  anchorRef: RefObject<HTMLElement | null>;
+  liveWorkspaces: ServerInfo[];
+  isBindingAny: boolean;
+  onBindExisting: (workspace: string) => void;
+  onCreateWorkspace: () => void;
+  onClose: () => void;
+}) {
+  const [measuredHeight, setMeasuredHeight] = useState<number>();
+  const pos = useAnchoredPopoverPos(
+    true,
+    anchorRef,
+    { width: BIND_POPOVER_WIDTH, height: measuredHeight ?? BIND_POPOVER_APPROX_HEIGHT },
+    "end",
+  );
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const height = wrapperRef.current?.offsetHeight;
+    if (height) setMeasuredHeight(height);
+  }, [pos != null, liveWorkspaces.length]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (
+        target instanceof Node &&
+        (anchorRef.current?.contains(target) || wrapperRef.current?.contains(target))
+      ) {
+        return;
+      }
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [anchorRef, onClose]);
+
+  if (!pos) return null;
+
+  return createPortal(
+    <div
+      ref={wrapperRef}
+      data-testid={`sidebar-plan-bind-popover-${plan.slug_id}`}
+      style={{
+        position: "fixed",
+        top: pos.top,
+        left: pos.left,
+        width: BIND_POPOVER_WIDTH,
+        zIndex: 100,
+      }}
+      className="flex flex-col gap-1 rounded-md border border-border bg-bg-card p-1.5 shadow-lg font-mono text-[11px]"
+    >
+      <div className="truncate text-[10px] text-text-secondary">Bind &ldquo;{title}&rdquo;</div>
+      {liveWorkspaces.length === 0 ? (
+        <div className="text-[10px] text-text-secondary">No live workspaces</div>
+      ) : (
+        liveWorkspaces.map((ws) => (
+          <button
+            key={ws.name}
+            type="button"
+            disabled={isBindingAny}
+            onClick={() => onBindExisting(ws.name)}
+            className="w-full rounded border border-border bg-bg-inset px-2 py-1 text-left text-[11px] text-text-primary hover:border-accent-green/60 hover:text-accent-green disabled:opacity-50 transition-colors cursor-pointer min-h-[24px] coarse:min-h-[36px] truncate"
+          >
+            Bind existing: {ws.name}
+          </button>
+        ))
+      )}
+      <button
+        type="button"
+        data-testid={`sidebar-plan-create-ws-${plan.slug_id}`}
+        disabled={isBindingAny}
+        onClick={onCreateWorkspace}
+        className="w-full rounded border border-dashed border-accent-green/60 bg-accent-green/10 px-2 py-1 text-left text-[11px] text-accent-green hover:bg-accent-green/20 disabled:opacity-50 transition-colors cursor-pointer min-h-[24px] coarse:min-h-[36px]"
+      >
+        + Create workspace
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
+function PlanRowItem({
+  plan,
+  isActive,
+  needsYou,
+  bindOpen,
+  isBindingAny,
+  liveWorkspaces,
+  onOpenPlan,
+  onOpenPlanQueue,
+  onOpenWorkspace,
+  onToggleBindPopover,
+  onOpenBindPopover,
+  onCloseBindPopover,
+  onBindExisting,
+  onCreateWorkspace,
+}: {
+  plan: PlanRow;
+  isActive: boolean;
+  needsYou: number;
+  bindOpen: boolean;
+  isBindingAny: boolean;
+  liveWorkspaces: ServerInfo[];
+  onOpenPlan: (slug: string) => void;
+  onOpenPlanQueue: (slug: string) => void;
+  onOpenWorkspace?: (workspace: string) => void;
+  onToggleBindPopover: (slug: string) => void;
+  onOpenBindPopover: (slug: string) => void;
+  onCloseBindPopover: () => void;
+  onBindExisting: (plan: PlanRow, workspace: string) => void;
+  onCreateWorkspace: (slug: string) => void;
+}) {
+  const isBound = plan.workspaces.length > 0;
+  const title = plan.name || plan.slug_id;
+  const coarse = useCoarsePointer();
+  const rowAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  const flyout = useRowFlyout({
+    suppressed: coarse || bindOpen,
+    content: ({ close }) => (
+      <PlanCardContent
+        plan={plan}
+        title={title}
+        isBound={isBound}
+        needsYou={needsYou}
+        onOpenPlan={() => {
+          close();
+          onOpenPlan(plan.slug_id);
+        }}
+        onOpenPlanQueue={() => {
+          close();
+          onOpenPlanQueue(plan.slug_id);
+        }}
+        onOpenWorkspace={
+          onOpenWorkspace
+            ? (ws) => {
+                close();
+                onOpenWorkspace(ws);
+              }
+            : undefined
+        }
+        onOpenBindPopover={() => {
+          close();
+          onOpenBindPopover(plan.slug_id);
+        }}
+        onCreateWorkspace={() => {
+          close();
+          onCreateWorkspace(plan.slug_id);
+        }}
+      />
+    ),
+  });
+
+  const setRowRefs = useCallback(
+    (node: HTMLDivElement | null) => {
+      flyout.setReference(node);
+      rowAnchorRef.current = node;
+    },
+    [flyout.setReference],
+  );
+
+  const bindRevealClass = bindOpen
+    ? "opacity-100 pointer-events-auto"
+    : "opacity-0 pointer-events-none group-hover/plan:opacity-100 group-hover/plan:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto coarse:opacity-100 coarse:pointer-events-auto";
+  const bindPosClass =
+    needsYou > 0
+      ? "absolute right-full mr-1 top-1/2 -translate-y-1/2 coarse:static coarse:mr-0 coarse:translate-y-0"
+      : "absolute right-0 top-1/2 -translate-y-1/2 coarse:static coarse:translate-y-0";
+
+  return (
+    <li>
+      <div
+        ref={setRowRefs}
+        {...flyout.referenceProps}
+        data-testid={`sidebar-plan-item-${plan.slug_id}`}
+        className={planRowClass(isActive, flyout.open || bindOpen)}
+      >
+        <a
+          href={`/plan/${encodeURIComponent(plan.slug_id)}`}
+          aria-current={isActive ? "page" : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            flyout.close();
+            onOpenPlan(plan.slug_id);
+          }}
+          className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-xs min-h-[24px] coarse:min-h-[36px]"
+        >
+          <span
+            aria-hidden="true"
+            className={`shrink-0 ${isBound ? "text-accent-green" : "text-text-secondary"}`}
+          >
+            {isBound ? "◈" : "◇"}
+          </span>
+          <span className={`truncate ${isActive ? "font-semibold" : "font-medium"}`}>
+            {title}
+          </span>
+        </a>
+
+        <div className="relative shrink-0 flex items-center gap-1">
+          {!isBound && (
+            <button
+              type="button"
+              data-testid={`sidebar-plan-bind-${plan.slug_id}`}
+              aria-expanded={bindOpen}
+              aria-label={`Bind workspace for ${title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleBindPopover(plan.slug_id);
+              }}
+              className={`shrink-0 inline-flex items-center gap-0.5 whitespace-nowrap rounded border border-border bg-bg-chrome-raised px-1.5 py-px text-[10px] font-mono text-text-secondary hover:text-text-primary hover:border-accent-green/60 transition-opacity cursor-pointer min-h-[20px] coarse:min-h-[36px] z-10 ${bindPosClass} ${bindRevealClass}`}
+            >
+              <span>Bind</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+          )}
+
+          {needsYou > 0 ? (
+            <button
+              type="button"
+              data-testid={`sidebar-plan-needs-${plan.slug_id}`}
+              aria-label={`Plan Needs You (${needsYou})`}
+              title="Open Clear Queue"
+              onClick={(e) => {
+                e.stopPropagation();
+                flyout.close();
+                onOpenPlanQueue(plan.slug_id);
+              }}
+              className="shrink-0 rounded-full border border-signal-yellow/60 bg-signal-yellow/10 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-signal-yellow hover:bg-signal-yellow/20 transition-colors cursor-pointer tabular-nums"
+            >
+              {needsYou}
+            </button>
+          ) : isBound && plan.error ? (
+            <span
+              data-testid={`sidebar-plan-error-${plan.slug_id}`}
+              role="img"
+              aria-label={plan.error}
+              title={plan.error}
+              className="shrink-0 px-0.5 text-xs font-bold leading-none text-signal-red"
+            >
+              !
+            </span>
+          ) : isBound && plan.plan_complete ? (
+            <span
+              data-testid={`sidebar-plan-complete-${plan.slug_id}`}
+              role="img"
+              aria-label="Plan Complete"
+              title="Plan Complete"
+              className="shrink-0 px-0.5 text-xs font-semibold leading-none text-accent-green"
+            >
+              ✓
+            </span>
+          ) : isBound && plan.counts ? (
+            <span
+              data-testid={`sidebar-plan-progress-${plan.slug_id}`}
+              className="shrink-0 text-[10.5px] font-mono text-text-secondary tabular-nums"
+            >
+              {plan.counts.done}/{totalIssues(plan.counts)}
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {!isBound && bindOpen && (
+        <AnchoredPlanBindPopover
+          plan={plan}
+          title={title}
+          anchorRef={rowAnchorRef}
+          liveWorkspaces={liveWorkspaces}
+          isBindingAny={isBindingAny}
+          onBindExisting={(ws) => onBindExisting(plan, ws)}
+          onCreateWorkspace={() => onCreateWorkspace(plan.slug_id)}
+          onClose={onCloseBindPopover}
+        />
+      )}
+
+      {flyout.card}
+    </li>
+  );
+}
 
 export function PlansSection({
   activePlanId,
   onOpenPlan,
   onOpenPlanQueue,
+  onOpenWorkspace,
   onSidebarResizeStart,
 }: PlansSectionProps) {
   const planQueue = usePlanQueue();
@@ -50,30 +482,6 @@ export function PlansSection({
 
   const [bindPopoverSlug, setBindPopoverSlug] = useState<string | null>(null);
   const [bindingSlug, setBindingSlug] = useState<string | null>(null);
-  const activeItemRef = useRef<HTMLLIElement | null>(null);
-
-  useEffect(() => {
-    if (bindPopoverSlug === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setBindPopoverSlug(null);
-      }
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target;
-      if (target instanceof Node && activeItemRef.current?.contains(target)) {
-        return;
-      }
-      setBindPopoverSlug(null);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [bindPopoverSlug]);
 
   const totalNeedsYou = plansConfigured
     ? plans.reduce((sum, p) => sum + (!p.error && p.counts ? p.counts.needs_you : 0), 0)
@@ -81,27 +489,45 @@ export function PlansSection({
 
   const liveWorkspaces = servers.filter((s) => s.name !== DAEMON_SERVER);
 
-  async function handleBindExisting(plan: PlanRow, workspace: string) {
-    if (bindingSlug !== null) return;
-    setBindingSlug(plan.slug_id);
-    try {
-      const res = await bindPlan(plan.slug_id, workspace);
-      toast?.addToast(`Bound ${res.name || plan.name || plan.slug_id} to ${workspace}`, "info");
-      setBindPopoverSlug(null);
-    } catch (err: unknown) {
-      toast?.addToast(
-        err instanceof Error && err.message ? err.message : "Failed to bind plan",
-        "error",
-      );
-    } finally {
-      setBindingSlug(null);
-    }
-  }
+  const handleBindExisting = useCallback(
+    async (plan: PlanRow, workspace: string) => {
+      if (bindingSlug !== null) return;
+      setBindingSlug(plan.slug_id);
+      try {
+        const res = await bindPlan(plan.slug_id, workspace);
+        toast?.addToast(`Bound ${res.name || plan.name || plan.slug_id} to ${workspace}`, "info");
+        setBindPopoverSlug(null);
+      } catch (err: unknown) {
+        toast?.addToast(
+          err instanceof Error && err.message ? err.message : "Failed to bind plan",
+          "error",
+        );
+      } finally {
+        setBindingSlug(null);
+      }
+    },
+    [bindingSlug, toast],
+  );
 
-  function handleCreateWorkspace(slug: string) {
+  const handleCreateWorkspace = useCallback(
+    (slug: string) => {
+      setBindPopoverSlug(null);
+      newSheet?.openNewSheet({ level: "workspace", bindPlanSlug: slug });
+    },
+    [newSheet],
+  );
+
+  const handleToggleBindPopover = useCallback((slug: string) => {
+    setBindPopoverSlug((prev) => (prev === slug ? null : slug));
+  }, []);
+
+  const handleOpenBindPopover = useCallback((slug: string) => {
+    setBindPopoverSlug(slug);
+  }, []);
+
+  const handleCloseBindPopover = useCallback(() => {
     setBindPopoverSlug(null);
-    newSheet?.openNewSheet({ level: "workspace", bindPlanSlug: slug });
-  }
+  }, []);
 
   return (
     <CollapsiblePanel
@@ -109,7 +535,7 @@ export function PlansSection({
       storageKey="hexokit-panel-plans"
       defaultOpen
       resizable
-      defaultHeight={280}
+      defaultHeight={160}
       minHeight={48}
       autoHeightWhenUnset
       onCornerPointerDown={onSidebarResizeStart}
@@ -145,137 +571,29 @@ export function PlansSection({
         </div>
       )}
       {plans.length > 0 && (
-        <ul className="flex flex-col divide-y divide-border/40">
+        <ul className="flex flex-col">
           {plans.map((plan) => {
-            const isBound = plan.workspaces.length > 0;
-            const isActive = plan.slug_id === activePlanId;
             const needsYou =
               plansConfigured && !plan.error && plan.counts ? plan.counts.needs_you : 0;
-            const bindOpen = bindPopoverSlug === plan.slug_id;
-            const isBindingAny = bindingSlug !== null;
-            const title = plan.name || plan.slug_id;
 
             return (
-              <li
+              <PlanRowItem
                 key={plan.slug_id}
-                ref={bindOpen ? activeItemRef : undefined}
-                className="flex flex-col"
-              >
-                <div
-                  data-testid={`sidebar-plan-item-${plan.slug_id}`}
-                  className={planRowClass(isActive)}
-                >
-                  <a
-                    href={`/plan/${encodeURIComponent(plan.slug_id)}`}
-                    aria-current={isActive ? "page" : undefined}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onOpenPlan(plan.slug_id);
-                    }}
-                    className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-xs min-h-[24px] coarse:min-h-[36px]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`shrink-0 ${isBound ? "text-accent-green" : "text-text-secondary"}`}
-                    >
-                      {isBound ? "◈" : "◇"}
-                    </span>
-                    <span className={`truncate ${isActive ? "font-semibold" : "font-medium"}`}>
-                      {title}
-                    </span>
-                  </a>
-                  {needsYou > 0 && (
-                    <button
-                      type="button"
-                      data-testid={`sidebar-plan-needs-${plan.slug_id}`}
-                      aria-label={`Plan Needs You (${needsYou})`}
-                      title="Open Clear Queue"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenPlanQueue(plan.slug_id);
-                      }}
-                      className="shrink-0 rounded-full border border-signal-yellow/60 bg-signal-yellow/10 px-1.5 py-0.5 text-[9.5px] font-semibold leading-none text-signal-yellow hover:bg-signal-yellow/20 transition-colors cursor-pointer tabular-nums"
-                    >
-                      Needs You ({needsYou})
-                    </button>
-                  )}
-                </div>
-
-                {isBound ? (
-                  <div className="flex items-center justify-between gap-2 pl-8 pr-2 pb-1 text-[10px] font-mono text-text-secondary">
-                    <span className="truncate">→ {plan.workspaces.join(", ")}</span>
-                    {plan.error ? (
-                      <span className="shrink-0 truncate max-w-[120px] text-signal-red">
-                        {plan.error}
-                      </span>
-                    ) : plan.plan_complete ? (
-                      <span className="shrink-0 text-accent-green">Plan Complete</span>
-                    ) : plan.counts ? (
-                      <span className="shrink-0 tabular-nums">
-                        {plan.counts.done}/{totalIssues(plan.counts)} done
-                      </span>
-                    ) : null}
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-1.5 pl-8 pr-2 pb-1 text-[10px] font-mono">
-                    <span
-                      data-testid={`sidebar-plan-unbound-${plan.slug_id}`}
-                      className="rounded border border-dashed border-border px-1 py-px leading-tight text-text-secondary"
-                    >
-                      Unbound
-                    </span>
-                    <button
-                      type="button"
-                      data-testid={`sidebar-plan-bind-${plan.slug_id}`}
-                      aria-expanded={bindOpen}
-                      onClick={() =>
-                        setBindPopoverSlug((prev) =>
-                          prev === plan.slug_id ? null : plan.slug_id,
-                        )
-                      }
-                      className="shrink-0 inline-flex items-center gap-0.5 rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[10px] font-mono text-text-secondary hover:text-text-primary hover:border-accent-green/60 transition-colors cursor-pointer min-h-[20px] coarse:min-h-[36px]"
-                    >
-                      <span>Bind / Create</span>
-                      <span aria-hidden="true">▾</span>
-                    </button>
-                  </div>
-                )}
-
-                {!isBound && bindOpen && (
-                  <div
-                    data-testid={`sidebar-plan-bind-popover-${plan.slug_id}`}
-                    className="mx-2 mb-1.5 flex flex-col gap-1 rounded border border-border bg-bg-inset p-1.5 font-mono text-[11px]"
-                  >
-                    <div className="truncate text-[10px] text-text-secondary">
-                      Bind &ldquo;{title}&rdquo;
-                    </div>
-                    {liveWorkspaces.length === 0 ? (
-                      <div className="text-[10px] text-text-secondary">No live workspaces</div>
-                    ) : (
-                      liveWorkspaces.map((ws) => (
-                        <button
-                          key={ws.name}
-                          type="button"
-                          disabled={isBindingAny}
-                          onClick={() => void handleBindExisting(plan, ws.name)}
-                          className="w-full rounded border border-border bg-bg-card px-2 py-1 text-left text-[11px] text-text-primary hover:border-accent-green/60 hover:text-accent-green disabled:opacity-50 transition-colors cursor-pointer min-h-[24px] coarse:min-h-[36px] truncate"
-                        >
-                          Bind existing: {ws.name}
-                        </button>
-                      ))
-                    )}
-                    <button
-                      type="button"
-                      data-testid={`sidebar-plan-create-ws-${plan.slug_id}`}
-                      disabled={isBindingAny}
-                      onClick={() => handleCreateWorkspace(plan.slug_id)}
-                      className="w-full rounded border border-dashed border-accent-green/60 bg-accent-green/10 px-2 py-1 text-left text-[11px] text-accent-green hover:bg-accent-green/20 disabled:opacity-50 transition-colors cursor-pointer min-h-[24px] coarse:min-h-[36px]"
-                    >
-                      + Create workspace
-                    </button>
-                  </div>
-                )}
-              </li>
+                plan={plan}
+                isActive={plan.slug_id === activePlanId}
+                needsYou={needsYou}
+                bindOpen={bindPopoverSlug === plan.slug_id}
+                isBindingAny={bindingSlug !== null}
+                liveWorkspaces={liveWorkspaces}
+                onOpenPlan={onOpenPlan}
+                onOpenPlanQueue={onOpenPlanQueue}
+                onOpenWorkspace={onOpenWorkspace}
+                onToggleBindPopover={handleToggleBindPopover}
+                onOpenBindPopover={handleOpenBindPopover}
+                onCloseBindPopover={handleCloseBindPopover}
+                onBindExisting={(p, ws) => void handleBindExisting(p, ws)}
+                onCreateWorkspace={handleCreateWorkspace}
+              />
             );
           })}
         </ul>
