@@ -51,7 +51,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
 ## Structural Invariants & Layout Tree Operations
 
 - **Validation (`validate.go`)**: `ValidateHost` enforces schema version 1, non-negative `rev`, `workspace_order` ↔ `workspaces` bijection, valid IDs/slugs/`mux_id`s, and host-wide slug uniqueness. `ValidateWorkspace` enforces schema version 1, `tab_order` ↔ `tabs` bijection, 1:1 `Surface` → `Resource` binding (unattached `Resource` entries left by `CloseDetach` are permitted), 1:1 single-placement of every `surface_id` across all tabs, non-empty `StackNode.surface_ids` containing `active_surface_id`, `SplitNode` children `>= 2` with positive weights summing to `1.0` within `1e-6`, and valid `focused_stack_id` references.
-- **Layout mutations (`layout.go`)**: `DFSStacks`, `DFSSurfaces`, `FindStack`, `FindSurfaceStack`, `NormalizeWeights`, `InsertIntoStack`, `SplitStack`, `DetachSurface` (prunes empty stacks, collapses single-child `SplitNode`s upward, repairs `focused_stack_id`), `MoveSurface` (intra-tab or cross-tab move in one workspace mutation; moving a sole surface onto its own stack is a no-op), `ReorderStackSurfaces`, `SetSplitWeights`, `SelectSurface`, and `FocusStack`. Stack insertion/move/attach `Index` fields use `*int` (`nil` appends; `0` inserts at front).
+- **Layout mutations (`layout.go`)**: `DFSStacks`, `DFSSurfaces`, `FindStack`, `FindSurfaceStack`, `NormalizeWeights`, `InsertIntoStack`, `SplitStack`, `SplitRoot` (wraps `tab.Layout` in a new root `SplitNode`), `DetachSurface` (prunes empty stacks, collapses single-child `SplitNode`s upward, repairs `focused_stack_id`), `MoveSurface` / `MoveSurfaceWithOptions` (intra-tab or cross-tab stack merge or atomic split-on-move via `SplitDir`/`SplitAfter`/`SplitRatio`/`SplitRoot` using insert-before-remove normalization; resolves empty `TargetStackID` to focused/first stack before same-stack reorder or solo-self split no-op checks), `ReorderStackSurfaces`, `SetSplitWeights`, `SelectSurface`, and `FocusStack`. Stack insertion/move/attach `Index` fields use `*int` (`nil` appends; `0` inserts at front). (261227-tsy9-grid-mixed-surface-stacks-splits-ui)
 
 ## Locked Atomic Store, CAS, Idempotency & Undo Ring
 
@@ -73,6 +73,7 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
   - Terminal creation (`CreateTab`, `AddSurface`, `ReopenClosed`, missing `RespawnResource`) checks `op_id` replay before spawning, runs `EnsureRunning` + `CreateTerminal` + `SetLabels` (`workspace`, `resource`), then commits atomically; on CAS/commit failure or concurrent replay, newly created PTYs are closed best-effort.
   - `CloseDetach` removes `Surface`(s) from layout and `doc.Surfaces` while retaining the `Resource` unattached and keeping the PTY running; `CloseTerminate` closes terminal PTYs best-effort on `hexomuxd`, removes `Surface` + `Resource`, and pushes a `ClosedEntry` (never stopping host `code-server` or `rk-gui`).
   - `RespawnResource` on `restorable`/`exited` calls `RespawnTerminal` preserving `terminal_id` and atomically committing `last_incarnation = incarnation+1`; `missing` recreates from `Spawn` and rebinds `terminal_id` + `last_incarnation`.
+  - `UpdateSurface` (`UpdateSurfaceReq`) atomically updates optional `title`, `webview_url` (validated via `validate.ValidateWebTabURL`), `vscode_folder`, and `vscode_workspace_file` (validated via `validate.ValidatePath`) under `expected_rev` CAS and `op_id` idempotency. (261227-tsy9-grid-mixed-surface-stacks-splits-ui)
 
 ## Compatibility Bridges
 
@@ -127,3 +128,9 @@ Leaf directories resolve through `internal/apphome` (`GridDir()`, `MuxDir()`, `A
 **Why**: Prevents lock-order inversion deadlocks with `CreateWorkspace`/`DeleteWorkspace` and ensures a colliding slug rename returns `ErrDuplicateSlug` (`409 Conflict`) without leaving `<ws_id>.json` and `host.json` diverged.
 **Rejected**: Best-effort post-write host sync (silently discards `ErrDuplicateSlug` and leaves disk inconsistent) or nested `host.json.lock` acquisition inside `MutateWorkspace` (lock-order inversion).
 *Introduced by*: 261227-ccfm-grid-workspace-store-legacy-bridge
+
+### Insert-Before-Remove Atomic Split-on-Move in `internal/gridstore`
+**Decision**: Extend `MoveSurfaceReq` with optional `split_dir`, `split_after`, `split_ratio`, and `split_root` fields handled by `MoveSurfaceWithOptions` inside one locked workspace mutation using insert-before-remove normalization (inserting the new `StackNode` via `SplitStack` / `SplitRoot` and then detaching specifically from the source stack ID).
+**Why**: Dragging or keyboard-moving an existing terminal into a split or root-span edge preserves its `(mux_id, terminal_id, last_incarnation)` and collapses any vacated source split atomically in one `rev` increment without risking target-stack collapse before insert.
+**Rejected**: Client-side detach + re-attach two-step sequence (non-atomic and increments `rev` twice) or a separate move-split endpoint (duplicates `MoveSurface` validation and idempotency).
+*Introduced by*: 261227-tsy9-grid-mixed-surface-stacks-splits-ui
