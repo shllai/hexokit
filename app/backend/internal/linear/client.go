@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,8 +19,9 @@ import (
 const DefaultEndpoint = "https://api.linear.app/graphql"
 
 const (
-	defaultHTTPTimeout = 20 * time.Second
-	issuePageSize      = 50
+	defaultHTTPTimeout        = 20 * time.Second
+	defaultProjectStatusesTTL = 5 * time.Minute
+	issuePageSize             = 50
 )
 
 // Client talks to Linear's GraphQL API using bounded, complexity-safe queries.
@@ -26,6 +29,13 @@ type Client struct {
 	apiKey     string
 	endpoint   string
 	httpClient *http.Client
+
+	projectStatusesTTL time.Duration
+	nowFn              func() time.Time
+
+	statusesMu        sync.Mutex
+	projectStatuses   []ProjectStatus
+	projectStatusesAt time.Time
 }
 
 // ClientOption configures optional Client settings (primarily for testing).
@@ -49,6 +59,24 @@ func WithHTTPClient(hc *http.Client) ClientOption {
 	}
 }
 
+// WithProjectStatusesTTL overrides the in-memory cache TTL for workspace projectStatuses.
+func WithProjectStatusesTTL(d time.Duration) ClientOption {
+	return func(c *Client) {
+		if d > 0 {
+			c.projectStatusesTTL = d
+		}
+	}
+}
+
+// WithClientClock overrides time.Now for deterministic client cache tests.
+func WithClientClock(fn func() time.Time) ClientOption {
+	return func(c *Client) {
+		if fn != nil {
+			c.nowFn = fn
+		}
+	}
+}
+
 // NewClient constructs a Linear GraphQL client authenticated with apiKey.
 func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 	trimmed := strings.TrimSpace(apiKey)
@@ -61,6 +89,8 @@ func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 		httpClient: &http.Client{
 			Timeout: defaultHTTPTimeout,
 		},
+		projectStatusesTTL: defaultProjectStatusesTTL,
+		nowFn:              time.Now,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -163,18 +193,19 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	var data struct {
 		Projects struct {
 			Nodes []struct {
-				ID        string    `json:"id"`
-				Name      string    `json:"name"`
-				SlugID    string    `json:"slugId"`
-				State     string    `json:"state"`
-				URL       string    `json:"url"`
-				UpdatedAt time.Time `json:"updatedAt"`
+				ID        string            `json:"id"`
+				Name      string            `json:"name"`
+				SlugID    string            `json:"slugId"`
+				State     string            `json:"state"`
+				Status    *rawProjectStatus `json:"status"`
+				URL       string            `json:"url"`
+				UpdatedAt time.Time         `json:"updatedAt"`
 			} `json:"nodes"`
 		} `json:"projects"`
 	}
 	const q = `query {
 		projects(first: 50) {
-			nodes { id name slugId state url updatedAt }
+			nodes { id name slugId state status { id name type } url updatedAt }
 		}
 	}`
 	if err := c.do(ctx, q, nil, &data); err != nil {
@@ -186,7 +217,7 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 			ID:        p.ID,
 			Name:      p.Name,
 			SlugID:    p.SlugID,
-			State:     p.State,
+			State:     effectiveProjectState(p.State, p.Status),
 			URL:       p.URL,
 			UpdatedAt: p.UpdatedAt,
 		})
@@ -215,7 +246,7 @@ func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, erro
 	const q = `query($ref: String!) {
 		bySlug: projects(filter: { slugId: { eq: $ref } }, first: 1) {
 			nodes {
-				id name slugId state description content url updatedAt
+				id name slugId state status { id name type } description content url updatedAt
 				teams(first: 5) { nodes { id key name } }
 			}
 		}
@@ -233,7 +264,7 @@ func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, erro
 	}
 	const qID = `query($id: String!) {
 		project(id: $id) {
-			id name slugId state description content url updatedAt
+			id name slugId state status { id name type } description content url updatedAt
 			teams(first: 5) { nodes { id key name } }
 		}
 	}`
@@ -251,15 +282,29 @@ func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, erro
 	return byID.Project.toProject(), nil
 }
 
+type rawProjectStatus struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+func effectiveProjectState(state string, status *rawProjectStatus) string {
+	if status != nil && strings.TrimSpace(status.Type) != "" {
+		return strings.TrimSpace(status.Type)
+	}
+	return state
+}
+
 type rawProject struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	SlugID      string    `json:"slugId"`
-	State       string    `json:"state"`
-	Description string    `json:"description"`
-	Content     string    `json:"content"`
-	URL         string    `json:"url"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	SlugID      string            `json:"slugId"`
+	State       string            `json:"state"`
+	Status      *rawProjectStatus `json:"status"`
+	Description string            `json:"description"`
+	Content     string            `json:"content"`
+	URL         string            `json:"url"`
+	UpdatedAt   time.Time         `json:"updatedAt"`
 	Teams       struct {
 		Nodes []TeamRef `json:"nodes"`
 	} `json:"teams"`
@@ -270,7 +315,7 @@ func (r rawProject) toProject() Project {
 		ID:          r.ID,
 		Name:        r.Name,
 		SlugID:      r.SlugID,
-		State:       r.State,
+		State:       effectiveProjectState(r.State, r.Status),
 		Description: r.Description,
 		Content:     r.Content,
 		URL:         r.URL,
@@ -824,6 +869,128 @@ func (c *Client) UpdateProjectContent(ctx context.Context, projectID, content st
 	if err := c.do(ctx, q, map[string]any{
 		"id":    projectID,
 		"input": map[string]any{"content": content},
+	}, &data); err != nil {
+		return err
+	}
+	if !data.ProjectUpdate.Success {
+		return errors.New("linear projectUpdate returned success=false")
+	}
+	return nil
+}
+
+// ListProjectStatuses returns the workspace's configured Linear project
+// statuses, cached in memory for projectStatusesTTL to avoid redundant queries.
+func (c *Client) ListProjectStatuses(ctx context.Context) ([]ProjectStatus, error) {
+	now := c.nowFn()
+	c.statusesMu.Lock()
+	if c.projectStatuses != nil && now.Sub(c.projectStatusesAt) < c.projectStatusesTTL {
+		out := slices.Clone(c.projectStatuses)
+		c.statusesMu.Unlock()
+		return out, nil
+	}
+	c.statusesMu.Unlock()
+
+	var data struct {
+		ProjectStatuses struct {
+			Nodes []rawProjectStatus `json:"nodes"`
+		} `json:"projectStatuses"`
+	}
+	const q = `query {
+		projectStatuses(first: 50) {
+			nodes { id name type }
+		}
+	}`
+	if err := c.do(ctx, q, nil, &data); err != nil {
+		return nil, err
+	}
+	out := make([]ProjectStatus, 0, len(data.ProjectStatuses.Nodes))
+	for _, n := range data.ProjectStatuses.Nodes {
+		id := strings.TrimSpace(n.ID)
+		if id == "" {
+			continue
+		}
+		stType, err := ParseProjectStatusType(n.Type)
+		if err != nil {
+			continue
+		}
+		out = append(out, ProjectStatus{
+			ID:   id,
+			Name: strings.TrimSpace(n.Name),
+			Type: stType,
+		})
+	}
+
+	c.statusesMu.Lock()
+	c.projectStatuses = slices.Clone(out)
+	c.projectStatusesAt = c.nowFn()
+	c.statusesMu.Unlock()
+	return out, nil
+}
+
+func canonicalProjectStatusName(t ProjectStatusType) string {
+	//exhaustive:enforce
+	switch t {
+	case ProjectStatusBacklog:
+		return "Backlog"
+	case ProjectStatusPlanned:
+		return "Planned"
+	case ProjectStatusStarted:
+		return "In Progress"
+	case ProjectStatusPaused:
+		return "Paused"
+	case ProjectStatusCompleted:
+		return "Completed"
+	case ProjectStatusCanceled:
+		return "Canceled"
+	}
+	return ""
+}
+
+// UpdateProjectStatus transitions projectID to the workspace's project status
+// matching statusType, preferring the canonical default status name when
+// multiple statuses share a type.
+func (c *Client) UpdateProjectStatus(ctx context.Context, projectID string, statusType ProjectStatusType) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("project id is required")
+	}
+	normType, err := ParseProjectStatusType(string(statusType))
+	if err != nil {
+		return err
+	}
+	statuses, err := c.ListProjectStatuses(ctx)
+	if err != nil {
+		return fmt.Errorf("fetch linear projectStatuses: %w", err)
+	}
+	wantName := canonicalProjectStatusName(normType)
+	var statusID string
+	for _, st := range statuses {
+		if st.Type != normType {
+			continue
+		}
+		if statusID == "" {
+			statusID = st.ID
+		}
+		if strings.EqualFold(st.Name, wantName) {
+			statusID = st.ID
+			break
+		}
+	}
+	if statusID == "" {
+		return fmt.Errorf("linear workspace has no project status of type %q", normType)
+	}
+
+	var data struct {
+		ProjectUpdate struct {
+			Success bool `json:"success"`
+		} `json:"projectUpdate"`
+	}
+	const q = `mutation($id: String!, $input: ProjectUpdateInput!) {
+		projectUpdate(id: $id, input: $input) { success }
+	}`
+	if err := c.do(ctx, q, map[string]any{
+		"id":    projectID,
+		"input": map[string]any{"statusId": statusID},
 	}, &data); err != nil {
 		return err
 	}

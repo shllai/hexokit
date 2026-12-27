@@ -44,9 +44,10 @@ const (
 	ActionFailClosed   ActionKind = "fail_closed"
 	ActionEscalate     ActionKind = "escalate"
 	ActionDriftPause   ActionKind = "drift_pause"
-	ActionDispatch     ActionKind = "dispatch"
-	ActionNotifyHITL   ActionKind = "notify_hitl"
-	ActionPlanComplete ActionKind = "plan_complete"
+	ActionDispatch      ActionKind = "dispatch"
+	ActionNotifyHITL    ActionKind = "notify_hitl"
+	ActionPlanComplete  ActionKind = "plan_complete"
+	ActionProjectStatus ActionKind = "project_status"
 )
 
 // DriftCommentPrefix begins every Plan Machine upstream-drift pause comment so

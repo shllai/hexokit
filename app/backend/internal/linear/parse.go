@@ -43,6 +43,27 @@ func ParseMergeMode(raw string) (MergeMode, error) {
 	}
 }
 
+// ParseProjectStatusType validates and normalizes a Linear project status type
+// or common human-facing alias (such as "In Progress" or "cancelled").
+func ParseProjectStatusType(raw string) (ProjectStatusType, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(ProjectStatusBacklog):
+		return ProjectStatusBacklog, nil
+	case string(ProjectStatusPlanned):
+		return ProjectStatusPlanned, nil
+	case string(ProjectStatusStarted), "in progress", "in_progress":
+		return ProjectStatusStarted, nil
+	case string(ProjectStatusPaused):
+		return ProjectStatusPaused, nil
+	case string(ProjectStatusCompleted):
+		return ProjectStatusCompleted, nil
+	case string(ProjectStatusCanceled), "cancelled":
+		return ProjectStatusCanceled, nil
+	default:
+		return "", fmt.Errorf("invalid project status type %q (valid: backlog, planned, started, paused, completed, canceled)", raw)
+	}
+}
+
 // Validate checks that at least one policy field is set and all provided
 // values are valid.
 func (p PolicyPatch) Validate() error {

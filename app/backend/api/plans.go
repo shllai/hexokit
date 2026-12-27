@@ -161,10 +161,11 @@ func (s *Server) planCache() *linear.HostCache {
 	return s.plans.cache
 }
 
-// PlanChanged drops the cached graph of a plan and tells clients to refetch it.
-// The daemon's own tick calls it after writing to Linear.
+// PlanChanged drops the cached graph and project list for a plan and tells
+// clients to refetch it. The daemon's own tick calls it after writing to Linear.
 func (s *Server) PlanChanged(slug string) {
 	s.planCache().InvalidateGraph(slug)
+	s.planCache().InvalidateProjects()
 	s.NotifyPlansChanged(slug)
 }
 

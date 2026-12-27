@@ -15,6 +15,25 @@ const (
 // MergeMode is a closed-set Plan Machine merge strategy preset.
 type MergeMode string
 
+// ProjectStatusType is the closed-set Linear workspace project status category.
+type ProjectStatusType string
+
+const (
+	ProjectStatusBacklog   ProjectStatusType = "backlog"
+	ProjectStatusPlanned   ProjectStatusType = "planned"
+	ProjectStatusStarted   ProjectStatusType = "started"
+	ProjectStatusPaused    ProjectStatusType = "paused"
+	ProjectStatusCompleted ProjectStatusType = "completed"
+	ProjectStatusCanceled  ProjectStatusType = "canceled"
+)
+
+// ProjectStatus is one workspace-level Linear project status row.
+type ProjectStatus struct {
+	ID   string            `json:"id"`
+	Name string            `json:"name"`
+	Type ProjectStatusType `json:"type"`
+}
+
 // Merge modes controlling same-repo build blocker satisfaction.
 const (
 	MergeModeCherryPickLadder  = "cherry-pick-ladder"

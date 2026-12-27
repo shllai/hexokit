@@ -294,3 +294,38 @@ func TestUpdateProjectPolicy(t *testing.T) {
 		}
 	})
 }
+
+func TestParseProjectStatusType(t *testing.T) {
+	valid := []struct {
+		in   string
+		want ProjectStatusType
+	}{
+		{"backlog", ProjectStatusBacklog},
+		{"  Backlog ", ProjectStatusBacklog},
+		{"planned", ProjectStatusPlanned},
+		{"started", ProjectStatusStarted},
+		{"In Progress", ProjectStatusStarted},
+		{"in_progress", ProjectStatusStarted},
+		{"paused", ProjectStatusPaused},
+		{"completed", ProjectStatusCompleted},
+		{"Completed", ProjectStatusCompleted},
+		{"canceled", ProjectStatusCanceled},
+		{"Cancelled", ProjectStatusCanceled},
+	}
+	for _, tc := range valid {
+		got, err := ParseProjectStatusType(tc.in)
+		if err != nil {
+			t.Errorf("ParseProjectStatusType(%q) error = %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseProjectStatusType(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	for _, bad := range []string{"", "   ", "unknown", "done", "todo"} {
+		if got, err := ParseProjectStatusType(bad); err == nil {
+			t.Errorf("ParseProjectStatusType(%q) = %q, want error", bad, got)
+		}
+	}
+}
