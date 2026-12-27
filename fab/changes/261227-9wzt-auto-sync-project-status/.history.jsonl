@@ -16,3 +16,5 @@
 {"action":"exit","driver":"fab-fff","duration_s":785,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-27T00:54:15Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-27T00:54:15Z"}
 {"event":"review","result":"passed","ts":"2026-12-27T00:54:15Z"}
+{"action":"exit","driver":"fab-fff","duration_s":64,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-27T00:55:19Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-27T00:55:19Z"}

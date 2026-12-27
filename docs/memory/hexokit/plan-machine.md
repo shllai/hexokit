@@ -32,6 +32,8 @@ The API key MUST come from `LINEAR_API_KEY`, falling back to `$XDG_STATE_HOME/he
 - **THEN** it answers `503`
 - **AND** `GET /api/plans` still answers `200` with `configured: false` and the bound plans without their Linear fields
 
+`linear.ProjectStatusType` (`backlog`, `planned`, `started`, `paused`, `completed`, `canceled`, parsed by `linear.ParseProjectStatusType`) models workspace project status categories. `GetProject` and `ListProjects` select optional `status { id name type }` and prefer `status.type` over legacy `state` when present. `Client.ListProjectStatuses` caches workspace `projectStatuses` in memory behind a mutex (5-minute TTL), and `Client.UpdateProjectStatus` resolves `statusId` by `ProjectStatusType` (preferring canonical names such as `In Progress` and `Completed` when multiple statuses share a type) before calling `projectUpdate`. (9wzt)
+
 ### Requirement: One host cache
 All viewers and workspaces share one `linear.HostCache`: project lists (`ListProjects`) for 30s (`defaultProjectsTTL`), project graphs for 20s, team schemas for 5 minutes, concurrent fetches of a plan joined. Invalidating a plan (`InvalidateGraph`) or the project list (`InvalidateProjects`, called on `handlePlanRefresh` and `handlePlanBind`) also detaches the fetch in progress, which then answers only the callers already waiting on it. (`linear.GraphFetcher` and `PlanLinear` include `ListProjects`.)
 
@@ -72,6 +74,13 @@ Dispatch re-reads the issue, builds an orthogonal `autopilot.Entry` (`runner`: `
 
 During reconcile, drift detection runs on `In Progress` and `In Review` issues after `PRMerged` verification and before `PROpen` auto-merge or `research`/`prototype` completion, so an already-merged PR completes as `Done` while an open drifted PR pauses into `Needs Input` instead of auto-merging under `authority: deliver`. Only the drifted dependent pauses; unrelated parallel branches continue running and dispatching. Orphan `In Progress` escalation runs only when `queueSnapshotKnown`, `tabsKnown` (via optional `Env.PlanTabs` wired to `tmux.ListPlanIssueWindows`), and `prCheckKnown` (for `build`) all succeed. (vw1l)
 
+**Automatic project status sync (`ActionProjectStatus`)**: After computing `finalFrontier` in Stage 6 (skipped when `owner_host` fencing skips the tick), `Tick` evaluates the Linear Project's own status via `desiredProjectStatus` and updates it through `LinearClient.UpdateProjectStatus`:
+- `backlog` / `planned` → `completed` when `finalFrontier.PlanComplete`, else `started` when any AI issue is dispatched (including planned `--dry-run` dispatches) or any issue is in `In Progress`, `In Review`, or `Done`.
+- `started` → `completed` when `finalFrontier.PlanComplete` (every non-container issue is terminal `Done`/`Canceled`/`Duplicate`, at least one `Done`, and zero open `Backlog`/`Ready`/`Needs Input`/`In Progress`/`In Review` issues remain).
+- `completed` → `started` when new active work is dispatched, `In Progress`, or `In Review` (never reopening merely due to historical `Done` or idle `Backlog` issues).
+- `canceled`, `paused`, and empty/unknown statuses are never overwritten automatically.
+- On `--dry-run`, `Tick` skips `UpdateProjectStatus`, records `ActionProjectStatus` (`Applied: false`), and sets `Changed: true`. On transient errors, `Tick` appends a warning to `res.Warnings` without failing the tick or mutating `Project.State`. On success, `Tick` updates `g.Project.State` and `res.Frontier.Project.State`, records `ActionProjectStatus` (`Applied: true`), and sets `Changed: true`. (9wzt)
+
 ### Requirement: Retry of a dead attempt
 Moving an escalated, drift-paused, or closed-PR AI issue back to Ready is a retry. At dispatch, once capacity allows it, Tick partitions a Ready AI issue with an existing `plan:<ws>:<KEY>` attempt ([Autopilot](/hexokit/operator-autopilot.md#requirement-dropping-a-dead-attempt)) by attempt state:
 
@@ -96,7 +105,7 @@ A dry run drops nothing.
 Each pass sends at most one push: the plan completed, a blocker is new on the human frontier, or the plan reached HITL Quiescence (only human blockers are left and no agent runs). It names the top blocker and its unlock count and links to `/<workspace>?plan=queue`. Each event is announced once and forgotten when it ends, so a blocker that returns and a new quiescent spell are announced again. The record is in memory for the daemon's lifetime.
 
 ### Requirement: Tick triggers
-The daemon runs the deterministic tick as a first-class phase inside `operatorloop.HostLoop` ([operator-loop](/hexokit/operator-loop.md)) on every `30s` deterministic cadence and on wake signals (`operator/host.wake` / `NotifyWake`), never blocked by in-flight LLM triage runs. An unbound workspace makes no Linear call. A plan write records a trigger in `$XDG_STATE_HOME/hexokit/operator/host.wake` (`operator.WriteHostWake`): `plan-tick:<slug>`, `plan-result:<KEY>` (`xk plan result`), `plan-answer:<KEY>`, `plan-reject:<KEY>`, `plan-state:<KEY>`, `plan-policy:<slug>`, `plan-bind`. A tick that changes Linear also drops the cached graph and announces the plan.
+The daemon runs the deterministic tick as a first-class phase inside `operatorloop.HostLoop` ([operator-loop](/hexokit/operator-loop.md)) on every `30s` deterministic cadence and on wake signals (`operator/host.wake` / `NotifyWake`), never blocked by in-flight LLM triage runs. An unbound workspace makes no Linear call. A plan write records a trigger in `$XDG_STATE_HOME/hexokit/operator/host.wake` (`operator.WriteHostWake`): `plan-tick:<slug>`, `plan-result:<KEY>` (`xk plan result`), `plan-answer:<KEY>`, `plan-reject:<KEY>`, `plan-state:<KEY>`, `plan-policy:<slug>`, `plan-bind`. A tick that changes Linear calls `Server.PlanChanged(slug)`, which drops both the cached graph (`InvalidateGraph`) and cached project list (`InvalidateProjects`) in `HostCache` and announces `event: plans`. (9wzt)
 
 After a successful `answer`, `reject`, `state`, or `policy` write the daemon writes `operator/host.wake`, signals `HostLoop.NotifyWake()`, and starts a background tick in each bound workspace; the response does not wait for it. `wakePlanWorkspaces` reports `wake.Loop = s.planCronTicker()` and `muted[server] = !s.planCronTicker()`. At most one tick per workspace runs and one more is queued. A disabled `cron_ticker` suppresses the background kick. `lockPlanTick` (combined with `autopilot`'s `pass-<ws>.lock`) keeps kicked ticks and `HostLoop` passes for the same workspace from overlapping. `xk plan tick` run by hand is outside that lock and relies on the claim check. (vw1l)
 
@@ -331,3 +340,15 @@ Known gaps:
 **Why**: Guarantees Constitution I containment against forged or cross-repo `Attempt.Worktree` paths, rejects git symlinks (`120000`) and pathspec-magic injection, serves unmerged `In Review`/`research`/`prototype` worktree files and merged PR artifacts on stale base checkouts with zero network I/O on hits, and never mutates any working tree.
 **Rejected**: Trusting `Attempt.Worktree` directly or checking lexical prefixes (allows cross-repo or symlink escapes), calling raw `git show <ref>:<rel>` (returns symlink target text and exposes `<rev>:<path>` parsing), or fetching on every request (adds network latency on every preview).
 *Introduced by*: 261226-19ro-plan-artifact-worktree-git-resolution
+
+### Instance-Scoped TTL Cache for `projectStatuses` with Zero Steady-State Queries
+**Decision**: Cache workspace `projectStatuses` on `*linear.Client` behind a `sync.Mutex` (5-minute TTL) and guard `UpdateProjectStatus` behind `desiredProjectStatus` so steady-state ticks never invoke it.
+**Why**: Keeps `*linear.Client` self-contained across tests and API-key rotations with zero global mutable state, while ensuring steady-state ticks make zero extra Linear queries and repeated transitions on a client reuse cached status IDs.
+**Rejected**: Package-level global map keyed by API key (risks cross-test leakage and stale entries across endpoint/key changes) or querying `projectStatuses` unconditionally on every tick.
+*Introduced by*: 261227-9wzt-auto-sync-project-status
+
+### Reuse `FrontierSummary.PlanComplete` for Project Status Completion
+**Decision**: Gate `-> completed` project status transitions on `finalFrontier.PlanComplete` (`openLeaves == 0 && len(Backlog) == 0 && len(Done) > 0`).
+**Why**: Aligns project completion with `ActionPlanComplete` and excludes structural `CONTAINER` parents (which Plan Machine never transitions) while still catching every open leaf in `Backlog`, `Ready`, `Needs Input`, `In Progress`, or `In Review` and requiring at least one `Done` issue.
+**Rejected**: Scanning raw `g.Issues` directly (blocks completion whenever a plan contains a parent container issue whose Linear state stays `Backlog` or `In Progress`).
+*Introduced by*: 261227-9wzt-auto-sync-project-status
