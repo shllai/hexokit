@@ -156,8 +156,6 @@ func cronLogDiagnostics(server string, diags []cron.Diagnostic) {
 // the feed's practical scroll depth, well under the log's own trim posture.
 const maxCronDeliveries = 50
 
-const cronIdleRecheckTimeout = 5 * time.Second
-
 // cronDeliveryJSON is the wire shape for one delivery-log line, with `name`
 // joined from the current entries; for a since-deleted entry it falls back to
 // the name the line itself carries (a one-shot's lines do — the tick removes
@@ -249,6 +247,68 @@ func cronDeliveriesToJSON(log []cron.LogLine, entries []cron.Entry, runs func(ru
 
 const cronFactsTimeout = 5 * time.Second
 
+// loadCronServerView loads one workspace's cron entries + derived facts +
+// recent deliveries using a caller-bounded factsCtx. When tagServer is true
+// (server=all), each entry and delivery carries its owning Server slug.
+func (s *Server) loadCronServerView(
+	factsCtx, runsCtx context.Context,
+	dir, server string,
+	now time.Time,
+	tagServer bool,
+) ([]cronEntryJSON, []cronDeliveryJSON, error) {
+	entriesPath, err := cron.EntriesPath(dir, server)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, diags := cron.LoadEntries(entriesPath)
+	cronLogDiagnostics(server, diags)
+
+	logPath, err := cron.LogPath(dir, server)
+	if err != nil {
+		return nil, nil, err
+	}
+	log := cron.ReadLog(logPath)
+
+	facts := map[string]cron.TargetFacts{}
+	var recheckAt time.Time
+	if s.cronFactsFn != nil && len(entries) > 0 {
+		gathered := s.cronFactsFn(factsCtx, server, entries)
+		facts = gathered.Targets
+		cronLogDiagnostics(server, gathered.Diags)
+		recheckAt = operatorloop.IdleRecheck(factsCtx, server, gathered.LoopWindows)
+	}
+
+	out := make([]cronEntryJSON, 0, len(entries))
+	for _, e := range entries {
+		// A zero TargetFacts reads as resolved (Unresolved == ""), so a
+		// missing entry must be made explicitly unresolved — otherwise a nil
+		// cronFactsFn or a gatherer skip would mask the orphan and fabricate
+		// a backoff next-fire, contradicting the cronFactsFn contract.
+		f, ok := facts[e.ID]
+		if e.IsLoop() {
+			f = cron.TargetFacts{LoopRecheckAt: recheckAt}
+		} else if !ok {
+			f = cron.TargetFacts{Unresolved: "no target facts gathered"}
+		}
+		item := cronEntryToJSON(server, e, cron.DeriveEntry(e, log, f, now), now)
+		if tagServer {
+			item.Server = server
+		}
+		out = append(out, item)
+	}
+	var runFiles cronRunFiles
+	runs := func(runID string) (string, string) {
+		return runFiles.lookup(runsCtx, s.cronRunsDirFn, server, runID)
+	}
+	delivs := cronDeliveriesToJSON(log, entries, runs)
+	if tagServer {
+		for i := range delivs {
+			delivs[i].Server = server
+		}
+	}
+	return out, delivs, nil
+}
+
 // handleCronList serves GET /api/cron?server=<slug> — every entry joined with
 // its derived next-fire/rung/orphaned/last-fired, plus the recent delivery
 // log (most-recent-first, capped). An absent or empty entry/log file yields
@@ -264,53 +324,14 @@ func (s *Server) handleCronList(w http.ResponseWriter, r *http.Request) {
 		s.handleCronListAll(w, r, dir)
 		return
 	}
-	entriesPath, err := cron.EntriesPath(dir, server)
+	factsCtx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
+	defer cancel()
+	entries, delivs, err := s.loadCronServerView(factsCtx, r.Context(), dir, server, s.now(), false)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	entries, diags := cron.LoadEntries(entriesPath)
-	cronLogDiagnostics(server, diags)
-	logPath, err := cron.LogPath(dir, server)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	log := cron.ReadLog(logPath)
-
-	facts := map[string]cron.TargetFacts{}
-	var recheckAt time.Time
-	if s.cronFactsFn != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
-		gathered := s.cronFactsFn(ctx, server, entries)
-		cancel()
-		facts = gathered.Targets
-		cronLogDiagnostics(server, gathered.Diags)
-		recheckCtx, recheckCancel := context.WithTimeout(r.Context(), cronIdleRecheckTimeout)
-		recheckAt = operatorloop.IdleRecheck(recheckCtx, server, gathered.LoopWindows)
-		recheckCancel()
-	}
-
-	now := s.now()
-	out := make([]cronEntryJSON, 0, len(entries))
-	for _, e := range entries {
-		// A zero TargetFacts reads as resolved (Unresolved == ""), so a
-		// missing entry must be made explicitly unresolved — otherwise a nil
-		// cronFactsFn or a gatherer skip would mask the orphan and fabricate
-		// a backoff next-fire, contradicting the cronFactsFn contract.
-		f, ok := facts[e.ID]
-		if e.IsLoop() {
-			f = cron.TargetFacts{LoopRecheckAt: recheckAt}
-		} else if !ok {
-			f = cron.TargetFacts{Unresolved: "no target facts gathered"}
-		}
-		out = append(out, cronEntryToJSON(server, e, cron.DeriveEntry(e, log, f, now), now))
-	}
-	var runFiles cronRunFiles
-	runs := func(runID string) (string, string) {
-		return runFiles.lookup(r.Context(), s.cronRunsDirFn, server, runID)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "deliveries": cronDeliveriesToJSON(log, entries, runs)})
+	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "deliveries": delivs})
 }
 
 func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir string) {
@@ -327,57 +348,18 @@ func (s *Server) handleCronListAll(w http.ResponseWriter, r *http.Request, dir s
 		return
 	}
 
+	factsCtx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
+	defer cancel()
 	now := s.now()
 	allEntries := []cronEntryJSON{}
 	allDeliveries := []cronDeliveryJSON{}
 
 	for _, srv := range slugs {
-		entriesPath, err := cron.EntriesPath(dir, srv)
+		entries, delivs, err := s.loadCronServerView(factsCtx, r.Context(), dir, srv, now, true)
 		if err != nil {
 			continue
 		}
-		entries, diags := cron.LoadEntries(entriesPath)
-		cronLogDiagnostics(srv, diags)
-
-		logPath, err := cron.LogPath(dir, srv)
-		if err != nil {
-			continue
-		}
-		log := cron.ReadLog(logPath)
-
-		facts := map[string]cron.TargetFacts{}
-		var recheckAt time.Time
-		if s.cronFactsFn != nil && len(entries) > 0 {
-			ctx, cancel := context.WithTimeout(r.Context(), cronFactsTimeout)
-			gathered := s.cronFactsFn(ctx, srv, entries)
-			cancel()
-			facts = gathered.Targets
-			cronLogDiagnostics(srv, gathered.Diags)
-			recheckCtx, recheckCancel := context.WithTimeout(r.Context(), cronIdleRecheckTimeout)
-			recheckAt = operatorloop.IdleRecheck(recheckCtx, srv, gathered.LoopWindows)
-			recheckCancel()
-		}
-
-		for _, e := range entries {
-			f, ok := facts[e.ID]
-			if e.IsLoop() {
-				f = cron.TargetFacts{LoopRecheckAt: recheckAt}
-			} else if !ok {
-				f = cron.TargetFacts{Unresolved: "no target facts gathered"}
-			}
-			item := cronEntryToJSON(srv, e, cron.DeriveEntry(e, log, f, now), now)
-			item.Server = srv
-			allEntries = append(allEntries, item)
-		}
-
-		var runFiles cronRunFiles
-		runs := func(runID string) (string, string) {
-			return runFiles.lookup(r.Context(), s.cronRunsDirFn, srv, runID)
-		}
-		delivs := cronDeliveriesToJSON(log, entries, runs)
-		for i := range delivs {
-			delivs[i].Server = srv
-		}
+		allEntries = append(allEntries, entries...)
 		allDeliveries = append(allDeliveries, delivs...)
 	}
 

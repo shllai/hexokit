@@ -976,15 +976,6 @@ export function resolveHostOperatorTarget(
 }
 
 /**
- * Resolve the quake terminal's singleton Host Operator target (`rk-daemon`).
- */
-export function resolveQuakeTerminalTarget(
-  sessionsByServer: ReadonlyMap<string, readonly ProjectSession[]> | undefined,
-): { server: string; target: OperatorWindowTarget | undefined } {
-  return resolveHostOperatorTarget(sessionsByServer);
-}
-
-/**
  * The singleton Host Operator target on `rk-daemon` for read-only surfaces
  * (`QuakeTerminalTongue`, palette actions).
  *

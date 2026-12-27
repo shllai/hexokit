@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ApiError,
@@ -7,37 +7,24 @@ import {
   startOperator,
   type PlanDetail,
 } from "@/api/client";
-import { controlClass } from "@/components/control";
+import { Control, controlClass } from "@/components/control";
 import { CronConsole } from "@/components/cron-console";
 import { CronStaleBanner } from "@/components/cron-stale-banner";
 import { OperatorActivity } from "@/components/operator-activity";
-import { OperatorContextChip } from "@/components/operator-context-chip";
 import { OperatorStateGlyph } from "@/components/operator-state-glyph";
+import { QuakeCompose, QuakeScopeFilter } from "@/components/quake-terminal";
 import { TerminalClient } from "@/components/terminal-client";
 import { QuakeSegments, type QuakeSegment } from "@/components/terminal-activity-tabs";
-import { Tip, TipGroup } from "@/components/tip";
 import { useOptionalToast } from "@/components/toast";
 import { WatchedTasks } from "@/components/watched-tasks";
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { useSessionContext } from "@/contexts/session-context";
-import {
-  classifyComposeEnter,
-  composeInsertKeycap,
-  composeInsertPill,
-  composeSubmitPill,
-} from "@/lib/compose-keys";
 import { setComposeText } from "@/lib/compose-draft-store";
 import {
   attachOperatorFiles,
   findOperatorWindow,
-  insertOperatorMessage,
   resolveHostOperatorTarget,
-  sendOperatorBareEnter,
-  sendOperatorMessage,
-  setOperatorComposeText,
-  useOperatorCompose,
 } from "@/lib/quake-terminal";
-import { useTextareaAutogrow } from "@/lib/textarea-autogrow";
 import { entryKey } from "@/store/window-store";
 
 const NO_HOST_OPERATOR_HINT = "no host operator running — run xk operator";
@@ -93,9 +80,6 @@ export function PlanOperatorPane({
   const wsRef = useRef<WebSocket | null>(null);
   const terminalFocusRef = useRef<(() => void) | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  const compose = useOperatorCompose(server, target);
-  useTextareaAutogrow(textareaRef, compose.text);
 
   // Clear pending/error as soon as rk-daemon's Host Operator window resolves.
   useEffect(() => {
@@ -167,42 +151,6 @@ export function PlanOperatorPane({
       setStartError(err instanceof Error ? err.message : "Operator start failed");
     });
   }
-
-  const noOperator = target === undefined;
-  const composerEmpty = compose.text.trim() === "";
-  const canInsert = !noOperator && !composerEmpty && !compose.sending;
-  const canSubmit = !noOperator && !compose.sending && (!composerEmpty || segment === "terminal");
-  const preventFocusSteal = (e: React.MouseEvent) => e.preventDefault();
-
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (noOperator) return;
-    const action = classifyComposeEnter(
-      {
-        key: e.key,
-        shiftKey: e.shiftKey,
-        metaKey: e.metaKey,
-        ctrlKey: e.ctrlKey,
-        altKey: e.altKey,
-        isComposing: e.nativeEvent.isComposing,
-      },
-      "quake",
-    );
-    if (action === "default") return;
-    e.preventDefault();
-    e.stopPropagation();
-    const value = e.currentTarget.value;
-    const empty = value.trim() === "";
-    if (action === "submit") {
-      if (empty) {
-        if (segment === "terminal") void sendOperatorBareEnter(server, target);
-        return;
-      }
-      void sendOperatorMessage(server, target, value);
-      return;
-    }
-    if (empty) return;
-    void insertOperatorMessage(server, target, value);
-  };
 
   const agentState = target?.window.agentState;
   const isUnbound = detail.workspaces.length === 0;
@@ -303,40 +251,13 @@ export function PlanOperatorPane({
 
       {/* Scope toggle on non-terminal segments */}
       {segment !== "terminal" && (
-        <div
-          data-testid="quake-scope-filter"
-          role="group"
-          aria-label="Scope filter"
-          className="flex items-center gap-1 border-b border-border px-3 py-1 text-xs shrink-0"
-        >
-          <button
-            type="button"
-            disabled={!primaryWorkspace}
-            aria-pressed={effectiveScope === "current"}
-            data-testid="quake-scope-current"
-            onClick={() => setUserScopeChoice("current")}
-            className={controlClass({
-              variant: "toggle",
-              base: "rounded border px-2 py-0.5 text-[11px] font-mono coarse:min-h-[36px] disabled:opacity-40 disabled:cursor-not-allowed",
-              pressed: effectiveScope === "current",
-            })}
-          >
-            {primaryWorkspace ? `Current workspace (${primaryWorkspace})` : "Current workspace"}
-          </button>
-          <button
-            type="button"
-            aria-pressed={effectiveScope === "all"}
-            data-testid="quake-scope-all"
-            onClick={() => setUserScopeChoice("all")}
-            className={controlClass({
-              variant: "toggle",
-              base: "rounded border px-2 py-0.5 text-[11px] font-mono coarse:min-h-[36px]",
-              pressed: effectiveScope === "all",
-            })}
-          >
-            All
-          </button>
-        </div>
+        <QuakeScopeFilter
+          workspace={primaryWorkspace}
+          effectiveScope={effectiveScope}
+          onSelect={setUserScopeChoice}
+          className="px-3 py-1"
+          buttonClassName="coarse:min-h-[36px]"
+        />
       )}
 
       {/* Segment body */}
@@ -386,10 +307,17 @@ export function PlanOperatorPane({
           data-testid="plan-operator-empty"
           className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 px-4 text-xs"
         >
-          <ControlStartButton
-            pending={startPending}
+          <Control
+            variant="wide"
+            type="button"
+            data-testid="plan-operator-start"
+            disabled={startPending}
+            aria-busy={startPending}
             onClick={handleStartOperator}
-          />
+            className="min-h-[28px] coarse:min-h-[36px] px-3 text-xs"
+          >
+            {startPending ? "starting…" : "Start operator"}
+          </Control>
           <span className="text-text-secondary">{NO_HOST_OPERATOR_HINT}</span>
           {startError && (
             <span role="alert" data-testid="plan-operator-start-error" className="text-signal-red">
@@ -400,129 +328,29 @@ export function PlanOperatorPane({
       )}
 
       {/* Docked compose bar sharing the singleton Host Operator draft seam */}
-      <div
-        data-testid="plan-operator-compose"
-        className="border-t border-border bg-bg-chrome/50 shrink-0 flex flex-col"
-      >
-        {(compose.error || compose.sending || compose.uploading) && (
-          <div className="flex items-center gap-2 px-3 py-1 text-xs">
-            {compose.error ? (
-              <span role="alert" data-testid="plan-operator-compose-error" className="text-signal-red">
-                {compose.error}
-              </span>
-            ) : (
-              <span data-testid="plan-operator-compose-status" className="text-text-secondary">
-                {compose.sending ? "sending…" : "uploading…"}
-              </span>
-            )}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-2 px-2.5 py-1 text-xs">
-          <span className="flex shrink-0 items-center gap-1 text-text-secondary">
-            <OperatorStateGlyph agentState={agentState} />
-            → operator
-          </span>
-          <OperatorContextChip server={server} compact={compact} showRestore />
-          {!compact && (
-            <span className="ml-auto shrink-0 text-right text-[10px] text-text-secondary">
-              {`Enter sends · ⇧Enter newline · ${composeInsertKeycap()} inserts`}
-            </span>
-          )}
-        </div>
-        <textarea
-          ref={textareaRef}
-          data-testid="plan-operator-compose-input"
-          aria-label="Ask the Host Operator about this plan"
-          rows={1}
-          placeholder={noOperator ? "Start the host operator to compose…" : "Message Host Operator…"}
-          readOnly={noOperator}
-          value={compose.text}
-          onChange={(e) => setOperatorComposeText(server, target, e.target.value)}
-          onKeyDown={onKeyDown}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          className="mx-2.5 mb-1.5 resize-none rounded border border-border bg-bg-card px-2 py-1.5 font-mono text-xs text-text-primary placeholder:text-text-secondary outline-none focus:border-accent-green"
-        />
-        <TipGroup>
-          <div className="flex items-center justify-end gap-1.5 px-2.5 pb-2">
-            {!compact && (
-              <Tip label="Append to terminal without sending" kbd={composeInsertKeycap()} placement="top">
-                <button
-                  type="button"
-                  aria-label="Insert without sending"
-                  disabled={!canInsert}
-                  onMouseDown={preventFocusSteal}
-                  onClick={() => void insertOperatorMessage(server, target, compose.text)}
-                  data-testid="plan-operator-compose-insert"
-                  className="rk-glint inline-flex shrink-0 items-center gap-1 rounded border border-transparent px-2 py-1 text-xs text-text-secondary transition-colors hover:border-border disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <span>Insert</span>
-                  <kbd
-                    aria-hidden="true"
-                    className="rounded border border-border px-1 text-[10px] leading-4 text-text-secondary"
-                  >
-                    {composeInsertPill()}
-                  </kbd>
-                </button>
-              </Tip>
-            )}
-            <Tip label="Append to terminal and send" kbd="Enter" placement="top">
-              <button
-                type="button"
-                aria-label="Send message"
-                disabled={!canSubmit}
-                onMouseDown={preventFocusSteal}
-                onClick={() => {
-                  if (composerEmpty) {
-                    if (segment === "terminal") void sendOperatorBareEnter(server, target);
-                    return;
-                  }
-                  void sendOperatorMessage(server, target, compose.text);
-                }}
-                data-testid="plan-operator-compose-send"
-                className={controlClass({
-                  variant: "toggle",
-                  base: "rk-glint inline-flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-xs coarse:min-h-[36px] transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
-                  pressed: !composerEmpty,
-                })}
-              >
-                <span>{compose.sending ? "Sending…" : "Send"}</span>
-                {!compose.sending && !compact && (
-                  <kbd
-                    aria-hidden="true"
-                    className="rounded border border-current/25 px-1 text-[10px] leading-4 opacity-80"
-                  >
-                    {composeSubmitPill()}
-                  </kbd>
-                )}
-              </button>
-            </Tip>
-          </div>
-        </TipGroup>
-      </div>
+      <QuakeCompose
+        server={server}
+        target={target}
+        segment={segment}
+        compact={compact}
+        chipCompact={compact}
+        showHostWide={false}
+        trackEngaged={false}
+        inputRef={textareaRef}
+        testIdPrefix="plan-operator-compose"
+        errorTestId="plan-operator-compose-error"
+        statusTestId="plan-operator-compose-status"
+        dotTestId={undefined}
+        ariaLabel="Ask the Host Operator about this plan"
+        placeholderWhenEmpty="Start the host operator to compose…"
+        placeholderWhenReady="Message Host Operator…"
+        sendAriaLabel="Send message"
+        containerClassName="border-t border-border bg-bg-chrome/50 shrink-0 flex flex-col"
+        headerClassName="flex flex-wrap items-center gap-2 px-2.5 py-1 text-xs"
+        inputClassName="mx-2.5 mb-1.5"
+        actionsClassName="flex items-center justify-end gap-1.5 px-2.5 pb-2"
+        sendButtonClassName="coarse:min-h-[36px]"
+      />
     </div>
-  );
-}
-
-function ControlStartButton({
-  pending,
-  onClick,
-}: {
-  pending: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid="plan-operator-start"
-      disabled={pending}
-      aria-busy={pending}
-      onClick={onClick}
-      className={`${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] px-3 text-xs`}
-    >
-      {pending ? "starting…" : "Start operator"}
-    </button>
   );
 }

@@ -756,3 +756,42 @@ func TestOperatorActivity_ServerAllMergesScopesAndRunWindows(t *testing.T) {
 		t.Errorf("empty server=all = %+v", emptyBody)
 	}
 }
+
+func TestOperatorActivityAll_SurfacesQueuedCronSlugWithoutHostLogLines(t *testing.T) {
+	r := newActivityRig(t)
+	wsRuns := t.TempDir()
+	if err := operatorloop.EnsureDir(wsRuns); err != nil {
+		t.Fatal(err)
+	}
+	r.s.cronRunsDirFn = func(_ context.Context, srv string) (string, error) {
+		if srv == "ws-queued" {
+			return wsRuns, nil
+		}
+		return "", errors.New("unknown server")
+	}
+	if err := os.WriteFile(filepath.Join(r.cronDir, "ws-queued.yaml"), []byte("entries: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := operatorloop.AppendHostLog(r.hostLog, operatorloop.HostLogLine{
+		TS: 100, Server: "ws-other", Reason: "schedule", Outcome: cron.OutcomeNoChange, Fire: "20261112T100000-aaaa",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const runQueued = "20261112T103000-ffff"
+	if p, err := operatorloop.RecordPath(wsRuns, runQueued); err != nil {
+		t.Fatal(err)
+	} else if err := operatorloop.WriteRecord(p, operatorloop.Record{
+		ID: runQueued, Server: "ws-queued", Entry: "host", Reason: "wake",
+		FiredAt: "2026-11-12T10:30:00Z", Queued: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	body := decodeActivity(t, r.get("/api/operator/activity?server=all"))
+	if len(body.Rows) != 2 {
+		t.Fatalf("rows = %d, want 2: %+v", len(body.Rows), body.Rows)
+	}
+	if !body.Rows[0].Queued || body.Rows[0].Server != "ws-queued" || body.Rows[0].Fire != runQueued {
+		t.Errorf("row[0] = %+v, want queued ws-queued", body.Rows[0])
+	}
+}

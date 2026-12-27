@@ -201,6 +201,13 @@ func (s *Server) handleOperatorActivityAll(w http.ResponseWriter, r *http.Reques
 		hostLinesBySrv[l.Server] = append(hostLinesBySrv[l.Server], l)
 	}
 
+	var cronSlugs []string
+	if dir, err := s.cronDir(); err == nil {
+		if slugs, derr := listCronServerSlugs(dir); derr == nil {
+			cronSlugs = slugs
+		}
+	}
+
 	var rows []activityRow
 	if len(allHostLines) > 0 {
 		for srv, lines := range hostLinesBySrv {
@@ -210,23 +217,21 @@ func (s *Server) handleOperatorActivityAll(w http.ResponseWriter, r *http.Reques
 			}
 			rows = append(rows, srvRows...)
 		}
-	} else if dir, err := s.cronDir(); err == nil {
-		if slugs, derr := listCronServerSlugs(dir); derr == nil {
-			for _, srv := range slugs {
-				var entries []cron.Entry
-				var legacyLines []cron.LogLine
-				if path, perr := cron.EntriesPath(dir, srv); perr == nil {
-					entries, _ = cron.LoadEntries(path)
-				}
-				if path, perr := cron.LogPath(dir, srv); perr == nil {
-					legacyLines = cron.ReadLog(path)
-				}
-				srvRows := loopActivityRows(entries, legacyLines)
-				for i := range srvRows {
-					srvRows[i].Server = srv
-				}
-				rows = append(rows, srvRows...)
+	} else if dir, err := s.cronDir(); err == nil && len(cronSlugs) > 0 {
+		for _, srv := range cronSlugs {
+			var entries []cron.Entry
+			var legacyLines []cron.LogLine
+			if path, perr := cron.EntriesPath(dir, srv); perr == nil {
+				entries, _ = cron.LoadEntries(path)
 			}
+			if path, perr := cron.LogPath(dir, srv); perr == nil {
+				legacyLines = cron.ReadLog(path)
+			}
+			srvRows := loopActivityRows(entries, legacyLines)
+			for i := range srvRows {
+				srvRows[i].Server = srv
+			}
+			rows = append(rows, srvRows...)
 		}
 	}
 
@@ -255,10 +260,16 @@ func (s *Server) handleOperatorActivityAll(w http.ResponseWriter, r *http.Reques
 		joinActivityRecords(runsDirFor(rows[i].Server), &rows[i])
 	}
 
-	candidateScopes := make([]string, 0, len(hostLinesBySrv)+1)
+	candidateScopes := make([]string, 0, len(hostLinesBySrv)+len(cronSlugs)+1)
 	seenScope := map[string]bool{operator.HostScope: true}
 	candidateScopes = append(candidateScopes, operator.HostScope)
 	for srv := range hostLinesBySrv {
+		if srv != "" && !seenScope[srv] {
+			seenScope[srv] = true
+			candidateScopes = append(candidateScopes, srv)
+		}
+	}
+	for _, srv := range cronSlugs {
 		if srv != "" && !seenScope[srv] {
 			seenScope[srv] = true
 			candidateScopes = append(candidateScopes, srv)

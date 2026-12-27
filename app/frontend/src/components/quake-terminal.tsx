@@ -1,4 +1,13 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 import {
   SessionContext,
   useSessionContext,
@@ -1092,40 +1101,11 @@ export function QuakeTerminal() {
         </button>
       </div>
       {segment !== "terminal" && (
-        <div
-          data-testid="quake-scope-filter"
-          role="group"
-          aria-label="Scope filter"
-          className="flex items-center gap-1 border-b border-border px-2 py-1 text-xs shrink-0"
-        >
-          <button
-            type="button"
-            disabled={!scopeWorkspace}
-            aria-pressed={effectiveScope === "current"}
-            data-testid="quake-scope-current"
-            onClick={() => setUserScopeChoice("current")}
-            className={controlClass({
-              variant: "toggle",
-              base: "rounded border px-2 py-0.5 text-[11px] font-mono disabled:opacity-40 disabled:cursor-not-allowed",
-              pressed: effectiveScope === "current",
-            })}
-          >
-            {scopeWorkspace ? `Current workspace (${scopeWorkspace})` : "Current workspace"}
-          </button>
-          <button
-            type="button"
-            aria-pressed={effectiveScope === "all"}
-            data-testid="quake-scope-all"
-            onClick={() => setUserScopeChoice("all")}
-            className={controlClass({
-              variant: "toggle",
-              base: "rounded border px-2 py-0.5 text-[11px] font-mono",
-              pressed: effectiveScope === "all",
-            })}
-          >
-            All
-          </button>
-        </div>
+        <QuakeScopeFilter
+          workspace={scopeWorkspace}
+          effectiveScope={effectiveScope}
+          onSelect={setUserScopeChoice}
+        />
       )}
       {segment !== "terminal" ? (
         segment === "tasks" ? (
@@ -1325,23 +1305,113 @@ export function QuakeTerminal() {
  * While engaged the textarea carries the accent border — and the
  * launcher button in the top bar reads the same slot.
  */
-function QuakeCompose({
+/** Shared `Current workspace | All` scope toggle for non-terminal segments
+ *  in both `QuakeTerminal` and `PlanOperatorPane`. */
+export function QuakeScopeFilter({
+  workspace,
+  effectiveScope,
+  onSelect,
+  className = "px-2 py-1",
+  buttonClassName = "",
+}: {
+  workspace: string | null;
+  effectiveScope: "current" | "all";
+  onSelect: (scope: "current" | "all") => void;
+  className?: string;
+  buttonClassName?: string;
+}) {
+  return (
+    <div
+      data-testid="quake-scope-filter"
+      role="group"
+      aria-label="Scope filter"
+      className={`flex items-center gap-1 border-b border-border text-xs shrink-0 ${className}`}
+    >
+      <button
+        type="button"
+        disabled={!workspace}
+        aria-pressed={effectiveScope === "current"}
+        data-testid="quake-scope-current"
+        onClick={() => onSelect("current")}
+        className={controlClass({
+          variant: "toggle",
+          base: `rounded border px-2 py-0.5 text-[11px] font-mono disabled:opacity-40 disabled:cursor-not-allowed ${buttonClassName}`,
+          pressed: effectiveScope === "current",
+        })}
+      >
+        {workspace ? `Current workspace (${workspace})` : "Current workspace"}
+      </button>
+      <button
+        type="button"
+        aria-pressed={effectiveScope === "all"}
+        data-testid="quake-scope-all"
+        onClick={() => onSelect("all")}
+        className={controlClass({
+          variant: "toggle",
+          base: `rounded border px-2 py-0.5 text-[11px] font-mono ${buttonClassName}`,
+          pressed: effectiveScope === "all",
+        })}
+      >
+        All
+      </button>
+    </div>
+  );
+}
+
+export function QuakeCompose({
   server,
   target,
   segment,
   focusTerminal,
+  compact = false,
+  chipCompact = true,
+  showHostWide = true,
+  trackEngaged = true,
+  inputRef,
+  testIdPrefix = "quake-terminal-compose",
+  errorTestId = "quake-terminal-error",
+  statusTestId = "quake-terminal-uploading",
+  dotTestId = "quake-terminal-compose-state",
+  ariaLabel = "Ask the operator",
+  placeholderWhenEmpty = "Start the operator to compose…",
+  placeholderWhenReady = "Ask the operator…",
+  sendAriaLabel = "Send text",
+  containerClassName = "border-t border-border shrink-0 flex flex-col",
+  headerClassName = "flex items-center gap-2 px-2 py-1 text-xs",
+  inputClassName = "mx-2 mb-1.5",
+  actionsClassName = "flex items-center justify-end gap-1.5 px-2 pb-2",
+  sendButtonClassName = "",
 }: {
   server: string | null;
   target: OperatorWindowTarget | undefined;
   segment: QuakeSegment;
   /** Focus the embedded terminal; false when none is mounted (no operator —
    *  the Esc rung then falls through to the collapse). */
-  focusTerminal: () => boolean;
+  focusTerminal?: () => boolean;
+  compact?: boolean;
+  chipCompact?: boolean;
+  showHostWide?: boolean;
+  trackEngaged?: boolean;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  testIdPrefix?: string;
+  errorTestId?: string;
+  statusTestId?: string;
+  dotTestId?: string;
+  ariaLabel?: string;
+  placeholderWhenEmpty?: string;
+  placeholderWhenReady?: string;
+  sendAriaLabel?: string;
+  containerClassName?: string;
+  headerClassName?: string;
+  inputClassName?: string;
+  actionsClassName?: string;
+  sendButtonClassName?: string;
 }) {
   const compose = useOperatorCompose(server, target);
   const engaged = useQuakeComposeEngaged();
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const internalRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = inputRef ?? internalRef;
   useTextareaAutogrow(textareaRef, compose.text);
   // No operator on the resolved server: there is no draft key to write to, so
   // the box is read-only (still focusable — the Esc ladder and the engaged
@@ -1356,7 +1426,7 @@ function QuakeCompose({
       // terminal mounted (no operator) or on the list segments there is
       // nothing to yield to — the event falls through and the collapse rung
       // fires.
-      if (segment === "terminal" && focusTerminal()) {
+      if (segment === "terminal" && focusTerminal?.()) {
         e.preventDefault();
       }
       return;
@@ -1401,102 +1471,113 @@ function QuakeCompose({
   const canInsert = !noOperator && !composerEmpty && !compose.sending;
   const canSubmit = !noOperator && !compose.sending && (!composerEmpty || segment === "terminal");
   const preventFocusSteal = (e: React.MouseEvent) => e.preventDefault();
+  const focusBorderClass = trackEngaged
+    ? engaged
+      ? "border-accent-green"
+      : "border-border"
+    : "border-border focus:border-accent-green";
 
   return (
     <div
       ref={wrapperRef}
-      data-testid="quake-terminal-compose"
-      className="border-t border-border shrink-0 flex flex-col"
-      onBlur={(e) => {
-        // Focus moving WITHIN the strip (the textarea → the context chip's ✕)
-        // is not a stand-down — clearing engaged there would drop the accent
-        // border mid-gesture, and a chip-gated chrome change must never eat
-        // the ✕ click. The handler sits on the WRAPPER (React's onBlur
-        // bubbles from every descendant), not the textarea: a textarea-only
-        // handler never observes the ✕ button's own later blur, so engaged
-        // would stay latched after focus leaves the strip from the chip.
-        if (e.relatedTarget instanceof Node && wrapperRef.current?.contains(e.relatedTarget)) {
-          return;
-        }
-        setQuakeComposeEngaged(false);
-      }}
+      data-testid={testIdPrefix}
+      className={containerClassName}
+      onBlur={
+        trackEngaged
+          ? (e) => {
+              // Focus moving WITHIN the strip (the textarea → the context chip's ✕)
+              // is not a stand-down — clearing engaged there would drop the accent
+              // border mid-gesture, and a chip-gated chrome change must never eat
+              // the ✕ click. The handler sits on the WRAPPER (React's onBlur
+              // bubbles from every descendant), not the textarea: a textarea-only
+              // handler never observes the ✕ button's own later blur, so engaged
+              // would stay latched after focus leaves the strip from the chip.
+              if (e.relatedTarget instanceof Node && wrapperRef.current?.contains(e.relatedTarget)) {
+                return;
+              }
+              setQuakeComposeEngaged(false);
+            }
+          : undefined
+      }
     >
       {/* The status line — the inline-error contract's one home, directly
           above the compose it reports on. */}
       {(compose.error || compose.sending || compose.uploading) && (
         <div className="flex items-center gap-2 px-3 py-1 text-xs">
           {compose.error ? (
-            <span role="alert" data-testid="quake-terminal-error" className="text-signal-red">
+            <span role="alert" data-testid={errorTestId} className="text-signal-red">
               {compose.error}
             </span>
           ) : (
-            <span data-testid="quake-terminal-uploading" className="text-text-secondary">
+            <span data-testid={statusTestId} className="text-text-secondary">
               {compose.sending ? "sending…" : "uploading…"}
             </span>
           )}
         </div>
       )}
-      <div className="flex items-center gap-2 px-2 py-1 text-xs">
+      <div className={headerClassName}>
         <span className="flex shrink-0 items-center gap-1 text-text-secondary">
-          <OperatorStateGlyph
-            agentState={target?.window.agentState}
-            dotTestId="quake-terminal-compose-state"
-          />
+          <OperatorStateGlyph agentState={target?.window.agentState} dotTestId={dotTestId} />
           → operator
         </span>
-        <OperatorContextChip server={server} compact showHostWide showRestore />
-        <span className="ml-auto shrink-0 text-right text-text-secondary text-[10px]">
-          {`Enter sends · ⇧Enter newline · ${composeInsertKeycap()} inserts · Esc back to terminal`}
-        </span>
+        <OperatorContextChip
+          server={server}
+          compact={chipCompact}
+          showHostWide={showHostWide}
+          showRestore
+        />
+        {!compact && (
+          <span className="ml-auto shrink-0 text-right text-text-secondary text-[10px]">
+            {focusTerminal
+              ? `Enter sends · ⇧Enter newline · ${composeInsertKeycap()} inserts · Esc back to terminal`
+              : `Enter sends · ⇧Enter newline · ${composeInsertKeycap()} inserts`}
+          </span>
+        )}
       </div>
       <textarea
         ref={textareaRef}
-        data-testid="quake-terminal-compose-input"
-        aria-label="Ask the operator"
+        data-testid={`${testIdPrefix}-input`}
+        aria-label={ariaLabel}
         rows={1}
-        placeholder={noOperator ? "Start the operator to compose…" : "Ask the operator…"}
+        placeholder={noOperator ? placeholderWhenEmpty : placeholderWhenReady}
         readOnly={noOperator}
         value={compose.text}
         onChange={(e) => setOperatorComposeText(server, target, e.target.value)}
         onKeyDown={onKeyDown}
-        onFocus={() => setQuakeComposeEngaged(true)}
+        onFocus={trackEngaged ? () => setQuakeComposeEngaged(true) : undefined}
         autoComplete="off"
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        className={`mx-2 mb-1.5 resize-none rounded border bg-bg-card px-2 py-1.5 font-mono text-xs text-text-primary placeholder:text-text-secondary outline-none ${
-          engaged ? "border-accent-green" : "border-border"
-        }`}
+        className={`${inputClassName} resize-none rounded border bg-bg-card px-2 py-1.5 font-mono text-xs text-text-primary placeholder:text-text-secondary outline-none ${focusBorderClass}`}
       />
       <TipGroup>
-        <div className="flex items-center justify-end gap-1.5 px-2 pb-2">
-          <Tip label="Append to terminal without sending" kbd={composeInsertKeycap()} placement="top">
-            <button
-              type="button"
-              aria-label="Insert without sending"
-              disabled={!canInsert}
-              onMouseDown={preventFocusSteal}
-              onClick={() => void insertOperatorMessage(server, target, compose.text)}
-              data-testid="quake-terminal-compose-insert"
-              className="rk-glint inline-flex shrink-0 items-center gap-1 rounded border border-transparent px-2 py-1 text-xs text-text-secondary transition-colors hover:border-border disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <span>Insert</span>
-              <kbd
-                aria-hidden="true"
-                className="rounded border border-border px-1 text-[10px] leading-4 text-text-secondary"
+        <div className={actionsClassName}>
+          {!compact && (
+            <Tip label="Append to terminal without sending" kbd={composeInsertKeycap()} placement="top">
+              <button
+                type="button"
+                aria-label="Insert without sending"
+                disabled={!canInsert}
+                onMouseDown={preventFocusSteal}
+                onClick={() => void insertOperatorMessage(server, target, compose.text)}
+                data-testid={`${testIdPrefix}-insert`}
+                className="rk-glint inline-flex shrink-0 items-center gap-1 rounded border border-transparent px-2 py-1 text-xs text-text-secondary transition-colors hover:border-border disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {composeInsertPill()}
-              </kbd>
-            </button>
-          </Tip>
-          <Tip
-            label="Append to terminal and send"
-            kbd="Enter"
-            placement="top"
-          >
+                <span>Insert</span>
+                <kbd
+                  aria-hidden="true"
+                  className="rounded border border-border px-1 text-[10px] leading-4 text-text-secondary"
+                >
+                  {composeInsertPill()}
+                </kbd>
+              </button>
+            </Tip>
+          )}
+          <Tip label="Append to terminal and send" kbd="Enter" placement="top">
             <button
               type="button"
-              aria-label="Send text"
+              aria-label={sendAriaLabel}
               disabled={!canSubmit}
               onMouseDown={preventFocusSteal}
               onClick={() => {
@@ -1506,15 +1587,15 @@ function QuakeCompose({
                 }
                 void sendOperatorMessage(server, target, compose.text);
               }}
-              data-testid="quake-terminal-compose-send"
+              data-testid={`${testIdPrefix}-send`}
               className={controlClass({
                 variant: "toggle",
-                base: "rk-glint inline-flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
+                base: `rk-glint inline-flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${sendButtonClassName}`,
                 pressed: !composerEmpty,
               })}
             >
               <span>{compose.sending ? "Sending…" : "Send"}</span>
-              {!compose.sending && (
+              {!compose.sending && !compact && (
                 <kbd
                   aria-hidden="true"
                   className="rounded border border-current/25 px-1 text-[10px] leading-4 opacity-80"

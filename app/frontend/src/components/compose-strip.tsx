@@ -729,8 +729,9 @@ function ComposeStripExpanded({
       const sentFiles = files;
       setSending(true);
       const delivery: Promise<unknown> =
-        chatSubject !== null && chatSubject.windowId !== focused.windowId
-          ? sendOperatorRequest(focused.server, chatSubject.windowId, "user-message", text)
+        chatSubject !== null &&
+        (chatSubject.server !== focused.server || chatSubject.windowId !== focused.windowId)
+          ? sendOperatorRequest(chatSubject.server, chatSubject.windowId, "user-message", text)
           : sendToWindow(focused.server, focused.windowId, empty ? "" : text, sendMode);
       void delivery
         .then(() => {

@@ -2685,6 +2685,33 @@ describe("ComposeStrip operator chat lane", () => {
     expect(input().value).toBe("");
   });
 
+  it("cross-server subject with matching windowId forks to chatSubject.server instead of rk-daemon", async () => {
+    const ws = makeWs();
+    render(
+      <Harness
+        focus={{
+          wsRef: ws.ref,
+          containerRef: { current: null },
+          server: "rk-daemon",
+          session: "_rk-operator",
+          windowId: "@9",
+        }}
+      />,
+    );
+    act(() => fireEvent.click(screen.getByTestId("set-focus")));
+    act(() => setOperatorChatSubject({ server: "p2p", windowId: "@9", name: "peer-win" }));
+
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent('from: p2p/@9 "peer-win"');
+    act(() => fireEvent.change(input(), { target: { value: "check peer" } }));
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
+    });
+
+    expect(operatorRequestMock).toHaveBeenCalledTimes(1);
+    expect(operatorRequestMock).toHaveBeenCalledWith("p2p", "@9", "user-message", "check peer");
+    expect(sendToWindowMock).not.toHaveBeenCalled();
+  });
+
   it("a dismissed chip returns the plain submit to the direct lane at the operator window", async () => {
     mountOperatorRoute();
     act(() => dismissOperatorChatChip());

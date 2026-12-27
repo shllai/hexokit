@@ -2166,10 +2166,20 @@ test.describe("Quake terminal", () => {
     await page.getByTestId("compose-strip-send").click();
 
     await expect
-      .poll(() => requestCalls.map((c) => ({ path: new URL(c.url).pathname, body: c.body })))
+      .poll(() =>
+        requestCalls.map((c) => {
+          const parsed = new URL(c.url);
+          return {
+            path: parsed.pathname,
+            server: parsed.searchParams.get("server"),
+            body: c.body,
+          };
+        }),
+      )
       .toEqual([
         {
           path: "/api/windows/%401/operator-request",
+          server: SERVER,
           body: { template: "user-message", text: "can you check the failing test?" },
         },
       ]);
