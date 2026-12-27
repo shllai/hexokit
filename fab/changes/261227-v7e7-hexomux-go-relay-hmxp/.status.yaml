@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-27T10:04:08Z", driver: fab-new, iterations: 1, completed_at: "2026-12-27T10:11:10Z", first_started_at: "2026-12-27T10:04:08Z", active_s: 157}
     apply: {started_at: "2026-12-27T10:45:39Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T10:52:15Z", first_started_at: "2026-12-27T10:11:10Z", active_s: 1992}
     review: {started_at: "2026-12-27T10:52:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T10:53:59Z", first_started_at: "2026-12-27T10:37:46Z", active_s: 577}
-    hydrate: {started_at: "2026-12-27T10:53:59Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T10:53:59Z"}
+    hydrate: {started_at: "2026-12-27T10:53:59Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T10:56:15Z", first_started_at: "2026-12-27T10:53:59Z", active_s: 136}
+    ship: {started_at: "2026-12-27T10:56:15Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T10:56:15Z"}
 prs: []
 change_type_source: explicit
 base_branch: grid
 true_impact:
-    added: 11212
+    added: 11373
     deleted: 4
-    net: 11208
+    net: 11369
     excluding:
-        added: 10767
+        added: 10903
         deleted: 4
-        net: 10763
+        net: 10899
     tests:
-        added: 2257
+        added: 2445
         deleted: 0
-        net: 2257
-    computed_at: "2026-12-27T10:52:15Z"
-    computed_at_stage: apply
+        net: 2445
+    computed_at: "2026-12-27T10:56:15Z"
+    computed_at_stage: hydrate
+summary: Implement HMXP v1 Go client (internal/hexomux), authenticated /ws/grid/terminals relay, and pinned hexomuxd test infrastructure
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-27T10:53:59Z
+last_updated: 2026-12-27T10:56:15Z
