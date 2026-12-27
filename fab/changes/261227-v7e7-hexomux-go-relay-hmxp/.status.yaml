@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-27T10:45:39Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T10:52:15Z", first_started_at: "2026-12-27T10:11:10Z", active_s: 1992}
     review: {started_at: "2026-12-27T10:52:15Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-27T10:53:59Z", first_started_at: "2026-12-27T10:37:46Z", active_s: 577}
     hydrate: {started_at: "2026-12-27T10:53:59Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T10:56:15Z", first_started_at: "2026-12-27T10:53:59Z", active_s: 136}
-    ship: {started_at: "2026-12-27T10:56:15Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-27T10:56:15Z"}
-prs: []
+    ship: {started_at: "2026-12-27T10:56:15Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T10:58:01Z", first_started_at: "2026-12-27T10:56:15Z", active_s: 106}
+prs:
+    - https://github.com/shllai/hexokit/pull/1550
 change_type_source: explicit
 base_branch: grid
 true_impact:
-    added: 11373
-    deleted: 4
-    net: 11369
+    added: 11477
+    deleted: 9
+    net: 11468
     excluding:
         added: 10903
         deleted: 4
@@ -50,9 +51,9 @@ true_impact:
         added: 2445
         deleted: 0
         net: 2445
-    computed_at: "2026-12-27T10:56:15Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-27T10:58:01Z"
+    computed_at_stage: ship
 summary: Implement HMXP v1 Go client (internal/hexomux), authenticated /ws/grid/terminals relay, and pinned hexomuxd test infrastructure
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-27T10:56:15Z
+last_updated: 2026-12-27T10:58:01Z
