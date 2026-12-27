@@ -128,6 +128,9 @@ func TestPlanPolicyCLI(t *testing.T) {
 			{"policy", "--merge-mode", "bogus"},
 			{"policy", "--review-cap", "-1"},
 			{"policy", "--owner-host", "bad host"},
+			{"policy", "--base-branch", "bad..branch"},
+			{"policy", "--base-branch", "-leading-dash"},
+			{"policy", "--base-branch", "bad branch"},
 		} {
 			_, err := runPlanCLI(t, "", args...)
 			var ue *exitCodeError
@@ -167,6 +170,40 @@ func TestPlanPolicyCLI(t *testing.T) {
 		}
 		if err := json.Unmarshal([]byte(clearOut), &doc2); err != nil || doc2.Result.Policy.OwnerHost != "" {
 			t.Fatalf("expected cleared owner_host: %s (%v)", clearOut, err)
+		}
+	})
+
+	t.Run("base-branch flag sets, displays, and clears base_branch", func(t *testing.T) {
+		clearRig(t)
+		out, err := runPlanCLI(t, "", "policy", clearSlug, "--base-branch", "feat/unified-op", "--json")
+		if err != nil {
+			t.Fatalf("policy --base-branch failed: %v (%s)", err, out)
+		}
+		var doc struct {
+			OK     bool                 `json:"ok"`
+			Result planPolicyCLIReceipt `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result.Policy.BaseBranch != "feat/unified-op" {
+			t.Fatalf("unexpected set receipt: %s (%v)", out, err)
+		}
+		readOut, err := runPlanCLI(t, "", "policy", clearSlug)
+		if err != nil || !strings.Contains(readOut, "base_branch:  feat/unified-op") {
+			t.Fatalf("policy human read missing base_branch: %v\n%s", err, readOut)
+		}
+		writeOut, err := runPlanCLI(t, "", "policy", clearSlug, "--base-branch", "release/v3.27")
+		if err != nil || !strings.Contains(writeOut, "base_branch=release/v3.27") {
+			t.Fatalf("policy human write missing base_branch: %v\n%s", err, writeOut)
+		}
+		clearOut, err := runPlanCLI(t, "", "policy", clearSlug, "--base-branch", "", "--json")
+		if err != nil {
+			t.Fatalf("policy --base-branch clear failed: %v (%s)", err, clearOut)
+		}
+		var doc2 struct {
+			OK     bool                 `json:"ok"`
+			Result planPolicyCLIReceipt `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(clearOut), &doc2); err != nil || doc2.Result.Policy.BaseBranch != "" {
+			t.Fatalf("expected cleared base_branch: %s (%v)", clearOut, err)
 		}
 	})
 }

@@ -22,7 +22,7 @@ type planPolicyCLIReceipt struct {
 
 func newPlanPolicyCmd() *cobra.Command {
 	var flags planFlags
-	var authority, mergeMode, defaultRepo, ownerHost string
+	var authority, mergeMode, defaultRepo, ownerHost, baseBranch string
 	var reviewCap int
 
 	cmd := &cobra.Command{
@@ -30,7 +30,8 @@ func newPlanPolicyCmd() *cobra.Command {
 		Short: "Inspect or update a Linear Project's ## Policy",
 		Example: `  xk plan policy
   xk plan policy --authority deliver --merge-mode merge-auto --review-cap 5
-  xk plan policy 573761b6c268 --default-repo "" --owner-host ""`,
+  xk plan policy --merge-mode integration-branch --base-branch feat/unified-op
+  xk plan policy 573761b6c268 --default-repo "" --owner-host "" --base-branch ""`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -58,6 +59,10 @@ func newPlanPolicyCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("owner-host") {
 				patch.OwnerHost = &ownerHost
+				mutating = true
+			}
+			if cmd.Flags().Changed("base-branch") {
+				patch.BaseBranch = &baseBranch
 				mutating = true
 			}
 
@@ -93,6 +98,7 @@ func newPlanPolicyCmd() *cobra.Command {
 	cmd.Flags().IntVar(&reviewCap, "review-cap", 0, "Set review_cap (maximum open unreviewed PRs; >= 0)")
 	cmd.Flags().StringVar(&defaultRepo, "default-repo", "", "Set default_repo label (empty string clears it)")
 	cmd.Flags().StringVar(&ownerHost, "owner-host", "", "Set owner_host for single-owner tick fencing (empty string clears it)")
+	cmd.Flags().StringVar(&baseBranch, "base-branch", "", "Set base_branch target for build worktrees and PRs (empty string clears it)")
 	return cmd
 }
 
@@ -175,6 +181,11 @@ func renderPlanPolicyRead(sink outputSink, rec planPolicyCLIReceipt) {
 		owner = "-"
 	}
 	sink.Dataf("  owner_host:   %s\n", owner)
+	base := rec.Policy.BaseBranch
+	if base == "" {
+		base = "-"
+	}
+	sink.Dataf("  base_branch:  %s\n", base)
 }
 
 func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
@@ -189,6 +200,9 @@ func renderPlanPolicyWrite(sink outputSink, rec planPolicyCLIReceipt) {
 	}
 	if rec.Policy.OwnerHost != "" {
 		sink.Dataf(" · owner_host=%s", rec.Policy.OwnerHost)
+	}
+	if rec.Policy.BaseBranch != "" {
+		sink.Dataf(" · base_branch=%s", rec.Policy.BaseBranch)
 	}
 	sink.Dataf(") · %d %s woken\n", len(rec.Woke), noun)
 	for _, w := range rec.Woke {

@@ -22,6 +22,7 @@ type LinearClient interface {
 	GetIssue(ctx context.Context, keyOrID string) (linear.Issue, error)
 	UpdateIssueState(ctx context.Context, issueID, stateID string) (linear.Issue, error)
 	CreateComment(ctx context.Context, issueID, body string) (linear.Comment, error)
+	UpdateProjectStatus(ctx context.Context, projectID string, statusType linear.ProjectStatusType) error
 }
 
 // Env holds all external dependencies for one deterministic Tick pass.
@@ -330,7 +331,16 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 			switch pr.State {
 			case PROpen:
 				effMode := effectiveIssueMode(*iss, policy)
-				if policy.Authority == linear.AuthorityDeliver && effMode == linear.MergeModeMergeAuto && !pr.IsDraft && pr.ChecksGreen {
+				if policy.BaseBranch != "" && pr.BaseRefName != "" && pr.BaseRefName != policy.BaseBranch {
+					note := fmt.Sprintf(
+						"Escalated by Plan Machine: PR #%d (%s) targets `%s`, expected base_branch `%s`. Retarget the PR base branch on GitHub and move this issue to Ready.",
+						pr.Number, pr.URL, pr.BaseRefName, policy.BaseBranch,
+					)
+					detail := fmt.Sprintf("PR #%d targets %s, expected base_branch %s", pr.Number, pr.BaseRefName, policy.BaseBranch)
+					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, detail, pr.URL, "")
+					continue
+				}
+				if canAutoMergePR(policy, effMode, pr) {
 					if !opts.DryRun {
 						if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
 							res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
@@ -340,7 +350,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 								fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
 							}
 							res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("auto-merged green PR #%d", pr.Number), Applied: true, PRURL: pr.URL})
-							transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + merge-auto)", pr.Number), pr.URL, "")
+							transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + %s)", pr.Number, effMode), pr.URL, "")
 							continue
 						}
 					} else {
@@ -432,6 +442,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	capacity := NewCapacity(preDispatch, opts.MaxWorkers)
 
 	var newlyDispatched bool
+	var dispatchedAny bool
 	for _, ci := range preDispatch.AIFrontier {
 		iss := ci.Issue
 		itemID := AutopilotItemID(env.Workspace, iss.Identifier)
@@ -491,7 +502,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
 		}
-		autoMerge := policy.Authority == linear.AuthorityDeliver && iss.Kind == linear.KindBuild
+		autoMerge := dispatchAutoMerge(policy, iss.Kind, effMode)
 		var needsCodeFrom []string
 		if stackStrategy == autopilot.StackStrategyStacked || stackStrategy == autopilot.StackStrategyCherryPick {
 			needsCodeFrom = resolveNeedsCodeFrom(ctx, env, g, iss, policy, repoPath, queueByID)
@@ -499,9 +510,11 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 				stackStrategy = autopilot.StackStrategyCherryPick
 			}
 		}
+		entryBase := dispatchBaseBranch(policy, iss.Kind, stackStrategy, needsCodeFrom)
 		entry := autopilot.Entry{
 			ID:              itemID,
 			Repo:            repoPath,
+			Base:            entryBase,
 			Task:            packet,
 			Plain:           plain,
 			Runner:          runner,
@@ -514,13 +527,18 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 
 		idx := idxByKey[iss.Identifier]
 		if opts.DryRun {
+			baseDetail := ""
+			if entryBase != "" {
+				baseDetail = ", base=" + entryBase
+			}
 			res.Actions = append(res.Actions, Action{
 				Kind:     ActionDispatch,
 				IssueKey: iss.Identifier,
-				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v, repo=%s, unlocks=%d)", iss.Kind, runner, deliverable, stackStrategy, autoMerge, repoPath, ci.UnlockCount),
+				Detail:   fmt.Sprintf("would dispatch %s (runner=%s, deliverable=%s, stack=%s, auto_merge=%v%s, repo=%s, unlocks=%d)", iss.Kind, runner, deliverable, stackStrategy, autoMerge, baseDetail, repoPath, ci.UnlockCount),
 				Applied:  false,
 			})
 			res.Changed = true
+			dispatchedAny = true
 			capacity.Take()
 			continue
 		}
@@ -611,6 +629,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 		})
 		res.Changed = true
 		newlyDispatched = true
+		dispatchedAny = true
 		capacity.Take()
 	}
 
@@ -620,6 +639,7 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 	res.HITLQuiescent = finalFrontier.HITLQuiescent
 	res.PlanComplete = finalFrontier.PlanComplete
 
+	syncProjectStatus(ctx, env, g, finalFrontier, dispatchedAny, &res, opts.DryRun)
 	notifyHuman(ctx, env, g, &res, opts.DryRun)
 
 	// If any issue moved to Done and newly unblocked work may need a follow-up
@@ -848,6 +868,38 @@ func effectiveIssueMode(iss linear.Issue, pol linear.ProjectPolicy) string {
 	return linear.MergeModeCherryPickLadder
 }
 
+func canAutoMergePR(policy linear.ProjectPolicy, effMode string, pr PRInfo) bool {
+	if policy.Authority != linear.AuthorityDeliver || pr.IsDraft || !pr.ChecksGreen {
+		return false
+	}
+	switch effMode {
+	case linear.MergeModeMergeAuto:
+		return policy.BaseBranch == "" || pr.BaseRefName == policy.BaseBranch
+	case linear.MergeModeIntegrationBranch:
+		return policy.BaseBranch != "" && pr.BaseRefName == policy.BaseBranch
+	default:
+		return false
+	}
+}
+
+func dispatchBaseBranch(policy linear.ProjectPolicy, kind string, stackStrategy autopilot.StackStrategy, needsCodeFrom []string) string {
+	if kind != linear.KindBuild || policy.BaseBranch == "" {
+		return ""
+	}
+	if stackStrategy == autopilot.StackStrategyStacked && len(needsCodeFrom) > 0 {
+		return ""
+	}
+	return policy.BaseBranch
+}
+
+func dispatchAutoMerge(policy linear.ProjectPolicy, kind, effMode string) bool {
+	if policy.Authority != linear.AuthorityDeliver || kind != linear.KindBuild {
+		return false
+	}
+	return effMode == linear.MergeModeMergeAuto ||
+		(effMode == linear.MergeModeIntegrationBranch && policy.BaseBranch != "")
+}
+
 func paneAlive(ap autopilot.QueueSnapshotItem, panes map[string]operator.PaneInfo) bool {
 	if ap.Pane == "" {
 		return false
@@ -879,4 +931,76 @@ func stampAndResolveTab(ctx context.Context, env Env, paneID, issueKey string, d
 		return env.TabURL(ctx, paneID)
 	}
 	return ""
+}
+
+func desiredProjectStatus(rawState string, f linear.FrontierSummary, dispatchedAny bool) (linear.ProjectStatusType, linear.ProjectStatusType, bool) {
+	cur, err := linear.ParseProjectStatusType(rawState)
+	if err != nil {
+		return "", "", false
+	}
+	hasActive := dispatchedAny || len(f.Running) > 0 || len(f.InReview) > 0
+	//exhaustive:enforce
+	switch cur {
+	case linear.ProjectStatusCanceled:
+		// Human override: never automatically overwrite a canceled project.
+		return cur, "", false
+	case linear.ProjectStatusPaused:
+		// Human override: respect a manually paused project.
+		return cur, "", false
+	case linear.ProjectStatusBacklog, linear.ProjectStatusPlanned:
+		if f.PlanComplete {
+			return cur, linear.ProjectStatusCompleted, true
+		}
+		if hasActive || len(f.Done) > 0 {
+			return cur, linear.ProjectStatusStarted, true
+		}
+		return cur, "", false
+	case linear.ProjectStatusStarted:
+		if f.PlanComplete {
+			return cur, linear.ProjectStatusCompleted, true
+		}
+		return cur, "", false
+	case linear.ProjectStatusCompleted:
+		if hasActive {
+			return cur, linear.ProjectStatusStarted, true
+		}
+		return cur, "", false
+	}
+	return cur, "", false
+}
+
+func syncProjectStatus(
+	ctx context.Context,
+	env Env,
+	g *linear.PlanGraph,
+	f linear.FrontierSummary,
+	dispatchedAny bool,
+	res *TickResult,
+	dryRun bool,
+) {
+	cur, target, ok := desiredProjectStatus(g.Project.State, f, dispatchedAny)
+	if !ok {
+		return
+	}
+	if dryRun {
+		res.Actions = append(res.Actions, Action{
+			Kind:    ActionProjectStatus,
+			Detail:  fmt.Sprintf("would update project status: %s -> %s", cur, target),
+			Applied: false,
+		})
+		res.Changed = true
+		return
+	}
+	if err := env.Linear.UpdateProjectStatus(ctx, g.Project.ID, target); err != nil {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("project status %s -> %s: %v", cur, target, err))
+		return
+	}
+	g.Project.State = string(target)
+	res.Frontier.Project.State = string(target)
+	res.Actions = append(res.Actions, Action{
+		Kind:    ActionProjectStatus,
+		Detail:  fmt.Sprintf("updated project status: %s -> %s", cur, target),
+		Applied: true,
+	})
+	res.Changed = true
 }

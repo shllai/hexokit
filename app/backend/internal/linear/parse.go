@@ -9,7 +9,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
+
+const maxBaseBranchLength = 256
 
 // ParseAuthority validates and normalizes a Plan Machine authority preset.
 func ParseAuthority(raw string) (Authority, error) {
@@ -43,11 +46,69 @@ func ParseMergeMode(raw string) (MergeMode, error) {
 	}
 }
 
+// ParseProjectStatusType validates and normalizes a Linear project status type
+// or common human-facing alias (such as "In Progress" or "cancelled").
+func ParseProjectStatusType(raw string) (ProjectStatusType, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(ProjectStatusBacklog):
+		return ProjectStatusBacklog, nil
+	case string(ProjectStatusPlanned):
+		return ProjectStatusPlanned, nil
+	case string(ProjectStatusStarted), "in progress", "in_progress":
+		return ProjectStatusStarted, nil
+	case string(ProjectStatusPaused):
+		return ProjectStatusPaused, nil
+	case string(ProjectStatusCompleted):
+		return ProjectStatusCompleted, nil
+	case string(ProjectStatusCanceled), "cancelled":
+		return ProjectStatusCanceled, nil
+	default:
+		return "", fmt.Errorf("invalid project status type %q (valid: backlog, planned, started, paused, completed, canceled)", raw)
+	}
+}
+
+// ValidateBaseBranch validates a git branch name for ## Policy base_branch.
+// An empty string is permitted to clear the policy key.
+func ValidateBaseBranch(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > maxBaseBranchLength {
+		return fmt.Errorf("base_branch exceeds maximum length of %d characters", maxBaseBranchLength)
+	}
+	if raw == "@" || raw == "HEAD" {
+		return fmt.Errorf("base_branch %q is not a valid branch name", raw)
+	}
+	if strings.HasPrefix(raw, "-") {
+		return errors.New("base_branch must not start with '-'")
+	}
+	if strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") || strings.HasPrefix(raw, ".") || strings.HasSuffix(raw, ".") {
+		return errors.New("base_branch has an invalid leading or trailing '/' or '.'")
+	}
+	if strings.Contains(raw, "..") || strings.Contains(raw, "@{") || strings.Contains(raw, "//") || strings.Contains(raw, "/.") {
+		return errors.New("base_branch contains an invalid git ref sequence")
+	}
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return errors.New("base_branch must not contain whitespace or control characters")
+		}
+		if strings.ContainsRune("`~^:?*[\\", r) {
+			return errors.New("base_branch contains forbidden git ref or markdown characters")
+		}
+	}
+	for _, comp := range strings.Split(raw, "/") {
+		if strings.HasPrefix(comp, ".") || strings.HasSuffix(comp, ".lock") {
+			return errors.New("base_branch contains an invalid path component")
+		}
+	}
+	return nil
+}
+
 // Validate checks that at least one policy field is set and all provided
 // values are valid.
 func (p PolicyPatch) Validate() error {
-	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil {
-		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host) is required")
+	if p.Authority == nil && p.MergeMode == nil && p.ReviewCap == nil && p.DefaultRepo == nil && p.OwnerHost == nil && p.BaseBranch == nil {
+		return errors.New("at least one policy field (authority, merge_mode, review_cap, default_repo, owner_host, base_branch) is required")
 	}
 	if p.Authority != nil {
 		if _, err := ParseAuthority(*p.Authority); err != nil {
@@ -67,6 +128,11 @@ func (p PolicyPatch) Validate() error {
 	}
 	if p.OwnerHost != nil && strings.ContainsAny(*p.OwnerHost, " \t\r\n`") {
 		return errors.New("owner_host must be a single token without whitespace or backticks")
+	}
+	if p.BaseBranch != nil {
+		if err := ValidateBaseBranch(*p.BaseBranch); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -149,6 +215,10 @@ func ParseProjectPolicy(content string) ProjectPolicy {
 			pol.DefaultRepo = val
 		case "owner_host":
 			pol.OwnerHost = val
+		case "base_branch":
+			if val != "" && ValidateBaseBranch(val) == nil {
+				pol.BaseBranch = val
+			}
 		}
 	}
 	return pol
@@ -427,6 +497,10 @@ func policyPatchEntries(patch PolicyPatch) []policyPatchEntry {
 	if patch.OwnerHost != nil {
 		v := strings.TrimSpace(*patch.OwnerHost)
 		out = append(out, policyPatchEntry{key: "owner_host", value: v, present: v != ""})
+	}
+	if patch.BaseBranch != nil {
+		v := strings.TrimSpace(*patch.BaseBranch)
+		out = append(out, policyPatchEntry{key: "base_branch", value: v, present: v != ""})
 	}
 	return out
 }

@@ -201,3 +201,173 @@ func TestClient_NonJSONErrorBodyIsTruncated(t *testing.T) {
 		t.Errorf("part of the key survived: %s", msg)
 	}
 }
+
+func TestClient_UpdateProjectStatus_ResolvesAndCaches(t *testing.T) {
+	statusQueries := 0
+	var updates []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "projectStatuses("):
+			statusQueries++
+			_, _ = w.Write([]byte(`{"data":{"projectStatuses":{"nodes":[
+				{"id":"ps-backlog","name":"Backlog","type":"backlog"},
+				{"id":"ps-custom-started","name":"Testing","type":"started"},
+				{"id":"ps-started","name":"In Progress","type":"started"},
+				{"id":"ps-completed","name":"Completed","type":"completed"},
+				{"id":"ps-canceled","name":"Canceled","type":"canceled"}
+			]}}}`))
+		case strings.Contains(req.Query, "projectUpdate("):
+			updates = append(updates, req.Variables)
+			_, _ = w.Write([]byte(`{"data":{"projectUpdate":{"success":true}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	c, err := NewClient(
+		"lin_api_test_123456",
+		WithEndpoint(srv.URL),
+		WithProjectStatusesTTL(5*time.Minute),
+		WithClientClock(func() time.Time { return now }),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	// First update fetches projectStatuses and prefers canonical "In Progress" over custom "Testing".
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusStarted); err != nil {
+		t.Fatalf("UpdateProjectStatus(started): %v", err)
+	}
+	// Second update within TTL reuses cached projectStatuses (zero extra query).
+	now = now.Add(2 * time.Minute)
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusCompleted); err != nil {
+		t.Fatalf("UpdateProjectStatus(completed): %v", err)
+	}
+	if statusQueries != 1 {
+		t.Fatalf("projectStatuses queries = %d, want 1 (cached)", statusQueries)
+	}
+	if len(updates) != 2 {
+		t.Fatalf("projectUpdate calls = %d, want 2", len(updates))
+	}
+	in0 := updates[0]["input"].(map[string]any)
+	in1 := updates[1]["input"].(map[string]any)
+	if updates[0]["id"] != "proj-1" || in0["statusId"] != "ps-started" {
+		t.Errorf("first projectUpdate = %+v, want id=proj-1 statusId=ps-started", updates[0])
+	}
+	if updates[1]["id"] != "proj-1" || in1["statusId"] != "ps-completed" {
+		t.Errorf("second projectUpdate = %+v, want id=proj-1 statusId=ps-completed", updates[1])
+	}
+
+	// Advancing past TTL triggers a fresh projectStatuses query.
+	now = now.Add(4 * time.Minute)
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusStarted); err != nil {
+		t.Fatalf("UpdateProjectStatus after TTL: %v", err)
+	}
+	if statusQueries != 2 {
+		t.Fatalf("projectStatuses queries after TTL = %d, want 2", statusQueries)
+	}
+}
+
+func TestClient_UpdateProjectStatus_ErrorsAndFallbackName(t *testing.T) {
+	updateSuccess := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "projectStatuses("):
+			_, _ = w.Write([]byte(`{"data":{"projectStatuses":{"nodes":[
+				{"id":"ps-custom","name":"Executing","type":"started"}
+			]}}}`))
+		case strings.Contains(req.Query, "projectUpdate("):
+			if updateSuccess {
+				_, _ = w.Write([]byte(`{"data":{"projectUpdate":{"success":true}}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"data":{"projectUpdate":{"success":false}}}`))
+			}
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	// Falls back to first matching status when canonical name isn't present.
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusStarted); err != nil {
+		t.Fatalf("fallback started status failed: %v", err)
+	}
+	// Missing status type in workspace returns descriptive error.
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusCompleted); err == nil || !strings.Contains(err.Error(), "completed") {
+		t.Fatalf("expected missing completed status error, got %v", err)
+	}
+	// Invalid status type fails before hitting network.
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusType("bogus")); err == nil {
+		t.Fatal("expected invalid status type error")
+	}
+	// Empty projectID fails validation.
+	if err := c.UpdateProjectStatus(context.Background(), "   ", ProjectStatusStarted); err == nil {
+		t.Fatal("expected empty projectID error")
+	}
+	// projectUpdate returning success=false fails.
+	updateSuccess = false
+	if err := c.UpdateProjectStatus(context.Background(), "proj-1", ProjectStatusStarted); err == nil || !strings.Contains(err.Error(), "success=false") {
+		t.Fatalf("expected success=false error, got %v", err)
+	}
+}
+
+func TestClient_GetProject_PrefersStatusTypeOverLegacyState(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "bySlug:"):
+			_, _ = w.Write([]byte(`{"data":{"bySlug":{"nodes":[{
+				"id":"proj-1","name":"Custom","slugId":"abc123def456",
+				"state":"executing",
+				"status":{"id":"ps-1","name":"Executing","type":"started"},
+				"url":"https://linear.app/shllai/project/custom-abc123def456",
+				"updatedAt":"2026-12-27T10:00:00Z",
+				"teams":{"nodes":[{"id":"team-1","key":"SHL","name":"Shll"}]}
+			}]}}}`))
+		case strings.Contains(req.Query, "projects(first:"):
+			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[{
+				"id":"proj-1","name":"Custom","slugId":"abc123def456",
+				"state":"executing",
+				"status":{"id":"ps-1","name":"Executing","type":"started"},
+				"url":"https://linear.app/shllai/project/custom-abc123def456",
+				"updatedAt":"2026-12-27T10:00:00Z"
+			}]}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	proj, err := c.GetProject(context.Background(), "abc123def456")
+	if err != nil {
+		t.Fatalf("GetProject: %v", err)
+	}
+	if proj.State != string(ProjectStatusStarted) {
+		t.Errorf("GetProject State = %q, want %q", proj.State, ProjectStatusStarted)
+	}
+	list, err := c.ListProjects(context.Background())
+	if err != nil {
+		t.Fatalf("ListProjects: %v", err)
+	}
+	if len(list) != 1 || list[0].State != string(ProjectStatusStarted) {
+		t.Errorf("ListProjects = %+v, want State=%q", list, ProjectStatusStarted)
+	}
+}

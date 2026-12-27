@@ -27,6 +27,7 @@ type PRInfo struct {
 	Title       string  `json:"title,omitempty"`
 	State       PRState `json:"state"`
 	HeadRef     string  `json:"head_ref,omitempty"`
+	BaseRefName string  `json:"base_ref_name,omitempty"`
 	IsDraft     bool    `json:"is_draft,omitempty"`
 	ChecksGreen bool    `json:"checks_green,omitempty"`
 }
@@ -44,9 +45,10 @@ const (
 	ActionFailClosed   ActionKind = "fail_closed"
 	ActionEscalate     ActionKind = "escalate"
 	ActionDriftPause   ActionKind = "drift_pause"
-	ActionDispatch     ActionKind = "dispatch"
-	ActionNotifyHITL   ActionKind = "notify_hitl"
-	ActionPlanComplete ActionKind = "plan_complete"
+	ActionDispatch      ActionKind = "dispatch"
+	ActionNotifyHITL    ActionKind = "notify_hitl"
+	ActionPlanComplete  ActionKind = "plan_complete"
+	ActionProjectStatus ActionKind = "project_status"
 )
 
 // DriftCommentPrefix begins every Plan Machine upstream-drift pause comment so

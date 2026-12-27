@@ -15,10 +15,12 @@ import (
 
 // fakeLinear is an in-memory LinearClient for deterministic multi-pass loop tests.
 type fakeLinear struct {
-	graph      *linear.PlanGraph
-	schema     linear.TeamSchema
-	comments   map[string][]string
-	stateCalls int
+	graph              *linear.PlanGraph
+	schema             linear.TeamSchema
+	comments           map[string][]string
+	stateCalls         int
+	projectStatusCalls []linear.ProjectStatusType
+	projectStatusErr   error
 }
 
 func newFakeLinear(pol linear.ProjectPolicy, issues ...linear.Issue) *fakeLinear {
@@ -103,6 +105,15 @@ func (f *fakeLinear) CreateComment(_ context.Context, issueID, body string) (lin
 		}
 	}
 	return cm, nil
+}
+
+func (f *fakeLinear) UpdateProjectStatus(_ context.Context, _ string, statusType linear.ProjectStatusType) error {
+	f.projectStatusCalls = append(f.projectStatusCalls, statusType)
+	if f.projectStatusErr != nil {
+		return f.projectStatusErr
+	}
+	f.graph.Project.State = string(statusType)
+	return nil
 }
 
 type fakePRProbe struct {
@@ -918,6 +929,566 @@ func TestTick_OwnerHostFencing(t *testing.T) {
 		}
 		if res.Skipped || !res.Changed {
 			t.Fatalf("expected unowned plan to tick normally: skipped=%v changed=%v", res.Skipped, res.Changed)
+		}
+	})
+}
+
+func findProjectStatusAction(actions []Action) (Action, bool) {
+	for _, a := range actions {
+		if a.Kind == ActionProjectStatus {
+			return a, true
+		}
+	}
+	return Action{}, false
+}
+
+func TestTick_ProjectStatusAutoSync(t *testing.T) {
+	t.Run("Backlog -> In Progress on first AI dispatch", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Build feature", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+		)
+		fl.graph.Project.State = string(linear.ProjectStatusBacklog)
+
+		env := Env{
+			Linear:      fl,
+			Workspace:   "work",
+			ResolveRepo: func(context.Context, string, string) (string, error) { return "/tmp/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			Enqueue:     func(context.Context, []autopilot.Entry, string) error { return nil },
+		}
+
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if len(fl.projectStatusCalls) != 1 || fl.projectStatusCalls[0] != linear.ProjectStatusStarted {
+			t.Fatalf("projectStatusCalls = %v, want [started]", fl.projectStatusCalls)
+		}
+		if fl.graph.Project.State != string(linear.ProjectStatusStarted) || res.Frontier.Project.State != string(linear.ProjectStatusStarted) {
+			t.Fatalf("project state = %q / frontier %q, want started", fl.graph.Project.State, res.Frontier.Project.State)
+		}
+		act, ok := findProjectStatusAction(res.Actions)
+		if !ok || !act.Applied || !res.Changed {
+			t.Fatalf("expected applied ActionProjectStatus and Changed=true, got act=%+v ok=%v changed=%v", act, ok, res.Changed)
+		}
+
+		// Steady-state tick makes zero extra UpdateProjectStatus calls.
+		res2, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("steady Tick: %v", err)
+		}
+		if len(fl.projectStatusCalls) != 1 || res2.Changed {
+			t.Fatalf("steady-state tick should not call UpdateProjectStatus again: calls=%v changed=%v", fl.projectStatusCalls, res2.Changed)
+		}
+	})
+
+	t.Run("Planned -> In Progress on observed In Progress, In Review, or Done issue", func(t *testing.T) {
+		for _, state := range []string{linear.StateInProgress, linear.StateInReview, linear.StateDone} {
+			t.Run(state, func(t *testing.T) {
+				issues := []linear.Issue{
+					{ID: "i1", Identifier: "SHL-1", Title: "Active or done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: state},
+					// Keep one Backlog issue so Done case tests Planned->started rather than Planned->completed.
+					{ID: "i2", Identifier: "SHL-2", Title: "Future", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateBacklog},
+				}
+				fl := newFakeLinear(linear.DefaultPolicy(), issues...)
+				fl.graph.Project.State = string(linear.ProjectStatusPlanned)
+
+				res, err := Tick(context.Background(), Env{Linear: fl, Workspace: "work"}, "abc123def456", TickOptions{})
+				if err != nil {
+					t.Fatalf("Tick: %v", err)
+				}
+				if len(fl.projectStatusCalls) != 1 || fl.projectStatusCalls[0] != linear.ProjectStatusStarted {
+					t.Fatalf("projectStatusCalls = %v, want [started]", fl.projectStatusCalls)
+				}
+				if act, ok := findProjectStatusAction(res.Actions); !ok || !act.Applied || !res.Changed {
+					t.Fatalf("expected applied ActionProjectStatus, got %+v", res.Actions)
+				}
+			})
+		}
+	})
+
+	t.Run("In Progress -> Completed when all leaf issues are terminal with >= 1 Done", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			// Parent container remains open in Linear while all leaves are terminal.
+			linear.Issue{ID: "i0", Identifier: "SHL-0", Title: "Parent container", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress, HasSubIssues: true},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Done leaf", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone, ParentKey: "SHL-0"},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Canceled leaf", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateCanceled},
+			linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Duplicate leaf", Kind: linear.KindResearch, Actor: linear.ActorAI, CanonicalState: linear.StateDuplicate},
+		)
+		fl.graph.Project.State = string(linear.ProjectStatusStarted)
+
+		res, err := Tick(context.Background(), Env{Linear: fl, Workspace: "work"}, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick: %v", err)
+		}
+		if len(fl.projectStatusCalls) != 1 || fl.projectStatusCalls[0] != linear.ProjectStatusCompleted {
+			t.Fatalf("projectStatusCalls = %v, want [completed]", fl.projectStatusCalls)
+		}
+		if fl.graph.Project.State != string(linear.ProjectStatusCompleted) || res.Frontier.Project.State != string(linear.ProjectStatusCompleted) {
+			t.Fatalf("project state = %q / frontier %q, want completed", fl.graph.Project.State, res.Frontier.Project.State)
+		}
+		if act, ok := findProjectStatusAction(res.Actions); !ok || !act.Applied || !res.Changed {
+			t.Fatalf("expected applied ActionProjectStatus, got %+v", res.Actions)
+		}
+	})
+
+	t.Run("Backlog or open issues or zero Done prevent premature Completed", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			issues []linear.Issue
+		}{
+			{
+				name: "Backlog issue remains",
+				issues: []linear.Issue{
+					{ID: "i1", Identifier: "SHL-1", Title: "Done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+					{ID: "i2", Identifier: "SHL-2", Title: "Backlog", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateBacklog},
+				},
+			},
+			{
+				name: "Needs Input issue remains",
+				issues: []linear.Issue{
+					{ID: "i1", Identifier: "SHL-1", Title: "Done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+					{ID: "i2", Identifier: "SHL-2", Title: "Decision", Kind: linear.KindDecision, Actor: linear.ActorHuman, CanonicalState: linear.StateNeedsInput},
+				},
+			},
+			{
+				name: "In Review issue remains",
+				issues: []linear.Issue{
+					{ID: "i1", Identifier: "SHL-1", Title: "Done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+					{ID: "i2", Identifier: "SHL-2", Title: "Open PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+				},
+			},
+			{
+				name: "all canceled with zero Done",
+				issues: []linear.Issue{
+					{ID: "i1", Identifier: "SHL-1", Title: "Dropped", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateCanceled},
+					{ID: "i2", Identifier: "SHL-2", Title: "Dup", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDuplicate},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				fl := newFakeLinear(linear.DefaultPolicy(), tc.issues...)
+				fl.graph.Project.State = string(linear.ProjectStatusStarted)
+
+				res, err := Tick(context.Background(), Env{Linear: fl, Workspace: "work"}, "abc123def456", TickOptions{})
+				if err != nil {
+					t.Fatalf("Tick: %v", err)
+				}
+				if len(fl.projectStatusCalls) != 0 {
+					t.Fatalf("expected no UpdateProjectStatus call, got %v", fl.projectStatusCalls)
+				}
+				if _, ok := findProjectStatusAction(res.Actions); ok {
+					t.Fatalf("unexpected ActionProjectStatus in %+v", res.Actions)
+				}
+			})
+		}
+	})
+
+	t.Run("Completed -> In Progress reopen on new active work", func(t *testing.T) {
+		t.Run("on dispatch", func(t *testing.T) {
+			fl := newFakeLinear(
+				linear.DefaultPolicy(),
+				linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Old done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+				linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "New ready", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+			)
+			fl.graph.Project.State = string(linear.ProjectStatusCompleted)
+			env := Env{
+				Linear:      fl,
+				Workspace:   "work",
+				ResolveRepo: func(context.Context, string, string) (string, error) { return "/tmp/hexokit", nil },
+				HasFab:      func(string) bool { return true },
+				Enqueue:     func(context.Context, []autopilot.Entry, string) error { return nil },
+			}
+			res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if len(fl.projectStatusCalls) != 1 || fl.projectStatusCalls[0] != linear.ProjectStatusStarted {
+				t.Fatalf("projectStatusCalls = %v, want [started]", fl.projectStatusCalls)
+			}
+			if act, ok := findProjectStatusAction(res.Actions); !ok || !act.Applied {
+				t.Fatalf("expected applied ActionProjectStatus, got %+v", res.Actions)
+			}
+		})
+
+		t.Run("on observed In Review", func(t *testing.T) {
+			fl := newFakeLinear(
+				linear.DefaultPolicy(),
+				linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Old done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+				linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Follow-up PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+			)
+			fl.graph.Project.State = string(linear.ProjectStatusCompleted)
+			res, err := Tick(context.Background(), Env{Linear: fl, Workspace: "work"}, "abc123def456", TickOptions{})
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if len(fl.projectStatusCalls) != 1 || fl.projectStatusCalls[0] != linear.ProjectStatusStarted {
+				t.Fatalf("projectStatusCalls = %v, want [started]", fl.projectStatusCalls)
+			}
+			if act, ok := findProjectStatusAction(res.Actions); !ok || !act.Applied {
+				t.Fatalf("expected applied ActionProjectStatus, got %+v", res.Actions)
+			}
+		})
+
+		t.Run("does not reopen for Done + Backlog only", func(t *testing.T) {
+			fl := newFakeLinear(
+				linear.DefaultPolicy(),
+				linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Old done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+				linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Speculative backlog", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateBacklog},
+			)
+			fl.graph.Project.State = string(linear.ProjectStatusCompleted)
+			res, err := Tick(context.Background(), Env{Linear: fl, Workspace: "work"}, "abc123def456", TickOptions{})
+			if err != nil {
+				t.Fatalf("Tick: %v", err)
+			}
+			if len(fl.projectStatusCalls) != 0 || res.Changed {
+				t.Fatalf("should stay completed without active work: calls=%v changed=%v", fl.projectStatusCalls, res.Changed)
+			}
+		})
+	})
+
+	t.Run("Canceled and Paused human overrides are never overwritten", func(t *testing.T) {
+		for _, status := range []linear.ProjectStatusType{linear.ProjectStatusCanceled, linear.ProjectStatusPaused} {
+			t.Run(string(status), func(t *testing.T) {
+				fl := newFakeLinear(
+					linear.DefaultPolicy(),
+					linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+					linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Ready", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+				)
+				fl.graph.Project.State = string(status)
+				env := Env{
+					Linear:      fl,
+					Workspace:   "work",
+					ResolveRepo: func(context.Context, string, string) (string, error) { return "/tmp/hexokit", nil },
+					HasFab:      func(string) bool { return true },
+					Enqueue:     func(context.Context, []autopilot.Entry, string) error { return nil },
+				}
+				res, err := Tick(context.Background(), env, "abc123def456", TickOptions{})
+				if err != nil {
+					t.Fatalf("Tick: %v", err)
+				}
+				if len(fl.projectStatusCalls) != 0 {
+					t.Fatalf("%s project was overwritten: calls=%v", status, fl.projectStatusCalls)
+				}
+				if fl.graph.Project.State != string(status) {
+					t.Fatalf("project state = %q, want %q", fl.graph.Project.State, status)
+				}
+				if _, ok := findProjectStatusAction(res.Actions); ok {
+					t.Fatalf("unexpected ActionProjectStatus for %s project: %+v", status, res.Actions)
+				}
+			})
+		}
+	})
+
+	t.Run("dry-run reports planned ActionProjectStatus without mutating Linear", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Ready", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+		)
+		fl.graph.Project.State = string(linear.ProjectStatusBacklog)
+		env := Env{
+			Linear:      fl,
+			Workspace:   "work",
+			ResolveRepo: func(context.Context, string, string) (string, error) { return "/tmp/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+		}
+
+		res, err := Tick(context.Background(), env, "abc123def456", TickOptions{DryRun: true})
+		if err != nil {
+			t.Fatalf("Tick dry-run: %v", err)
+		}
+		if len(fl.projectStatusCalls) != 0 {
+			t.Fatalf("dry-run must not call UpdateProjectStatus, got %v", fl.projectStatusCalls)
+		}
+		if fl.graph.Project.State != string(linear.ProjectStatusBacklog) {
+			t.Fatalf("dry-run mutated project state to %q", fl.graph.Project.State)
+		}
+		act, ok := findProjectStatusAction(res.Actions)
+		if !ok || act.Applied || !res.Changed || !strings.Contains(act.Detail, "backlog -> started") {
+			t.Fatalf("expected planned dry-run ActionProjectStatus, got act=%+v ok=%v changed=%v", act, ok, res.Changed)
+		}
+	})
+
+	t.Run("transient UpdateProjectStatus failure logs warning and does not fail tick", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.DefaultPolicy(),
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Done", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateDone},
+		)
+		fl.graph.Project.State = string(linear.ProjectStatusStarted)
+		fl.projectStatusErr = errors.New("linear 502 bad gateway")
+
+		res, err := Tick(context.Background(), Env{Linear: fl, Workspace: "work"}, "abc123def456", TickOptions{})
+		if err != nil {
+			t.Fatalf("Tick must not fail on transient project status error: %v", err)
+		}
+		if len(fl.projectStatusCalls) != 1 || fl.projectStatusCalls[0] != linear.ProjectStatusCompleted {
+			t.Fatalf("projectStatusCalls = %v, want [completed]", fl.projectStatusCalls)
+		}
+		if fl.graph.Project.State != string(linear.ProjectStatusStarted) {
+			t.Fatalf("project state mutated despite error: %q", fl.graph.Project.State)
+		}
+		if _, ok := findProjectStatusAction(res.Actions); ok {
+			t.Fatalf("must not record ActionProjectStatus on failed update: %+v", res.Actions)
+		}
+		if len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "project status started -> completed") {
+			t.Fatalf("expected project status warning, got %+v", res.Warnings)
+		}
+	})
+}
+
+func TestTick_BaseBranchDispatchAndPRSafetyGuard(t *testing.T) {
+	t.Run("dispatch sets entry.Base for build issues and omits for non-build", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:   linear.AuthorityDeliver,
+				MergeMode:   linear.MergeModeIntegrationBranch,
+				ReviewCap:   3,
+				DefaultRepo: "hexokit",
+				BaseBranch:  "feat/unified-op",
+			},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Build A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Research B", Kind: linear.KindResearch, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(enqueued) != 2 {
+			t.Fatalf("enqueued = %d, want 2", len(enqueued))
+		}
+		if enqueued[0].Base != "feat/unified-op" || enqueued[0].AutoMerge == nil || !*enqueued[0].AutoMerge {
+			t.Fatalf("build entry = %+v, want Base=feat/unified-op AutoMerge=true", enqueued[0])
+		}
+		if enqueued[1].Base != "" || enqueued[1].AutoMerge == nil || *enqueued[1].AutoMerge {
+			t.Fatalf("research entry = %+v, want Base='' AutoMerge=false", enqueued[1])
+		}
+	})
+
+	t.Run("stacked-prs omits entry.Base when needs_code_from present, keeps on root and diamond fallback", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:   linear.AuthorityBuild,
+				MergeMode:   linear.MergeModeStackedPRs,
+				ReviewCap:   5,
+				DefaultRepo: "hexokit",
+				BaseBranch:  "feat/unified-op",
+			},
+			linear.Issue{ID: "i1", Identifier: "SHL-1", Title: "Pred A", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i2", Identifier: "SHL-2", Title: "Pred B", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateInReview},
+			linear.Issue{ID: "i3", Identifier: "SHL-3", Title: "Root build", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+			linear.Issue{ID: "i4", Identifier: "SHL-4", Title: "Stacked child", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1"}},
+			linear.Issue{ID: "i5", Identifier: "SHL-5", Title: "Diamond child", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady, BlockedBy: []string{"SHL-1", "SHL-2"}},
+		)
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			QueueSnapshot: func(context.Context) ([]autopilot.QueueSnapshotItem, error) {
+				return []autopilot.QueueSnapshotItem{
+					{ID: "plan:default:SHL-1", Branch: "feat-shl-1"},
+					{ID: "plan:default:SHL-2", Branch: "feat-shl-2"},
+				}, nil
+			},
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{MaxWorkers: 10}); err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]autopilot.Entry{}
+		for _, e := range enqueued {
+			byID[e.ID] = e
+		}
+		if e := byID["plan:default:SHL-3"]; e.Base != "feat/unified-op" || e.StackStrategy != autopilot.StackStrategyStacked {
+			t.Fatalf("root build = %+v, want Base=feat/unified-op StackStrategy=stacked", e)
+		}
+		if e := byID["plan:default:SHL-4"]; e.Base != "" || e.StackStrategy != autopilot.StackStrategyStacked || len(e.NeedsCodeFrom) != 1 {
+			t.Fatalf("stacked child = %+v, want Base='' StackStrategy=stacked NeedsCodeFrom=[feat-shl-1]", e)
+		}
+		if e := byID["plan:default:SHL-5"]; e.Base != "feat/unified-op" || e.StackStrategy != autopilot.StackStrategyCherryPick || len(e.NeedsCodeFrom) != 2 {
+			t.Fatalf("diamond child = %+v, want Base=feat/unified-op StackStrategy=cherry-pick", e)
+		}
+	})
+
+	t.Run("wrong-base open PR blocks auto-merge and escalates to Needs Input", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:  linear.AuthorityDeliver,
+				MergeMode:  linear.MergeModeMergeAuto,
+				ReviewCap:  3,
+				BaseBranch: "feat/unified-op",
+			},
+			linear.Issue{ID: "i1", Identifier: "SHL-10", Title: "Wrong base PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+		)
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-10": {
+				Number:      88,
+				URL:         "https://github.com/org/repo/pull/88",
+				Title:       "feat: work (SHL-10)",
+				State:       PROpen,
+				BaseRefName: "main",
+				ChecksGreen: true,
+				IsDraft:     false,
+			},
+		}}
+		res, err := Tick(context.Background(), Env{Linear: fl, PR: prp}, "abc", TickOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prp.merged) != 0 {
+			t.Fatalf("wrong-base PR was auto-merged: %v", prp.merged)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateNeedsInput {
+			t.Fatalf("state = %s, want Needs Input", fl.graph.Issues[0].CanonicalState)
+		}
+		if len(res.Actions) == 0 || res.Actions[0].Kind != ActionEscalate || !strings.Contains(res.Actions[0].Detail, "PR #88 targets main, expected base_branch feat/unified-op") {
+			t.Fatalf("actions = %+v, want leading ActionEscalate naming actual vs expected base", res.Actions)
+		}
+		if len(fl.comments["i1"]) != 1 ||
+			!strings.Contains(fl.comments["i1"][0], "PR #88") ||
+			!strings.Contains(fl.comments["i1"][0], "main") ||
+			!strings.Contains(fl.comments["i1"][0], "feat/unified-op") {
+			t.Fatalf("unexpected escalation comments: %v", fl.comments["i1"])
+		}
+	})
+
+	t.Run("matching-base open PR auto-merges under deliver + merge-auto and deliver + integration-branch", func(t *testing.T) {
+		for _, mode := range []string{linear.MergeModeMergeAuto, linear.MergeModeIntegrationBranch} {
+			t.Run(mode, func(t *testing.T) {
+				fl := newFakeLinear(
+					linear.ProjectPolicy{
+						Authority:  linear.AuthorityDeliver,
+						MergeMode:  mode,
+						ReviewCap:  3,
+						BaseBranch: "feat/unified-op",
+					},
+					linear.Issue{ID: "i1", Identifier: "SHL-11", Title: "Matching base PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+				)
+				prp := &fakePRProbe{prs: map[string]PRInfo{
+					"SHL-11": {
+						Number:      91,
+						URL:         "https://github.com/org/repo/pull/91",
+						Title:       "feat: work (SHL-11)",
+						State:       PROpen,
+						BaseRefName: "feat/unified-op",
+						ChecksGreen: true,
+						IsDraft:     false,
+					},
+				}}
+				res, err := Tick(context.Background(), Env{Linear: fl, PR: prp}, "abc", TickOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(prp.merged) != 1 || prp.merged[0] != 91 {
+					t.Fatalf("merged = %v, want [91]", prp.merged)
+				}
+				if fl.graph.Issues[0].CanonicalState != linear.StateDone {
+					t.Fatalf("state = %s, want Done", fl.graph.Issues[0].CanonicalState)
+				}
+				var sawAutoMerge bool
+				for _, a := range res.Actions {
+					if a.Kind == ActionAutoMerge {
+						sawAutoMerge = true
+					}
+				}
+				if !sawAutoMerge {
+					t.Fatalf("expected ActionAutoMerge in %+v", res.Actions)
+				}
+			})
+		}
+	})
+
+	t.Run("integration-branch without base_branch never auto-merges into default branch", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:  linear.AuthorityDeliver,
+				MergeMode:  linear.MergeModeIntegrationBranch,
+				ReviewCap:  3,
+				BaseBranch: "",
+			},
+			linear.Issue{ID: "i1", Identifier: "SHL-12", Title: "Open PR", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInProgress},
+			linear.Issue{ID: "i2", Identifier: "SHL-13", Title: "Ready build", Kind: linear.KindBuild, Actor: linear.ActorAI, Repo: "hexokit", CanonicalState: linear.StateReady},
+		)
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-12": {
+				Number:      92,
+				URL:         "https://github.com/org/repo/pull/92",
+				Title:       "feat: work (SHL-12)",
+				State:       PROpen,
+				BaseRefName: "main",
+				ChecksGreen: true,
+				IsDraft:     false,
+			},
+		}}
+		var enqueued []autopilot.Entry
+		env := Env{
+			Linear:      fl,
+			PR:          prp,
+			ResolveRepo: func(_ context.Context, _, _ string) (string, error) { return "/src/hexokit", nil },
+			HasFab:      func(string) bool { return true },
+			Enqueue: func(_ context.Context, entries []autopilot.Entry, _ string) error {
+				enqueued = append(enqueued, entries...)
+				return nil
+			},
+		}
+		if _, err := Tick(context.Background(), env, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(prp.merged) != 0 {
+			t.Fatalf("integration-branch without base_branch auto-merged: %v", prp.merged)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInReview {
+			t.Fatalf("SHL-12 state = %s, want In Review", fl.graph.Issues[0].CanonicalState)
+		}
+		if len(enqueued) != 1 || enqueued[0].AutoMerge == nil || *enqueued[0].AutoMerge {
+			t.Fatalf("SHL-13 entry = %+v, want AutoMerge=false", enqueued)
+		}
+	})
+
+	t.Run("policy base_branch set with empty PR BaseRefName refuses auto-merge fail-closed", func(t *testing.T) {
+		fl := newFakeLinear(
+			linear.ProjectPolicy{
+				Authority:  linear.AuthorityDeliver,
+				MergeMode:  linear.MergeModeMergeAuto,
+				ReviewCap:  3,
+				BaseBranch: "feat/unified-op",
+			},
+			linear.Issue{ID: "i1", Identifier: "SHL-14", Title: "Missing baseRef", Kind: linear.KindBuild, Actor: linear.ActorAI, CanonicalState: linear.StateInReview},
+		)
+		prp := &fakePRProbe{prs: map[string]PRInfo{
+			"SHL-14": {
+				Number:      93,
+				URL:         "https://github.com/org/repo/pull/93",
+				Title:       "feat: work (SHL-14)",
+				State:       PROpen,
+				BaseRefName: "",
+				ChecksGreen: true,
+				IsDraft:     false,
+			},
+		}}
+		if _, err := Tick(context.Background(), Env{Linear: fl, PR: prp}, "abc", TickOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(prp.merged) != 0 {
+			t.Fatalf("empty BaseRefName should not auto-merge when base_branch is set: %v", prp.merged)
+		}
+		if fl.graph.Issues[0].CanonicalState != linear.StateInReview {
+			t.Fatalf("state = %s, want In Review (no false escalation)", fl.graph.Issues[0].CanonicalState)
 		}
 	})
 }

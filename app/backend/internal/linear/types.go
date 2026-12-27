@@ -15,6 +15,25 @@ const (
 // MergeMode is a closed-set Plan Machine merge strategy preset.
 type MergeMode string
 
+// ProjectStatusType is the closed-set Linear workspace project status category.
+type ProjectStatusType string
+
+const (
+	ProjectStatusBacklog   ProjectStatusType = "backlog"
+	ProjectStatusPlanned   ProjectStatusType = "planned"
+	ProjectStatusStarted   ProjectStatusType = "started"
+	ProjectStatusPaused    ProjectStatusType = "paused"
+	ProjectStatusCompleted ProjectStatusType = "completed"
+	ProjectStatusCanceled  ProjectStatusType = "canceled"
+)
+
+// ProjectStatus is one workspace-level Linear project status row.
+type ProjectStatus struct {
+	ID   string            `json:"id"`
+	Name string            `json:"name"`
+	Type ProjectStatusType `json:"type"`
+}
+
 // Merge modes controlling same-repo build blocker satisfaction.
 const (
 	MergeModeCherryPickLadder  = "cherry-pick-ladder"
@@ -103,17 +122,19 @@ type ProjectPolicy struct {
 	ReviewCap   int    `json:"review_cap"`
 	DefaultRepo string `json:"default_repo,omitempty"`
 	OwnerHost   string `json:"owner_host,omitempty"`
+	BaseBranch  string `json:"base_branch,omitempty"`
 }
 
 // PolicyPatch carries partial-merge updates to Project.content `## Policy`.
-// Nil fields leave the corresponding policy key untouched; setting DefaultRepo
-// or OwnerHost to "" clears that key.
+// Nil fields leave the corresponding policy key untouched; setting DefaultRepo,
+// OwnerHost, or BaseBranch to "" clears that key.
 type PolicyPatch struct {
 	Authority   *string `json:"authority,omitempty"`
 	MergeMode   *string `json:"merge_mode,omitempty"`
 	ReviewCap   *int    `json:"review_cap,omitempty"`
 	DefaultRepo *string `json:"default_repo,omitempty"`
 	OwnerHost   *string `json:"owner_host,omitempty"`
+	BaseBranch  *string `json:"base_branch,omitempty"`
 }
 
 // ProjectSummary is one row returned by ListProjects.

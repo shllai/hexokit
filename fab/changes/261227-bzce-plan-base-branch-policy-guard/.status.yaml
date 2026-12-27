@@ -1,0 +1,59 @@
+id: bzce
+name: 261227-bzce-plan-base-branch-policy-guard
+created: 2026-12-27T00:32:55Z
+created_by: sahil87
+change_type: feat
+issues:
+    - SHL-89
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 21
+    acceptance_completed: 21
+confidence:
+    certain: 6
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 80.0
+        reversibility: 89.4
+        competence: 88.1
+        disambiguation: 85.6
+stage_metrics:
+    intake: {started_at: "2026-12-27T00:32:55Z", driver: fab-new, iterations: 1, completed_at: "2026-12-27T00:39:31Z", first_started_at: "2026-12-27T00:32:55Z", active_s: 115}
+    apply: {started_at: "2026-12-27T00:39:31Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T00:49:57Z", first_started_at: "2026-12-27T00:39:31Z", active_s: 626}
+    review: {started_at: "2026-12-27T00:49:57Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T01:00:41Z", first_started_at: "2026-12-27T00:49:57Z", active_s: 644}
+    hydrate: {started_at: "2026-12-27T01:00:41Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T01:01:53Z", first_started_at: "2026-12-27T01:00:41Z", active_s: 72}
+    ship: {started_at: "2026-12-27T01:01:53Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-27T01:03:39Z", first_started_at: "2026-12-27T01:01:53Z", active_s: 106}
+prs:
+    - https://github.com/shllai/hexokit/pull/1546
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 1086
+    deleted: 30
+    net: 1056
+    excluding:
+        added: 632
+        deleted: 20
+        net: 612
+    tests:
+        added: 423
+        deleted: 6
+        net: 417
+    computed_at: "2026-12-27T01:03:39Z"
+    computed_at_stage: ship
+summary: Wired end-to-end base_branch policy support, fail-closed PR base guard, CLI/API flags, and /plan/$id visibility
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-27T01:03:39Z

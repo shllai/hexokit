@@ -112,15 +112,33 @@ func TestPlanEventOnMutationAndTick(t *testing.T) {
 	sock.expect(planSlug)
 	sock.expectSilence()
 
-	// The daemon's tick wrote to Linear: the cache is dropped before clients
-	// are told.
+	// The daemon's tick wrote to Linear: both graph and project-list caches
+	// are dropped before clients are told.
 	rig.do(t, http.MethodGet, planPath, "")
+	if _, err := rig.srv.planCache().ListProjects(context.Background()); err != nil {
+		t.Fatalf("prime ListProjects: %v", err)
+	}
+	_, _, reqsBefore := rig.linear.snapshot()
+	if _, err := rig.srv.planCache().ListProjects(context.Background()); err != nil {
+		t.Fatalf("cached ListProjects: %v", err)
+	}
+	if _, _, reqsCached := rig.linear.snapshot(); reqsCached != reqsBefore {
+		t.Fatalf("expected ListProjects cache hit, requests went %d -> %d", reqsBefore, reqsCached)
+	}
+
 	rig.linear.setState("SHL-3", "In Progress")
 	rig.srv.PlanChanged(planSlug)
 	sock.expect(planSlug)
 	_, detail := rig.do(t, http.MethodGet, planPath, "")
 	if got := detailIssue(t, detail, "SHL-3")["canonical_state"]; got != "In Progress" {
 		t.Errorf("state after tick = %v", got)
+	}
+	_, _, reqsAfterGraph := rig.linear.snapshot()
+	if _, err := rig.srv.planCache().ListProjects(context.Background()); err != nil {
+		t.Fatalf("refetch ListProjects after PlanChanged: %v", err)
+	}
+	if _, _, reqsAfterList := rig.linear.snapshot(); reqsAfterList <= reqsAfterGraph {
+		t.Errorf("expected ListProjects cache invalidated by PlanChanged (requests stayed at %d)", reqsAfterList)
 	}
 }
 

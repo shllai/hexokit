@@ -1050,4 +1050,40 @@ describe("PlanPage", () => {
     fireEvent.click(mobileToggle);
     expect(screen.queryByText(/SHL-19 ·/)).toBeNull();
   });
+
+  it("shows base_branch badge in header and under Policy (Live) in PlanMapDrawer when set, and omits when unset", async () => {
+    // Unset by default: badge and drawer item omitted.
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
+    expect(screen.queryByTestId("plan-base-branch-badge")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "☰ Map" }));
+    const drawerUnset = screen.getByTestId("plan-map-drawer");
+    expect(within(drawerUnset).queryByText(/base_branch:/)).toBeNull();
+    unmount();
+
+    // When policy.base_branch is set: desktop header + Map drawer + mobile strip all display it.
+    const baseDetail = sampleDetail("integration-branch");
+    baseDetail.project.policy = {
+      ...baseDetail.project.policy!,
+      base_branch: "feat/unified-op",
+    };
+    mocks.getPlan.mockResolvedValue(baseDetail);
+
+    const { unmount: unmountDesktop } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-base-branch-badge")).toHaveTextContent(
+      "base: feat/unified-op",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "☰ Map" }));
+    const drawerSet = screen.getByTestId("plan-map-drawer");
+    expect(within(drawerSet).getByText("base_branch: feat/unified-op")).toBeInTheDocument();
+    unmountDesktop();
+
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-view")).toBeInTheDocument());
+    expect(screen.getByTestId("mobile-plan-base-branch-badge")).toHaveTextContent(
+      "base: feat/unified-op",
+    );
+  });
 });
