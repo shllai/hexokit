@@ -1194,6 +1194,12 @@ describe("PlanPage", () => {
     expect(screen.getByTestId("plan-dag-split").style.getPropertyValue("--plan-inspector-width")).toBe("360px");
     expect(window.localStorage.getItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY)).toBe("480");
 
+    // Zero-movement click on the handle while narrowed must not overwrite the wider stored preference.
+    const narrowedHandle = screen.getByTestId("issue-inspector-resize-handle");
+    fireEvent.pointerDown(narrowedHandle, { clientX: 240, pointerId: 2, button: 0 });
+    fireEvent.pointerUp(document);
+    expect(window.localStorage.getItem(PLAN_INSPECTOR_WIDTH_STORAGE_KEY)).toBe("480");
+
     // Restore wide viewport -> persisted 480px resumes.
     act(() => {
       Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });

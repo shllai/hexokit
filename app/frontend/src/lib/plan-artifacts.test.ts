@@ -229,6 +229,34 @@ describe("extractPlanArtifacts", () => {
       "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=hexokit&source=SHL-20",
       "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli&source=SHL-21",
     ]);
+
+    // Explicit non-default repo + repo-less source inheriting defaultRepo collapse in either order.
+    const explicitNonDefaultFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        { sourceKey: "SHL-20", repo: "shll-cli", text: "Artifact: `docs/design.md`" },
+        { sourceKey: "SHL-21", text: "Review `docs/design.md`" },
+      ],
+    });
+    expect(explicitNonDefaultFirst).toHaveLength(1);
+    expect(explicitNonDefaultFirst[0]?.previewUrl).toBe(
+      "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli&source=SHL-20",
+    );
+
+    const defaultedFirst = extractPlanArtifacts({
+      planSlug: "7ecdbd410aff",
+      defaultRepo: "hexokit",
+      sources: [
+        { sourceKey: "SHL-21", text: "Review [CLI Design](docs/design.md)" },
+        { sourceKey: "SHL-20", repo: "shll-cli", text: "Artifact: `docs/design.md`" },
+      ],
+    });
+    expect(defaultedFirst).toHaveLength(1);
+    expect(defaultedFirst[0]).toMatchObject({
+      label: "CLI Design",
+      previewUrl: "/api/plans/7ecdbd410aff/artifacts/docs/design.md?repo=shll-cli&source=SHL-20",
+    });
   });
 
   it("collapses /present/.../<basename> and repo-relative path for the same basename into one durable /api/plans/ entry in either order", () => {

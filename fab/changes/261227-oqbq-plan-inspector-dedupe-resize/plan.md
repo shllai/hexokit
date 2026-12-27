@@ -74,13 +74,13 @@ The resize handle (`tabIndex={0}`) SHALL support keyboard adjustment (`ArrowLeft
 
 ### Phase 2: Core Implementation
 
-- [x] T001 Implement canonical `/api/plans/{slug}/artifacts/*`, `/present/` `?v=` stripping, and cross-form basename deduplication in `app/frontend/src/lib/plan-artifacts.ts` and add unit tests in `app/frontend/src/lib/plan-artifacts.test.ts` <!-- R1, R2, R3 -->
-- [x] T002 [P] Create `app/frontend/src/components/plan/use-plan-inspector-resize.ts` implementing pointer-capture drag resize, `useOccludes("transient", isDragging)`, `ResizeObserver` + window resize clamping (`[280, min(680, 60%)]`), `try/catch` `localStorage["hexokit-plan-inspector-width"]` persistence, double-click reset, and keyboard (`ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`) controls <!-- R4, R5, R6 -->
+- [x] T001 Implement canonical `/api/plans/{slug}/artifacts/*`, `/present/` `?v=` stripping, and cross-form basename deduplication in `app/frontend/src/lib/plan-artifacts.ts` and add unit tests in `app/frontend/src/lib/plan-artifacts.test.ts` <!-- R1, R2, R3 --> <!-- rework: distinguish explicit source/query repo from defaultRepo so non-default explicit repo collapses with repo-less source inheriting defaultRepo in both arrival orders -->
+- [x] T002 [P] Create `app/frontend/src/components/plan/use-plan-inspector-resize.ts` implementing pointer-capture drag resize, `useOccludes("transient", isDragging)`, `ResizeObserver` + window resize clamping (`[280, min(680, 60%)]`), `try/catch` `localStorage["hexokit-plan-inspector-width"]` persistence, double-click reset, and keyboard (`ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`) controls <!-- R4, R5, R6 --> <!-- rework: guard pointerup persistence behind moved flag so zero-movement clicks do not overwrite stored wider preference -->
 - [x] T003 Wire `usePlanInspectorResize` into `app/frontend/src/components/plan/plan-page.tsx` (`--plan-inspector-width`, `hidden lg:block` `rk-divider` handle, drag `select-none`/`pointer-events-none`) and add optional `onResetInspectorWidth` (`"Plan: Reset inspector width"`) to `app/frontend/src/lib/palette/plan.ts` and `app/frontend/src/lib/palette/plan.test.ts` <!-- R4, R5, R6 -->
 
 ### Phase 3: Verification & Evidence
 
-- [x] T004 Add unit tests in `app/frontend/src/components/plan/plan-page.test.tsx` and `app/frontend/src/components/plan-clear-queue/drawer.test.tsx` covering deduplicated single-button artifact previews in `IssueInspector` and Clear Queue plus Issue Inspector drag resize, bounds clamping, `localStorage` persistence/error-safety, double-click reset, keyboard resize, window resize clamping, and palette reset <!-- R1, R2, R3, R4, R5, R6 -->
+- [x] T004 Add unit tests in `app/frontend/src/components/plan/plan-page.test.tsx` and `app/frontend/src/components/plan-clear-queue/drawer.test.tsx` covering deduplicated single-button artifact previews in `IssueInspector` and Clear Queue plus Issue Inspector drag resize, bounds clamping, `localStorage` persistence/error-safety, double-click reset, keyboard resize, window resize clamping, and palette reset <!-- R1, R2, R3, R4, R5, R6 --> <!-- rework: add zero-movement pointerup click test preserving stored wider preference on narrowed viewport -->
 - [x] T005 Add Playwright E2E tests (with Constitution JSDoc intent comments) in `app/frontend/tests/e2e/plan-dag.spec.ts` / `app/frontend/tests/e2e/_plan-dag-mock.ts` and PR-evidence demo spec `app/frontend/tests/demo/plan-inspector-dedupe-resize.demo.ts`, then run frontend unit tests and Playwright E2E via `just` <!-- R1, R2, R3, R4, R5 -->
 
 ## Execution Order
@@ -92,40 +92,44 @@ The resize handle (`tabIndex={0}`) SHALL support keyboard adjustment (`ArrowLeft
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `extractPlanArtifacts` collapses `/api/plans/{slug}/artifacts/<path>` URLs differing only by `source=`, `v=`, or empty/default `repo=` while keeping distinct explicit non-empty repos separate, preferring the explicit-repo entry
-- [ ] A-002 R2: `extractPlanArtifacts` collapses `/present/...` URLs differing only by `?v=` cache-buster query param while preserving the retained entry's `previewUrl` and `displayPath`
-- [ ] A-003 R3: `extractPlanArtifacts` collapses `/present/.../<basename>` and `/api/plans/{slug}/artifacts/.../<basename>` pairs into one durable `/api/plans/.../artifacts/...` entry regardless of order, while preserving distinct basenames, distinct repo paths sharing a basename, and external/`/files/`/`/proxy/` URLs
-- [ ] A-004 R4: Desktop `/plan/$id` renders a `col-resize` pointer-capture `rk-divider` handle along the left border of `<aside aria-label="Issue Inspector">`, dynamically resizing `--plan-inspector-width` within `[280px, min(680px, 60% of container)]`, with `useOccludes("transient", isDragging)`, `select-none`, and `hidden lg:block` (unchanged below `lg` and on mobile)
-- [ ] A-005 R5: Inspector width persists in `localStorage["hexokit-plan-inspector-width"]` (try/catch guarded), restores clamped on reload, and resets to `342px` on double-click
-- [ ] A-006 R6: Resize handle exposes `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow`/`min`/`max`, keyboard `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`, and desktop DAG palette registers `"Plan: Reset inspector width"`
+- [x] A-001 R1: `extractPlanArtifacts` collapses `/api/plans/{slug}/artifacts/<path>` URLs differing only by `source=`, `v=`, or empty/default `repo=` while keeping distinct explicit non-empty repos separate, preferring the explicit-repo entry
+- [x] A-002 R2: `extractPlanArtifacts` collapses `/present/...` URLs differing only by `?v=` cache-buster query param while preserving the retained entry's `previewUrl` and `displayPath`
+- [x] A-003 R3: `extractPlanArtifacts` collapses `/present/.../<basename>` and `/api/plans/{slug}/artifacts/.../<basename>` pairs into one durable `/api/plans/.../artifacts/...` entry regardless of order, while preserving distinct basenames, distinct repo paths sharing a basename, and external/`/files/`/`/proxy/` URLs
+- [x] A-004 R4: Desktop `/plan/$id` renders a `col-resize` pointer-capture `rk-divider` handle along the left border of `<aside aria-label="Issue Inspector">`, dynamically resizing `--plan-inspector-width` within `[280px, min(680px, 60% of container)]`, with `useOccludes("transient", isDragging)`, `select-none`, and `hidden lg:block` (unchanged below `lg` and on mobile)
+- [x] A-005 R5: Inspector width persists in `localStorage["hexokit-plan-inspector-width"]` (try/catch guarded), restores clamped on reload, and resets to `342px` on double-click
+- [x] A-006 R6: Resize handle exposes `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow`/`min`/`max`, keyboard `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`, and desktop DAG palette registers `"Plan: Reset inspector width"`
 
 ### Behavioral Correctness
 
-- [ ] A-007 R3: `IssueInspector` and Clear Queue `CardView` render a single `↗ Preview Artifact` button (never two duplicate `↗ Preview <filename>` buttons) when an issue references the same artifact via presented URL and repo-relative path
-- [ ] A-008 R4: Dragging the right-side Issue Inspector handle left widens the panel and dragging right narrows it without interfering with `DagCanvas` pan or leaving leaked document listeners or body cursor styles on unmount/cancel
+- [x] A-007 R3: `IssueInspector` and Clear Queue `CardView` render a single `↗ Preview Artifact` button (never two duplicate `↗ Preview <filename>` buttons) when an issue references the same artifact via presented URL and repo-relative path
+- [x] A-008 R4: Dragging the right-side Issue Inspector handle left widens the panel and dragging right narrows it without interfering with `DagCanvas` pan or leaving leaked document listeners or body cursor styles on unmount/cancel
 
 ### Scenario Coverage
 
-- [ ] A-009 R1, R2, R3: Unit tests in `plan-artifacts.test.ts`, `plan-page.test.tsx`, and `drawer.test.tsx` verify all deduplication cases and single-button rendering
-- [ ] A-010 R4, R5, R6: Unit tests in `plan-page.test.tsx` and `palette/plan.test.ts` verify resize drag, clamping, persistence, double-click reset, keyboard navigation, window resize clamping, and palette action
-- [ ] A-011 R3, R4, R5: Playwright E2E tests in `plan-dag.spec.ts` pass via `just test-e2e` proving deduplicated preview buttons and persistent inspector resize across reload (and hidden handle on mobile)
+- [x] A-009 R1, R2, R3: Unit tests in `plan-artifacts.test.ts`, `plan-page.test.tsx`, and `drawer.test.tsx` verify all deduplication cases and single-button rendering
+- [x] A-010 R4, R5, R6: Unit tests in `plan-page.test.tsx` and `palette/plan.test.ts` verify resize drag, clamping, persistence, double-click reset, keyboard navigation, window resize clamping, and palette action
+- [x] A-011 R3, R4, R5: Playwright E2E tests in `plan-dag.spec.ts` pass via `just test-e2e` proving deduplicated preview buttons and persistent inspector resize across reload (and hidden handle on mobile)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R5: Corrupt, non-numeric, out-of-range, or throwing `localStorage` access degrades gracefully to clamped bounds / `342px` default without throwing
-- [ ] A-013 R4: Narrowing the viewport/container below the stored width clamps the rendered panel width cleanly so the DAG canvas retains at least 40% space
+- [x] A-012 R5: Corrupt, non-numeric, out-of-range, or throwing `localStorage` access degrades gracefully to clamped bounds / `342px` default without throwing
+- [x] A-013 R4: Narrowing the viewport/container below the stored width clamps the rendered panel width cleanly so the DAG canvas retains at least 40% space
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: New resize hook and divider markup follow `useSidebarResize` (`rk-divider`/`rk-sash`/`rk-grips`, `useOccludes`, pointer capture) and TypeScript type-narrowing conventions
-- [ ] A-015 No unnecessary duplication: Artifact deduplication lives solely in `plan-artifacts.ts` (shared by `IssueInspector`, `CardView`, and palette); no duplicated dedupe logic in components
-- [ ] A-016 Test intent comments: Every new/modified Playwright `test()` in `plan-dag.spec.ts` and demo spec carries a Constitution-compliant JSDoc block with **Proves:** and **Steps:**
-- [ ] A-017 Frontend typecheck and tests pass cleanly via `just test-frontend` and `just lint` / `tsc --noEmit`
+- [x] A-014 Pattern consistency: New resize hook and divider markup follow `useSidebarResize` (`rk-divider`/`rk-sash`/`rk-grips`, `useOccludes`, pointer capture) and TypeScript type-narrowing conventions
+- [x] A-015 No unnecessary duplication: Artifact deduplication lives solely in `plan-artifacts.ts` (shared by `IssueInspector`, `CardView`, and palette); no duplicated dedupe logic in components
+- [x] A-016 Test intent comments: Every new/modified Playwright `test()` in `plan-dag.spec.ts` and demo spec carries a Constitution-compliant JSDoc block with **Proves:** and **Steps:**
+- [x] A-017 Frontend typecheck and tests pass cleanly via `just test-frontend` and `just lint` / `tsc --noEmit`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+- None — this change replaces `artifactDedupeKey` and the fixed `342px` grid track in place without making other existing code redundant.
 
 ## Assumptions
 

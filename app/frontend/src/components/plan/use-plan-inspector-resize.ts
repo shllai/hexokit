@@ -143,9 +143,11 @@ export function usePlanInspectorResize(): PlanInspectorResizeState {
     const startX = e.clientX;
     const startWidth = widthRef.current;
     let latestWidth = startWidth;
+    let moved = false;
 
     const handlePointerMove = (ev: PointerEvent) => {
       // Right-side panel: dragging left decreases clientX and widens the panel.
+      moved = true;
       const next = clampInspectorWidth(startWidth + (startX - ev.clientX), maxWidthRef.current);
       latestWidth = next;
       setDragWidth(next);
@@ -166,8 +168,10 @@ export function usePlanInspectorResize(): PlanInspectorResizeState {
       releaseListeners();
       setIsDragging(false);
       setDragWidth(null);
-      setPreferredWidth(latestWidth);
-      writeStoredInspectorWidth(latestWidth);
+      if (moved) {
+        setPreferredWidth(latestWidth);
+        writeStoredInspectorWidth(latestWidth);
+      }
     };
 
     cleanupRef.current = releaseListeners;
@@ -181,10 +185,6 @@ export function usePlanInspectorResize(): PlanInspectorResizeState {
       cleanupRef.current?.();
     };
   }, []);
-
-  const handleDoubleClick = useCallback(() => {
-    resetWidth();
-  }, [resetWidth]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -224,7 +224,7 @@ export function usePlanInspectorResize(): PlanInspectorResizeState {
     isDragging,
     resetWidth,
     handlePointerDown,
-    handleDoubleClick,
+    handleDoubleClick: resetWidth,
     handleKeyDown,
   };
 }

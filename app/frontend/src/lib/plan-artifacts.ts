@@ -77,14 +77,20 @@ function defaultSelfOrigins(): Array<string | null> {
   return [];
 }
 
+interface ClassifiedArtifact {
+  artifact: PlanArtifact;
+  explicitRepo: boolean;
+}
+
 function classifyCandidate(
   rawToken: string,
   explicitLabel: string | undefined,
   planSlug: string,
-  repo: string,
+  sourceRepo: string,
+  defaultRepo: string,
   sourceKey: string | undefined,
   selfOrigins: ReadonlyArray<string | null | undefined>,
-): PlanArtifact | null {
+): ClassifiedArtifact | null {
   const trimmed = rawToken.trim();
   if (!trimmed || hasTraversalSegment(trimmed)) return null;
 
@@ -97,11 +103,14 @@ function classifyCandidate(
     rewritten.startsWith("/proxy/")
   ) {
     return {
-      label: labelFromExplicit || basenameOf(rewritten),
-      displayPath: rewritten,
-      previewUrl: rewritten,
-      sourceKey,
-      sameOrigin: true,
+      artifact: {
+        label: labelFromExplicit || basenameOf(rewritten),
+        displayPath: rewritten,
+        previewUrl: rewritten,
+        sourceKey,
+        sameOrigin: true,
+      },
+      explicitRepo: false,
     };
   }
 
@@ -113,11 +122,14 @@ function classifyCandidate(
       if (parsed.protocol !== "https:") return null;
       if (!EXTERNAL_DOC_EXT_RE.test(parsed.pathname)) return null;
       return {
-        label: labelFromExplicit || basenameOf(parsed.pathname),
-        displayPath: safe,
-        previewUrl: safe,
-        sourceKey,
-        sameOrigin: false,
+        artifact: {
+          label: labelFromExplicit || basenameOf(parsed.pathname),
+          displayPath: safe,
+          previewUrl: safe,
+          sourceKey,
+          sameOrigin: false,
+        },
+        explicitRepo: false,
       };
     } catch {
       return null;
@@ -130,13 +142,7 @@ function classifyCandidate(
 
   if (!REPO_REL_PATH_RE.test(rewritten)) return null;
 
-  const hashIdx = rewritten.indexOf("#");
-  const withoutHash = hashIdx >= 0 ? rewritten.slice(0, hashIdx) : rewritten;
-  const fragment = hashIdx >= 0 ? rewritten.slice(hashIdx) : "";
-  const queryIdx = withoutHash.indexOf("?");
-  const rawPath = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
-  const rawQuery = queryIdx >= 0 ? withoutHash.slice(queryIdx + 1) : "";
-
+  const { basePath: rawPath, params, fragment } = parseUrlParts(rewritten);
   const normalizedRel = rawPath.replace(/^\.\//, "");
   if (!DOC_EXT_RE.test(normalizedRel) || hasTraversalSegment(normalizedRel)) {
     return null;
@@ -146,9 +152,11 @@ function classifyCandidate(
   if (!encodedPath) return null;
 
   const trimmedSource = sourceKey?.trim() || undefined;
-  const params = new URLSearchParams(rawQuery);
-  if (repo && !params.has("repo")) {
-    params.set("repo", repo);
+  const queryRepo = params.get("repo")?.trim() ?? "";
+  const explicitRepo = Boolean(queryRepo || sourceRepo);
+  const effectiveRepo = queryRepo || sourceRepo || defaultRepo;
+  if (effectiveRepo && !params.has("repo")) {
+    params.set("repo", effectiveRepo);
   }
   if (trimmedSource && !params.has("source")) {
     params.set("source", trimmedSource);
@@ -157,11 +165,14 @@ function classifyCandidate(
   const previewUrl = `/api/plans/${encodeURIComponent(planSlug)}/artifacts/${encodedPath}${qs ? `?${qs}` : ""}${fragment}`;
 
   return {
-    label: labelFromExplicit || basenameOf(normalizedRel),
-    displayPath: normalizedRel,
-    previewUrl,
-    sourceKey: trimmedSource,
-    sameOrigin: true,
+    artifact: {
+      label: labelFromExplicit || basenameOf(normalizedRel),
+      displayPath: normalizedRel,
+      previewUrl,
+      sourceKey: trimmedSource,
+      sameOrigin: true,
+    },
+    explicitRepo,
   };
 }
 
@@ -243,8 +254,12 @@ function presentArtifactIdentity(artifact: PlanArtifact): {
 export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArtifact[] {
   if (!opts.planSlug) return [];
   const effectiveSelfOrigins = opts.selfOrigins ?? defaultSelfOrigins();
+  const defaultRepo = opts.defaultRepo?.trim() || "";
   const slots: Array<PlanArtifact | null> = [];
-  const planEntriesByPathKey = new Map<string, Array<{ index: number; repo: string }>>();
+  const planEntriesByPathKey = new Map<
+    string,
+    Array<{ index: number; repo: string; explicitRepo: boolean }>
+  >();
   const planArtifactBasenames = new Set<string>();
   const seenPresentKeys = new Set<string>();
   const presentSlotsByBasename = new Map<string, number[]>();
@@ -255,28 +270,31 @@ export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArt
     explicitLabel: string | undefined,
     source: PlanArtifactSource,
   ) => {
-    const repo = source.repo?.trim() || opts.defaultRepo?.trim() || "";
-    const artifact = classifyCandidate(
+    const sourceRepo = source.repo?.trim() || "";
+    const classified = classifyCandidate(
       token,
       explicitLabel,
       opts.planSlug,
-      repo,
+      sourceRepo,
+      defaultRepo,
       source.sourceKey,
       effectiveSelfOrigins,
     );
-    if (!artifact) return;
+    if (!classified) return;
+    const { artifact, explicitRepo } = classified;
 
     if (isPlanArtifactUrl(artifact.previewUrl)) {
       const id = planArtifactIdentity(artifact);
       const existingList = planEntriesByPathKey.get(id.pathKey) ?? [];
-      const compatible = existingList.find(
-        (entry) => entry.repo === id.repo || entry.repo === "" || id.repo === "",
-      );
+      const compatible =
+        existingList.find((entry) => entry.repo === id.repo) ??
+        existingList.find((entry) => !entry.explicitRepo || !explicitRepo);
       if (compatible) {
-        if (!compatible.repo && id.repo) {
+        if ((!compatible.explicitRepo && explicitRepo) || (!compatible.repo && id.repo)) {
           const prev = slots[compatible.index];
           slots[compatible.index] = prev ? mergePreferredLabel(artifact, prev) : artifact;
           compatible.repo = id.repo;
+          compatible.explicitRepo = compatible.explicitRepo || explicitRepo;
         }
         return;
       }
@@ -296,7 +314,7 @@ export function extractPlanArtifacts(opts: ExtractPlanArtifactsOptions): PlanArt
         targetIndex = slots.length;
         slots.push(artifact);
       }
-      existingList.push({ index: targetIndex, repo: id.repo });
+      existingList.push({ index: targetIndex, repo: id.repo, explicitRepo });
       planEntriesByPathKey.set(id.pathKey, existingList);
       return;
     }
