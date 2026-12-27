@@ -193,7 +193,7 @@ All new and changed backend and frontend behavior MUST have automated unit test 
 - [x] A-002 R2: Pinned per-workspace `operator` rows, `operator-note-pulse`, and `operator-placeholder-row` are removed from `WORK` workspace groups while hidden `_rk-operator` / `_rk-conductor` sessions remain omitted from `visibleSessions` and worker `monitored` underbars stay intact
 - [x] A-003 R3: `GET /api/operator/activity?server=all` returns newest-first merged host activity rows with per-row `server` attribution and run-file lookup, and `GET /api/cron?server=all` returns merged host cron entries and deliveries with per-row `server` attribution
 - [x] A-004 R4: `QuakeTerminal`, `QuakeLauncher`, `QuakeTerminalTongue`, and `PlanOperatorPane` always resolve the singleton Host Operator on `rk-daemon` (`DAEMON_SERVER`), attach `rk-daemon` SSE on shell mount, and start/observe the Host Operator on `rk-daemon` with no workspace operator picker or `⤢` board button
-- [ ] A-005 R5: Route context chips auto-attach (`from: server/@N "name"` on terminal routes, `Plan: <name>` on `/plan/$id`, `host-wide` cue on `/`), support `✕` dismissal and `+ Re-attach context`, and route sends through `user-message` (window chip), structured plan envelope (plan chip), or direct `sendToWindow` (dismissed / host-wide) — *Failed: `app/frontend/src/components/compose-strip.tsx:731-733` sends `sendOperatorRequest(focused.server, ...)` (`rk-daemon`) instead of `chatSubject.server` on the mobile `?from=server/@N` Host Operator route and omits `chatSubject.server !== focused.server` in the self-window check*
+- [x] A-005 R5: Route context chips auto-attach (`from: server/@N "name"` on terminal routes, `Plan: <name>` on `/plan/$id`, `host-wide` cue on `/`), support `✕` dismissal and `+ Re-attach context`, and route sends through `user-message` (window chip), structured plan envelope (plan chip), or direct `sendToWindow` (dismissed / host-wide)
 - [x] A-006 R6: `Current workspace | All` scope filter works across `Tasks`, `Activity`, and `Cron` segments in the Quake Drawer (defaulting to `Current workspace` on regular workspace routes and `All` on `/` or unbound plans), displaying workspace pills in `All` mode and routing clicks/mutations to each row's owning workspace
 - [x] A-007 R7: `/plan/$id` renders `DAG | Operator` on desktop and `Frontier | Graph | Operator` on mobile 375 px with zero horizontal overflow, embeds the singleton `rk-daemon` Host Operator pre-scoped to the plan, works while the plan is unbound (showing the unbound Wave 0 banner + bind CTA), and wires `Discuss with Operator` to switch to the `Operator` tab with the draft pre-filled
 - [x] A-008 R8: `Cmd+K` registers `Plan: Switch to DAG view` and `Plan: Switch to Operator tab` on `/plan/$id`, and global Operator palette actions (`Spawn task…`, `Find discussion…`, `Start operator`, `Check now`, `Ask operator`) gate on `rk-daemon`
@@ -211,7 +211,7 @@ All new and changed backend and frontend behavior MUST have automated unit test 
 
 ### Scenario Coverage
 
-- [ ] A-014 R9: Go unit tests pass (`just test-backend`), Vitest suite passes (`just test-frontend`), and frontend typecheck/build + lint pass (`just lint`, `just build`) — *Failed: `just build` (`tsc --noEmit`) fails on `app/frontend/tests/e2e/pinned-window-fit.spec.ts:153,155` (`Cannot find name 'listWindows'` / `Cannot find name 'setWindowOption'`) after dropping them from line 18's import*
+- [x] A-014 R9: Go unit tests pass (`just test-backend`), Vitest suite passes (`just test-frontend`), and frontend typecheck/build + lint pass (`just lint`, `just build`)
 - [x] A-015 R9: Updated and new Playwright E2E specs pass on desktop and mobile 375 px with Constitution § Test Intent Comments on every `test()`
 - [x] A-016 R9: `app/frontend/tests/demo/host-operator-ui.demo.ts` runs cleanly via `just demo host-operator-ui` producing desktop and mobile recordings
 
@@ -223,7 +223,7 @@ All new and changed backend and frontend behavior MUST have automated unit test 
 ### Code Quality
 
 - [x] A-019 Pattern consistency: New Go and TypeScript code follows neighboring conventions, discriminated unions over `as` casts, and named constants (no magic strings)
-- [ ] A-020 No unnecessary duplication: Reuses existing `TerminalClient`, `WatchedTasks`, `OperatorActivity`, `CronConsole`, `OperatorContextChip`, `QuakeCompose`, and `bindPlan` / `NewSheet` seams — *Failed: `plan-operator-pane.tsx` duplicates `QuakeCompose` and the `Current workspace | All` scope filter bar from `quake-terminal.tsx`, and `app/backend/api/cron.go:handleCronListAll` duplicates `handleCronList`'s per-server load/facts/derive pipeline*
+- [x] A-020 No unnecessary duplication: Reuses existing `TerminalClient`, `WatchedTasks`, `OperatorActivity`, `CronConsole`, `OperatorContextChip`, `QuakeCompose`, and `bindPlan` / `NewSheet` seams
 - [x] A-021 No client polling: `useOperatorActivity("all")` and `useCronData("all")` refresh exclusively on SSE `sessionsByServer` updates and explicit `refetch`, never `setInterval`
 - [x] A-022 Comment discipline: Comments explain invariants and cross-file contracts only (no history narration, change IDs, or PR numbers)
 - [x] A-023 Security & timeouts: Go handlers validate inputs (`validate.ValidateServerName` / `"all"`), bound file/tmux reads with timeouts, and never construct shell strings
@@ -236,17 +236,9 @@ All new and changed backend and frontend behavior MUST have automated unit test 
 ## Deletion Candidates
 
 - `app/frontend/src/lib/quake-terminal.ts:159-168 (resolveQuakeServer)` — no longer called anywhere in production after singleton `rk-daemon` cutover (referenced only by its own unit test in `lib/quake-terminal.test.ts:158`).
-- `app/frontend/src/lib/quake-terminal.ts:981-985 (resolveQuakeTerminalTarget)` — zero call sites across production and tests after callers switched to `resolveHostOperatorTarget`.
 - `app/frontend/src/components/sidebar/icons.tsx:446-464 (ComposeIcon)` — zero remaining references after retiring the pinned operator row's compose button in `window-row.tsx`.
 - `app/frontend/src/components/board/board-pane.tsx:50,92,233 (isolate prop)` — zero callers pass `isolate` to `BoardPane` after retiring role boards from `board-page.tsx`.
 - `app/frontend/src/lib/quake-terminal.ts:652,699 (setOperatorChatSubject, useOperatorChatChip)` — legacy window-only compatibility wrappers replaceable by `setOperatorChatContext` / `useOperatorChatContext`.
-
-## Deferred Findings
-
-- should-fix — `app/backend/api/cron.go:349-358` — `handleCronListAll` allocates fresh 5s `cronFactsTimeout` and 5s `cronIdleRecheckTimeout` contexts per server slug sequentially (up to 10×N seconds across N workspaces); share one 5s deadline context across the loop to stay within the 5s route timeout rule in `fab/project/code-review.md`.
-- should-fix — `app/frontend/src/lib/quake-terminal.ts:981-985` — `resolveQuakeTerminalTarget` was narrowed to a 1-line wrapper around `resolveHostOperatorTarget` and has zero remaining call sites in production or tests; remove the unused wrapper.
-- should-fix — `app/frontend/tests/e2e/quake-terminal.spec.ts:2170` — the mobile `?from=` compose-strip test asserts only `new URL(c.url).pathname` on `operator-request` calls and omits `searchParams.get("server")`, which masked the `?server=rk-daemon` bug in `compose-strip.tsx`; assert `searchParams.get("server") === SERVER`.
-- should-fix — `app/backend/api/operator_activity.go:258-267` — `handleOperatorActivityAll` builds `candidateScopes` from `hostLinesBySrv` + `_rk-host` only, missing queued runs for workspaces that have not yet written to `operator/loop.log` (or on legacy cron fallback); include cron server slugs in `candidateScopes` when available.
 
 ## Assumptions
 
