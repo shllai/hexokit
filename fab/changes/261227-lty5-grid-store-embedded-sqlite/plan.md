@@ -149,52 +149,62 @@ All `SHL-98` exported types, sentinel errors, constants, Go `Store` method signa
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `fab/project/constitution.md` Principle II (`Version: 3.5.0`) and `fab/project/code-quality.md` document the narrow single-file embedded SQLite carve-out at `$XDG_STATE_HOME/hexokit/grid/state.db` while continuing to forbid database servers, ORMs, and migration frameworks
-- [ ] A-002 R2: `app/backend/go.mod` uses pure-Go `modernc.org/sqlite` (zero CGo, `CGO_ENABLED=0` build succeeds), opens `<dir>/state.db` (`0o700` dir / `0o600` file) with `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, and bounded WAL checkpointing off the terminal hot path
-- [ ] A-003 R3: `state.db` defines `meta`, `host`, `workspaces`, `idempotency`, and `closed` with `PRIMARY KEY`, `UNIQUE(slug)`, `UNIQUE(scope, op_id)`, `FOREIGN KEY ... ON DELETE CASCADE`, and SQL-level CAS `WHERE ... AND rev = ?`
-- [ ] A-004 R4: `CreateWorkspace`, `DeleteWorkspace`, `MutateHost`, `MutateWorkspace`, `MutateWorkspaceWithHost`, `CloseTab`/`CloseSurface`/`ReopenClosed` (`MutateWorkspaceWithClosed`), and `MutateTwoWorkspaces` each commit all touched tables in one ACID SQLite transaction
-- [ ] A-005 R5: First open on a legacy `SHL-98` JSON directory without `state.db` automatically imports `host.json`, `workspaces/*.json`, `idempotency/*.json`, and `closed/*/*.json` in one transaction without modifying legacy files, `snapshots/`, or live `tmux`, and subsequent opens never re-import
-- [ ] A-006 R7: All existing `SHL-98` Go `Store` interfaces and `/api/grid/*` HTTP contracts remain unchanged, and `cmd/xk/serve.go` cleanly closes `gridstore.Store` on graceful shutdown
-- [ ] A-007 R8: `agent-state/<mux_id>/<terminal_id>.json` remains sharded per-terminal JSON files, and `internal/hexomux` + `/ws/grid/terminals` remain 100% free of `gridstore` and `sqlite` imports/calls
+- [x] A-001 R1: `fab/project/constitution.md` Principle II (`Version: 3.5.0`) and `fab/project/code-quality.md` document the narrow single-file embedded SQLite carve-out at `$XDG_STATE_HOME/hexokit/grid/state.db` while continuing to forbid database servers, ORMs, and migration frameworks
+- [x] A-002 R2: `app/backend/go.mod` uses pure-Go `modernc.org/sqlite` (zero CGo, `CGO_ENABLED=0` build succeeds), opens `<dir>/state.db` (`0o700` dir / `0o600` file) with `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, and bounded WAL checkpointing off the terminal hot path
+- [x] A-003 R3: `state.db` defines `meta`, `host`, `workspaces`, `idempotency`, and `closed` with `PRIMARY KEY`, `UNIQUE(slug)`, `UNIQUE(scope, op_id)`, `FOREIGN KEY ... ON DELETE CASCADE`, and SQL-level CAS `WHERE ... AND rev = ?`
+- [x] A-004 R4: `CreateWorkspace`, `DeleteWorkspace`, `MutateHost`, `MutateWorkspace`, `MutateWorkspaceWithHost`, `CloseTab`/`CloseSurface`/`ReopenClosed` (`MutateWorkspaceWithClosed`), and `MutateTwoWorkspaces` each commit all touched tables in one ACID SQLite transaction
+- [x] A-005 R5: First open on a legacy `SHL-98` JSON directory without `state.db` automatically imports `host.json`, `workspaces/*.json`, `idempotency/*.json`, and `closed/*/*.json` in one transaction without modifying legacy files, `snapshots/`, or live `tmux`, and subsequent opens never re-import
+- [x] A-006 R7: All existing `SHL-98` Go `Store` interfaces and `/api/grid/*` HTTP contracts remain unchanged, and `cmd/xk/serve.go` cleanly closes `gridstore.Store` on graceful shutdown
+- [x] A-007 R8: `agent-state/<mux_id>/<terminal_id>.json` remains sharded per-terminal JSON files, and `internal/hexomux` + `/ws/grid/terminals` remain 100% free of `gridstore` and `sqlite` imports/calls
 
 ### Behavioral Correctness
 
-- [ ] A-008 R4: `CloseTab` (`CloseTerminate`), `CloseSurface` (`CloseTerminate`), and `ReopenClosed` no longer split workspace mutation and closed-ring persistence across separate operations — failure rolls back workspace, idempotency, and closed tables together
-- [ ] A-009 R6: External writes to `state.db` from a separate `Store` instance or direct SQLite connection are observed immediately on the next read or CAS mutation without stale in-memory cache overwrite
+- [x] A-008 R4: `CloseTab` (`CloseTerminate`), `CloseSurface` (`CloseTerminate`), and `ReopenClosed` no longer split workspace mutation and closed-ring persistence across separate operations — failure rolls back workspace, idempotency, and closed tables together
+- [x] A-009 R6: External writes to `state.db` from a separate `Store` instance or direct SQLite connection are observed immediately on the next read or CAS mutation without stale in-memory cache overwrite
 
 ### Removal Verification
 
-- [ ] A-010 R3: Multi-file `host.json.lock` / `<ws_id>.json.lock` flock-and-rename persistence and `idempotency/<id>.json` file-write paths are removed from active `Store` mutations (`store.go`, `idempotency.go`, `closed.go`), retaining only read-only legacy JSON parsing in `import_legacy.go`
+- [x] A-010 R3: Multi-file `host.json.lock` / `<ws_id>.json.lock` flock-and-rename persistence and `idempotency/<id>.json` file-write paths are removed from active `Store` mutations (`store.go`, `idempotency.go`, `closed.go`), retaining only read-only legacy JSON parsing in `import_legacy.go`
 
 ### Scenario Coverage
 
-- [ ] A-011 R4: Tests prove multi-table ACID atomicity (workspace + idempotency + closed, host + workspace + cascade delete, and `MutateTwoWorkspaces` cross-workspace move) including rollback on fault
-- [ ] A-012 R4: Tests prove concurrent writer conflict and CAS rejection under `-race` with zero `SQLITE_BUSY` errors (exactly one winner, others receive `*RevConflictError` or `ErrDuplicateSlug`)
-- [ ] A-013 R4: Tests prove idempotent retry after simulated lost response (stale `expected_rev` + same `op_id` + matching digest replays cleanly; mismatched digest returns `*IdempotencyConflictError`; ring caps at `128`)
-- [ ] A-014 R6: Tests prove partial/truncated WAL frame recovery restores the last committed transaction cleanly on fresh open
-- [ ] A-015 R7: All existing `SHL-98` tests (`api/grid_store_test.go`, `api/gig_presets_test.go`, `cmd/xk/*_test.go`, `internal/autopilot/grid_spawn_test.go`, `internal/riff/grid_test.go`, `internal/gridstore/*_test.go`) pass under `just lint`, `just test-backend`, and `just test-backend-race` within Fast Feedback limits
+- [x] A-011 R4: Tests prove multi-table ACID atomicity (workspace + idempotency + closed, host + workspace + cascade delete, and `MutateTwoWorkspaces` cross-workspace move) including rollback on fault
+- [x] A-012 R4: Tests prove concurrent writer conflict and CAS rejection under `-race` with zero `SQLITE_BUSY` errors (exactly one winner, others receive `*RevConflictError` or `ErrDuplicateSlug`)
+- [x] A-013 R4: Tests prove idempotent retry after simulated lost response (stale `expected_rev` + same `op_id` + matching digest replays cleanly; mismatched digest returns `*IdempotencyConflictError`; ring caps at `128`)
+- [x] A-014 R6: Tests prove partial/truncated WAL frame recovery restores the last committed transaction cleanly on fresh open
+- [x] A-015 R7: All existing `SHL-98` tests (`api/grid_store_test.go`, `api/gig_presets_test.go`, `cmd/xk/*_test.go`, `internal/autopilot/grid_spawn_test.go`, `internal/riff/grid_test.go`, `internal/gridstore/*_test.go`) pass under `just lint`, `just test-backend`, and `just test-backend-race` within Fast Feedback limits
 
 ### Edge Cases & Error Handling
 
-- [ ] A-016 R6: Corrupt `state.db` bytes or malformed `doc_json` returns `*CorruptError` without overwriting `state.db`, and `ReconcileHost`/`ReconcileWorkspace` surface `StoreCorrupt` honestly
-- [ ] A-017 R5: Corrupt legacy `host.json` or `workspaces/*.json` aborts first-open auto-import with `*CorruptError`, leaves no partial `state.db`, and leaves legacy JSON files untouched
+- [x] A-016 R6: Corrupt `state.db` bytes or malformed `doc_json` returns `*CorruptError` without overwriting `state.db`, and `ReconcileHost`/`ReconcileWorkspace` surface `StoreCorrupt` honestly
+- [x] A-017 R5: Corrupt legacy `host.json` or `workspaces/*.json` aborts first-open auto-import with `*CorruptError`, leaves no partial `state.db`, and leaves legacy JSON files untouched
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New SQLite code follows `internal/gridstore` naming, error wrapping, `//exhaustive:enforce` closed-set discipline, and `just lint` passes cleanly
-- [ ] A-019 No unnecessary duplication: Shared transaction/idempotency/closed SQL helpers avoid duplicating CAS, idempotency-ring pruning, or JSON validation logic across store methods
-- [ ] A-020 Focused functions & comments: Functions remain focused and readable, with comments stating invariants/contracts rather than narrating code or citing change IDs / PR numbers
-- [ ] A-021 Fast Feedback compliance: Test suite runs cleanly through `just` recipes well within the 5-minute target / 6-minute wall-clock limit
+- [x] A-018 Pattern consistency: New SQLite code follows `internal/gridstore` naming, error wrapping, `//exhaustive:enforce` closed-set discipline, and `just lint` passes cleanly
+- [x] A-019 No unnecessary duplication: Shared transaction/idempotency/closed SQL helpers avoid duplicating CAS, idempotency-ring pruning, or JSON validation logic across store methods
+- [x] A-020 Focused functions & comments: Functions remain focused and readable, with comments stating invariants/contracts rather than narrating code or citing change IDs / PR numbers
+- [x] A-021 Fast Feedback compliance: Test suite runs cleanly through `just` recipes well within the 5-minute target / 6-minute wall-clock limit
 
 ### Security
 
-- [ ] A-022 R3: All SQL queries use parameterized `?` placeholders (zero string interpolation of user input), all IDs/slugs/op_ids/closed_ids pass existing allowlist validators, and `state.db` is created under a `0o700` directory with `0o600` file permissions
+- [x] A-022 R3: All SQL queries use parameterized `?` placeholders (zero string interpolation of user input), all IDs/slugs/op_ids/closed_ids pass existing allowlist validators, and `state.db` is created under a `0o700` directory with `0o600` file permissions
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/fsatomic/fsatomic.go:37` (`WriteFileSync` and private helper `syncParentDir` at line 97) — introduced for the plain-file Grid store; after migrating `internal/gridstore` to embedded SQLite, it has zero production call sites (referenced only in `fsatomic_test.go`).
+- `app/backend/internal/fsatomic/fsatomic.go:111` (`CleanTempFiles`) — introduced for locked plain-file Grid store orphan cleanup; after migrating `internal/gridstore` to embedded SQLite, it has zero production call sites (referenced only in `fsatomic_test.go`).
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/gridstore/sqlite.go:135-143` — In `ensureOpen()`, if two processes race to open a brand-new directory before `state.db` exists and the second fails during bootstrap/import after the first already created `state.db`, `cleanupFreshOnFail()` relies on its earlier `!existed` stat and could unlink the newly created DB files; guard first-open creation (e.g., `O_CREAT|O_EXCL` ownership or temp-file build + atomic link/rename) so a concurrent loser never removes another process's `state.db`.
+- should-fix — `app/backend/internal/gridstore/reconcile.go:220-237` — When `state.db` itself is corrupt and `ReconcileWorkspace` is called with a workspace slug rather than a `ws_<ulid>`, `ResolveWorkspaceID` returns `*CorruptError` before `ReadWorkspace`, causing `ReconcileWorkspace` to return a raw error instead of `ReconciledWorkspace{StoreState: StoreCorrupt, Path: ce.Path}` (pre-existing behavior, slightly more exposed now that host/workspace metadata share `state.db`).
 
 ## Assumptions
 
