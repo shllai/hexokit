@@ -111,48 +111,58 @@ During `Tick` Stage 2 reconciliation of an open PR (`PROpen`):
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `ProjectPolicy.BaseBranch`, `PolicyPatch.BaseBranch`, `ValidateBaseBranch`, `ParseProjectPolicy`, and `UpdateProjectPolicy` parse, validate, upsert, and clear `base_branch` cleanly
-- [ ] A-002 R2: `xk plan policy --base-branch`, `xk plan show`, `cmd/xk/skill/plan.md`, and `POST /api/plans/{id}/policy` / `GET /api/plans/{id}` support setting, displaying, and clearing `base_branch`
-- [ ] A-003 R3: `Tick` sets `entry.Base = policy.BaseBranch` for `build` dispatches (omitting when `stackStrategy == StackStrategyStacked && len(needsCodeFrom) > 0` and for non-build kinds), aligns `entry.AutoMerge`, and `BuildContextPacket` emits `base_branch` policy and PR base guidance
-- [ ] A-004 R4: `PRInfo.BaseRefName` is populated from `gh` JSON `baseRefName` in `GHPRProbe`
-- [ ] A-005 R5: `Tick` refuses auto-merge and escalates to `Needs Input` on mismatched `BaseRefName`, permits `deliver` auto-merge for matching `BaseRefName` under both `merge-auto` and `integration-branch`, and never auto-merges `integration-branch` without `base_branch`
-- [ ] A-006 R6: `/plan/$id` shows compact `base: <branch>` badge in header (desktop + mobile) and `base_branch` under `## Policy (Live)` in `PlanMapDrawer` when set, and omits both when unset
+- [x] A-001 R1: `ProjectPolicy.BaseBranch`, `PolicyPatch.BaseBranch`, `ValidateBaseBranch`, `ParseProjectPolicy`, and `UpdateProjectPolicy` parse, validate, upsert, and clear `base_branch` cleanly
+- [x] A-002 R2: `xk plan policy --base-branch`, `xk plan show`, `cmd/xk/skill/plan.md`, and `POST /api/plans/{id}/policy` / `GET /api/plans/{id}` support setting, displaying, and clearing `base_branch`
+- [x] A-003 R3: `Tick` sets `entry.Base = policy.BaseBranch` for `build` dispatches (omitting when `stackStrategy == StackStrategyStacked && len(needsCodeFrom) > 0` and for non-build kinds), aligns `entry.AutoMerge`, and `BuildContextPacket` emits `base_branch` policy and PR base guidance
+- [x] A-004 R4: `PRInfo.BaseRefName` is populated from `gh` JSON `baseRefName` in `GHPRProbe`
+- [x] A-005 R5: `Tick` refuses auto-merge and escalates to `Needs Input` on mismatched `BaseRefName`, permits `deliver` auto-merge for matching `BaseRefName` under both `merge-auto` and `integration-branch`, and never auto-merges `integration-branch` without `base_branch`
+- [x] A-006 R6: `/plan/$id` shows compact `base: <branch>` badge in header (desktop + mobile) and `base_branch` under `## Policy (Live)` in `PlanMapDrawer` when set, and omits both when unset
 
 ### Behavioral Correctness
 
-- [ ] A-007 R5: Existing `authority: deliver` + `merge-auto` behavior with unset `base_branch` continues to auto-merge green non-draft PRs unchanged, while `integration-branch` without `base_branch` never auto-merges
-- [ ] A-008 R3: Diamond DAG fallback (`stacked-prs` with >1 `In Review` same-repo blockers falling back to `cherry-pick`) still sets `entry.Base = policy.BaseBranch`
+- [x] A-007 R5: Existing `authority: deliver` + `merge-auto` behavior with unset `base_branch` continues to auto-merge green non-draft PRs unchanged, while `integration-branch` without `base_branch` never auto-merges
+- [x] A-008 R3: Diamond DAG fallback (`stacked-prs` with >1 `In Review` same-repo blockers falling back to `cherry-pick`) still sets `entry.Base = policy.BaseBranch`
 
 ### Scenario Coverage
 
-- [ ] A-009 R1: Unit tests in `app/backend/internal/linear/parse_test.go` cover parsing, validation (safe + unsafe refs + empty clear), and `UpdateProjectPolicy` upsert/update/clear
-- [ ] A-010 R2: Unit tests in `app/backend/cmd/xk/plan_policy_test.go` and `app/backend/api/plans_test.go` cover `--base-branch` and `POST /api/plans/{id}/policy` set, clear, and invalid rejection
-- [ ] A-011 R3: Unit tests in `app/backend/internal/planmachine/prompt_test.go` and `tick_test.go` cover `entry.Base` dispatch, stacked-prs omission, non-build omission, and context packet guidance
-- [ ] A-012 R4: Unit tests in `app/backend/internal/planmachine/prprobe_test.go` cover `baseRefName` extraction into `PRInfo.BaseRefName`
-- [ ] A-013 R5: Unit tests in `app/backend/internal/planmachine/tick_test.go` cover wrong-base escalation & auto-merge refusal, matching-base auto-merge (`merge-auto` and `integration-branch`), `integration-branch` without `base_branch`, and empty `BaseRefName` fail-closed refusal
-- [ ] A-014 R6: Unit tests in `app/frontend/src/components/plan/plan-page.test.tsx` cover header badge presence/absence and `PlanMapDrawer` `base_branch` row
+- [x] A-009 R1: Unit tests in `app/backend/internal/linear/parse_test.go` cover parsing, validation (safe + unsafe refs + empty clear), and `UpdateProjectPolicy` upsert/update/clear
+- [x] A-010 R2: Unit tests in `app/backend/cmd/xk/plan_policy_test.go` and `app/backend/api/plans_test.go` cover `--base-branch` and `POST /api/plans/{id}/policy` set, clear, and invalid rejection
+- [x] A-011 R3: Unit tests in `app/backend/internal/planmachine/prompt_test.go` and `tick_test.go` cover `entry.Base` dispatch, stacked-prs omission, non-build omission, and context packet guidance
+- [x] A-012 R4: Unit tests in `app/backend/internal/planmachine/prprobe_test.go` cover `baseRefName` extraction into `PRInfo.BaseRefName`
+- [x] A-013 R5: Unit tests in `app/backend/internal/planmachine/tick_test.go` cover wrong-base escalation & auto-merge refusal, matching-base auto-merge (`merge-auto` and `integration-branch`), `integration-branch` without `base_branch`, and empty `BaseRefName` fail-closed refusal
+- [x] A-014 R6: Unit tests in `app/frontend/src/components/plan/plan-page.test.tsx` cover header badge presence/absence and `PlanMapDrawer` `base_branch` row
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R1: Whitespace-only non-empty `base_branch` (e.g. `"   "`) is rejected by `ValidateBaseBranch` rather than silently treated as empty clear, and malformed Linear Markdown `base_branch` parses as `""`
-- [ ] A-016 R5: When `policy.BaseBranch != ""` and `pr.BaseRefName == ""` (probe omitted base ref), `Tick` refuses auto-merge fail-closed without false-escalating
+- [x] A-015 R1: Whitespace-only non-empty `base_branch` (e.g. `"   "`) is rejected by `ValidateBaseBranch` rather than silently treated as empty clear, and malformed Linear Markdown `base_branch` parses as `""`
+- [x] A-016 R5: When `policy.BaseBranch != ""` and `pr.BaseRefName == ""` (probe omitted base ref), `Tick` refuses auto-merge fail-closed without false-escalating
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New code matches existing `internal/linear`, `internal/planmachine`, `cmd/xk`, `api`, and `components/plan/` conventions and passes `just test-backend`, `just test-frontend`, and lint/typecheck
-- [ ] A-018 No unnecessary duplication: Reuses existing `autopilot.Entry.Base`, `linear.UpdateProjectPolicy` partial-merge, and `decodePlanBodyStrict` without duplicating logic
-- [ ] A-019 Subprocess safety: All `gh` invocations remain `exec.CommandContext` with bounded timeout and explicit argv slices (Constitution I)
-- [ ] A-020 Type safety: Frontend uses typed `PlanProjectPolicy` / `PlanPolicyPatch` without unsafe `as` casts
+- [x] A-017 Pattern consistency: New code matches existing `internal/linear`, `internal/planmachine`, `cmd/xk`, `api`, and `components/plan/` conventions and passes `just test-backend`, `just test-frontend`, and lint/typecheck
+- [x] A-018 No unnecessary duplication: Reuses existing `autopilot.Entry.Base`, `linear.UpdateProjectPolicy` partial-merge, and `decodePlanBodyStrict` without duplicating logic
+- [x] A-019 Subprocess safety: All `gh` invocations remain `exec.CommandContext` with bounded timeout and explicit argv slices (Constitution I)
+- [x] A-020 Type safety: Frontend uses typed `PlanProjectPolicy` / `PlanPolicyPatch` without unsafe `as` casts
 
 ### Security
 
-- [ ] A-021 R1: `ValidateBaseBranch` blocks flag injection (leading `-`), path/range traversal (`..`, `//`, `@{`, `.lock`), whitespace, control chars, and Markdown backtick injection before values reach `Project.content`, `autopilot`, `git`, or `gh`
+- [x] A-021 R1: `ValidateBaseBranch` blocks flag injection (leading `-`), path/range traversal (`..`, `//`, `@{`, `.lock`), whitespace, control chars, and Markdown backtick injection before values reach `Project.content`, `autopilot`, `git`, or `gh`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/linear/parse.go:15,51-84` — `reuse-existing-utility`: `ValidateBaseBranch` defines a local `maxBaseBranchLength = 256` constant and reimplements the git-ref checks already in `validate.ValidateGitRef` (`app/backend/internal/validate/validate.go:789-833`, `validate.MaxGitRefLength`); delegating shared checks to `validate.ValidateGitRef(raw, "base_branch")` and keeping only branch-specific rejections (`@`, `HEAD`, `` ` ``, `~`, `^`) would avoid duplicating ref-validation logic.
+- scope — `app/backend/internal/planmachine/tick.go:333-341` — In a `stacked-prs` plan with `base_branch` set, R3 omits `entry.Base` when `len(needsCodeFrom) > 0` so Autopilot opens the stacked child PR targeting its upstream PR branch (`needsCodeFrom[0]`), while Stage 2's wrong-base guard (per R5) unconditionally escalates any open PR whose `pr.BaseRefName != policy.BaseBranch` to `Needs Input`; exempting valid stacked child PRs targeting `apItem.NeedsCodeFrom[0]` would require amending R5.
+- scope — `app/backend/internal/autopilot/prtrack.go:62-97` — When `planmachine.Tick` dispatches with `entry.Base != ""` and `entry.AutoMerge = true`, Autopilot's `trackPR` does not check `baseRefName == a.Base` before stamping `Attempt.PR.Then = prTrackThen`, and `internal/operator/check_probe.go` / `brief_rules.md` do not probe or verify `baseRefName` against `a.Base` before Operator LLM auto-merge; adding a matching fail-closed guard in Autopilot/Operator requires a new requirement outside R1–R6.
 
 ## Assumptions
 
