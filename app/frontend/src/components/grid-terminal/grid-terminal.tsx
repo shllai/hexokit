@@ -340,7 +340,8 @@ export function GridTerminal({
     }
   }, []);
 
-  const updateImeAnchorPosition = useCallback(() => {
+  const updateImeAnchorPosition = useCallback((force = false) => {
+    if (!force && !callbacksRef.current.isFocused) return;
     const frame = gridStateRef.current.getPresentedFrame();
     const metrics = engineRef.current?.cellMetrics ?? {
       cellWidthCss: 8,
@@ -749,9 +750,10 @@ export function GridTerminal({
       if (becameFocused) {
         streamRef.current?.focus();
       }
+      updateImeAnchorPosition();
       accessibleLayerRef.current?.scheduleSync(true);
     }
-  }, [focusedProp]);
+  }, [focusedProp, updateImeAnchorPosition]);
 
   // Owner-only ResizeObserver
   const sendResizeIfOwner = useCallback(() => {
@@ -958,7 +960,7 @@ export function GridTerminal({
     setLocalFocused(true);
     onFocusRequest?.();
     streamRef.current?.focus();
-    updateImeAnchorPosition();
+    updateImeAnchorPosition(true);
     accessibleLayerRef.current?.scheduleSync(true);
     textareaRef.current?.focus({ preventScroll: true });
     const frame = gridStateRef.current.getPresentedFrame();
@@ -1494,7 +1496,7 @@ export function GridTerminal({
           onPaste={handlePaste}
           onBlur={handleTextareaBlur}
           onCompositionStart={() => {
-            updateImeAnchorPosition();
+            updateImeAnchorPosition(true);
             imeControllerRef.current?.onCompositionStart();
           }}
           onCompositionUpdate={(e) =>

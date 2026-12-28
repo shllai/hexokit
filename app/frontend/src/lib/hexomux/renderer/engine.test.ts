@@ -511,6 +511,7 @@ describe("GridRendererEngine & Backends", () => {
   });
 
   it("detects software WebGL2 rasterizers and skips them under 'auto' while honoring explicit 'webgl2'", () => {
+    const loseContextSpy = vi.fn();
     const makeGlMock = (rendererStr: string, vendorStr = "Google Inc.") => ({
       RENDERER: 0x1f01,
       VENDOR: 0x1f00,
@@ -539,10 +540,15 @@ describe("GridRendererEngine & Backends", () => {
       ONE_MINUS_SRC_ALPHA: 23,
       TRIANGLES: 24,
       isContextLost: () => false,
-      getExtension: (name: string) =>
-        name === "WEBGL_debug_renderer_info"
-          ? { UNMASKED_RENDERER_WEBGL: 0x9246, UNMASKED_VENDOR_WEBGL: 0x9245 }
-          : null,
+      getExtension: (name: string) => {
+        if (name === "WEBGL_debug_renderer_info") {
+          return { UNMASKED_RENDERER_WEBGL: 0x9246, UNMASKED_VENDOR_WEBGL: 0x9245 };
+        }
+        if (name === "WEBGL_lose_context") {
+          return { loseContext: loseContextSpy };
+        }
+        return null;
+      },
       getParameter: (param: number) => {
         if (param === 0x9246 || param === 0x1f01) return rendererStr;
         if (param === 0x9245 || param === 0x1f00) return vendorStr;
@@ -595,13 +601,16 @@ describe("GridRendererEngine & Backends", () => {
     ).toBe(false);
 
     // Under "auto" on SwiftShader -> selects canvas2d with webglContextCount === 0
+    // and explicitly releases/zeros the rejected software-GL probe context.
     let activeRenderer = "ANGLE (Google, SwiftShader Device)";
+    const createdWebGLCanvases: HTMLCanvasElement[] = [];
     const origCreateElement = document.createElement.bind(document);
     vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
       const el = origCreateElement(tag);
       if (el instanceof HTMLCanvasElement) {
         vi.spyOn(el, "getContext").mockImplementation(((kind: string) => {
           if (kind === "webgl2") {
+            createdWebGLCanvases.push(el);
             return makeGlMock(activeRenderer) as unknown as WebGL2RenderingContext;
           }
           if (kind === "2d") return makeMock2DContext() as unknown as CanvasRenderingContext2D;
@@ -614,6 +623,10 @@ describe("GridRendererEngine & Backends", () => {
     const autoSwEngine = new GridRendererEngine("auto");
     expect(autoSwEngine.activeBackend).toBe("canvas2d");
     expect(autoSwEngine.getDiagnostics().webglContextCount).toBe(0);
+    expect(loseContextSpy).toHaveBeenCalledTimes(1);
+    expect(createdWebGLCanvases).toHaveLength(1);
+    expect(createdWebGLCanvases[0].width).toBe(0);
+    expect(createdWebGLCanvases[0].height).toBe(0);
 
     // Explicit "webgl2" override honors WebGL2 even on software GL
     autoSwEngine.setPreferredBackend("webgl2");

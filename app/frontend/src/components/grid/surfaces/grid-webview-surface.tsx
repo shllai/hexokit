@@ -10,8 +10,6 @@ import type { FrameChromeState, WebFrameEngineHandle } from "@/lib/web-frame-eng
 import type { ReconciledSurface, Resource, Surface } from "@/types/grid";
 import { GridSurfaceStateOverlay } from "./grid-surface-state-overlay";
 
-export { validateGridWebviewUrl };
-
 export interface GridWebviewSurfaceProps {
   surface: Surface;
   resource?: Resource;

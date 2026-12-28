@@ -127,7 +127,8 @@ func TestMuxManagerStopEdgeCases(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `trap '' TERM; sleep 30`)
+	readyFile := filepath.Join(stateDir2, "trap.ready")
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `trap '' TERM; printf ready > "$1"; sleep 30`, "_", readyFile)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start stubborn process: %v", err)
@@ -135,6 +136,18 @@ func TestMuxManagerStopEdgeCases(t *testing.T) {
 	pid := cmd.Process.Pid
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+
+	// Wait until /bin/sh has installed its SIGTERM trap so Stop deterministically exercises SIGKILL escalation.
+	readyDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(readyDeadline) {
+		if _, rerr := os.Stat(readyFile); rerr == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, rerr := os.Stat(readyFile); rerr != nil {
+		t.Fatalf("stubborn process did not become ready: %v", rerr)
+	}
 
 	pidFile2 := filepath.Join(stateDir2, "hexomuxd.pid")
 	sockFile2 := filepath.Join(stateDir2, "hexomux.sock")

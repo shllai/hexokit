@@ -8,15 +8,15 @@ issues:
 progress:
     intake: done
     apply: done
-    review: active
-    hydrate: pending
+    review: done
+    hydrate: active
     ship: pending
     review-pr: pending
 plan:
     generated: true
     task_count: 9
     acceptance_count: 19
-    acceptance_completed: 0
+    acceptance_completed: 19
 confidence:
     certain: 4
     confident: 3
@@ -31,24 +31,25 @@ confidence:
         disambiguation: 80.0
 stage_metrics:
     intake: {started_at: "2026-12-28T03:38:50Z", driver: fab-new, iterations: 1, completed_at: "2026-12-28T03:45:29Z", first_started_at: "2026-12-28T03:38:50Z", active_s: 135}
-    apply: {started_at: "2026-12-28T03:45:29Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T04:18:59Z", first_started_at: "2026-12-28T03:45:29Z", active_s: 2010}
-    review: {started_at: "2026-12-28T04:18:59Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T04:18:59Z"}
+    apply: {started_at: "2026-12-28T04:31:47Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-28T04:35:04Z", first_started_at: "2026-12-28T03:45:29Z", active_s: 2207}
+    review: {started_at: "2026-12-28T04:35:04Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-28T04:37:22Z", first_started_at: "2026-12-28T04:18:59Z", active_s: 906}
+    hydrate: {started_at: "2026-12-28T04:37:22Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T04:37:22Z"}
 prs: []
 base_branch: grid
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 2572
+    deleted: 201
+    net: 2371
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 2120
+        deleted: 201
+        net: 1919
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-28T04:18:59Z"
+        added: 855
+        deleted: 16
+        net: 839
+    computed_at: "2026-12-28T04:35:04Z"
     computed_at_stage: apply
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-28T04:18:59Z
+last_updated: 2026-12-28T04:37:22Z

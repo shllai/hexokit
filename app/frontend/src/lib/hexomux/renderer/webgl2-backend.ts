@@ -123,9 +123,7 @@ export function detectSoftwareWebGLRenderer(gl: WebGL2RenderingContext): WebGLRe
   let glVendor = "";
 
   try {
-    const dbg = gl.getExtension("WEBGL_debug_renderer_info") as
-      | { UNMASKED_VENDOR_WEBGL: number; UNMASKED_RENDERER_WEBGL: number }
-      | null;
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
     if (dbg) {
       const r = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
       const v = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
@@ -276,11 +274,17 @@ export class WebGL2Backend implements RendererBackend {
     if (!gl) return null;
     const rendererInfo = detectSoftwareWebGLRenderer(gl);
     if (!opts?.allowSoftware && rendererInfo.isSoftware) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      canvas.width = 0;
+      canvas.height = 0;
       return null;
     }
     try {
       return new WebGL2Backend(canvas, gl, callbacks, rendererInfo);
     } catch {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      canvas.width = 0;
+      canvas.height = 0;
       return null;
     }
   }
@@ -390,7 +394,10 @@ export class WebGL2Backend implements RendererBackend {
       if (this.glyphVao) gl.deleteVertexArray(this.glyphVao);
       if (this.glyphProg) gl.deleteProgram(this.glyphProg);
       if (this.atlasTex) gl.deleteTexture(this.atlasTex);
+      (this.loseContextExt ?? gl.getExtension("WEBGL_lose_context"))?.loseContext();
     }
+    this.canvas.width = 0;
+    this.canvas.height = 0;
     this.gl = null;
     this.loseContextExt = null;
   }

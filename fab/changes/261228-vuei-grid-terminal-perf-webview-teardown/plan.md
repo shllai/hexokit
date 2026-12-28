@@ -99,7 +99,7 @@ Automated unit tests (Vitest + Go) SHALL cover R1–R6, existing E2E/demo specs 
 - [x] T001 Refactor `<AccessibleTextLayer>` (`app/frontend/src/components/grid-terminal/accessible-layer.tsx`) to support imperative pull-based sync (`AccessibleTextLayerHandle` / `getSnapshot`) with ≥250 ms trailing debounce (`ACCESSIBLE_SYNC_INTERVAL_MS = 250`), immediate flush option, and shallow line-equality skip <!-- R2 -->
 - [x] T002 Decouple `<GridTerminal>` (`app/frontend/src/components/grid-terminal/grid-terminal.tsx`) from per-frame React `setPresented` state: remove `presented` state & `visibleRows` memo, guard `setScrollOffset` via ref, update IME `<textarea>` anchor imperatively on `style`, gate FindBar live refresh on `findOpen && findQuery`, wire `<AccessibleTextLayer>` imperative sync (flushing on initial snapshot, focus, and scroll), move `priority`/`maxFps` out of `mux.subscribe` deps into a `streamRef.current?.setPriority(...)` effect, and sync `focused` changes via `streamRef.current?.focus()` <!-- R1, R2, R3 -->
 - [x] T003 [P] Update `GridTerminalSurface` (`app/frontend/src/components/grid/surfaces/grid-terminal-surface.tsx`) to assign `priority="high"` only when `activeInStack && focused`, `priority="normal"` when `activeInStack && !focused`, and `priority="paused"` when `!activeInStack` <!-- R3 -->
-- [x] T004 [P] Add software WebGL2 detection (`detectSoftwareWebGLRenderer`) in `app/frontend/src/lib/hexomux/renderer/webgl2-backend.ts`, fallback-adapter check in `app/frontend/src/lib/hexomux/renderer/webgpu-backend.ts`, and auto-mode software-GL avoidance (disposing probe context so `webglContextCount === 0`) in `app/frontend/src/lib/hexomux/renderer/engine.ts` <!-- R4 -->
+- [x] T004 [P] Add software WebGL2 detection (`detectSoftwareWebGLRenderer`) in `app/frontend/src/lib/hexomux/renderer/webgl2-backend.ts`, fallback-adapter check in `app/frontend/src/lib/hexomux/renderer/webgpu-backend.ts`, and auto-mode software-GL avoidance (disposing probe context so `webglContextCount === 0`) in `app/frontend/src/lib/hexomux/renderer/engine.ts` <!-- R4 --> <!-- rework: explicitly lose/dispose rejected software-GL probe context and zero canvas dimensions; also cap Canvas2DBackend.colorCssCache and reset ctx.letterSpacing before non-ASCII glyphs -->
 
 ### Phase 2: Webview Self-Embed Guard & Backend/E2E Teardown Hygiene
 
@@ -108,8 +108,8 @@ Automated unit tests (Vitest + Go) SHALL cover R1–R6, existing E2E/demo specs 
 
 ### Phase 3: Unit Tests, Spec-Aligned E2E & Multi-Pane Performance Verification
 
-- [x] T007 Add/update Vitest unit tests covering zero per-frame React re-renders in `<GridTerminal>` (`app/frontend/src/components/grid-terminal/grid-terminal.test.tsx`), ≥250 ms debounced `<AccessibleTextLayer>` (`app/frontend/src/components/grid-terminal/accessible-layer.test.tsx`), focused-only `priority="high"` / unfocused `priority="normal"` / non-resubscribing `setPriority` and webview self-embed rejection (`app/frontend/src/components/grid/surfaces/grid-surface-view.test.tsx`), and software WebGL2 detection/avoidance (`app/frontend/src/lib/hexomux/renderer/engine.test.ts`) <!-- R1, R2, R3, R4, R5, R7 -->
-- [x] T008 [P] Add Go unit/integration tests in `app/backend/internal/gridstore/integration_test.go` (and/or `daemon_agentstate_test.go`) verifying `DeleteWorkspace(force: true)` terminates the workspace's `hexomuxd` daemon and removes its socket/pid while preserving a `mux_id` still referenced by another workspace <!-- R6, R7 -->
+- [x] T007 Add/update Vitest unit tests covering zero per-frame React re-renders in `<GridTerminal>` (`app/frontend/src/components/grid-terminal/grid-terminal.test.tsx`), ≥250 ms debounced `<AccessibleTextLayer>` (`app/frontend/src/components/grid-terminal/accessible-layer.test.tsx`), focused-only `priority="high"` / unfocused `priority="normal"` / non-resubscribing `setPriority` and webview self-embed rejection (`app/frontend/src/components/grid/surfaces/grid-surface-view.test.tsx`), and software WebGL2 detection/avoidance (`app/frontend/src/lib/hexomux/renderer/engine.test.ts`) <!-- R1, R2, R3, R4, R5, R7 --> <!-- rework: assert probe context loseContext() disposal on software GL in engine.test.ts -->
+- [x] T008 [P] Add Go unit/integration tests in `app/backend/internal/gridstore/integration_test.go` (and/or `daemon_agentstate_test.go`) verifying `DeleteWorkspace(force: true)` terminates the workspace's `hexomuxd` daemon and removes its socket/pid while preserving a `mux_id` still referenced by another workspace <!-- R6, R7 --> <!-- rework: wait for TERM trap installation in TestMuxManagerStopEdgeCases before calling mgr.Stop so SIGTERM->SIGKILL escalation is deterministically exercised -->
 - [x] T009 Update affected E2E/demo specs (`app/frontend/tests/e2e/grid-terminal.spec.ts` for explicit `backend=webgl2` on context-loss test + default `auto` software-GL check; `app/frontend/tests/e2e/grid-workspace.spec.ts` and `app/frontend/tests/demo/grid-workspace.demo.ts` replacing `/api/health` webview fixtures with an allowlisted host-served URL), run affected unit & E2E tests via `just`, and execute a Playwright multi-pane performance verification (4 & 16 active visible panes) recording before/after metrics vs `SHL-101` (`b972e1d95`) <!-- R4, R5, R7 -->
 
 ## Execution Order
@@ -122,40 +122,40 @@ Automated unit tests (Vitest + Go) SHALL cover R1–R6, existing E2E/demo specs 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `<GridTerminal>` paints incoming HMXP frames onto `<canvas>` via `GridRendererEngine`'s rAF loop with zero per-frame React `setState` calls (`presented` state removed)
-- [ ] A-002 R2: `<AccessibleTextLayer>` updates its DOM text mirror lazily/throttled (≥250 ms trailing debounce, shallow equality skip, prompt flush on initial snapshot/focus/scroll) while maintaining `role="log"` and `aria-live="polite"`
-- [ ] A-003 R3: `GridTerminalSurface` passes `priority="high"` only to the focused visible terminal, `priority="normal"` to unfocused visible splits, and `priority="paused"` to hidden stacked surfaces, and `<GridTerminal>` applies priority changes via `handle.setPriority(...)` without re-subscribing
-- [ ] A-004 R4: `WebGL2Backend` detects software WebGL2 rasterizers (`SwiftShader`, `llvmpipe`, `softpipe`, `Software`, `Basic Render Driver`, `Mesa OffScreen`) and `GridRendererEngine` with `preferredBackend="auto"` selects `Canvas2DBackend` directly with `webglContextCount === 0` while preserving hardware WebGL2/WebGPU and explicit `preferredBackend="webgl2"`
-- [ ] A-005 R5: `GridWebviewSurface` permits cross-origin `http:`/`https:` URLs and restricts same-origin normalized paths strictly to `/present/`, `/proxy/`, `/files/`, and `/api/plans/<id>/artifacts/`, rejecting `/`, `/grid/...`, `/plan/...`, `/board/...`, and traversal bypasses on both submit and stored-URL render
-- [ ] A-006 R6: `MuxManager.Stop(muxID)` cleanly terminates detached `hexomuxd`, `Service.DeleteWorkspace` stops an unreferenced workspace's `hexomuxd`, and `scripts/test-e2e.sh` `cleanup()` reaps `hexomuxd.pid` daemons under `$E2E_STATE_HOME` before `rm -rf`
+- [x] A-001 R1: `<GridTerminal>` paints incoming HMXP frames onto `<canvas>` via `GridRendererEngine`'s rAF loop with zero per-frame React `setState` calls (`presented` state removed)
+- [x] A-002 R2: `<AccessibleTextLayer>` updates its DOM text mirror lazily/throttled (≥250 ms trailing debounce, shallow equality skip, prompt flush on initial snapshot/focus/scroll) while maintaining `role="log"` and `aria-live="polite"`
+- [x] A-003 R3: `GridTerminalSurface` passes `priority="high"` only to the focused visible terminal, `priority="normal"` to unfocused visible splits, and `priority="paused"` to hidden stacked surfaces, and `<GridTerminal>` applies priority changes via `handle.setPriority(...)` without re-subscribing
+- [x] A-004 R4: `WebGL2Backend` detects software WebGL2 rasterizers (`SwiftShader`, `llvmpipe`, `softpipe`, `Software`, `Basic Render Driver`, `Mesa OffScreen`) and `GridRendererEngine` with `preferredBackend="auto"` selects `Canvas2DBackend` directly with `webglContextCount === 0` while preserving hardware WebGL2/WebGPU and explicit `preferredBackend="webgl2"`
+- [x] A-005 R5: `GridWebviewSurface` permits cross-origin `http:`/`https:` URLs and restricts same-origin normalized paths strictly to `/present/`, `/proxy/`, `/files/`, and `/api/plans/<id>/artifacts/`, rejecting `/`, `/grid/...`, `/plan/...`, `/board/...`, and traversal bypasses on both submit and stored-URL render
+- [x] A-006 R6: `MuxManager.Stop(muxID)` cleanly terminates detached `hexomuxd`, `Service.DeleteWorkspace` stops an unreferenced workspace's `hexomuxd`, and `scripts/test-e2e.sh` `cleanup()` reaps `hexomuxd.pid` daemons under `$E2E_STATE_HOME` before `rm -rf`
 
 ### Behavioral Correctness
 
-- [ ] A-007 R1: Focused IME composition (`compositionstart`/`update`/`end`), FindBar live search (when open), and scrollback `Jump to bottom` continue working accurately without per-frame React re-renders
-- [ ] A-008 R3: Focusing an unfocused split sends `setPriority` + `focus` over the existing stream ID without tearing down or resetting `GridTerminalState`
-- [ ] A-009 R4: Explicit `preferredBackend="webgl2"` still runs WebGL2 context-loss → Canvas2D fallback → WebGL2 restore cleanly in `grid-terminal.spec.ts`
-- [ ] A-010 R6: Deleting Workspace A does not terminate a `hexomuxd` daemon whose `mux_id` is still referenced by a live terminal moved into Workspace B
+- [x] A-007 R1: Focused IME composition (`compositionstart`/`update`/`end`), FindBar live search (when open), and scrollback `Jump to bottom` continue working accurately without per-frame React re-renders
+- [x] A-008 R3: Focusing an unfocused split sends `setPriority` + `focus` over the existing stream ID without tearing down or resetting `GridTerminalState`
+- [x] A-009 R4: Explicit `preferredBackend="webgl2"` still runs WebGL2 context-loss → Canvas2D fallback → WebGL2 restore cleanly in `grid-terminal.spec.ts`
+- [x] A-010 R6: Deleting Workspace A does not terminate a `hexomuxd` daemon whose `mux_id` is still referenced by a live terminal moved into Workspace B
 
 ### Scenario Coverage
 
-- [ ] A-011 R7: Vitest unit tests verify zero `<GridTerminal>` re-renders on live stream ticks, ≥250 ms `<AccessibleTextLayer>` throttling, unfocused split `priority="normal"` + non-resubscribing `setPriority`, software-GL detection/avoidance, and webview self-embed rejection
-- [ ] A-012 R7: Go tests verify `DeleteWorkspace(force: true)` terminates `hexomuxd` and cleans up `hexomux.sock`/`hexomuxd.pid`, and preserves shared `mux_id` daemons
-- [ ] A-013 R7: Playwright multi-pane perf verification (4 & 16 active visible panes) runs on the isolated worktree rig and records dramatically lower Chromium main-thread CPU / long tasks / focused typing p99 vs `SHL-101` (`b972e1d95`), alongside passing `grid-terminal.spec.ts` and `grid-workspace.spec.ts`
+- [x] A-011 R7: Vitest unit tests verify zero `<GridTerminal>` re-renders on live stream ticks, ≥250 ms `<AccessibleTextLayer>` throttling, unfocused split `priority="normal"` + non-resubscribing `setPriority`, software-GL detection/avoidance, and webview self-embed rejection
+- [x] A-012 R7: Go tests verify `DeleteWorkspace(force: true)` terminates `hexomuxd` and cleans up `hexomux.sock`/`hexomuxd.pid`, and preserves shared `mux_id` daemons
+- [x] A-013 R7: Playwright multi-pane perf verification (4 & 16 active visible panes) runs on the isolated worktree rig and records dramatically lower Chromium main-thread CPU / long tasks / focused typing p99 vs `SHL-101` (`b972e1d95`), alongside passing `grid-terminal.spec.ts` and `grid-workspace.spec.ts`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R5: Same-origin path-traversal attempts (e.g., `/present/../grid/ws_1`) and absolute same-origin URLs (`http://<origin>/grid/ws_1`) are normalized and rejected cleanly without mounting an `<iframe>`
-- [ ] A-015 R6: `MuxManager.Stop` handles missing `hexomuxd.pid`, already-exited PIDs, and `SIGTERM`-resistant processes (`SIGKILL` escalation) without panicking or failing workspace deletion
+- [x] A-014 R5: Same-origin path-traversal attempts (e.g., `/present/../grid/ws_1`) and absolute same-origin URLs (`http://<origin>/grid/ws_1`) are normalized and rejected cleanly without mounting an `<iframe>`
+- [x] A-015 R6: `MuxManager.Stop` handles missing `hexomuxd.pid`, already-exited PIDs, and `SIGTERM`-resistant processes (`SIGKILL` escalation) without panicking or failing workspace deletion
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: Frontend uses TypeScript type narrowing (no unsafe `as` casts), Go uses `exec.CommandContext` / explicit validation (`ValidateMuxID`) with no shell strings, and comments state invariants rather than narrating lines
-- [ ] A-017 No unnecessary duplication: Existing helpers (`isAllowedUrl`, `toProxySrc`, `GridStreamHandle.setPriority`, `hexomux.ValidateMuxID`) are reused cleanly
-- [ ] A-018 Verification hygiene: All tests and Playwright runs execute exclusively via `just` recipes on the isolated worktree rig within the Constitution § Fast Feedback time budget
+- [x] A-016 Pattern consistency: Frontend uses TypeScript type narrowing (no unsafe `as` casts), Go uses `exec.CommandContext` / explicit validation (`ValidateMuxID`) with no shell strings, and comments state invariants rather than narrating lines
+- [x] A-017 No unnecessary duplication: Existing helpers (`isAllowedUrl`, `toProxySrc`, `GridStreamHandle.setPriority`, `hexomux.ValidateMuxID`) are reused cleanly
+- [x] A-018 Verification hygiene: All tests and Playwright runs execute exclusively via `just` recipes on the isolated worktree rig within the Constitution § Fast Feedback time budget
 
 ### Security
 
-- [ ] A-019 R5: Recursive same-origin SPA embedding in Grid webview tiles is blocked fail-closed for both interactive edits and persisted workspace documents
+- [x] A-019 R5: Recursive same-origin SPA embedding in Grid webview tiles is blocked fail-closed for both interactive edits and persisted workspace documents
 
 ## Notes
 
@@ -177,6 +177,12 @@ Measured on the isolated worktree rig (`RK_E2E_PERF=1 just test-e2e grid-termina
 | **V=16 active visible** | **After (`auto` → `canvas2d`)** | **0** | **82.1%** | **71.2%** | **0** | **33.4** | **52.7 / 121.3** |
 
 Unit verification (`grid-terminal.test.tsx`) confirms **0** React component re-renders of `<GridTerminal>` across 20 consecutive live `GRID_UPDATE` ticks.
+
+## Deletion Candidates
+
+- `app/frontend/src/components/grid-terminal/accessible-layer.tsx:25-26, 117-126` — Declarative `rows`/`maxVisibleRows` props and compatibility `useEffect` in `AccessibleTextLayer` are now unused by `<GridTerminal>` (retained only for legacy unit-test compatibility).
+- `app/backend/internal/gridstore/daemon.go:309-313` — `MuxManager.StopForTest(muxID)` is now a one-line wrapper over production `MuxManager.Stop(muxID)` (9 test call sites could call `_ = mgr.Stop(muxID)` directly if consolidated later).
+- `app/frontend/src/lib/hexomux/renderer/webgl2-backend.ts:199` — `WebGL2Backend.rendererInfo` public readonly field is populated on construction with no callers reading it (only `isSoftwareRenderer` is read by `GridRendererEngine`).
 
 ## Assumptions
 

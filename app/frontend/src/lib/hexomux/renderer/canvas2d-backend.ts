@@ -16,6 +16,8 @@ const UL_MASK =
   CellAttr.UnderlineDotted |
   CellAttr.UnderlineDashed;
 
+const MAX_COLOR_CSS_CACHE = 4096;
+
 function cssColorCached(
   cache: Map<number, string>,
   rgb: RGBTuple,
@@ -25,6 +27,9 @@ function cssColorCached(
   const key = ((rgb.r & 0xff) << 24) | ((rgb.g & 0xff) << 16) | ((rgb.b & 0xff) << 8) | alphaKey;
   let s = cache.get(key);
   if (s === undefined) {
+    if (cache.size >= MAX_COLOR_CSS_CACHE) {
+      cache.clear();
+    }
     s = rgbToCss(rgb, alpha);
     cache.set(key, s);
   }
@@ -355,6 +360,9 @@ export class Canvas2DBackend implements RendererBackend {
               ctx.beginPath();
               ctx.rect(x, y, cellW, ch);
               ctx.clip();
+              if (supportsLetterSpacing && lastLetterSpacing !== "0px") {
+                (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0px";
+              }
               if (lastFont !== targetFont) {
                 ctx.font = targetFont;
               }
