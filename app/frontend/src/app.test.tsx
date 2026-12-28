@@ -4056,7 +4056,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     expect(openSpy).not.toHaveBeenCalled();
   });
 
-  it("navigates in-app via TanStack Router for same-origin /workspace, /grid, /plan, and /board terminal links without opening a Web Tile", async () => {
+  it("navigates in-app via TanStack Router for same-origin /workspace, /grid, and /plan terminal links without opening a Web Tile", async () => {
     const tabId = "tab_01JH8888888888888888888888";
     const sfcId = "sfc_01JH9999999999999999999999";
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
@@ -4094,7 +4094,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
       expect(router.state.location.hash).toBe("webview");
     });
 
-    // Other same-origin SPA routes (/plan/..., /board/...) navigate in-app preserving search params
+    // Other same-origin SPA routes (/plan/...) navigate in-app preserving search params
     act(() => {
       dispatchTerminalLink({
         uri: `${window.location.origin}/plan/a8be2eda5241?settings=general`,
@@ -4107,19 +4107,6 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/plan/a8be2eda5241");
       expect(router.state.location.search).toMatchObject({ settings: "general" });
-    });
-
-    act(() => {
-      dispatchTerminalLink({
-        uri: `${window.location.origin}/board/ops`,
-        mode: "internal",
-        server: "",
-        windowId: "",
-      });
-    });
-
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/board/ops");
     });
 
     expect(apiSpies.addWebTab).not.toHaveBeenCalled();

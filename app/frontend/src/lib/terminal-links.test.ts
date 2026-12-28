@@ -174,15 +174,6 @@ describe("classifyTerminalLink", () => {
       chip: "plan",
     });
 
-    expect(
-      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/board/ops", selfOrigins),
-    ).toMatchObject({
-      kind: "app-route",
-      segment: "board",
-      pathname: "/board/ops",
-      chip: "board",
-    });
-
     expect(classifyTerminalLink("http://127.0.0.1:6123/", selfOrigins)).toMatchObject({
       kind: "app-route",
       segment: "",

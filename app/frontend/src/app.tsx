@@ -421,18 +421,6 @@ function navigateToClassifiedSpaRoute(
         void navigateFn({ to: "/", search, hash });
       }
       return;
-    case "board":
-      if (segs.length >= 2) {
-        void navigateFn({
-          to: "/board/$name",
-          params: { name: safeDecodeRouteSegment(segs[1]) },
-          search,
-          hash,
-        });
-      } else {
-        void navigateFn({ to: "/", search, hash });
-      }
-      return;
   }
 }
 

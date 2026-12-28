@@ -447,7 +447,7 @@ const ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE =
 const GRID_WEBVIEW_SELF_EMBED_REASON =
   "Cannot embed HexoKit app routes inside a webview; same-origin URLs must use /present/, /proxy/, /files/, or /api/plans/<id>/artifacts/";
 
-export type SpaRouteFirstSegment = "" | "workspace" | "grid" | "plan" | "board";
+export type SpaRouteFirstSegment = "" | "workspace" | "grid" | "plan";
 export type HostWebTileContentSegment = "present" | "proxy" | "files" | "plan-artifact";
 
 export type SameOriginPathClassification =
@@ -508,7 +508,6 @@ function asSpaRouteSegment(seg: string): SpaRouteFirstSegment | null {
     case "workspace":
     case "grid":
     case "plan":
-    case "board":
       return seg;
     default:
       return null;
@@ -567,7 +566,7 @@ function classifyNormalizedPath(normalizedPath: string): SameOriginPathClassific
 
 /**
  * Normalize and classify a same-origin pathname strictly by its first segment:
- * - Internal SPA routes (TanStack Router): `/`, `/workspace/...`, `/grid/...`, `/plan/...`, `/board/...`
+ * - Internal SPA routes (TanStack Router): `/`, `/workspace/...`, `/grid/...`, `/plan/...`
  * - Host-served Web Tile content (Go handlers): `/present/...`, `/proxy/...`, `/files/...`, `/api/plans/<id>/artifacts/...`
  * - Everything else (including backslashes, malformed percent-encoding, decoded `//` host shifts,
  *   `/api/*`, `/ws/*`, unknown roots): `same-origin-blocked`

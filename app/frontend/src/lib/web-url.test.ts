@@ -675,7 +675,6 @@ describe("first-segment Router vs Web Tile URL classification", () => {
       ["/grid", "grid"],
       ["/grid/alpha/tab_01JH8888888888888888888888", "grid"],
       ["/plan/a8be2eda5241?tab=graph", "plan"],
-      ["/board/ops", "board"],
     ];
     for (const [input, wantSegment] of cases) {
       const res = classifyUrlTarget(input, [CANON_ORIGIN, SELF_ORIGIN]);
