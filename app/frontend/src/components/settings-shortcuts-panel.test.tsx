@@ -49,13 +49,13 @@ describe("SettingsShortcutsPanel", () => {
     // TMUX joined as the merged read-only section)
     expect(screen.getByText("GLOBAL")).toBeInTheDocument();
     expect(screen.getByText("TERMINAL")).toBeInTheDocument();
-    expect(screen.getByText("BOARD")).toBeInTheDocument();
     expect(screen.getByText("TMUX")).toBeInTheDocument();
+    expect(screen.queryByText("BOARD")).toBeNull();
     expect(screen.queryByText("SHELL — DESKTOP APP")).toBeNull();
     // Starter rows
     expect(screen.getByText("New group")).toBeInTheDocument();
     expect(screen.getByText("Next tab")).toBeInTheDocument();
-    // Scope badges (terminal + board rows carry pills)
+    // Scope badges (terminal rows carry pills)
     expect(screen.getAllByText("terminal").length).toBeGreaterThan(0);
     // Locked shell rows (accelerators owned by the shell menu)
     expect(screen.getByText("Switch to host 1–9").closest("[data-setting-scope]")).toBeNull();
@@ -84,7 +84,7 @@ describe("SettingsShortcutsPanel", () => {
     });
     expect(screen.getByText("Next waiting agent")).toBeInTheDocument();
     expect(screen.queryByText("New group")).toBeNull();
-    expect(screen.queryByText("BOARD")).toBeNull();
+    expect(screen.queryByText("TERMINAL")).toBeNull();
   });
 
   it("toggles keycap platform rendering (macOS ↔ Win·Linux)", () => {
@@ -287,9 +287,10 @@ describe("SettingsShortcutsPanel merged view (260801-sm6g)", () => {
   it("renders the sticky jump-nav chips for every section", () => {
     renderPanel();
     const nav = screen.getByTestId("shortcuts-jump-nav");
-    for (const label of ["key map", "global", "terminal", "board", "tmux"]) {
+    for (const label of ["key map", "global", "terminal", "tmux"]) {
       expect(within(nav).getByText(label)).toBeInTheDocument();
     }
+    expect(within(nav).queryByText("board")).toBeNull();
     // No custom section on the bare mount (no macros, no paletteTargets).
     expect(within(nav).queryByText("custom")).toBeNull();
   });
@@ -308,9 +309,9 @@ describe("SettingsShortcutsPanel merged view (260801-sm6g)", () => {
     expect(globalChip.textContent).toBe("global1");
     expect(globalChip.className).not.toContain("opacity-40");
     // Zero-hit sections dim their chips.
-    const boardChip = within(nav).getByText("board").closest("button")!;
-    expect(boardChip.textContent).toBe("board0");
-    expect(boardChip.className).toContain("opacity-40");
+    const terminalChip = within(nav).getByText("terminal").closest("button")!;
+    expect(terminalChip.textContent).toBe("terminal0");
+    expect(terminalChip.className).toContain("opacity-40");
     // Clearing the filter restores the map and drops the counts.
     fireEvent.change(screen.getByLabelText("Filter shortcuts"), { target: { value: "" } });
     expect(screen.getByText(/Holding/)).toBeInTheDocument();

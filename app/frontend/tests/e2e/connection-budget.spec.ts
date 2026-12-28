@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { isTerminalsSocket, pinWindow } from "./_boards";
+import { isTerminalsSocket } from "./_harness";
 import { READY_TIMEOUT, connectedIndicator, gotoServerReady, gotoWindow } from "./_ready";
 import { TMUX_SERVER, createSession, killSession, listWindows } from "./_tmux";
 
@@ -9,7 +9,7 @@ import { TMUX_SERVER, createSession, killSession, listWindows } from "./_tmux";
 // host-metrics ride `/ws/state`, and ALL terminal pane relays ride
 // `/ws/terminals`. NO route holds an SSE anymore. This spec asserts the
 // user-facing budget invariant across every route type (Host, Workspace,
-// Terminal, Board): a tab holds AT MOST two rk WebSockets
+// Terminal): a tab holds AT MOST two rk WebSockets
 // total — exactly one `/ws/state` plus (only on routes with live panes)
 // exactly one `/ws/terminals` — and ZERO `text/event-stream` responses from rk
 // endpoints (the Vite HMR WS is excluded by URL). An established WebSocket
@@ -153,48 +153,5 @@ test.describe("Connection budget — 2 muxed WS (state + terminals), zero SSE", 
     await expect.poll(() => c.stateSocketCount(), { timeout: 5_000 }).toBe(1);
     await expect.poll(() => c.terminalsSocketCount(), { timeout: 5_000 }).toBe(1);
     expect(c.eventStreamUrls(), "no text/event-stream responses").toEqual([]);
-  });
-
-  /**
-   * Proves: the board route — historically the pool-starvation hotspot, because
-   * it attaches every contributing tmux server AND held one relay socket per
-   * pane — now subscribes to all servers over the SINGLE state socket AND muxes
-   * every pane's terminal I/O over the SINGLE terminals socket, so the total is
-   * still exactly two rk WebSockets regardless of pane count, with zero SSE.
-   *
-   * Steps:
-   * 1. Pin the session's first window to a fresh board via
-   *    `POST /api/boards/{name}/pin`.
-   * 2. Install the counters, `goto('/board/${board}')`.
-   * 3. Wait for the Connected dot; poll state-socket count === 1 AND
-   *    terminals-socket count === 1; assert no `text/event-stream` responses.
-   * 4. Unpin the window (cleanup), in a `finally`.
-   */
-  test("a Board route (/board/$name) holds exactly 2 WS (state + terminals) and zero SSE", async ({ page, request }) => {
-    test.setTimeout(40_000);
-    const board = `cb-board-${Date.now().toString().slice(-6)}`;
-    // Pin the session's first window to a board so the board route has content.
-    const windowId = listWindows(TEST_SESSION)[0]?.windowId;
-    await pinWindow(request, board, TMUX_SERVER, windowId!);
-
-    try {
-      const c = installCounters(page);
-      await page.goto(`/board/${board}`, { waitUntil: "domcontentloaded" });
-      await expect(connectedIndicator(page)).toBeVisible({ timeout: READY_TIMEOUT });
-      // The board attaches every contributing server's STATE over the SINGLE
-      // state socket AND every live pane's terminal I/O over the SINGLE
-      // terminals mux (this is the exact pool-starvation case the effort fixes)
-      // — still exactly two rk WebSockets total, regardless of pane count.
-      await expect.poll(() => c.stateSocketCount(), { timeout: 5_000 }).toBe(1);
-      await expect.poll(() => c.terminalsSocketCount(), { timeout: 5_000 }).toBe(1);
-      expect(c.eventStreamUrls(), "no text/event-stream responses").toEqual([]);
-    } finally {
-      // Best-effort cleanup — deliberately NOT ok-asserted: a throw from a
-      // `finally` block would REPLACE the try-block's in-flight exception,
-      // masking the socket-count diagnostic this test exists to surface.
-      await request.post(`/api/boards/${board}/unpin`, {
-        data: { server: TMUX_SERVER, windowId },
-      });
-    }
   });
 });

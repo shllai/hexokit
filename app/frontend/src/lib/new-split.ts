@@ -59,7 +59,7 @@ export type NewSplitSection = {
 };
 
 /** The workspace/group the menu's results land in. `group` is null when the
- *  route has none (server route; an empty board). */
+ *  route has none (server route). */
 export type NewSplitTarget = { server: string; group: string | null };
 
 const WORKSPACE_ROW: NewSplitRow = {
@@ -76,7 +76,7 @@ export function newSplitSections(mode: TopBarMode, target: NewSplitTarget): NewS
   if (server === DAEMON_SERVER) {
     return [{ rows: [WORKSPACE_ROW] }];
   }
-  if ((mode === "terminal" || mode === "board") && server && group) {
+  if (mode === "terminal" && server && group) {
     sections.push({
       header: `IN ${server} › ${group}`,
       rows: [
@@ -96,7 +96,7 @@ export function newSplitSections(mode: TopBarMode, target: NewSplitTarget): NewS
       rows: [
         WORKSPACE_ROW,
         {
-          actionId: mode === "board" ? "create-session-instant" : "create-session",
+          actionId: "create-session",
           label: "New group",
           glyph: "▤",
         },
@@ -116,7 +116,7 @@ export function newSplitSections(mode: TopBarMode, target: NewSplitTarget): NewS
       header: `IN ${server}`,
       rows: [
         {
-          actionId: mode === "board" ? "create-session-instant" : "create-session",
+          actionId: "create-session",
           label: "New group",
           glyph: "▤",
         },

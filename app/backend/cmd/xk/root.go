@@ -107,7 +107,6 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newCodeCmd())
 	root.AddCommand(newPresentCmd())
 	root.AddCommand(newTabCmd())
-	root.AddCommand(newBoardCmd())
 	root.AddCommand(newMuxCmd())
 	root.AddCommand(newGridCmd())
 	root.AddCommand(newCronCmd())

@@ -11,7 +11,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { BoardPage } from "@/components/board/board-page";
+import { NotFoundPage } from "@/router";
 import { CommandPalette, type PaletteAction } from "@/components/command-palette";
 import { canFixTabName } from "@/components/sidebar/row-flyout-card";
 import {
@@ -225,14 +225,6 @@ vi.mock("@/api/client", async (importOriginal) => {
     selectPane: (...args: unknown[]) => apiSpies.selectPane(...args),
     openFileInCode: (...args: unknown[]) => apiSpies.openFileInCode(...args),
     postSettings: ok,
-  };
-});
-vi.mock("@/api/boards", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/api/boards")>();
-  return {
-    ...mod,
-    listBoards: () => Promise.resolve([]),
-    getBoard: () => Promise.resolve([]),
   };
 });
 
@@ -1515,7 +1507,7 @@ describe("desktop operator route and role boards", () => {
     );
   }
 
-  const opRootRoute = createRootRoute({ component: OperatorRouteRoot });
+  const opRootRoute = createRootRoute({ component: OperatorRouteRoot, notFoundComponent: NotFoundPage });
   const opServerRoute = createRoute({
     getParentRoute: () => opRootRoute,
     path: "/$server",
@@ -1536,7 +1528,6 @@ describe("desktop operator route and role boards", () => {
   });
   const opRouteTree = opRootRoute.addChildren([
     opServerRoute.addChildren([opServerIndexRoute, opTerminalRoute]),
-    createRoute({ getParentRoute: () => opRootRoute, path: "/board/$name", component: BoardPage }),
   ]);
 
   function renderAt(entries: string[]) {
@@ -1564,7 +1555,11 @@ describe("desktop operator route and role boards", () => {
     localStorage.clear();
   });
 
-  it("renders NotFoundPage for retired role board routes /board/conductors and /board/operators", async () => {
+  it("renders NotFoundPage for retired board routes /board/work, /board/conductors, and /board/operators", async () => {
+    renderAt(["/board/work"]);
+    expect(await screen.findByText("Page not found")).toBeInTheDocument();
+
+    cleanup();
     renderAt(["/board/Conductors"]);
     expect(await screen.findByText("Page not found")).toBeInTheDocument();
 
@@ -3914,10 +3909,10 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
       id: "app-layout",
       component: AppLayout,
     });
-    const boardStubRoute = createRoute({
+    const hostStubRoute = createRoute({
       getParentRoute: () => appLayoutRoute,
-      path: "/board/$name",
-      component: () => <div data-testid="board-stub" />,
+      path: "/",
+      component: () => <div data-testid="host-stub" />,
     });
     const planStubRoute = createRoute({
       getParentRoute: () => appLayoutRoute,
@@ -3959,7 +3954,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     });
     const routeTree = rootRoute.addChildren([
       appLayoutRoute.addChildren([
-        boardStubRoute,
+        hostStubRoute,
         planStubRoute,
         workspaceIndexStubRoute,
         workspaceStubRoute,
@@ -4205,10 +4200,10 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     );
   });
 
-  it("opens internal clicks from non-terminal routes (Boards/Quake) in the backing tab with a Show toast", async () => {
+  it("opens internal clicks from non-terminal routes (Quake) in the backing tab with a Show toast", async () => {
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
-    const { router } = TerminalLinkHarness({ initialEntry: "/board/ops" });
-    await waitFor(() => screen.getByTestId("board-stub"));
+    const { router } = TerminalLinkHarness({ initialEntry: "/" });
+    await waitFor(() => screen.getByTestId("host-stub"));
 
     act(() => {
       dispatchTerminalLink({
@@ -4363,9 +4358,9 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     });
   });
 
-  it("handles file links from non-terminal routes (Boards/Quake) with backing layout expansion and Show toast", async () => {
-    const { router } = TerminalLinkHarness({ initialEntry: "/board/ops" });
-    await waitFor(() => screen.getByTestId("board-stub"));
+  it("handles file links from non-terminal routes (Quake) with backing layout expansion and Show toast", async () => {
+    const { router } = TerminalLinkHarness({ initialEntry: "/" });
+    await waitFor(() => screen.getByTestId("host-stub"));
 
     act(() => {
       dispatchTerminalLink({

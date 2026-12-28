@@ -52,7 +52,6 @@ test.describe("canonical-tab-links web demo", () => {
     await page.route("**/api/windows/*/select*", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
     );
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
     );

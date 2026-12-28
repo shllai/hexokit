@@ -47,8 +47,6 @@ export type StateSocketMockOptions = {
   announcements?: unknown;
   /** Optional server-order slot ({order:[...]}) delivered on hello. */
   serverOrder?: unknown;
-  /** Optional board-order slot ({order:[...]}) delivered on hello. */
-  boardOrder?: unknown;
   /** Optional gui slot (the `gui` StreamEntry list) delivered as a `gui`
    *  global on hello — beside the backend's cached-gui replay. Flip it
    *  mid-test with `emitGui`. */
@@ -105,7 +103,7 @@ export function emitSessions(server: string, sessionsJson: string): void {
 
 /** Install a `/ws/state` mock speaking the state-socket protocol. Call before
  *  `page.goto`. Returns nothing — specs drive the UI via the delivered payloads.
- *  (Live-event specs — server-reorder, board-reorder, board-list-reorder — run
+ *  (Live-event specs — e.g. server-reorder — run
  *  against the real backend instead of this mock.) */
 export async function mockStateSocket(page: Page, opts: StateSocketMockOptions = {}): Promise<void> {
   await page.routeWebSocket(/\/ws\/state/, (ws) => {
@@ -129,7 +127,6 @@ export async function mockStateSocket(page: Page, opts: StateSocketMockOptions =
           if (opts.metrics !== undefined) emitGlobal("metrics", opts.metrics);
           if (opts.services !== undefined) emitGlobal("services", opts.services);
           if (opts.serverOrder !== undefined) emitGlobal("server-order", opts.serverOrder);
-          if (opts.boardOrder !== undefined) emitGlobal("board-order", opts.boardOrder);
           if (opts.version !== undefined) emitGlobal("version", opts.version);
           if (opts.updateAvailable !== undefined) emitGlobal("update-available", opts.updateAvailable);
           if (opts.announcements !== undefined) emitGlobal("announcements", opts.announcements);

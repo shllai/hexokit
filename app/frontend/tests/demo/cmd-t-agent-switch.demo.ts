@@ -121,7 +121,6 @@ test.describe("cmd-t-agent-switch demo", () => {
 
     const forkUrls: string[] = [];
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
     );

@@ -51,10 +51,6 @@ type PRStatusSnapshotter interface {
 	Snapshot() map[string]prstatus.PRStatus
 }
 
-// boardEventName is the SSE event type for board-membership changes. Matches
-// the kebab-case convention established by `event: session-order`.
-const boardEventName = "board-changed"
-
 // metricsOnlyServer is the reserved client key for a server-neutral,
 // metrics-only SSE stream (opened with `?metrics=1`, no `server`). Such a
 // client wants ONLY the server-independent `event: metrics` broadcast — it has
@@ -65,18 +61,6 @@ const boardEventName = "board-changed"
 // attached servers. The leading NUL makes it impossible to collide with a real
 // tmux server name (validated to a safe charset by ValidateServerName).
 const metricsOnlyServer = "\x00metrics-only"
-
-// boardChangedPayload is the body of `event: board-changed` for explicit
-// pin/unpin/reorder mutations. Board membership changes only through these
-// mutations (each handler emits its own event), so there is no synthetic
-// cleanup or bootstrap variant.
-type boardChangedPayload struct {
-	Board    string `json:"board"`
-	Change   string `json:"change"` // "pin" | "unpin" | "reorder"
-	Server   string `json:"server"`
-	WindowID string `json:"windowId,omitempty"`
-	OrderKey string `json:"orderKey,omitempty"`
-}
 
 const (
 	// safetyPollInterval is the safety-net cadence for snapshot rebuilds
@@ -282,12 +266,6 @@ type sseHub struct {
 	// EVERY client (incl. the `?metrics=1` metrics-only stream) and replayed on
 	// connect — mirroring cachedMetricsJSON / cachedServicesJSON.
 	cachedServerOrderJSON string
-	// cachedBoardOrderJSON is the latest server-global `event: board-order`
-	// payload. Like cachedServerOrderJSON, board display order is a HOST-global
-	// concern (a board is an emergent cross-server aggregate), so it is a single
-	// slot fanned to EVERY client (incl. the `?metrics=1` metrics-only stream)
-	// and replayed on connect — NOT the per-server `board-changed` event.
-	cachedBoardOrderJSON string
 	// cachedVersionJSON is the server-global `event: version` payload — the
 	// running daemon version. It is set ONCE from SetVersion (the version cannot
 	// change for the process lifetime), so unlike the order slots there is no
@@ -1194,7 +1172,7 @@ func (h *sseHub) guiLockedState() bool {
 // replayGlobalSlots sends the cached host-global slots to a state-socket
 // connection ONCE, right after hello. This is the state-socket counterpart of
 // the per-connect global delivery the old SSE addClient performed. Ordering
-// mirrors the historical order (metrics → services → server-order → board-order
+// mirrors the historical order (metrics → services → server-order
 // → version → update-available → announcements); each is skipped when empty.
 func (h *sseHub) replayGlobalSlots(sc *stateConn) {
 	h.mu.Lock()
@@ -1219,9 +1197,6 @@ func (h *sseHub) replayGlobalSlots(sc *stateConn) {
 	}
 	if h.cachedServerOrderJSON != "" {
 		h.sendConnLocked(sc, hubEvent{kind: kindGlobal, typ: "server-order", data: h.cachedServerOrderJSON})
-	}
-	if h.cachedBoardOrderJSON != "" {
-		h.sendConnLocked(sc, hubEvent{kind: kindGlobal, typ: "board-order", data: h.cachedBoardOrderJSON})
 	}
 	if h.cachedVersionJSON != "" {
 		h.sendConnLocked(sc, hubEvent{kind: kindGlobal, typ: "version", data: h.cachedVersionJSON})
@@ -1534,39 +1509,6 @@ func (h *sseHub) broadcastServerOrder(order []string) {
 	h.broadcastGlobalLocked(ev)
 }
 
-// broadcastBoardOrder pushes a server-global `event: board-order` to EVERY
-// connected client across every server key (including the `?metrics=1`
-// metrics-only stream) and caches the payload so future clients receive it on
-// connect. Board display order is a HOST-global concern — a board is an
-// emergent cross-server aggregate with no owning tmux server — so this fans out
-// to all clients like broadcastServerOrder, NOT to one server's clients like
-// broadcastBoardChanged.
-//
-// nil order is normalized to an empty slice so the cached JSON is always "[]"
-// rather than "null".
-func (h *sseHub) broadcastBoardOrder(order []string) {
-	if order == nil {
-		order = []string{}
-	}
-	payload := struct {
-		Order []string `json:"order"`
-	}{Order: order}
-	jsonBytes, err := json.Marshal(payload)
-	if err != nil {
-		slog.Warn("board-order broadcast marshal failed", "err", err)
-		return
-	}
-	jsonStr := string(jsonBytes)
-
-	// Rendered before the lock — see broadcastSessionOrder.
-	ev := preRendered(hubEvent{kind: kindGlobal, typ: "board-order", data: jsonStr})
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.cachedBoardOrderJSON = jsonStr
-	h.broadcastGlobalLocked(ev)
-}
-
 // setVersion seeds the server-global `event: version` cached slot with the
 // running daemon version, a per-process boot identity, and the brew-install
 // flag. Called once at startup via Server.SetVersion. The version cannot change
@@ -1659,7 +1601,7 @@ func buildUpdateAvailablePayload(verdict updatecheck.Result) updateAvailablePayl
 // metrics-only stream) and caches the payload so future clients receive it on
 // connect. A pending update is a HOST-global concern (the daemon is one process
 // regardless of how many tmux servers a client views), so this fans out to all
-// clients like broadcastServerOrder/broadcastBoardOrder, NOT to one server's
+// clients like broadcastServerOrder, NOT to one server's
 // clients. Invoked from the updatecheck OnQualify callback wired in serve.go.
 //
 // The payload carries the FULL per-tool verdict list (updateAvailable +
@@ -1768,10 +1710,9 @@ func (h *sseHub) broadcastOpenURL(notice openURLNotice) bool {
 // completed — you're current" so the PANE-header refresh button can clear its
 // spinner (which spins click→event, not click→POST). A manual refresh is a
 // HOST-global concern (both PR pollers are process-wide, not per-`?server=`), so
-// this fans out to all clients like broadcastServerOrder/broadcastUpdateAvailable,
-// NOT to one server's clients like broadcastBoardChanged.
+// this fans out to all clients like broadcastServerOrder/broadcastUpdateAvailable.
 //
-// Broadcast-only: unlike server-order/board-order/update-available there is NO
+// Broadcast-only: unlike server-order/update-available there is NO
 // cached slot and NO replay-on-connect. Freshness for a late-connecting client
 // is surfaced independently by the StatusDotTip's "checked Xs ago" line
 // (PrFetchedAt), so a missed completion pulse loses nothing.
@@ -1845,28 +1786,6 @@ func (h *sseHub) notifyPlansChanged(slugs []string) {
 func (h *sseHub) broadcastGlobalLocked(ev hubEvent) {
 	for sc := range h.stateConns {
 		h.sendConnLocked(sc, ev)
-	}
-}
-
-// broadcastBoardChanged pushes a board-changed event to every client
-// connected for the supplied server. The payload is rendered as JSON and
-// emitted using the shared SSE envelope. No payload caching is performed:
-// board membership changes only through the explicit pin/unpin/reorder
-// handlers (each emits its own event), and a killed pinned window drops out
-// of the next live ListBoardEntries read — there is no snapshot to cache.
-func (h *sseHub) broadcastBoardChanged(server string, payload boardChangedPayload) {
-	jsonBytes, err := json.Marshal(payload)
-	if err != nil {
-		slog.Warn("board-changed broadcast marshal failed", "err", err, "server", server)
-		return
-	}
-	// Rendered before the lock — see broadcastSessionOrder.
-	ev := preRendered(hubEvent{kind: kindServer, typ: boardEventName, key: server, data: string(jsonBytes)})
-
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, c := range h.clients[server] {
-		h.sendLocked(c, ev)
 	}
 }
 
@@ -2644,16 +2563,9 @@ func (h *sseHub) pollServerUnit(ctx context.Context, server string, invalidateCa
 
 	h.bootstrapSessionOrder(ctx, server)
 
-	// Board membership changes are surfaced only via the explicit
-	// pin/unpin/reorder handlers (each emits its own board-changed
-	// event). Under the link-based model a killed pinned window's pin-session simply
-	// drops out of the next ListBoardEntries read — the frontend's
-	// refetch on the session-list change picks it up — so there is no
-	// eager board-cleanup diff and no first-poll bootstrap broadcast.
-
 	// Real-session disappearance logging (observability only — no
 	// behavior change). run-kit audit-logs every session IT kills
-	// (board pin-session teardown on unpin, explicit kill-session), but
+	// (explicit kill-session), but
 	// a real user session can vanish OUTSIDE that path — a shell exiting,
 	// an external `tmux kill-session`, an OOM kill, or a server collapsing
 	// to zero under `exit-empty`. When that happens today the logs go

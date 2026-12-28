@@ -56,7 +56,7 @@ export type BindingTier = "shifted" | "cmd" | "ctrl" | "optcmd";
 /** Where a binding applies. Descriptive (overlay badges + conflict scoping);
  *  actual applicability is handler presence at each dispatcher mount. The
  *  `sidebar` value is schema-reserved (no v1 binding uses it). */
-export type BindingScope = "global" | "terminal" | "board" | "sidebar";
+export type BindingScope = "global" | "terminal" | "sidebar";
 
 /** `builtin` = the shipped registry actions; `macro` = user-defined macro
  *  bindings over riff presets / palette actions (260730-hbyh — model in
@@ -411,8 +411,6 @@ export const DEFAULT_BINDINGS: readonly KeyBinding[] = [
   // conflict — see `findConflicts`). While latched it is the ONE chord the web
   // tile still reclaims, so it is the keyboard route back.
   { actionId: "web-capture-toggle", code: "KeyG", tier: "shifted", scope: "terminal", kind: "builtin", label: "Keyboard capture", description: "hand every chord to the web page", mapLabel: "capture", ignoreInputs: true, webOnly: true },
-  { actionId: "board-cycle-next", code: "BracketRight", tier: "cmd", scope: "board", kind: "builtin", label: "Cycle pane focus →" },
-  { actionId: "board-cycle-prev", code: "BracketLeft", tier: "cmd", scope: "board", kind: "builtin", label: "Cycle pane focus ←" },
 ];
 
 // ── claimed keys ────────────────────────────────────────────────────────────
@@ -609,11 +607,7 @@ export function matchesCombo(
 /**
  * Every enabled binding matching the event on `platform`, SCOPED-BEATS-GLOBAL
  * ordered: non-global scopes first, registry order within each class.
- * On macOS the board pane-cycle pair and the global back/forward share the
- * ⌘[/⌘] combos by design — the dispatcher walks this list and fires the
- * first match that has a handler at its mount, so the board route keeps
- * pane-cycle while every other route gets history navigation. A scoped/global
- * shadow is precedence, not a conflict (see `findConflicts`).
+ * A scoped/global shadow is precedence, not a conflict (see `findConflicts`).
  */
 export function findMatches(
   e: ChordEvent,
@@ -767,6 +761,8 @@ export function parseOverrides(raw: string | null): BindingOverrides {
   delete overrides["operator-console"];
   delete overrides["board-switch-conductors"];
   delete overrides["board-switch-operators"];
+  delete overrides["board-cycle-next"];
+  delete overrides["board-cycle-prev"];
   return overrides;
 }
 
@@ -866,7 +862,7 @@ export function resolveBindings(
 // ── conflicts ───────────────────────────────────────────────────────────────
 
 /** Whether two binding scopes can be live at the same time. `global` overlaps
- *  everything; equal scopes overlap; `terminal`/`board` routes never co-mount. */
+ *  everything; equal scopes overlap; `terminal`/`sidebar` are disjoint. */
 export function scopesOverlap(a: BindingScope, b: BindingScope): boolean {
   return a === b || a === "global" || b === "global";
 }
@@ -913,8 +909,7 @@ function surfaceGate(b: EffectiveBinding): "tty" | "web" | "gui" | null {
  * `tiersCollide`), and their scopes are EQUAL. A same-combo global↔scoped pair
  * is a SHADOW, not a conflict: dispatch is scoped-beats-global (`findMatches`),
  * so both stay functional — the scoped one wins on its route, the global one
- * everywhere else (the mac default map ships exactly this shape: board ⌘[/⌘]
- * shadowing back/forward). Consumed by tests asserting the defaults are clean
+ * everywhere else. Consumed by tests asserting the defaults are clean
  * (the capture UI's steal warning does its own single-victim overlap check in
  * `applyCapture`).
  */

@@ -41,7 +41,7 @@ test.describe("Workspace tab landing & Host Overview sidebar", () => {
 
   /**
    * Proves: Host Overview (`/`) mounts the persistent sidebar, orders
-   * Workspaces above Boards, Host Health, and Services, shows group/tab counts
+   * Workspaces above Host Health and Services, shows group/tab counts
    * on workspace tiles, and clicking an unvisited workspace tile lands directly
    * in its live tab (`/$server/$window`).
    *
@@ -49,8 +49,8 @@ test.describe("Workspace tab landing & Host Overview sidebar", () => {
    * 1. Start a fresh tmux workspace `WS_A` that this browser has never visited.
    * 2. Open `/` at desktop width; assert the sidebar `<aside>` and top-bar
    *    sidebar toggle are visible.
-   * 3. Assert the zone heading order places `Workspaces` ahead of `Boards`,
-   *    `Host Health`, and `Services`.
+   * 3. Assert the zone heading order places `Workspaces` ahead of
+   *    `Host Health` and `Services`, and no `Boards` heading exists.
    * 4. Click `WS_A`'s tile in the `Workspaces` region and assert the URL lands
    *    directly on `/{WS_A}/{N}` (not bare `/{WS_A}`).
    */
@@ -66,12 +66,11 @@ test.describe("Workspace tab landing & Host Overview sidebar", () => {
 
     const h2Texts = await page.locator("h2").allTextContents();
     const wsIdx = h2Texts.indexOf("Workspaces");
-    const boardsIdx = h2Texts.indexOf("Boards");
     const healthIdx = h2Texts.indexOf("Host Health");
     const servicesIdx = h2Texts.indexOf("Services");
     expect(wsIdx).toBeGreaterThanOrEqual(0);
-    expect(boardsIdx).toBeGreaterThan(wsIdx);
-    expect(healthIdx).toBeGreaterThan(boardsIdx);
+    expect(h2Texts.indexOf("Boards")).toBe(-1);
+    expect(healthIdx).toBeGreaterThan(wsIdx);
     expect(servicesIdx).toBeGreaterThan(healthIdx);
 
     const workspacesZone = page.getByRole("region", { name: "Workspaces" });

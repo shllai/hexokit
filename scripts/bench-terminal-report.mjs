@@ -106,7 +106,6 @@ export function buildSchemaV1({ browser = null, goText = "", meta = {} } = {}) {
     "echo_under_flood_ms",
     "flood_cat_20mb",
     "flood_tui_5s",
-    "board_scale",
   ];
   for (const key of knownKeys) {
     if (browserMetrics[key] !== undefined && browserMetrics[key] !== null) {
@@ -278,45 +277,6 @@ function collectMetricRows(afterMetrics = {}, beforeMetrics = null) {
     addNumRow("Flood 5s 60fps TUI main thread (%)", (m) => m?.flood_tui_5s?.main_thread_pct, 1);
     addNumRow("Flood 5s 60fps TUI long tasks", (m) => m?.flood_tui_5s?.long_tasks, 0);
     addNumRow("Flood 5s 60fps TUI rAF p99 (ms)", (m) => m?.flood_tui_5s?.raf_p99_ms, 1);
-  }
-
-  if (has("board_scale")) {
-    const afterBoard = new Map((afterMetrics.board_scale ?? []).map((b) => [b.panes, b]));
-    const beforeBoard = new Map((beforeMetrics?.board_scale ?? []).map((b) => [b.panes, b]));
-    const paneCounts = [...new Set([...afterBoard.keys(), ...beforeBoard.keys()])].sort(
-      (a, b) => a - b,
-    );
-    for (const panes of paneCounts) {
-      const a = afterBoard.get(panes);
-      const b = beforeBoard.get(panes);
-      const getA = (fn) => (a ? fn(a) : undefined);
-      const getB = (fn) => (b ? fn(b) : undefined);
-      const pushBoard = (suffix, fn, decimals = 1) => {
-        const av = getA(fn);
-        const bv = beforeMetrics ? getB(fn) : undefined;
-        rows.push({
-          label: `Board ${panes}p ${suffix}`,
-          before: formatNum(bv, decimals),
-          after: formatNum(av, decimals),
-          delta: formatDelta(bv, av, decimals),
-        });
-      };
-      pushBoard("paint-all (ms)", (x) => x.paint_all_ms, 0);
-      pushBoard("daemon RSS (MB)", (x) => x.daemon_rss_mb, 1);
-      pushBoard("attach procs", (x) => x.attach_procs, 0);
-      pushBoard("PTY FDs", (x) => x.pty_fds, 0);
-      pushBoard("renderer CPU (%)", (x) => x.renderer_cpu_pct, 1);
-      const fmtRenderers = (x) =>
-        x && typeof x.webgl_count === "number" && typeof x.dom_fallback_count === "number"
-          ? `${x.webgl_count} / ${x.dom_fallback_count}`
-          : "—";
-      rows.push({
-        label: `Board ${panes}p WebGL / DOM`,
-        before: fmtRenderers(b),
-        after: fmtRenderers(a),
-        delta: "—",
-      });
-    }
   }
 
   if (has("go_bench")) {

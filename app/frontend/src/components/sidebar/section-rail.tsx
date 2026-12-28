@@ -12,7 +12,6 @@ import {
   type SidebarSection,
 } from "@/hooks/use-sidebar-sections";
 import {
-  BoardsSectionIcon,
   GearIcon,
   HostSectionIcon,
   PaneSectionIcon,
@@ -21,7 +20,6 @@ import {
 
 const SECTION_ICONS: Record<SidebarSection, ComponentType<{ size?: number }>> = {
   plans: PlansSectionIcon,
-  boards: BoardsSectionIcon,
   pane: PaneSectionIcon,
   host: HostSectionIcon,
 };

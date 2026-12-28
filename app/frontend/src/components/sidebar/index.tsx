@@ -40,7 +40,6 @@ import { openTabSeed, parseDragSelectionKeys, rangeBetween, selectionKey as wind
 import { executeSelectionMove } from "@/lib/palette/selection";
 import { EMPTY_SIDEBAR_SPLIT_STATE, type SidebarSplitState } from "@/lib/sidebar-split";
 import { useWindowRename } from "@/hooks/use-window-rename";
-import { useWindowPins } from "@/hooks/use-window-pins";
 import { readStoredServer } from "@/hooks/use-sessions-scope";
 import { useWorkspaceFilter, useWorkFilterOpen } from "@/hooks/use-workspace-filter";
 import { useSidebarSectionVisible } from "@/hooks/use-sidebar-sections";
@@ -50,12 +49,11 @@ import { useScrollEdgeFade } from "@/hooks/use-scroll-edge-fade";
 import { saveWorkspaceColor, useWorkspaceColors } from "@/hooks/use-workspace-colors";
 import { registerServerSectionToggler, registerSidebarRowFocuser, restoreWindowFocus } from "@/lib/sidebar-events";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
-import { useActiveBoardName } from "@/hooks/use-active-board";
 import { useMergedSessions } from "@/contexts/optimistic-context";
 import { countWaitingInSessions } from "@/lib/waiting";
 import { deriveEffectiveSessionOrder } from "@/lib/palette/move";
 import { readLastWindow, resolveServerLandingWindow } from "@/lib/last-window-per-server";
-import { BoardsSection, WINDOW_DRAG_MIME } from "./boards-section";
+import { WINDOW_DRAG_MIME } from "@/lib/drag-image";
 import { PlansSection } from "./plans-section";
 import { SectionRail } from "./section-rail";
 import { HostPanel } from "./host-panel";
@@ -616,24 +614,6 @@ export function Sidebar({
 
   const { markKilled, unmarkKilled, markRenamed, unmarkRenamed } = useOptimisticContext();
 
-  // Boards integration: aggregate pin map across all servers + boards.
-  const { boards: allBoards, pinnedSet, pinnedToBoard, boardForWindow, isLoading: boardsLoading } = useWindowPins();
-  const activeBoardName = useActiveBoardName();
-  const isPinnedToActiveBoardFor = useCallback(
-    (winServer: string, windowId: string) => {
-      if (!activeBoardName) return false;
-      return pinnedToBoard(activeBoardName, winServer, windowId);
-    },
-    [activeBoardName, pinnedToBoard],
-  );
-  // Navigate to a board (co9z): the pinned-row indicator's navigation
-  // affordance. Stable identity so it does not churn ServerGroup's React.memo.
-  const onNavigateToBoard = useCallback(
-    (board: string) => {
-      navigate({ to: "/board/$name", params: { name: board } });
-    },
-    [navigate],
-  );
   const killWindowStore = useWindowStore((state) => state.killWindow);
   const restoreWindow = useWindowStore((state) => state.restoreWindow);
   const clearSession = useWindowStore((state) => state.clearSession);
@@ -958,13 +938,10 @@ export function Sidebar({
         ...(keys === null ? {} : { keys }),
       }),
     );
-    // Marker for foreign drop targets (sidebar board rows — drag-to-pin):
+    // Marker for foreign drop targets (split drop zones, compose strip):
     // dragover can only inspect types (payload is sealed until drop) and
     // application/json is too generic to gate on.
     e.dataTransfer.setData(WINDOW_DRAG_MIME, windowId);
-    // Widened from "move": pinning LINKS the window (dual presence), so board
-    // rows offer a copy cursor; "move" stays permitted for the reorder/move
-    // targets.
     e.dataTransfer.effectAllowed = "copyMove";
   }, []);
 
@@ -1205,7 +1182,6 @@ export function Sidebar({
   // optional sections. Read locally here — nothing threads through the memoized
   // ServerGroup/SessionRow/WindowRow tree (R6a untouched).
   const [plansSectionVisible] = useSidebarSectionVisible("plans");
-  const [boardsSectionVisible] = useSidebarSectionVisible("boards");
   const [paneSectionVisible] = useSidebarSectionVisible("pane");
   const [hostSectionVisible] = useSidebarSectionVisible("host");
   const { sidebarOpen } = useChromeState();
@@ -1214,10 +1190,7 @@ export function Sidebar({
     if (!isMobile || !sidebarOpen) return;
     // Scope to a WINDOW row: window rows live under a `[data-window-id]`
     // wrapper (window-row.tsx) and the selected row's button carries
-    // `aria-current="page"`. The active BoardsSection row also carries
-    // `aria-current="page"` and renders FIRST inside `<nav>`, but it has no
-    // `[data-window-id]` ancestor, so it is excluded — on board routes (no
-    // selected window) this no-ops and the trap's first-focus stands.
+    // `aria-current="page"`.
     const row = navRef.current?.querySelector<HTMLElement>('[data-window-id] [aria-current="page"]');
     if (!row) return; // fallback: trap's first-focusable focus stands
     // SF-4: sync the roving cursor to the row we focus so the `tabIndex=0`
@@ -1999,7 +1972,7 @@ export function Sidebar({
           selects by label and must stay unique on desktop. */}
       {isMobile && <SidebarBrand />}
 
-      {/* Plans — top-level bound + unbound Linear plans, above Boards. */}
+      {/* Plans — top-level bound + unbound Linear plans. */}
       {plansSectionVisible && (
         <PlansSection
           activePlanId={activePlanId}
@@ -2008,10 +1981,6 @@ export function Sidebar({
           onSidebarResizeStart={onSidebarResizeStart}
         />
       )}
-
-      {/* Boards — cross-server section, visibility-gated (default on; renders
-          an empty-state hint when no boards exist). */}
-      {boardsSectionVisible && <BoardsSection onSidebarResizeStart={onSidebarResizeStart} />}
 
       {/* WORK — unified Workspaces + Groups + Tabs tree with collapsible
           headerless multi-select workspace filter bar directly below header. */}
@@ -2179,13 +2148,6 @@ export function Sidebar({
                 dragSource={dragSource?.server === srvInfo.name ? dragSource : null}
                 dropTarget={dropTarget?.server === srvInfo.name ? dropTarget : null}
                 sessionDropTarget={sessionDropTarget?.server === srvInfo.name ? sessionDropTarget.session : null}
-                allBoards={allBoards}
-                boardsLoading={boardsLoading}
-                pinnedSet={pinnedSet}
-                pinnedToBoard={pinnedToBoard}
-                boardForWindow={boardForWindow}
-                isPinnedToActiveBoardFor={isPinnedToActiveBoardFor}
-                onNavigateToBoard={onNavigateToBoard}
                 collapsed={collapsed}
                 selectedWindows={selectedWindows}
                 onWindowRowClick={handleWindowRowClick}
@@ -2664,16 +2626,6 @@ type ServerGroupProps = {
   dropTarget: { server: string; session: string; index: number } | null;
   sessionDropTarget: string | null;
 
-  allBoards: ReturnType<typeof useWindowPins>["boards"];
-  boardsLoading: boolean;
-  pinnedSet: Set<string>;
-  pinnedToBoard: (board: string, server: string, windowId: string) => boolean;
-  /** Reverse lookup: the single board a window is pinned to (co9z), or undefined
-   *  if unpinned. Powers the pinned-row → board navigation affordance. Stable. */
-  boardForWindow: (server: string, windowId: string) => string | undefined;
-  isPinnedToActiveBoardFor: (winServer: string, windowId: string) => boolean;
-  /** Navigate to a board's route (`/board/{board}`). Stable identity. */
-  onNavigateToBoard: (board: string) => void;
   collapsed: Record<string, boolean>;
   /** The bulk multi-select (260807-nf9f), as composite `${server}:${windowId}`
    *  keys. A stable Set reference from the selection store — it changes identity
@@ -2800,13 +2752,6 @@ function ServerGroupInner(props: ServerGroupProps) {
     dragSource,
     dropTarget,
     sessionDropTarget,
-    allBoards,
-    boardsLoading,
-    pinnedSet,
-    pinnedToBoard,
-    boardForWindow,
-    isPinnedToActiveBoardFor,
-    onNavigateToBoard,
     collapsed,
     selectedWindows,
     onWindowRowClick,
@@ -3464,13 +3409,6 @@ function ServerGroupInner(props: ServerGroupProps) {
                             editingName={editingName}
                             inputRef={inputRef}
                             server={server}
-                            boards={allBoards}
-                            boardsLoading={boardsLoading}
-                            isPinnedToAny={!ghost && pinnedSet.has(`${server}:${win.windowId}`)}
-                            isPinnedToActiveBoard={!ghost && isPinnedToActiveBoardFor(server, win.windowId)}
-                            isPinnedToBoard={pinnedToBoard}
-                            pinnedBoard={ghost ? undefined : boardForWindow(server, win.windowId)}
-                            onNavigateToBoard={onNavigateToBoard}
                             tabIndex={rovingKey === winRowKey ? 0 : -1}
                             rowKey={winRowKey}
                             ariaLevel={2}
@@ -3544,17 +3482,14 @@ function ServerGroupInner(props: ServerGroupProps) {
 
 /** Memoized per-server group. An SSE session tick rebuilds the per-server data
  *  Maps in SessionContext, but `Sidebar` now passes every handler as a stable
- *  identity-arg `useCallback` and the context Map/array props (`rowTints`,
- *  `rowBorders`, `allBoards`, `pinnedSet`, `pinnedToBoard`,
- *  `isPinnedToActiveBoardFor`) are stable refs — so a tick on server B does not
+ *  identity-arg `useCallback` and the context Map props (`rowTints`,
+ *  `rowBorders`) are stable refs — so a tick on server B does not
  *  re-render server A's group at all. The header card's seam props
  *  ride the same contract: `onServerColorChange` is a stable identity-arg
  *  `useCallback` in `Sidebar` (shared with `ServerPanel`) and `onKillServer` is
- *  the Sidebar prop passed through unchanged — itself stabilized at BOTH
- *  parents as an identity-arg `useCallback` (`handleSidebarKillServer` in
- *  app.tsx and board-page.tsx), so the stability holds end-to-end from the
+ *  the Sidebar prop passed through unchanged — itself stabilized at the
+ *  parent as an identity-arg `useCallback` (`handleSidebarKillServer` in
+ *  app.tsx), so the stability holds end-to-end from the
  *  `setKillServerTarget` source. The group whose `rawSessions`/order/
- *  connection actually changed still re-renders (correct). (`boardsLoading` is a
- *  primitive that flips true→false once when the board list finishes loading —
- *  a legitimate one-time re-render of every group, not per-tick churn.) */
+ *  connection actually changed still re-renders (correct). */
 const ServerGroup = memo(ServerGroupInner);

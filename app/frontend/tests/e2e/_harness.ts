@@ -74,3 +74,16 @@ export function harnessPort(): number {
 export function harnessOrigin(): string {
   return `http://localhost:${harnessPort()}`;
 }
+
+/** Resolve the backend origin for raw `request`-fixture calls:
+ *  `baseURL ?? harnessOrigin()` — the harness-only E2E_PORT read and its
+ *  fail-closed sentinel fallback live here (never the ambient RK_PORT). */
+export function apiBase(baseURL: string | undefined): string {
+  return baseURL ?? harnessOrigin();
+}
+
+/** True for the terminals mux URL (`/ws/terminals`) — one socket per tab
+ *  carrying all pane streams. */
+export function isTerminalsSocket(url: string): boolean {
+  return /\/ws\/terminals(\?|$)/.test(url);
+}

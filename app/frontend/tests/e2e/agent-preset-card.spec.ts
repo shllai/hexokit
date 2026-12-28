@@ -62,7 +62,6 @@ async function mockBackend(page: Page, options: BackendOptions = {}) {
   const workspacePosts: Array<Record<string, unknown>> = [];
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/servers", (route) =>
     route.fulfill({
       json: [

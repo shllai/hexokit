@@ -57,8 +57,6 @@ let settingsSnapshot: Buffer | undefined;
 let settingsExisted = false;
 
 const TEST_SESSION = `e2e-settings-${Date.now()}`;
-// Board names are constrained to alphanumeric/-/_ — fresh per run.
-const BOARD_NAME = `set${Date.now().toString().slice(-6)}`;
 const TEST_INSTANCE_NAME = `e2e-name-${Date.now().toString().slice(-6)}`;
 
 async function openPaletteSettings(page: Page) {
@@ -400,80 +398,6 @@ test.describe("Settings dialog", () => {
     await page.keyboard.press("Enter");
     await expect(local).toHaveAttribute("aria-pressed", "false");
     await expect(dialog.locator("[data-setting-scope=host]").first()).toHaveCSS("opacity", "1");
-  });
-
-  /**
-   * Proves: the dialog is reachable on the board route — the whole point of
-   * the AppLayout mount, since `/board/$name` does not render AppShell and
-   * mounts its own palette (`boardRouteActions`) — and the BOARD shell's
-   * `shortcuts-overlay` chord handler resolves the same layout-global entry:
-   * ⇧Ctrl+/ switches the open dialog to the Shortcuts tab and re-firing
-   * closes it. On the sessionless board route the macro add flow stays gated
-   * off and the TMUX section renders its "No workspace running" empty
-   * state.
-   *
-   * Steps:
-   * 1. Read `win-a`'s `#{window_id}` via `tmux list-windows -F` and
-   *    `POST /api/boards/<name>/pin` so the board exists.
-   * 2. Navigate to `/board/<name>` (`domcontentloaded`); wait for the `win-a`
-   *    pane header.
-   * 3. `openPalette` → type `Settings: Open` → Enter.
-   * 4. Assert the `Settings` dialog is visible with both scope sections.
-   * 5. Press the `shortcuts-overlay` chord (`Meta+Slash` on macOS,
-   *    `Shift+Control+Slash` elsewhere) → the dialog stays open on the
-   *    Shortcuts tab (`settings-shortcuts-panel` visible); assert the add-flow
-   *    button is absent and the TMUX empty state renders.
-   * 6. Press the `shortcuts-overlay` chord again → the dialog closes.
-   * 7. Finally: `POST /api/boards/<name>/unpin` so the board does not outlive
-   *    the run.
-   */
-  test("palette opens the same dialog on /board/$name (no AppShell there)", async ({ page }) => {
-    test.setTimeout(30_000);
-    // Pin win-a via the API so the board exists (the deterministic path the
-    // boards-pin-flow spec established).
-    const winId = listWindows(TEST_SESSION).find((w) => w.name === "win-a")?.windowId;
-    expect(winId).toBeTruthy();
-    const pinRes = await page.request.post(`/api/boards/${BOARD_NAME}/pin`, {
-      data: { server: TMUX_SERVER, windowId: winId },
-    });
-    expect(pinRes.ok()).toBeTruthy();
-
-    try {
-      await page.goto(`/board/${BOARD_NAME}`, { waitUntil: "domcontentloaded" });
-      await expect(page.getByText("win-a").first()).toBeVisible({ timeout: 10_000 });
-
-      await openPaletteSettings(page);
-      await expectDialogOpen(page);
-      const dialog = page.getByRole("dialog", { name: "Settings" });
-      await expect(dialog.getByRole("button", { name: "This browser" })).toBeVisible();
-      await expect(dialog.getByRole("region", { name: "Behaviour" })).toBeVisible();
-
-      // The board shell's `shortcuts-overlay` chord handler resolves the same
-      // global entry: pressing it switches the open dialog to the Shortcuts tab
-      // here too, and re-firing closes (260818-bncw three-state toggle).
-      const shortcutsChord = process.platform === "darwin" ? "Meta+Slash" : "Shift+Control+Slash";
-      await page.keyboard.press(shortcutsChord);
-      await expect(dialog.getByRole("tab", { name: "Shortcuts" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      await expect(page.getByTestId("settings-shortcuts-panel")).toBeVisible();
-      // Board route: no session context — the add flow stays gated off and
-      // the TMUX section renders its empty state, not a crash/spinner.
-      await expect(
-        page.getByText("+ bind a key to a palette action or riff preset…"),
-      ).toHaveCount(0);
-      await expect(page.getByTestId("tmux-section").getByText("No workspace running")).toBeVisible();
-      await page.keyboard.press(shortcutsChord);
-      await expect(dialog).toHaveCount(0);
-    } finally {
-      // Unpin so the board (and its _rk-pin-* session) does not outlive the run.
-      await page.request
-        .post(`/api/boards/${BOARD_NAME}/unpin`, {
-          data: { server: TMUX_SERVER, windowId: winId },
-        })
-        .catch(() => {});
-    }
   });
 
   /**

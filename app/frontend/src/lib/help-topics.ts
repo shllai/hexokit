@@ -41,7 +41,6 @@ export type HelpTopic = {
 export const HELP_TOPICS: readonly HelpTopic[] = [
   { id: "status-dot", label: "Status dot legend", url: "https://hexokit.com/docs/status-dot/", tool: "run-kit" },
   { id: "cron-schedule-kinds", label: "Cron schedule kinds", url: "https://hexokit.com/docs/cron-schedule-kinds/", tool: "run-kit" },
-  { id: "boards", label: "Boards", url: "https://hexokit.com/docs/boards/", tool: "run-kit" },
   { id: "notifications", label: "Notifications", url: "https://hexokit.com/docs/notifications/", tool: "run-kit" },
   { id: "gui", label: "GUI desktop", url: "https://hexokit.com/docs/gui/", tool: "run-kit" },
   { id: "merge-topologies", label: "Merge topologies", url: "https://hexokit.com/fab-kit/merge-topologies/", tool: "fab-kit" },

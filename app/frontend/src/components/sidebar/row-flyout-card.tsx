@@ -16,7 +16,6 @@ import {
   safePolygon,
   autoUpdate,
 } from "@floating-ui/react";
-import { PinIcon } from "@/components/pin-icon";
 import { LogoSpinner } from "@/components/logo-spinner";
 import { MENU_ROW_KBD_CLASS } from "@/components/controls";
 import { useOptionalToast } from "@/components/toast";
@@ -825,9 +824,6 @@ export function WindowFlyoutContent({
   onOpenInNewWindow,
   onFocusPopout,
   onBringBack,
-  onPinAction,
-  pinned = false,
-  pinnedBoard,
   onKillAction,
   operator,
   agentPresetScope,
@@ -876,9 +872,6 @@ export function WindowFlyoutContent({
   /** Close the tab's terminal popout and return the terminal to its tab (the
    *  popped state's Bring back row). Passed only while popped out. */
   onBringBack?: () => void;
-  onPinAction?: () => void;
-  pinned?: boolean;
-  pinnedBoard?: string;
   onKillAction?: () => void;
   /** The owning session's operator-watchdog facts (stale flag verbatim +
    *  last tick) — feeds the `opr` register only; undefined leaves the
@@ -1228,7 +1221,6 @@ export function WindowFlyoutContent({
         onFocusPopout ||
         onBringBack ||
         canonicalTabUrl ||
-        onPinAction ||
         onKillAction) && (
         <CardActionList flush={!hasBody}>
           {onChangeColorAction && (
@@ -1302,15 +1294,6 @@ export function WindowFlyoutContent({
                 });
                 onClose?.();
               }}
-            />
-          )}
-          {onPinAction && (
-            <CardActionRow
-              icon={<PinIcon filled={pinned} />}
-              label="Pin to board…"
-              hint={pinned ? (pinnedBoard ?? "pinned") : "not pinned"}
-              testid="row-flyout-pin-action"
-              onClick={onPinAction}
             />
           )}
           {onKillAction && (

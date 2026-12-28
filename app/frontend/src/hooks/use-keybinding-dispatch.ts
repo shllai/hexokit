@@ -17,8 +17,7 @@ export type KeybindingHoldHandlers = Record<string, KeybindingHoldHandler | unde
 
 /**
  * The app-wide keybinding dispatch seam (260730-g40a): ONE window-level
- * keydown listener per route shell (AppShell mounts one; BoardPage mounts its
- * own — the two routes never co-mount), consulting the effective registry +
+ * keydown listener per route shell, consulting the effective registry +
  * the caller's handler map + optional hold-handler map + the shared
  * suppression predicate.
  *
@@ -30,13 +29,10 @@ export type KeybindingHoldHandlers = Record<string, KeybindingHoldHandler | unde
  *     a second chord without a duplicate handler entry.
  *  2. Only enabled effective bindings match; `findMatches` orders them
  *     scoped-beats-global (260730-n789), and the FIRST match with a hold or
- *     tap handler at this mount fires — so on macOS, where the board
- *     pane-cycle pair and the global back/forward share ⌘[/⌘] by design, the
- *     board route keeps pane-cycle while a paneless board (handlers absent)
- *     falls to history.
+ *     tap handler at this mount fires.
  *  3. When NO match has a handler the chord falls through untouched — no
  *     `preventDefault` — so browser/pane behavior is preserved where a route
- *     has no context for an action (e.g. ⇧⌘H on the board route).
+ *     has no context for an action.
  *  4. `shouldSuppressChord` gates real text inputs (with the `.xterm`
  *     carve-out) unless the binding opts out via
  *     `ignoreInputs` (the chrome-toggle and navigation families, ⌘K). A

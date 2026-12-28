@@ -79,10 +79,8 @@ export function shouldReloadOnVersion(
  *  group is expanded). Muxing onto one established WebSocket is what clears the
  *  browser's 6-per-origin HTTP/1.1 pool that the old per-server + metrics
  *  EventSources saturated (an established WS holds no pool slot — change
- *  260716-qf3j-state-socket). Other hooks (`useBoards`, `useWindowPins`)
- *  subscribe to this provider's `subscribeBoardChange` API rather than opening
- *  their own streams. `currentServer` is dispatched by the matched route —
- *  `params.server` for `/$server/...`, `null` for `/board/$name` and `/`. */
+ *  260716-qf3j-state-socket). `currentServer` is dispatched by the matched route —
+ *  `params.server` for `/$server/...`, `null` for `/` and `/plan/$id`. */
 
 /** One toolkit tool in the update-available payload: `tool` is the roster name
  *  (e.g. "run-kit", "fab-kit"), `current` its installed version, `latest` the
@@ -213,14 +211,6 @@ export type SessionContextType = {
    *  subscription. Idempotent. The current server is auto-attached; this is for
    *  non-current servers (sidebar groups expanded by the user). */
   attachServer: (name: string) => void;
-  /** Subscribe to board-changed events on any attached server. Returns an
-   *  unsubscribe function. The handler receives the source server name. */
-  subscribeBoardChange: (handler: (server: string) => void) => () => void;
-  /** Subscribe to the server-global `board-order` event (board list display
-   *  order changed). Returns an unsubscribe function. Delivered once over the
-   *  state socket as a `kind:"global"` event (host-global — never duplicated
-   *  per subscription). */
-  subscribeBoardOrder: (handler: () => void) => () => void;
   /** Subscribe to the server-global `status-refresh` event (a manual PR-status
    *  refresh completed). Returns an unsubscribe function. Delivered once over
    *  the state socket as a `kind:"global"` event (host-global, broadcast-only,
@@ -487,7 +477,7 @@ const EMPTY_SLICE: ServerSlice = {
 };
 
 /** Read `currentServer` from the matched route. Returns the server param when
- *  the deepest match has one (AppShell routes), otherwise `null` (board, index).
+ *  the deepest match has one (AppShell routes), otherwise `null` (index, plan).
  *  Exported for the other route-param consumers (the quake terminal, the
  *  layout palette's Ask-operator gate) so the walk exists exactly once. */
 export function useCurrentServerFromRoute(): string | null {
@@ -894,42 +884,10 @@ export function SessionProvider({ children }: SessionProviderProps) {
     });
   }, []);
 
-  // Board-changed event subscribers. Stored in a ref so the state socket's
-  // per-server event handler can fire all subscribers without re-running on
-  // every subscriber registration.
-  const boardChangeSubscribersRef = useRef<Set<(server: string) => void>>(new Set());
-  const subscribeBoardChange = useCallback((handler: (server: string) => void) => {
-    boardChangeSubscribersRef.current.add(handler);
-    return () => {
-      boardChangeSubscribersRef.current.delete(handler);
-    };
-  }, []);
-
-  // Board-order event subscribers (host-global). Same ref-of-handlers pattern
-  // as boardChangeSubscribersRef so the socket's global-event handler can fire
-  // them without re-running on every subscriber registration.
-  const boardOrderSubscribersRef = useRef<Set<() => void>>(new Set());
-  const subscribeBoardOrder = useCallback((handler: () => void) => {
-    boardOrderSubscribersRef.current.add(handler);
-    return () => {
-      boardOrderSubscribersRef.current.delete(handler);
-    };
-  }, []);
-  const fireBoardOrder = useCallback(() => {
-    for (const handler of boardOrderSubscribersRef.current) {
-      try {
-        handler();
-      } catch {
-        // ignore individual subscriber errors
-      }
-    }
-  }, []);
-
-  // Status-refresh completion subscribers (host-global). Same ref-of-handlers
-  // pattern as boardOrderSubscribersRef: a manual PR-status refresh completing
-  // server-side fans out `status-refresh` as a `kind:"global"` event over the
-  // socket, and the PANE-header refresh button subscribes to clear its spinner
-  // (it spins click→event, not click→POST).
+  // Status-refresh completion subscribers (host-global). A manual PR-status
+  // refresh completing server-side fans out `status-refresh` as a
+  // `kind:"global"` event over the socket, and the PANE-header refresh button
+  // subscribes to clear its spinner (it spins click→event, not click→POST).
   const statusRefreshSubscribersRef = useRef<Set<() => void>>(new Set());
   const subscribeStatusRefresh = useCallback((handler: () => void) => {
     statusRefreshSubscribersRef.current.add(handler);
@@ -1143,16 +1101,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
           });
           break;
         }
-        case "board-changed": {
-          for (const handler of boardChangeSubscribersRef.current) {
-            try {
-              handler(key);
-            } catch {
-              // ignore individual subscriber errors
-            }
-          }
-          break;
-        }
         default:
           break;
       }
@@ -1222,9 +1170,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
           if (Array.isArray(d.order)) applyServerOrder(d.order);
           break;
         }
-        case "board-order":
-          fireBoardOrder();
-          break;
         case "status-refresh":
           fireStatusRefresh();
           break;
@@ -1300,7 +1245,7 @@ export function SessionProvider({ children }: SessionProviderProps) {
           break;
       }
     },
-    [applyHostMetrics, applyHostServices, applyCodeServer, applyGui, applyOpenAIMCP, applyTailscale, applyServerOrder, fireBoardOrder, fireStatusRefresh, fireNotify, applyVersion, applyUpdateAvailable, updateSlice],
+    [applyHostMetrics, applyHostServices, applyCodeServer, applyGui, applyOpenAIMCP, applyTailscale, applyServerOrder, fireStatusRefresh, fireNotify, applyVersion, applyUpdateAvailable, updateSlice],
   );
 
   // Latest handlers, kept in a ref so the one-time socket-construction effect
@@ -1568,8 +1513,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
       pendingServer,
       markServerPending,
       attachServer,
-      subscribeBoardChange,
-      subscribeBoardOrder,
       subscribeStatusRefresh,
       subscribeNotify,
       subscribeOpenURL,
@@ -1604,8 +1547,6 @@ export function SessionProvider({ children }: SessionProviderProps) {
       pendingServer,
       markServerPending,
       attachServer,
-      subscribeBoardChange,
-      subscribeBoardOrder,
       subscribeStatusRefresh,
       subscribeNotify,
       subscribeOpenURL,
@@ -2006,8 +1947,6 @@ export function StandaloneSessionContextProvider({
     pendingServer: value.pendingServer ?? null,
     markServerPending: value.markServerPending ?? (() => {}),
     attachServer: value.attachServer ?? (() => {}),
-    subscribeBoardChange: value.subscribeBoardChange ?? (() => () => {}),
-    subscribeBoardOrder: value.subscribeBoardOrder ?? (() => () => {}),
     subscribeStatusRefresh: value.subscribeStatusRefresh ?? (() => () => {}),
     subscribeNotify: value.subscribeNotify ?? (() => () => {}),
     subscribeOpenURL: value.subscribeOpenURL ?? (() => () => {}),

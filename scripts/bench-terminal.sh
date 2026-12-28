@@ -23,8 +23,8 @@ usage: just bench-terminal [flags]
   --wan                      Apply WAN link shaping via scripts/gui-perf-link.sh
                              (100ms RTT, 20 Mbit/s). Degrades gracefully to
                              localhost-only if passwordless sudo/tc is unavailable
-  --only <list>              Comma-separated subset of: switch,echo,flood,board,go
-                             (default: switch,echo,flood,board,go)
+  --only <list>              Comma-separated subset of: switch,echo,flood,go
+                             (default: switch,echo,flood,go)
   --relay <auto|mux|legacy>  Pass RK_TERMINAL_MUX=<val> to backend (default: auto)
   --tmux-bin <path>          Use custom tmux binary (prepends dirname to PATH and
                              sets RK_TEST_STOCK_TMUX=1)
@@ -38,7 +38,7 @@ before_ref=""
 compare_json=""
 save_path=""
 wan=""
-only_raw="switch,echo,flood,board,go"
+only_raw="switch,echo,flood,go"
 relay="auto"
 tmux_bin=""
 label=""
@@ -145,7 +145,7 @@ for tok in "${_only_tokens[@]}"; do
   tok="${tok//[[:space:]]/}"
   [[ -n "$tok" ]] || { echo "ERROR: empty token in --only '$only_raw'" >&2; exit 2; }
   case "$tok" in
-    switch|echo|flood|board)
+    switch|echo|flood)
       has_browser=1
       if [[ " ${seen_tokens[*]+"${seen_tokens[*]}"} " != *" $tok "* ]]; then
         browser_workloads+=("$tok")
@@ -159,7 +159,7 @@ for tok in "${_only_tokens[@]}"; do
       fi
       ;;
     *)
-      echo "ERROR: unknown --only workload '$tok' (valid: switch,echo,flood,board,go)" >&2
+      echo "ERROR: unknown --only workload '$tok' (valid: switch,echo,flood,go)" >&2
       exit 2
       ;;
   esac

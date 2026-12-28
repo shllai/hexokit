@@ -1007,22 +1007,6 @@ func TestAttachStream_NonIsolatePicksHome(t *testing.T) {
 	}
 }
 
-func TestAttachStream_IsolateOnPinnedPicksPin(t *testing.T) {
-	pin, _ := tmux.PinSessionName("@42")
-	ops := &mockTmuxOps{hasSessionNames: map[string]bool{pin: true}}
-	tc := isoMockConn(ops)
-
-	driveAttachStream(t, tc, 1, "@42", true)
-	defer tc.teardown()
-
-	if ops.ensureIsoSessionCalled {
-		t.Error("a pinned window already isolates — EnsureIsoSession must never run for it")
-	}
-	if ops.selectWindowInSessionSession != pin {
-		t.Errorf("SelectWindowInSession session = %q, want pin-session %q", ops.selectWindowInSessionSession, pin)
-	}
-}
-
 func TestAttachStream_IsolateUnpinnedEnsuresIso(t *testing.T) {
 	ops := &mockTmuxOps{resolveWindowSessionResult: "home"}
 	tc := isoMockConn(ops)

@@ -2,13 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { NewSplitButton } from "./new-split-button";
 import type { PaletteAction } from "@/components/command-palette";
-import type { ProjectSession } from "@/types";
 import type { EffectiveBinding } from "@/lib/keybindings";
 
 let mockActions: PaletteAction[] = [];
 let mockSlot: { server: string; sessionName: string } | null = null;
-let mockFocused: { server: string; windowId: string } | null = null;
-let mockSessionsByServer = new Map<string, ProjectSession[]>();
 let mockRouteServer: string | null = null;
 let mockBindings = new Map<string, Partial<EffectiveBinding>>();
 
@@ -18,9 +15,7 @@ vi.mock("@/contexts/palette-actions-context", () => ({
 vi.mock("@/contexts/top-bar-slot-context", () => ({
   useTopBarSlot: () => mockSlot,
 }));
-vi.mock("@/contexts/focused-pane-context", () => ({ useFocusedPane: () => mockFocused }));
 vi.mock("@/contexts/session-context", () => ({
-  useSessionContext: () => ({ sessionsByServer: mockSessionsByServer }),
   useCurrentServerFromRoute: () => mockRouteServer,
 }));
 vi.mock("@/hooks/use-keybindings", () => ({
@@ -32,21 +27,17 @@ function action(id: string, onSelect = vi.fn()): PaletteAction & { onSelect: Ret
   return { id, label: id, onSelect };
 }
 
-const win = (windowId: string) => ({ windowId }) as ProjectSession["windows"][number];
-
 beforeEach(() => {
   mockActions = [];
   mockSlot = null;
-  mockFocused = null;
-  mockSessionsByServer = new Map();
   mockRouteServer = null;
   mockBindings = new Map();
 });
 afterEach(cleanup);
 
 describe("NewSplitButton trigger", () => {
-  it("terminal, board, and server render a single + New ▾ menu trigger", () => {
-    for (const mode of ["terminal", "board", "server"] as const) {
+  it("terminal and server render a single + New ▾ menu trigger", () => {
+    for (const mode of ["terminal", "server"] as const) {
       cleanup();
       render(<NewSplitButton mode={mode} />);
       const trigger = screen.getByTestId("new-split-caret");
@@ -76,7 +67,7 @@ describe("NewSplitButton trigger", () => {
     expect(screen.getByTestId("new-split-menu")).toBeInTheDocument();
   });
 
-  it("rk-daemon renders plain + Workspace with no caret across terminal, server, and board modes", () => {
+  it("rk-daemon renders plain + Workspace with no caret across terminal and server modes", () => {
     const createServer = action("create-server");
     mockActions = [createServer, action("create-window"), action("create-session-instant")];
 
@@ -87,11 +78,6 @@ describe("NewSplitButton trigger", () => {
     expect(screen.queryByTestId("new-split-caret")).not.toBeInTheDocument();
 
     rerender(<NewSplitButton mode="server" />);
-    expect(screen.getByTestId("new-split-primary")).toHaveTextContent("+ Workspace");
-    expect(screen.queryByTestId("new-split-caret")).not.toBeInTheDocument();
-
-    mockFocused = { server: "rk-daemon", windowId: "@1" };
-    rerender(<NewSplitButton mode="board" />);
     expect(screen.getByTestId("new-split-primary")).toHaveTextContent("+ Workspace");
     expect(screen.queryByTestId("new-split-caret")).not.toBeInTheDocument();
 
@@ -166,15 +152,6 @@ describe("NewSplitButton Creation Triad menu", () => {
       "create-session-at-folder",
       "create-server",
     ]);
-  });
-
-  it("board: the first section is keyed to the focused pane's workspace › group", () => {
-    mockFocused = { server: "kit", windowId: "@7" };
-    mockSessionsByServer = new Map([["kit", [{ name: "review", windows: [win("@7")] } as ProjectSession]]]);
-    mockActions = terminalActions();
-    render(<NewSplitButton mode="board" />);
-    fireEvent.click(screen.getByTestId("new-split-caret"));
-    expect(within(screen.getByTestId("new-split-menu")).getByText("IN kit › review")).toBeInTheDocument();
   });
 
   it("shows trailing keycaps and hold badges only for enabled bindings", () => {

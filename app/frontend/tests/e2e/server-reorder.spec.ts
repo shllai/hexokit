@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { apiBase } from "./_boards";
+import { apiBase } from "./_harness";
 import { TMUX_SERVER } from "./_tmux";
 
 /**
@@ -21,7 +21,7 @@ import { TMUX_SERVER } from "./_tmux";
  * Shared setup: uses `E2E_TMUX_SERVER` (the worktree's derived
  * `rk-test-e2e-<token>-0` primary) as the live server; no extra sessions are
  * created — the endpoint operates on the server socket itself.
- * `apiBase(baseURL)` (`_boards.ts`) resolves the backend origin from the
+ * `apiBase(baseURL)` (`_harness.ts`) resolves the backend origin from the
  * harness-seeded `E2E_PORT`, falling back to the policy's fail-closed
  * sentinel (`_harness.ts`).
  * Persisted rank is harmless leftover state; no teardown reset is needed (the

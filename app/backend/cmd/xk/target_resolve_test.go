@@ -96,15 +96,6 @@ case "$cmd" in
 	"tab code")
 		printf '{"ok":true,"result":{"window":"@12","code_root":"/remote/work"}}\n'
 		;;
-	"board -L"|board\ *)
-		if echo " $* " | grep -q " pin "; then
-			printf '{"ok":true,"result":{"board":"main","window":"@12"}}\n'
-		elif echo " $* " | grep -q " unpin "; then
-			printf '{"ok":true,"result":{"board":"main","window":"@12"}}\n'
-		else
-			printf '{"ok":true,"result":{"board":"main","window":"@12","orderKey":"0005"}}\n'
-		fi
-		;;
 	*)
 		printf 'unexpected stub argv: %s\n' "$*" >&2
 		exit 1
@@ -397,41 +388,6 @@ func TestRemoteMCPDispatchVerbsHumanAndJSON(t *testing.T) {
 			args:    []string{"tab", "code", "set", remoteURL + "/hexokit/12#code", "/remote/nonexistent"},
 			wantOut: "/remote/work\n",
 		},
-		{
-			name:    "board pin human",
-			args:    []string{"board", "pin", "main", "peer/hexokit/@12"},
-			wantOut: "pinned @12 to main\n",
-		},
-		{
-			name:    "board pin canonical url #code",
-			args:    []string{"board", "pin", "main", remoteURL + "/hexokit/12#code"},
-			wantOut: "pinned @12 to main\n",
-		},
-		{
-			name:    "board unpin human",
-			args:    []string{"board", "unpin", "main", remoteURL + "/hexokit/12"},
-			wantOut: "unpinned @12 from main\n",
-		},
-		{
-			name:    "board unpin canonical url #web/2",
-			args:    []string{"board", "unpin", "main", remoteURL + "/hexokit/12#web/2"},
-			wantOut: "unpinned @12 from main\n",
-		},
-		{
-			name:    "board reorder human",
-			args:    []string{"board", "reorder", "main", "peer/hexokit/@12"},
-			wantOut: "reordered @12 on main → 0005\n",
-		},
-		{
-			name:    "board reorder canonical url #web/2",
-			args:    []string{"board", "reorder", "main", remoteURL + "/hexokit/12#web/2"},
-			wantOut: "reordered @12 on main → 0005\n",
-		},
-		{
-			name:   "board pin json",
-			args:   []string{"board", "pin", "main", "peer/hexokit/@12", "--json"},
-			isJSON: true,
-		},
 	}
 
 	for _, tt := range tests {
@@ -526,11 +482,6 @@ func TestTargetFlagConflictsAndErrorsExit2BeforeIO(t *testing.T) {
 			want: "@N",
 		},
 		{
-			name: "pane-only on board verb",
-			args: []string{"board", "pin", "main", "peer/hexokit/%7"},
-			want: "@N",
-		},
-		{
 			name: "remote signal verb rejected",
 			args: []string{"tab", "mark", "peer/hexokit/@12", "auto"},
 			want: "no MCP tool runs it",
@@ -602,7 +553,7 @@ func TestTargetFlagConflictsAndErrorsExit2BeforeIO(t *testing.T) {
 		}
 	}
 
-	// Compatible --host dispatch for window-scoped tab/board verbs (strips #code / #web/2 to @12)
+	// Compatible --host dispatch for window-scoped tab verbs (strips #code / #web/2 to @12)
 	// and slot-bearing tab web verbs (preserves @12/web/2).
 	for _, args := range [][]string{
 		{"tab", "show", "--host", "peer", remoteURL + "/hexokit/12#code", "--json"},
@@ -613,9 +564,6 @@ func TestTargetFlagConflictsAndErrorsExit2BeforeIO(t *testing.T) {
 		{"tab", "web", "select", "--host", "peer", remoteURL + "/hexokit/12#web/2", "--json"},
 		{"tab", "web", "rm", "--host", "peer", "hexokit/@12/web/2", "--json"},
 		{"tab", "web", "mv", "--host", "peer", remoteURL + "/hexokit/12#web/2", "1", "--json"},
-		{"board", "pin", "--host", "peer", "main", remoteURL + "/hexokit/12#code", "--json"},
-		{"board", "unpin", "--host", "peer", "main", "hexokit/@12/web/2", "--json"},
-		{"board", "reorder", "--host", "peer", "main", remoteURL + "/hexokit/12#web/2", "--json"},
 	} {
 		stdout, stderr, err := runTargetCmd(t, "", args...)
 		if err != nil {

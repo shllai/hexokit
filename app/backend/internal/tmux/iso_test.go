@@ -24,7 +24,7 @@ func showSessionOptionValue(t *testing.T, server, session, option string) string
 }
 
 func TestEnsureIsoSession_CreatesLinkedSession(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -66,7 +66,7 @@ func TestEnsureIsoSession_CreatesLinkedSession(t *testing.T) {
 }
 
 func TestEnsureIsoSession_Idempotent(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -93,7 +93,7 @@ func TestEnsureIsoSession_Idempotent(t *testing.T) {
 // must end with exactly the one linked window, no matter which ensure won
 // creation.
 func TestEnsureIsoSession_ConcurrentEnsuresShareOneSession(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	wid := createHomeWindow(t, server, "home", "agent")
 	iso, _ := IsoSessionName(wid)
 
@@ -128,7 +128,7 @@ func TestEnsureIsoSession_ConcurrentEnsuresShareOneSession(t *testing.T) {
 // winner's new-session and link-window) must NOT return it as ready — it waits
 // for the target window to link, then shares the completed session.
 func TestEnsureIsoSession_WaitsForConcurrentLink(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -180,7 +180,7 @@ func TestEnsureIsoSession_WaitsForConcurrentLink(t *testing.T) {
 // must fail closed within the caller's ctx — never be handed to the relay as
 // ready.
 func TestEnsureIsoSession_StrandedPlaceholderFailsClosed(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -201,7 +201,7 @@ func TestEnsureIsoSession_StrandedPlaceholderFailsClosed(t *testing.T) {
 // pin that phrasing against the live tmux so a version that words it
 // differently fails loudly here instead of silently losing race tolerance.
 func TestEnsureIsoSession_DuplicateSessionErrorPhrasing(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -216,7 +216,7 @@ func TestEnsureIsoSession_DuplicateSessionErrorPhrasing(t *testing.T) {
 }
 
 func TestEnsureIsoSession_LinkFailureRollsBack(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -233,7 +233,7 @@ func TestEnsureIsoSession_LinkFailureRollsBack(t *testing.T) {
 }
 
 func TestEnsureIsoSession_InvalidWindowID(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -249,7 +249,7 @@ func TestEnsureIsoSession_InvalidWindowID(t *testing.T) {
 // of its `_rk-iso-*` session (tmux's naive pick across links is
 // order-unspecified) — mirroring the pin dual-membership test.
 func TestResolveWindowSession_isoDualMembershipResolvesHome(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -268,7 +268,7 @@ func TestResolveWindowSession_isoDualMembershipResolvesHome(t *testing.T) {
 }
 
 func TestSessionClientCount(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

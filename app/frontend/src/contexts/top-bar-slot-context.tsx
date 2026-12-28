@@ -10,14 +10,13 @@ import type { GuiQuality } from "@/lib/gui-posture";
  * the router `<Outlet>` (260707-4vq2).
  *
  * The persistent TopBar's inputs split into two channels:
- *   - Route-derived (synchronous, at root): `mode` + `boardName` — derived from
+ *   - Route-derived (synchronous, at root): `mode` + route params — derived from
  *     `useMatches()` in `RootTopBar`, so the heading flips the instant the URL
- *     changes and never waits on the incoming page's mount (important for the
- *     lazily-loaded board).
+ *     changes and never waits on the incoming page's mount.
  *   - Page-registered (this context): the data/handler props a page owns —
  *     `sessions`, current session/window, and the create/navigate/toggle
  *     handlers whose heavy logic (View-Transitions gate, optimistic ghosts)
- *     stays in `AppShell`/`BoardPage`. Pages publish these via
+ *     stays in `AppShell`/`PlanPage`. Pages publish these via
  *     `useRegisterTopBarSlot(...)` in an effect and clear on unmount.
  *     On a desktop terminal, the host control also receives the connection state
  *     normally shown in the status bar.
@@ -57,38 +56,13 @@ export type TopBarSlot = {
   /** Plan-mode metadata (registered by `PlanPage`; absent otherwise). */
   planName?: string;
   onRefreshPlan?: () => void;
-  /** Board-mode metadata (registered by `BoardPage`; absent otherwise). */
-  paneCount?: number;
-  serverCount?: number;
-  waitingPaneCount?: number;
-  boards?: { name: string; label?: string }[];
-  /** Board mode: the focused tile's kill/split target (260715-6jwn). Feeds the
-   *  merged top-bar SplitControl and the Kill row (a chevron-menu row since
-   *  260731-oiho — menuOnly). `null` when the board is empty (no focused tile)
-   *  → the split is absent and the Kill row is disabled. The board Kill NO
-   *  LONGER unpins; unpin lives only on the tile header + the `Board: Unpin
-   *  Focused Pane` palette action (see `board-page.tsx`). */
-  focusedPane?: { server: string; windowId: string; cwd?: string } | null;
-  /** Board mode (co9z): the board ✕ is a consequence-gated KILL, not an
-   *  immediate close-pane. When present, the top-bar ✕ calls this to open
-   *  `BoardPage`'s confirm dialog (with an `Unpin instead` escape) instead of
-   *  firing `closePane`; the ✕ label/aria/tooltip read "Kill". The confirmed
-   *  kill's self-heal refetch is owned by `BoardPage` (`executeKillWindow`'s
-   *  `onSettled`), not signalled back through this slot. Absent outside board
-   *  mode → the ✕ keeps its terminal-mode close-pane behavior. */
-  onRequestKill?: () => void;
-  /** Board-mode autofit toggle (738w): current per-board autofit state and its
-   *  setter, published by `BoardPage` (like `focusedPane`). Absent outside
-   *  board mode — the top-bar toggle renders only when both are present. */
-  autofit?: boolean;
-  onToggleAutofit?: () => void;
   /** Terminal-mode surface-toggle group data: the tile surfaces the current
    *  window offers (`tty` first) plus a mode discriminant — TOGGLE (desktop:
    *  the OPEN tiles (the resolved layout's leaves) and the shared toggle
    *  mutation (unlit → `addSurface`, lit → `closeSurface`)) or SWITCH (mobile:
    *  the VISIBLE tile and the switch-to-tile verb). Registered by `AppShell`
    *  on terminal routes (switch mode additionally gated on ≥2 shown surfaces);
-   *  absent on board/host routes → no group in the top bar. */
+   *  absent on host routes → no group in the top bar. */
   surfaceToggles?:
     | {
         mode: "toggle";

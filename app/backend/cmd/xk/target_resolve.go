@@ -386,10 +386,6 @@ func targetArgSpec(cmd *cobra.Command, args []string) (idx int, tabOnly bool, ke
 		if len(args) >= 1 {
 			return 0, true, true, true
 		}
-	case "board pin", "board unpin", "board reorder":
-		if len(args) >= 2 {
-			return 1, true, false, true
-		}
 	}
 	return 0, false, false, false
 }
@@ -759,35 +755,6 @@ func renderRemoteHumanResult(sink outputSink, cmd *cobra.Command, tool string, i
 			return fmt.Errorf("decode remote tab code response: %w", err)
 		}
 		sink.Dataf("%s\n", rec.CodeRoot)
-	case "board":
-		action := ""
-		if len(invArgs) > 0 {
-			action = invArgs[0]
-		}
-		switch action {
-		case "pin":
-			var rec boardReceipt
-			if err := json.Unmarshal(payload, &rec); err != nil {
-				return fmt.Errorf("decode remote board pin response: %w", err)
-			}
-			sink.Dataf("pinned %s to %s\n", rec.Window, rec.Board)
-		case "unpin":
-			var rec boardReceipt
-			if err := json.Unmarshal(payload, &rec); err != nil {
-				return fmt.Errorf("decode remote board unpin response: %w", err)
-			}
-			sink.Dataf("unpinned %s from %s\n", rec.Window, rec.Board)
-		case "reorder":
-			var rec struct {
-				Board    string `json:"board"`
-				Window   string `json:"window"`
-				OrderKey string `json:"orderKey"`
-			}
-			if err := json.Unmarshal(payload, &rec); err != nil {
-				return fmt.Errorf("decode remote board reorder response: %w", err)
-			}
-			sink.Dataf("reordered %s on %s → %s\n", rec.Window, rec.Board, rec.OrderKey)
-		}
 	}
 	return nil
 }

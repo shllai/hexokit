@@ -350,10 +350,13 @@ func TestMigrateLegacyOptions_scopePrefixRename(t *testing.T) {
 	}
 	sessionSeeds := []legacySeed{
 		{"@rk_session_flair", "naruto", SessionFlairOption, "naruto", []string{"-t", "=boot:"}},
-		{"@rk_board", "main", BoardOption, "main", []string{"-t", "=boot:"}},
-		{"@rk_home", "boot", HomeOption, "boot", []string{"-t", "=boot:"}},
-		{"@rk_board_order", "main,deploy", BoardOrderOption, "main,deploy", []string{"-t", "=boot:"}},
-		// Retired with no successor: unset-only row.
+		// Retired with no successor: unset-only rows.
+		{"@rk_board", "main", "", "", []string{"-t", "=boot:"}},
+		{"@rk_home", "boot", "", "", []string{"-t", "=boot:"}},
+		{"@rk_board_order", "main,deploy", "", "", []string{"-t", "=boot:"}},
+		{"@rk_ses_pin_board", "main", "", "", []string{"-t", "=boot:"}},
+		{"@rk_ses_pin_home", "boot", "", "", []string{"-t", "=boot:"}},
+		{"@rk_ses_pin_order", "m", "", "", []string{"-t", "=boot:"}},
 		{"@rk_ctl_keepalive", "1", "", "", []string{"-t", "=boot:"}},
 	}
 	serverSeeds := []legacySeed{

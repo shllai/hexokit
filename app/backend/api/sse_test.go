@@ -551,59 +551,11 @@ func TestBroadcastServerOrderFansOutToAllClients(t *testing.T) {
 	}
 }
 
-// TestBroadcastBoardOrderFansOutToAllClients verifies the server-global contract
-// for `event: board-order`: a single broadcast reaches EVERY connected client
-// regardless of server key — including the metrics-only (`?metrics=1`) client —
-// and the payload is cached and replayed to a client that connects AFTER the
-// broadcast. Mirrors TestBroadcastServerOrderFansOutToAllClients.
-func TestBroadcastBoardOrderFansOutToAllClients(t *testing.T) {
-	sf := &slowSessionFetcher{result: []sessions.ProjectSession{}}
-	hub := newSSEHub(sf, nil, nil, nil)
-
-	rkClient := hub.addTestClient(make(chan hubEvent, 16), "runkit")
-	dfClient := hub.addTestClient(make(chan hubEvent, 16), "default")
-	moClient := hub.addTestClient(make(chan hubEvent, 16), metricsOnlyServer)
-	defer hub.removeClient(rkClient)
-	defer hub.removeClient(dfClient)
-	defer hub.removeClient(moClient)
-
-	hub.broadcastBoardOrder([]string{"reviews", "deploys"})
-
-	for name, c := range map[string]*sseClient{"runkit": rkClient, "default": dfClient, "metrics-only": moClient} {
-		var events []string
-		for len(c.ch) > 0 {
-			events = append(events, (<-c.ch).String())
-		}
-		got := filterSSEEvents(events, "board-order")
-		if len(got) == 0 {
-			t.Fatalf("%s client received no board-order event (all: %v)", name, events)
-		}
-		if !strings.Contains(got[0], `{"order":["reviews","deploys"]}`) {
-			t.Errorf("%s client board-order payload = %q, want order [reviews,deploys]", name, got[0])
-		}
-	}
-
-	// A client that connects AFTER the broadcast must receive the cached snapshot.
-	lateClient := hub.addTestClient(make(chan hubEvent, 16), metricsOnlyServer)
-	defer hub.removeClient(lateClient)
-	var lateEvents []string
-	for len(lateClient.ch) > 0 {
-		lateEvents = append(lateEvents, (<-lateClient.ch).String())
-	}
-	replay := filterSSEEvents(lateEvents, "board-order")
-	if len(replay) == 0 {
-		t.Fatalf("late client did not receive cached board-order snapshot (all: %v)", lateEvents)
-	}
-	if !strings.Contains(replay[0], `{"order":["reviews","deploys"]}`) {
-		t.Errorf("late client cached board-order snapshot = %q, want order [reviews,deploys]", replay[0])
-	}
-}
-
 // TestBroadcastStatusRefreshFansOutToAllClients verifies the server-global
 // contract for `event: status-refresh`: a single broadcast reaches EVERY
 // connected client regardless of server key — including the metrics-only
 // (`?metrics=1`) client — and carries a `completedAt` field. Unlike
-// server-order/board-order it is broadcast-ONLY: a client that connects AFTER
+// server-order it is broadcast-ONLY: a client that connects AFTER
 // the broadcast must NOT receive a replayed status-refresh frame (no cached slot).
 func TestBroadcastStatusRefreshFansOutToAllClients(t *testing.T) {
 	sf := &slowSessionFetcher{result: []sessions.ProjectSession{}}
@@ -633,7 +585,7 @@ func TestBroadcastStatusRefreshFansOutToAllClients(t *testing.T) {
 	}
 
 	// Broadcast-only: a client connecting AFTER the broadcast gets NO replay
-	// (there is no cached slot, unlike server-order/board-order/update-available).
+	// (there is no cached slot, unlike server-order/update-available).
 	lateClient := hub.addTestClient(make(chan hubEvent, 16), metricsOnlyServer)
 	defer hub.removeClient(lateClient)
 	var lateEvents []string
@@ -642,29 +594,6 @@ func TestBroadcastStatusRefreshFansOutToAllClients(t *testing.T) {
 	}
 	if replay := filterSSEEvents(lateEvents, "status-refresh"); len(replay) != 0 {
 		t.Errorf("late client received a replayed status-refresh (should be broadcast-only): %v", replay)
-	}
-}
-
-// TestBroadcastBoardOrderNilNormalizedToEmpty verifies a nil order broadcasts
-// (and caches) as "[]" rather than "null", matching broadcastServerOrder.
-func TestBroadcastBoardOrderNilNormalizedToEmpty(t *testing.T) {
-	sf := &slowSessionFetcher{result: []sessions.ProjectSession{}}
-	hub := newSSEHub(sf, nil, nil, nil)
-	c := hub.addTestClient(make(chan hubEvent, 16), "default")
-	defer hub.removeClient(c)
-
-	hub.broadcastBoardOrder(nil)
-
-	var events []string
-	for len(c.ch) > 0 {
-		events = append(events, (<-c.ch).String())
-	}
-	got := filterSSEEvents(events, "board-order")
-	if len(got) == 0 {
-		t.Fatalf("no board-order event (all: %v)", events)
-	}
-	if !strings.Contains(got[0], `{"order":[]}`) {
-		t.Errorf("nil order payload = %q, want {\"order\":[]}", got[0])
 	}
 }
 
@@ -736,8 +665,8 @@ func TestVersionSlotEmptyVersionSuppressed(t *testing.T) {
 // TestBroadcastUpdateAvailableFansOutAndReplays verifies the server-global
 // contract for `event: update-available`: a single broadcast reaches EVERY
 // connected client (incl. `?metrics=1`), and the payload is cached + replayed to
-// a client that connects AFTER the broadcast. Mirrors the server-order/board-order
-// fan-out tests.
+// a client that connects AFTER the broadcast. Mirrors the server-order
+// fan-out test.
 func TestBroadcastUpdateAvailableFansOutAndReplays(t *testing.T) {
 	sf := &slowSessionFetcher{result: []sessions.ProjectSession{}}
 	hub := newSSEHub(sf, nil, nil, nil)
@@ -1106,7 +1035,7 @@ func TestSSE_HubBootstrapReadsOrderOnFirstPoll(t *testing.T) {
 }
 
 // TestRealSessionNameSet verifies the snapshot→real-session-name extraction
-// excludes board pin-sessions and the control anchor (which are not sessions a
+// excludes legacy pin/iso link sessions and the control anchor (which are not sessions a
 // user would notice losing and must not trip the disappearance log) while
 // keeping user-facing sessions.
 func TestRealSessionNameSet(t *testing.T) {
@@ -1128,7 +1057,7 @@ func TestRealSessionNameSet(t *testing.T) {
 		}
 	}
 	if got[tmux.PinSessionPrefix+"42"] {
-		t.Error("realSessionNameSet must exclude board pin-sessions")
+		t.Error("realSessionNameSet must exclude legacy pin-sessions")
 	}
 	if got[tmux.ControlAnchorSessionName] {
 		t.Error("realSessionNameSet must exclude the control anchor")

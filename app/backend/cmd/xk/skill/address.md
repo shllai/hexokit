@@ -51,7 +51,6 @@ xk tab url --json              # {url, short, host, canonical, server, window, p
 | `xk mux send\|await\|capture\|kill\|process` | Canonical URL, `[host/]{server}/(@N\|%P)`, `%P`, `@N`, `=sess:win` | `#tty` and `@N/tty` accepted (targets the tab's agent pane; rewritten to `@N` over `/mcp`). `#web`, `#code`, `#gui` rejected (exit `2`). | Yes |
 | `xk tab show\|layout\|code\|web ls\|web add` | Canonical URL, `[host/]{server}/@N[/<surface>[/<n>]]`, `@N`, `=sess:win` | Bare `%P` without `@N` rejected (exit `2`). | Yes (except `tab color\|mark\|note\|flair\|owner`, local-only) |
 | `xk tab web rm\|select\|mv` | Same + `#web/<n>`, `@N/web/<n>`, `web/<n>`, `<n>` | Requires a `web/<n>` slot `1..16` (exit `2` if missing). | Yes |
-| `xk board pin\|unpin\|reorder` | Canonical URL, `[host/]{server}/@N`, `@N`, `=sess:win` | Bare `%P` rejected (exit `2`). | Yes |
 
 ### Explicit non-URL surfaces
 
@@ -59,7 +58,7 @@ These commands do **not** take canonical URLs or `[host/]` prefixes:
 
 - **`xk code exec --tab [@N]`**: local tmux tab target only (`@N` or omitted for own tab); remote targets exit `2`.
 - **`xk cron add`**: uses `--role` / `--session` / `--pane` with `--target-server <server>` (separate flags, not a URL).
-- **Raw MCP tools** (`send`, `capture`, `await`, `tab_layout`, `tab_web`, `board`, …): take separate `server` and `target` fields (`%N` or `@N[/<surface>[/<n>]]`) scoped to the connected host.
+- **Raw MCP tools** (`send`, `capture`, `await`, `tab_layout`, `tab_web`, …): take separate `server` and `target` fields (`%N` or `@N[/<surface>[/<n>]]`) scoped to the connected host.
 
 ## `@N` live-handle lifetime
 

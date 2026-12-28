@@ -643,16 +643,10 @@ func (tc *terminalsConn) attachStream(op openOp, st *stream) {
 		}
 	}
 
-	// Resolve the session to attach to, in pick order pin → iso → home. A
-	// board-pinned window is a member of BOTH its home session AND its
-	// single-window `_rk-pin-*` pin-session (Pin uses link-window). Prefer the
-	// pin-session when it exists: its sole window is permanently active, so
-	// attaching there gives this stream an independent current-window pointer
-	// and — crucially — merely VIEWING a pinned window (board pane or direct
-	// URL) never moves the home session's active-window pointer. A pinned
-	// window already isolates, so `isolate` never creates an iso session for
-	// it. Otherwise, an `isolate: true` open ensures the window's `_rk-iso-*`
-	// session and attaches there (same independent-pointer effect, on demand);
+	// Resolve the session to attach to, in pick order iso → home.
+	// An `isolate: true` open ensures the window's `_rk-iso-*`
+	// session and attaches there so the stream gets an independent
+	// current-window pointer on demand;
 	// an ensure failure is a per-stream `closed` (4004 when the window is
 	// missing, 4001 otherwise) — the socket stays up. Every other open
 	// resolves the home session and attaches there as before. A missing window
@@ -660,9 +654,7 @@ func (tc *terminalsConn) attachStream(op openOp, st *stream) {
 	resolveCtx, resolveCancel := context.WithTimeout(context.Background(), resolveTimeout)
 	var session string
 	var iso bool
-	if pinSession, ok := tmux.PinSessionName(op.WindowID); ok && tc.s.tmux.HasSession(resolveCtx, server, pinSession) {
-		session = pinSession
-	} else if op.Isolate {
+	if op.Isolate {
 		ensured, err := tc.s.tmux.EnsureIsoSession(resolveCtx, server, op.WindowID)
 		if err != nil {
 			resolveCancel()

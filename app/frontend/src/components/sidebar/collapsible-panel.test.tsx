@@ -367,8 +367,8 @@ describe("CollapsiblePanel", () => {
     it("uses maxHeight until resized when autoHeightWhenUnset is true, then switches to explicit height", () => {
       const { container } = render(
         <CollapsiblePanel
-          title="Boards"
-          storageKey="hexokit-panel-boards"
+          title="Plans"
+          storageKey="hexokit-panel-plans"
           defaultOpen={true}
           resizable
           defaultHeight={200}
@@ -380,7 +380,7 @@ describe("CollapsiblePanel", () => {
         </CollapsiblePanel>,
       );
 
-      const handle = screen.getByRole("separator", { name: /Resize Boards panel/ });
+      const handle = screen.getByRole("separator", { name: /Resize Plans panel/ });
       expect(handle).toBeInTheDocument();
       const beforeDrag = container.querySelector("[class*='transition-[max-height]']") as HTMLElement;
       expect(beforeDrag).toBeTruthy();
@@ -395,7 +395,7 @@ describe("CollapsiblePanel", () => {
       fireEvent.pointerMove(document, { clientY: 260 }); // +60 -> 132px
       fireEvent.pointerUp(document, { clientY: 260 });
 
-      expect(localStorage.getItem("hexokit-panel-boards-height")).toBe("132");
+      expect(localStorage.getItem("hexokit-panel-plans-height")).toBe("132");
       const afterDrag = container.querySelector("[class*='transition-[height]']") as HTMLElement;
       expect(afterDrag).toBeTruthy();
       expect(afterDrag.style.height).toBe("132px");

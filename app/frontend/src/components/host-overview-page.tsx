@@ -32,17 +32,12 @@ import { countWaitingInSessions } from "@/lib/waiting";
 import { HostMetrics } from "@/components/host-metrics";
 import { SystemCard } from "@/components/system-card";
 import { ExternalGlyph, ShieldGlyph } from "@/components/top-bar-icons";
-import { useBoards } from "@/hooks/use-boards";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { usePlanList } from "@/hooks/use-plan";
-import { useBoardListReorder } from "@/hooks/use-board-list-reorder";
 import { useServerReorder } from "@/hooks/use-server-reorder";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
-import { useKeybindings } from "@/hooks/use-keybindings";
 import { useIsMobile } from "@/hooks/use-is-mobile";
-import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
-import { chordHintFor } from "@/lib/keybindings";
 import { SectionHeading } from "@/components/section-heading";
 import { Shell } from "@/components/shell/shell";
 import { Sidebar } from "@/components/sidebar";
@@ -161,12 +156,7 @@ export function HostOverviewPage() {
   );
 
   const hostMetrics = useHostMetrics();
-  const coarsePointer = useCoarsePointer();
   const isMobile = useIsMobile();
-  const { bindings: keybindings, host: keybindingHost } = useKeybindings();
-  const paletteChord = coarsePointer
-    ? undefined
-    : chordHintFor("command-palette", keybindings, keybindingHost.platform);
   const { instanceName } = useInstanceName();
   const hostServices = useHostServices();
   const recovery = useRecoveryOffers();
@@ -266,7 +256,6 @@ export function HostOverviewPage() {
     return regular.sort(byPort).concat(wellKnown.sort(byPort));
   }, [hostServices]);
 
-  const { boards, isLoading: boardsLoading } = useBoards();
   const planQueue = usePlanQueue();
   const standalonePlans = usePlanList(planQueue === null, { includeUnbound: true });
   const plans = (planQueue ? (planQueue.plans ?? planQueue.boundPlans) : standalonePlans.plans) ?? [];
@@ -274,12 +263,6 @@ export function HostOverviewPage() {
   const unboundPlanCount = plans.length - boundPlanCount;
   const openingRef = useRef(false);
   const { orderedServers, getTileProps, isDragging, draggingName } = useServerReorder(servers, addToast);
-  const {
-    orderedBoards,
-    getTileProps: getBoardTileProps,
-    isDragging: isBoardDragging,
-    draggingName: draggingBoardName,
-  } = useBoardListReorder(boards, addToast);
 
   const serverNames = useMemo(() => servers.map((s) => s.name), [servers]);
   const hopOpenMap = useMemo(() => {
@@ -677,44 +660,6 @@ export function HostOverviewPage() {
                 </div>
               </section>
             )}
-
-            {/* BOARDS zone — cross-server pane boards */}
-            <section aria-label="Boards" className="mb-6">
-              <SectionHeading label="Boards" className="mb-2" />
-              <div className="text-xs text-text-secondary font-mono mb-2">
-                {boardsLoading
-                  ? "loading…"
-                  : `${boards.length} board${boards.length !== 1 ? "s" : ""}`}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {orderedBoards.map((board) => {
-                  const drag = getBoardTileProps(board.name);
-                  const isDragSource = isBoardDragging && draggingBoardName === board.name;
-                  return (
-                    <button
-                      key={board.name}
-                      {...drag}
-                      onClick={() => navigate({ to: "/board/$name", params: { name: board.name } })}
-                      className={`bg-bg-card border border-border rounded p-4 text-left hover:border-text-secondary transition-colors min-h-[60px]${isDragSource ? " opacity-50" : ""}`}
-                    >
-                      <div className="text-text-primary font-medium text-sm">
-                        {board.name}
-                      </div>
-                      <div className="text-text-secondary text-xs mt-1">
-                        {board.pinCount} pin{board.pinCount !== 1 ? "s" : ""}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-              {!boardsLoading && boards.length === 0 && (
-                <div className="mt-2 text-xs text-text-secondary">
-                  {paletteChord
-                    ? `No boards yet — hover a sidebar tab row and click its 📌, or ${paletteChord} → Pin:`
-                    : "No boards yet — hover a sidebar tab row and click its 📌"}
-                </div>
-              )}
-            </section>
 
             {/* REPOS (HOP) zone — shown when `hop` is installed (`ready` or `unconfigured`). */}
             {hopData.status === "unconfigured" && (

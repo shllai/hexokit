@@ -93,9 +93,6 @@ async function mockBackend(page: Page) {
       body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
     }),
   );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
-  );
   await page.route("**/api/sessions/*/windows*", async (route) => {
     const raw = route.request().postData() ?? "{}";
     windowCreateBodies.push(JSON.parse(raw) as Record<string, unknown>);
@@ -331,9 +328,6 @@ test.describe("tab & split launcher and board shortcuts", () => {
         contentType: "application/json",
         body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
       }),
-    );
-    await page.route("**/api/boards", (route) =>
-      route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
     );
 
     type AgentRow = {

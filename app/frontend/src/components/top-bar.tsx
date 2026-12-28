@@ -22,7 +22,6 @@ import { isShell } from "@/lib/shell";
 import { computeVisibleHostSquares, isSelfHost } from "@/lib/shell-strip";
 import { HostSquares } from "@/components/desktop-shell/host-squares";
 import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
-import { WaitingBadge } from "@/components/waiting-badge";
 import { Tip, TipGroup } from "@/components/tip";
 import { OpenButton, OpenMenuRows } from "@/components/open-button";
 import { NewSplitButton } from "@/components/new-split-button";
@@ -56,7 +55,6 @@ import {
   ClosePaneGlyph,
   RefreshGlyph,
   FixedWidthGlyph,
-  AutofitGlyph,
   TerminalFontGlyph,
   MagnifierPlusGlyph,
   SparklesGlyph,
@@ -90,7 +88,7 @@ import type { ProjectSession, WindowInfo } from "@/types";
 import type { BreadcrumbDropdownItem } from "@/contexts/chrome-context";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-export type TopBarMode = "terminal" | "board" | "server" | "host" | "plan";
+export type TopBarMode = "terminal" | "server" | "host" | "plan";
 
 /**
  * A right-cluster control's registry entry (260715-h1ck). Order in the registry
@@ -251,34 +249,6 @@ type TopBarProps = {
   planId?: string;
   planName?: string;
   onRefreshPlan?: () => void;
-  /** Board-mode metadata. Required when `mode === "board"`. */
-  boardName?: string;
-  paneCount?: number;
-  serverCount?: number;
-  /** Board-mode attention rollup (260706-y1ar): count of board panes whose
-   *  joined window is `waiting`. Rendered as a yellow badge in the board-mode
-   *  left info. Absent/0 → no badge. */
-  waitingPaneCount?: number;
-  /** Board-mode list of all boards (for the board switcher dropdown). */
-  boards?: { name: string; label?: string }[];
-  /** Board-mode split/kill target (260715-6jwn): the focused tile's window.
-   *  Feeds the merged top-bar SplitControl AND the Kill menu row (a
-   *  consequence-gated Kill in board mode — co9z; menuOnly since 260731-oiho).
-   *  `null` when the board is empty → the split is absent, the Kill row
-   *  disabled. `cwd` seeds the split's working directory. */
-  focusedPane?: { server: string; windowId: string; cwd?: string } | null;
-  /** Board-mode kill request (co9z): when present, the board ✕ calls this to
-   *  open `BoardPage`'s consequence-gated kill dialog instead of firing
-   *  `closePane` directly, and the ✕ reads "Kill". The confirmed kill's
-   *  self-heal refetch is owned by `BoardPage` (`executeKillWindow`'s
-   *  `onSettled`). Absent → terminal-mode close-pane behavior. */
-  onRequestKill?: () => void;
-  /** Board-mode autofit state (738w) — reflected by the L2 toggle's
-   *  `aria-pressed`. Wired from `board-page.tsx` via the slot context. */
-  autofit?: boolean;
-  /** Board-mode autofit setter (738w) — flips the same state the palette's
-   *  `Board: Toggle Autofit` action flips. Absent → no toggle rendered. */
-  onToggleAutofit?: () => void;
   /** Surface-layout machinery (260812-ab5v R9), registered by AppShell on the
    *  terminal route via the slot context: the RESOLVED layout + the shared
    *  user-mutation path (`applyLayout`). Feed the L1 ▦ Layout chip (template
@@ -895,15 +865,6 @@ export function TopBar({
   planId,
   planName,
   onRefreshPlan,
-  boardName,
-  paneCount,
-  serverCount,
-  waitingPaneCount,
-  boards,
-  focusedPane,
-  onRequestKill,
-  autofit,
-  onToggleAutofit,
   layout,
   onApplyLayout,
   layoutTemplatesDisabled = false,
@@ -1035,7 +996,7 @@ export function TopBar({
   const crumbSectionRef = useRef<HTMLDivElement>(null);
   const crumbProbeRef = useRef<HTMLDivElement>(null);
   const [crumbsCollapsed, setCrumbsCollapsed] = useState(false);
-  const hasCollapsibleCrumbs = mode !== "board" && (showServerCrumb || !!sessionName);
+  const hasCollapsibleCrumbs = showServerCrumb || !!sessionName;
 
   useLayoutEffect(() => {
     const section = crumbSectionRef.current;
@@ -1131,11 +1092,6 @@ export function TopBar({
   // 260813-w1lf (pane verbs moved to the tty tile header). Each entry gates on `modes` (the current mode must be listed) and
   // an optional `hidden` predicate (renders nowhere); `menuGroup` names its
   // chevron-menu section (Tiles / View / Window / App).
-  // Board-mode split/close target (260715-6jwn, merged into the registry): the
-  // merged SplitControl AND the Kill row act on the focused tile's window
-  // (`focusedPane`, wired from board-page.tsx). Unpin lives on the tile header
-  // + the `Board: Unpin Focused Pane` palette action. The split is absent when
-  // the board is empty (no `focusedPane`); the Kill row is disabled then.
   const rightItems: RegistryEntry[] = [
     {
       id: "plan",
@@ -1151,7 +1107,7 @@ export function TopBar({
     },
     {
       id: "new-split",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuGroup: "window",
       hidden: !twoRowDesktop,
       pinned: twoRowDesktop,
@@ -1160,7 +1116,7 @@ export function TopBar({
     },
     {
       id: "quake-terminal",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuGroup: "app",
       menuOnly: isMobile || twoRowDesktop || showAgentTab,
       dropLast: true,
@@ -1218,7 +1174,7 @@ export function TopBar({
       barRender: () => <OpenButton targets={openTargets} server={server} path={openPath} sshHost={openCtx.sshHost} />,
       menuRender: () => <OpenMenuRows targets={openTargets} server={server} path={openPath} sshHost={openCtx.sshHost} />,
     },
-    // L1 — the ONE merged split control (terminal+board, 260731-oiho): the two
+    // L1 — the ONE merged split control (260731-oiho): the two
     // per-direction SplitButtons collapsed into a single split-button chip —
     // primary click = split horizontal (side-by-side, the default), a small ▾
     // affordance opens the direction menu (the OpenButton pattern). The
@@ -1227,32 +1183,19 @@ export function TopBar({
     // Terminal mode demotes it to `menuOnly` (260813-w1lf): pane verbs moved
     // to the tty tile header's pane segment, so the split chip no longer
     // renders in the bar in terminal mode — the menu rows stay as the mobile
-    // path + fallback. Board mode
-    // keeps the in-bar SplitControl untouched (dynamic flag, the n2n4
-    // revert-by-flag mechanism).
+    // path + fallback.
     {
       id: "split",
-      modes: ["terminal", "board"],
+      modes: ["terminal"],
       menuGroup: "window",
-      hidden: showAgentTab || (mode === "board" ? !focusedPane : !currentWindow),
-      menuOnly: mode === "terminal",
+      hidden: showAgentTab || !currentWindow,
+      menuOnly: true,
       barRender: () =>
-        mode === "board" ? (
-          focusedPane ? (
-            <SplitControl server={focusedPane.server} windowId={focusedPane.windowId} cwd={focusedPane.cwd} />
-          ) : null
-        ) : currentWindow ? (
+        currentWindow ? (
           <SplitControl server={server} windowId={currentWindow.windowId} cwd={currentWindow.worktreePath} />
         ) : null,
       menuRender: () =>
-        mode === "board" ? (
-          focusedPane ? (
-            <>
-              <SplitMenuRow horizontal server={focusedPane.server} windowId={focusedPane.windowId} cwd={focusedPane.cwd} />
-              <SplitMenuRow server={focusedPane.server} windowId={focusedPane.windowId} cwd={focusedPane.cwd} />
-            </>
-          ) : null
-        ) : currentWindow ? (
+        currentWindow ? (
           <>
             <SplitMenuRow horizontal server={server} windowId={currentWindow.windowId} cwd={currentWindow.worktreePath} />
             <SplitMenuRow server={server} windowId={currentWindow.windowId} cwd={currentWindow.worktreePath} />
@@ -1296,7 +1239,7 @@ export function TopBar({
     // stays reachable via the palette and the settings dialog.
     {
       id: "terminal-font",
-      modes: ["terminal", "board"],
+      modes: ["terminal"],
       menuOnly: true,
       menuGroup: "view",
       barRender: () => null,
@@ -1308,21 +1251,11 @@ export function TopBar({
     // in/out`, `Reset app zoom` (shell with `view.change`).
     {
       id: "app-zoom",
-      modes: ["terminal", "board"],
+      modes: ["terminal"],
       menuOnly: true,
       menuGroup: "view",
       barRender: () => null,
       menuRender: () => <AppZoomMenuRow />,
-    },
-    // Board-only autofit — stays IN-BAR (the one board L2 survivor; it is a
-    // per-board working control, not a sticky device preference).
-    {
-      id: "autofit",
-      modes: ["board"],
-      menuGroup: "view",
-      hidden: !(mode === "board" && !!onToggleAutofit),
-      barRender: () => <BoardAutofitToggle autofit={autofit ?? false} onToggle={onToggleAutofit ?? (() => {})} />,
-      menuRender: () => <AutofitMenuRow autofit={autofit ?? false} onToggle={onToggleAutofit ?? (() => {})} />,
     },
     {
       id: "copy-link",
@@ -1340,32 +1273,24 @@ export function TopBar({
     },
     {
       id: "close-pane",
-      modes: ["terminal", "board"],
+      modes: ["terminal"],
       menuOnly: true,
       menuGroup: "window",
-      hidden: showAgentTab || (mode === "terminal" && !currentWindow),
+      hidden: showAgentTab || !currentWindow,
       barRender: () => null,
       menuRender: () =>
-        mode === "board" ? (
-          <ClosePaneMenuRow
-            server={focusedPane?.server ?? ""}
-            windowId={focusedPane?.windowId ?? ""}
-            disabled={!focusedPane}
-            onRequestKill={onRequestKill}
-            label="Kill"
-          />
-        ) : currentWindow ? (
-          <ClosePaneMenuRow server={server} windowId={currentWindow.windowId} label="Close pane" />
+        currentWindow ? (
+          <ClosePaneMenuRow server={server} windowId={currentWindow.windowId} />
         ) : null,
     },
-    // L3 — always (all four modes): update chip · what's new / settings gear ·
+    // L3 — always: update chip · what's new / settings gear ·
     // refresh. On desktop (`!isMobile`), refresh sits last (immediately left of
     // `⋮` in all states: `[⟳] [⋮]` open, `[⚙] [⟳] [⋮]` collapsed). On mobile
     // (`isMobile`), settings stays last so `Open settings` survives in-bar at
     // 375px where no desktop SectionRail exists.
     {
       id: "update-chip",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuGroup: "app",
       hidden: !showChip && !updating,
       barRender: () => <UpdateChip />,
@@ -1375,7 +1300,7 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "board", "server", "host", "plan"] as TopBarMode[],
+            modes: ["terminal", "server", "host", "plan"] as TopBarMode[],
             menuGroup: "app" as const,
             barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
             menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
@@ -1389,7 +1314,7 @@ export function TopBar({
     // yields back to `menuOnly` so `SettingsGearButton` occupies the L3 slot.
     {
       id: "whats-new",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuOnly: showAgentTab || !headShown,
       menuGroup: "app",
       barRender: (probe) => <WhatsNewButton probe={probe} />,
@@ -1402,7 +1327,7 @@ export function TopBar({
     // it renders in-bar in L3.
     {
       id: "settings",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuOnly: headShown,
       menuGroup: "app",
       barRender: () => <SettingsGearButton />,
@@ -1412,7 +1337,7 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "board", "server", "host", "plan"] as TopBarMode[],
+            modes: ["terminal", "server", "host", "plan"] as TopBarMode[],
             menuGroup: "app" as const,
             barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
             menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
@@ -1427,7 +1352,7 @@ export function TopBar({
     // retired — the row opens the theme selector.
     {
       id: "help",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1438,7 +1363,7 @@ export function TopBar({
     },
     {
       id: "keyboard",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1449,7 +1374,7 @@ export function TopBar({
     // (the palette gate; the backend's /api/restart 409s there).
     {
       id: "restart",
-      modes: ["terminal", "board", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan"],
       menuOnly: true,
       menuGroup: "app",
       hidden: daemonVersion === DEV_VERSION,
@@ -1676,7 +1601,7 @@ export function TopBar({
             brandSweep={brandSweep}
             toggleRef={headToggleRef}
             twoRowDesktop={twoRowDesktop}
-            targetServer={mode === "board" ? focusedPane?.server : server}
+            targetServer={server}
           />
         )}
         <div className={showAgentTab
@@ -1738,18 +1663,7 @@ export function TopBar({
               </span>
               )}
 
-              {mode === "board" ? (
-                // Board mode keeps ONLY the counts/hint on the left (move-don't-copy,
-                // 260704-pr0p): the board name + ▾ switcher moved to the center
-                // heading, and the left `Board ▸` home button is gone (the brand
-                // crumb is already the home affordance). No leading separator — the
-                // hint is not a crumb.
-                <BoardModeInfo
-                  paneCount={paneCount ?? 0}
-                  serverCount={serverCount ?? 0}
-                  waitingPaneCount={waitingPaneCount ?? 0}
-                />
-              ) : hasCollapsibleCrumbs ? (
+              {hasCollapsibleCrumbs ? (
                 // The collapsible crumb section: `flex-1 min-w-0` so its
                 // clientWidth IS the space the crumbs may occupy (see the
                 // collapse-rung comment above); `overflow-hidden` clips the
@@ -1987,20 +1901,6 @@ export function TopBar({
                     onNavigate={handleDropdownNavigate}
                     triggerClassName="ml-1 text-text-secondary hover:text-text-primary transition-colors shrink-0"
                   />
-                </>
-              )}
-
-              {mode === "board" && boardName && (
-                <>
-                  {/* Board name is display-only (boards have no rename API); the ▾
-                      board switcher moved here from the left breadcrumb. No prefix
-                      caret (260813-kvk7) — the heading reads `Board: <name>`. */}
-                  <PageHeadingDisplay
-                    prefix={BOARD_PREFIX}
-                    name={boardName}
-                    ariaLabel={`Board ${boardName}`}
-                  />
-                  <BoardSwitcher boardName={boardName} boards={boards ?? []} />
                 </>
               )}
 
@@ -2347,7 +2247,6 @@ function SweepCells({
 // width no longer changes with the lens. The retired lens-following
 // `terminalHeadingPrefix()` + `WEB_PREFIX`/`CHAT_PREFIX` were removed with it.
 const WINDOW_PREFIX = "Tab:";
-const BOARD_PREFIX = "Board:";
 const PLAN_PREFIX = "Plan:";
 const TMUX_SERVER_PREFIX = "Workspace:";
 const HOST_SOLO = "Host";
@@ -2792,91 +2691,6 @@ function PageHeadingDisplay({
   );
 }
 
-/**
- * Board-mode LEFT info (260704-pr0p): `{n} pane(s) · {n} server(s) · ⌘[⌘] cycle`.
- * Hidden on `< 640px` via `hidden sm:inline`, matching the chrome mobile-hide
- * pattern. Move-don't-copy: the board name + ▾ switcher moved OUT to the center
- * heading (§ BoardSwitcher), and the old left `Board ▸` home button is gone —
- * the brand crumb is already the home affordance, and a left "Board" word would
- * duplicate the type word now centered. Only the counts/hint stays left
- * (centering it would crowd the center slot).
- */
-function BoardModeInfo({
-  paneCount,
-  serverCount,
-  waitingPaneCount,
-}: {
-  paneCount: number;
-  serverCount: number;
-  waitingPaneCount: number;
-}) {
-  const paneNoun = paneCount === 1 ? "pane" : "panes";
-  const serverNoun = serverCount === 1 ? "server" : "servers";
-  return (
-    <span className="hidden sm:inline ml-2 text-xs text-text-secondary">
-      {paneCount} {paneNoun} · {serverCount} {serverNoun}
-      {/* Attention rollup (260706-y1ar): count of waiting panes on this board.
-          Constant-yellow, hidden at 0 (WaitingBadge renders null). */}
-      {waitingPaneCount > 0 && (
-        <>
-          {" · "}
-          <WaitingBadge
-            count={waitingPaneCount}
-            label={`${waitingPaneCount} pane(s) on this board waiting for input`}
-          />
-        </>
-      )}
-      {" · ⌘[⌘] cycle"}
-    </span>
-  );
-}
-
-/**
- * Board switcher — the bare-`▾` `BreadcrumbDropdown` beside the centered board
- * heading (260704-pr0p relocated it from the left breadcrumb, mirroring how the
- * window switcher sits beside the WindowHeading). It inherits the shared
- * dropdown a11y (`role="menu"`/`menuitem`, Escape, ArrowUp/Down, outside-click)
- * and keeps the `← Sessions` shortcut in the `action` slot.
- */
-function BoardSwitcher({
-  boardName,
-  boards,
-}: {
-  boardName: string;
-  boards: { name: string; label?: string }[];
-}) {
-  const navigate = useNavigate();
-
-  const boardItems: BreadcrumbDropdownItem[] = boards.map((b) => ({
-    label: b.label ?? b.name,
-    href: `/board/${encodeURIComponent(b.name)}`,
-    current: b.name === boardName,
-  }));
-
-  const handleNavigate = useCallback(
-    (href: string) => {
-      // `href` is `/board/{encoded-name}` — decode and route via the typed
-      // navigator so route params are validated.
-      const match = href.match(/^\/board\/(.+)$/);
-      if (match) {
-        navigate({ to: "/board/$name", params: { name: decodeURIComponent(match[1]) } });
-      }
-    },
-    [navigate],
-  );
-
-  return (
-    <BreadcrumbDropdown
-      items={boardItems}
-      label="board"
-      title="Board"
-      onNavigate={handleNavigate}
-      action={{ label: "← Workspaces", onAction: () => navigate({ to: "/" }) }}
-      triggerClassName="ml-1 text-text-secondary hover:text-text-primary transition-colors shrink-0"
-    />
-  );
-}
-
 // ThemeToggle, HelpLink, and NotificationControl LEFT this file in 260724-6j1v
 // (theme + help chrome moved to the sidebar footer, notifications folded into
 // the settings dialog); the footer actions then relocated HERE in 260812-d1at —
@@ -3306,50 +3120,6 @@ function UpdateChip() {
   );
 }
 
-/**
- * Board-mode autofit toggle (738w). The shared top-bar toggle vocabulary
- * (rk-glint, `coarse:` touch sizing, `aria-pressed`, pressed-state accent
- * styling) driving the per-board board-autofit preference (owned by
- * `BoardPage` via `useBoardAutofit`, plumbed through the top-bar slot context).
- * When on, board panes stretch to fill the row (≤4 panes) or floor at ~25% and
- * scroll (>4); when off, hand-tuned per-pane widths apply. The same flip is
- * reachable from the palette's `Board: Toggle Autofit` (Constitution V). The
- * icon is a set of columns filling a frame — the "panes fill the row" idea —
- * with the pressed (on) state showing filled columns.
- */
-function BoardAutofitToggle({
-  autofit,
-  onToggle,
-}: {
-  autofit: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <Tip label={autofit ? "Autofit on (panes fill the row)" : "Autofit off (fixed pane widths)"}>
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-label="Toggle board autofit"
-      aria-pressed={autofit}
-      className={controlClass({ variant: "icon", pressed: autofit })}
-    >
-      <AutofitGlyph filled={autofit} />
-    </button>
-    </Tip>
-  );
-}
-
-// ── Overflow-menu row representations (260715-h1ck) ────────────────────────────
-//
-// Each right-cluster control that can overflow into the chevron menu renders as
-// a labeled `role="menuitem"` row here (change area 4). The rows reuse the same
-// underlying actions as their in-bar button forms — clicking a row does exactly
-// what clicking the icon button does — so bar↔menu behavior can never drift.
-
-// Menu rows compose via the Control primitive's `menu-row` variant (the
-// `MENU_ROW_*` compositions hosted in `control.tsx`) so the row styling stays
-// shared (mirrors BreadcrumbDropdown's item classes).
-
 /** Split vertical / horizontal menu row — same optimistic split action as the
  *  in-bar SplitControl (the merged entry's menuRender emits one row per
  *  direction; menu rows stay one-action-per-row, 260731-oiho). */
@@ -3527,65 +3297,31 @@ function AppZoomMenuRow() {
   );
 }
 
-/** Autofit-panes checkbox row (board mode) — mirrors the in-bar BoardAutofitToggle. */
-function AutofitMenuRow({ autofit, onToggle }: { autofit: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      role="menuitemcheckbox"
-      aria-checked={autofit}
-      tabIndex={-1}
-      onClick={onToggle}
-      className={controlClass({ variant: "menu-row", pressed: autofit })}
-    >
-      {/* Static identity variant (unfilled frame) — state stays on the ✓. */}
-      <AutofitGlyph />
-      <span className="flex-1">Autofit panes</span>
-      {autofit && <span aria-hidden="true" className={MENU_ROW_CHECK_MARK}>✓</span>}
-    </button>
-  );
-}
-
 /** Close-pane row — the control's only rendering since the in-bar ✕ form was
- *  deleted (260814-6b0j). Terminal mode: a real close-pane on the current
- *  window's active pane. Board mode (co9z): `onRequestKill` opens BoardPage's
- *  consequence-gated kill dialog instead, and the row reads "Kill";
- *  `disabled` when the board is empty. */
+ *  deleted (260814-6b0j). */
 function ClosePaneMenuRow({
   server,
   windowId,
-  disabled,
-  onRequestKill,
-  label = "Close pane",
 }: {
-  server?: string;
-  windowId?: string;
-  disabled?: boolean;
-  /** Board mode (co9z): when present, open BoardPage's confirm dialog instead of
-   *  firing closePane directly. */
-  onRequestKill?: () => void;
-  label?: string;
+  server: string;
+  windowId: string;
 }) {
   const { addToast } = useToast();
   const { execute, isPending } = useOptimisticAction<[]>({
-    action: () => closePane(server ?? "", windowId ?? ""),
+    action: () => closePane(server, windowId),
     onError: (err) => addToast(err.message || "Failed to close pane"),
   });
-  // Keep the row label coupled to the actual click behavior: "Kill" only holds
-  // when `onRequestKill` routes to the confirm dialog; without it the click is a
-  // plain close-pane, so the label must say so (co9z).
-  const effectiveLabel = onRequestKill ? label : "Close pane";
   return (
     <button
       type="button"
       role="menuitem"
       tabIndex={-1}
-      disabled={disabled || isPending}
-      onClick={() => (onRequestKill ? onRequestKill() : execute())}
+      disabled={isPending}
+      onClick={() => execute()}
       className={controlClass({ variant: "menu-row" })}
     >
       <ClosePaneGlyph />
-      {effectiveLabel}
+      Close pane
     </button>
   );
 }

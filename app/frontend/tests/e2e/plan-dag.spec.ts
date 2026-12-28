@@ -565,16 +565,14 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(sidebar.getByText("Needs You (0)")).toHaveCount(0);
     await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveText("Unbound");
 
-    // PLANS appears above BOARDS in DOM order.
-    const plansBeforeBoards = await sidebar.evaluate((nav) => {
+    // PLANS appears above WORK in DOM order.
+    const plansBeforeWork = await sidebar.evaluate((nav) => {
       const p = nav.querySelector(`[data-testid="sidebar-plan-item-${"573761b6c268"}"]`);
-      const b = Array.from(nav.querySelectorAll("button")).find((el) =>
-        el.textContent?.includes("Boards"),
-      );
-      if (!p || !b) return false;
-      return Boolean(p.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const w = nav.querySelector('[data-testid="work-filter-toggle"]');
+      if (!p || !w) return false;
+      return Boolean(p.compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING);
     });
-    expect(plansBeforeBoards).toBe(true);
+    expect(plansBeforeWork).toBe(true);
 
     // Boxed card removed; subtle sibling ◈ badge navigates to bound plan.
     await expect(sidebar.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`)).toHaveCount(0);

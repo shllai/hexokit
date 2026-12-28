@@ -55,7 +55,6 @@ async function openAgentsTab(page: Page, path = "/") {
  *  daemon streams them. */
 async function mockBindings(page: Page, preset: string) {
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/servers", (route) =>
     route.fulfill({ json: [{ name: SERVER, sessionCount: 1, agent_preset: preset }] }),
   );

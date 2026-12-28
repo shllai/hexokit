@@ -415,9 +415,6 @@ func MissingInvocationServer(row Row, inv Invocation) bool {
 	if row.Tool == "inventory" { // An omitted server discovers all live servers.
 		return false
 	}
-	if row.Tool == "board" && len(inv.Args) > 0 && inv.Args[0] == "show" { // Listing boards needs no tmux server.
-		return false
-	}
 	for _, arg := range row.Args {
 		if arg.Flag == "-L" && !arg.Required {
 			flag := lookupFlag(inv.Cmd, arg.Flag)

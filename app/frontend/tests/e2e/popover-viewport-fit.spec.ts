@@ -42,7 +42,6 @@ async function mockBackend(page: Page, sidebarWidth?: number) {
     [SIDEBAR_WIDTH_KEY, sidebarWidth ?? null],
   );
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/servers", (route) =>
     route.fulfill({
       json: [

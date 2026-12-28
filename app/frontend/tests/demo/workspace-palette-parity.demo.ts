@@ -1,12 +1,9 @@
 /**
  * Demo: palette parity for the GROUPS-pane workspace header, recorded for PR
- * evidence. Desktop: on a board with the sidebar closed, the palette offers
+ * evidence. Desktop: on a workspace with the sidebar closed, the palette offers
  * `Workspace: Fold/Unfold {B} groups` (it opens the sidebar and unfolds B) and
- * `Workspace: Overview {B}` (it opens B's overview). The before pass lists
- * neither on a board: overview entries were AppShell-only and there was no
- * fold entry. Mobile: with the drawer open on a tab, `Workspace: Overview {A}`
- * opens the overview and closes the drawer (the before pass leaves the drawer
- * covering the page).
+ * `Workspace: Overview {B}` (it opens B's overview). Mobile: with the drawer
+ * open on a tab, `Workspace: Overview {A}` opens the overview and closes the drawer.
  *
  * Runs only under `just demo workspace-palette-parity`
  * (playwright.demo.config.ts — testDir ./tests/demo), against the throwaway
@@ -14,8 +11,7 @@
  *
  * Shared setup: beforeAll seeds one session on the rig's primary tmux server
  * (A) and a second tmux server (B, inside this worktree's socket family) with
- * its own session; the desktop pass pins A's window to a board. afterAll
- * unpins it (`_boards.ts` registry) and kills both. Scope `all` and a closed
+ * its own session; afterAll kills both. Scope `all` and a closed
  * sidebar are seeded with `addInitScript`. An entry is only selected when it
  * is listed, so the before pass never sends the palette's `Ask operator`
  * fallback.
@@ -23,7 +19,6 @@
 import { test, expect, beat } from "./_demo";
 import { openPalette, resolveWindow, READY_TIMEOUT } from "../e2e/_ready";
 import { TMUX_SERVER, TMUX_FAMILY, createSession, killServer, killSession } from "../e2e/_tmux";
-import { pinWindow, trackPin, unpinAll } from "../e2e/_boards";
 import { join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 
@@ -31,7 +26,6 @@ const SERVER_A = TMUX_SERVER;
 const SERVER_B = `${TMUX_FAMILY}pal-${process.pid}-${Date.now().toString().slice(-6)}`;
 const SESSION_A = "demo-palette-a";
 const SESSION_B = "demo-palette-b";
-const BOARD = `demo-palette-${Date.now()}`;
 
 /** Save a still beside the video. Skipped outside scripts/demo.sh. */
 async function shoot(page: Page, info: TestInfo, label: string): Promise<void> {
@@ -64,27 +58,26 @@ test.describe("workspace-palette-parity demo", () => {
     createSession(SESSION_B, { server: SERVER_B });
   });
 
-  test.afterAll(async ({ request }) => {
-    await unpinAll(request);
+  test.afterAll(() => {
     killSession(SESSION_A, { server: SERVER_A });
     killServer(SERVER_B);
   });
 
   /**
    * Proves: a reviewer can see the workspace Fold/Unfold and Overview palette
-   * entries work on a board (desktop) and the Overview entry close the drawer
+   * entries work with a closed sidebar (desktop) and the Overview entry close the drawer
    * (mobile).
    *
    * Steps:
    * 1. Seed scope `all` and a closed sidebar; resolve A's window.
    * 2. Mobile: open A's tab, open the drawer, run `Workspace: Overview {A}`;
    *    `beat()`; save stills of the palette and the result; stop.
-   * 3. Desktop: pin A's window to a board and open it; `beat()`.
+   * 3. Desktop: open A's workspace route; `beat()`.
    * 4. Run `Workspace: Fold/Unfold {B} groups` if listed; `beat()`.
    * 5. Run `Workspace: Overview {B}` if listed; `beat()`.
    *    Each step saves a still of the palette and of the result.
    */
-  test("workspace palette entries on a board and on mobile", async ({ page }, info) => {
+  test("workspace palette entries on a workspace and on mobile", async ({ page }, info) => {
     const isMobile = info.project.name === "mobile";
     await page.addInitScript(() => {
       localStorage.setItem("hexokit-panel-sessions-scope", "all");
@@ -105,10 +98,7 @@ test.describe("workspace-palette-parity demo", () => {
       return;
     }
 
-    await pinWindow(page.request, BOARD, SERVER_A, win.windowId);
-    trackPin({ board: BOARD, server: SERVER_A, windowId: win.windowId });
-    await page.goto(`/board/${BOARD}`);
-    await expect(page.getByRole("button", { name: "Switch board" })).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(page.getByRole("button", { name: "Toggle navigation" })).toBeVisible({ timeout: READY_TIMEOUT });
     await beat(page, 1_500);
 
     await runIfListed(page, info, `Fold/Unfold ${SERVER_B}`, `Workspace: Fold/Unfold ${SERVER_B} groups`, "fold");

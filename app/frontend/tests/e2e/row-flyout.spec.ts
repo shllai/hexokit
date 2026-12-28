@@ -8,16 +8,12 @@ import { mockStateSocket } from "./_state-socket-mock";
 // change-bound PRs and `gh` is unavailable in CI, so the SSE `sessions`
 // payload (and the server list) is injected via page.route / the
 // state-socket mock — the same idiom as the retired status-dot-tip.spec.ts.
-// `/api/boards` is mocked EMPTY too: boards are derived from `_rk-pin-*`
-// pin-sessions that earlier board specs leave on the shared e2e tmux server,
-// and a late board-list resolve grows the Boards panel and shifts the
-// Sessions section mid-hover — cancelling the hover intent under test.
 //
 // The flyout opens on WHOLE-ROW hover (500ms delay, warm-window retarget),
 // keyboard row focus, and the coarse-pointer rail; placement is
 // pointer-conditional — "right" (the sidebar's right edge) on fine pointers,
 // "bottom-start" below the row on coarse, with the card width capped short of
-// the row's 56px status rail. Card actions (change color / fork / pin / kill)
+// the row's 56px status rail. Card actions (change color / fork / kill)
 // are explicit sectioned rows at the card's bottom on BOTH pointer worlds —
 // the title bar carries only the ⓘ docs link. The card is the fine-pointer
 // hover/focus surface on EVERY tier — window rows, session rows,
@@ -46,7 +42,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 // located by [role='treeitem'][data-window-id]; the card by
 // data-testid="row-flyout-card"; registers/links by
 // row-flyout-fab|fab-slug|pr|pr-link|docs-link; the sectioned action rows by
-// row-flyout-{color,fork,pin,kill}-action (+ row-flyout-{spawn,create}-action
+// row-flyout-{color,fork,kill}-action (+ row-flyout-{spawn,create}-action
 // on the session/server tiers); the glyph by row-pr-glyph; the coarse status
 // rail by status-rail; the dot's tap wrapper by status-dot-tap; the session
 // row by [data-session-row='default:dev']; the server-group header by
@@ -117,12 +113,7 @@ const sessionsPayload = JSON.stringify([
   },
 ]);
 
-/** Install routes that fully mock the server list, the board list, and the
- *  state socket. The boards mock keeps the Boards panel empty — leftover
- *  `_rk-pin-*` sessions from earlier board specs would otherwise resolve a
- *  non-empty list late and shift the Sessions section mid-hover (the hover
- *  intent these tests exercise is cancelled by layout shifts under the
- *  stationary pointer). */
+/** Install routes that fully mock the server list and the state socket. */
 async function mockBackend(page: Page) {
   // Seed ALL scope with two workspaces so Quiet Swatch workspace headers
   // render in the tree alongside the filter chips.
@@ -146,10 +137,6 @@ async function mockBackend(page: Page) {
         { name: "other", sessionCount: 0 },
       ]),
     }),
-  );
-
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
   );
 
   await mockStateSocket(page, { sessions: sessionsPayload });
@@ -256,27 +243,22 @@ test.describe("Row flyout card (fine pointer)", () => {
     await expect(titleBar).toContainText("Tab @1 · pane %425 · 2 panes");
     await expect(titleBar.getByTestId("row-flyout-docs-link")).toBeVisible();
     await expect(titleBar.getByTestId("row-flyout-fork-action")).toHaveCount(0);
-    // Sectioned action rows (change color → fork → pin → kill, one home per
+    // Sectioned action rows (change color → fork → kill, one home per
     // action, BOTH pointer worlds): labels + sub-hints, in order. `Change
     // color…` is the FIRST row of every tier's card (260817-ve5m).
     const colorRow = card(page).getByTestId("row-flyout-color-action");
     const forkRow = card(page).getByTestId("row-flyout-fork-action");
-    const pinRow = card(page).getByTestId("row-flyout-pin-action");
     const killRow = card(page).getByTestId("row-flyout-kill-action");
     await expect(colorRow).toContainText("Change color…");
     await expect(forkRow).toContainText("Fork conversation");
     await expect(forkRow).toContainText("new tab, same directory");
-    await expect(pinRow).toContainText("Pin to board…");
-    await expect(pinRow).toContainText("not pinned");
     await expect(killRow).toContainText("Kill tab");
     await expect(killRow).toContainText("confirms first");
     const colorBox = (await colorRow.boundingBox())!;
     const forkBox = (await forkRow.boundingBox())!;
-    const pinBox = (await pinRow.boundingBox())!;
     const killBox = (await killRow.boundingBox())!;
     expect(colorBox.y).toBeLessThan(forkBox.y);
-    expect(forkBox.y).toBeLessThan(pinBox.y);
-    expect(pinBox.y).toBeLessThan(killBox.y);
+    expect(forkBox.y).toBeLessThan(killBox.y);
     const cardText = (await card(page).innerText()).replaceAll("\n", " ");
     expect(cardText.indexOf("Tab @1")).toBeLessThan(cardText.indexOf("93dy"));
     // No line restates the row: no status-label text, no out/agt registers.
@@ -621,7 +603,7 @@ test.describe("Row flyout card (fine pointer)", () => {
 
     // The card's links are Tab-reachable from the focused row
     // (FloatingFocusManager modal={false} + the portal's tab-order guards).
-    // Tab walks the row's action icons first (pin, kill), then enters the
+    // Tab walks the row's action icons first (kill), then enters the
     // portalled card: docs link, then the PR link.
     const docsLink = page.getByTestId("row-flyout-docs-link");
     let reachedDocs = false;
@@ -1028,8 +1010,8 @@ test.describe("Row flyout card (coarse pointer)", () => {
     );
 
     // Coarse rest state: the rest-state PR glyph lives in the rail's fixed
-    // 16px slot; the pin/✕ cluster is fine-pointer-only — the buttons are not
-    // in the DOM at all (pin/kill moved into the flyout card). The rail is
+    // 16px slot; the ✕ button is fine-pointer-only — not
+    // in the DOM at all (kill moved into the flyout card). The rail is
     // 56px wide (260817-ve5m — one constant, all tiers).
     const prRail = prRow(page).getByTestId("status-rail");
     const scratchRail = scratchRow(page).getByTestId("status-rail");
@@ -1043,7 +1025,6 @@ test.describe("Row flyout card (coarse pointer)", () => {
     // is a learnable rail).
     await expect(prRail).toContainText("›");
     await expect(scratchRail).toContainText("›");
-    await expect(prRow(page).getByLabel("Pin feature-work to a board")).toHaveCount(0);
     await expect(prRow(page).getByLabel("Kill tab feature-work")).toHaveCount(0);
 
     // Tapping the RAIL (the sole flyout target) opens the card and does NOT
@@ -1052,12 +1033,11 @@ test.describe("Row flyout card (coarse pointer)", () => {
     await prRail.tap();
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText("#386");
-    // The card is the coarse color/pin/kill home — and fork's only home.
+    // The card is the coarse color/kill home — and fork's only home.
     // `Change color…` leads the action rows on every tier (260817-ve5m).
     const colorRow = card(page).getByTestId("row-flyout-color-action");
     await expect(colorRow).toContainText("Change color…");
     await expect(card(page).getByTestId("row-flyout-fork-action")).toBeVisible();
-    await expect(card(page).getByTestId("row-flyout-pin-action")).toBeVisible();
     await expect(card(page).getByTestId("row-flyout-kill-action")).toBeVisible();
     const colorBox = (await colorRow.boundingBox())!;
     const forkBox = (await card(page).getByTestId("row-flyout-fork-action").boundingBox())!;
@@ -1126,32 +1106,6 @@ test.describe("Row flyout card (coarse pointer)", () => {
     await page.getByRole("button", { name: "Cancel" }).tap();
     await expect(page.getByText("Kill tab?")).toHaveCount(0);
     expect(killRequests).toHaveLength(0);
-  });
-
-  /**
-   * Proves: the card's Pin action row closes the card and hands off to the
-   * row's existing PinPopover (popover-over-flyout precedence is pre-wired
-   * via the flyout's `suppressed` gate) — the coarse pin path — without
-   * selecting the row.
-   *
-   * Steps:
-   * 1. Open the drawer, tap @1's status rail to open the card.
-   * 2. Tap the card's Pin action row.
-   * 3. Assert the card is gone, the "Pin tab to board" dialog is visible, and
-   *    the URL is still /default.
-   */
-  test("card pin row closes the card and opens the existing pin popover", async ({ page }) => {
-    await gotoCoarseDrawer(page);
-
-    await prRow(page).getByTestId("status-rail").tap();
-    await expect(card(page)).toBeVisible();
-    await card(page).getByTestId("row-flyout-pin-action").tap();
-
-    // Popover-over-flyout precedence: the card is gone, the row's PinPopover
-    // is open, and the row was never selected.
-    await expect(card(page)).toHaveCount(0);
-    await expect(page.getByRole("dialog", { name: "Pin tab to board" })).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`/${SERVER}/?$`));
   });
 
   /**

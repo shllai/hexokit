@@ -812,15 +812,15 @@ func TestTabWebAddSelfOriginCanonicalAndPeerURLs(t *testing.T) {
 	}
 
 	// Self loopback alias rewrites to same-origin path too.
-	stdout, _, err = runTabCmd(t, "web", "add", env.bootID, "http://localhost:6123/board/work#top")
+	stdout, _, err = runTabCmd(t, "web", "add", env.bootID, "http://localhost:6123/grid/ws1#top")
 	if err != nil {
 		t.Fatalf("web add loopback alias: %v", err)
 	}
 	if stdout != env.bootID+"/web/2\n" {
 		t.Errorf("stdout = %q, want %s/web/2", stdout, env.bootID)
 	}
-	if got := tabWindowOption(t, env.server, env.bootID, tmux.WebTabOption(2)); got != "/board/work#top" {
-		t.Errorf("@rk_win_web_2 = %q, want /board/work#top", got)
+	if got := tabWindowOption(t, env.server, env.bootID, tmux.WebTabOption(2)); got != "/grid/ws1#top" {
+		t.Errorf("@rk_win_web_2 = %q, want /grid/ws1#top", got)
 	}
 
 	// Remote peer Tailscale URL stays verbatim external.

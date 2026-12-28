@@ -226,7 +226,7 @@ describe("HelpMenuRow", () => {
     expect(screen.queryByRole("group", { name: "Help" })).not.toBeInTheDocument();
   });
 
-  it("click expands to the eight registry rows in order and keeps the menu open", () => {
+  it("click expands to the seven registry rows in order and keeps the menu open", () => {
     renderMenu({ daemonVersion: "0.6.2", updateAvailable: null }, { rows: [helpTopicsRow(false)] });
     openMenu();
     fireEvent.click(disclosure());
@@ -267,13 +267,13 @@ describe("HelpMenuRow", () => {
     renderMenu({ daemonVersion: "0.6.2", updateAvailable: null }, { rows: [helpTopicsRow(false)] });
     openMenu();
     fireEvent.click(disclosure());
-    expect(topicRows()).toHaveLength(8);
+    expect(topicRows()).toHaveLength(7);
     fireEvent.click(disclosure());
     expect(topicRows()).toHaveLength(0);
     expect(disclosure()).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.keyDown(disclosure(), { key: "ArrowRight" });
-    expect(topicRows()).toHaveLength(8);
+    expect(topicRows()).toHaveLength(7);
     fireEvent.keyDown(disclosure(), { key: "ArrowLeft" });
     expect(topicRows()).toHaveLength(0);
     expect(disclosure()).toHaveAttribute("aria-expanded", "false");
@@ -283,9 +283,9 @@ describe("HelpMenuRow", () => {
     renderMenu({ daemonVersion: "0.6.2", updateAvailable: null }, { rows: [helpTopicsRow(false)] });
     openMenu();
     fireEvent.click(disclosure());
-    const boards = screen.getByRole("menuitem", { name: "Boards" });
-    boards.focus();
-    fireEvent.keyDown(boards, { key: "ArrowLeft" });
+    const notifications = screen.getByRole("menuitem", { name: "Notifications" });
+    notifications.focus();
+    fireEvent.keyDown(notifications, { key: "ArrowLeft" });
     expect(topicRows()).toHaveLength(0);
     expect(document.activeElement).toBe(disclosure());
   });
@@ -301,7 +301,7 @@ describe("HelpMenuRow", () => {
     openMenu();
     fireEvent.click(disclosure());
     const rows = topicRows();
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(7);
     for (const row of rows) expect(row).toHaveTextContent("↗");
   });
 
@@ -323,9 +323,9 @@ describe("HelpMenuRow", () => {
     renderMenu({ daemonVersion: "0.6.2", updateAvailable: null }, { rows: [helpTopicsRow(false)] });
     openMenu();
     fireEvent.click(disclosure());
-    fireEvent.click(screen.getByRole("menuitem", { name: "Boards" }));
-    const boards = HELP_TOPICS.find((t) => t.id === "boards");
-    expect(openHelpTopicMock).toHaveBeenCalledExactlyOnceWith(boards);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Notifications" }));
+    const notifications = HELP_TOPICS.find((t) => t.id === "notifications");
+    expect(openHelpTopicMock).toHaveBeenCalledExactlyOnceWith(notifications);
     expect(screen.queryByRole("menu", { name: "More controls" })).not.toBeInTheDocument();
   });
 });

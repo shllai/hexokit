@@ -1,7 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { READY_TIMEOUT, gotoWindow, openPalette, resolveWindow } from "./_ready";
 import { TMUX_SERVER, TMUX_FAMILY, createSession, killServer, killSession } from "./_tmux";
-import { pinWindow, trackPin, unpinAll } from "./_boards";
 
 /**
  * Behavioural contract for the GROUPS-pane workspace header's two targets:
@@ -14,8 +13,7 @@ import { pinWindow, trackPin, unpinAll } from "./_boards";
  * off the `TMUX_FAMILY` anchor with `process.pid` embedded so the automatic
  * post-sweep can parse it) with its own session; two servers are needed so
  * another workspace's header exists in ALL scope. `afterAll` kills A's session
- * and B's whole server, after unpinning the board pin the board test makes
- * (`_boards.ts` registry). Tests that need ALL scope seed
+ * and B's whole server. Tests that need ALL scope seed
  * `hexokit-panel-sessions-scope` with `addInitScript`; the others run on the
  * default CUR scope. Desktop tests use 1024×768; the mobile case runs in a
  * `touch` describe with `hasTouch` at 375×812.
@@ -25,7 +23,6 @@ const TMUX_SERVER_A = TMUX_SERVER;
 const TMUX_SERVER_B = `${TMUX_FAMILY}hdr-${process.pid}-${Date.now().toString().slice(-6)}`;
 const SESSION_A = `e2e-hdr-a-${Date.now()}`;
 const SESSION_B = `e2e-hdr-b-${Date.now()}`;
-const BOARD = `e2e-hdr-board-${Date.now()}`;
 const DESKTOP_VIEWPORT = { width: 1024, height: 768 };
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 
@@ -46,8 +43,7 @@ test.describe("Sidebar — workspace header opens the overview", () => {
     createSession(SESSION_B, { server: TMUX_SERVER_B });
   });
 
-  test.afterAll(async ({ request }) => {
-    await unpinAll(request);
+  test.afterAll(() => {
     killSession(SESSION_A, { server: TMUX_SERVER_A });
     killServer(TMUX_SERVER_B);
   });
@@ -218,47 +214,6 @@ test.describe("Sidebar — workspace header opens the overview", () => {
 
     await expect(chevron).toHaveAttribute("aria-expanded", before === "true" ? "false" : "true");
     await expect.poll(() => new URL(page.url()).pathname).toBe(tabPath);
-  });
-
-  /**
-   * Proves: on a board with the sidebar closed, `Workspace: Fold/Unfold {B}
-   * groups` opens the sidebar and then folds/unfolds B's group through the
-   * real chevron's toggle — the mount-then-toggle path.
-   *
-   * Steps:
-   * 1. Pin A's window to a board; seed scope `all` and the sidebar closed;
-   *    set viewport 1024×768; open the board.
-   * 2. Run `Workspace: Fold/Unfold {B} groups` from the palette.
-   * 3. Assert the sidebar is shown and B — collapsed by default on a board —
-   *    is now unfolded: its saved fold key is `true` and its chevron reads
-   *    `aria-expanded="true"`.
-   */
-  test("Palette: Fold/Unfold on a board opens the closed sidebar and folds", async ({ page }) => {
-    await page.goto(`/${TMUX_SERVER_A}`);
-    const win = await resolveWindow(page, TMUX_SERVER_A, SESSION_A);
-    await pinWindow(page.request, BOARD, TMUX_SERVER_A, win.windowId);
-    trackPin({ board: BOARD, server: TMUX_SERVER_A, windowId: win.windowId });
-
-    await page.addInitScript(() => {
-      localStorage.setItem("hexokit-panel-sessions-scope", "all");
-      localStorage.setItem("hexokit-sidebar-open", "false");
-    });
-    await page.setViewportSize(DESKTOP_VIEWPORT);
-    await page.goto(`/board/${BOARD}`);
-    const sidebar = page.locator("aside[aria-label='Sidebar']");
-    await expect(page.getByRole("button", { name: /Toggle (sidebar|navigation)/ }).first()).toBeVisible({ timeout: READY_TIMEOUT });
-    await expect(sidebar).toHaveCount(0);
-
-    const input = await openPalette(page);
-    await input.fill(`Workspace: Fold/Unfold ${TMUX_SERVER_B} groups`);
-    await page.keyboard.press("Enter");
-
-    await expect(sidebar).toBeVisible();
-    const foldKey = `hexokit-panel-sessions-${TMUX_SERVER_B}`;
-    await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), foldKey)).toBe("true");
-    await expect(
-      header(page, TMUX_SERVER_B).getByRole("button", { name: /(Collapse|Expand) .* groups/ }),
-    ).toHaveAttribute("aria-expanded", "true");
   });
 
   // Touch input (`hasTouch` flips Chromium's coarse-pointer media queries) so

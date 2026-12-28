@@ -40,10 +40,9 @@ func newMuxSessionsCmd() *cobra.Command {
 		Short: "Enumerate the server's sessions with derived roles",
 		Long: "List one row per session on the resolved tmux server: name, derived role, " +
 			"attached viewer count, window count, and start path. Roles derive from the " +
-			"session name at request time — `user` for ordinary sessions, and `pin` " +
-			"(`_rk-pin-*` board pin-sessions), `iso` (`_rk-iso-*`), `control` (the `_rk-ctl` anchor), " +
-			"`operator` (`_rk-operator`), `conductor` (`_rk-conductor`), or `reserved` (any other `_rk-*` name) for " +
-			"HexoKit infrastructure. By default only `user` sessions list — the " +
+			"session name at request time — `user` for ordinary sessions, and `iso` (`_rk-iso-*`), " +
+			"`control` (the `_rk-ctl` anchor), `operator` (`_rk-operator`), `conductor` (`_rk-conductor`), " +
+			"or `reserved` (any other `_rk-*` name) for HexoKit infrastructure. By default only `user` sessions list — the " +
 			"spawn-candidate set a caller wants; --all includes infrastructure " +
 			"rows labeled with their roles. Session-group copies fold onto their " +
 			"leader, and the attached count credits viewers to the leader row. " +
@@ -62,7 +61,7 @@ func newMuxSessionsCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&opts.asJSON, "json", false, "Output as JSON")
 	cmd.Flags().BoolVar(&opts.all, "all", false,
-		"Include infrastructure sessions (pin/iso/control/operator/conductor/reserved roles)")
+		"Include infrastructure sessions (iso/control/operator/conductor/reserved roles)")
 	return cmd
 }
 

@@ -40,9 +40,6 @@ async function mockBackend(page: Page): Promise<void> {
       body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
     }),
   );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
-  );
   await page.route("**/api/keybindings*", (route) =>
     route.fulfill({
       status: 200,
@@ -103,19 +100,15 @@ async function mockBackend(page: Page): Promise<void> {
 test.describe("shortcut-rework demo", () => {
   /**
    * Proves:
-   * - Top-bar sidebar toggle and FleetStrip Conductors pill show tooltips with
-   *   `⌘S` and `⌘D` (after) vs no tooltip (before).
+   * - Top-bar sidebar toggle shows tooltip with `⌘S` (after) vs no tooltip (before).
    * - Hovering a tab's flyout card displays `⌘B`, `⇧⌘B`, and `⌘E` `<kbd>`
    *   badges on its fork and fix-tab-name rows (after).
-   * - Pressing `⌘D` toggles into `/board/conductors` and back out to `/default/1` (after).
    * - Settings → Shortcuts renders the 4-row key map with the full number row
    *   and updated bindings on `⌘` and `⇧ ⌘` (after) vs the 3-row map (before).
    *
    * Steps:
    * 1. Spoof macOS platform; mock the backend; open `/default/1`.
-   * 2. Hover `Toggle navigation` and `Conductors` to show tooltips, hover `@2`
-   *    to open its flyout card, and press `⌘D` twice to toggle
-   *    `/board/conductors`.
+   * 2. Hover `Toggle navigation` to show tooltip and hover `@2` to open its flyout card.
    * 3. Open Settings → Shortcuts (`⌘/`) to show the key map on `⌘`, then switch
    *    to `⇧ ⌘`.
    */
@@ -136,13 +129,6 @@ test.describe("shortcut-rework demo", () => {
     }
     await beat(page, 1_200);
 
-    await page.getByTestId("fleet-strip").getByRole("button", { name: /Conductors/ }).hover();
-    if (!BEFORE) {
-      await expect(page.getByTestId("tip")).toContainText("Conductors");
-      await expect(page.getByTestId("tip")).toContainText("⌘D");
-    }
-    await beat(page, 1_200);
-
     const rowTwo = page.locator("nav[aria-label='Groups']").locator('[data-window-id="@2"]');
     await rowTwo.hover();
     await expect(page.getByTestId("row-flyout-fork-action")).toBeVisible();
@@ -154,17 +140,6 @@ test.describe("shortcut-rework demo", () => {
     await beat(page, 1_500);
 
     await page.keyboard.press("Escape");
-    if (!BEFORE) {
-      await page.keyboard.press("Meta+KeyD");
-      await expect(page).toHaveURL(/\/board\/conductors$/);
-      await expect(page.getByRole("group", { name: "Board Conductors" })).toBeVisible();
-      await expect(page.getByRole("main")).toBeVisible();
-      await beat(page, 1_200);
-
-      await page.keyboard.press("Meta+KeyD");
-      await expect(page).toHaveURL(new RegExp(`/${SERVER}/1(?:$|[/?#])`));
-      await beat(page, 1_000);
-    }
 
     await page.keyboard.press("Meta+Slash");
     const panel = page.getByTestId("settings-shortcuts-panel");

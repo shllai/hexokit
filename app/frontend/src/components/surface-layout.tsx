@@ -69,7 +69,7 @@ import {
   singleSelectedServer,
   splitSelectionKey,
 } from "@/lib/selection";
-import { WINDOW_DRAG_MIME } from "@/components/sidebar/boards-section";
+import { WINDOW_DRAG_MIME } from "@/lib/drag-image";
 import { SurfacePlaceholder } from "@/components/surface-placeholder";
 import { clampSiblingFraction } from "@/lib/right-panel";
 import { TileDragContext } from "@/lib/tile-drag-context";

@@ -206,7 +206,6 @@ describe("useGlobalPaletteActions", () => {
       "shortcuts-overlay",
       "help-topic-status-dot",
       "help-topic-cron-schedule-kinds",
-      "help-topic-boards",
       "help-topic-notifications",
       "help-topic-gui",
       "help-topic-merge-topologies",
@@ -501,27 +500,24 @@ describe("useGlobalPaletteActions", () => {
     );
   });
 
-  it("registers the four Panel: Toggle actions plus Work: Toggle workspace filter", () => {
+  it("registers the three Panel: Toggle actions plus Work: Toggle workspace filter", () => {
     renderHook();
     const byId = new Map(captured.map((a) => [a.id, a]));
     expect(byId.get("panel-toggle-plans")?.label).toBe("Panel: Toggle Plans");
-    expect(byId.get("panel-toggle-boards")?.label).toBe("Panel: Toggle Boards");
+    expect(byId.get("panel-toggle-boards")).toBeUndefined();
     expect(byId.get("work-toggle-filter")?.label).toBe("Work: Toggle workspace filter");
     expect(byId.get("panel-toggle-server")).toBeUndefined();
     expect(byId.get("panel-toggle-pane")?.label).toBe("Panel: Toggle Pane");
     expect(byId.get("panel-toggle-host")?.label).toBe("Panel: Toggle Host");
     expect(byId.get("panel-toggle-clock")).toBeUndefined();
 
-    // Defaults: plans/boards/filter on, pane/host off.
+    // Defaults: plans/filter on, pane/host off.
     act(() => byId.get("panel-toggle-plans")?.onSelect());
     expect(localStorage.getItem("hexokit-sidebar-section-plans")).toBe("false");
 
     act(() => byId.get("panel-toggle-pane")?.onSelect());
     expect(localStorage.getItem("hexokit-sidebar-section-pane")).toBe("true");
     expect(localStorage.getItem("hexokit-sidebar-section-host")).toBeNull();
-
-    act(() => byId.get("panel-toggle-boards")?.onSelect());
-    expect(localStorage.getItem("hexokit-sidebar-section-boards")).toBe("false");
 
     act(() => byId.get("work-toggle-filter")?.onSelect());
     expect(localStorage.getItem("hexokit-panel-server")).toBe("false");

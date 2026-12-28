@@ -17,7 +17,7 @@ import (
 // it before anything else, then kills it.
 func stoppedServer(t *testing.T) (server string, stop func()) {
 	t.Helper()
-	server = withBoardTmux(t)
+	server = withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := tmuxExecRawServer(ctx, server, "display-message", "-p", "#{pid}")

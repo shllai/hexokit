@@ -353,29 +353,6 @@ export function PlansSectionIcon({ size = 13 }: { size?: number }) {
   );
 }
 
-/** Boards-section toggle glyph for the section rail — a lucide `layout-grid`
- *  silhouette (four rounded cells). Same fixed idiom as the sibling icons. */
-export function BoardsSectionIcon({ size = 13 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="3" width="7" height="7" rx="1" />
-      <rect x="14" y="3" width="7" height="7" rx="1" />
-      <rect x="14" y="14" width="7" height="7" rx="1" />
-      <rect x="3" y="14" width="7" height="7" rx="1" />
-    </svg>
-  );
-}
-
 /** Pane-section toggle glyph for the section rail — a lucide `panel-bottom`
  *  silhouette (a frame with a bottom dock). Same fixed idiom. */
 export function PaneSectionIcon({ size = 13 }: { size?: number }) {

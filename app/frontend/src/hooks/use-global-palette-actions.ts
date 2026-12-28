@@ -133,28 +133,21 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   // the `"server"` arm (history pair + `Go: Host` only).
   let serverParam: string | undefined;
   let windowParam: string | undefined;
-  let boardParam: string | undefined;
   for (let i = matches.length - 1; i >= 0; i--) {
     const p = (matches[i]?.params ?? {}) as {
       server?: string;
       window?: string;
-      name?: string;
     };
     if (serverParam === undefined && typeof p.server === "string") serverParam = p.server;
     if (windowParam === undefined && typeof p.window === "string") windowParam = p.window;
-    if (boardParam === undefined && typeof p.name === "string") boardParam = p.name;
   }
-  const navMode: NavMode =
-    boardParam !== undefined ? "board" : windowParam !== undefined ? "terminal" : "server";
+  const navMode: NavMode = windowParam !== undefined ? "terminal" : "server";
   const navServer = navMode === "terminal" ? (serverParam ?? "") : "";
   const agentLinkEntry = useAgentLinkNotice(serverParam, windowParam, slot);
 
   // Navigation actions (260714-uco1) — palette parity (Constitution V) for the
   // top-bar history arrows + hierarchy dropdown, from the pure
-  // `buildNavActions` (lib/palette/nav.ts). In board mode `server` is "" —
-  // board mode never emits `Go: tmux Server` (its gate is
-  // `mode === "terminal" && server`), so `onTmuxServer` is an unreachable
-  // no-op there.
+  // `buildNavActions` (lib/palette/nav.ts).
   const navActions: PaletteAction[] = useMemo(
     () =>
       buildNavActions(navMode, navServer, {
@@ -347,19 +340,17 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   // Sidebar section-visibility toggles (iha5 R6) + WORK filter toggle — the
   // keyboard recovery path for the section rail and WORK header (Constitution V).
   const [plansVisible, setPlansVisible] = useSidebarSectionVisible("plans");
-  const [boardsVisible, setBoardsVisible] = useSidebarSectionVisible("boards");
   const [workFilterOpen, setWorkFilterOpen] = useWorkFilterOpen();
   const [paneVisible, setPaneVisible] = useSidebarSectionVisible("pane");
   const [hostVisible, setHostVisible] = useSidebarSectionVisible("host");
   const panelActions: PaletteAction[] = useMemo(
     () => [
       { id: "panel-toggle-plans", label: "Panel: Toggle Plans", onSelect: () => setPlansVisible(!plansVisible) },
-      { id: "panel-toggle-boards", label: "Panel: Toggle Boards", onSelect: () => setBoardsVisible(!boardsVisible) },
       { id: "work-toggle-filter", label: "Work: Toggle workspace filter", onSelect: () => setWorkFilterOpen(!workFilterOpen) },
       { id: "panel-toggle-pane", label: "Panel: Toggle Pane", onSelect: () => setPaneVisible(!paneVisible) },
       { id: "panel-toggle-host", label: "Panel: Toggle Host", onSelect: () => setHostVisible(!hostVisible) },
     ],
-    [plansVisible, setPlansVisible, boardsVisible, setBoardsVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
+    [plansVisible, setPlansVisible, workFilterOpen, setWorkFilterOpen, paneVisible, setPaneVisible, hostVisible, setHostVisible],
   );
 
   // Cron entry actions (wuiu R14) — the keyboard-first mute/delete path for
@@ -848,7 +839,6 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   } = useWorkspaceFilter({
     servers: workspaceServers,
     currentServer: routeServer,
-    focusedServer: slot?.focusedPane?.server,
   });
   const sidebarCanMount = useSidebarHostAvailable();
   const isMobile = useIsMobile();

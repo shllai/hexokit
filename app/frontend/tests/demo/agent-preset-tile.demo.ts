@@ -47,7 +47,6 @@ test.describe("agent-preset-tile demo", () => {
   test("protected external workspace tile shows its preset chip", async ({ page }, testInfo) => {
     const mobile = testInfo.project.name === "mobile";
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({
         json: [{ name: SERVER, sessionCount: 1, protected: true, managed: false, agent_preset: "codex-review" }],

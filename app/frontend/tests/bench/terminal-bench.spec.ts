@@ -3,7 +3,7 @@
  *
  * Excluded from `just test-e2e` and CI (`playwright.bench.config.ts` targets
  * `./tests/bench`). Measures four browser workload groups gated by
- * `BENCH_ONLY`: `switch`, `echo`, `flood`, and `board`. Writes raw metrics JSON
+ * `BENCH_ONLY`: `switch`, `echo`, and `flood`. Writes raw metrics JSON
  * to `BENCH_BROWSER_OUT_JSON`.
  *
  * All subprocess calls use `execFileSync` with argument arrays and explicit
@@ -13,13 +13,9 @@
 import { test, expect, type Browser, type CDPSession, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
-import https from "node:https";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { pinWindow, trackPin, unpinAll, unpinWindow } from "../e2e/_boards";
 import { harnessOrigin, harnessPort } from "../e2e/_harness";
 import {
   INSTALL_RECV_STAMP,
@@ -37,7 +33,6 @@ import {
   capturePane,
   createSession,
   killSession,
-  listWindows,
   paneIdForWindow,
   sendKeysToPane,
   setWindowOption,
@@ -48,14 +43,11 @@ const SWITCH_TRIALS = 20;
 const ECHO_IDLE_TRIALS = 30;
 const ECHO_FLOOD_TRIALS = 25;
 const ECHO_DEADLINE_MS = 5_000;
-const BOARD_SCALE_COUNTS = [1, 4, 9, 16] as const;
-const BOARD_SETTLE_MS = 1_000;
-const BOARD_CPU_SAMPLE_MS = 2_000;
 const CAT_20MB_LINE_COUNT = 283_400; // ~20.97 MB of ANSI-styled 74B lines
 const TUI_FRAME_COUNT = 300; // 5s at 60 Hz
 
 const ONLY_SET = new Set(
-  (process.env.BENCH_ONLY ?? "switch,echo,flood,board")
+  (process.env.BENCH_ONLY ?? "switch,echo,flood")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
@@ -65,17 +57,6 @@ const BASE = harnessOrigin();
 
 interface SwitchMetrics extends Percentiles {
   mask_rate: number;
-}
-
-interface BoardScaleEntry {
-  panes: number;
-  paint_all_ms: number;
-  daemon_rss_mb: number;
-  attach_procs: number;
-  pty_fds: number;
-  renderer_cpu_pct: number;
-  webgl_count: number;
-  dom_fallback_count: number;
 }
 
 interface BrowserMetrics {
@@ -102,7 +83,6 @@ interface BrowserMetrics {
     long_tasks: number;
     raf_p99_ms: number;
   };
-  board_scale?: BoardScaleEntry[];
 }
 
 const collectedMetrics: BrowserMetrics = {};
@@ -218,113 +198,6 @@ function readProcCpuSeconds(pid: number | null): number {
   }
 }
 
-function readDaemonRssMb(pid: number | null): number {
-  if (!pid) return 0;
-  if (process.platform === "linux") {
-    try {
-      const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
-      const m = /^VmRSS:\s+(\d+)\s+kB/m.exec(status);
-      return m ? roundTo(Number(m[1]) / 1024, 2) : 0;
-    } catch {
-      return 0;
-    }
-  }
-  try {
-    const out = execFileSync("ps", ["-o", "rss=", "-p", String(pid)], {
-      encoding: "utf8",
-      timeout: EXEC_TIMEOUT_MS,
-    }).trim();
-    const kb = Number(out);
-    return Number.isFinite(kb) ? roundTo(kb / 1024, 2) : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function countChildTmuxAttachProcs(backendPid: number | null): number {
-  if (!backendPid) return 0;
-  if (process.platform === "linux") {
-    let count = 0;
-    try {
-      for (const entry of fs.readdirSync("/proc")) {
-        if (!/^\d+$/.test(entry)) continue;
-        try {
-          const stat = fs.readFileSync(`/proc/${entry}/stat`, "utf8");
-          const rparen = stat.lastIndexOf(")");
-          if (rparen === -1) continue;
-          const fields = stat.slice(rparen + 2).trim().split(/\s+/);
-          const ppid = Number(fields[1]);
-          if (ppid !== backendPid) continue;
-          const cmd = fs
-            .readFileSync(`/proc/${entry}/cmdline`, "utf8")
-            .split("\0")
-            .filter(Boolean);
-          const bin = path.basename(cmd[0] ?? "");
-          if (
-            bin === "tmux" &&
-            !cmd.includes("-C") &&
-            !cmd.includes("-CC") &&
-            cmd.some((arg) => arg === "attach-session" || arg === "attach")
-          ) {
-            count += 1;
-          }
-        } catch {
-          // process exited mid-scan
-        }
-      }
-    } catch {
-      return 0;
-    }
-    return count;
-  }
-  try {
-    const out = execFileSync("pgrep", ["-P", String(backendPid), "-fl", "tmux"], {
-      encoding: "utf8",
-      timeout: EXEC_TIMEOUT_MS,
-    });
-    return out
-      .split("\n")
-      .filter((l) => /\battach(-session)?\b/.test(l) && !/\s-CC?\b/.test(l))
-      .length;
-  } catch {
-    return 0;
-  }
-}
-
-function countOpenPtyFds(backendPid: number | null): number {
-  if (!backendPid) return 0;
-  if (process.platform === "linux") {
-    let count = 0;
-    try {
-      for (const fd of fs.readdirSync(`/proc/${backendPid}/fd`)) {
-        try {
-          const target = fs.readlinkSync(`/proc/${backendPid}/fd/${fd}`);
-          if (target === "/dev/ptmx" || target.startsWith("/dev/pts/")) {
-            count += 1;
-          }
-        } catch {
-          // fd closed mid-scan
-        }
-      }
-    } catch {
-      return 0;
-    }
-    return count;
-  }
-  try {
-    const out = execFileSync("lsof", ["-Fn", "-p", String(backendPid)], {
-      encoding: "utf8",
-      timeout: EXEC_TIMEOUT_MS,
-    });
-    return out
-      .split("\n")
-      .filter((l) => l === "n/dev/ptmx" || l.startsWith("n/dev/ttys"))
-      .length;
-  } catch {
-    return 0;
-  }
-}
-
 const INSTALL_BENCH_PAGE_OBSERVERS = () => {
   const w = window as unknown as {
     __rkBenchLongTasks?: number;
@@ -427,92 +300,6 @@ async function attachBenchCdp(browser: Browser, page: Page) {
   return { snapshot };
 }
 
-/**
- * Ephemeral loopback HTTPS -> HTTP reverse proxy used by the `board` workload
- * so `/board/<name>` runs on an `https:` origin (`plaintext === false` in
- * `board-page.tsx`), allowing all [1, 4, 9, 16] panes to stay unpaused and
- * mount live `TerminalClient` instances simultaneously without modifying
- * production code.
- */
-async function startTlsProxy(
-  targetPort: number,
-  tmpDir: string,
-): Promise<{ port: number; close: () => Promise<void> }> {
-  const keyPath = path.join(tmpDir, "bench-proxy.key");
-  const certPath = path.join(tmpDir, "bench-proxy.crt");
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "rsa:2048",
-      "-nodes",
-      "-keyout",
-      keyPath,
-      "-out",
-      certPath,
-      "-days",
-      "1",
-      "-subj",
-      "/CN=127.0.0.1",
-    ],
-    { stdio: "ignore", timeout: EXEC_TIMEOUT_MS },
-  );
-
-  const server = https.createServer(
-    {
-      key: fs.readFileSync(keyPath),
-      cert: fs.readFileSync(certPath),
-    },
-    (req, res) => {
-      const upstream = http.request(
-        {
-          host: "127.0.0.1",
-          port: targetPort,
-          method: req.method,
-          path: req.url,
-          headers: req.headers,
-        },
-        (uRes) => {
-          res.writeHead(uRes.statusCode ?? 502, uRes.headers);
-          uRes.pipe(res);
-        },
-      );
-      upstream.on("error", () => {
-        if (!res.headersSent) res.writeHead(502);
-        res.end();
-      });
-      req.pipe(upstream);
-    },
-  );
-
-  server.on("upgrade", (req, socket, head) => {
-    const upstream = net.connect(targetPort, "127.0.0.1", () => {
-      const headerLines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
-      for (let i = 0; i < req.rawHeaders.length; i += 2) {
-        headerLines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-      }
-      upstream.write(`${headerLines.join("\r\n")}\r\n\r\n`);
-      if (head.length > 0) upstream.write(head);
-      socket.pipe(upstream);
-      upstream.pipe(socket);
-    });
-    upstream.on("error", () => socket.destroy());
-    socket.on("error", () => upstream.destroy());
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  if (!addr || typeof addr === "string") {
-    throw new Error("failed to bind TLS proxy");
-  }
-  return {
-    port: addr.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
-}
-
 async function runSidebarSwitchTrial(
   page: Page,
   targetRowWindowId: string,
@@ -570,8 +357,7 @@ test.describe("Terminal Benchmark Suite", () => {
     benchTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-bench-scripts-"));
   });
 
-  test.afterAll(async ({ request }) => {
-    await unpinAll(request);
+  test.afterAll(() => {
     for (const s of activeSessions) {
       killSession(s);
     }
@@ -710,7 +496,6 @@ test.describe("Terminal Benchmark Suite", () => {
       const idleSess = `bench-echo-idle-${ts}`;
       const catSess = `bench-echo-cat-${ts}`;
       const floodSess = `bench-echo-fl-${ts}`;
-      const floodBoard = `bef${String(ts).slice(-8)}`;
       for (const s of [idleSess, catSess, floodSess]) trackSession(s);
 
       // 1) Idle echo + pure tmux baseline (run `cat` inside a shell so C-c returns to prompt)
@@ -792,7 +577,7 @@ test.describe("Terminal Benchmark Suite", () => {
       collectedMetrics.echo_baseline_ms = baseP50;
       collectedMetrics.echo_tax_ms = roundTo(idlePct.p50 - baseP50, 2);
 
-      // 2) Echo under sibling pane flood on one board (sharing /ws/terminals)
+      // 2) Echo under sibling pane flood in a multi-tab split (sharing /ws/terminals)
       const siblingScript = path.join(benchTmpDir, "sibling-flood.mjs");
       fs.writeFileSync(
         siblingScript,
@@ -820,12 +605,10 @@ test.describe("Terminal Benchmark Suite", () => {
       const catWinId = (await resolveWindow(floodPage, TMUX_SERVER, catSess, "echo-cat")).windowId;
       const floodWinId = (await resolveWindow(floodPage, TMUX_SERVER, floodSess, "echo-flood")).windowId;
 
-      await pinWindow(floodPage.request, floodBoard, TMUX_SERVER, catWinId);
-      trackPin({ board: floodBoard, server: TMUX_SERVER, windowId: catWinId });
-      await pinWindow(floodPage.request, floodBoard, TMUX_SERVER, floodWinId);
-      trackPin({ board: floodBoard, server: TMUX_SERVER, windowId: floodWinId });
-
-      await floodPage.goto(`${BASE}/board/${floodBoard}`, { waitUntil: "domcontentloaded" });
+      setWindowOption(catWinId, "@rk_win_layout", `h(tty,${floodWinId}/tty)`);
+      await floodPage.goto(`${BASE}/${TMUX_SERVER}/${encodeURIComponent(catWinId)}`, {
+        waitUntil: "domcontentloaded",
+      });
       await waitForMarkerInTerminal(floodPage, floodWinId, "BENCH_SIBLING_FLOOD", READY_TIMEOUT);
       await expect
         .poll(() => floodPage.evaluate((wid) => Boolean(window.__rkTerminals?.[wid]), catWinId), {
@@ -833,7 +616,7 @@ test.describe("Terminal Benchmark Suite", () => {
         })
         .toBe(true);
 
-      const catPane = floodPage.locator('[role="group"][aria-label^="board pane echo-cat"]');
+      const catPane = floodPage.getByTestId("surface-tile-tty");
       await catPane.locator("[role='application']").click();
       await catPane.locator(".xterm-helper-textarea").focus();
       await floodPage.keyboard.press("Enter");
@@ -857,8 +640,6 @@ test.describe("Terminal Benchmark Suite", () => {
       collectedMetrics.echo_under_flood_ms = percentiles(underFloodSamples);
 
       await floodCtx.close();
-      await unpinWindow(idlePage.request, floodBoard, TMUX_SERVER, catWinId).catch(() => {});
-      await unpinWindow(idlePage.request, floodBoard, TMUX_SERVER, floodWinId).catch(() => {});
       killSession(floodSess);
       killSession(catSess);
       killSession(idleSess);
@@ -1039,109 +820,6 @@ test.describe("Terminal Benchmark Suite", () => {
       await ctx.close();
       killSession(catSess);
       killSession(tuiSess);
-    });
-  }
-
-  if (ONLY_SET.has("board")) {
-    test("workload: board scaling (1, 4, 9, 16 panes)", async ({ browser, request }) => {
-      const ts = Date.now();
-      const sess = `bench-board-${ts}`;
-      trackSession(sess);
-
-      const maxPanes = BOARD_SCALE_COUNTS[BOARD_SCALE_COUNTS.length - 1];
-      const winSpecs = Array.from({ length: maxPanes }, (_, idx) => {
-        const tag = String(idx + 1).padStart(2, "0");
-        return {
-          name: `bp-${tag}`,
-          command: `sh -c 'printf "\\nBENCH_BOARD_${tag}\\n"; sleep 600'`,
-        };
-      });
-      createSession(sess, { windows: winSpecs });
-
-      const wins = listWindows(sess);
-      const ordered = winSpecs.map((ws, idx) => {
-        const found = wins.find((w) => w.name === ws.name);
-        expect(found?.windowId, `window ${ws.name}`).toBeTruthy();
-        return {
-          windowId: found!.windowId,
-          marker: `BENCH_BOARD_${String(idx + 1).padStart(2, "0")}`,
-        };
-      });
-
-      const tlsProxy = await startTlsProxy(harnessPort(), benchTmpDir);
-      const backendPid = resolveBackendPid();
-      const results: BoardScaleEntry[] = [];
-
-      try {
-        for (const paneCount of BOARD_SCALE_COUNTS) {
-          const boardName = `bs${paneCount}_${String(ts).slice(-8)}`;
-          const subset = ordered.slice(0, paneCount);
-          for (const item of subset) {
-            await pinWindow(request, boardName, TMUX_SERVER, item.windowId);
-            trackPin({ board: boardName, server: TMUX_SERVER, windowId: item.windowId });
-          }
-
-          const ctx = await browser.newContext({
-            viewport: { width: 1440, height: 900 },
-            reducedMotion: "no-preference",
-            ignoreHTTPSErrors: true,
-          });
-          const page = await ctx.newPage();
-          const cdp = await attachBenchCdp(browser, page);
-
-          const t0 = performance.now();
-          await page.goto(`https://127.0.0.1:${tlsProxy.port}/board/${boardName}`, {
-            waitUntil: "domcontentloaded",
-          });
-          await Promise.all(
-            subset.map((item) =>
-              waitForMarkerInTerminal(page, item.windowId, item.marker, 60_000),
-            ),
-          );
-          const paintAllMs = performance.now() - t0;
-
-          await page.waitForTimeout(BOARD_SETTLE_MS);
-          const cpuStart = await cdp.snapshot();
-          await page.waitForTimeout(BOARD_CPU_SAMPLE_MS);
-          const cpuEnd = await cdp.snapshot();
-          const cpuWallSec = Math.max((cpuEnd.wallMs - cpuStart.wallMs) / 1000, 0.001);
-
-          const rendererCounts = await page.evaluate(() => {
-            const reg = window.__rkRenderer ?? {};
-            let webgl = 0;
-            let dom = 0;
-            for (const kind of Object.values(reg)) {
-              if (kind === "webgl") webgl += 1;
-              else if (kind === "canvas") dom += 1;
-            }
-            return { webgl, dom };
-          });
-
-          results.push({
-            panes: paneCount,
-            paint_all_ms: roundTo(paintAllMs, 1),
-            daemon_rss_mb: readDaemonRssMb(backendPid),
-            attach_procs: countChildTmuxAttachProcs(backendPid),
-            pty_fds: countOpenPtyFds(backendPid),
-            renderer_cpu_pct: roundTo(
-              ((cpuEnd.rendererCpuSec - cpuStart.rendererCpuSec) / cpuWallSec) * 100,
-              1,
-            ),
-            webgl_count: rendererCounts.webgl,
-            dom_fallback_count: rendererCounts.dom,
-          });
-
-          await ctx.close();
-          for (const item of subset) {
-            await unpinWindow(request, boardName, TMUX_SERVER, item.windowId).catch(() => {});
-          }
-        }
-      } finally {
-        await tlsProxy.close();
-        killSession(sess);
-      }
-
-      collectedMetrics.board_scale = results;
     });
   }
 });

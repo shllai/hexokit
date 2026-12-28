@@ -370,10 +370,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 
 		// No startup sweep: relay ephemerals are gone (the relay attaches the PTY
-		// directly to the real session), and board pin-sessions (`_rk-pin-*`) are
-		// PERSISTENT across rk restarts (Constitution VI — tmux survives the
-		// server). A persisted pin is valid state, not an orphan, so there is
-		// nothing to reap. Isolated relay sessions (`_rk-iso-*`) reap themselves
+		// directly to the real session). Isolated relay sessions (`_rk-iso-*`) reap themselves
 		// via destroy-unattached; one left client-less by a daemon death between
 		// ensure and attach is reused by the next isolated open of its window.
 

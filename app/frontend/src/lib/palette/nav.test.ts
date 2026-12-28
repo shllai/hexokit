@@ -17,7 +17,7 @@ describe("buildNavActions (Go: palette parity)", () => {
   });
 
   it("emits Go: Host as the final entry on every supported mode (the Host root is a universal ancestor)", () => {
-    for (const mode of ["terminal", "board", "server"] as const) {
+    for (const mode of ["terminal", "server"] as const) {
       const ids = buildNavActions(mode, "prod", noop).map((a) => a.id);
       expect(ids[ids.length - 1]).toBe("go-host");
     }
@@ -26,11 +26,6 @@ describe("buildNavActions (Go: palette parity)", () => {
   it("on a terminal route offers Workspace then Host (nearest-first)", () => {
     const ids = buildNavActions("terminal", "prod", noop).map((a) => a.id);
     expect(ids).toEqual(["go-back", "go-forward", "go-tmux-server", "go-host"]);
-  });
-
-  it("on a board route offers only Host as the ancestor (no Workspace)", () => {
-    const ids = buildNavActions("board", "prod", noop).map((a) => a.id);
-    expect(ids).toEqual(["go-back", "go-forward", "go-host"]);
   });
 
   it("on a server (Workspace) route offers only Host (its lone ancestor)", () => {

@@ -4,9 +4,8 @@ import { MENU_ROW_KBD_CLASS, POPOVER_SECTION_LABEL_CASED, POPOVER_SHELL } from "
 import { ModifierHintBadge } from "@/components/modifier-hint-badge";
 import { Tip } from "@/components/tip";
 import type { TopBarMode } from "@/components/top-bar";
-import { useFocusedPane } from "@/contexts/focused-pane-context";
 import { usePaletteActionsApi } from "@/contexts/palette-actions-context";
-import { useCurrentServerFromRoute, useSessionContext } from "@/contexts/session-context";
+import { useCurrentServerFromRoute } from "@/contexts/session-context";
 import { useTopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useModifierHint, useModifierHoldTier } from "@/hooks/use-modifier-hints";
@@ -26,31 +25,17 @@ function useChordFor(): (actionId: string) => string | undefined {
 }
 
 /** Lightweight server resolver for NewSplitButton / SidebarHead — reads
- *  route/slot/focused-pane without subscribing to SSE sessionsByServer. */
-export function useNewSplitServer(mode: TopBarMode): string {
+ *  route/slot without subscribing to SSE sessionsByServer. */
+export function useNewSplitServer(_mode: TopBarMode): string {
   const slot = useTopBarSlot();
-  const focused = useFocusedPane();
   const routeServer = useCurrentServerFromRoute();
-  if (mode === "board") return focused?.server ?? "";
   return routeServer ?? slot?.server ?? "";
 }
 
-/** Where the menu's results land: the route's workspace and group. The board
- *  has no group of its own — it is the focused pane's. Read only while the
- *  menu is open (the session list changes on every SSE tick). */
+/** Where the menu's results land: the route's workspace and group. */
 function useNewSplitTarget(mode: TopBarMode): NewSplitTarget {
   const slot = useTopBarSlot();
-  const focused = useFocusedPane();
-  const { sessionsByServer } = useSessionContext();
   const routeServer = useCurrentServerFromRoute();
-  if (mode === "board") {
-    if (!focused) return { server: "", group: null };
-    const group =
-      (sessionsByServer.get(focused.server) ?? []).find((s) =>
-        s.windows.some((w) => w.windowId === focused.windowId),
-      )?.name ?? null;
-    return { server: focused.server, group };
-  }
   const server = routeServer ?? slot?.server ?? "";
   return { server, group: mode === "terminal" ? slot?.sessionName || null : null };
 }

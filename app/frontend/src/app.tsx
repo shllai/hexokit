@@ -1,6 +1,7 @@
 import { AnnouncementsProvider, useAnnouncements } from "@/contexts/announcements-context";
 import { AnnouncementPreview, useAnnouncementPreviewPlacement } from "@/components/announcement-preview";
 import { NoticeStrip } from "@/components/notice-strip";
+import { NotFoundPage } from "@/components/not-found-page";
 import { lazy, Suspense, useEffect, useRef, useMemo, useState, useCallback, useSyncExternalStore } from "react";
 import { useNavigate, useMatches, useSearch, useLocation, useRouter, Outlet } from "@tanstack/react-router";
 import {
@@ -122,7 +123,6 @@ import { buildZenActions } from "@/lib/palette/zen";
 import { buildCodeActions } from "@/lib/palette/code";
 import { resolveZenToggle } from "@/lib/zen-mode";
 import { buildStatusRefreshAction } from "@/lib/palette/status-refresh";
-import { buildPinActions } from "@/lib/palette/pin";
 import {
   buildSelectAllMergedAction,
   buildSelectionCloseAction,
@@ -160,7 +160,6 @@ import { ShellBadgeReporter } from "@/components/desktop-shell/badge-reporter";
 import { ShellCanonicalUrlReporter } from "@/components/desktop-shell/canonical-url-reporter";
 import { ShellNameplateReporter } from "@/components/desktop-shell/nameplate-reporter";
 import { useShellServers } from "@/hooks/use-shell-servers";
-import { readLastPinnedBoard } from "@/lib/last-pinned-board";
 import { buildOpenActions, buildOpenLastUsedAction, buildOpenPrAction } from "@/lib/palette/open";
 import { activePaneCwd, buildOpenTargets, readLastUsedOpenTarget, resolveLastUsedTarget } from "@/lib/open-in-app";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -303,9 +302,6 @@ import { CronCreateDialog } from "@/components/cron-create-dialog";
 import { buildWebTabActions } from "@/lib/palette/web-tabs";
 import { operatorRequestToast } from "@/lib/operator-request";
 import { buildSessionSortActions } from "@/lib/palette/sort";
-import { useBoards } from "@/hooks/use-boards";
-import { useWindowPins } from "@/hooks/use-window-pins";
-import { usePinActions } from "@/hooks/use-pin-actions";
 import { useCreateGroup } from "@/hooks/use-create-group";
 import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
 import { deriveSheetName, normalizeFolder, windowBranch } from "@/lib/new-sheet";
@@ -1419,7 +1415,7 @@ function RootTopBar({
 }) {
   // Route-derived mode/params (hooks/use-top-bar-mode.ts — the one derivation
   // shared with the New split button in the mobile drawer).
-  const { mode, serverParam, boardName, planId } = useTopBarMode();
+  const { mode, serverParam, planId } = useTopBarMode();
 
   const slot = useTopBarSlot();
 
@@ -1432,7 +1428,6 @@ function RootTopBar({
       planId={planId}
       planName={slot?.planName}
       onRefreshPlan={slot?.onRefreshPlan}
-      boardName={boardName}
       sessions={slot?.sessions ?? []}
       currentSession={slot?.currentSession ?? null}
       currentWindow={slot?.currentWindow ?? null}
@@ -1445,18 +1440,9 @@ function RootTopBar({
       // synchronously from the URL — before AppShell's registering effect runs
       // on a cold deep link / first frame after navigation, `slot` is null and
       // `slot?.server` would be `""`, which those truthy-gated renders omit.
-      // Mirrors how `boardName` already renders from `boardParam` above.
       server={slot?.server ?? serverParam ?? ""}
       onNavigate={slot?.onNavigate ?? (() => {})}
       onToggleSidebar={slot?.onToggleSidebar ?? (() => {})}
-      paneCount={slot?.paneCount}
-      serverCount={slot?.serverCount}
-      waitingPaneCount={slot?.waitingPaneCount}
-      boards={slot?.boards}
-      focusedPane={slot?.focusedPane}
-      onRequestKill={slot?.onRequestKill}
-      autofit={slot?.autofit}
-      onToggleAutofit={slot?.onToggleAutofit}
       surfaceToggles={slot?.surfaceToggles}
       guiToolbar={slot?.guiToolbar}
       layout={slot?.layout}
@@ -1470,6 +1456,10 @@ function RootTopBar({
  *  lives in `RootWrapper` (above ALL routes); `ServerShell` is now a thin
  *  pass-through that exists for tanstack-router's component slot. */
 export function ServerShell() {
+  const { serverParam } = useTopBarMode();
+  if (serverParam === "board") {
+    return <NotFoundPage />;
+  }
   return <AppShell />;
 }
 
@@ -5523,83 +5513,6 @@ function AppShell() {
     [isDaemonServer, sessionName, currentWindow, sessions, hasOperatorWindow, handleCreateWindow, handleFixTabName, handleAnnotateTab, handleForkWindow, machinePresetInfo, dialogs, executeSplit, executeClosePane, minWindowIndex, maxWindowIndex, navigate, server, addToast, openNewSheet, copyPaletteEntry, inGitRepo, isMobile, popoutPosture, executeTabLauncherAction, tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin, tabLinkCtx.shortHostName, hopAddRepoEntry],
   );
 
-  // Boards palette block (server-route variant). AppShell only mounts under
-  // `/$server/...`, so the board-route-only entries (Leave Board View, Cycle
-  // Pane Focus) live in BoardPage's own registered route list. Here we provide
-  // the entries that make sense from a server route: Switch to <board>, Pin
-  // Current Tab, and Unpin Current Tab when the current window is
-  // pinned.
-  const { boards: boardSummaries } = useBoards();
-  const { pinnedToBoard } = useWindowPins();
-  const { pin: pinPinAction, unpin: unpinPinAction } = usePinActions();
-
-  // Boards the current window is currently pinned to (for Unpin Current Tab
-  // visibility + bulk-unpin behavior). Recomputed when the cross-board pin map
-  // updates via SSE.
-  const currentWindowPinnedBoards = useMemo(() => {
-    if (!currentWindow || !server) return [] as string[];
-    return boardSummaries
-      .map((b) => b.name)
-      .filter((b) => pinnedToBoard(b, server, currentWindow.windowId));
-  }, [boardSummaries, pinnedToBoard, currentWindow, server]);
-
-  const boardActions: PaletteAction[] = useMemo(() => {
-    // No `currentBoardName` here — AppShell isn't on a board route, so no
-    // entry is ever annotated `(current)` from this route's list.
-    const switchEntries = boardSummaries.map((b) => ({
-      id: `board-switch-${b.name}`,
-      label: `Board: Switch to ${b.name}`,
-      onSelect: () => navigate({ to: "/board/$name", params: { name: b.name } }),
-    }));
-
-    const conditional: PaletteAction[] = [];
-
-    if (sessionName && currentWindow && server) {
-      const win = currentWindow;
-      const srv = server;
-      // Direct-pin palette actions (`Pin: Current Tab to <board>`) + the
-      // `Pin: Current Tab to new board…` variant, from the pure
-      // buildPinActions builder (lib/palette/pin.ts). These close the
-      // Constitution V keyboard-first gap: a direct pin is Cmd+K → type →
-      // Enter, with the §2c success toast as feedback. They SUPERSEDE the old
-      // inline `board-pin-current` opener — its popover-opening role is now the
-      // new-board variant. The new-board variant reuses the existing
-      // `pin-popover:open` CustomEvent (only the WindowRow whose
-      // (server, windowId) matches handles it) since free-text entry needs the
-      // popover (the palette has no value input).
-      conditional.push(
-        ...buildPinActions(
-          boardSummaries,
-          currentWindowPinnedBoards,
-          readLastPinnedBoard(),
-          (board) => pinPinAction(srv, win.windowId, board),
-          () =>
-            document.dispatchEvent(
-              new CustomEvent("pin-popover:open", {
-                detail: { server: srv, windowId: win.windowId },
-              }),
-            ),
-        ),
-      );
-
-      // Unpin Current Tab — visible only when the current window is pinned
-      // to ≥1 board. v1 semantics: unpin from ALL boards in parallel (simpler
-      // than a multi-board picker; users can re-pin via the popover if needed).
-      if (currentWindowPinnedBoards.length > 0) {
-        conditional.push({
-          id: "board-unpin-current",
-          label: "Board: Unpin Current Tab",
-          onSelect: () => {
-            for (const board of currentWindowPinnedBoards) {
-              unpinPinAction(srv, win.windowId, board);
-            }
-          },
-        });
-      }
-    }
-    return [...switchEntries, ...conditional];
-  }, [boardSummaries, sessionName, currentWindow, server, navigate, currentWindowPinnedBoards, pinPinAction, unpinPinAction]);
-
   // ── Sidebar window-row multi-select (260807-nf9f) ─────────────────────────
   // The palette is the SOLE action surface for the selection (Constitution IV
   // minimal surface + V ⌘K-primary), so both the merged sweep and the bulk move
@@ -7158,11 +7071,11 @@ function AppShell() {
           // formatted per platform and reflecting overrides; disabled bindings
           // (user-disabled or browser-reserved) render no hint.
           withShortcutHints(
-            [...sessionActions, ...agentPresetActions, ...windowActions, ...reopenActions, ...windowCycleActions, ...sessionJumpActions, ...boardActions, ...selectionActions, ...viewActions, ...guiActions, ...openActions, ...themeActions, ...configActions, ...statusRefreshActions, ...serverActions, ...shellServerActions, ...webEngineActions, ...webInspectActions, ...pushActions, ...windowSwitchActions, ...switchWaitActions, ...agentActions, ...agentSpawnActions, ...operatorComposeActions, ...cronActions, ...buildDataTableActions(mountedDataTables), ...macroPaletteActions],
+            [...sessionActions, ...agentPresetActions, ...windowActions, ...reopenActions, ...windowCycleActions, ...sessionJumpActions, ...selectionActions, ...viewActions, ...guiActions, ...openActions, ...themeActions, ...configActions, ...statusRefreshActions, ...serverActions, ...shellServerActions, ...webEngineActions, ...webInspectActions, ...pushActions, ...windowSwitchActions, ...switchWaitActions, ...agentActions, ...agentSpawnActions, ...operatorComposeActions, ...cronActions, ...buildDataTableActions(mountedDataTables), ...macroPaletteActions],
             bindingByAction,
             bindingHost.platform,
           ),
-    [popoutPosture, sessionActions, agentPresetActions, windowActions, reopenActions, windowCycleActions, sessionJumpActions, boardActions, selectionActions, viewActions, guiActions, openActions, themeActions, configActions, statusRefreshActions, serverActions, shellServerActions, webEngineActions, webInspectActions, pushActions, windowSwitchActions, switchWaitActions, agentActions, agentSpawnActions, operatorComposeActions, cronActions, mountedDataTables, macroPaletteActions, bindingByAction, bindingHost],
+    [popoutPosture, sessionActions, agentPresetActions, windowActions, reopenActions, windowCycleActions, sessionJumpActions, selectionActions, viewActions, guiActions, openActions, themeActions, configActions, statusRefreshActions, serverActions, shellServerActions, webEngineActions, webInspectActions, pushActions, windowSwitchActions, switchWaitActions, agentActions, agentSpawnActions, operatorComposeActions, cronActions, mountedDataTables, macroPaletteActions, bindingByAction, bindingHost],
   );
   // Publish this route's (already shortcut-decorated) list into the
   // palette-actions slot — the single layout-mounted CommandPalette renders

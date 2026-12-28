@@ -55,7 +55,7 @@ To upgrade later, `xk update` delegates to `shll update hexokit` and restarts th
 | **It isn't** | An agent wrapper. It doesn't speak any agent's protocol, parse any agent's output, or care what's in the pane. That's deliberate — it's what makes it outlive whichever agent you run. |
 
 - **One command per parallel agent** — `xk riff` creates a worktree, opens a tmux window in it, and launches your agent. `xk riff -N 3` spawns three workspaces in parallel; failures roll back cleanly.
-- **Watch a whole fleet, from anywhere** — every tmux session and pane shows up in a sidebar. Click for a live browser terminal; pin several into a [board](#boards--watch-many-panes-at-once); open the same dashboard on your phone over Tailscale.
+- **Watch a whole fleet, from anywhere** — every tmux session and pane shows up in a sidebar. Click for a live browser terminal; split several tabs side by side; open the same dashboard on your phone over Tailscale.
 - **Mobile-first, keyboard-first** — `Cmd+K` command palette is the primary discovery surface. Touch targets are tuned for mobile so you can steer a session from your phone while away from your desk.
 - **The dashboard layer over [`fab-kit`](https://github.com/shllai/fab-kit) and [`wt`](https://github.com/shllai/wt)** — `xk riff --skill /fab-fff` launches a full fab-kit pipeline in an isolated worktree. Reach for HexoKit when you have more parallel changes than one terminal can hold.
 
@@ -63,7 +63,7 @@ To upgrade later, `xk update` delegates to `shll update hexokit` and restarts th
 
 <img alt="Desktop — terminal session with sidebar (servers, sessions, panes) and host stats" src="https://github.com/user-attachments/assets/fbbe6171-e265-424a-b3fa-1a3194de3a09" />
 
-<img alt="Desktop — driving an AI coding agent from the dashboard: boards and sessions in the sidebar, a live agent pane mid-task, host stats" src="https://raw.githubusercontent.com/shllai/hexokit/main/docs/img/dashboard-agent-session.webp" />
+<img alt="Desktop — driving an AI coding agent from the dashboard: workspaces and sessions in the sidebar, a live agent pane mid-task, host stats" src="https://raw.githubusercontent.com/shllai/hexokit/main/docs/img/dashboard-agent-session.webp" />
 
 <p>
   <img width="32%" alt="Mobile menu — drawer with servers, sessions, and panes" src="https://github.com/user-attachments/assets/1326355e-6031-4620-9ce9-355b82bf8313" />
@@ -152,10 +152,6 @@ Which native event each CLI reports — verified versions, event mappings, hones
 
 `xk operator` opens the **operator** — a per-tmux-server singleton window running the operator-tier agent (resolved through fab-kit when it is installed, else the default launcher), role-marked so the dashboard pins it, with the `/operator` skill typed in (the chat skill served by `xk skill operator`; `xk agent setup` places the `/operator` pointer). Where `xk riff` spawns workers, the operator is the coordinator you talk to: it watches the fleet, dispatches and unblocks changes, and escalates to your phone when something needs you. Re-running switches to the existing tab. Hand it a templated work item from the shell with `xk operator request <template>` (`--list` prints the registry; a busy operator queues the request and it drains when idle).
 
-## Boards — watch many panes at once
-
-A **board** shows live panes from multiple tmux workspaces. The dashboard fills **Conductors** and **Operators** by window role. On desktop, the quake drawer opens the Operators board with the current operator focused. To make a board of your own, pin windows using the sidebar pin icon or the `Cmd+K` palette. The names `conductors` and `operators` are reserved in any case. Pin state lives in tmux, so the same URL shows the same panes on your phone. See the [boards guide](docs/site/boards.md).
-
 ## GUI — the host's desktop in a tile
 
 The GUI surface runs the host's desktop as a fourth tile beside `tty`/`code`/`web`, off by default and shared by every viewer and every agent. `xk gui on` starts a private X display with a window manager and reveals the 4th tile button (⌘4). IceWM is the default desktop; pick another (LXQt, XFCE, Plasma, LXDE, MATE, Cinnamon) from Settings → `gui.wm` or with `xk gui wm <name>` — `xk gui wm --list` shows what's installed and what each missing one takes to install. See the [GUI guide](docs/site/gui.md) for desktops, resolution, phone controls, and troubleshooting.
@@ -236,7 +232,6 @@ For zsh and bash the block also keeps the tmux guard shim (`~/.local/share/rk/sh
 | `xk code-server` | Manage the HexoKit-owned code-server install (`install`, `update`). |
 | `xk mux` | Tmux substrate operations — server create/adopt/reap, messaging, pane capture, config scaffold, tmux guard. |
 | `xk tab` | Drive a tab's UI state — layout, web tabs, code root, sidebar signals (`color`/`mark`/`note`/`flair`/`owner`) — from the shell. |
-| `xk board` | List and manage pinned boards across workspaces (`show`/`pin`/`unpin`/`reorder`). Pin and reorder reserve `conductors` and `operators`. Needs the daemon running. |
 | `xk role` | Mark or unmark the current window as the server's operator. |
 | `xk update` | Upgrade via `shll update hexokit` and restart the daemon. |
 | `xk desktop` | Install/update the desktop app on macOS and Linux (`install`, `update`, `status`, `uninstall`). |

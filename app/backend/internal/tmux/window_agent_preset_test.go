@@ -80,7 +80,7 @@ func TestParseLayoutWindowsAgentPreset(t *testing.T) {
 // option, ListWindows and the layout read both surface it, and the unsetter
 // clears it.
 func TestWindowAgentPresetRealTmuxRoundTrip(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	wid := createHomeWindow(t, server, "home", "agent")

@@ -528,7 +528,7 @@ func guiStampSessionOption(option, value string) {
 	defer cancel()
 	// The option commands' target parser rejects the bare `=name` exact-match
 	// form (tmux 3.7c: `no such session`) — session options must use the
-	// session-scoped `=name:` form (the internal/tmux board.go precedent).
+	// session-scoped `=name:` form.
 	if err := guiSuperviseTmuxRun(ctx, "set-option", "-t", tmux.ExactSessionTarget(daemon.GUISessionName), option, value); err != nil {
 		guiSuperviseLog(fmt.Sprintf("gui: failed to stamp %s on the %s session: %v", option, daemon.GUISessionName, err))
 	}

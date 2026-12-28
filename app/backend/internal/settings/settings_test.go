@@ -239,21 +239,11 @@ func TestParseOptionalSettings(t *testing.T) {
 			},
 		},
 		{
-			name:  "board order",
-			input: "theme: system\nboard_order:\n  - \"reviews\"\n  - \"deploys\"\n  - scratch\n",
+			name:  "stale board_order section tolerated without corrupting sibling keys",
+			input: "instance_color: \"4\"\nboard_order:\n  - \"reviews\"\n  - \"deploys\"\n  - scratch\nssh_host: \"devbox\"\n",
 			check: func(t *testing.T, s Settings) {
-				want := []string{"reviews", "deploys", "scratch"}
-				if !reflect.DeepEqual(s.BoardOrder, want) {
-					t.Errorf("BoardOrder = %v, want %v", s.BoardOrder, want)
-				}
-			},
-		},
-		{
-			name:  "missing board order",
-			input: "theme: dracula\nserver_colors:\n  default: 4\n",
-			check: func(t *testing.T, s Settings) {
-				if s.BoardOrder != nil {
-					t.Errorf("BoardOrder = %v, want nil", s.BoardOrder)
+				if s.InstanceColor != "4" || s.SSHHost != "devbox" {
+					t.Errorf("got InstanceColor=%q SSHHost=%q, want 4 and devbox", s.InstanceColor, s.SSHHost)
 				}
 			},
 		},
@@ -387,17 +377,11 @@ func TestSerializeOptionalSettings(t *testing.T) {
 			want: "server_flairs:\n  default: \"nyan\"\n  dev: \"cube\"\n",
 		},
 		{
-			name: "riff presets serialize sorted and quoted, after board_order",
+			name: "riff presets serialize sorted and quoted",
 			mutate: func(s *Settings) {
-				s.BoardOrder = []string{"reviews"}
 				s.RiffPresets = map[string]string{"review": "/code-review high", "blank": ""}
 			},
-			want: "board_order:\n  - \"reviews\"\nriff_presets:\n  blank: \"\"\n  review: \"/code-review high\"\n",
-		},
-		{
-			name:   "board order",
-			mutate: func(s *Settings) { s.BoardOrder = []string{"reviews", "deploys"} },
-			want:   "board_order:\n  - \"reviews\"\n  - \"deploys\"\n",
+			want: "riff_presets:\n  blank: \"\"\n  review: \"/code-review high\"\n",
 		},
 		{
 			name:   "instance color",
@@ -547,30 +531,6 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 			`["a/b","c/d"]`, []string{"a/b", "c/d"},
 			`["e/f"]`, []string{"e/f"},
 			[]string(nil)),
-		"board_order": func(t *testing.T, _ *registryEntry) {
-			t.Setenv("HOME", t.TempDir())
-			if got := GetBoardOrder(); got != nil {
-				t.Errorf("GetBoardOrder unset = %v, want nil", got)
-			}
-			if err := SetBoardOrder([]string{"b", "a", "c"}); err != nil {
-				t.Fatalf("SetBoardOrder: %v", err)
-			}
-			if got := GetBoardOrder(); !reflect.DeepEqual(got, []string{"b", "a", "c"}) {
-				t.Errorf("GetBoardOrder = %v, want [b a c]", got)
-			}
-			if err := SetBoardOrder([]string{"a"}); err != nil {
-				t.Fatalf("SetBoardOrder rewrite: %v", err)
-			}
-			if got := GetBoardOrder(); !reflect.DeepEqual(got, []string{"a"}) {
-				t.Errorf("GetBoardOrder after rewrite = %v, want [a]", got)
-			}
-			if err := SetBoardOrder(nil); err != nil {
-				t.Fatalf("SetBoardOrder nil: %v", err)
-			}
-			if got := GetBoardOrder(); got != nil {
-				t.Errorf("GetBoardOrder after clear = %v, want nil", got)
-			}
-		},
 	}
 
 	for i := range registry {
@@ -630,7 +590,6 @@ func TestOptionalSettingsCoexist(t *testing.T) {
 		"instance color": func() error { return SetInstanceColor(&instanceColor) },
 		"ssh host":       func() error { return SetSSHHost(&host) },
 		"instance name":  func() error { return SetInstanceName(&name) },
-		"board order":    func() error { return SetBoardOrder([]string{"x", "y"}) },
 	} {
 		if err := set(); err != nil {
 			t.Fatalf("%s: %v", label, err)
@@ -649,9 +608,6 @@ func TestOptionalSettingsCoexist(t *testing.T) {
 	}
 	if loaded.InstanceName != "my-box" {
 		t.Errorf("InstanceName = %q, want my-box", loaded.InstanceName)
-	}
-	if !reflect.DeepEqual(loaded.BoardOrder, []string{"x", "y"}) {
-		t.Errorf("BoardOrder = %v, want [x y]", loaded.BoardOrder)
 	}
 }
 
@@ -1091,8 +1047,7 @@ func TestRoundTripByteIdentical(t *testing.T) {
 		"instance_name: \"my-box\"\n" +
 		"auto_name: true\n" +
 		"server_colors:\n  default: \"4\"\n  dev: \"1+3\"\n" +
-		"server_flairs:\n  default: \"nyan\"\n  dev: \"cube\"\n" +
-		"board_order:\n  - \"reviews\"\n  - \"deploys\"\n"
+		"server_flairs:\n  default: \"nyan\"\n  dev: \"cube\"\n"
 	if got := serialize(parse(content)); got != content {
 		t.Errorf("round-trip not byte-identical:\n got: %q\nwant: %q", got, content)
 	}

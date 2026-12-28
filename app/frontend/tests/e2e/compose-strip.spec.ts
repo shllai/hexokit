@@ -1,6 +1,5 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync, execSync } from "node:child_process";
-import { pinWindow } from "./_boards";
 import { reserveDeadPort } from "./_ports";
 import { connectedIndicator, expectActiveElement, openPalette, READY_TIMEOUT, resolveWindow, seedComposeStrip } from "./_ready";
 import { TMUX_SERVER, createSession, killSession, listWindows, stampWebTab } from "./_tmux";
@@ -73,8 +72,7 @@ import { TMUX_SERVER, createSession, killSession, listWindows, stampWebTab } fro
  */
 
 const TERM_SESSION = `e2e-compose-${Date.now()}`;
-const BOARD_SESSION = `e2e-compose-board-${Date.now()}`;
-const BOARD_NAME = `cs${Date.now().toString().slice(-6)}`;
+const MULTI_SESSION = `e2e-compose-multi-${Date.now()}`;
 
 function tmux(cmd: string): void {
   execSync(`tmux -L ${TMUX_SERVER} ${cmd}`, { stdio: "ignore" });
@@ -153,13 +151,13 @@ test.describe("Docked compose strip", () => {
     if (first) {
       stampWebTab(first.windowId, (await reserveDeadPort()).url);
     }
-    // Board-route session with two named windows for the target-label test.
-    createSession(BOARD_SESSION, { cwd: "/tmp", windows: ["cs-alpha", "cs-bravo"] });
+    // Multi-window session for per-target draft and selection broadcast tests.
+    createSession(MULTI_SESSION, { cwd: "/tmp", windows: ["cs-alpha", "cs-bravo"] });
   });
 
   test.afterAll(() => {
     killSession(TERM_SESSION);
-    killSession(BOARD_SESSION);
+    killSession(MULTI_SESSION);
   });
 
   /**
@@ -380,8 +378,8 @@ test.describe("Docked compose strip", () => {
   test("drafts are per-target and survive a reload (260801-cyth)", async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 1440, height: 800 });
-    const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
-    const bravo = await resolveWindowId(page, BOARD_SESSION, "cs-bravo");
+    const alpha = await resolveWindowId(page, MULTI_SESSION, "cs-alpha");
+    const bravo = await resolveWindowId(page, MULTI_SESSION, "cs-bravo");
 
     // Window A: enable the strip and type a draft for A.
     await page.goto(`/${TMUX_SERVER}/${encodeURIComponent(alpha)}`, {
@@ -692,52 +690,6 @@ test.describe("Docked compose strip", () => {
   });
 
   /**
-   * Proves: on the board route, the strip's `→ {window}` target label tracks
-   * the focused pane. Cycling focus with `Cmd+]` / `Cmd+[` updates the label to
-   * the newly-focused pane's window name — the live-target signal.
-   *
-   * Steps:
-   * 1. Resolve `cs-alpha` and `cs-bravo` window IDs; POST
-   *    `/api/boards/<name>/pin` for both.
-   * 2. Navigate to `/board/<name>`; assert two `.xterm` instances mount.
-   * 3. Enable the strip via the `a▏` chip; assert the target label is visible
-   *    and the strip textarea took focus (focus-on-open), then press Escape to
-   *    blur it — the pane-cycle chords are suppressed while a real text input
-   *    owns focus.
-   * 4. Assert the label reads `cs-alpha` (initial focused pane, index 0).
-   * 5. Press `Meta+]`; assert the label updates to `cs-bravo`.
-   * 6. Press `Meta+[`; assert the label returns to `cs-alpha`.
-   */
-  test("target label follows the focused board pane", async ({ page }) => {
-    test.setTimeout(60_000);
-    const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
-    const bravo = await resolveWindowId(page, BOARD_SESSION, "cs-bravo");
-    for (const winId of [alpha, bravo]) {
-      await pinWindow(page.request, BOARD_NAME, TMUX_SERVER, winId);
-    }
-
-    await page.goto(`/board/${BOARD_NAME}`, { waitUntil: "domcontentloaded" });
-    await expect(page.locator(".xterm")).toHaveCount(2, { timeout: 15_000 });
-
-    // Enable the strip on the board route. Opening focuses the strip's
-    // textarea (focus-on-open, 260801-sm6g) — blur it with Escape so the
-    // board pane-cycle chords below aren't input-suppressed.
-    await page.getByRole("button", { name: "Compose", exact: true }).click();
-    const label = page.getByTestId("compose-strip-target");
-    await expect(label).toBeVisible();
-    await expect(page.getByTestId("compose-strip-input")).toBeFocused();
-    await page.keyboard.press("Escape");
-
-    // Initial focused pane is index 0 (cs-alpha). Cycle focus to pane 1 and
-    // assert the target label follows to cs-bravo.
-    await expect(label).toHaveText("cs-alpha");
-    await page.keyboard.press("Meta+]");
-    await expect(label).toHaveText("cs-bravo");
-    await page.keyboard.press("Meta+[");
-    await expect(label).toHaveText("cs-alpha");
-  });
-
-  /**
    * Proves: on a `split-h:tty,web` terminal layout, the compose strip renders
    * as a DESCENDANT of the tty tile's frame (below the terminal body, inside
    * the tile), never in the shell footer, and carries no pane-alignment inline
@@ -797,65 +749,6 @@ test.describe("Docked compose strip", () => {
   });
 
   /**
-   * Proves: the board route has no surface tiles, so the strip docks at the
-   * shell footer — a child of `<footer>`, never inside a board pane — and spans
-   * the full row with no inline alignment styles. The fine footer dock KEEPS
-   * the header row (no tile frame names the target there), so the × close
-   * renders and collapses the strip to the footer tongue.
-   *
-   * Steps:
-   * 1. Set a 1440×800 viewport; resolve `cs-alpha`/`cs-bravo`; pin both to a
-   *    fresh per-run board (`csa<digits>`).
-   * 2. Navigate to the board; assert two `.xterm` instances mount.
-   * 3. Enable the strip via the `a▏` chip; assert the inner wrapper is visible.
-   * 4. Assert the strip is a descendant of `<footer>` and NOT inside
-   *    `board pane cs-alpha`.
-   * 5. Measure the strip's outer row; poll until the inner wrapper spans it
-   *    (±2px) and assert no `margin-left` inline style.
-   * 6. Assert the header's target label is visible (the footer dock keeps the
-   *    header); click the × (`compose-strip-close`); assert the strip is gone.
-   */
-  test("the board route docks the strip at the shell footer, full width (260813-j3jb)", async ({ page }) => {
-    test.setTimeout(60_000);
-    await page.setViewportSize({ width: 1440, height: 800 });
-    const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
-    const bravo = await resolveWindowId(page, BOARD_SESSION, "cs-bravo");
-    // A second, per-run-unique board so this test's pins never tangle with the
-    // target-label test's board above.
-    const alignBoard = `csa${Date.now().toString().slice(-6)}`;
-    for (const winId of [alpha, bravo]) {
-      await pinWindow(page.request, alignBoard, TMUX_SERVER, winId);
-    }
-
-    await page.goto(`/board/${alignBoard}`, { waitUntil: "domcontentloaded" });
-    await expect(page.locator(".xterm")).toHaveCount(2, { timeout: 15_000 });
-
-    await page.getByRole("button", { name: "Compose", exact: true }).click();
-    const strip = page.getByTestId("compose-strip");
-    const inner = page.getByTestId("compose-strip-inner");
-    await expect(inner).toBeVisible();
-
-    // The board has no surface tiles, so the strip docks at the shell footer —
-    // a child of <footer>, never inside a board pane — and spans the FULL row
-    // (no pane alignment on this dock).
-    await expect(page.locator("footer").getByTestId("compose-strip")).toBeVisible();
-    await expect(
-      page.getByRole("group", { name: "board pane cs-alpha" }).getByTestId("compose-strip"),
-    ).toHaveCount(0);
-    const rowBox = await boxOf(strip);
-    await expectAlignedTo(inner, rowBox, 2);
-    await expect(inner).not.toHaveAttribute("style", /margin-left/);
-
-    // The fine footer dock KEEPS the header (no tile frame names the target
-    // here), so the × close renders — and collapses the strip to the tongue,
-    // still at the footer dock.
-    await expect(page.getByTestId("compose-strip-target")).toBeVisible();
-    await page.getByTestId("compose-strip-close").click();
-    await expect(page.getByTestId("compose-strip-input")).toHaveCount(0);
-    await expect(page.locator("footer").getByTestId("compose-tongue")).toBeVisible();
-  });
-
-  /**
    * Proves: on a desktop terminal route the strip starts inside the tty tile
    * (single-send); activating selection broadcast (`Selection: Send prompt to
    * N agents` — a frozen multi-window target, a shell-level concern) moves the
@@ -878,8 +771,8 @@ test.describe("Docked compose strip", () => {
   test("selection broadcast flips the strip from the tile to the footer dock (260813-j3jb)", async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 1440, height: 800 });
-    const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
-    const bravo = await resolveWindowId(page, BOARD_SESSION, "cs-bravo");
+    const alpha = await resolveWindowId(page, MULTI_SESSION, "cs-alpha");
+    const bravo = await resolveWindowId(page, MULTI_SESSION, "cs-bravo");
 
     // Start on cs-alpha's TERMINAL route with the strip enabled: single-send
     // mode docks it inside the tty tile.
@@ -1082,52 +975,6 @@ test.describe("Docked compose strip", () => {
   });
 
   /**
-   * Proves: on the BOARD route an enabled strip follows the board's own focus
-   * authority — an EMPTY board (no pinned panes, so no `BoardPane` registers a
-   * focused terminal) shows the inert no-target tongue at the footer dock and
-   * none of the disabled card's controls; pinning a window mounts its pane,
-   * which registers itself as the focused terminal on mount, and the expanded
-   * strip replaces the tongue with that pane as its target.
-   *
-   * Steps:
-   * 1. Seed `hexokit-compose-strip=true` via an init script; navigate to a
-   *    fresh, empty per-run board (`csnt<digits>`); wait for its empty-state
-   *    copy ("No panes pinned to this board yet").
-   * 2. Assert `compose-tongue` inside `<footer>` has `data-state="no-target"`
-   *    and the recovery copy; assert `compose-strip-input`, `compose-strip-send`
-   *    and `compose-strip-target` are absent.
-   * 3. Pin `cs-alpha` to the board through the API; wait for its `.xterm`.
-   * 4. Assert the tongue is gone and `compose-strip-input` is visible in
-   *    `<footer>` with `compose-strip-target` reading `cs-alpha`.
-   */
-  test("board route: an empty board shows the no-target tongue; pinning a pane swaps in the expanded strip", async ({ page }) => {
-    test.setTimeout(60_000);
-    await page.setViewportSize({ width: 1440, height: 800 });
-    await page.addInitScript(() => localStorage.setItem("hexokit-compose-strip", "true"));
-    const board = `csnt${Date.now().toString().slice(-6)}`;
-    const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
-
-    await page.goto(`/board/${board}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByText(/No panes pinned to this board yet/)).toBeVisible({ timeout: 15_000 });
-
-    const tongue = page.locator("footer").getByTestId("compose-tongue");
-    await expect(tongue).toBeVisible();
-    await expect(tongue).toHaveAttribute("data-state", "no-target");
-    await expect(tongue).toContainText("No focused terminal — click a pane to target it");
-    await expect(page.getByTestId("compose-strip-input")).toHaveCount(0);
-    await expect(page.getByTestId("compose-strip-send")).toHaveCount(0);
-    await expect(page.getByTestId("compose-strip-target")).toHaveCount(0);
-
-    // Pin a pane: the board mounts it as the initial focused pane, which
-    // registers the focused terminal — the strip's target appears.
-    await pinWindow(page.request, board, TMUX_SERVER, alpha);
-    await expect(page.locator(".xterm")).toHaveCount(1, { timeout: 15_000 });
-    await expect(page.getByTestId("compose-tongue")).toHaveCount(0);
-    await expect(page.locator("footer").getByTestId("compose-strip-input")).toBeVisible();
-    await expect(page.getByTestId("compose-strip-target")).toHaveText("cs-alpha");
-  });
-
-  /**
    * Proves: a file pasted while the strip is collapsed still reaches the
    * compose flow — the terminal's document-level paste forward enables the
    * preference and hands the file over; the expanded body mounts and its
@@ -1261,8 +1108,8 @@ test.describe("Docked compose strip", () => {
     test("a never-visited window lands in the textarea; a tty-recorded window lands on the pane", async ({ page }) => {
       test.setTimeout(60_000);
       await page.setViewportSize({ width: 1440, height: 800 });
-      const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
-      const bravo = await resolveWindowId(page, BOARD_SESSION, "cs-bravo");
+      const alpha = await resolveWindowId(page, MULTI_SESSION, "cs-alpha");
+      const bravo = await resolveWindowId(page, MULTI_SESSION, "cs-bravo");
       await page.goto(`/${TMUX_SERVER}/${encodeURIComponent(alpha)}`, { waitUntil: "domcontentloaded" });
       await expect(connectedIndicator(page)).toBeVisible({ timeout: READY_TIMEOUT });
       await expectActiveElement(page, "compose");
@@ -1382,7 +1229,7 @@ test.describe("Docked compose strip", () => {
     test("Shift+Ctrl+Down steps the window list twice from the focused compose textarea", async ({ page }) => {
       test.setTimeout(60_000);
       await page.setViewportSize({ width: 1440, height: 800 });
-      const alpha = await resolveWindowId(page, BOARD_SESSION, "cs-alpha");
+      const alpha = await resolveWindowId(page, MULTI_SESSION, "cs-alpha");
       await page.goto(`/${TMUX_SERVER}/${encodeURIComponent(alpha)}`, { waitUntil: "domcontentloaded" });
       await expect(connectedIndicator(page)).toBeVisible({ timeout: READY_TIMEOUT });
       await expectActiveElement(page, "compose");

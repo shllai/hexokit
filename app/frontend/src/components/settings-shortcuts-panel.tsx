@@ -77,7 +77,6 @@ const KEY_ROWS: string[][] = [
 const GROUPS: { name: string; scope: BindingScope }[] = [
   { name: "GLOBAL", scope: "global" },
   { name: "TERMINAL", scope: "terminal" },
-  { name: "BOARD", scope: "board" },
 ];
 
 /** The one borderless selected treatment (green = state): fill+ink for
@@ -87,7 +86,7 @@ const GROUPS: { name: string; scope: BindingScope }[] = [
 const SELECTED_FILL = "bg-accent-green/15 text-accent-green";
 
 /** Jump-nav section ids, in document order (260801-sm6g). */
-type JumpSectionId = "map" | "global" | "terminal" | "board" | "custom" | "tmux";
+type JumpSectionId = "map" | "global" | "terminal" | "custom" | "tmux";
 
 /** Session-scoped view prefs — a folded map, a chosen modifier layer, and the
  *  platform display toggle are reading preferences, not transient
@@ -547,7 +546,6 @@ export function SettingsShortcutsPanel({
   const groupCounts: Record<string, number> = {
     global: rowsForScope("global").length + shellRows.length,
     terminal: rowsForScope("terminal").length,
-    board: rowsForScope("board").length,
   };
   const customSectionPresent = macros.length > 0 || canAddMacro;
   const tmuxCount = tmuxRoot.length + tmuxPrefix.length;
@@ -555,14 +553,13 @@ export function SettingsShortcutsPanel({
     { id: "map", label: "key map", count: null },
     { id: "global", label: "global", count: groupCounts.global },
     { id: "terminal", label: "terminal", count: groupCounts.terminal },
-    { id: "board", label: "board", count: groupCounts.board },
     ...(customSectionPresent
       ? [{ id: "custom" as const, label: "custom", count: visibleMacros.length }]
       : []),
     { id: "tmux", label: "tmux", count: tmuxCount },
   ];
   const totalHits =
-    groupCounts.global + groupCounts.terminal + groupCounts.board + visibleMacros.length + tmuxCount;
+    groupCounts.global + groupCounts.terminal + visibleMacros.length + tmuxCount;
 
   const keyCell = (
     states: Map<string, { cls: "bound" | "custom" | "claimed"; label: string }>,

@@ -7,11 +7,7 @@ import {
 import { lazy } from "react";
 import { RootWrapper, AppLayout, ServerShell } from "@/app";
 import { HostOverviewPage } from "@/components/host-overview-page";
-import { useSignalTopBarNotFound } from "@/contexts/top-bar-slot-context";
-
-const BoardPage = lazy(() =>
-  import("@/components/board/board-page").then((m) => ({ default: m.BoardPage })),
-);
+import { NotFoundPage } from "@/components/not-found-page";
 
 const PlanPage = lazy(() =>
   import("@/components/plan/plan-page").then((m) => ({ default: m.PlanPage })),
@@ -52,25 +48,7 @@ import {
 } from "@/lib/router-url";
 import { validateAppLayoutSearch } from "@/lib/settings-address";
 
-export { urlSegmentToWindowId, validateTerminalSearch, windowIdToUrlSegment };
-
-export function NotFoundPage() {
-  // Signal the persistent `RootTopBar` to force its minimal `host`-like
-  // fallback mode while this page renders. Route params alone can't distinguish
-  // a not-found from a real route: TanStack Router's fuzzy not-found handling
-  // retains the partially-matched params (e.g. `/board/x/y` keeps `name=x`), so
-  // without this signal the bar would derive `board` mode ("Board: x") over the
-  // not-found body (260707-4vq2 rework, R10).
-  useSignalTopBarNotFound();
-  return (
-    <div className="flex flex-col items-center justify-center h-full gap-4 bg-bg-primary">
-      <h1 className="text-xl text-text-primary">Page not found</h1>
-      <a href="/" className="text-accent hover:underline">
-        Go to workspace list
-      </a>
-    </div>
-  );
-}
+export { NotFoundPage, urlSegmentToWindowId, validateTerminalSearch, windowIdToUrlSegment };
 
 const rootRoute = createRootRoute({
   component: RootWrapper,
@@ -132,13 +110,6 @@ const terminalRoute = createRoute({
       window: windowIdToUrlSegment(params.window),
     }),
   },
-});
-
-const boardRoute = createRoute({
-  getParentRoute: () => appLayoutRoute,
-  path: "/board/$name",
-  parseParams: (params) => ({ name: params.name }),
-  component: BoardPage,
 });
 
 const planRoute = createRoute({
@@ -239,7 +210,6 @@ const gridTerminalHarnessRoute = GridTerminalHarnessPage
 //   /$server/$window            → Terminal     (inherited layout — a specific tmux window;
 //                                               URL segment is the window id's numeric
 //                                               part, @N sans @; parse restores @N)
-//   /board/$name                → Board        (BoardPage — cross-server pane board)
 //   /plan/$id                   → Plan         (PlanPage — Linear Project DAG & policy)
 //   not-found fallback          → Not Found    (NotFoundPage — app-layout route's
 //                                               notFoundComponent, rendered below the
@@ -247,7 +217,6 @@ const gridTerminalHarnessRoute = GridTerminalHarnessPage
 const routeTree = rootRoute.addChildren([
   appLayoutRoute.addChildren([
     indexRoute,
-    boardRoute,
     planRoute,
     workspaceIndexRoute,
     workspaceDetailRoute,

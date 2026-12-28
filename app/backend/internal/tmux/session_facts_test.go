@@ -12,7 +12,7 @@ func TestSessionRole(t *testing.T) {
 		want string
 	}{
 		{"fabKit", SessionRoleUser},
-		{"_rk-pin-42", SessionRolePin},
+		{"_rk-pin-42", SessionRoleReserved},
 		{"_rk-iso-5", SessionRoleIso},
 		{"_rk-ctl", SessionRoleControl},
 		{"_rk-operator", SessionRoleOperator},
@@ -128,7 +128,7 @@ func TestBuildSessionFacts(t *testing.T) {
 		{Name: "fabKit", Role: SessionRoleUser, Attached: 1, Windows: 15, Path: "/home/x/fab-kit", Grouped: true},
 		{Name: "_rk-ctl", Role: SessionRoleControl, Attached: 0, Windows: 15, Path: "/home/x", Grouped: true},
 		{Name: "devshell", Role: SessionRoleUser, Attached: 1, Windows: 3, Path: "/home/y", Grouped: true},
-		{Name: "_rk-pin-42", Role: SessionRolePin, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
+		{Name: "_rk-pin-42", Role: SessionRoleReserved, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
 		{Name: "_rk-iso-7", Role: SessionRoleIso, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
 		{Name: "_rk-operator", Role: SessionRoleOperator, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
 		{Name: "_rk-future", Role: SessionRoleReserved, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},

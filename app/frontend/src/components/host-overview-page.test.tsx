@@ -87,8 +87,6 @@ vi.mock("@/contexts/session-context", () => ({
     sessionOrderByServer: new Map<string, string[]>(),
     isConnectedByServer: new Map(mockServers.map((s) => [s.name, false])),
     attachServer: attachServerMock,
-    subscribeBoardChange: () => () => {},
-    subscribeBoardOrder: () => () => {},
     subscribeStatusRefresh: () => () => {},
     subscribeNotify: () => () => {},
     subscribeOpenURL: () => () => {},
@@ -103,14 +101,6 @@ vi.mock("@/contexts/session-context", () => ({
 // but import it lazily-safe by stubbing.
 vi.mock("@/components/host-metrics", () => ({
   HostMetrics: () => null,
-}));
-
-// --- Boards hook mock: the BOARDS zone consumes useBoards(); the real hook
-// needs the SessionContext SSE pool (attachServer/subscribeBoardChange), which
-// the context mock above deliberately omits — mock at the hook seam instead. ---
-let mockBoards: { name: string; pinCount: number }[] = [];
-vi.mock("@/hooks/use-boards", () => ({
-  useBoards: () => ({ boards: mockBoards, isLoading: false, error: null }),
 }));
 
 import { HostOverviewPage } from "./host-overview-page";
@@ -171,7 +161,6 @@ beforeEach(() => {
   mockServices = [];
   mockServers = [];
   mockServersLoaded = true;
-  mockBoards = [];
   mockSessionsByServer = new Map();
   mockHostMetrics = null;
   // ThemeProvider reads matchMedia on mount. Query-sensitive on the coarse
@@ -614,36 +603,22 @@ describe("HostOverviewPage — page root ground", () => {
   });
 });
 
-describe("HostOverviewPage — BOARDS & zone ordering", () => {
-  it("renders Workspaces above Boards, Host Health, and Services, and navigates on board click", () => {
-    mockBoards = [
-      { name: "main", pinCount: 3 },
-      { name: "review", pinCount: 1 },
-    ];
+describe("HostOverviewPage — zone ordering", () => {
+  it("renders Workspaces above Host Health and Services", () => {
     renderPage();
 
     // Heading order: the "Host Overview" page heading, then primary navigation
-    // (Workspaces → Boards) ahead of diagnostics (Host Health → Services).
+    // (Workspaces) ahead of diagnostics (Host Health → Services).
     const headings = screen
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.textContent);
     expect(headings).toEqual([
       "Host Overview",
       "Workspaces",
-      "Boards",
       "Host Health",
       "Services",
     ]);
-
-    const boardsZone = screen.getByRole("region", { name: "Boards" });
-    expect(within(boardsZone).getByText("2 boards")).toBeInTheDocument();
-    expect(within(boardsZone).getByText("3 pins")).toBeInTheDocument();
-
-    fireEvent.click(within(boardsZone).getByText("main"));
-    expect(navigateMock).toHaveBeenCalledWith({
-      to: "/board/$name",
-      params: { name: "main" },
-    });
+    expect(screen.queryByRole("region", { name: "Boards" })).not.toBeInTheDocument();
   });
 
   it("mounts the persistent sidebar on desktop Host Overview", () => {
@@ -661,52 +636,6 @@ describe("HostOverviewPage — BOARDS & zone ordering", () => {
       params: { server: "work", window: "@2" },
       search: {},
     });
-  });
-
-  it("shows the pin-to-start hint when no boards exist (section stays visible)", () => {
-    renderPage();
-    expect(screen.getByText("0 boards")).toBeInTheDocument();
-    expect(
-      screen.getByText(/^No boards yet — hover a sidebar tab row/),
-    ).toBeInTheDocument();
-    // Fine pointer (the beforeEach default): the derived palette chord clause
-    // rides along — the chord itself is registry-derived, so match its shape.
-    expect(screen.getByText(/^No boards yet — .*→ Pin:$/)).toBeInTheDocument();
-  });
-
-  it("drops the palette chord from the boards hint on a coarse pointer", () => {
-    // Chord hints never render on touch (the app's chord-hints-off-touch rule,
-    // 260811-ke2s) — the pin-icon path is all a touch user can act on.
-    stubMatchMedia(() => true);
-    renderPage();
-    expect(
-      screen.getByText("No boards yet — hover a sidebar tab row and click its 📌"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/→ Pin:/)).not.toBeInTheDocument();
-  });
-
-  it("shows only user-pinned boards with pin counts (no built-in role boards)", () => {
-    mockBoards = [{ name: "main", pinCount: 3 }];
-    renderPage();
-    const zone = screen.getByRole("region", { name: "Boards" });
-    const tiles = Array.from(zone.querySelectorAll("button"));
-    expect(tiles.map((tile) => tile.textContent)).toEqual(["main3 pins"]);
-    fireEvent.click(tiles[0]);
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/board/$name", params: { name: "main" } });
-  });
-
-  it("makes board tiles draggable for reorder (board-list-reorder wiring)", () => {
-    mockBoards = [
-      { name: "main", pinCount: 3 },
-      { name: "review", pinCount: 1 },
-    ];
-    renderPage();
-    const boardsZone = screen.getByRole("region", { name: "Boards" });
-    const mainTile = within(boardsZone).getByText("main").closest("button");
-    expect(mainTile).not.toBeNull();
-    expect(mainTile).toHaveAttribute("draggable", "true");
-    const reviewTile = within(boardsZone).getByText("review").closest("button");
-    expect(reviewTile).toHaveAttribute("draggable", "true");
   });
 });
 

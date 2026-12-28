@@ -3036,6 +3036,146 @@ func TestSetWindowLayouts_chainedTwoWindows(t *testing.T) {
 	}
 }
 
+// withTestTmux starts an ephemeral tmux server with a single home session
+// ("home") for integration tests. Reuses withSessionOrderTmux's bootstrap,
+// then renames the boot session to "home" for a stable target.
+func withTestTmux(t *testing.T) string {
+	t.Helper()
+	server := withSessionOrderTmux(t)
+	if err := RenameSession("boot", "home", server); err != nil {
+		t.Fatalf("rename boot->home: %v", err)
+	}
+	return server
+}
+
+// createHomeWindow adds a window named `name` to the home session and returns
+// its stable @N window id.
+func createHomeWindow(t *testing.T, server, session, name string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := tmuxExecServer(ctx, server, "new-window", "-t", session, "-n", name, "-P", "-F", "#{window_id}"); err != nil {
+		t.Fatalf("new-window %q: %v", name, err)
+	}
+	windows, err := ListWindows(ctx, session, server)
+	if err != nil {
+		t.Fatalf("list windows: %v", err)
+	}
+	for _, w := range windows {
+		if w.Name == name {
+			return w.WindowID
+		}
+	}
+	t.Fatalf("could not resolve window id for %q in %q", name, session)
+	return ""
+}
+
+// windowsInSession returns the @N ids currently in a session (empty if the
+// session does not exist).
+func windowsInSession(t *testing.T, server, session string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	windows, err := ListWindows(ctx, session, server)
+	if err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(windows))
+	for _, w := range windows {
+		ids = append(ids, w.WindowID)
+	}
+	return ids
+}
+
+func hasSession(t *testing.T, server, session string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := tmuxExecRawServer(ctx, server, "has-session", "-t", session)
+	return err == nil
+}
+
+func TestValidWindowID(t *testing.T) {
+	tests := []struct {
+		id   string
+		want bool
+	}{
+		{"@1234", true},
+		{"@0", true},
+		{"@9999999", true},
+		{"@", false},
+		{"1234", false},
+		{"@abc", false},
+		{"@1234a", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			got := ValidWindowID(tt.id)
+			if got != tt.want {
+				t.Errorf("ValidWindowID(%q) = %v, want %v", tt.id, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsoSessionNameRoundTrip(t *testing.T) {
+	tests := []struct {
+		windowID string
+		wantName string
+		wantOK   bool
+	}{
+		{"@42", "_rk-iso-42", true},
+		{"@0", "_rk-iso-0", true},
+		{"@9999999", "_rk-iso-9999999", true},
+		{"42", "", false},
+		{"@abc", "", false},
+		{"", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.windowID, func(t *testing.T) {
+			name, ok := IsoSessionName(tt.windowID)
+			if ok != tt.wantOK || name != tt.wantName {
+				t.Fatalf("IsoSessionName(%q) = (%q, %v), want (%q, %v)", tt.windowID, name, ok, tt.wantName, tt.wantOK)
+			}
+			if !ok {
+				return
+			}
+			id, rok := WindowIDFromIsoSession(name)
+			if !rok || id != tt.windowID {
+				t.Errorf("WindowIDFromIsoSession(%q) = (%q, %v), want (%q, true)", name, id, rok, tt.windowID)
+			}
+		})
+	}
+}
+
+func TestWindowIDFromIsoSession_Invalid(t *testing.T) {
+	for _, name := range []string{"dev", "_rk-ctl", "_rk-iso-", "_rk-iso-abc", "_rk-pin-42", "rk-relay-x"} {
+		if _, ok := WindowIDFromIsoSession(name); ok {
+			t.Errorf("WindowIDFromIsoSession(%q) = ok, want not-ok", name)
+		}
+	}
+}
+
+func TestIsHiddenLinkSession(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"_rk-pin-42", true},
+		{"_rk-iso-42", true},
+		{"_rk-ctl", false},
+		{"_rk-operator", false},
+		{"dev", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := IsHiddenLinkSession(tt.name); got != tt.want {
+			t.Errorf("IsHiddenLinkSession(%q) = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 // withSessionOrderTmux starts an isolated tmux server for session-order
 // integration tests, runs fn, and cleans up. Skips the test if tmux is
 // unavailable. Returns the server name fn should pass to tmux helpers.

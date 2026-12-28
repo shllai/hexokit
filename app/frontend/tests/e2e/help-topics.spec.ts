@@ -42,11 +42,10 @@ const FULL_WINDOW = `help-full-${STAMP}`;
 const FULL_LAYOUT = `v(${Array.from({ length: 9 }, () => "tty").join(",")})`;
 
 const CRON_URL = "https://hexokit.com/docs/cron-schedule-kinds/";
-const BOARDS_URL = "https://hexokit.com/docs/boards/";
+const NOTIFICATIONS_URL = "https://hexokit.com/docs/notifications/";
 const TOPIC_LABELS = [
   "Status dot legend",
   "Cron schedule kinds",
-  "Boards",
   "Notifications",
   "GUI desktop",
   "Merge topologies",
@@ -164,9 +163,9 @@ test.describe("Help topics", () => {
    *
    * Steps:
    * 1. Navigate to the palette window (no web tab yet).
-   * 2. Open the palette, choose `Help: Boards`; poll tmux until web tab 1 is
-   *    the boards URL and the layout is `h(tty,web)`.
-   * 3. Open the palette and choose `Help: Boards` again.
+   * 2. Open the palette, choose `Help: Notifications`; poll tmux until web tab 1 is
+   *    the notifications URL and the layout is `h(tty,web)`.
+   * 3. Open the palette and choose `Help: Notifications` again.
    * 4. Assert the strip still shows exactly one tab and `@rk_win_web_2` stays
    *    unset while `@rk_win_web_active` remains `1`; `window.open` was never
    *    called.
@@ -175,20 +174,20 @@ test.describe("Help topics", () => {
     const id = await resolveWindow(page, PALETTE_WINDOW);
     await gotoWindow(page, id);
 
-    const selectBoards = async () => {
+    const selectNotifications = async () => {
       const input = await openPalette(page);
-      await input.fill("Help: Boards");
-      const option = page.getByRole("option", { name: "Help: Boards" });
+      await input.fill("Help: Notifications");
+      const option = page.getByRole("option", { name: "Help: Notifications" });
       await expect(option).toBeVisible();
       await option.click();
     };
 
-    await selectBoards();
-    await expect.poll(() => windowOption(id, "@rk_win_web_1"), { timeout: 10_000 }).toBe(BOARDS_URL);
+    await selectNotifications();
+    await expect.poll(() => windowOption(id, "@rk_win_web_1"), { timeout: 10_000 }).toBe(NOTIFICATIONS_URL);
     await expect.poll(() => windowOption(id, "@rk_win_layout"), { timeout: 10_000 }).toBe("h(tty,web)");
     await expect(page.getByTestId("web-tab-strip").getByTestId("web-tab")).toHaveCount(1);
 
-    await selectBoards();
+    await selectNotifications();
     // A second add of the same address is a dedupe on the server: give the
     // round trip time to land before asserting nothing grew.
     await expect.poll(() => windowOption(id, "@rk_win_web_active"), { timeout: 10_000 }).toBe("1");
@@ -207,7 +206,7 @@ test.describe("Help topics", () => {
    * 2. Open the `More controls` menu, expand `Help`; assert every topic
    *    row contains ↗, the fab-kit rows carry the `fab-kit` tag, and the
    *    Toolkit standards row carries the `shll` tag.
-   * 3. Click `Boards`; assert `window.open` recorded exactly the boards URL.
+   * 3. Click `Notifications`; assert `window.open` recorded exactly the notifications URL.
    */
   test("host route rows show ↗ and open a browser tab", async ({ page }) => {
     await page.goto("/");
@@ -221,8 +220,8 @@ test.describe("Help topics", () => {
     await expect(group.getByRole("menuitem", { name: /FKF/ })).toContainText("fab-kit");
     await expect(group.getByRole("menuitem", { name: /Toolkit standards/ })).toContainText("shll");
 
-    await group.getByRole("menuitem", { name: /^Boards/ }).click();
-    await expect.poll(() => openedUrls(page)).toEqual([BOARDS_URL]);
+    await group.getByRole("menuitem", { name: /^Notifications/ }).click();
+    await expect.poll(() => openedUrls(page)).toEqual([NOTIFICATIONS_URL]);
   });
 
   /**

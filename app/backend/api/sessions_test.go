@@ -267,36 +267,6 @@ type mockTmuxOps struct {
 	readServerMarksByServer    map[string]tmux.ServerMarks
 	readServerMarksErrByServer map[string]error
 
-	// Boards
-	listBoardsCalled         bool
-	listBoardsResult         []tmux.BoardSummary
-	listBoardsErr            error
-	getBoardCalled           bool
-	getBoardName             string
-	getBoardResult           []tmux.BoardEntry
-	getBoardErr              error
-	listBoardEntriesResult   []tmux.BoardEntry
-	listBoardEntriesByServer map[string][]tmux.BoardEntry
-	listBoardEntriesErr      error
-	pinBoardCalled           bool
-	pinBoardServer           string
-	pinBoardWindowID         string
-	pinBoardBoard            string
-	pinBoardErr              error
-	unpinBoardCalled         bool
-	unpinBoardServer         string
-	unpinBoardWindowID       string
-	unpinBoardBoard          string
-	unpinBoardErr            error
-	reorderBoardCalled       bool
-	reorderBoardServer       string
-	reorderBoardWindowID     string
-	reorderBoardBoard        string
-	reorderBoardBefore       string
-	reorderBoardAfter        string
-	reorderBoardNewKey       string
-	reorderBoardErr          error
-
 	// Agent-send injection primitives (260714-jdyg-chat-send). agentSendCalls records
 	// the ordered sequence of primitive invocations so a test can assert the
 	// baseline capture → set-buffer → paste-buffer → capture-pane → send-keys
@@ -828,59 +798,6 @@ func (m *mockTmuxOps) ReloadConfig(server string) error {
 	defer m.rankMu.Unlock()
 	m.reloadConfigCalls = append(m.reloadConfigCalls, server)
 	return m.reloadConfigErr
-}
-func (m *mockTmuxOps) ListBoards(ctx context.Context) ([]tmux.BoardSummary, error) {
-	m.listBoardsCalled = true
-	if m.listBoardsErr != nil {
-		return nil, m.listBoardsErr
-	}
-	return m.listBoardsResult, nil
-}
-func (m *mockTmuxOps) GetBoard(ctx context.Context, name string) ([]tmux.BoardEntry, error) {
-	m.getBoardCalled = true
-	m.getBoardName = name
-	if m.getBoardErr != nil {
-		return nil, m.getBoardErr
-	}
-	return m.getBoardResult, nil
-}
-func (m *mockTmuxOps) ListBoardEntries(ctx context.Context, server string) ([]tmux.BoardEntry, error) {
-	if m.listBoardEntriesErr != nil {
-		return nil, m.listBoardEntriesErr
-	}
-	if m.listBoardEntriesByServer != nil {
-		return m.listBoardEntriesByServer[server], nil
-	}
-	return m.listBoardEntriesResult, nil
-}
-func (m *mockTmuxOps) PinBoard(ctx context.Context, server, windowID, board string) error {
-	m.pinBoardCalled = true
-	m.pinBoardServer = server
-	m.pinBoardWindowID = windowID
-	m.pinBoardBoard = board
-	return m.pinBoardErr
-}
-func (m *mockTmuxOps) UnpinBoard(ctx context.Context, server, windowID, board string) error {
-	m.unpinBoardCalled = true
-	m.unpinBoardServer = server
-	m.unpinBoardWindowID = windowID
-	m.unpinBoardBoard = board
-	return m.unpinBoardErr
-}
-func (m *mockTmuxOps) ReorderBoard(ctx context.Context, server, windowID, board, before, after string) (string, error) {
-	m.reorderBoardCalled = true
-	m.reorderBoardServer = server
-	m.reorderBoardWindowID = windowID
-	m.reorderBoardBoard = board
-	m.reorderBoardBefore = before
-	m.reorderBoardAfter = after
-	if m.reorderBoardErr != nil {
-		return "", m.reorderBoardErr
-	}
-	if m.reorderBoardNewKey == "" {
-		return "m", nil
-	}
-	return m.reorderBoardNewKey, nil
 }
 
 func (m *mockTmuxOps) ClearPaneMode(ctx context.Context, paneID, server string) error {

@@ -736,7 +736,7 @@ func probeAndFirstSession(ctx context.Context, socket string) (alive bool, first
 // isServerDeadError reports whether a failed `tmux list-sessions` means the
 // server is genuinely dead (vs. some other failure). It matches the same
 // "no server running" / "failed to connect" stderr that internal/tmux and
-// internal/tmux/board.go (isAbsentOption) already key off, checking both the
+// internal/tmux (isAbsentOption) already key off, checking both the
 // captured stderr and the error string so it works regardless of which carries
 // the text. Change: 260602-poka-guard-anchor-no-resurrect.
 func isServerDeadError(err error, stderr string) bool {

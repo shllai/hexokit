@@ -46,10 +46,9 @@ vi.mock("@/components/new-split-button", () => ({
     <div data-testid="new-split" data-mode={mode} data-align={align} />
   ),
 }));
-let mockTopBarMode: { mode: string; serverParam: string | undefined; boardName: string | undefined; planId: string | undefined } = {
+let mockTopBarMode: { mode: string; serverParam: string | undefined; planId: string | undefined } = {
   mode: "terminal",
   serverParam: undefined,
-  boardName: undefined,
   planId: undefined,
 };
 vi.mock("@/hooks/use-top-bar-mode", () => ({
@@ -703,14 +702,14 @@ describe("Sidebar", () => {
   });
 
   describe("section order (17m3)", () => {
-    it("renders Boards above Work (with its collapsible filter bar inside Work)", () => {
+    it("renders Plans above Work (with its collapsible filter bar inside Work)", () => {
       renderSidebar();
-      const boardsHeader = screen.getByText("Boards");
+      const plansHeader = screen.getByText("Plans");
       const workHeader = screen.getByText("Work", { selector: "span" });
       const filterBar = screen.getByTestId("work-filter-bar");
 
       const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
-      expect(boardsHeader.compareDocumentPosition(workHeader) & FOLLOWING).toBe(FOLLOWING);
+      expect(plansHeader.compareDocumentPosition(workHeader) & FOLLOWING).toBe(FOLLOWING);
       expect(workHeader.compareDocumentPosition(filterBar) & FOLLOWING).toBe(FOLLOWING);
     });
   });
@@ -1409,12 +1408,11 @@ describe("Sidebar", () => {
   });
 
   describe("PLANS section & bound workspace header badge", () => {
-    it("mounts PLANS above BOARDS, removes boxed WORK plan cards, adds sibling ◈ badge on bound headers, and omits retired FleetStrip + pinned operator rows", () => {
+    it("mounts PLANS above WORK, removes boxed WORK plan cards, adds sibling ◈ badge on bound headers, and omits retired FleetStrip + pinned operator rows", () => {
       localStorage.setItem("hexokit-panel-sessions-scope", "all");
       mockTopBarMode = {
         mode: "plan",
         serverParam: undefined,
-        boardName: undefined,
         planId: "573761b6c268",
       };
       const boundPlan = {
@@ -1541,11 +1539,11 @@ describe("Sidebar", () => {
       expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
       expect(screen.queryByText("operator")).toBeNull();
 
-      // PLANS section renders above BOARDS.
+      // PLANS section renders above WORK.
       const plansItem = screen.getByTestId("sidebar-plan-item-573761b6c268");
-      const boardsHeading = screen.getByText("Boards");
+      const workHeading = screen.getByText("Work", { selector: "span" });
       expect(
-        plansItem.compareDocumentPosition(boardsHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+        plansItem.compareDocumentPosition(workHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
 
       // Legacy boxed WORK plan card is removed.
@@ -1581,7 +1579,6 @@ describe("Sidebar", () => {
       mockTopBarMode = {
         mode: "terminal",
         serverParam: undefined,
-        boardName: undefined,
         planId: undefined,
       };
     });

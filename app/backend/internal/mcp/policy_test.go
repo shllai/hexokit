@@ -10,13 +10,10 @@ import (
 	"time"
 )
 
-// TestTableShape pins the seeded allowlist: exactly the thirty-four tools (the
-// ten W1 seeds, inventory, board, operator_request, the answer/await messaging pair,
-// the snapshot_list/show/restore recovery trio, skill_topic, gui_shot, and the
-// thirteen W2c rows), every timeout within the cap, and no row exposing a
-// forbidden flag form.
+// TestTableShape pins the seeded allowlist: every timeout within the cap, and
+// no row exposing a forbidden flag form.
 func TestTableShape(t *testing.T) {
-	want := []string{"sessions", "panes", "inventory", "capture", "process", "status", "cron_list", "gui_status", "tab_show", "tab_web_ls", "send", "board", "operator_request", "answer", "await", "snapshot_list", "snapshot_offers", "snapshot_show", "skill_topic", "gui_shot", "notify", "riff", "new_server", "snapshot_restore", "new_window", "operator", "cron_add", "tab_layout", "tab_web", "tab_code", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute"}
+	want := []string{"sessions", "panes", "inventory", "capture", "process", "status", "cron_list", "gui_status", "tab_show", "tab_web_ls", "send", "operator_request", "answer", "await", "snapshot_list", "snapshot_offers", "snapshot_show", "skill_topic", "gui_shot", "notify", "riff", "new_server", "snapshot_restore", "new_window", "operator", "cron_add", "tab_layout", "tab_web", "tab_code", "code_exec", "gui_exec", "kill", "cron_rm", "cron_mute"}
 	if len(Table) != len(want) {
 		t.Fatalf("Table has %d rows, want %d", len(Table), len(want))
 	}
@@ -177,60 +174,6 @@ func TestTableAwaitRow(t *testing.T) {
 				t.Errorf("await description missing the report word %q: %q", want, desc)
 			}
 		}
-	}
-}
-
-// TestTableBoardRow pins the action-enum row: parent path, arg order and
-// shapes (enum, patterns), all-false annotations (mixed read/write), JSON
-// result, and the description override. Flags precede positionals in Args
-// because BuildArgv emits each arg where it sits and the row's historical
-// argv puts flags first.
-func TestTableBoardRow(t *testing.T) {
-	row := findRow(t, "board")
-	if row.Path != "board" {
-		t.Errorf("board.Path = %q, want board (the parent — flags resolve there)", row.Path)
-	}
-	if row.Result != ResultJSON {
-		t.Errorf("board.Result = %v, want ResultJSON", row.Result)
-	}
-	if row.Annotations != (Annotations{}) {
-		t.Errorf("board annotations = %+v, want all false", row.Annotations)
-	}
-	if row.Description != boardDescription || row.Description == "" {
-		t.Errorf("board description = %q, want the boardDescription override", row.Description)
-	}
-
-	wantShapes := []struct {
-		name     string
-		flag     string
-		pos      int
-		required bool
-		enum     []string
-		pattern  string
-	}{
-		{name: "server", flag: "-L"},
-		{name: "before", flag: "--before", pattern: `^@\d+$`},
-		{name: "after", flag: "--after", pattern: `^@\d+$`},
-		{name: "action", pos: 1, required: true, enum: []string{"show", "pin", "unpin", "reorder"}},
-		{name: "name", pos: 2, pattern: `^[A-Za-z0-9_-]{1,32}$`},
-		{name: "window", pos: 3, pattern: `^@\d+$`},
-	}
-	if len(row.Args) != len(wantShapes)+1 { // + jsonLiteral
-		t.Fatalf("board args = %d, want %d", len(row.Args), len(wantShapes)+1)
-	}
-	for i, want := range wantShapes {
-		arg := row.Args[i]
-		if arg.Name != want.name || arg.Flag != want.flag || arg.Positional != want.pos ||
-			arg.Required != want.required || arg.Pattern != want.pattern {
-			t.Errorf("board.Args[%d] = %+v, want name=%q flag=%q pos=%d required=%v pattern=%q",
-				i, arg, want.name, want.flag, want.pos, want.required, want.pattern)
-		}
-		if want.enum != nil && strings.Join(arg.Enum, ",") != strings.Join(want.enum, ",") {
-			t.Errorf("board.Args[%d].Enum = %v, want %v", i, arg.Enum, want.enum)
-		}
-	}
-	if last := row.Args[len(row.Args)-1]; last.Literal != "--json" {
-		t.Errorf("board's last arg = %+v, want the --json literal", last)
 	}
 }
 

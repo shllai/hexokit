@@ -13,10 +13,10 @@ import (
 // `isolate: true` attaches through this session so the stream gets an
 // active-window pointer independent of the home session's (two streams showing
 // sibling windows of one session would otherwise fight over home's single
-// pointer). Creation follows Pin's shape (board.go) minus the board stamps:
-// detached new-session anchored at ServerBirthDir, the placeholder window
-// captured by id (never assumed index 0), the target LINKED in (it stays a
-// member of its home session — dual membership), the placeholder killed.
+// pointer). Creation uses a detached new-session anchored at ServerBirthDir,
+// with the placeholder window captured by id (never assumed index 0), the
+// target LINKED in (it stays a member of its home session — dual membership),
+// and the placeholder killed.
 //
 // Idempotent: when the iso session already exists its name is returned
 // unchanged — a second isolated viewer of the same window SHARES the session

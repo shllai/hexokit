@@ -38,8 +38,8 @@ func (s *Server) handleCodeWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	root, err := getWindowOptionFn(r.Context(), windowID, server, tmux.CodeRootOption)
 	if err != nil {
-		// tmux's missing-window phrasings map to 404 (the boards.go error-text
-		// precedent); anything else is an operational failure.
+		// tmux's missing-window phrasings map to 404;
+		// anything else is an operational failure.
 		if msg := err.Error(); strings.Contains(msg, "can't find window") || strings.Contains(msg, "window not found") {
 			writeError(w, http.StatusNotFound, "window not found")
 			return

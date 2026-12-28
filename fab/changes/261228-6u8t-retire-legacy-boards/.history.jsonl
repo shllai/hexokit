@@ -1,0 +1,22 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-28T03:46:08Z"}
+{"args":"SHL-109 — GR4d · Retire legacy Boards (/board route, UI, API, CLI, MCP, and docs) on grid","cmd":"fab-new","event":"command","ts":"2026-12-28T03:46:08Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-28T03:48:13Z"}
+{"action":"exit","duration_s":137,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-28T03:48:25Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-28T03:52:36Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-28T03:52:55Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"4fe753d8","rung":"pane","stage":"apply","ts":"2026-12-28T03:54:41Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-28T03:59:25Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-28T04:00:59Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-28T04:05:33Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-28T04:12:14Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-28T04:13:08Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-28T04:18:14Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-28T04:23:40Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-28T04:33:50Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-28T04:42:01Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-28T04:44:28Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-28T04:46:50Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-28T06:04:12Z"}
+{"action":"end","cli":"pi","duration_s":7771,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"4fe753d8","rung":"pane","stage":"apply","state":"done","ts":"2026-12-28T06:04:12Z"}
+{"action":"exit","driver":"fab-fff","duration_s":7899,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-28T06:04:34Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-28T06:04:34Z"}

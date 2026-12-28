@@ -30,7 +30,7 @@ func TestParsePlanIssueWindows(t *testing.T) {
 }
 
 func TestListPlanIssueWindowsLive(t *testing.T) {
-	server := withBoardTmux(t)
+	server := withTestTmux(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

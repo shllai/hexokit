@@ -32,9 +32,6 @@ async function mockBackend(page: Page): Promise<void> {
       body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
     }),
   );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
-  );
   await page.route("**/api/sessions/*/windows*", (route) =>
     route.fulfill({
       status: 201,

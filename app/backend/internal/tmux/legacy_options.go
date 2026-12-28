@@ -80,9 +80,13 @@ var legacyOptions = []legacyOption{
 	{Old: "@rk_role", New: RoleOption, Scope: scopeWindow, Transform: legacyRoleValue},
 	// Session rows:
 	{Old: "@rk_session_flair", New: SessionFlairOption, Scope: scopeSession, Transform: legacyFlairValue},
-	{Old: "@rk_board", New: BoardOption, Scope: scopeSession},
-	{Old: "@rk_home", New: HomeOption, Scope: scopeSession},
-	{Old: "@rk_board_order", New: BoardOrderOption, Scope: scopeSession},
+	// Retired with no successor (unset-only): legacy Boards were replaced by Grid Tabs.
+	{Old: "@rk_board", New: "", Scope: scopeSession},
+	{Old: "@rk_home", New: "", Scope: scopeSession},
+	{Old: "@rk_board_order", New: "", Scope: scopeSession},
+	{Old: "@rk_ses_pin_board", New: "", Scope: scopeSession},
+	{Old: "@rk_ses_pin_home", New: "", Scope: scopeSession},
+	{Old: "@rk_ses_pin_order", New: "", Scope: scopeSession},
 	// Retired with no successor (unset-only): the control anchor is identified
 	// by ControlAnchorSessionName instead.
 	{Old: "@rk_ctl_keepalive", New: "", Scope: scopeSession},

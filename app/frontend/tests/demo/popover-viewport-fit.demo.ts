@@ -63,7 +63,6 @@ async function caption(page: Page, text: string): Promise<void> {
 
 async function stubBackend(page: Page): Promise<void> {
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/servers", (route) =>
     route.fulfill({
       json: [

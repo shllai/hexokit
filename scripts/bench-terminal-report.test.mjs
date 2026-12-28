@@ -66,18 +66,6 @@ test("buildSchemaV1 assembles Contract B JSON with optional degraded WAN note", 
   const doc = buildSchemaV1({
     browser: {
       switch_same_session_ms: { p50: 12.3, p95: 25.4, p99: 31.1, mask_rate: 0.05 },
-      board_scale: [
-        {
-          panes: 1,
-          paint_all_ms: 80,
-          daemon_rss_mb: 34.2,
-          attach_procs: 1,
-          pty_fds: 1,
-          renderer_cpu_pct: 1.5,
-          webgl_count: 1,
-          dom_fallback_count: 0,
-        },
-      ],
     },
     goText: "pkg: hexokit/internal/tmux\nBenchmarkFoo-16 10 200 ns/op 64 B/op 2 allocs/op\n",
     meta: {
@@ -116,18 +104,6 @@ test("renderMarkdownReport supports single-run baseline, --compare Before/After/
   const before = buildSchemaV1({
     browser: {
       switch_cross_session_ms: { p50: 120, p95: 200, p99: 240, mask_rate: 0.5 },
-      board_scale: [
-        {
-          panes: 16,
-          paint_all_ms: 1400,
-          daemon_rss_mb: 98.4,
-          attach_procs: 16,
-          pty_fds: 16,
-          renderer_cpu_pct: 12.0,
-          webgl_count: 16,
-          dom_fallback_count: 0,
-        },
-      ],
     },
     meta: {
       git_sha: "1111111",
@@ -143,18 +119,6 @@ test("renderMarkdownReport supports single-run baseline, --compare Before/After/
   const after = buildSchemaV1({
     browser: {
       switch_cross_session_ms: { p50: 8, p95: 14, p99: 18, mask_rate: 0 },
-      board_scale: [
-        {
-          panes: 16,
-          paint_all_ms: 350,
-          daemon_rss_mb: 52.0,
-          attach_procs: 0,
-          pty_fds: 0,
-          renderer_cpu_pct: 6.0,
-          webgl_count: 16,
-          dom_fallback_count: 0,
-        },
-      ],
     },
     goText: "pkg: hexokit/internal/tmux\nBenchmarkFoo-16 10 100 ns/op 32 B/op 1 allocs/op\n",
     meta: {
@@ -177,7 +141,6 @@ test("renderMarkdownReport supports single-run baseline, --compare Before/After/
   const diffMd = renderMarkdownReport(after, before);
   assert.match(diffMd, /\| Metric \| Before \| After \| Delta \|/);
   assert.match(diffMd, /\| Switch cross-session p50 \(ms\) \| 120\.0 \| 8\.0 \| -112\.0 \(-93\.3%\) \|/);
-  assert.match(diffMd, /\| Board 16p attach procs \| 16 \| 0 \| -16 \(-100\.0%\) \|/);
   assert.match(diffMd, /\| Go internal\/tmux BenchmarkFoo \(ns\/op\) \| — \| 100\.0 \| — \|/);
 });
 

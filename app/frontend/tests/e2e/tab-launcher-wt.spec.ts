@@ -78,7 +78,6 @@ async function setupWtLauncherMocks(page: Page, inGit = true) {
   await page.route("**/api/servers", (route) =>
     route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
   );
-  await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
   await page.route("**/api/git/wt-targets*", (route) =>
     route.fulfill({ json: inGit ? WT_TARGETS : { inGitRepo: false } }),
   );

@@ -27,9 +27,9 @@ export type NavPaletteAction = {
  * Host route mounts no palette, hence no `host` mode). Drives which ancestor
  * entries are offered:
  *   - `terminal`: `Go: tmux Server` + `Go: Host`
- *   - `board` / `server`: `Go: Host`
+ *   - `server`: `Go: Host`
  */
-export type NavMode = "terminal" | "board" | "server";
+export type NavMode = "terminal" | "server";
 
 /**
  * Build the navigation palette actions. Returns the two history actions

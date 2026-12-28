@@ -223,8 +223,6 @@ func TestInvocationServerAndCallOnly(t *testing.T) {
 		{"panes", []string{"-L", "work"}, false},
 		{"panes", []string{"-L", ""}, true},
 		{"inventory", nil, false},
-		{"board", []string{"show"}, false},
-		{"board", []string{"pin"}, true},
 	} {
 		inv := parsedInvocation(t, "", tt.args...)
 		if got := MissingInvocationServer(Row{Tool: tt.tool, Args: optionalServer}, inv); got != tt.want {

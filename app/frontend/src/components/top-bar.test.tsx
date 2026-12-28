@@ -24,7 +24,7 @@ import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
 import { getQuakeMachineState, setQuakeMachineState } from "@/lib/quake-terminal";
 
 // TopBar is rendered without a RouterProvider here, so stub the two router
-// hooks it (and its sub-components: BoardSwitcher, HistoryNav)
+// hooks it (and its sub-components: HistoryNav)
 // consume — `useNavigate` and `useRouter().history.back()/.forward()` (the
 // 260714-uco1 history arrows). Mirrors the sidebar tests' router-mock pattern.
 const mockNavigate = vi.fn();
@@ -242,41 +242,6 @@ describe("TopBar", () => {
       expect(heading).not.toContainElement(prefix);
     });
 
-    it("renders `Board: <name>` display heading + a ▾ board switcher in board mode", () => {
-      renderTopBar({
-        mode: "board",
-        currentWindow: null,
-        windowName: "",
-        boardName: "ops-wall",
-        paneCount: 2,
-        serverCount: 1,
-        boards: [{ name: "ops-wall" }, { name: "review" }],
-      });
-      // Display-only heading (no rename button); its accessible name carries the
-      // `Board` type prefix.
-      expect(screen.getByLabelText("Board ops-wall")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Rename/ })).not.toBeInTheDocument();
-      // The ▾ board switcher relocated to the center beside the name.
-      expect(screen.getByLabelText("Switch board")).toBeInTheDocument();
-      // 260813-kvk7: the prefix is one contiguous `Board:` run — the hierarchy
-      // caret that used to split it is gone.
-      expect(screen.getByText("Board:", { exact: true })).toBeInTheDocument();
-      expect(screen.queryByLabelText("Switch hierarchy")).not.toBeInTheDocument();
-    });
-
-    it("renders board headings and switch targets verbatim", () => {
-      renderTopBar({
-        mode: "board",
-        currentWindow: null,
-        boardName: "review",
-        boards: [{ name: "main" }, { name: "review" }],
-      });
-      expect(screen.getByLabelText("Board review")).toBeInTheDocument();
-      fireEvent.click(screen.getByLabelText("Switch board"));
-      expect(screen.getAllByRole("menuitem").slice(1).map((item) => item.textContent?.replace("✓", "").trim()))
-        .toEqual(["main", "review"]);
-    });
-
     it("renders `Workspace: <server>` display heading (no rename) in server mode", () => {
       renderTopBar({ mode: "server", currentWindow: null, windowName: "" });
       expect(screen.getByLabelText("Workspace runkit")).toBeInTheDocument();
@@ -300,8 +265,8 @@ describe("TopBar", () => {
       const solo = screen.getByLabelText("Host");
       expect(solo).toBeInTheDocument();
       expect(solo).toHaveTextContent("Host");
-      // No `Workspace:` / `Board:` / `Tab:` prefix on the solo word.
-      expect(screen.queryByText(/Workspace:|Board:|Tab:/)).not.toBeInTheDocument();
+      // No `Workspace:` / `Tab:` prefix on the solo word.
+      expect(screen.queryByText(/Workspace:|Tab:/)).not.toBeInTheDocument();
     });
   });
 
@@ -767,7 +732,7 @@ describe("TopBar", () => {
     expect(within(menu).getByRole("menuitemcheckbox", { name: /Fixed width/ })).toBeInTheDocument();
   });
 
-  it("does NOT render the fixed-width row outside terminal mode (server/board/host)", () => {
+  it("does NOT render the fixed-width row outside terminal mode (server/host)", () => {
     // 260704-9o7k: fixed-width is terminal-only; the 900px wrapper + palette
     // action live in AppShell and are untouched.
     const noFixedWidthAnywhere = () => {
@@ -777,9 +742,6 @@ describe("TopBar", () => {
       expect(within(menu).queryByRole("menuitemcheckbox", { name: /Fixed width/ })).not.toBeInTheDocument();
     };
     renderTopBar({ mode: "server", currentWindow: null, windowName: "" });
-    noFixedWidthAnywhere();
-    cleanup();
-    renderTopBar({ mode: "board", currentWindow: null, boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] });
     noFixedWidthAnywhere();
     cleanup();
     renderTopBar({ mode: "host", sessions: [], currentSession: null, currentWindow: null, sessionName: "", windowName: "", server: "" });
@@ -811,7 +773,7 @@ describe("TopBar", () => {
     expect(cluster.querySelector('[role="status"]')).toBeNull();
   });
 
-  it("renders the hamburger toggle on terminal/server/board/host", () => {
+  it("renders the hamburger toggle on terminal/server/host", () => {
     renderTopBar();
     expect(screen.getByLabelText("Toggle navigation")).toBeInTheDocument();
     cleanup();
@@ -820,7 +782,7 @@ describe("TopBar", () => {
     expect(screen.getByLabelText("Toggle navigation")).toBeInTheDocument();
   });
 
-  it("renders NO connection dot in ANY of the four modes (260724-6j1v: the dot moved to the sidebar footer)", () => {
+  it("renders NO connection dot in ANY mode (260724-6j1v: the dot moved to the sidebar footer)", () => {
     // Terminal.
     const { container } = renderTopBar();
     expect(container.querySelector('[role="status"]')).toBeNull();
@@ -829,17 +791,13 @@ describe("TopBar", () => {
     renderTopBar({ mode: "server", currentWindow: null, windowName: "" });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     cleanup();
-    // Board.
-    renderTopBar({ mode: "board", currentWindow: null, boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] });
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    cleanup();
     // Host — loses its indicator entirely (`/` has no sidebar; intake assumption).
     renderTopBar({ mode: "host", sessions: [], currentSession: null, currentWindow: null, sessionName: "", windowName: "", server: "" });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   describe("host mode (Server List home)", () => {
-    /** Host passes tolerant-empty session/server props (board-mode shape). */
+    /** Host passes tolerant-empty session/server props. */
     function renderHost() {
       return renderTopBar({
         mode: "host",
@@ -938,12 +896,6 @@ describe("TopBar", () => {
 
     it("is shown in terminal mode (a terminal surface to size)", () => {
       renderTopBar({ mode: "terminal" });
-      const menu = openMenu();
-      expect(within(menu).getByLabelText("Increase terminal font")).toBeInTheDocument();
-    });
-
-    it("is shown in board mode (board panes are terminals)", () => {
-      renderTopBar({ mode: "board", boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] });
       const menu = openMenu();
       expect(within(menu).getByLabelText("Increase terminal font")).toBeInTheDocument();
     });
@@ -1056,111 +1008,15 @@ describe("TopBar", () => {
     expect(closePane).toHaveBeenCalledWith("runkit", "@0");
   });
 
-  describe("board-mode ✕ = consequence-gated Kill (co9z)", () => {
-    /** Board mode passes tolerant-empty session props plus the focused-tile
-     *  split/kill target (`focusedPane`) the top bar keys on, and `onRequestKill`
-     *  (co9z) which routes the ✕ to BoardPage's confirm dialog. */
-    function renderBoard(overrides: Partial<React.ComponentProps<typeof TopBar>> = {}) {
-      return renderTopBar({
-        mode: "board",
-        sessions: [],
-        currentSession: null,
-        currentWindow: null,
-        sessionName: "",
-        windowName: "",
-        server: "",
-        boardName: "b",
-        paneCount: 1,
-        serverCount: 1,
-        boards: [{ name: "b" }],
-        focusedPane: { server: "runkit", windowId: "@7", cwd: "~/code/x" },
-        onRequestKill: vi.fn(),
-        ...overrides,
-      });
-    }
-
-    /** Open the chevron menu — the Kill/Close rows live there (menuOnly). */
-    function openMenu() {
-      act(() => fireEvent.click(screen.getByLabelText("More controls")));
-      return screen.getByRole("menu", { name: "More controls" });
-    }
-
-    it("the menu row reads 'Kill' and calls onRequestKill (NOT closePane) — the board Kill is consequence-gated", async () => {
-      const { closePane } = await import("@/api/client");
-      vi.mocked(closePane).mockClear();
-      const onRequestKill = vi.fn();
-      renderBoard({ onRequestKill });
-      // menuOnly (260731-oiho): no in-bar ✕ at all; and the row reads "Kill"
-      // (verb discipline) — no old "Close pane"/"Unpin pane from board".
-      expect(screen.queryByLabelText("Kill")).not.toBeInTheDocument();
-      const menu = openMenu();
-      expect(within(menu).queryByRole("menuitem", { name: "Close pane" })).not.toBeInTheDocument();
-      expect(within(menu).queryByRole("menuitem", { name: "Unpin pane from board" })).not.toBeInTheDocument();
-      const kill = within(menu).getByRole("menuitem", { name: "Kill" });
-      await act(async () => {
-        fireEvent.click(kill);
-      });
-      // Routes to the confirm dialog opener, does NOT fire an immediate close-pane.
-      expect(onRequestKill).toHaveBeenCalledTimes(1);
-      expect(closePane).not.toHaveBeenCalled();
+  it("terminal-mode Close pane row calls closePane with the current window", async () => {
+    const { closePane } = await import("@/api/client");
+    renderTopBar();
+    act(() => fireEvent.click(screen.getByLabelText("More controls")));
+    const menu = screen.getByRole("menu", { name: "More controls" });
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Close pane" }));
     });
-
-    it("disables the Kill row when there is no focused tile (empty board)", async () => {
-      const onRequestKill = vi.fn();
-      renderBoard({ focusedPane: null, paneCount: 0, onRequestKill });
-      const menu = openMenu();
-      const kill = within(menu).getByRole("menuitem", { name: "Kill" });
-      expect(kill).toBeDisabled();
-      await act(async () => {
-        fireEvent.click(kill);
-      });
-      expect(onRequestKill).not.toHaveBeenCalled();
-    });
-
-    it("renders the merged split control on board mode, wired to the focused tile", async () => {
-      const { splitWindow } = await import("@/api/client");
-      renderBoard();
-      // ONE merged control (260731-oiho): primary = split horizontal; the ▾
-      // opens the direction menu carrying the vertical action.
-      const hsplit = screen.getByLabelText("Split horizontally");
-      expect(hsplit).toBeInTheDocument();
-      expect(screen.queryByLabelText("Split vertically")).not.toBeInTheDocument();
-      await act(async () => {
-        fireEvent.click(hsplit);
-      });
-      expect(splitWindow).toHaveBeenCalledWith("runkit", "@7", true, "~/code/x");
-      // ▾ → Split vertical fires the vertical split on the same target.
-      // (Attribute query: jsdom keeps the control in the aria-hidden probe.)
-      act(() => fireEvent.click(screen.getByLabelText("Split… (choose direction)")));
-      const dirMenu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Split direction"]');
-      await act(async () => {
-        fireEvent.click(within(dirMenu!).getByText("Split vertical"));
-      });
-      expect(splitWindow).toHaveBeenCalledWith("runkit", "@7", false, "~/code/x");
-    });
-
-    it("renders no split control on an empty board (no focused tile)", () => {
-      renderBoard({ focusedPane: null, paneCount: 0 });
-      expect(screen.queryByLabelText("Split horizontally")).not.toBeInTheDocument();
-      expect(screen.queryByLabelText("Split… (choose direction)")).not.toBeInTheDocument();
-    });
-
-    it("does NOT render the fixed-width row on board mode (terminal-only)", () => {
-      renderBoard();
-      expect(screen.queryByLabelText("Toggle fixed terminal width")).not.toBeInTheDocument();
-      const menu = openMenu();
-      expect(within(menu).queryByRole("menuitemcheckbox", { name: /Fixed width/ })).not.toBeInTheDocument();
-    });
-
-    it("terminal-mode Close pane row still calls closePane with the current window", async () => {
-      const { closePane } = await import("@/api/client");
-      renderTopBar(); // terminal mode default
-      const menu = openMenu();
-      await act(async () => {
-        fireEvent.click(within(menu).getByRole("menuitem", { name: "Close pane" }));
-      });
-      expect(closePane).toHaveBeenCalledWith("runkit", "@0");
-    });
+    expect(closePane).toHaveBeenCalledWith("runkit", "@0");
   });
 
   describe("RefreshButton", () => {
@@ -1274,28 +1130,6 @@ describe("TopBar", () => {
     const splitDirectionMenu = () =>
       document.querySelector<HTMLElement>('[role="menu"][aria-label="Split direction"]');
 
-    /** The SplitControl's IN-BAR form survives on board mode only — terminal
-     *  demoted the `split` entry to `menuOnly` (260813-w1lf: pane verbs moved
-     *  to the tty tile header's pane segment). The behavior tests below render
-     *  the board surface; the terminal-side contract is the first test. */
-    function renderBoardSplit(overrides: Partial<React.ComponentProps<typeof TopBar>> = {}) {
-      return renderTopBar({
-        mode: "board",
-        sessions: [],
-        currentSession: null,
-        currentWindow: null,
-        sessionName: "",
-        windowName: "",
-        server: "",
-        boardName: "b",
-        paneCount: 1,
-        serverCount: 1,
-        boards: [{ name: "b" }],
-        focusedPane: { server: "runkit", windowId: "@7", cwd: "~/code/x" },
-        ...overrides,
-      });
-    }
-
     it("terminal mode renders NO in-bar split control (menuOnly); the chevron menu carries both direction rows (260813-w1lf)", () => {
       renderTopBar();
       // Not in the bar, and not in the hidden measurement probe either — a
@@ -1310,67 +1144,10 @@ describe("TopBar", () => {
       expect(within(menu).getByRole("menuitem", { name: "Split vertical" })).toBeInTheDocument();
     });
 
-    it("renders ONE split control on board mode: primary = horizontal, ▾ = direction menu", () => {
-      renderBoardSplit();
-      // Primary segment + ▾ segment; no second per-direction button.
-      expect(screen.getByLabelText("Split horizontally")).toBeInTheDocument();
-      expect(screen.getByLabelText("Split… (choose direction)")).toBeInTheDocument();
-      expect(screen.queryByLabelText("Split vertically")).not.toBeInTheDocument();
-      // The ▾ carries menu-trigger a11y and opens the direction menu with BOTH
-      // actions (the complete option set, split-button convention).
-      const chevron = screen.getByLabelText("Split… (choose direction)");
-      expect(chevron).toHaveAttribute("aria-haspopup", "menu");
-      expect(chevron).toHaveAttribute("aria-expanded", "false");
-      act(() => fireEvent.click(chevron));
-      expect(chevron).toHaveAttribute("aria-expanded", "true");
-      // jsdom renders the control only in the aria-hidden measurement probe
-      // (zero widths → nothing in-bar), which role queries exclude — locate
-      // the direction menu by attribute instead.
-      const menu = splitDirectionMenu();
-      expect(menu).not.toBeNull();
-      // Horizontal first (the default), then vertical (260806-2x2h).
-      // querySelectorAll — jsdom keeps the control in the aria-hidden probe,
-      // which role queries exclude (the existing direction-menu test pattern).
-      const rows = Array.from(menu!.querySelectorAll('[role="menuitem"]'));
-      expect(rows).toHaveLength(2);
-      expect(rows[0]).toHaveTextContent("Split horizontal");
-      expect(rows[1]).toHaveTextContent("Split vertical");
-    });
-
     it("does not render the split control on dashboard (no window)", () => {
       renderTopBar({ currentWindow: null, windowName: "" });
       expect(screen.queryByLabelText("Split horizontally")).not.toBeInTheDocument();
       expect(screen.queryByLabelText("Split… (choose direction)")).not.toBeInTheDocument();
-    });
-
-    it("primary click fires a HORIZONTAL split with the focused tile's coordinates (board)", async () => {
-      const { splitWindow } = await import("@/api/client");
-      renderBoardSplit();
-      await act(async () => {
-        fireEvent.click(screen.getByLabelText("Split horizontally"));
-      });
-      expect(splitWindow).toHaveBeenCalledWith("runkit", "@7", true, "~/code/x");
-    });
-
-    it("▾ → Split vertical fires a VERTICAL split and closes the direction menu (board)", async () => {
-      const { splitWindow } = await import("@/api/client");
-      renderBoardSplit();
-      act(() => fireEvent.click(screen.getByLabelText("Split… (choose direction)")));
-      await act(async () => {
-        fireEvent.click(within(splitDirectionMenu()!).getByText("Split vertical"));
-      });
-      expect(splitWindow).toHaveBeenCalledWith("runkit", "@7", false, "~/code/x");
-      expect(splitDirectionMenu()).toBeNull();
-    });
-
-    it("Escape closes the direction menu and refocuses the ▾ (board)", () => {
-      renderBoardSplit();
-      const chevron = screen.getByLabelText("Split… (choose direction)");
-      act(() => fireEvent.click(chevron));
-      expect(splitDirectionMenu()).not.toBeNull();
-      act(() => fireEvent.keyDown(document, { key: "Escape" }));
-      expect(splitDirectionMenu()).toBeNull();
-      expect(chevron).toHaveFocus();
     });
 
     it("the chevron menu carries BOTH split actions as one-action rows", () => {
@@ -1386,47 +1163,6 @@ describe("TopBar", () => {
         localStorage.clear();
       });
 
-      it("the primary segment's tip carries the registry-resolved split-horizontal keycap (board)", () => {
-        vi.useFakeTimers();
-        try {
-          renderBoardSplit();
-          const primary = screen.getByLabelText("Split horizontally");
-          act(() => {
-            fireEvent.mouseEnter(primary);
-            vi.advanceTimersByTime(TIP_OPEN_DELAY_MS);
-          });
-          // jsdom's platform is "other", so the chord renders in the Ctrl
-          // spelling.
-          const tooltip = screen.getByRole("tooltip");
-          expect(tooltip).toHaveTextContent("Split horizontally");
-          expect(tooltip!.querySelector("kbd")).toHaveTextContent("Shift+Ctrl+\\");
-        } finally {
-          vi.useRealTimers();
-        }
-      });
-
-      it("direction-menu rows carry right-aligned keycaps with their per-direction chords (board)", () => {
-        renderBoardSplit();
-        act(() => fireEvent.click(screen.getByLabelText("Split… (choose direction)")));
-        const rows = Array.from(splitDirectionMenu()!.querySelectorAll('[role="menuitem"]'));
-        for (const [row, chord] of [[rows[0], "Shift+Ctrl+\\"], [rows[1], "Shift+Ctrl+-"]] as const) {
-          const kbd = row.querySelector("kbd");
-          expect(kbd).toHaveTextContent(chord);
-          expect(kbd!.className).toContain("ml-auto");
-          // Visual education only — the chord stays out of the accessible name.
-          expect(kbd).toHaveAttribute("aria-hidden", "true");
-        }
-      });
-
-      it("omits a row's keycap when its binding is disabled — a dead chord would lie (board)", () => {
-        localStorage.setItem("hexokit-keybindings", JSON.stringify({ "split-vertical": null }));
-        renderBoardSplit();
-        act(() => fireEvent.click(screen.getByLabelText("Split… (choose direction)")));
-        const rows = Array.from(splitDirectionMenu()!.querySelectorAll('[role="menuitem"]'));
-        expect(rows[0].querySelector("kbd")).toHaveTextContent("Shift+Ctrl+\\");
-        expect(rows[1].querySelector("kbd")).toBeNull();
-      });
-
       it("the overflow menu's split rows carry the same keycap treatment", () => {
         renderTopBar();
         act(() => fireEvent.click(screen.getByLabelText("More controls")));
@@ -1439,31 +1175,6 @@ describe("TopBar", () => {
         const closeRow = within(menu).getByRole("menuitem", { name: "Close pane" });
         expect(closeRow.querySelector("kbd")).toBeNull();
       });
-    });
-
-    it("shows spinner and disables the primary segment while pending (board)", async () => {
-      const { splitWindow } = await import("@/api/client");
-      let resolveAction!: () => void;
-      vi.mocked(splitWindow).mockImplementation(() => new Promise((r) => { resolveAction = () => r({ ok: true, pane_id: "%1" }); }));
-
-      renderBoardSplit();
-      const btn = screen.getByLabelText("Split horizontally");
-      await act(async () => {
-        fireEvent.click(btn);
-        await Promise.resolve();
-      });
-
-      // Both segments disable and the primary shows the spinner.
-      expect(btn).toBeDisabled();
-      expect(screen.getByLabelText("Split… (choose direction)")).toBeDisabled();
-      expect(btn.querySelector("svg[viewBox='7 10 50 44']")).toBeTruthy();
-
-      // Resolve the action
-      await act(async () => {
-        resolveAction();
-      });
-      expect(btn).not.toBeDisabled();
-      expect(btn.querySelector("svg[viewBox='7 10 50 44']")).toBeFalsy();
     });
   });
 
@@ -1512,27 +1223,16 @@ describe("TopBar", () => {
       const menu = screen.getByRole("menu", { name: "More controls" });
       expect(within(menu).queryByRole("menuitem", { name: /^Open:/ })).not.toBeInTheDocument();
     });
-
-    it("does not render on the board route (terminal-only v1)", () => {
-      mockOpenCtx.hostApps = [{ id: "vscode", label: "VS Code" }];
-      renderTopBar({ mode: "board", currentWindow: null, boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] });
-      act(() => fireEvent.click(screen.getByLabelText("More controls")));
-      const menu = screen.getByRole("menu", { name: "More controls" });
-      expect(within(menu).queryByRole("menuitem", { name: /^Open:/ })).not.toBeInTheDocument();
-    });
   });
 
   describe("overflow chevron + menu (260715-h1ck)", () => {
     // jsdom reports zero element widths, so the fit math overflows EVERYTHING
     // into the menu — convenient for asserting menu contents deterministically.
-    it("renders the always-visible chevron in all four page modes", () => {
+    it("renders the always-visible chevron in all page modes", () => {
       renderTopBar();
       expect(screen.getByLabelText("More controls")).toBeInTheDocument();
       cleanup();
       renderTopBar({ mode: "server", currentWindow: null, windowName: "" });
-      expect(screen.getByLabelText("More controls")).toBeInTheDocument();
-      cleanup();
-      renderTopBar({ mode: "board", currentWindow: null, boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] });
       expect(screen.getByLabelText("More controls")).toBeInTheDocument();
       cleanup();
       renderTopBar({ mode: "host", sessions: [], currentSession: null, currentWindow: null, sessionName: "", windowName: "", server: "" });
@@ -1777,40 +1477,6 @@ describe("TopBar", () => {
       expect(fontGlyph).toHaveAttribute("aria-hidden", "true");
     });
 
-    it("SplitControl popover rows lead with direction glyphs; the primary segment shares the split-horizontal definition", () => {
-      // Board mode — the SplitControl's only surviving in-bar surface
-      // (terminal demoted the split entry to menuOnly in 260813-w1lf).
-      renderTopBar({
-        mode: "board",
-        sessions: [],
-        currentSession: null,
-        currentWindow: null,
-        sessionName: "",
-        windowName: "",
-        server: "",
-        boardName: "b",
-        paneCount: 1,
-        serverCount: 1,
-        boards: [{ name: "b" }],
-        focusedPane: { server: "runkit", windowId: "@7", cwd: "~/code/x" },
-      });
-      // In-bar primary segment renders the SAME shared glyph (one definition).
-      expect(
-        screen.getByLabelText("Split horizontally").querySelector('[data-icon="split-horizontal"]'),
-      ).not.toBeNull();
-      act(() => fireEvent.click(screen.getByLabelText("Split… (choose direction)")));
-      const dirMenu = document.querySelector<HTMLElement>(
-        '[role="menu"][aria-label="Split direction"]',
-      );
-      expect(dirMenu).not.toBeNull();
-      // Text queries: jsdom keeps the control in the aria-hidden probe, which
-      // role queries exclude (the existing direction-menu test pattern).
-      const vRow = within(dirMenu!).getByText("Split vertical");
-      const hRow = within(dirMenu!).getByText("Split horizontal");
-      expect(vRow.querySelector('[data-icon="split-vertical"]')).not.toBeNull();
-      expect(hRow.querySelector('[data-icon="split-horizontal"]')).not.toBeNull();
-    });
-
     it("in-bar Refresh renders the shared refresh glyph (probe copy carries data-icon)", () => {
       renderTopBar();
       const cluster = screen.getByTestId("top-bar-right");
@@ -1841,37 +1507,6 @@ describe("TopBar", () => {
       expect(row2.querySelector('[data-icon="fixed-width"]')!.innerHTML).toBe(offMarkup);
       // …while the state moved to the trailing ✓.
       expect(within(row2).getByText("✓")).toBeInTheDocument();
-    });
-
-    it("board rows: Autofit panes leads with the UNFILLED identity glyph even when autofit is ON; Kill leads with the close glyph", () => {
-      renderTopBar({
-        mode: "board",
-        sessions: [],
-        currentSession: null,
-        currentWindow: null,
-        sessionName: "",
-        windowName: "",
-        server: "",
-        boardName: "b",
-        paneCount: 1,
-        serverCount: 1,
-        boards: [{ name: "b" }],
-        focusedPane: { server: "runkit", windowId: "@7", cwd: "~/code/x" },
-        onRequestKill: vi.fn(),
-        autofit: true,
-        onToggleAutofit: vi.fn(),
-      });
-      const menu = openMenu();
-      const autofitRow = within(menu).getByRole("menuitemcheckbox", { name: /Autofit panes/ });
-      const glyph = autofitRow.querySelector('[data-icon="autofit"]');
-      expect(glyph).not.toBeNull();
-      // Static identity: the menu glyph never shows the in-bar filled-panes
-      // ON variant — state is the trailing ✓ alone.
-      expect(glyph!.querySelector('rect[fill="currentColor"]')).toBeNull();
-      expect(within(autofitRow).getByText("✓")).toBeInTheDocument();
-      expect(
-        within(menu).getByRole("menuitem", { name: "Kill" }).querySelector('[data-icon="close-pane"]'),
-      ).not.toBeNull();
     });
   });
 
@@ -1913,7 +1548,7 @@ describe("TopBar", () => {
       ...(overrides.popped ? { popped: overrides.popped } : {}),
     });
 
-    it("renders no toggle group anywhere when surfaceToggles is absent (board/host/unregistered)", () => {
+    it("renders no toggle group anywhere when surfaceToggles is absent (host/unregistered)", () => {
       renderTopBar();
       expect(screen.queryByTestId("surface-toggles")).toBeNull();
       act(() => fireEvent.click(screen.getByLabelText("More controls")));
@@ -1924,10 +1559,6 @@ describe("TopBar", () => {
     it("renders the group only on the terminal mode with a current window", () => {
       // Server mode (no window): no group.
       renderTopBar({ mode: "server", currentWindow: null, windowName: "", surfaceToggles: toggles() });
-      expect(screen.queryByTestId("surface-toggles")).toBeNull();
-      cleanup();
-      // Board mode: no group even with slot data present.
-      renderTopBar({ mode: "board", currentWindow: null, boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }], surfaceToggles: toggles() });
       expect(screen.queryByTestId("surface-toggles")).toBeNull();
       cleanup();
       // Terminal mode WITHOUT a current window: no group.
@@ -2316,9 +1947,6 @@ describe("TopBar", () => {
       expect(screen.getByLabelText("Open settings")).toBeInTheDocument();
       cleanup();
       renderTopBar({ mode: "server", currentWindow: null, windowName: "" });
-      expect(screen.getByLabelText("Open settings")).toBeInTheDocument();
-      cleanup();
-      renderTopBar({ mode: "board", currentWindow: null, boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] });
       expect(screen.getByLabelText("Open settings")).toBeInTheDocument();
       cleanup();
       renderTopBar({ mode: "host", sessions: [], currentSession: null, currentWindow: null, sessionName: "", windowName: "", server: "" });
@@ -2892,7 +2520,6 @@ describe("TopBar operator launcher", () => {
     const modes = [
       {},
       serverBar,
-      { mode: "board" as const, currentWindow: null, windowName: "", boardName: "b", paneCount: 1, serverCount: 1, boards: [{ name: "b" }] },
       { mode: "host" as const, sessions: [], currentSession: null, currentWindow: null, sessionName: "", windowName: "", server: "" },
     ];
     for (const overrides of modes) {
@@ -3077,7 +2704,7 @@ describe("TopBar copy-link control", () => {
   function renderWithCanonical(opts: {
     healthCanonicalUrl?: string | null;
     tailscaleCanonicalUrl?: string | null;
-    mode?: "terminal" | "board" | "server" | "host";
+    mode?: "terminal" | "server" | "host";
   } = {}) {
     const tailscale =
       opts.tailscaleCanonicalUrl !== undefined
@@ -3110,11 +2737,7 @@ describe("TopBar copy-link control", () => {
                       sessionName={opts.mode && opts.mode !== "terminal" ? "" : "run-kit"}
                       windowName={opts.mode && opts.mode !== "terminal" ? "" : "main"}
                       sidebarOpen={false}
-                      server={opts.mode === "board" || opts.mode === "host" ? "" : "runkit"}
-                      boardName={opts.mode === "board" ? "b" : undefined}
-                      paneCount={opts.mode === "board" ? 1 : undefined}
-                      serverCount={opts.mode === "board" ? 1 : undefined}
-                      boards={opts.mode === "board" ? [{ name: "b" }] : undefined}
+                      server={opts.mode === "host" ? "" : "runkit"}
                       onNavigate={vi.fn()}
                       onToggleSidebar={vi.fn()}
                     />
@@ -3167,9 +2790,9 @@ describe("TopBar copy-link control", () => {
     expect(copySpy).toHaveBeenCalledWith(`${window.location.origin}/runkit/0`);
   });
 
-  it("does not render in host, server, or board modes", () => {
+  it("does not render in host or server modes", () => {
     stubClusterWidth(2000);
-    for (const mode of ["host", "server", "board"] as const) {
+    for (const mode of ["host", "server"] as const) {
       renderWithCanonical({ mode });
       expect(screen.queryByTestId("top-bar-copy-link")).toBeNull();
       act(() => fireEvent.click(screen.getByLabelText("More controls")));
@@ -3277,7 +2900,7 @@ describe("TopBar two-row desktop chrome portals (R2, R3, R4, R5)", () => {
   });
 
   function renderTwoRow(opts: {
-    mode?: "terminal" | "board" | "server" | "host";
+    mode?: "terminal" | "server" | "host";
     sidebarOpen?: boolean;
     withTerminalToolbar?: boolean;
   } = {}) {
@@ -3313,11 +2936,7 @@ describe("TopBar two-row desktop chrome portals (R2, R3, R4, R5)", () => {
                       sessionName={mode === "terminal" ? "run-kit" : ""}
                       windowName={mode === "terminal" ? "main" : ""}
                       sidebarOpen={sidebarOpen}
-                      server={mode === "board" || mode === "host" ? "" : "runkit"}
-                      boardName={mode === "board" ? "b" : undefined}
-                      paneCount={mode === "board" ? 1 : undefined}
-                      serverCount={mode === "board" ? 1 : undefined}
-                      boards={mode === "board" ? [{ name: "b" }] : undefined}
+                      server={mode === "host" ? "" : "runkit"}
                       onNavigate={vi.fn()}
                       onToggleSidebar={vi.fn()}
                     />
@@ -3342,7 +2961,7 @@ describe("TopBar two-row desktop chrome portals (R2, R3, R4, R5)", () => {
   }
 
   it("portals SidebarToggle + HistoryNav to leftSlot and NewSplitButton + vertical ⋮ to toolSlot across all desktop modes", () => {
-    for (const mode of ["terminal", "board", "server", "host"] as const) {
+    for (const mode of ["terminal", "server", "host"] as const) {
       const { leftDiv, toolDiv, cleanupPortals } = renderTwoRow({ mode, sidebarOpen: true });
       expect(within(leftDiv).getByRole("button", { name: "Toggle navigation" })).toBeInTheDocument();
       const backBtn = within(leftDiv).getByRole("button", { name: "Go back" });

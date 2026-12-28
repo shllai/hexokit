@@ -92,7 +92,6 @@ test.describe("cmd-t-wt-options demo", () => {
 
     await seedComposeStrip(page, false);
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({ json: [{ name: SERVER, sessionCount: 1 }] }),
     );

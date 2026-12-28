@@ -259,8 +259,8 @@ describe("DEFAULT_BINDINGS integrity", () => {
     // code-server's own Ctrl+`); the zoom ACTION survives via palette + ⛶ verb.
     expect(resolved().find((b) => b.actionId === "layout-zoom")).toBeUndefined();
     expect(resolved().find((b) => b.actionId === "chat-toggle")).toBeUndefined();
-    expect(byId(resolved(), "board-cycle-next")).toMatchObject({ code: "BracketRight", tier: "cmd", scope: "board" });
-    expect(byId(resolved(), "board-cycle-prev")).toMatchObject({ code: "BracketLeft", tier: "cmd", scope: "board" });
+    expect(resolved().find((b) => b.actionId === "board-cycle-next")).toBeUndefined();
+    expect(resolved().find((b) => b.actionId === "board-cycle-prev")).toBeUndefined();
   });
 
   it("sidebar-toggle: the S keycap — ⌘S on mac in BOTH hosts, ⇧Ctrl+S on Win/Linux", () => {
@@ -897,8 +897,6 @@ describe("palette parity invariant", () => {
     "terminal-find": ["terminal-find"], // Terminal: Find
     "web-address": ["web-address"], // Web: Focus address bar (260819-v6y4)
     "layout-cycle": ["layout-cycle"], // Layout: Cycle Template
-    "board-cycle-next": ["board-cycle-next"], // Board: pane cycle →
-    "board-cycle-prev": ["board-cycle-prev"], // Board: pane cycle ←
   };
 
   // Documented no-entry cases: a binding whose action cannot live in the
@@ -1257,11 +1255,11 @@ describe("override storage", () => {
 });
 
 describe("scopesOverlap / findConflicts", () => {
-  it("global overlaps everything; terminal and board are disjoint", () => {
-    expect(scopesOverlap("global", "board")).toBe(true);
+  it("global overlaps everything; terminal and sidebar are disjoint", () => {
+    expect(scopesOverlap("global", "sidebar")).toBe(true);
     expect(scopesOverlap("terminal", "global")).toBe(true);
     expect(scopesOverlap("terminal", "terminal")).toBe(true);
-    expect(scopesOverlap("terminal", "board")).toBe(false);
+    expect(scopesOverlap("terminal", "sidebar")).toBe(false);
   });
 
   it("flags two enabled bindings on the same tier+code with overlapping scopes", () => {
@@ -1275,8 +1273,9 @@ describe("scopesOverlap / findConflicts", () => {
     expect([conflicts[0].a, conflicts[0].b].sort()).toEqual(["agent-next-waiting", "window-next"]);
   });
 
-  it("does not flag the board ⌘[/⌘] pair against the global shifted [/] pair", () => {
+  it("default bindings have no conflicts on either host", () => {
     expect(findConflicts(resolved(), "other")).toEqual([]);
+    expect(findConflicts(resolved(SHELL_MAC), "mac")).toEqual([]);
   });
 
   it("tiersCollide: all four tiers are disjoint on mac; off mac, cmd and ctrl collide on plain Ctrl", () => {
@@ -1341,9 +1340,6 @@ describe("scopesOverlap / findConflicts", () => {
       SHELL_MAC,
     );
     expect(findConflicts(bindings, "mac")).toEqual([]);
-    // The shipped mac default map carries exactly this shape: board ⌘[/⌘]
-    // (board scope) shadowing the demoted global back/forward.
-    expect(findConflicts(resolved(SHELL_MAC), "mac")).toEqual([]);
   });
 
   it("treats a ttyOnly/webOnly pair sharing a combo as gate-disjoint; same-gate and ungated partners still flag", () => {
@@ -1485,11 +1481,21 @@ describe("applyCapture (steal-with-warning)", () => {
   });
 
   it("does not steal across disjoint scopes", () => {
-    // layout-cycle is terminal-scope; board-cycle-next owns cmd+BracketRight
-    // in board scope — capturing it for layout-cycle must not unbind the board
-    // pair.
+    const bindings = [
+      ...resolved(),
+      {
+        actionId: "sidebar-custom",
+        code: "BracketRight",
+        tier: "cmd" as const,
+        scope: "sidebar" as const,
+        kind: "builtin" as const,
+        label: "Sidebar custom",
+        enabled: true,
+        isDefault: true,
+      },
+    ];
     const { stolenFrom } = applyCapture(
-      resolved(),
+      bindings,
       {},
       "layout-cycle",
       { code: "BracketRight", tier: "cmd" },
@@ -1596,37 +1602,28 @@ describe("applyCapture (steal-with-warning)", () => {
   });
 
   it("re-capturing a shadowed mac default steals nothing from its shadow partner (260730-n789)", () => {
-    // On mac hosts go-back/board-cycle-prev share ⌘[ and go-forward/
-    // board-cycle-next share ⌘] (global↔board shadow, resolved by dispatch
-    // precedence). A no-op re-capture of either partner's own default must
-    // not unbind the other — all four directions.
-    const pairs = [
-      { actionId: "go-back", partner: "board-cycle-prev", code: "BracketLeft" },
-      { actionId: "board-cycle-prev", partner: "go-back", code: "BracketLeft" },
-      { actionId: "go-forward", partner: "board-cycle-next", code: "BracketRight" },
-      { actionId: "board-cycle-next", partner: "go-forward", code: "BracketRight" },
-    ] as const;
-    for (const { actionId, partner, code } of pairs) {
-      const { overrides, stolenFrom } = applyCapture(
-        resolved(SHELL_MAC),
-        {},
-        actionId,
-        { code, tier: "cmd" },
-        SHELL_MAC,
-      );
-      expect(overrides, `${actionId} re-capture must write no diff`).toEqual({});
-      expect(stolenFrom, `${actionId} re-capture must steal nothing`).toBeNull();
-      const after = byId(resolveBindings(DEFAULT_BINDINGS, overrides, SHELL_MAC), partner);
-      expect(after.enabled, `${partner} must stay bound`).toBe(true);
-      expect({ code: after.code, tier: after.tier }).toEqual({ code, tier: "cmd" });
-    }
+    // Override a terminal-scoped binding onto ⌘[ (global go-back's mac default):
+    // re-capturing go-back's own default short-circuits before the victim search
+    // and steals nothing from the shadow partner.
+    const prior = { "layout-cycle": { code: "BracketLeft", tier: "cmd" as const } };
+    const bindings = resolveBindings(DEFAULT_BINDINGS, prior, SHELL_MAC);
+    const { overrides, stolenFrom } = applyCapture(
+      bindings,
+      prior,
+      "go-back",
+      { code: "BracketLeft", tier: "cmd" },
+      SHELL_MAC,
+    );
+    expect(overrides).toEqual(prior);
+    expect(stolenFrom).toBeNull();
+    const after = byId(resolveBindings(DEFAULT_BINDINGS, overrides, SHELL_MAC), "layout-cycle");
+    expect(after.enabled).toBe(true);
+    expect({ code: after.code, tier: after.tier }).toEqual({ code: "BracketLeft", tier: "cmd" });
   });
 
   it("a genuine capture onto a shadow partner's combo still steals (260730-n789)", () => {
     // ⌘[ is NOT go-forward's own default (⌘] is), so capturing it for
-    // go-forward is a real rebind — the enabled owner is stolen from as usual
-    // (go-back first in registry order; scopesOverlap global↔board keeps the
-    // board partner a steal target too, per the Design Decision).
+    // go-forward is a real rebind — the enabled owner is stolen from as usual.
     const { overrides, stolenFrom } = applyCapture(
       resolved(SHELL_MAC),
       {},
@@ -2127,19 +2124,16 @@ describe("per-platform default tiers — 260730-n789", () => {
     });
   });
 
-  it("mac defaults dispatch: ⌘[ matches (board shadow first), ⇧⌘[ matches nothing", () => {
+  it("mac defaults dispatch: ⌘[ matches go-back, ⇧⌘[ matches nothing", () => {
     const bindings = resolved(SHELL_MAC);
-    // ⌘[ matches BOTH go-back and the board pane-cycle — scoped-first order
-    // (the dispatcher then picks the first with a handler at its mount).
     expect(
       findMatches(chord({ code: "BracketLeft", metaKey: true }), bindings, "mac").map((b) => b.actionId),
-    ).toEqual(["board-cycle-prev", "go-back"]);
+    ).toEqual(["go-back"]);
     // ⌘/ is unshared: findMatches resolves the demoted overlay toggle alone.
     expect(
       findMatches(chord({ code: "Slash", metaKey: true }), bindings, "mac").map((b) => b.actionId),
     ).toEqual(["shortcuts-overlay"]);
-    // The old shifted default no longer matches on mac (go-back moved tiers;
-    // board-cycle-prev is cmd-tier and shifted-disjoint).
+    // The old shifted default no longer matches on mac (go-back moved tiers).
     expect(
       findMatches(chord({ code: "BracketLeft", metaKey: true, shiftKey: true }), bindings, "mac"),
     ).toEqual([]);
@@ -2170,8 +2164,13 @@ describe("per-platform default tiers — 260730-n789", () => {
 
 describe("findMatches — scoped-beats-global precedence (260730-n789)", () => {
   it("orders a scoped match before the global one sharing the combo (mac ⌘[)", () => {
-    const matches = findMatches(chord({ code: "BracketLeft", metaKey: true }), resolved(SHELL_MAC), "mac");
-    expect(matches.map((b) => b.actionId)).toEqual(["board-cycle-prev", "go-back"]);
+    const bindings = resolveBindings(
+      DEFAULT_BINDINGS,
+      { "layout-cycle": { code: "BracketLeft", tier: "cmd" } },
+      SHELL_MAC,
+    );
+    const matches = findMatches(chord({ code: "BracketLeft", metaKey: true }), bindings, "mac");
+    expect(matches.map((b) => b.actionId)).toEqual(["layout-cycle", "go-back"]);
   });
 
   it("returns single matches untouched and [] for no match", () => {
@@ -2543,12 +2542,14 @@ describe("split chords + the macCode refinement — 260807-rbx5", () => {
     expect(mac[1].shortcut).toBe("⇧⌘\\");
   });
 
-  it("tab-naming and split-new-tab pairs resolve on E and D without conflicts; fork and role-board chords are retired", () => {
+  it("tab-naming and split-new-tab pairs resolve on E and D without conflicts; fork and board chords are retired", () => {
     const mac = resolved(SHELL_MAC);
     expect(mac.find((b) => b.actionId === "fork-window")).toBeUndefined();
     expect(mac.find((b) => b.actionId === "fork-window-worktree")).toBeUndefined();
     expect(mac.find((b) => b.actionId === "board-switch-conductors")).toBeUndefined();
     expect(mac.find((b) => b.actionId === "board-switch-operators")).toBeUndefined();
+    expect(mac.find((b) => b.actionId === "board-cycle-next")).toBeUndefined();
+    expect(mac.find((b) => b.actionId === "board-cycle-prev")).toBeUndefined();
     expect(byId(mac, "window-fix-name-operator")).toMatchObject({ code: "KeyE", tier: "cmd", enabled: true });
     expect(byId(mac, "rename-window")).toMatchObject({ code: "KeyE", tier: "shifted", enabled: true });
     expect(byId(mac, "split-new-tab")).toMatchObject({ code: "KeyD", tier: "cmd", enabled: true, ignoreInputs: true });
@@ -2558,16 +2559,20 @@ describe("split chords + the macCode refinement — 260807-rbx5", () => {
     expect(other.find((b) => b.actionId === "fork-window-worktree")).toBeUndefined();
     expect(other.find((b) => b.actionId === "board-switch-conductors")).toBeUndefined();
     expect(other.find((b) => b.actionId === "board-switch-operators")).toBeUndefined();
+    expect(other.find((b) => b.actionId === "board-cycle-next")).toBeUndefined();
+    expect(other.find((b) => b.actionId === "board-cycle-prev")).toBeUndefined();
     expect(byId(other, "window-fix-name-operator")).toMatchObject({ enabled: false, disabledReason: "user" });
     expect(byId(other, "rename-window")).toMatchObject({ enabled: false, disabledReason: "user" });
     expect(byId(other, "split-new-tab")).toMatchObject({ code: "KeyD", tier: "shifted", enabled: true, ignoreInputs: true });
   });
 
-  it("parseOverrides ignores and drops retired role-board shortcut overrides", () => {
+  it("parseOverrides ignores and drops retired board shortcut overrides", () => {
     const parsed = parseOverrides(
       JSON.stringify({
         "board-switch-conductors": { code: "KeyK", tier: "shifted" },
         "board-switch-operators": { code: "KeyL", tier: "shifted" },
+        "board-cycle-next": { code: "BracketRight", tier: "cmd" },
+        "board-cycle-prev": { code: "BracketLeft", tier: "cmd" },
         "quake-terminal": { code: "KeyU", tier: "cmd" },
       }),
     );

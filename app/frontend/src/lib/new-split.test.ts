@@ -7,15 +7,14 @@ import {
 } from "./new-split";
 
 describe("newSplitPrimary", () => {
-  it("renders + New with caret on terminal/board/server and plain + Workspace on host", () => {
+  it("renders + New with caret on terminal/server and plain + Workspace on host", () => {
     expect(newSplitPrimary("terminal")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
-    expect(newSplitPrimary("board")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
     expect(newSplitPrimary("server")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
     expect(newSplitPrimary("host")).toMatchObject({ label: "+ Workspace", actionId: "create-server", caret: false });
   });
 
   it("falls back to plain + Workspace when targeting rk-daemon", () => {
-    for (const mode of ["terminal", "board", "server", "host"] as const) {
+    for (const mode of ["terminal", "server", "host"] as const) {
       expect(newSplitPrimary(mode, "rk-daemon")).toMatchObject({
         label: "+ Workspace",
         actionId: "create-server",
@@ -43,25 +42,10 @@ describe("newSplitSections", () => {
     ]);
   });
 
-  it("board keys the first section to the focused pane's group", () => {
-    const sections = newSplitSections("board", { server: "kit", group: "review" });
-    expect(sections[0].header).toBe("IN kit › review");
-  });
-
   it("server: only the workspace section plus Workspaces & repos…", () => {
     const sections = newSplitSections("server", { server: "work", group: null });
     expect(sections.map((s) => s.header)).toEqual(["IN work", undefined]);
     expect(ids(sections)).toEqual(["create-session", "create-session-at-folder", "create-server"]);
-  });
-
-  it("board: the New group row is the instant create (no name-prompt dialog mounts on the board)", () => {
-    const rows = newSplitSections("board", { server: "kit", group: "review" }).flatMap((x) => x.rows);
-    expect(rows.find((r) => r.label === "New group")?.actionId).toBe("create-session-instant");
-    expect(rows.some((r) => r.actionId === "create-session")).toBe(false);
-  });
-
-  it("an empty board (no focused pane) leaves only Workspaces & repos…", () => {
-    expect(ids(newSplitSections("board", { server: "", group: null }))).toEqual(["create-server"]);
   });
 
   it("host has no menu", () => {
@@ -80,7 +64,7 @@ describe("newSplitSections", () => {
   });
 
   it("omits IN rk-daemon sections and returns only Workspace… for rk-daemon", () => {
-    for (const mode of ["terminal", "board", "server"] as const) {
+    for (const mode of ["terminal", "server"] as const) {
       const sections = newSplitSections(mode, { server: "rk-daemon", group: "rk-daemon" });
       expect(sections.map((s) => s.header)).toEqual([undefined]);
       expect(ids(sections)).toEqual(["create-server"]);

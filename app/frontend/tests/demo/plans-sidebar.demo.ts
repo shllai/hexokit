@@ -1,5 +1,5 @@
 /**
- * Demo: top-level collapsible `PLANS` sidebar section above `BOARDS`, unbound
+ * Demo: top-level collapsible `PLANS` sidebar section, unbound
  * plan discovery (`◇` + dashed `Unbound` + inline `Bind / Create ▾` popover),
  * strict `Needs You > 0` yellow pills (zero `(0)` pills), `SectionRail`
  * `Plans` toggle, cleaned-up `WORK` chrome with subtle clickable `◈` header
@@ -30,7 +30,7 @@ const READY_TIMEOUT = 30_000;
  *    `needs_you: 0`), and unbound (`Multi-Host Sync`, `needs_you: 1`) plans
  *    alongside workspaces `default` and `sandbox`.
  * 2. On desktop: showcase Host Overview bound + unbound tiles, open
- *    `/${PLAN_SERVER}` to show `PLANS` above `BOARDS` and `WORK` header `◈`
+ *    `/${PLAN_SERVER}` to show `PLANS` and `WORK` header `◈`
  *    badge, open `Bind / Create ▾` and bind `Multi-Host Sync` to `sandbox`,
  *    click `workspace-plan-badge-${PLAN_SERVER}` into `/plan/${PLAN_ID}`, and
  *    toggle `Plans` in `SectionRail`.

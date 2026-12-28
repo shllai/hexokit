@@ -59,7 +59,7 @@ vi.mock("@/components/new-split-button", () => ({
   ),
 }));
 vi.mock("@/hooks/use-top-bar-mode", () => ({
-  useTopBarMode: () => ({ mode: "terminal", serverParam: undefined, boardName: undefined }),
+  useTopBarMode: () => ({ mode: "terminal", serverParam: undefined }),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -2098,7 +2098,7 @@ describe("Sidebar — section-visibility rail + gating (iha5)", () => {
     screen.getByRole("button", { name: `Toggle ${name} section` });
   const paneHeader = () => screen.queryByRole("button", { name: /^Pane/ });
   const hostHeader = () => screen.queryByRole("button", { name: /^Host/ });
-  const boardsHeader = () => screen.queryByRole("button", { name: /^Boards/ });
+  const plansHeader = () => screen.queryByRole("button", { name: /^Plans/ });
   const serverHeader = () => screen.queryByRole("button", { name: /^Workspaces/ });
 
   function stubMobileViewport() {
@@ -2138,10 +2138,11 @@ describe("Sidebar — section-visibility rail + gating (iha5)", () => {
     stubDesktopViewport();
   });
 
-  it("default render shows Boards + WORK filter bar, Pane/Host absent; mobile rail has 3 section toggles (Boards · Pane · Host)", () => {
+  it("default render shows Plans + WORK filter bar, Pane/Host absent; mobile rail has 3 section toggles (Plans · Pane · Host)", () => {
     renderSidebar();
     expect(screen.queryByTestId("section-rail")).not.toBeInTheDocument();
-    expect(boardsHeader()).toBeInTheDocument();
+    expect(plansHeader()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Boards/ })).not.toBeInTheDocument();
     expect(serverHeader()).not.toBeInTheDocument();
     expect(screen.getByTestId("work-filter-bar")).toBeInTheDocument();
     expect(paneHeader()).not.toBeInTheDocument();
@@ -2151,8 +2152,9 @@ describe("Sidebar — section-visibility rail + gating (iha5)", () => {
     stubMobileViewport();
     renderSidebar();
     expect(screen.getByTestId("section-rail")).toBeInTheDocument();
-    expect(railToggle("Boards").getAttribute("aria-pressed")).toBe("true");
+    expect(railToggle("Plans").getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByRole("button", { name: "Toggle Workspaces section" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Toggle Boards section" })).not.toBeInTheDocument();
     expect(railToggle("Pane").getAttribute("aria-pressed")).toBe("false");
     expect(railToggle("Host").getAttribute("aria-pressed")).toBe("false");
   });
@@ -2174,14 +2176,14 @@ describe("Sidebar — section-visibility rail + gating (iha5)", () => {
     expect(hostHeader()).toBeInTheDocument();
   });
 
-  it("rail toggle fully unmounts/remounts a section (Boards header gone, then back)", () => {
+  it("rail toggle fully unmounts/remounts a section (Plans header gone, then back)", () => {
     stubMobileViewport();
     renderSidebar();
-    fireEvent.click(railToggle("Boards"));
-    expect(boardsHeader()).not.toBeInTheDocument();
-    expect(localStorage.getItem("hexokit-sidebar-section-boards")).toBe("false");
-    fireEvent.click(railToggle("Boards"));
-    expect(boardsHeader()).toBeInTheDocument();
+    fireEvent.click(railToggle("Plans"));
+    expect(plansHeader()).not.toBeInTheDocument();
+    expect(localStorage.getItem("hexokit-sidebar-section-plans")).toBe("false");
+    fireEvent.click(railToggle("Plans"));
+    expect(plansHeader()).toBeInTheDocument();
   });
 
   it("collapse state survives a visibility round-trip untouched", () => {

@@ -75,7 +75,6 @@ test.describe("agent-preset-card demo", () => {
     let workspacePreset: string | undefined;
 
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({
         json: [{ name: SERVER, sessionCount: 1, ...(workspacePreset ? { agent_preset: workspacePreset } : {}) }],

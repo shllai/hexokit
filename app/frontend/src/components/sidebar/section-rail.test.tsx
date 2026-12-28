@@ -26,18 +26,16 @@ function sectionToggleButtons(): HTMLElement[] {
 }
 
 describe("SectionRail", () => {
-  it("renders Open settings on the left and the four flush segmented toggles (Plans · Boards · Pane · Host) on the right", () => {
+  it("renders Open settings on the left and the three flush segmented toggles (Plans · Pane · Host) on the right", () => {
     render(<SectionRail />);
     expect(railButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
       "Open settings",
       "Toggle Plans section",
-      "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
     ]);
     expect(sectionToggleButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
       "Toggle Plans section",
-      "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
     ]);
@@ -49,17 +47,15 @@ describe("SectionRail", () => {
     expect(screen.queryByRole("button", { name: "Open settings" })).not.toBeInTheDocument();
     expect(railButtons().map((b) => b.getAttribute("aria-label"))).toEqual([
       "Toggle Plans section",
-      "Toggle Boards section",
       "Toggle Pane section",
       "Toggle Host section",
     ]);
   });
 
-  it("aria-pressed reflects the defaults (Settings closed, Plans/Boards on, Pane/Host off)", () => {
+  it("aria-pressed reflects the defaults (Settings closed, Plans on, Pane/Host off)", () => {
     render(<SectionRail />);
     expect(screen.getByRole("button", { name: "Open settings" }).getAttribute("aria-pressed")).toBe("false");
     expect(sectionToggleButtons().map((b) => b.getAttribute("aria-pressed"))).toEqual([
-      "true",
       "true",
       "false",
       "false",
@@ -85,9 +81,9 @@ describe("SectionRail", () => {
   });
 
   it("reads persisted values", () => {
-    localStorage.setItem("hexokit-sidebar-section-boards", "false");
+    localStorage.setItem("hexokit-sidebar-section-plans", "false");
     render(<SectionRail />);
-    expect(screen.getByRole("button", { name: "Toggle Boards section" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Toggle Plans section" }).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("carries no native title attribute (the tier-1 Tip is the label)", () => {

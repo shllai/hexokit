@@ -13,7 +13,6 @@ import { AnchoredAgentPresetChooser } from "./agent-preset-chooser";
 import type { ProjectSession } from "@/types";
 import type { ForkWhere } from "@/api/client";
 import type { MergedSession } from "@/contexts/optimistic-context";
-import type { BoardSummary } from "@/api/boards";
 import { UNCOLORED_SELECTED_KEY, type RowTint } from "@/themes";
 import {
   MARKER_COARSE_SCALE,
@@ -36,7 +35,6 @@ import { FlairOverlay } from "@/components/flair-overlay";
 import { StatusDot } from "@/components/status-dot";
 import { markWindowRead, resolveUnreadState, useWindowUnread } from "@/lib/tab-unread";
 import { prOwnsGlyph, prGlyphColor, otherOpenPrSummary } from "@/components/pr-status-model";
-import { PinPopover } from "./pin-popover";
 import {
   MarkerPad,
   MARKER_PAD_POPOVER_INSET_PX,
@@ -51,7 +49,6 @@ import {
 } from "./marker-pad";
 import { CloseIcon, prGlyphIcon, HeadsetIcon, PopOutIcon } from "./icons";
 import { tabPopoutLeaf, type TabPopoutSeam } from "@/lib/popout";
-import { PinIcon } from "@/components/pin-icon";
 import {
   useRowFlyout,
   useRailScrub,
@@ -196,35 +193,8 @@ type WindowRowProps = {
    *  0/absent = never ticked). Feeds the flyout card's `opr` register only —
    *  never used to recompute staleness client-side. */
   operatorLastTickAt?: number;
-  /** Tmux server name for the pin popover (server-routing contract) AND the
-   *  identity bound into the handlers above. When omitted the pin icon is
-   *  hidden and handlers bind an empty server — used by tests that render
-   *  WindowRow without the boards system wired up. */
+  /** Tmux server name bound into the row handlers and label/marker events. */
   server?: string;
-  /** Aggregate pin state — if this window is pinned to ANY board, the icon
-   *  renders filled. */
-  isPinnedToAny?: boolean;
-  /** When true, the row is pinned to the *currently active board* (if any)
-   *  and gets a subtle accent highlight in the Sessions tree. Independent of
-   *  isPinnedToAny which controls the pin-icon fill. */
-  isPinnedToActiveBoard?: boolean;
-  /** All known boards (for the pin popover). */
-  boards?: BoardSummary[];
-  /** True while the board list is still loading — forwarded to the pin popover
-   *  so its cold-start prefill isn't triggered by an empty mid-load list. */
-  boardsLoading?: boolean;
-  /** Predicate: is this window pinned to the given board? Identity-arg form
-   *  (board, server, windowId) so a single stable reference (the context's
-   *  `pinnedToBoard`) serves every row; the row binds its own (server,
-   *  windowId). Used by the pin popover to render checkmarks. */
-  isPinnedToBoard?: (board: string, server: string, windowId: string) => boolean;
-  /** The single board this window is pinned to (co9z), or undefined if unpinned.
-   *  When set, the pin popover offers a "Go to {board}" navigation row so the
-   *  pinned-row indicator becomes a path to the owning board. */
-  pinnedBoard?: string;
-  /** Navigate to a board's route (`/board/{board}`). Stable identity-arg
-   *  handler shared by every row (like the other identity-arg handlers). */
-  onNavigateToBoard?: (board: string) => void;
   /** Roving-tabindex value: `0` for the single roving-focused tree row, `-1`
    *  for every other row (the roving model lives in `index.tsx`). Defaults to
    *  `-1` so a row rendered without the tree wiring is not a tab stop. Only the
@@ -292,13 +262,6 @@ function WindowRowInner({
   operatorStale = false,
   operatorLastTickAt,
   server,
-  isPinnedToAny = false,
-  isPinnedToActiveBoard = false,
-  boards = [],
-  boardsLoading = false,
-  isPinnedToBoard,
-  pinnedBoard,
-  onNavigateToBoard,
   tabIndex = -1,
   ariaLevel,
   ariaSetSize,
@@ -314,7 +277,6 @@ function WindowRowInner({
   const isEditing = editingWindow?.session === session && editingWindow.windowId === win.windowId;
   // The color + flair picker opens from the row card or the label palette action.
   const [showLabelPicker, setShowLabelPicker] = useState(false);
-  const [showPinPopover, setShowPinPopover] = useState(false);
   const [showPresetChooser, setShowPresetChooser] = useState(false);
   const markerWired = !ghost && !!onMarkerChange && !!server;
   const [showMarkerPad, setShowMarkerPad] = useState(false);
@@ -354,12 +316,6 @@ function WindowRowInner({
     () => () => closeMarkerPad(markerPadHandleRef.current),
     [],
   );
-  const pinBtnRef = useRef<HTMLButtonElement>(null);
-  // When the pin affordance is wired up, reserve a few extra px on the right so
-  // labels don't run under the icon group. Also gates the flyout card's Pin
-  // action row (the coarse-pointer pin path — the in-row cluster is
-  // fine-pointer-only).
-  const showPinIcon = !ghost && !!server;
 
   // Row-hover register flyout card (93dy) — the tier-2 hover surface that
   // replaced the per-dot StatusDotTip. ALL flyout state is row-local (this
@@ -394,7 +350,7 @@ function WindowRowInner({
   const poppedOut =
     popoutLeaf !== undefined && (tabPopout?.poppedLeaves(srv, win.windowId)?.has(popoutLeaf) ?? false);
   const flyout = useRowFlyout({
-    suppressed: ghost || showPinPopover || showLabelPicker || showMarkerPad || showPresetChooser,
+    suppressed: ghost || showLabelPicker || showMarkerPad || showPresetChooser,
     content: ({ close }) => (
       <WindowFlyoutContent
         win={win}
@@ -497,17 +453,6 @@ function WindowRowInner({
               }
             : undefined
         }
-        onPinAction={
-          showPinIcon
-            ? () => {
-                close();
-                setShowPinPopover(true);
-              }
-            : undefined
-        }
-        pinned={isPinnedToAny}
-        // Feeds the Pin action row's sub-hint (the board name when known).
-        pinnedBoard={pinnedBoard}
         onKillAction={ghost ? undefined : () => onKillClick(srv, session, win.windowId, false)}
         operator={{ stale: operatorStale, lastTickAt: operatorLastTickAt }}
       />
@@ -536,20 +481,16 @@ function WindowRowInner({
   // scrolling the drawer; drags starting elsewhere scroll normally.
   const scrub = useRailScrub(flyout.openNow);
 
-  // Listen for the imperative `pin-popover:open` / `label-popover:open` events
-  // dispatched by the command palette's "Board: Pin Current Tab" and
-  // "Tab: Label" actions. Only the row whose (server, windowId) matches the
-  // event detail opens its popover; other rows ignore the event. Mirrors the
-  // `palette:open` document-event pattern used elsewhere — see app.tsx command
-  // palette wiring.
+  // Listen for the imperative `label-popover:open` / `marker-pad:open` events
+  // dispatched by the command palette's "Tab: Label" and marker actions. Only
+  // the row whose (server, windowId) matches the event detail opens its
+  // popover; other rows ignore the event. Mirrors the `palette:open`
+  // document-event pattern used elsewhere — see app.tsx command palette wiring.
   useEffect(() => {
     if (!server) return;
     function isMatch(e: Event): boolean {
       const detail = (e as CustomEvent<{ server: string; windowId: string }>).detail;
       return !!detail && detail.server === server && detail.windowId === win.windowId;
-    }
-    function pinHandler(e: Event) {
-      if (isMatch(e)) setShowPinPopover(true);
     }
     function labelHandler(e: Event) {
       if (isMatch(e)) setShowLabelPicker(true);
@@ -557,11 +498,9 @@ function WindowRowInner({
     function padHandler(e: Event) {
       if (isMatch(e) && markerWired) padOpen();
     }
-    document.addEventListener("pin-popover:open", pinHandler);
     document.addEventListener("label-popover:open", labelHandler);
     document.addEventListener("marker-pad:open", padHandler);
     return () => {
-      document.removeEventListener("pin-popover:open", pinHandler);
       document.removeEventListener("label-popover:open", labelHandler);
       document.removeEventListener("marker-pad:open", padHandler);
     };
@@ -777,9 +716,8 @@ function WindowRowInner({
   // The row box starts at the physical sidebar edge. Each pointer class keeps
   // an 8px gap between its marker well and the status dot.
   const buttonClass = useMemo(() => {
-    // A popped-out tab carries one more persistent glyph (the popped marker,
-    // 24px + the cluster's 4px gap) left of the pin.
-    const rightPad = poppedOut && !coarse ? "pr-[96px]" : showPinIcon ? "pr-[68px]" : "pr-11";
+    // A popped-out tab carries one persistent glyph (24px + 4px gap) left of kill.
+    const rightPad = poppedOut && !coarse ? "pr-[68px]" : "pr-11";
     // Coarse reserve (non-ghost rows): the name must truncate before the
     // 56px status rail that overlays the row's right edge (the literal
     // matches STATUS_RAIL_WIDTH_PX — Tailwind scans literal classes only).
@@ -811,7 +749,7 @@ function WindowRowInner({
     return `${base} text-text-secondary hover:text-text-primary${
       flyout.open ? " text-text-primary bg-bg-chrome-raised" : ""
     }`;
-  }, [tint, highlighted, isOnScreenSplitPartner, showPinIcon, poppedOut, coarse, ghost, flyout.open]);
+  }, [tint, highlighted, isOnScreenSplitPartner, poppedOut, coarse, ghost, flyout.open]);
 
   // Rail background: the bg-inset band by default (a class); a SELECTED row
   // deepens it by mixing the row's own selected tint (tint.selected, or the
@@ -1197,8 +1135,7 @@ function WindowRowInner({
           (splitHostCount !== undefined && splitHostCount > 1 || Boolean(splitAwayHolderName)) && (() => {
             const prActive = prOwnsGlyph(win);
             const persistentButtons =
-              (isPinnedToAny && showPinIcon ? 1 : 0) +
-              (poppedOut && tabPopout && popoutLeaf !== undefined ? 1 : 0);
+              poppedOut && tabPopout && popoutLeaf !== undefined ? 1 : 0;
             const rightPx =
               Math.max(
                 prActive ? (otherOpenPr.count > 0 ? 52 : 36) : 16,
@@ -1243,33 +1180,6 @@ function WindowRowInner({
             className="opacity-100 text-text-secondary hover:text-text-primary transition-opacity cursor-pointer px-0.5 min-w-[24px] min-h-[24px] flex items-center justify-center"
           >
             <PopOutIcon size={12} />
-          </button>
-        )}
-        {showPinIcon && !coarse && (
-          <button
-            ref={pinBtnRef}
-            type="button"
-            aria-label={`Pin ${win.name} to a board`}
-            aria-pressed={isPinnedToAny}
-            // The active-board cue lives on THIS glyph now (the 4px left border
-            // was removed in the axis split): a row pinned to the board you're
-            // viewing gets a GREEN persistent glyph; a row pinned to
-            // some other board is a monochrome persistent glyph; an unpinned row
-            // shows the glyph only on hover/focus. isPinnedToActiveBoard
-            // implies isPinnedToAny, so the green branch is always persistent.
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowPinPopover((v) => !v);
-            }}
-            className={`transition-opacity cursor-pointer ${
-              isPinnedToActiveBoard
-                ? "opacity-100 text-accent-green hover:text-accent-green"
-                : isPinnedToAny
-                ? "opacity-100 text-text-secondary hover:text-text-primary"
-                : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-secondary hover:text-text-primary"
-            } px-0.5 min-w-[24px] min-h-[24px] flex items-center justify-center`}
-          >
-            <PinIcon filled={isPinnedToAny} />
           </button>
         )}
         {!coarse && (
@@ -1362,18 +1272,6 @@ function WindowRowInner({
             ›
           </span>
         </span>
-      )}
-      {showPinPopover && server && (
-        <PinPopover
-          server={server}
-          windowId={win.windowId}
-          boards={boards}
-          boardsLoading={boardsLoading}
-          isPinnedTo={(b) => (isPinnedToBoard ? isPinnedToBoard(b, srv, win.windowId) : false)}
-          pinnedBoard={pinnedBoard}
-          onNavigateToBoard={onNavigateToBoard}
-          onClose={() => setShowPinPopover(false)}
-        />
       )}
       {showLabelPicker && onColorChange && (
         // Color + flair picker anchored at the row's BOTTOM-LEFT (twin of the

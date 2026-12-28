@@ -16,7 +16,7 @@ func defaultSessionFactsFixture() []tmux.SessionFacts {
 		{Name: "fabKit", Role: tmux.SessionRoleUser, Attached: 1, Windows: 15, Path: "/home/x/fab-kit", Grouped: true},
 		{Name: "_rk-ctl", Role: tmux.SessionRoleControl, Attached: 0, Windows: 15, Path: "/home/x", Grouped: true},
 		{Name: "scratch", Role: tmux.SessionRoleUser, Attached: 0, Windows: 2, Path: "/home/x/scratch", Grouped: false},
-		{Name: "_rk-pin-42", Role: tmux.SessionRolePin, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
+		{Name: "_rk-pin-42", Role: tmux.SessionRoleReserved, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
 		{Name: "_rk-operator", Role: tmux.SessionRoleOperator, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
 		{Name: "_rk-future", Role: tmux.SessionRoleReserved, Attached: 0, Windows: 1, Path: "/home/x", Grouped: false},
 	}
@@ -57,7 +57,7 @@ func TestMuxSessionsAllIncludesRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	for _, want := range []string{"_rk-ctl", "control", "_rk-pin-42", "pin", "_rk-operator", "operator", "_rk-future", "reserved"} {
+	for _, want := range []string{"_rk-ctl", "control", "_rk-pin-42", "reserved", "_rk-operator", "operator", "_rk-future"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout = %q, want %q under --all", stdout, want)
 		}

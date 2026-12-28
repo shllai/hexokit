@@ -66,7 +66,7 @@ when a push preview is shortened.
 Default attaches to your own window — a window's web content is an indexed family (`@rk_win_web_1` first), so `xk present` appends a new tab when the window already has one. Use `--window` for the residual cases:
 
 - an **external URL with no owning pane** (you are presenting something unrelated to your work),
-- content that deserves its own **board-pinnable identity**.
+- content that deserves its own **standalone tab identity**.
 
 ```sh
 xk present --window https://staging.example.com   # name from the host

@@ -170,12 +170,6 @@ type TmuxOps interface {
 	MarkServerManaged(ctx context.Context, server string) error
 	UnmarkServerManaged(ctx context.Context, server string) error
 	ReloadConfig(server string) error
-	ListBoards(ctx context.Context) ([]tmux.BoardSummary, error)
-	GetBoard(ctx context.Context, name string) ([]tmux.BoardEntry, error)
-	ListBoardEntries(ctx context.Context, server string) ([]tmux.BoardEntry, error)
-	PinBoard(ctx context.Context, server, windowID, board string) error
-	UnpinBoard(ctx context.Context, server, windowID, board string) error
-	ReorderBoard(ctx context.Context, server, windowID, board, before, after string) (string, error)
 	// Pane-injection primitives backing the shared inject engine (see send.go).
 	// Pane-targeted, in contrast to the window-targeted SendKeys used by POST
 	// /keys. CapturePane is surfaced here for capture-based probes. Each takes
@@ -884,21 +878,6 @@ func (p *prodTmuxOps) UnmarkServerManaged(ctx context.Context, server string) er
 func (p *prodTmuxOps) ReloadConfig(server string) error {
 	return tmux.ReloadConfig(server)
 }
-func (p *prodTmuxOps) ListBoards(ctx context.Context) ([]tmux.BoardSummary, error) {
-	return tmux.ListBoards(ctx)
-}
-func (p *prodTmuxOps) GetBoard(ctx context.Context, name string) ([]tmux.BoardEntry, error) {
-	return tmux.GetBoard(ctx, name)
-}
-func (p *prodTmuxOps) ListBoardEntries(ctx context.Context, server string) ([]tmux.BoardEntry, error) {
-	return tmux.ListBoardEntries(ctx, server)
-}
-func (p *prodTmuxOps) PinBoard(ctx context.Context, server, windowID, board string) error {
-	return tmux.Pin(ctx, server, windowID, board)
-}
-func (p *prodTmuxOps) UnpinBoard(ctx context.Context, server, windowID, board string) error {
-	return tmux.Unpin(ctx, server, windowID, board)
-}
 func (p *prodTmuxOps) ClearPaneMode(ctx context.Context, paneID, server string) error {
 	return tmux.ClearPaneModeCtx(ctx, paneID, server)
 }
@@ -920,92 +899,6 @@ func (p *prodTmuxOps) SendEnterToPane(ctx context.Context, paneID, server string
 func (p *prodTmuxOps) CapturePane(ctx context.Context, paneID string, lines int, server string) (tmux.PaneCapture, error) {
 	return tmux.CapturePaneInputCtx(ctx, paneID, lines, server)
 }
-
-// ReorderBoard locates the (server, windowID, board) entry, computes a new
-// order key strictly between the supplied neighbours via fractional indexing,
-// and writes it back. Returns the new key on success.
-func (p *prodTmuxOps) ReorderBoard(ctx context.Context, server, windowID, board, before, after string) (string, error) {
-	beforeKey, afterKey, err := lookupNeighbourKeys(ctx, p, board, before, after)
-	if err != nil {
-		return "", err
-	}
-	newKey, err := tmux.ComputeOrderKey(beforeKey, afterKey)
-	if err != nil {
-		return "", err
-	}
-	if err := tmux.Reorder(ctx, server, windowID, board, newKey); err != nil {
-		return "", err
-	}
-	return newKey, nil
-}
-
-// lookupNeighbourKeys translates neighbour windowIDs into their order keys on
-// the named board, resolving them against the board's entries aggregated across
-// ALL reachable servers — mirroring handleGetBoard's cross-server aggregation
-// (a board spans servers, so a neighbour pinned from a different server than the
-// moved pane is a legitimate on-board neighbour). Either neighbour may be empty
-// (prepend/append). A non-empty neighbour ID absent from the board on EVERY
-// server returns errNeighbourNotFound.
-func lookupNeighbourKeys(ctx context.Context, ops interface {
-	ListServers(ctx context.Context) ([]string, error)
-	ListBoardEntries(ctx context.Context, server string) ([]tmux.BoardEntry, error)
-}, board, beforeID, afterID string) (string, string, error) {
-	servers, err := ops.ListServers(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	if len(servers) == 0 {
-		servers = []string{"default"}
-	}
-	// Aggregate the board's (windowID → orderKey) map across every server. A
-	// windowID is unique per tmux server but a board spans servers, so the
-	// neighbour may live on a different server than the moved pane. Collisions
-	// across servers are not a concern here: neighbours are addressed by the
-	// same windowIDs the client read from GET /api/boards/{name} (itself a
-	// cross-server aggregation), so a last-writer-wins map matches that source.
-	keys := map[string]string{}
-	for _, srv := range servers {
-		entries, lerr := ops.ListBoardEntries(ctx, srv)
-		if lerr != nil {
-			// Skip an unreachable server rather than failing the whole lookup —
-			// matches GetBoard/ListBoards, which log-and-continue per server.
-			// Without the log, an unreachable server that happens to hold the
-			// neighbour silently degrades to a 400; the warning leaves a trace.
-			slog.Warn("board: ListBoardEntries failed", "server", srv, "err", lerr)
-			continue
-		}
-		for _, e := range entries {
-			if e.Board == board {
-				keys[e.WindowID] = e.OrderKey
-			}
-		}
-	}
-	beforeKey := ""
-	afterKey := ""
-	if beforeID != "" {
-		k, ok := keys[beforeID]
-		if !ok {
-			return "", "", errNeighbourNotFound
-		}
-		beforeKey = k
-	}
-	if afterID != "" {
-		k, ok := keys[afterID]
-		if !ok {
-			return "", "", errNeighbourNotFound
-		}
-		afterKey = k
-	}
-	return beforeKey, afterKey, nil
-}
-
-// errNeighbourNotFound is returned when reorder is called with a neighbour
-// windowID that has no entry on the target board+server.
-var errNeighbourNotFound = neighbourNotFoundError{}
-
-type neighbourNotFoundError struct{}
-
-func (neighbourNotFoundError) Error() string { return "neighbour window not found on board" }
 
 // NewRouter creates the chi router with all middleware and routes.
 // Uses production dependencies (live tmux, real session fetcher).
@@ -1401,11 +1294,6 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/sessions", s.handleSessionCreate)
 	r.Get("/api/sessions/order", s.handleSessionOrderGet)
 	r.Post("/api/sessions/order", s.handleSessionOrderPost)
-	r.Get("/api/boards", s.handleBoardsList)
-	r.Get("/api/boards/{name}", s.handleBoardGet)
-	r.Post("/api/boards/{name}/pin", s.handleBoardPin)
-	r.Post("/api/boards/{name}/unpin", s.handleBoardUnpin)
-	r.Post("/api/boards/{name}/reorder", s.handleBoardReorder)
 	// Cron — server-scoped schedule entries: entries + derived facts (GET) and
 	// the create/delete/mute/pin/edit mutations (POST per §IX), each mutation waking the
 	// SSE hub explicitly (file writes emit no tmux event). See api/cron.go.

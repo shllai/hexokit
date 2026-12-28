@@ -61,7 +61,6 @@ test.describe("zoom-row-preset-picker demo", () => {
     });
     await stubFabConfig(page, { systemPath: "/home/demo/.fab-kit/config.yaml" });
     await page.routeWebSocket(/\/ws\/terminals/, () => {});
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({ json: [{ name: SERVER, sessionCount: 1, agent_preset: "night-shift" }] }),
     );

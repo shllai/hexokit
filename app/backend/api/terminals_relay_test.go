@@ -326,49 +326,6 @@ func activeWindowID(t *testing.T, server, session string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestTerminals_PinPreferenceAttachesPinSession proves the relay attach prefers a
-// window's `_rk-pin-*` pin-session when it exists, and that merely VIEWING the
-// pinned window does NOT move the home session's active-window pointer (the
-// decided side benefit — R7). win1 is pinned (so it is linked into both `real`
-// and its pin-session); `real`'s active window is left on win0. Opening a stream
-// for win1 must render its content (attach worked) while `real` still points at
-// win0.
-func TestTerminals_PinPreferenceAttachesPinSession(t *testing.T) {
-	tmuxServer, real, win0ID, win1ID := withTerminalsTmux(t)
-	ts := terminalsServerWithProdTmux(t)
-	defer ts.Close()
-
-	// Ensure real's active window is win0, then pin win1 (dual membership).
-	if err := tmux.SelectWindowInSession(real, win0ID, tmuxServer); err != nil {
-		t.Fatalf("select win0 in real: %v", err)
-	}
-	pinCtx, pinCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer pinCancel()
-	if err := tmux.Pin(pinCtx, tmuxServer, win1ID, "main"); err != nil {
-		t.Fatalf("Pin win1: %v", err)
-	}
-	pinSession, _ := tmux.PinSessionName(win1ID)
-
-	// Open a stream for the pinned window. The relay must prefer its pin-session.
-	conn := dialTerminals(t, ts)
-	openStream(t, conn, 1, tmuxServer, win1ID, 80, 24)
-	got := readStreamUntilContains(t, conn, 1, "WINDOW_ONE", 5*time.Second)
-	conn.Close()
-	if !bytes.Contains(got, []byte("WINDOW_ONE")) {
-		t.Errorf("stream for pinned win1 did not receive WINDOW_ONE marker; got: %q", string(got))
-	}
-
-	// The pin-session's sole window is win1 and is permanently active.
-	if a := activeWindowID(t, tmuxServer, pinSession); a != win1ID {
-		t.Errorf("pin-session active window = %q, want %q", a, win1ID)
-	}
-	// Side benefit: viewing the pinned window did NOT move home's active-window
-	// pointer — `real` still points at win0.
-	if a := activeWindowID(t, tmuxServer, real); a != win0ID {
-		t.Errorf("home session active window moved to %q after viewing pinned window; want %q (viewing must not touch home's pointer)", a, win0ID)
-	}
-}
-
 // TestTerminals_NoEphemeralCreated asserts a stream attaches directly to the
 // real session and leaves NO ephemeral or extra session behind.
 func TestTerminals_NoEphemeralCreated(t *testing.T) {

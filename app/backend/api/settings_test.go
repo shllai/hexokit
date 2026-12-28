@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"hexokit/internal/daemon"
 	"hexokit/internal/portpolicy"
@@ -79,7 +78,7 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
 		"operator.merge_mode", "operator.max_concurrent_runs", "tmux_conf",
-		"log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
+		"log_level", "server_colors", "server_flairs", "riff_presets", "operator.pr_hooks",
 	}
 	if len(entries) != len(wantKeys) {
 		t.Fatalf("GET returned %d entries, want %d", len(entries), len(wantKeys))
@@ -110,9 +109,6 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 	}
 	if got, ok := byKey["server_colors"].Value.(map[string]any); !ok || len(got) != 0 {
 		t.Errorf("server_colors.value = %v, want {}", byKey["server_colors"].Value)
-	}
-	if got, ok := byKey["board_order"].Value.([]any); !ok || len(got) != 0 {
-		t.Errorf("board_order.value = %v, want []", byKey["board_order"].Value)
 	}
 	if got, ok := byKey["riff_presets"].Value.(map[string]any); !ok || len(got) != 0 {
 		t.Errorf("riff_presets.value = %v, want {} (the stored user tier is empty at default)", byKey["riff_presets"].Value)
@@ -151,9 +147,6 @@ func TestGetSettings_reflectsStoredValues(t *testing.T) {
 	if err := settings.SetInstanceColor(&color); err != nil {
 		t.Fatalf("seed color: %v", err)
 	}
-	if err := settings.SetBoardOrder([]string{"deploys", "reviews"}); err != nil {
-		t.Fatalf("seed order: %v", err)
-	}
 	if err := settings.SetServerColor("default", &color); err != nil {
 		t.Fatalf("seed server color: %v", err)
 	}
@@ -165,10 +158,6 @@ func TestGetSettings_reflectsStoredValues(t *testing.T) {
 	colors, ok := byKey["server_colors"].Value.(map[string]any)
 	if !ok || colors["default"] != "4" {
 		t.Errorf("server_colors.value = %v, want {default: 4}", byKey["server_colors"].Value)
-	}
-	order, ok := byKey["board_order"].Value.([]any)
-	if !ok || len(order) != 2 || order[0] != "deploys" || order[1] != "reviews" {
-		t.Errorf("board_order.value = %v, want [deploys reviews]", byKey["board_order"].Value)
 	}
 }
 
@@ -215,7 +204,7 @@ func TestGetSettings_enumOptionsWireShape(t *testing.T) {
 	for _, key := range []string{
 		"instance_color", "ssh_host",
 		"instance_name", "auto_name", "cron_ticker", "gui.geometry", "tmux_conf",
-		"server_colors", "server_flairs", "board_order",
+		"server_colors", "server_flairs", "operator.pr_hooks",
 	} {
 		if _, present := byKey[key]["options"]; present {
 			t.Errorf("%s: options key present on a non-enum kind: %v", key, byKey[key]["options"])
@@ -342,33 +331,6 @@ func TestPostSettings_flairEmptyStringUnsetsEntry(t *testing.T) {
 	}
 }
 
-func TestPostSettings_boardOrderReplacesWholesale(t *testing.T) {
-	isolateSettings(t)
-	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
-
-	if err := settings.SetBoardOrder([]string{"deploys"}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	rec := postJSON(t, router, "/api/settings", `{"board_order": ["reviews", "deploys"]}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if got := settings.GetBoardOrder(); len(got) != 2 || got[0] != "reviews" || got[1] != "deploys" {
-		t.Errorf("board_order = %v, want [reviews deploys]", got)
-	}
-
-	// Top-level null and [] both clear.
-	for _, body := range []string{`{"board_order": null}`, `{"board_order": []}`} {
-		rec = postJSON(t, router, "/api/settings", body)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("body %s: status = %d, want %d", body, rec.Code, http.StatusOK)
-		}
-		if got := settings.GetBoardOrder(); got != nil {
-			t.Errorf("body %s: board_order = %v, want nil", body, got)
-		}
-	}
-}
-
 // --- POST /api/settings: validation, all-or-nothing ---
 
 func TestPostSettings_unknownKeyRejected(t *testing.T) {
@@ -404,13 +366,11 @@ func TestPostSettings_perKeyValidation400s(t *testing.T) {
 		{"invalid ssh_host", `{"ssh_host": "dev box"}`},
 		{"over-long ssh_host", `{"ssh_host": "` + longValue + `"}`},
 		{"invalid instance_name", `{"instance_name": "my\u0007box"}`},
-		{"invalid board name", `{"board_order": ["ok", "bad name!"]}`},
-		{"duplicate board name", `{"board_order": ["a", "b", "a"]}`},
 		{"log_level outside enum", `{"log_level": "trace"}`},
 		{"non-bool auto_name", `{"auto_name": "yes"}`},
 		{"wrong type for map", `{"server_colors": "4"}`},
 		{"wrong type for scalar", `{"ssh_host": 42}`},
-		{"wrong type for list", `{"board_order": {"a": 1}}`},
+		{"wrong type for list", `{"operator.pr_hooks": {"a": 1}}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -441,15 +401,15 @@ func TestPostSettings_allOrNothing(t *testing.T) {
 
 	// A valid key plus an invalid one in the same body: the valid key must
 	// NOT persist either.
-	rec := postJSON(t, router, "/api/settings", `{"ssh_host": "devbox", "board_order": ["deploys", "deploys"]}`)
+	rec := postJSON(t, router, "/api/settings", `{"ssh_host": "devbox", "operator.pr_hooks": ["bad repo"]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
 	if got := settings.GetSSHHost(); got != nil {
 		t.Errorf("ssh_host persisted as %q despite sibling failure, want nil", *got)
 	}
-	if got := settings.GetBoardOrder(); got != nil {
-		t.Errorf("board_order persisted as %v despite duplicate rejection, want nil", got)
+	if got := settings.Load().OperatorPRHooks; got != nil {
+		t.Errorf("operator.pr_hooks persisted as %v despite invalid entry, want nil", got)
 	}
 }
 
@@ -465,53 +425,14 @@ func TestPostSettings_malformedBody(t *testing.T) {
 	}
 }
 
-// --- POST /api/settings: board-order SSE broadcast ---
+// --- POST /api/settings: unrelated keys ---
 
-func TestPostSettings_boardOrderBroadcasts(t *testing.T) {
-	isolateSettings(t)
-	ops := &mockTmuxOps{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	server := &Server{logger: logger, sessions: &mockSessionFetcher{}, tmux: ops, hostname: "test"}
-	server.initSSEHub()
-	client := server.sseHub.addTestClient(make(chan hubEvent, 16), "default")
-	defer server.sseHub.removeClient(client)
-	drainSSE(client)
-
-	router := server.buildRouter()
-	rec := postJSON(t, router, "/api/settings", `{"board_order": ["reviews", "deploys"]}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
-	}
-	if got := settings.GetBoardOrder(); len(got) != 2 || got[0] != "reviews" || got[1] != "deploys" {
-		t.Errorf("persisted order = %v, want [reviews deploys]", got)
-	}
-
-	deadline := time.After(500 * time.Millisecond)
-	for {
-		select {
-		case ev := <-client.ch:
-			s := ev.String()
-			if strings.Contains(s, "event: board-order") {
-				if !strings.Contains(s, `{"order":["reviews","deploys"]}`) {
-					t.Errorf("board-order payload = %q", s)
-				}
-				return
-			}
-		case <-deadline:
-			t.Fatal("did not receive board-order event")
-		}
-	}
-}
-
-func TestPostSettings_withoutBoardOrderBroadcastsNothing(t *testing.T) {
+func TestPostSettings_withoutAutoNameKeepsTracker(t *testing.T) {
 	isolateSettings(t)
 	ops := &mockTmuxOps{}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	server := &Server{logger: logger, sessions: &mockSessionFetcher{}, tmux: ops, hostname: "test", autoNameEnabled: true}
 	server.initSSEHub()
-	client := server.sseHub.addTestClient(make(chan hubEvent, 16), "default")
-	defer server.sseHub.removeClient(client)
-	drainSSE(client)
 
 	tracker := server.sseHub.getAutoName()
 	if tracker == nil {
@@ -528,14 +449,6 @@ func TestPostSettings_withoutBoardOrderBroadcastsNothing(t *testing.T) {
 	// tracker instance must survive the save.
 	if got := server.sseHub.getAutoName(); got != tracker {
 		t.Errorf("auto-name tracker rewired by a patch without auto_name")
-	}
-
-	select {
-	case ev := <-client.ch:
-		if strings.Contains(ev.String(), "event: board-order") {
-			t.Errorf("unexpected board-order event: %q", ev.String())
-		}
-	case <-time.After(150 * time.Millisecond):
 	}
 }
 
@@ -740,7 +653,7 @@ func TestPostSettings_unrelatedKeysCallNeitherGuiSeam(t *testing.T) {
 	isolateSettings(t)
 	server, ensures, kills := newGuiSideEffectServer()
 	router := server.buildRouter()
-	for _, body := range []string{`{"log_level": "debug"}`, `{"auto_name": true}`, `{"board_order": ["reviews"]}`} {
+	for _, body := range []string{`{"log_level": "debug"}`, `{"auto_name": true}`, `{"operator.pr_hooks": ["owner/repo"]}`} {
 		if rec := postJSON(t, router, "/api/settings", body); rec.Code != http.StatusOK {
 			t.Fatalf("body %s: status = %d, body=%s", body, rec.Code, rec.Body.String())
 		}

@@ -20,7 +20,7 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 		"instance_name", "auto_name", PRNudgeKey, "cron_ticker", TelemetryEnabledKey, "announcements.whats_new", DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry",
 		"openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
-		"operator.merge_mode", "operator.max_concurrent_runs", "tmux_conf", "log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
+		"operator.merge_mode", "operator.max_concurrent_runs", "tmux_conf", "log_level", "server_colors", "server_flairs", "riff_presets", "operator.pr_hooks",
 	}
 	if len(infos) != len(wantKeys) {
 		t.Fatalf("Registry() returned %d entries, want %d", len(infos), len(wantKeys))
@@ -62,7 +62,6 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 		{"log_level", "enum", "info", "advanced", true, false, []string{"info", "debug"}},
 		{"server_colors", "map", "{}", "appearance", true, true, nil},
 		{"server_flairs", "map", "{}", "appearance", true, true, nil},
-		{"board_order", "list", "[]", "layout", true, true, nil},
 		{"operator.pr_hooks", "list", "[]", "behavior", false, true, nil},
 		{"riff_presets", "map", `{"blank":"","discuss":"/fab-discuss","incognito":"/fab-incognito"}`, "behavior", false, true, nil},
 	}
@@ -129,7 +128,6 @@ func TestReadValue_defaultSettings(t *testing.T) {
 		{"log_level", ptr("info")},
 		{"server_colors", map[string]string(nil)},
 		{"server_flairs", map[string]string(nil)},
-		{"board_order", []string(nil)},
 		{"riff_presets", map[string]string(nil)},
 	}
 	for _, c := range cases {
@@ -263,21 +261,21 @@ func TestApplyValue_perEntryMapMerge(t *testing.T) {
 
 func TestApplyValue_listReplace(t *testing.T) {
 	s := Default()
-	s.BoardOrder = []string{"deploys"}
+	s.OperatorPRHooks = []string{"a/b"}
 
-	if err := ApplyValue(&s, "board_order", json.RawMessage(`["reviews","deploys"]`)); err != nil {
-		t.Fatalf("apply board_order: %v", err)
+	if err := ApplyValue(&s, "operator.pr_hooks", json.RawMessage(`["c/d","a/b"]`)); err != nil {
+		t.Fatalf("apply operator.pr_hooks: %v", err)
 	}
-	if !reflect.DeepEqual(s.BoardOrder, []string{"reviews", "deploys"}) {
-		t.Errorf("board_order = %v, want [reviews deploys]", s.BoardOrder)
+	if !reflect.DeepEqual(s.OperatorPRHooks, []string{"c/d", "a/b"}) {
+		t.Errorf("operator.pr_hooks = %v, want [c/d a/b]", s.OperatorPRHooks)
 	}
 
 	for _, clear := range []string{`null`, `[]`} {
-		if err := ApplyValue(&s, "board_order", json.RawMessage(clear)); err != nil {
-			t.Fatalf("apply board_order %s: %v", clear, err)
+		if err := ApplyValue(&s, "operator.pr_hooks", json.RawMessage(clear)); err != nil {
+			t.Fatalf("apply operator.pr_hooks %s: %v", clear, err)
 		}
-		if s.BoardOrder != nil {
-			t.Errorf("board_order after %s = %v, want nil", clear, s.BoardOrder)
+		if s.OperatorPRHooks != nil {
+			t.Errorf("operator.pr_hooks after %s = %v, want nil", clear, s.OperatorPRHooks)
 		}
 	}
 }
@@ -295,7 +293,7 @@ func TestApplyValue_rejectsInvalidWithoutMutation(t *testing.T) {
 		{"invalid instance name", "instance_name", `"my\u0007box"`, func(s *Settings) any { return s.InstanceName }},
 		{"log_level outside enum", "log_level", `"trace"`, func(s *Settings) any { return s.LogLevel }},
 		{"wrong type for map", "server_colors", `"4"`, func(s *Settings) any { return s.ServerColors }},
-		{"wrong type for list", "board_order", `{"a":1}`, func(s *Settings) any { return s.BoardOrder }},
+		{"wrong type for list", "operator.pr_hooks", `{"a":1}`, func(s *Settings) any { return s.OperatorPRHooks }},
 		{"wrong type for scalar", "ssh_host", `42`, func(s *Settings) any { return s.SSHHost }},
 	}
 	for _, c := range cases {
@@ -305,7 +303,7 @@ func TestApplyValue_rejectsInvalidWithoutMutation(t *testing.T) {
 			s.ServerFlairs = map[string]string{"dev": "rain"}
 			s.SSHHost = "devbox"
 			s.InstanceName = "my-box"
-			s.BoardOrder = []string{"a"}
+			s.OperatorPRHooks = []string{"a/b"}
 			before := c.check(&s)
 
 			if err := ApplyValue(&s, c.key, json.RawMessage(c.patch)); err == nil {

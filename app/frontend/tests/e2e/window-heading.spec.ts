@@ -6,8 +6,7 @@
  * path enters the same inline edit, the 375px bar stays single-line, the
  * hover-animation vocabulary classes are present and CSS-gated under
  * `prefers-reduced-motion`, and the same centered heading fills the tmux
- * Server (`Workspace: <server>`, display-only), the Board (`Board: <name>`
- * + relocated ▾ switcher, display-only) and the Host (solo `Host`) routes.
+ * Server (`Workspace: <server>`, display-only) and the Host (solo `Host`) routes.
  *
  * Shared setup: a FILE-LEVEL `beforeAll` creates a dedicated tmux session
  * (`e2e-heading-<ts>`) on the isolated test server so this file never
@@ -31,8 +30,6 @@ import { useWebOnlyLayout, TMUX_SERVER, createSession, killSession, newWindow } 
 
 // Own session so this file never collides with other specs (fullyParallel off).
 const TEST_SESSION = `e2e-heading-${Date.now()}`;
-// Board name for the board-mode centered-heading test (alphanumeric only).
-const BOARD_NAME = `head${Date.now().toString().slice(-6)}`;
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 
 // Shared readiness helpers (hoisted to `_ready.ts`) bound to this file's server
@@ -259,68 +256,6 @@ test.describe("Window heading (centered, editable) + hover vocabulary", () => {
     await expect(group.locator(".rk-bracket-close")).toHaveText("]");
     await expect(group.locator(".rk-bracket-caret")).toBeAttached();
     await expect(group.locator(".rk-typed-label")).toHaveText("Host Health");
-  });
-
-  /**
-   * Proves: move-don't-copy — on a board route (`/board/$name`) the board
-   * name is the CENTERED `Board: <name>` heading with the ▾ board switcher
-   * relocated beside it (moved out of the left breadcrumb), display-only (no
-   * rename — boards have no rename API), and neither the board name nor the
-   * old left `Board ▸` home button appears in the left breadcrumb.
-   *
-   * Steps:
-   * 1. Create a window, pin it to a board via `POST /api/boards/<board>/pin`
-   *    (the deterministic API seam), then navigate to `/board/<board>`.
-   * 2. Assert the `Board <name>` heading (its accessible name carries the
-   *    type prefix) is visible.
-   * 3. Assert the relocated ▾ board switcher (`Switch board`) is visible
-   *    beside it.
-   * 4. Assert there is no `Rename tab …` button (the board name is
-   *    display-only).
-   * 5. Assert the `Breadcrumb` nav does NOT contain the board name and does
-   *    NOT contain the old left `Board ▸` home button (move-don't-copy).
-   * 6. Cleanup: unpin the window via `POST /api/boards/<board>/unpin` so the
-   *    empty board disappears and the shared server stays clean (`finally`).
-   */
-  test("board route shows the centered `Board: <name>` heading + relocated ▾ switcher (name display-only, no left `Board ▸`)", async ({
-    page,
-  }) => {
-    // A board needs a pinned window. Create one, pin it via the API (the same
-    // deterministic seam boards-pin-flow.spec.ts uses), then navigate.
-    const name = `head-board-${Date.now()}`;
-    newWindow(TEST_SESSION, name);
-    const winId = await resolveWindow(page, name);
-
-    const pinRes = await page.request.post(`/api/boards/${BOARD_NAME}/pin`, {
-      data: { server: TMUX_SERVER, windowId: winId },
-    });
-    expect(pinRes.ok()).toBeTruthy();
-
-    try {
-      await page.goto(`/board/${BOARD_NAME}`, { waitUntil: "domcontentloaded" });
-
-      // The board name is the CENTERED heading leaf (move-don't-copy) — its
-      // accessible name carries the `Board` type prefix.
-      const heading = page.getByLabel(`Board ${BOARD_NAME}`);
-      await expect(heading).toBeVisible({ timeout: 10_000 });
-      // The ▾ board switcher relocated from the left breadcrumb to the center,
-      // beside the board name.
-      await expect(page.getByLabel("Switch board")).toBeVisible();
-      // Display-only — boards have no rename API, so no rename button.
-      await expect(
-        page.getByRole("button", { name: /Rename tab/ }),
-      ).toHaveCount(0);
-      // Move-don't-copy: the board name is not duplicated as a left breadcrumb
-      // crumb, and the old left `Board ▸` home button is gone.
-      const nav = page.getByRole("navigation", { name: "Breadcrumb" });
-      await expect(nav).not.toContainText(BOARD_NAME);
-      await expect(nav).not.toContainText("Board ▸");
-    } finally {
-      // Unpin so the (empty) board disappears — keep the shared server clean.
-      await page.request.post(`/api/boards/${BOARD_NAME}/unpin`, {
-        data: { server: TMUX_SERVER, windowId: winId },
-      });
-    }
   });
 
   /**

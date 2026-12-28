@@ -138,7 +138,7 @@ func TestWindowWebAddRewritesSelfCanonicalAndKeepsPeerExternal(t *testing.T) {
 	reqAlias := httptest.NewRequest(
 		http.MethodPost,
 		"http://127.0.0.1:6123/api/windows/@5/web",
-		strings.NewReader(`{"target":"http://localhost:6123/board/work#top"}`),
+		strings.NewReader(`{"target":"http://localhost:6123/grid/ws1#top"}`),
 	)
 	reqAlias.Header.Set("Content-Type", "application/json")
 	recAlias := httptest.NewRecorder()
@@ -146,8 +146,8 @@ func TestWindowWebAddRewritesSelfCanonicalAndKeepsPeerExternal(t *testing.T) {
 	if recAlias.Code != http.StatusCreated {
 		t.Fatalf("alias status = %d, want 201; body=%s", recAlias.Code, recAlias.Body.String())
 	}
-	if len(*calls) != 2 || (*calls)[1].url != "/board/work#top" {
-		t.Fatalf("alias WebAdd calls = %+v, want /board/work#top", *calls)
+	if len(*calls) != 2 || (*calls)[1].url != "/grid/ws1#top" {
+		t.Fatalf("alias WebAdd calls = %+v, want /grid/ws1#top", *calls)
 	}
 
 	// Remote peer Tailscale URL remains external verbatim.

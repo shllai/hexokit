@@ -31,7 +31,6 @@ var hostArgvSamples = map[string]string{
 	"tab_show":         `{"server":"work","window":"@3"}`,
 	"tab_web_ls":       `{"server":"work","window":"@3"}`,
 	"send":             `{"server":"work","target":"%3","message":"hello"}`,
-	"board":            `{"server":"work","action":"reorder","name":"main","window":"@3","after":"@2"}`,
 	"operator_request": `{"server":"work","template":"annotate-tab","window":"@3"}`,
 	"answer":           `{"server":"work","target":"%3","key":"Enter"}`,
 	"await":            `{"server":"work","target":"%3","until":"waiting"}`,
@@ -178,7 +177,6 @@ func TestHostDispatchArgv(t *testing.T) {
 		{name: "send stdin", args: []string{"mux", "send", "%3", "-", "-L", "work", "--json", "--host", host}, want: "mux send -L work %3 - --json", stdin: "from stdin", wantRead: "from stdin"},
 		{name: "answer text", args: []string{"mux", "send", "%3", "yes", "--answer", "-L", "work", "--json", "--host", host}, want: "mux send -L work %3 --answer - --json", wantRead: "yes"},
 		{name: "answer key", args: []string{"mux", "send", "%3", "--key", "Enter", "-L", "work", "--json", "--host", host}, want: "mux send -L work --key Enter %3 --json"},
-		{name: "board action", args: []string{"board", "pin", "main", "@3", "-L", "work", "--json", "--host", host}, want: "board -L work pin main @3 --json"},
 		{
 			name: "operator request spawn-task",
 			args: []string{"operator", "request", "spawn-task", "-L", "work", "--text", "fix-poll", "--json", "--host", host},
@@ -188,7 +186,6 @@ func TestHostDispatchArgv(t *testing.T) {
 		{name: "tab web move", args: []string{"tab", "web", "mv", "@3/web/2", "1", "-L", "work", "--json", "--host", host}, want: "tab web mv -L work @3/web/2 1 --json"},
 		{name: "exact tab web path", args: []string{"tab", "web", "ls", "@3", "-L", "work", "--json", "--host", host}, want: "tab web ls -L work @3 --json"},
 		{name: "inventory across servers", args: []string{"mux", "inventory", "--json", "--host", host}, want: "mux inventory --limit 500 --json"},
-		{name: "boards without a server", args: []string{"board", "show", "--json", "--host", host}, want: "board show --json"},
 		{name: "remote await default", args: []string{"mux", "await", "%3", "-L", "work", "--json", "--host", host}, want: "mux await -L work --timeout 40 %3 --json"},
 		{name: "passthrough", args: []string{"gui", "exec", "--detach", "--json", "--host", host, "--", "xterm", "-title", "Test"}, want: "gui exec --detach --json -- xterm -title Test"},
 	} {

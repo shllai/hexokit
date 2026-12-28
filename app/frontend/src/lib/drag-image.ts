@@ -1,3 +1,9 @@
+/** Marker MIME the window-row drag start (sidebar/index.tsx) sets alongside
+ *  its generic application/json payload, so drop targets (split zones, compose
+ *  strip) can gate on `dataTransfer.types` during dragover — payload data
+ *  stays sealed until drop, and application/json is too generic to gate on. */
+export const WINDOW_DRAG_MIME = "application/x-window-drag";
+
 /**
  * Pin the native HTML5 drag ghost under the exact grab point.
  *

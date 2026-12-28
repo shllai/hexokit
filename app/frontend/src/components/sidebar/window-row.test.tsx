@@ -532,9 +532,6 @@ describe("WindowRow", () => {
       expect(glyph.className).toContain("group-has-[:focus-visible]/icons:hidden");
       expect(glyph.className).toContain("pointer-events-none");
       expect(glyph.className).not.toContain("opacity-");
-      // The pin + kill actions keep their slots (pin holds its slot; only the
-      // last slot swaps): both buttons still render in the cluster.
-      expect(screen.getByLabelText("Pin my-shell to a board")).toBeInTheDocument();
       expect(screen.getByLabelText("Kill tab my-shell")).toBeInTheDocument();
     });
 
@@ -607,7 +604,7 @@ describe("WindowRow", () => {
       expect(screen.getByTestId("status-matrix")).toHaveAttribute("data-execution", "working");
     });
 
-    it("pinned rest state `[pin][PR]`: the persistent pin glyph coexists with the rest PR glyph", () => {
+    it("at-rest PR glyph coexists with popped-out or kill-slot geometry", () => {
       const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell", prNumber: 386, prState: "open" });
       render(
         <WindowRow
@@ -625,12 +622,9 @@ describe("WindowRow", () => {
           onRenameBlur={noop}
           onKillClick={noop}
           server="srv"
-          isPinnedToAny={true}
         />,
       );
-      const pin = screen.getByLabelText("Pin my-shell to a board");
-      expect(pin.className).toContain("opacity-100"); // persistent pin, its own slot
-      expect(screen.getByTestId("row-pr-glyph")).toBeInTheDocument(); // PR in the last slot
+      expect(screen.getByTestId("row-pr-glyph")).toBeInTheDocument();
     });
 
     it("renders the +N other-open-PR count badge beside the glyph and colors it red when any other open PR is failing", () => {
@@ -685,7 +679,7 @@ describe("WindowRow", () => {
       expect(cluster!.className).toContain("group-hover:pointer-events-auto");
       // The cluster still mounts on coarse (it anchors the PR glyph overlay)
       // but no longer restores interactivity there — its buttons are
-      // render-gated off (pin/kill live on the flyout card's action rows).
+      // render-gated off (kill lives on the flyout card's action rows).
       expect(cluster!.className).not.toContain("coarse:pointer-events-auto");
       expect(cluster!.className).toContain("has-[:focus-visible]:pointer-events-auto");
     });
@@ -693,112 +687,10 @@ describe("WindowRow", () => {
     it("hover-revealed buttons reveal themselves on keyboard focus", () => {
       const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell" });
       renderRowWithIcons(win);
-      const pin = screen.getByLabelText("Pin my-shell to a board");
       const kill = screen.getByLabelText("Kill tab my-shell");
-      // The color button moved to the left label zone (hwtr) — the right cluster
-      // is actions-only now (pin + kill).
       expect(screen.queryByLabelText("Set color for my-shell")).toBeNull();
-      for (const btn of [pin, kill]) {
-        expect(btn.className).toContain("opacity-0");
-        expect(btn.className).toContain("focus-visible:opacity-100");
-      }
-    });
-
-    it("pinned pin button stays permanently visible (no geometry/visibility change)", () => {
-      const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell" });
-      render(
-        <WindowRow
-          win={win}
-          session="alpha"
-          isSelected={false}
-          isDragOver={false}
-          editingWindow={null}
-          editingName=""
-          inputRef={{ current: null }}
-          onSelectWindow={noop}
-          onStartEditing={noop}
-          onWindowNameChange={noop}
-          onRenameKeyDown={noop as React.KeyboardEventHandler<HTMLInputElement>}
-          onRenameBlur={noop}
-          onKillClick={noop}
-          server="srv"
-          isPinnedToAny={true}
-        />,
-      );
-      const pin = screen.getByLabelText("Pin my-shell to a board");
-      expect(pin.className).toContain("opacity-100");
-      expect(pin.className).not.toContain("opacity-0 ");
-    });
-  });
-
-  // Pinned-row → board navigation (co9z): a pinned window's pin popover offers a
-  // "Go to {board}" row that navigates to the owning board.
-  describe("pinned-row board navigation (co9z)", () => {
-    it("offers a 'Go to {board}' row in the pin popover that calls onNavigateToBoard", async () => {
-      const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell" });
-      const onNavigateToBoard = vi.fn();
-      render(
-        <ToastProvider>
-          <WindowRow
-            win={win}
-            session="alpha"
-            isSelected={false}
-            isDragOver={false}
-            editingWindow={null}
-            editingName=""
-            inputRef={{ current: null }}
-            onSelectWindow={noop}
-            onStartEditing={noop}
-            onWindowNameChange={noop}
-            onRenameKeyDown={noop as React.KeyboardEventHandler<HTMLInputElement>}
-            onRenameBlur={noop}
-            onKillClick={noop}
-            server="srv"
-            isPinnedToAny={true}
-            pinnedBoard="work"
-            onNavigateToBoard={onNavigateToBoard}
-          />
-        </ToastProvider>,
-      );
-      // Open the pin popover via the pin button.
-      await act(async () => {
-        screen.getByLabelText("Pin my-shell to a board").click();
-      });
-      const goto = screen.getByRole("button", { name: /Go to work/ });
-      expect(goto).toBeInTheDocument();
-      await act(async () => {
-        goto.click();
-      });
-      expect(onNavigateToBoard).toHaveBeenCalledWith("work");
-    });
-
-    it("does not offer the 'Go to' row when the window is not pinned to a board", async () => {
-      const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell" });
-      render(
-        <ToastProvider>
-          <WindowRow
-            win={win}
-            session="alpha"
-            isSelected={false}
-            isDragOver={false}
-            editingWindow={null}
-            editingName=""
-            inputRef={{ current: null }}
-            onSelectWindow={noop}
-            onStartEditing={noop}
-            onWindowNameChange={noop}
-            onRenameKeyDown={noop as React.KeyboardEventHandler<HTMLInputElement>}
-            onRenameBlur={noop}
-            onKillClick={noop}
-            server="srv"
-            onNavigateToBoard={noop}
-          />
-        </ToastProvider>,
-      );
-      await act(async () => {
-        screen.getByLabelText("Pin my-shell to a board").click();
-      });
-      expect(screen.queryByRole("button", { name: /Go to/ })).not.toBeInTheDocument();
+      expect(kill.className).toContain("opacity-0");
+      expect(kill.className).toContain("focus-visible:opacity-100");
     });
   });
 
@@ -1054,22 +946,6 @@ describe("WindowRow", () => {
       const { container } = renderAxis(win);
       const button = container.querySelector("button") as HTMLElement;
       expect(button.style.borderLeft).toBe("");
-    });
-
-    it("pin glyph turns green when pinned to the active board", () => {
-      const win = makeWindow({ windowId: "@0", index: 0, name: "pinned" });
-      renderAxis(win, { isPinnedToAny: true, isPinnedToActiveBoard: true });
-      const pin = screen.getByLabelText("Pin pinned to a board");
-      expect(pin.className).toContain("text-accent-green");
-      expect(pin.className).toContain("opacity-100");
-    });
-
-    it("pin glyph stays monochrome when pinned to a NON-active board", () => {
-      const win = makeWindow({ windowId: "@0", index: 0, name: "pinned" });
-      renderAxis(win, { isPinnedToAny: true, isPinnedToActiveBoard: false });
-      const pin = screen.getByLabelText("Pin pinned to a board");
-      expect(pin.className).not.toContain("text-accent-green");
-      expect(pin.className).toContain("text-text-secondary");
     });
 
     it("renders the marker track on every row and gates fills on parsed markers", () => {
@@ -1444,7 +1320,7 @@ describe("coarse pointer: rest glyph, rail target, and plain status dot", () => 
     );
   }
 
-  it("renders the rest-state PR glyph in the rail's 16px slot under coarse and render-gates the pin/kill cluster out of the DOM", () => {
+  it("renders the rest-state PR glyph in the rail's 16px slot under coarse and render-gates the kill cluster out of the DOM", () => {
     const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell", prNumber: 386, prState: "open", prChecks: "pass" });
     const { container } = renderCoarseRow(win);
     const glyph = screen.getByTestId("row-pr-glyph");
@@ -1456,17 +1332,15 @@ describe("coarse pointer: rest glyph, rail target, and plain status dot", () => 
     expect(rail.contains(glyph)).toBe(true);
     expect(glyph.className).not.toContain("absolute");
     // Render-gated, not CSS-hidden: no invisible focusable buttons on touch.
-    expect(screen.queryByLabelText("Pin my-shell to a board")).toBeNull();
     expect(screen.queryByLabelText("Kill tab my-shell")).toBeNull();
     // The whole fine-pointer cluster is gone on coarse — the rail owns the
     // row's right edge (an empty hover-armed container would swallow touches).
     expect(container.querySelector("div.absolute.right-2")).toBeNull();
   });
 
-  it("keeps the pin/kill buttons in the DOM under a fine pointer (desktop unchanged)", () => {
+  it("keeps the kill button in the DOM under a fine pointer (desktop unchanged)", () => {
     const win = makeWindow({ windowId: "@0", index: 0, name: "my-shell" });
     renderRowWithIcons(win);
-    expect(screen.getByLabelText("Pin my-shell to a board")).toBeInTheDocument();
     expect(screen.getByLabelText("Kill tab my-shell")).toBeInTheDocument();
   });
 
@@ -1906,14 +1780,12 @@ describe("coarse pointer: rest glyph, rail target, and plain status dot", () => 
         fireEvent.pointerDown(screen.getByTestId("status-rail"), { pointerId: 1, pointerType: "touch" });
       });
       const card = screen.getByTestId("row-flyout-card");
-      // Row order: Change color… → Pin → Kill (no fork — no agent provider).
+      // Row order: Change color… → Kill (no fork — no agent provider).
       const color = screen.getByTestId("row-flyout-color-action");
       expect(color).toHaveTextContent("Change color…");
-      const pin = screen.getByTestId("row-flyout-pin-action");
       const kill = screen.getByTestId("row-flyout-kill-action");
       expect(card.querySelector('[data-testid="row-flyout-actions"]')).toContainElement(color);
-      expect(color.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(pin.compareDocumentPosition(kill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(color.compareDocumentPosition(kill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // Close-then-open handoff: the card closes, the row's combined Label
       // picker opens, and the row was never selected.
       act(() => {

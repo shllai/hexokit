@@ -63,7 +63,6 @@ test.describe("fresh-home-landing demo", () => {
     await page.route("**/api/windows/*/select*", (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
     );
-    await page.route("**/api/boards", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/recovery", (route) => route.fulfill({ json: { offers: [] } }));
     await page.route("**/api/servers", (route) =>
       route.fulfill({

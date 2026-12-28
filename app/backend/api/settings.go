@@ -7,7 +7,6 @@ import (
 
 	"hexokit/internal/settings"
 	"hexokit/internal/telemetry"
-	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 )
 
@@ -72,20 +71,15 @@ func normalizeSettingValue(value any) any {
 // handlePostSettings applies a partial-merge settings patch per Constitution
 // IX: present keys set, absent keys are untouched, null unsets (resets to the
 // registry default). Map keys merge per entry (an entry null unsets that
-// entry); board_order replaces wholesale. The whole body is validated BEFORE
-// anything persists — an unknown key, malformed body, or any per-key
+// entry); validated list keys replace wholesale. The whole body is validated
+// BEFORE anything persists — an unknown key, malformed body, or any per-key
 // validation failure is a 400 with nothing written.
 // POST /api/settings ← {"instance_color": "blue-2", "server_colors": {"dev": "4"}, ...} → 200 {"status": "ok"}
 //
-// Board-order entry validity (tmux.ValidBoardName, duplicates) is checked
-// here, not in internal/settings — settings cannot import tmux (tmux imports
-// settings; a back-reference would be an import cycle). When the patch
-// contains board_order, a successful save broadcasts the new order to every
-// connected SSE client (server-global — see broadcastBoardOrder). When the
-// patch contains auto_name (set or null-unset — null resets to the default
-// off), a successful save re-applies the resulting value to the running hub's
-// auto-name tracker through the same seam initSSEHub seeds from, so the live
-// key takes effect without a restart. When the patch contains gui.enabled
+// When the patch contains auto_name (set or null-unset — null resets to the
+// default off), a successful save re-applies the resulting value to the running
+// hub's auto-name tracker through the same seam initSSEHub seeds from, so the
+// live key takes effect without a restart. When the patch contains gui.enabled
 // (null unsets to the default off), a successful save acts on the rk-gui
 // session — true ⇒ ensure (best-effort: a failure warns and the response is
 // still 200; the stream's reachable/reason fields carry the outcome), false
@@ -105,7 +99,6 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, hasBoardOrder := patch["board_order"]
 	_, hasWhatsNew := patch["announcements.whats_new"]
 	_, hasAutoName := patch["auto_name"]
 	_, hasPRNudge := patch[settings.PRNudgeKey]
@@ -141,12 +134,6 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 		prevOpenAIMCPTunnelID = next.OpenAIMCPTunnelID
 		for _, key := range keys {
 			raw := patch[key]
-			if key == "board_order" {
-				if msg := validateBoardOrderPatch(raw); msg != "" {
-					validationMessage = msg
-					return false, nil
-				}
-			}
 			if err := settings.ApplyValue(next, key, raw); err != nil {
 				validationMessage = key + ": " + err.Error()
 				return false, nil
@@ -167,14 +154,6 @@ func (s *Server) handlePostSettings(w http.ResponseWriter, r *http.Request) {
 
 	if hasWhatsNew {
 		s.refreshAnnouncements(true)
-	}
-
-	// Broadcast the new order to every connected state-socket client
-	// (host-global, so even a zero-attached-server Host tab with only a
-	// metrics subscription hears it).
-	if hasBoardOrder {
-		s.initSSEHub()
-		s.sseHub.broadcastBoardOrder(current.BoardOrder)
 	}
 
 	// Re-apply auto_name to the running hub: the tracker is a read-once
@@ -262,27 +241,4 @@ func (s *Server) handleInitInstanceColor(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"value": value})
-}
-
-// validateBoardOrderPatch checks a board_order patch value's entry names and
-// duplicate-freedom. Returns "" when valid, an error message otherwise.
-func validateBoardOrderPatch(raw json.RawMessage) string {
-	if string(raw) == "null" {
-		return ""
-	}
-	var names []string
-	if err := json.Unmarshal(raw, &names); err != nil {
-		return "board_order: value must be an array or null"
-	}
-	seen := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		if !tmux.ValidBoardName(name) {
-			return "invalid board name: " + name
-		}
-		if _, dup := seen[name]; dup {
-			return "Duplicate board name in order: " + name
-		}
-		seen[name] = struct{}{}
-	}
-	return ""
 }

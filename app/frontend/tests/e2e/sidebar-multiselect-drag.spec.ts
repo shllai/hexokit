@@ -1,25 +1,21 @@
 import { test, expect, type Page } from "@playwright/test";
 import { gotoServerReady, resolveWindow } from "./_ready";
-import { pinWindow, trackPin, unpinAll } from "./_boards";
 import { TMUX_SERVER, createSession, killSession, listWindows } from "./_tmux";
 
 /**
  * Multi-selected sidebar tab drags against the real backend and isolated e2e
  * tmux server. Each test receives newly-created source and destination sessions
- * so a group move, block reorder, or board pin cannot affect another case;
- * afterEach removes both sessions and any registered board pins. The source
+ * so a group move or block reorder cannot affect another case;
+ * afterEach removes both sessions. The source
  * fixture contains five named windows, and the destination contains `keep`.
  * Tests use Playwright's native dragTo on the same draggable treeitem roots a
  * pointer user grabs, with ControlOrMeta clicks establishing the selection.
- * Board setup pins `keep` through the HTTP API solely to make the board row
- * visible; cleanup uses the shared pin registry.
  */
 const STAMP = Date.now();
 const WINDOWS = ["alpha", "bravo", "charlie", "delta", "echo"];
 let sequence = 0;
 let sourceSession = "";
 let destinationSession = "";
-let boardName = "";
 
 function rowKey(windowId: string): string {
   return `${TMUX_SERVER}:${windowId}`;
@@ -53,13 +49,11 @@ test.describe("Sidebar multi-selected tab drag", () => {
     sequence++;
     sourceSession = `e2e-msdrag-src-${STAMP}-${sequence}`;
     destinationSession = `e2e-msdrag-dst-${STAMP}-${sequence}`;
-    boardName = `msdrag-${STAMP}-${sequence}`;
     createSession(sourceSession, { windows: WINDOWS });
     createSession(destinationSession, { windows: ["keep"] });
   });
 
-  test.afterEach(async ({ request }) => {
-    await unpinAll(request);
+  test.afterEach(() => {
     killSession(sourceSession);
     killSession(destinationSession);
   });
@@ -132,40 +126,5 @@ test.describe("Sidebar multi-selected tab drag", () => {
     ).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-window-id"))), {
       timeout: 15_000,
     }).toEqual([ids.bravo, ids.delta, ids.alpha, ids.charlie, ids.echo]);
-  });
-
-  /**
-   * Proves: a board-row drop pins every selected tab and reports one aggregate
-   * toast rather than one toast per tab.
-   *
-   * Steps:
-   * 1. Pin the destination's keep tab to create the board, then open the tree.
-   * 2. Select alpha/bravo and drag alpha onto the board row.
-   * 3. Assert the single `Pinned 2 tabs` toast.
-   * 4. Poll the board API until both selected ids are pinned.
-   */
-  test("set drop on a board row pins every selected tab", async ({ page }) => {
-    test.setTimeout(45_000);
-    const keep = (await resolveWindow(page, TMUX_SERVER, destinationSession, "keep")).windowId;
-    await pinWindow(page.request, boardName, TMUX_SERVER, keep);
-    trackPin({ board: boardName, server: TMUX_SERVER, windowId: keep });
-    await openTree(page);
-    const ids = await sourceIds(page);
-    await selectRows(page, [ids.alpha, ids.bravo]);
-    const boardRow = page.getByText(boardName, { exact: true }).locator("..");
-    await expect(boardRow).toBeVisible();
-
-    await page.locator(`[data-row-key="${rowKey(ids.alpha)}"]`).dragTo(boardRow);
-
-    await expect(page.getByText(`Pinned 2 tabs to ${boardName}`)).toBeVisible({ timeout: 15_000 });
-    for (const id of [ids.alpha, ids.bravo]) {
-      trackPin({ board: boardName, server: TMUX_SERVER, windowId: id });
-    }
-    await expect.poll(async () => {
-      const response = await page.request.get(`/api/boards/${boardName}`);
-      const entries = await response.json() as Array<{ windowId: string }>;
-      const pinned = new Set(entries.map((entry) => entry.windowId));
-      return [ids.alpha, ids.bravo].every((id) => pinned.has(id));
-    }, { timeout: 15_000 }).toBe(true);
   });
 });

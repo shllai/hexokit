@@ -185,11 +185,6 @@ const answerDescription = "Reply to a waiting agent or press one key in its pane
 // prose.
 const awaitDescription = "Block until an agent pane reaches a state, then report the outcome: `report` is a reached `until` state (`idle`, or `waiting` — the agent is asking a question back; answer it with `answer`), or `running` (the timeout expired — nothing failed; call again to keep waiting). With `ready`, wait for a freshly spawned agent's BOOT readiness instead: `ready` (safe to type into; `detail` is `state` or `echo`), `settled` (opaque stable screen observed without typing; inspect with `capture`), `parked` (known login wall; inspect the notice), or `narrow` (the pane is below the 80x20 readiness floor; `detail` carries the WxH geometry — resize or relocate the pane). `until` and `ready` are mutually exclusive. The result also carries `target` (the pane; absent on running) and `elapsed_ms`. The pane dying mid-wait is an operational error with reason `gone`."
 
-// boardDescription overrides `board`'s Cobra help — the family Long is
-// terminal prose; the row description names each action's required inputs and
-// the receipt shapes (docs/specs/mcp.md § New verb families).
-const boardDescription = "List boards and pin/unpin/reorder windows on the cross-server board dashboards; rides the daemon, so xk serve must be up. Actions: `show` lists boards (no `name`) or one board's pinned windows (with `name`); `pin`, `unpin`, and `reorder` mutate and require `name` and `window`. `server` applies to the three mutations and defaults to `default`. `before`/`after` are reorder-only neighbour window ids (@N); passing neither appends. The result is the route body for `show` (a bare JSON array) or a {board, window, orderKey?} receipt for the mutations (orderKey on reorder only)."
-
 // operatorTemplateIDs is the closed template registry's id set, mirrored here
 // because internal/mcp must not import rk/api (the daemon's /mcp route would
 // close an import cycle). cmd/xk's TestOperatorRequestEnumMatchesRegistry pins
@@ -354,30 +349,6 @@ var Table = []Row{
 		Result:      ResultJSON,
 		Annotations: Annotations{},
 		Description: sendDescription,
-	},
-	{
-		// The one action-enum row besides tab_web: the parent path carries the
-		// flags (BuildArgv emits each arg where it sits in Args — flags first
-		// here keeps the historical flags-before-positionals argv), so
-		// -L/--json/--before/--after MUST be persistent on the board command —
-		// defining them on a child fails this drift guard.
-		Tool: "board", Path: "board",
-		Args: []Arg{
-			serverArg,
-			{Name: "before", Flag: "--before", Type: ArgString, Pattern: `^@\d+$`},
-			{Name: "after", Flag: "--after", Type: ArgString, Pattern: `^@\d+$`},
-			{Name: "action", Positional: 1, Type: ArgString, Required: true,
-				Enum:        []string{"show", "pin", "unpin", "reorder"},
-				Description: "show lists boards (no name) or one board's entries (with name); pin/unpin/reorder mutate and require name and window"},
-			{Name: "name", Positional: 2, Type: ArgString, Pattern: `^[A-Za-z0-9_-]{1,32}$`,
-				Description: "Board name; optional for show, required for pin/unpin/reorder"},
-			{Name: "window", Positional: 3, Type: ArgString, Pattern: `^@\d+$`,
-				Description: "The window to pin/unpin/reorder, by window id (@N); required for the three mutations"},
-			jsonLiteral,
-		},
-		Result:      ResultJSON,
-		Annotations: Annotations{}, // mixed read/write tool: no hints
-		Description: boardDescription,
 	},
 	{
 		Tool: "operator_request", Path: "operator request",
@@ -677,7 +648,7 @@ var Table = []Row{
 		Annotations: Annotations{},
 	},
 	{
-		// The board precedent: one row on the parent path, action as positional
+		// One row on the parent path, action as positional
 		// 1, the flags persistent on the parent; window/slot are schema-only and
 		// feed the formatted composite address @N[/web/<slot>]. Per-action
 		// required-ness (target for add, slot for rm/select/mv, to for mv) is

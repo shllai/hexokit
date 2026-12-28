@@ -9,7 +9,6 @@ win=$(tmux -L "$DEMO_TMUX_SERVER" display-message -p -t '=demo:' '#{window_id}')
 
 url=$(hexokit tab url -L "$DEMO_TMUX_SERVER" "$(tmux -L "$DEMO_TMUX_SERVER" display-message -p -t '=demo:' '#{window_id}')") && hexokit tab layout "$url" 'h(tty,web)'
 url=$(hexokit tab url -L "$DEMO_TMUX_SERVER" "$(tmux -L "$DEMO_TMUX_SERVER" display-message -p -t '=demo:' '#{window_id}')") && hexokit tab show "$url"
-url=$(hexokit tab url -L "$DEMO_TMUX_SERVER" "$(tmux -L "$DEMO_TMUX_SERVER" display-message -p -t '=demo:' '#{window_id}')") && hexokit board pin demo "$url"
 win=$(tmux -L "$DEMO_TMUX_SERVER" display-message -p -t '=demo:' '#{window_id}') && hexokit mux capture "${DEMO_TMUX_SERVER}/${win}" --lines 5
 
 rk daemon stop >/dev/null 2>&1

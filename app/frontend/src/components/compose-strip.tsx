@@ -34,7 +34,7 @@ import {
   type TabMentionTrigger,
 } from "@/components/compose-tab-picker";
 import { LinkGlyph } from "@/components/top-bar-icons";
-import { WINDOW_DRAG_MIME } from "@/components/sidebar/boards-section";
+import { WINDOW_DRAG_MIME } from "@/lib/drag-image";
 import { useOptionalSessionContext } from "@/contexts/session-context";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { buildCanonicalTabUrl } from "@/lib/tab-ref";

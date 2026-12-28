@@ -84,11 +84,6 @@ type Settings struct {
 	// (validate.Flair, the single universal vocabulary); reads drop
 	// anything outside it.
 	ServerFlairs map[string]string
-	// BoardOrder is the user-defined display order of board names; rank = slice
-	// index. Boards absent from the list sort after ranked boards, alphabetically
-	// (the sort itself lives at the API layer — this package only persists the
-	// list). nil when no order has been set (legacy files / never reordered).
-	BoardOrder []string
 	// RiffPresets is the USER tier of rk riff presets only: riff preset name → skill
 	// invocation ("" = a bare agent). The built-ins live in BuiltinRiffPresets
 	// (the code tier), not in this map — a user entry matching a built-in's name
@@ -892,14 +887,6 @@ var registry = []registryEntry{
 			validateFlairValue, normalizeFlairValue),
 	},
 	{
-		key: "board_order", kind: "list", def: "[]",
-		desc:     "User-defined board display order; rank = list index.",
-		category: "layout", ui: true, live: true,
-		section: listSection("board_order", func(s *Settings) *[]string { return &s.BoardOrder }),
-		read:    func(s *Settings) any { return s.BoardOrder },
-		apply:   listValue(func(s *Settings) *[]string { return &s.BoardOrder }),
-	},
-	{
 		key: "riff_presets", kind: "map", def: riffPresetsDefaultText,
 		desc:     "Riff preset name → skill invocation for xk riff <name>; a name matching a built-in (discuss, incognito, blank) overrides it, any other name is an addition. Empty value = bare agent.",
 		category: "behavior", ui: false, live: true,
@@ -1334,34 +1321,9 @@ func mapValueChecked(target func(*Settings) *map[string]string, validateName fun
 	}
 }
 
-// listValue builds the apply hook for the list-kind key (board_order): the
-// patch replaces the stored list wholesale (rank = index — every reorder
-// writes the full list so stale names self-heal); top-level null or [] clears.
-// Entry name validity is the API layer's job (see ApplyValue).
-func listValue(target func(*Settings) *[]string) func(*Settings, json.RawMessage) error {
-	return func(s *Settings, raw json.RawMessage) error {
-		if jsonNull(raw) {
-			*target(s) = nil
-			return nil
-		}
-		var names []string
-		if err := json.Unmarshal(raw, &names); err != nil {
-			return fmt.Errorf("value must be an array or null: %w", err)
-		}
-		if len(names) == 0 {
-			*target(s) = nil
-			return nil
-		}
-		out := make([]string, len(names))
-		copy(out, names)
-		*target(s) = out
-		return nil
-	}
-}
-
-// validatedListValue is listValue with strict entry validation and
-// duplicate collapse: one invalid entry rejects the whole patch, so nothing
-// is mutated.
+// validatedListValue builds the apply hook for validated list-kind keys
+// with strict entry validation and duplicate collapse: one invalid entry
+// rejects the whole patch, so nothing is mutated.
 func validatedListValue(target func(*Settings) *[]string, validator func(string) string) func(*Settings, json.RawMessage) error {
 	return func(s *Settings, raw json.RawMessage) error {
 		if jsonNull(raw) {
@@ -1588,26 +1550,6 @@ func SetInstanceName(name *string) error {
 			s.InstanceName = ""
 		} else {
 			s.InstanceName = *name
-		}
-		return true, nil
-	})
-}
-
-// GetBoardOrder returns the user-defined board display order (rank = index), or
-// nil when no order has been set. Mirrors GetServerColor.
-func GetBoardOrder() []string {
-	return Load().BoardOrder
-}
-
-// SetBoardOrder persists the full ordered board-name list, replacing any prior
-// order. A nil/empty slice clears the stored order. Mirrors SetServerColor —
-// every reorder writes the whole list, so staleness self-heals.
-func SetBoardOrder(names []string) error {
-	return Update(func(s *Settings) (bool, error) {
-		if len(names) == 0 {
-			s.BoardOrder = nil
-		} else {
-			s.BoardOrder = names
 		}
 		return true, nil
 	})

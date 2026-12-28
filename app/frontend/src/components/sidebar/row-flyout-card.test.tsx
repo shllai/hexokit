@@ -81,9 +81,6 @@ function Row({
   onOpenInNewWindow,
   onFocusPopout,
   onBringBack,
-  onPinAction,
-  pinned = false,
-  pinnedBoard,
   onKillAction,
   onRowClick,
   operator,
@@ -98,9 +95,6 @@ function Row({
   onOpenInNewWindow?: () => void;
   onFocusPopout?: () => void;
   onBringBack?: () => void;
-  onPinAction?: () => void;
-  pinned?: boolean;
-  pinnedBoard?: string;
   onKillAction?: () => void;
   onRowClick?: () => void;
   operator?: OperatorLoopFacts;
@@ -125,16 +119,6 @@ function Row({
         onOpenInNewWindow={onOpenInNewWindow}
         onFocusPopout={onFocusPopout}
         onBringBack={onBringBack}
-        onPinAction={
-          onPinAction
-            ? () => {
-                close();
-                onPinAction();
-              }
-            : undefined
-        }
-        pinned={pinned}
-        pinnedBoard={pinnedBoard}
         onKillAction={onKillAction}
         operator={operator}
       />
@@ -1091,9 +1075,9 @@ describe("Flyout warm-window delay group (module-scoped)", () => {
 // while the tab's terminal is home, Focus window + Bring back while it is
 // popped out. The consumer decides which handlers to pass.
 describe("popout action rows", () => {
-  it("renders Open in new window before Pin when only the open handler is wired", () => {
+  it("renders Open in new window before Kill when only the open handler is wired", () => {
     const open = vi.fn();
-    render(<Row win={makeWindow({})} onOpenInNewWindow={open} onPinAction={() => {}} onKillAction={() => {}} />);
+    render(<Row win={makeWindow({})} onOpenInNewWindow={open} onKillAction={() => {}} />);
     hoverOpen();
     const row = screen.getByTestId("row-flyout-popout-action");
     expect(row).toHaveTextContent("Open in new window");
@@ -1103,7 +1087,7 @@ describe("popout action rows", () => {
     const order = [...screen.getByTestId("row-flyout-actions").querySelectorAll("button")].map(
       (b) => b.getAttribute("data-testid"),
     );
-    expect(order).toEqual(["row-flyout-popout-action", "row-flyout-pin-action", "row-flyout-kill-action"]);
+    expect(order).toEqual(["row-flyout-popout-action", "row-flyout-kill-action"]);
     fireEvent.click(row);
     expect(open).toHaveBeenCalledTimes(1);
   });
@@ -1129,50 +1113,27 @@ describe("popout action rows", () => {
   });
 });
 
-describe("Pin/Kill action rows (ys3q)", () => {
-  it("renders both action rows when handlers are wired, none when they are not", () => {
-    render(<Row win={makeWindow({})} onPinAction={() => {}} onKillAction={() => {}} />);
+describe("Kill & action row order (ys3q)", () => {
+  it("renders Kill action row when handler is wired, none when not", () => {
+    render(<Row win={makeWindow({})} onKillAction={() => {}} />);
     hoverOpen();
-    expect(screen.getByTestId("row-flyout-pin-action")).toHaveTextContent("Pin to board…");
-    expect(screen.getByTestId("row-flyout-pin-action")).toHaveTextContent("not pinned");
     expect(screen.getByTestId("row-flyout-kill-action")).toHaveTextContent("Kill tab");
     expect(screen.getByTestId("row-flyout-kill-action")).toHaveTextContent("confirms first");
-    // Optional-handler gating covers the Change color… row too: no color seam
-    // wired ⇒ no row (and no throw).
     expect(screen.queryByTestId("row-flyout-color-action")).toBeNull();
 
     cleanup();
     render(<Row win={makeWindow({})} />);
     hoverOpen();
-    expect(screen.queryByTestId("row-flyout-pin-action")).toBeNull();
     expect(screen.queryByTestId("row-flyout-kill-action")).toBeNull();
-    // No handlers at all ⇒ the sectioned container itself is absent (no lone
-    // top border under the freshness line).
     expect(screen.queryByTestId("row-flyout-actions")).toBeNull();
   });
 
-  it("the Pin row's sub-hint reflects the pinned state (board name, bare pinned, not pinned)", () => {
-    render(<Row win={makeWindow({})} onPinAction={() => {}} pinned pinnedBoard="work" />);
-    hoverOpen();
-    const pin = screen.getByTestId("row-flyout-pin-action");
-    expect(pin).toHaveTextContent("Pin to board…");
-    expect(pin).toHaveTextContent("work");
-
-    cleanup();
-    // Pinned without a known board degrades to a bare pinned wording.
-    render(<Row win={makeWindow({})} onPinAction={() => {}} pinned />);
-    hoverOpen();
-    expect(screen.getByTestId("row-flyout-pin-action")).toHaveTextContent("pinned");
-    expect(screen.getByTestId("row-flyout-pin-action")).not.toHaveTextContent("undefined");
-  });
-
-  it("rows render in the fixed change-color → fork → pin → kill order with the sectioned-list geometry", () => {
+  it("rows render in the fixed change-color → fork → kill order with the sectioned-list geometry", () => {
     render(
       <Row
         win={makeWindow({ agentCanFork: true })}
         onChangeColorAction={() => {}}
         onFork={() => Promise.resolve()}
-        onPinAction={() => {}}
         onKillAction={() => {}}
       />,
     );
@@ -1182,11 +1143,9 @@ describe("Pin/Kill action rows (ys3q)", () => {
     const color = screen.getByTestId("row-flyout-color-action");
     expect(color).toHaveTextContent("Change color…");
     const fork = screen.getByTestId("row-flyout-fork-action");
-    const pin = screen.getByTestId("row-flyout-pin-action");
     const kill = screen.getByTestId("row-flyout-kill-action");
     expect(color.compareDocumentPosition(fork) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(fork.compareDocumentPosition(pin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(pin.compareDocumentPosition(kill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fork.compareDocumentPosition(kill) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // One section with hairlines between its rows; touch height on coarse,
     // ~28px on fine pointers. This fixture has no change and no PR, so the
     // section is flush against the title bar and carries no top border of its
@@ -1194,9 +1153,8 @@ describe("Pin/Kill action rows (ys3q)", () => {
     const section = fork.parentElement!;
     expect(section.className).toContain("divide-y");
     expect(section).toContainElement(color);
-    expect(section).toContainElement(pin);
     expect(section).toContainElement(kill);
-    for (const row of [color, fork, pin, kill]) {
+    for (const row of [color, fork, kill]) {
       expect(row.className).toContain("min-h-[28px]");
       expect(row.className).toContain("coarse:min-h-[36px]");
     }
@@ -1218,21 +1176,6 @@ describe("Pin/Kill action rows (ys3q)", () => {
     // The card does not close on kill — the KillDialog confirm path takes over.
     expect(screen.getByTestId("row-flyout-card")).toBeInTheDocument();
   });
-
-  it("pin closes the card first, then hands off to the popover opener (never selects the row)", () => {
-    const onPinAction = vi.fn();
-    const onRowClick = vi.fn();
-    render(<Row win={makeWindow({})} onPinAction={onPinAction} onRowClick={onRowClick} />);
-    hoverOpen();
-    expect(screen.getByTestId("row-flyout-card")).toBeInTheDocument();
-
-    act(() => {
-      fireEvent.click(screen.getByTestId("row-flyout-pin-action"));
-    });
-    expect(onPinAction).toHaveBeenCalledTimes(1);
-    expect(onRowClick).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("row-flyout-card")).toBeNull();
-  });
 });
 
 describe("flyout card elevation + action tray", () => {
@@ -1246,7 +1189,7 @@ describe("flyout card elevation + action tray", () => {
   });
 
   it("the action list is an inset tray reaching the card's bottom edge", () => {
-    render(<Row win={makeWindow({})} onPinAction={() => {}} />);
+    render(<Row win={makeWindow({})} onChangeColorAction={() => {}} />);
     hoverOpen();
     const tray = screen.getByTestId("row-flyout-actions");
     expect(tray.className).toContain("bg-bg-inset");
@@ -1259,7 +1202,7 @@ describe("flyout card elevation + action tray", () => {
   // nothing in it. `flush` pulls the tray up over that space, and drops its
   // own border-t so the title bar's border-b is the single divider.
   it("a body-less card butts the tray against the title bar with one divider", () => {
-    render(<Row win={makeWindow({})} onPinAction={() => {}} />);
+    render(<Row win={makeWindow({})} onChangeColorAction={() => {}} />);
     hoverOpen();
     const tray = screen.getByTestId("row-flyout-actions");
     expect(tray.className).toContain("-mt-1.5");
@@ -1271,7 +1214,7 @@ describe("flyout card elevation + action tray", () => {
     render(
       <Row
         win={makeWindow({ fabChange: "260817-kabi-hover-card-change-only", fabStage: "review" })}
-        onPinAction={() => {}}
+        onChangeColorAction={() => {}}
       />,
     );
     hoverOpen();
@@ -1285,25 +1228,25 @@ describe("flyout card elevation + action tray", () => {
     render(
       <Row
         win={makeWindow({ agentCanFork: true })}
+        onChangeColorAction={() => {}}
         onFork={() => Promise.resolve()}
-        onPinAction={() => {}}
         onKillAction={() => {}}
       />,
     );
     hoverOpen();
-    const pin = screen.getByTestId("row-flyout-pin-action");
+    const color = screen.getByTestId("row-flyout-color-action");
     const kill = screen.getByTestId("row-flyout-kill-action");
     const fork = screen.getByTestId("row-flyout-fork-action");
     // The rail geometry is colorless and width-neutral: pl-1.5 (6px) plus the
     // 2px border restores the prior 8px inset, so labels never shift on hover.
-    for (const row of [pin, kill, fork]) {
+    for (const row of [color, kill, fork]) {
       expect(row.className).toContain("text-text-primary");
       expect(row.className).toContain("border-l-2");
       expect(row.className).toContain("border-l-transparent");
       expect(row.className).toContain("pl-1.5");
     }
-    expect(pin.className).toContain("hover:border-l-accent-green");
-    expect(pin.className).not.toContain("hover:border-l-signal-red");
+    expect(color.className).toContain("hover:border-l-accent-green");
+    expect(color.className).not.toContain("hover:border-l-signal-red");
     expect(kill.className).toContain("hover:border-l-signal-red");
     expect(kill.className).not.toContain("hover:border-l-accent-green");
     // Fork builds its own className, so it carries the rail directly — with a
@@ -1313,10 +1256,10 @@ describe("flyout card elevation + action tray", () => {
   });
 
   it("the per-action sub-hint stays secondary but is no longer dimmed", () => {
-    render(<Row win={makeWindow({})} onPinAction={() => {}} />);
+    render(<Row win={makeWindow({})} onKillAction={() => {}} />);
     hoverOpen();
-    const hint = Array.from(screen.getByTestId("row-flyout-pin-action").querySelectorAll("span")).find(
-      (s) => s.textContent === "not pinned",
+    const hint = Array.from(screen.getByTestId("row-flyout-kill-action").querySelectorAll("span")).find(
+      (s) => s.textContent === "confirms first",
     )!;
     expect(hint.className).toContain("text-text-secondary");
     expect(hint.className).not.toContain("opacity-60");

@@ -258,7 +258,7 @@ test("Open in and per-tile controls survive layout changes", async ({ page }) =>
 });
 
 /**
- * Proves: Row 1 remains anchored across terminal, workspace, board, and host
+ * Proves: Row 1 remains anchored across terminal, workspace, and host
  * routes with identical left-to-right control order, `[⬡]` appears when the
  * sidebar closes, and expanding/collapsing StatusBar via `›`/`‹` keeps
  * `SectionRail` pixel-locked (`ΔY = 0px`, `ΔX = 0px`) with zero left-panel
@@ -269,8 +269,8 @@ test("Open in and per-tile controls survive layout changes", async ({ page }) =>
  *    assert zero vertical or horizontal shift (`|ΔY| <= 1`, `|ΔX| <= 1`), and verify
  *    persistence across reload.
  * 3. Collapse the sidebar to verify left-aligned `‹` on StatusBar and `Gear → Refresh → ⋮`
- *    order in Row 1, collapse StatusBar, then verify Workspace, Board, and Host `/`
- *    Row 1 portals (`[+ Group]` / `[+ Workspace]` and no sidebar toggle on `/`).
+ *    order in Row 1, collapse StatusBar, then verify Workspace and Host `/`
+ *    Row 1 portals (`[+ New]` / `[+ Workspace]` and no sidebar toggle on `/`).
  */
 test("Row 1 stays persistent across routes and StatusBar expands/collapses via › and ‹ with zero rail shift", async ({ page }) => {
   test.setTimeout(45_000);
@@ -294,6 +294,7 @@ test("Row 1 stays persistent across routes and StatusBar expands/collapses via �
 
   await page.reload();
   await expect(page.getByTestId("status-bar")).toBeVisible({ timeout: READY_TIMEOUT });
+  await expect(heading(page)).toBeVisible({ timeout: READY_TIMEOUT });
 
   // Collapse sidebar while StatusBar is expanded -> left-aligned ‹ on StatusBar and Gear → Refresh → ⋮.
   await strip.getByRole("button", { name: "Toggle navigation" }).click();
@@ -316,13 +317,8 @@ test("Row 1 stays persistent across routes and StatusBar expands/collapses via �
   await page.getByRole("button", { name: "Collapse status bar" }).click();
   await expect(page.getByTestId("status-bar")).toHaveCount(0);
 
-  // Workspace, Board, and Host / routes all keep Row 1 at 32px.
+  // Workspace and Host / routes keep Row 1 at 32px.
   await page.goto(`/${TMUX_SERVER}`);
-  await expect(strip).toHaveCSS("height", "32px");
-  await expect(strip.getByTestId("new-split-caret")).toHaveText("+ New");
-  await expect(page.locator("header")).toHaveCSS("height", "36px");
-
-  await page.goto("/board/review");
   await expect(strip).toHaveCSS("height", "32px");
   await expect(strip.getByTestId("new-split-caret")).toHaveText("+ New");
   await expect(page.locator("header")).toHaveCSS("height", "36px");

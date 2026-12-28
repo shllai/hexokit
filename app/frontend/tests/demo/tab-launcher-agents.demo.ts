@@ -77,9 +77,6 @@ async function mockBackend(page: Page): Promise<string[]> {
       body: JSON.stringify([{ name: SERVER, sessionCount: 1 }]),
     }),
   );
-  await page.route("**/api/boards", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
-  );
 
   const windows = AGENT_TABS.map((tab) => ({
     windowId: tab.id,

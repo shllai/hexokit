@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -625,14 +626,10 @@ const (
 	WindowActivityIdle   = "idle"
 	// listDelim is the tab delimiter used in tmux format strings.
 	listDelim = "\t"
-	// PinSessionPrefix is the reserved name prefix for run-kit's single-window
-	// board pin-sessions. Each pinned window is LINKED into its own session named
-	// `_rk-pin-<windowDigits>` (the window's `@N` id with the `@` stripped, since
-	// tmux session names disallow `@`) — the window stays a member of its home
-	// session too (dual membership). Sessions matching this prefix are filtered
-	// out of user-facing session lists — a board is the set of pin-sessions
-	// sharing an `@rk_ses_pin_board` value, not a session itself. Pin-sessions are
-	// persistent across rk restarts (Constitution VI); there is no startup sweep.
+	// PinSessionPrefix is the legacy reserved name prefix for retired
+	// single-window board pin-sessions (`_rk-pin-<windowDigits>`). Kept so
+	// IsHiddenLinkSession continues filtering pre-upgrade pin-sessions from
+	// user-facing session lists.
 	PinSessionPrefix = "_rk-pin-"
 	// IsoSessionPrefix is the reserved name prefix for run-kit's single-window
 	// isolated relay sessions: `_rk-iso-<windowDigits>` (the window's `@N` id
@@ -641,9 +638,9 @@ const (
 	// (created on demand, the window LINKED in — it stays a member of its home
 	// session too) so the stream gets an independent active-window pointer
 	// without touching home's. Sessions matching this prefix are filtered out
-	// of user-facing session lists exactly like pin-sessions. Lifecycle is
-	// tmux-side: the attach argv chains `destroy-unattached on`, so tmux reaps
-	// the session when its last client leaves.
+	// of user-facing session lists. Lifecycle is tmux-side: the attach argv
+	// chains `destroy-unattached on`, so tmux reaps the session when its last
+	// client leaves.
 	IsoSessionPrefix = "_rk-iso-"
 	// ControlAnchorSessionName is the literal name of the hidden anchor session
 	// created by the tmuxctl package on tmux servers that have zero user
@@ -653,7 +650,7 @@ const (
 	ControlAnchorSessionName = "_rk-ctl"
 	// OperatorSessionName is the literal name of the per-server session an
 	// operator window (RoleOption "operator") is physically MOVED into on role-set
-	// (single membership — unlike the link-based pin-sessions). It is never
+	// (single membership — unlike link-based relay sessions). It is never
 	// name-skipped in parseSessions: the payload nests windows under sessions,
 	// so a parse-level skip would erase the pinned operator row's data source.
 	// User-facing surfaces hide it by content instead — sessions.FetchSessions
@@ -663,30 +660,54 @@ const (
 	ConductorSessionName = "_rk-conductor"
 )
 
-// PinSessionName derives the single-window pin-session name for a window id by
-// stripping the leading `@` (tmux session names disallow `@`): `@42` →
-// `_rk-pin-42`. Returns ("", false) for an invalid window id. The mapping is
-// pure and reversible (see WindowIDFromPinSession), so membership needs no
-// name→id lookup table.
-func PinSessionName(windowID string) (string, bool) {
-	if !ValidWindowID(windowID) {
-		return "", false
-	}
-	return PinSessionPrefix + windowID[1:], true
+var windowIDPattern = regexp.MustCompile(`^@\d+$`)
+
+// ValidWindowID reports whether id matches tmux's `#{window_id}` form (`@<digits>`).
+func ValidWindowID(id string) bool {
+	return windowIDPattern.MatchString(id)
 }
 
-// WindowIDFromPinSession is the inverse of PinSessionName: `_rk-pin-42` → `@42`.
-// Returns ("", false) when name lacks the prefix or the recovered id is not a
-// valid `@<digits>` window id.
-func WindowIDFromPinSession(name string) (string, bool) {
-	if !strings.HasPrefix(name, PinSessionPrefix) {
-		return "", false
+// isAbsentOption returns true when err is one of the operational tmux states
+// that map to "no entries" rather than a real error: option unset, no server
+// running, or socket not connectable.
+func isAbsentOption(err error) bool {
+	if err == nil {
+		return false
 	}
-	id := "@" + strings.TrimPrefix(name, PinSessionPrefix)
-	if !ValidWindowID(id) {
-		return "", false
+	msg := err.Error()
+	return strings.Contains(msg, "invalid option") ||
+		strings.Contains(msg, "unknown option") ||
+		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "failed to connect")
+}
+
+// showSessionOption reads a single session-scoped user option from a session,
+// returning "" (no error) when the option is unset or the server is
+// unreachable. Other failures propagate.
+func showSessionOption(ctx context.Context, server, session, option string) (string, error) {
+	out, err := tmuxExecRawServer(ctx, server, "show-options", "-v", "-t", ExactSessionTarget(session), option)
+	if err != nil {
+		if isAbsentOption(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read %s on %s/%s: %w", option, server, session, err)
 	}
-	return id, true
+	return strings.TrimSpace(out), nil
+}
+
+// setSessionOption sets a session-scoped user option on a session. The value
+// is validated by the caller and passed as a discrete arg (no shell string,
+// constitution §I).
+func setSessionOption(ctx context.Context, server, session, option, value string) error {
+	_, err := tmuxExecRawServer(ctx, server, "set-option", "-t", ExactSessionTarget(session), option, value)
+	return err
+}
+
+// unsetSessionOption removes a session-scoped user option from a session.
+// Mirrors setSessionOption.
+func unsetSessionOption(ctx context.Context, server, session, option string) error {
+	_, err := tmuxExecRawServer(ctx, server, "set-option", "-u", "-t", ExactSessionTarget(session), option)
+	return err
 }
 
 // IsoSessionName derives the single-window isolated relay session name for a
@@ -716,11 +737,11 @@ func WindowIDFromIsoSession(name string) (string, bool) {
 }
 
 // IsHiddenLinkSession reports whether name is one of run-kit's single-window
-// link-target sessions (a board pin-session or an isolated relay session) —
-// rk-internal attach targets that are never user-facing session owners. Every
-// site that treats pin-sessions as "not a user-facing owner" (session lists,
-// layout snapshots, home-session resolution) keys on this one predicate so the
-// two kinds can never drift apart.
+// link-target sessions (an isolated relay session or legacy `_rk-pin-*`
+// session) — rk-internal attach targets that are never user-facing session
+// owners. Every site that treats link sessions as "not a user-facing owner"
+// (session lists, layout snapshots, home-session resolution) keys on this one
+// predicate.
 func IsHiddenLinkSession(name string) bool {
 	return strings.HasPrefix(name, PinSessionPrefix) || strings.HasPrefix(name, IsoSessionPrefix)
 }
@@ -1907,30 +1928,6 @@ func parseSessions(lines []string) []SessionInfo {
 		}
 	}
 	return sessions
-}
-
-// ListPinSessionNames returns every `_rk-pin-*` session name on the given
-// server. Board membership is derived from these single-window pin-sessions and
-// their session vars (`@rk_ses_pin_board`/`@rk_ses_pin_home`/`@rk_ses_pin_order`). Returns nil
-// (no error) if the server is not running. Read-only.
-func ListPinSessionNames(ctx context.Context, server string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, TmuxTimeout)
-	defer cancel()
-
-	lines, err := tmuxExecServer(ctx, server, "list-sessions", "-F", "#{session_name}")
-	if err != nil {
-		if containsServerGoneText(err.Error()) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var pins []string
-	for _, name := range lines {
-		if strings.HasPrefix(name, PinSessionPrefix) {
-			pins = append(pins, name)
-		}
-	}
-	return pins, nil
 }
 
 // Keep older rows without status or active window information visible in full.
@@ -3130,12 +3127,12 @@ func CreateSessionWithCommandID(name string, cwd string, server string, cmdArgv 
 }
 
 // ServerBirthDir returns the working directory every rk-birthed tmux server
-// (and rk-created pin-session) is anchored to: the operator's home directory,
+// is anchored to: the operator's home directory,
 // falling back to "/" when the home cannot be resolved. "/" always exists and
 // can never dangle — mirroring tmux ≤ 3.6a's own child-side fallback chain
 // (target → $HOME → /). $HOME is what a login-shell-started tmux would give,
 // so it is the least-surprising stable anchor. Shared by CreateSession,
-// board.go's pin-session create, daemon.startSession, and
+// iso.go's link-session create, daemon.startSession, and
 // tmuxctl.createAnchor.
 func ServerBirthDir() string {
 	home, err := os.UserHomeDir()
@@ -3765,8 +3762,8 @@ func hasSessionArgv(prefix []string, session string) []string {
 }
 
 // newDetachedSessionArgv composes the detached-create argv for prefix. The
-// `-c` anchors session_path on an already-live server (session-path hygiene —
-// the board.go pin-session precedent), distinct from a server-birth cmd.Dir
+// `-c` anchors session_path on an already-live server (session-path hygiene),
+// distinct from a server-birth cmd.Dir
 // override. Pure so the argv composition is unit-testable without a live server.
 func newDetachedSessionArgv(prefix []string, session, cwd string) []string {
 	return append(append([]string{}, prefix...), "new-session", "-d", "-s", session, "-c", cwd)
@@ -3845,7 +3842,7 @@ func windowSessionPrefix(ctx context.Context, prefix []string, windowID string) 
 // contract). When the operator session must be created it is born with a
 // placeholder window (new-session always starts one); the placeholder is
 // captured and killed after the move so the session ends holding exactly the
-// promoted window (the board.go pin-session precedent). A pre-existing
+// promoted window. A pre-existing
 // operator session (e.g. user-created, foreign windows) is adopted as-is — no
 // placeholder is removed. A window already in the operator session is a no-op
 // — tmux refuses a same-session move, so the membership probe keeps a repeated
@@ -4278,7 +4275,7 @@ func SendEnterToPaneCtx(ctx context.Context, paneID string, server string) error
 
 // SetSessionColor sets the SessionColorOption user option on a session. The
 // value is a color-value descriptor ("4" / "1+3"), validated by the caller
-// before it reaches the shared setSessionOption (board.go), which passes it as
+// before it reaches the shared setSessionOption, which passes it as
 // a discrete arg (no shell string) so a '+' in a blend value is safe
 // (constitution §I).
 // Uses a distinct name from window ColorOption to avoid tmux option inheritance.
@@ -4564,8 +4561,7 @@ func capturePaneArgs(paneID string, lines int, escape bool) []string {
 // literal lives; the tmuxctl supervisor (resurrection guard) consumes it.
 //
 // It is intentionally NOT applied in ListServers nor in the /api/servers
-// handler — internal consumers (board.go in particular) iterate every real
-// tmux server, and /api/servers surfaces every server so the operator sees
+// handler — /api/servers surfaces every server so the operator sees
 // exactly what `rk mux reap` will reap.
 func IsTestServerName(name string) bool {
 	return strings.HasPrefix(name, "rk-test-")
@@ -4803,10 +4799,8 @@ func ServerAllowed(name string) bool {
 //
 // When the RK_SERVER_ALLOWLIST env var is set, the live-server list is further
 // narrowed to names that prefix-match the allowlist (see matchesServerAllowlist).
-// The filter lives HERE, not solely in the /api/servers handler, because the
-// board route attaches servers from two distinct ListServers-rooted paths
-// (GET /api/servers and the internal board.go board-entry enumeration); filtering
-// only the handler would leave board enumeration unscoped. Production leaves the
+// The filter lives HERE, not solely in the /api/servers handler, so every
+// ListServers-rooted caller observes the same narrowed server set. Production leaves the
 // var UNSET, so this branch is a no-op there and the "surface every server"
 // contract (see IsTestServerName / tmux.go:1332) is preserved byte-for-byte.
 func ListServers(ctx context.Context) ([]string, error) {
