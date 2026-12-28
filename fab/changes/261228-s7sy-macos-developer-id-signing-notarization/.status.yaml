@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-28T22:08:24Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T22:13:37Z", first_started_at: "2026-12-28T22:08:24Z", active_s: 313}
     review: {started_at: "2026-12-28T22:13:37Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T22:19:51Z", first_started_at: "2026-12-28T22:13:37Z", active_s: 374}
     hydrate: {started_at: "2026-12-28T22:19:51Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T22:21:33Z", first_started_at: "2026-12-28T22:19:51Z", active_s: 102}
-    ship: {started_at: "2026-12-28T22:21:33Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T22:21:33Z"}
-prs: []
+    ship: {started_at: "2026-12-28T22:21:33Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T22:22:30Z", first_started_at: "2026-12-28T22:21:33Z", active_s: 57}
+prs:
+    - https://github.com/shllai/hexokit/pull/1561
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 844
-    deleted: 25
-    net: 819
+    added: 883
+    deleted: 47
+    net: 836
     excluding:
         added: 405
         deleted: 25
@@ -50,9 +51,9 @@ true_impact:
         added: 172
         deleted: 0
         net: 172
-    computed_at: "2026-12-28T22:21:33Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-28T22:22:30Z"
+    computed_at_stage: ship
 summary: Add conditional macOS Developer ID signing, Hardened Runtime entitlements, notarization, and stapling for desktop DMGs
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-28T22:21:33Z
+last_updated: 2026-12-28T22:22:30Z
