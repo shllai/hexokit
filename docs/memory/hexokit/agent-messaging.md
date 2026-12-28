@@ -553,7 +553,7 @@ a query against a server, does NOT call `muxRejectInheritedServerFlag`.
 Enumeration reuses `tmux.ListSessions` + `tmux.ListWindows` (whose panes already
 carry the reconciled agent-state value via the `paneFormat` new-wins dual-read —
 see [agent-state](/hexokit/agent-state.md)) through the `parseSessions` chokepoint,
-so `_rk-pin-*` pin-sessions, `_rk-iso-*` isolated relay sessions and the `_rk-ctl`
+so legacy `_rk-pin-*` sessions, `_rk-iso-*` isolated relay sessions and the `_rk-ctl`
 anchor contribute no rows and a pinned or isolated window lists exactly once, via its home
 session. Rows carry **substrate
 facts only** — no change/stage/display-state keys (choreography enrichment is
@@ -625,7 +625,8 @@ server — one row per session, no positional target (an enumeration query like
 `role`, `attached`, `windows`, `path`, `grouped` — substrate facts only. The
 role derives from the session NAME at request time via `tmux.SessionRole`
 (never a stamped option): `user`, or the infrastructure kinds `pin`
-(`_rk-pin-*`), `iso` (`_rk-iso-*`), `control` (`_rk-ctl`), `operator` (`_rk-operator`), and
+`iso` (`_rk-iso-*`), `control` (`_rk-ctl`), `operator` (`_rk-operator`), and
+`reserved` (any other `_rk-*` name, including legacy `_rk-pin-*` sessions — see
 `reserved` (any other `_rk-*` name — see
 [tmux-sessions](/hexokit/tmux-sessions.md) § Session Role Taxonomy). The
 default listing is `role: user` rows only — the spawn-candidate set that external
@@ -968,8 +969,8 @@ artifacts (contradicts Constitution II and status-pyramid.md).
 
 ### `panes` enumerates the `parseSessions`-filtered view
 **Decision**: `xk mux panes` lists the same filtered view the dashboard shows —
-`_rk-pin-*` pin-sessions, `_rk-iso-*` isolated relay sessions and the `_rk-ctl`
-anchor are skipped, and a dual-membership (pinned/isolated) window appears once, via its home session.
+legacy `_rk-pin-*` sessions, `_rk-iso-*` isolated relay sessions and the `_rk-ctl`
+anchor are skipped, and a dual-membership (isolated) window appears once, via its home session.
 **Why**: matches the dashboard's user-facing truth and avoids duplicate rows
 for pinned windows; an enrichment consumer wants one row per real pane.
 **Rejected**: raw unfiltered enumeration (duplicates pinned windows, leaks

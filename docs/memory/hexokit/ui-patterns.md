@@ -13,7 +13,6 @@ Do not add content here — write to the topic file instead.
 | URL Structure, Session Tiles, Shell Grid Layout, Live Safe-Name Conversion, Session Creation Pattern, Instance Display Name, Session-to-Project Mapping, Activity Status | [ui/routes-and-shell](/hexokit/ui/routes-and-shell.md) |
 | PR Status, Status Dot, Row-hover register flyout, Tooltips, Attention Surfacing | [ui/status-signals](/hexokit/ui/status-signals.md) |
 | Window Views (Lens Model), Surface Layout, Surface Toggles, Web Tile, Code Surface | [ui/lenses-and-layout](/hexokit/ui/lenses-and-layout.md) |
-| Boards View (pinning, board page, palette actions, hooks) | [ui/boards](/hexokit/ui/boards.md) |
 | Notifications (Web Push), Update Notification | [ui/updates-and-notifications](/hexokit/ui/updates-and-notifications.md) |
 | Chrome (Top Bar), Open split-button, Breadcrumb Dropdowns, Window Heading, Desktop-Shell Titlebar Strip + Waiting Badge Reporter | [ui/top-bar](/hexokit/ui/top-bar.md) |
 | Sidebar (rows, Render Performance, Keyboard Navigation, multi-select, panels, zones, kill controls) | [ui/sidebar](/hexokit/ui/sidebar.md) |

@@ -781,9 +781,9 @@ The `agentState` three-state value is a first-class UI input across every surfac
   rest glyph (§ Window rows).
 - **Unified `run` register and status-bar `agt` segment**: the PANE panel's `run` register (`getRunLine`) renders `<cli> · <agentState [duration]>` when `agentState` is present (falling back to `<cmd> · <flowing | idle dur>` on plain shell panes), and the status bar's `agt` segment (`getAgentLine`) renders compact `<agentState [duration]>`. (261212-12r9)
 - **Attention rollups + nav**: `waiting` counts propagate as `WaitingBadge` chips
-  (session row, Host-page server tile, board header, and — since
+  (session row, Host-page server tile, and — since
   `260708-4li7-sidebar-server-tile-waiting-badge` — the sidebar SERVER-panel
-  server tile, the fourth badge surface), a pulsing board-pane seam, and the
+  server tile, the third badge surface) and the
   `Agent: Next waiting` command-palette navigation (§ Attention Surfacing). See
   [ui/status-signals](/hexokit/ui/status-signals.md) § Attention Surfacing for the surface
   list and the sidebar tile's inline-flex placement (distinct from the Host-page

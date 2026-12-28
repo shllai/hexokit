@@ -856,7 +856,7 @@ The `xk gui` family (`gui.go` + `gui_supervise.go` + `gui_exec.go` + `gui_shot.g
 - **Principle 9: outcome lines and the status document are data; hints are errors.** `on`'s outcome lines (`started (<bin> :N)` / `already running` / the daemon-down and no-backend lines), `off`'s `gui off` confirmation, `restart`'s `restarted (<bin> :N)`, `env`'s two `export` lines, `status`'s human line / `--json` document, `exec --detach`'s `started <pid> on :N` line, `shot`'s absolute PNG path, `launch`'s `started <name> (pid <pid>) on :N` line, `wm --list`'s candidate table (the pickers' `NAME LABEL KIND INSTALLED HINT` derivation), and `wm --list --json`'s `wm_candidates` array are each the verb's one bounded stdout datum (Dataf via the sink, surviving `--quiet`; `--list` is read-only — LookPath only, no settings write, no tmux); a foreground `exec` replaces the process, so the command's own output contract applies. The WM chatter after `on`/`restart` (`  window manager: <wm>` or the two-line bare-display install hint) is `Notef` on stderr, so `--quiet` and scripts keep the one-line datum. The `off` refusal (`re-run with --yes`), the disabled/not-running hints, the macOS refusals, `not found on PATH`, `launch`'s ladder-miss install line, and `aborted` ride stderr with non-zero exits.
 - **Exit-code convention (P4)**: 0 success (including the daemon-down `xk gui on` and every `status` state — state, not verdict), 1 operational (refusals without `--yes` on a non-tty, declined confirms, disabled/daemon-down `restart`, `env`/`exec`/`shot`/`launch` when off or not running, the macOS refusals, an unknown program, a failed or missing screenshot tool, a `launch` ladder miss or start failure), 2 usage (arg-count violations via the family's `usageArgs` re-wrap — root's central wrap loop covers only `rootCmd`'s direct children — including `exec` with no command word and `launch` with a role outside `terminal`/`browser`; `wm`'s `--json` without `--list`, `--list` with a positional argument, and `--list` combined with `--restart`/`--force` go through the CLI-local `usageError`).
 - **The `skill` standard covers the `gui` topic page** — canonical `docs/site/skill/gui.md` (≤150 lines), synced to the embedded copy by `scripts/sync-skill.sh`, drift-guarded and budget-tested by the shared `TestSkillTopics*` tables, and registered as `skillTopics["gui"]` so the `Topics:` help line and `xk skill topics` enumerate it; the page teaches `xk gui launch` (the allowlisted launcher) and the seeded profile directory beside `exec`/`shot`, and the core bundle carries the topic-index line plus one capability row for `xk gui exec <cmd…>` / `xk gui shot [--out f.png]` (gated on the user's `gui.enabled` switch). (bbv1) (2jl3)
-- **readme-extraction: the README and docs/site carry the GUI surface.** The README's `## GUI — the host's desktop in a tile` section (between the boards section and the phone section) links `docs/site/gui.md` naturally, and § Command reference carries a `xk gui` row; `docs/site/gui.md` is the human GUI guide (the boards/notifications guide shape — H1, the absolute back-link to the README, ten sections from *What it is* to *Troubleshooting*) and names only commands present in `xk help-dump`; `docs/site/install.md` § Prerequisites carries the optional-GUI bullet (`tigervnc-standalone-server icewm` on Debian/Ubuntu) with a relative `gui.md` link. Links between `docs/site` pages are relative; anything leaving the published set is an absolute `https://github.com/shllai/hexokit/blob/main/…` URL. (91px, 6xt7)
+- **readme-extraction: the README and docs/site carry the GUI surface.** The README's `## GUI — the host's desktop in a tile` section (between the Plans/Grid sections and the phone section) links `docs/site/gui.md` naturally, and § Command reference carries a `xk gui` row; `docs/site/gui.md` is the human GUI guide (the notifications guide shape — H1, the absolute back-link to the README, ten sections from *What it is* to *Troubleshooting*) and names only commands present in `xk help-dump`; `docs/site/install.md` § Prerequisites carries the optional-GUI bullet (`tigervnc-standalone-server icewm` on Debian/Ubuntu) with a relative `gui.md` link. Links between `docs/site` pages are relative; anything leaving the published set is an absolute `https://github.com/shllai/hexokit/blob/main/…` URL. (91px, 6xt7)
 
 The `xk mcp` command family serves MCP over stdio and exposes an HTTP client.
 See [the MCP contract](/hexokit/mcp.md) and [the CLI command table](/hexokit/architecture/cli.md).
@@ -892,42 +892,7 @@ same two checks by inheritance: the cobra tree walk publishes the flag via
 `UsageString` with no help-dump change, and stdout stays one data line (the
 endpoint) with empty stderr. (260911-cl9j-mcp-http-route)
 
-The `xk board` family (`board.go` + `board_test.go` — four members: `show`,
-`pin`, `unpin`, `reorder`; the subsystem contract in
-[cli](/hexokit/architecture/cli.md) § CLI Subcommands, `board` row) is the
-twenty-fourth surface measured against the same checks (260911-u49l-rk-board-verb):
-
-- **help-dump: the family tree dumps.** `boardCmd` is registered
-  unconditionally on `rootCmd` (`root.go`'s `init()`, immediately after
-  `tabCmd`) and the parent plus all four children carry `Short`/`Long` blocks,
-  so the cobra tree walk publishes the `board` node with its
-  `show`/`pin`/`unpin`/`reorder` leaves with no help-dump code change; nothing
-  about the family is build- or host-conditional (the daemon-down refusal is a
-  run-time operational outcome, not a registration condition).
-- **Principle 9: every member prints one data line (or document) on stdout.**
-  `show`'s tabwriter rows and its byte-for-byte `--json` body, the mutations'
-  one report line (`pinned @N to <board>` / `unpinned @N from <board>` /
-  `reordered @N on <board> → <key>`), and the `--json` receipts are each the
-  verb's one bounded stdout datum (`newSink(cmd).Dataf`, surviving `--quiet`;
-  an empty `show` prints nothing and exits 0); nothing is written to stdout on
-  failure, and diagnostics ride stderr.
-- **Exit-code convention (P4)**: 0 success, 1 operational (an unreachable
-  daemon — the `unreachable at <origin>` hint — or a daemon non-2xx with the
-  body's `error` verbatim), 2 usage (a bad board name, a malformed `@N` window
-  or neighbour id, `--before`/`--after` off `reorder`, and arg-count
-  violations via the family's own `usageArgs` re-wrap — root's central wrap
-  loop covers only `rootCmd`'s direct children), each CLI-side class failing
-  before any HTTP request.
-- **The `skill` standard's core bundle carries the capability** —
-  `docs/site/skill.md` carries one `xk board` bullet next to the `xk tab`
-  bullets (the four verbs; needs `xk serve` up), synced to the embedded copy
-  by `scripts/sync-skill.sh` and byte-drift-guarded by the skill embed tests.
-
-The `xk operator request` verb (`operator_request.go` — the CLI door onto the
-operator-request lane; see [cli](/hexokit/architecture/cli.md) § CLI
-Subcommands, `operator` row, and
-[operator-actuation](/hexokit/operator-actuation.md)) is the twenty-fifth
-surface measured against the same checks (sjs1):
+The `xk operator request` verb (`operator_request.go` — the CLI door onto the operator-request lane; see [cli](/hexokit/architecture/cli.md) § CLI Subcommands, `operator` row, and [operator-actuation](/hexokit/operator-actuation.md)) is measured against the same checks (sjs1):
 
 - **help-dump: registered on the existing `operator` parent.**
   `operatorRequestCmd` registers unconditionally on `operatorCmd` (whose own

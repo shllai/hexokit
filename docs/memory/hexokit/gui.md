@@ -354,7 +354,7 @@ The six input verbs (`click`, `move`, `scroll`, `type`, `key`, `focus`) — and 
 *Introduced by*: 260910-5psw-gui-quality-presets-and-stats
 
 ### Session-option commands target `=rk-gui:`, not `=rk-gui`
-**Decision**: the `@rk_gui_display`/`@rk_gui_backend` stamp write (`cmd/xk/gui_supervise.go`) and the hub's option read (`internal/daemon/gui.go`'s `guiSessionOption`) target the session-scoped exact-match form `tmux.ExactSessionTarget(GUISessionName)` (`=rk-gui:` — the `internal/tmux/board.go` precedent); `kill-session`, `display-message`, and `list-panes` keep the bare `=rk-gui` target.
+**Decision**: the `@rk_gui_display`/`@rk_gui_backend` stamp write (`cmd/xk/gui_supervise.go`) and the hub's option read (`internal/daemon/gui.go`'s `guiSessionOption`) target the session-scoped exact-match form `tmux.ExactSessionTarget(GUISessionName)` (`=rk-gui:` — the `session_options.go` precedent); `kill-session`, `display-message`, and `list-panes` keep the bare `=rk-gui` target.
 **Why**: tmux 3.7c's target parser rejects the bare `=name` exact-match form for the option commands (`no such session: =rk-gui`) while accepting it for `display-message`/`kill-session` — under the bare form the stamp never lands and the read never sees it, so the `event: gui` stream stays `reachable:false` on a healthy backend.
 **Rejected**: the bare `=rk-gui` everywhere (silently broken on tmux ≥ 3.7 for the option commands); threading the colon form into the non-option commands too (accepted there, but churn without cause — the constraint is per-command-family).
 *Introduced by*: 260909-o2sp-gui-surface-tile
