@@ -1,0 +1,13 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-28T21:59:10Z"}
+{"args":"SHL-118: Implement conditional Developer ID signing \u0026 notarization in release.yml","cmd":"fab-new","event":"command","ts":"2026-12-28T21:59:10Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-28T22:00:57Z"}
+{"action":"exit","duration_s":115,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-28T22:01:05Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-28T22:08:10Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-28T22:08:24Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-28T22:13:16Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-28T22:13:16Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-28T22:13:16Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-28T22:13:16Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-28T22:13:16Z"}
+{"action":"exit","driver":"fab-fff","duration_s":313,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-28T22:13:37Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-28T22:13:37Z"}

@@ -1,30 +1,39 @@
 /**
- * electron-builder afterPack hook: ad-hoc sign the packed `.app`.
+ * electron-builder afterPack hook: conditional ad-hoc signing fallback for macOS.
  *
- * `identity: null` makes electron-builder SKIP macOS signing entirely — it
- * does not apply an ad-hoc signature (verified on the v3.12.2 release run:
- * the arm64 app carried only the Electron prebuilt's linker signature — no
- * sealed resources, Info.plist not bound — and the x64 app was not signed at
- * all). arm64 macOS kills unsigned apps at launch, and the release workflow's
- * codesign verify gate rejects both states. Force a fresh deep ad-hoc
- * signature over the whole bundle here, after packing and before the DMG is
- * built, so the app inside the DMG is the signed one.
+ * When CSC_LINK is set (official Developer ID release builds), this hook is a
+ * no-op so electron-builder performs full Developer ID signing with Hardened
+ * Runtime + entitlements followed by Apple notarization.
+ *
+ * When CSC_LINK is absent (local `just build-desktop` runs and uncredentialed
+ * fork CI builds with CSC_IDENTITY_AUTO_DISCOVERY=false), electron-builder
+ * skips macOS signing entirely — leaving arm64 binaries unlaunchable and
+ * failing `codesign --verify --deep --strict`. Force a fresh deep ad-hoc
+ * signature over the packed `.app` before DMG assembly.
  *
  * Build-time only — not part of the packaged app (`files` ships `dist/**`).
  */
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
-exports.default = function afterPack(context) {
-  // Mac-only: the ad-hoc signature is a macOS launch requirement. Windows
-  // ships unsigned (SmartScreen friction accepted) and Linux needs no
-  // signing — and `codesign` does not exist on those builders anyway.
-  if (context.electronPlatformName !== "darwin") return;
+function shouldAdHocSign(electronPlatformName, env = process.env) {
+  // Mac-only: Windows ships unsigned and Linux needs no signing.
+  if (electronPlatformName !== "darwin") return false;
+  return !(env.CSC_LINK && env.CSC_LINK.trim().length > 0);
+}
+
+function afterPack(context, options = {}) {
+  const env = options.env ?? process.env;
+  const run = options.execFileSync ?? execFileSync;
+  if (!shouldAdHocSign(context.electronPlatformName, env)) return;
   const appPath = path.join(
     context.appOutDir,
     `${context.packager.appInfo.productFilename}.app`,
   );
-  execFileSync("codesign", ["--force", "--deep", "--sign", "-", appPath], {
+  run("codesign", ["--force", "--deep", "--sign", "-", appPath], {
     stdio: "inherit",
   });
-};
+}
+
+exports.default = afterPack;
+exports.shouldAdHocSign = shouldAdHocSign;
