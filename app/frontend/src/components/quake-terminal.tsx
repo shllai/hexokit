@@ -299,7 +299,7 @@ export function QuakeTerminal() {
   const toast = useOptionalToast();
   const noOperatorHintAtRef = useRef(0);
 
-  const { sessionsByServer, isConnectedByServer, subscribeNotify, attachServer } = useSessionContext();
+  const { servers, sessionsByServer, isConnectedByServer, subscribeNotify, attachServer } = useSessionContext();
 
   // Always attach rk-daemon SSE so singleton Host Operator state is live on every route.
   useEffect(() => {
@@ -742,6 +742,21 @@ export function QuakeTerminal() {
     ? (userScopeChoice ?? "current")
     : "all";
   const scopeServer = effectiveScope === "current" && scopeWorkspace ? scopeWorkspace : "all";
+
+  // Attach the cross-server `?from=<server>/@N` origin on the operator route so
+  // the context chip and mobile return tongue resolve even with the sidebar closed.
+  useEffect(() => {
+    if (!onOperatorRoute || typeof search.from !== "string") return;
+    const slashIdx = search.from.indexOf("/");
+    if (slashIdx > 0) attachServer(search.from.slice(0, slashIdx));
+  }, [onOperatorRoute, search.from, attachServer]);
+
+  // Attach all workspaces when non-terminal operator segments view `All` scope.
+  useEffect(() => {
+    if (segment === "terminal" || scopeServer !== "all") return;
+    if (!open && !onOperatorRoute) return;
+    for (const s of servers) attachServer(s.name);
+  }, [segment, scopeServer, open, onOperatorRoute, servers, attachServer]);
 
   // Chip dismissal is scoped to one engagement: re-engaging the quake
   // terminal — the

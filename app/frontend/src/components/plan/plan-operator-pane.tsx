@@ -72,6 +72,11 @@ export function PlanOperatorPane({
     : "all";
   const scopeServer = effectiveScope === "current" && primaryWorkspace ? primaryWorkspace : "all";
 
+  useEffect(() => {
+    if (segment === "terminal" || scopeServer !== "all") return;
+    for (const s of servers) attachServer(s.name);
+  }, [segment, scopeServer, servers, attachServer]);
+
   const [bindPickerOpen, setBindPickerOpen] = useState(false);
   const [bindingWs, setBindingWs] = useState<string | null>(null);
 
