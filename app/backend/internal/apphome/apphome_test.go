@@ -1,9 +1,13 @@
 package apphome
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"hexokit/internal/buildid"
 )
 
 // seedHomes materializes the named dirs under root ("hexokit", "run-kit").
@@ -266,4 +270,53 @@ func TestUnmigratedExistingInstall(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGridChannelHomesAndLockIsolation(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	home := t.TempDir()
+	xdg := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", xdg)
+	seedHomes(t, filepath.Join(home, ".config"), LegacyName, Name)
+	seedHomes(t, xdg, LegacyName, Name)
+
+	if got := ActiveName(); got != "hexokit-grid" {
+		t.Fatalf("ActiveName() = %q, want hexokit-grid", got)
+	}
+	cfgDir, err := ConfigDir()
+	if err != nil {
+		t.Fatalf("ConfigDir: %v", err)
+	}
+	if want := filepath.Join(home, ".config", "hexokit-grid"); cfgDir != want {
+		t.Errorf("ConfigDir() = %q, want %q", cfgDir, want)
+	}
+	stateDir, err := StateDir()
+	if err != nil {
+		t.Fatalf("StateDir: %v", err)
+	}
+	if want := filepath.Join(xdg, "hexokit-grid"); stateDir != want {
+		t.Errorf("StateDir() = %q, want %q", stateDir, want)
+	}
+	if UnmigratedExistingInstall() {
+		t.Error("UnmigratedExistingInstall() must be false on channel=grid even when run-kit dirs exist")
+	}
+
+	// LockStateHome on grid must not contend with stable's LockStateHome.
+	gridLock, err := LockStateHome(context.Background())
+	if err != nil {
+		t.Fatalf("grid LockStateHome: %v", err)
+	}
+	t.Cleanup(func() { _ = gridLock.Close() })
+
+	restoreStable := buildid.OverrideForTest(buildid.ChannelStable)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stableLock, err := LockStateHome(ctx)
+	restoreStable()
+	if err != nil {
+		t.Fatalf("stable LockStateHome contended with grid lock: %v", err)
+	}
+	_ = stableLock.Close()
 }

@@ -264,7 +264,7 @@ func KillGUISession() (killed bool, err error) {
 	if !guiSessionExists(ctx) {
 		return false, nil
 	}
-	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", serverSocket, "target", GUISessionName, "callers", "daemon.KillGUISession")
+	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", ActiveServerSocket(), "target", GUISessionName, "callers", "daemon.KillGUISession")
 	if err := guiKillRun(ctx, "kill-session", "-t", "="+GUISessionName); err != nil {
 		return false, fmt.Errorf("killing the %s session: %w", GUISessionName, err)
 	}

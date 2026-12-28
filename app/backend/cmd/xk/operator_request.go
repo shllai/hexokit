@@ -196,7 +196,7 @@ func runOperatorRequest(cmd *cobra.Command, args []string, opts operatorRequestO
 		}
 	} else {
 		server = cliServerLabel(operatorOriginalTMUXFor(cmdContext(cmd)))
-		if server == daemon.ServerSocket {
+		if server == daemon.ActiveServerSocket() {
 			server = "default"
 		}
 	}

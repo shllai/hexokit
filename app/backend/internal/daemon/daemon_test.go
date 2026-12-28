@@ -20,6 +20,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/config"
 	"hexokit/internal/settings"
 	"hexokit/internal/testutil"
@@ -1760,5 +1761,46 @@ func TestGuardPortAvailable_MessageNamesBothHomes(t *testing.T) {
 		if !strings.Contains(err.Error(), sub) {
 			t.Errorf("refusal %q missing substring %q", err, sub)
 		}
+	}
+}
+
+func TestGridDaemonIdentityAndNoLegacySessionTouch(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	if got := ActiveServerSocket(); got != "rk-grid-daemon" {
+		t.Errorf("ActiveServerSocket() on grid = %q, want rk-grid-daemon", got)
+	}
+	if got := ActiveSessionName(); got != "rk-grid-daemon" {
+		t.Errorf("ActiveSessionName() on grid = %q, want rk-grid-daemon", got)
+	}
+	if got := target(); got != "=rk-grid-daemon:=serve" {
+		t.Errorf("target() on grid = %q, want =rk-grid-daemon:=serve", got)
+	}
+
+	logPath, ok := resolveDaemonLogPath()
+	if !ok || !strings.Contains(logPath, filepath.Join("rk-grid", daemonLogFilename)) {
+		t.Errorf("resolveDaemonLogPath() = (%q, %v), want path containing rk-grid/%s", logPath, ok, daemonLogFilename)
+	}
+
+	// On channel=grid, Stop() and ProbeRunningSession() must ignore LegacySessionName ("rk").
+	sock := testSocketName("grid-legacy")
+	withServerSocket(t, sock)
+	t.Cleanup(func() {
+		_ = exec.Command("tmux", "-L", sock, "kill-server").Run()
+	})
+	if err := startOn(sock, LegacySessionName); err != nil {
+		t.Fatalf("start legacy session: %v", err)
+	}
+	if IsRunning() {
+		t.Error("IsRunning() on grid matched legacy session 'rk', want false")
+	}
+	if got, err := ProbeRunningSession(context.Background(), sock); err != nil || got != "" {
+		t.Errorf("ProbeRunningSession() on grid = (%q, %v), want ('', nil)", got, err)
+	}
+	if err := Stop(); err != nil {
+		t.Fatalf("Stop() on grid: %v", err)
+	}
+	if !hasSessionOn(sock, LegacySessionName) {
+		t.Error("Stop() on grid killed legacy 'rk' session")
 	}
 }

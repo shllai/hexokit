@@ -24,6 +24,7 @@ import (
 	"syscall"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/codebridge"
 	"hexokit/internal/codeserver"
 	"hexokit/internal/daemon"
@@ -93,6 +94,10 @@ const legacyProfileName = "code-server"
 func MoveRKTenants(logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if !buildid.Current().UseLegacyHomeFallback {
+		logger.Debug("~/.rk move skipped: build channel isolates home")
+		return
 	}
 	if settings.ConfigRootOverridden() {
 		logger.Debug("~/.rk move skipped: " + settings.ConfigDirEnv + " isolates the run")

@@ -119,7 +119,7 @@ var guiSuperviseRunOnDisplay = func(ctx context.Context, argv []string, display 
 // guiSuperviseTmuxRun stamps session options on the rk-daemon socket. A
 // package seam so tests capture the stamp argv without a live tmux server.
 var guiSuperviseTmuxRun = func(ctx context.Context, args ...string) error {
-	full := append([]string{"-L", daemon.ServerSocket}, args...)
+	full := append([]string{"-L", daemon.ActiveServerSocket()}, args...)
 	return exec.CommandContext(ctx, tmux.Binary(), full...).Run()
 }
 

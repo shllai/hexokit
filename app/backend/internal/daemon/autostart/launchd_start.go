@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 )
 
 // A one-off launchd job that starts the daemon on demand. Unlike the autostart
@@ -35,8 +36,12 @@ const (
 	launchdStateNotRunning = "not running"
 	launchdStateRunning    = "running"
 	launchdPrintKeyRuns    = "runs ="
-	launchdPrintKeyState   = "state ="
+	launchdPrintKeyState = "state ="
 )
+
+func activeLaunchdStartLabel() string {
+	return buildid.Current().LaunchdStartLabel
+}
 
 // launchdStart reuses the launchd backend's seams and adds the ones the
 // bounded wait needs.
@@ -96,10 +101,11 @@ func (s *launchdStart) job(ctx context.Context) (launchdJob, error) {
 		return launchdJob{}, fmt.Errorf("resolving logs directory: %w", err)
 	}
 	logPath := filepath.Join(logs, launchdStartLogName)
+	label := activeLaunchdStartLabel()
 	return launchdJob{
-		label:     launchdStartLabel,
-		plistPath: filepath.Join(state, launchdStartPlistDir, launchdStartLabel+".plist"),
-		plist:     launchdPlist(launchdStartLabel, s.loginShell(ctx), StartScript(rk, launchdInjectedEnv), logPath, s.pathEnv()),
+		label:     label,
+		plistPath: filepath.Join(state, launchdStartPlistDir, label+".plist"),
+		plist:     launchdPlist(label, s.loginShell(ctx), StartScript(rk, launchdInjectedEnv), logPath, s.pathEnv()),
 		logPath:   logPath,
 		writer:    launchdStartWriter,
 	}, nil
@@ -128,7 +134,7 @@ func (s *launchdStart) Start(ctx context.Context) (string, error) {
 	// awaited: kickstarting it again would restart it, and counting it in
 	// the baseline would leave the wait for a run that never comes.
 	var baseline int
-	out, loaded := s.printServiceFor(ctx, launchdStartLabel)
+	out, loaded := s.printServiceFor(ctx, activeLaunchdStartLabel())
 	inFlight := loaded && !changed && launchdPrintValue(out, launchdPrintKeyState) == launchdStateRunning
 	if loaded && !changed {
 		baseline, _ = launchdPrintInt(out, launchdPrintKeyRuns)
@@ -160,8 +166,9 @@ var errLaunchdStartTimeout = errors.New("launchd start job timed out")
 // awaitRun polls `launchctl print` until the job has finished a run newer
 // than baseline and returns that run's exit code.
 func (s *launchdStart) awaitRun(ctx context.Context, baseline int, deadline time.Time) (int, error) {
+	label := activeLaunchdStartLabel()
 	for {
-		out, loaded := s.printServiceFor(ctx, launchdStartLabel)
+		out, loaded := s.printServiceFor(ctx, label)
 		if loaded {
 			runs, _ := launchdPrintInt(out, launchdPrintKeyRuns)
 			if runs > baseline && launchdPrintValue(out, launchdPrintKeyState) == launchdStateNotRunning {

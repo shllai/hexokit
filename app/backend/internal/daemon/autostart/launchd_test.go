@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"hexokit/internal/buildid"
 )
 
 // launchdFakeResp is one canned command outcome.
@@ -629,5 +631,45 @@ func TestLaunchdStatus_ForeignPlistIsNotRegistered(t *testing.T) {
 	}
 	if len(st.Hints) != 1 || !strings.Contains(st.Hints[0], "not written by xk daemon autostart") {
 		t.Errorf("hints = %q", st.Hints)
+	}
+}
+
+func TestLaunchdGridChannelLabelAndPlistPath(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	f := &launchdFake{resp: map[string]launchdFakeResp{}}
+	home := t.TempDir()
+	logs := filepath.Join(home, ".local", "state", "hexokit-grid", "logs")
+	l := &launchd{
+		run:      f.run,
+		homeDir:  func() (string, error) { return home, nil },
+		uid:      func() int { return 501 },
+		username: func() (string, error) { return "sahil", nil },
+		rkPath:   func() (string, error) { return "/opt/homebrew/bin/xk-grid", nil },
+		logsDir:  func() (string, error) { return logs, nil },
+	}
+
+	res, err := l.On(context.Background(), OnOptions{})
+	if err != nil {
+		t.Fatalf("grid On: %v", err)
+	}
+	wantPath := filepath.Join(home, "Library", "LaunchAgents", "hexokit-grid.daemon.plist")
+	if res.Name != "hexokit-grid.daemon" || res.Path != wantPath {
+		t.Fatalf("grid Result = %+v, want Name=hexokit-grid.daemon Path=%s", res, wantPath)
+	}
+	data, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatalf("read plist: %v", err)
+	}
+	parsed := launchdParsePlist(t, data)
+	if parsed["Label"] != "hexokit-grid.daemon" {
+		t.Errorf("plist Label = %v, want hexokit-grid.daemon", parsed["Label"])
+	}
+	st, err := l.Status(context.Background())
+	if err != nil {
+		t.Fatalf("grid Status: %v", err)
+	}
+	if st.Name != "hexokit-grid.daemon" || !st.Registered {
+		t.Errorf("grid Status = %+v", st)
 	}
 }

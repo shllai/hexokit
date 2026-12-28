@@ -408,7 +408,7 @@ func portsDoctorCheck(cfg config.Config) doctorCheck {
 var (
 	localeForced    = tmux.ForcedLocale
 	daemonGlobalEnv = func(ctx context.Context) (map[string]string, error) {
-		return tmux.ServerGlobalEnv(ctx, daemon.ServerSocket)
+		return tmux.ServerGlobalEnv(ctx, daemon.ActiveServerSocket())
 	}
 )
 
@@ -435,10 +435,11 @@ func localeCheck(forced func() (string, string, bool), lookup func(string) (stri
 
 	ctx, cancel := context.WithTimeout(context.Background(), tmux.TmuxTimeout)
 	defer cancel()
+	sock := daemon.ActiveServerSocket()
 	env, err := probe(ctx)
 	switch {
 	case err != nil:
-		frags = append(frags, fmt.Sprintf("%s server env: probe skipped — %v", daemon.ServerSocket, err))
+		frags = append(frags, fmt.Sprintf("%s server env: probe skipped — %v", sock, err))
 	case env == nil:
 		// Server not running: nothing to report.
 	default:
@@ -447,9 +448,9 @@ func localeCheck(forced func() (string, string, bool), lookup func(string) (stri
 			return v, ok
 		})
 		if utf8 {
-			frags = append(frags, fmt.Sprintf("%s server: %s=%s", daemon.ServerSocket, name, value))
+			frags = append(frags, fmt.Sprintf("%s server: %s=%s", sock, name, value))
 		} else {
-			frags = append(frags, fmt.Sprintf("%s server env: no UTF-8 locale — panes born there run without one; run 'xk daemon restart --full' from a terminal with LANG set", daemon.ServerSocket))
+			frags = append(frags, fmt.Sprintf("%s server env: no UTF-8 locale — panes born there run without one; run 'xk daemon restart --full' from a terminal with LANG set", sock))
 		}
 	}
 	check.Note = strings.Join(frags, "; ")

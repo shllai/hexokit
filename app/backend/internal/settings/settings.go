@@ -35,6 +35,7 @@ import (
 	"strings"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/gui"
 	"hexokit/internal/openaimcp"
 	"hexokit/internal/portpolicy"
@@ -319,7 +320,7 @@ func resolveSource() (string, bool) {
 	if readableFile(p) {
 		return p, true
 	}
-	if ConfigRootOverridden() {
+	if ConfigRootOverridden() || !buildid.Current().UseLegacyHomeFallback {
 		return "", false
 	}
 	legacy, lerr := legacySettingsPath()
@@ -413,6 +414,7 @@ type registryEntry struct {
 	key      string // config.yaml key ("theme", "server_colors")
 	kind     string // value type: enum, string, color, path, bool, map, list
 	def      string // default value, text form ("{}", "[]" for nested sections)
+	defFn    func() string
 	desc     string // one-line description
 	category string // grouping for later UI surfaces
 	ui       bool   // exposed on the settings UI surface
@@ -479,6 +481,7 @@ var registry = []registryEntry{
 	},
 	{
 		key: "port", kind: "port", def: strconv.Itoa(portpolicy.DaemonDefault),
+		defFn: func() string { return strconv.Itoa(portpolicy.ActiveDaemonDefault()) },
 		desc:     "Daemon listen port. RK_PORT wins when set. Takes effect on the next daemon restart (xk daemon restart); re-point Tailscale Serve / bookmarks after a move.",
 		category: "connectivity", ui: false, live: false,
 		// Tolerant read: quote-stripped, trimmed, kept only when a valid port;
@@ -1135,10 +1138,14 @@ func Registry() []KeyInfo {
 	infos := make([]KeyInfo, len(registry))
 	for i := range registry {
 		e := &registry[i]
+		def := e.def
+		if e.defFn != nil {
+			def = e.defFn()
+		}
 		infos[i] = KeyInfo{
 			Key:         e.key,
 			Kind:        e.kind,
-			Default:     e.def,
+			Default:     def,
 			Description: e.desc,
 			Category:    e.category,
 			UI:          e.ui,

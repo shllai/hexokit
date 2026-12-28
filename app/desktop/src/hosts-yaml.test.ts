@@ -269,3 +269,19 @@ test("loadHostsYaml, saveHostsYaml, and mutateHostsYaml persist atomically and n
   assert.equal(mutatedCorrupt.ok, false);
   assert.equal(readFileSync(yamlPath, "utf8"), corruptContent);
 });
+
+test("resolveHostsYamlPath with channel=grid options resolves hexokit-grid and skips run-kit fallback", () => {
+  const home = "/Users/tester";
+  const legacyDir = join(home, ".config", "run-kit");
+  const gridDir = join(home, ".config", "hexokit-grid");
+  const opts = { homeName: "hexokit-grid", useLegacyFallback: false };
+
+  assert.equal(
+    resolveHostsYamlPath({}, home, (p) => p === legacyDir, opts),
+    join(gridDir, "hosts.yaml"),
+  );
+  assert.equal(
+    resolveHostsYamlPath({ RK_CONFIG_DIR: "/tmp/custom" }, home, () => false, opts),
+    join("/tmp/custom", "hosts.yaml"),
+  );
+});

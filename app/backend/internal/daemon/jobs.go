@@ -180,7 +180,7 @@ func jobTargetFor(window string) string {
 // shell-string component (Constitution I) — the same identifier class as
 // validate.ValidateToolName (CLI users supply it via rk daemon run --window).
 func RunJob(ctx context.Context, window string, argv []string) (target JobTarget, started bool, err error) {
-	target = JobTarget{Server: serverSocket, Session: JobsSessionName, Window: window}
+	target = JobTarget{Server: ActiveServerSocket(), Session: JobsSessionName, Window: window}
 
 	if msg := validate.ValidateToolName(window); msg != "" {
 		return target, false, fmt.Errorf("invalid job window name %q: %s", window, msg)

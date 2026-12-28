@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
 )
@@ -66,10 +67,10 @@ var defaults = Config{
 // disagree. The RK_CONFIG_DIR test override suppresses the pin — an isolated
 // run must behave like a fresh install.
 func daemonDefaultPort() int {
-	if !settings.ConfigRootOverridden() && apphome.UnmigratedExistingInstall() {
+	if buildid.Current().UseLegacyHomeFallback && !settings.ConfigRootOverridden() && apphome.UnmigratedExistingInstall() {
 		return portpolicy.DaemonLegacy
 	}
-	return portpolicy.DaemonDefault
+	return portpolicy.ActiveDaemonDefault()
 }
 
 // validPort returns true if the port is in the valid range 1-65535.

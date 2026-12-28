@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/tmux"
 
 	"github.com/spf13/cobra"
@@ -39,9 +40,10 @@ func newRootCmd() *cobra.Command {
 	var hostFlag string
 
 	serve := newServeCmd()
+	profile := buildid.Current()
 	root := &cobra.Command{
-		Use:     "hexokit",
-		Short:   "hexokit — tmux session manager with web UI",
+		Use:     profile.BinaryName,
+		Short:   profile.BinaryName + " — tmux session manager with web UI",
 		Version: displayVersion(),
 		// No-args invocation defaults to serve (backwards compat).
 		RunE: func(cmd *cobra.Command, args []string) error {

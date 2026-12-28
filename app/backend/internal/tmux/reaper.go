@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"hexokit/internal/buildid"
 )
 
 // productionDaemonServer is the tmux server name of the live production daemon
@@ -19,6 +21,10 @@ import (
 // between internal/tmux and internal/daemon, and the reaper only needs the
 // name to refuse it.
 const productionDaemonServer = "rk-daemon"
+
+func isProductionDaemonServer(name string) bool {
+	return name == productionDaemonServer || name == buildid.Current().DaemonSocket
+}
 
 // minSafePrefixLen is the shortest prefix the reaper will act on without
 // --force. An empty prefix or one of length <= 3 (e.g. "rk-") matches nearly
@@ -76,7 +82,7 @@ const (
 // creator opt-in, so the dangerous-prefix length guard never applies to the
 // ephemeral dimension.
 func classifyReap(name, prefix string, ephemeral, protected map[string]bool, serverLive bool) ReapAction {
-	if name == ControlAnchorSessionName || name == productionDaemonServer {
+	if name == ControlAnchorSessionName || isProductionDaemonServer(name) {
 		return ReapActionSkip
 	}
 	if serverLive && protected[name] {
@@ -214,7 +220,7 @@ func enumerateMarkedServers(ctx context.Context, ephemeralEnabled bool) (ephemer
 	for _, name := range live {
 		// The unconditional hard-skips are never queried — a hypothetical mark
 		// on them must not resurrect the option dimension for them.
-		if name == ControlAnchorSessionName || name == productionDaemonServer {
+		if name == ControlAnchorSessionName || isProductionDaemonServer(name) {
 			continue
 		}
 		if ephemeralEnabled {
@@ -322,7 +328,7 @@ func reapCandidates(
 // classifyReap so the probe (a tmux subprocess) is skipped for names whose
 // action does not depend on it.
 func probeNeeded(name, prefix string, ephemeral, protected map[string]bool) bool {
-	if name == ControlAnchorSessionName || name == productionDaemonServer {
+	if name == ControlAnchorSessionName || isProductionDaemonServer(name) {
 		return false
 	}
 	if !strings.HasPrefix(name, prefix) && !ephemeral[name] && !protected[name] {

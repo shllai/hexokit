@@ -62,21 +62,21 @@ func installedVersionLinux(root string) (string, error) {
 // Electron's zygote/renderer/GPU helpers carry it in their cmdline too, so
 // any hit means live. The CURRENT symlink target is resolved at call time —
 // before the swap flip, the running app lives in the OLD version dir.
-func linuxProbePattern(root string) (string, bool) {
+func linuxProbePattern(root, binName string) (string, bool) {
 	version, err := installedVersionLinux(root)
 	if err != nil || version == "" {
 		return "", false
 	}
 	// pgrep -f takes an ERE; the path is a literal (a user --path may carry
 	// regex metacharacters), so it is quoted.
-	return regexp.QuoteMeta(filepath.Join(linuxVersionDir(root, version), "hexokit-desktop")), true
+	return regexp.QuoteMeta(filepath.Join(linuxVersionDir(root, version), binName)), true
 }
 
 // appRunningLinux is the linux arm of AppRunning: a best-effort `pgrep -f`
 // probe against the installed version dir's binary path (any error, incl.
 // pgrep's exit 1, reads as not-running).
 func (ins *Installer) appRunningLinux(ctx context.Context, root string) bool {
-	pattern, ok := linuxProbePattern(root)
+	pattern, ok := linuxProbePattern(root, ins.linuxBinName())
 	if !ok {
 		return false
 	}
@@ -159,7 +159,7 @@ func (ins *Installer) installLinux(ctx context.Context, rel Release) (InstallRes
 	}
 
 	tree := filepath.Join(staging, "squashfs-root")
-	iconSizeDir, err := validateExtractedTree(tree, rel.Version)
+	iconSizeDir, err := ins.validateExtractedTree(tree, rel.Version)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -168,7 +168,7 @@ func (ins *Installer) installLinux(ctx context.Context, rel Release) (InstallRes
 	// while the app may be live — only the swap needs it gone.
 	wasRunning := ins.appRunningLinux(ctx, root)
 	if wasRunning {
-		fmt.Fprintf(ins.Progress, "%s is running — quitting it for the update...\n", appName)
+		fmt.Fprintf(ins.Progress, "%s is running — quitting it for the update...\n", ins.productName())
 		if err := ins.quitAppLinux(ctx, root); err != nil {
 			return InstallResult{}, err
 		}
@@ -225,7 +225,7 @@ func (ins *Installer) installLinux(ctx context.Context, rel Release) (InstallRes
 
 	restarted := false
 	if wasRunning {
-		fmt.Fprintf(ins.Progress, "Relaunching %s...\n", appName)
+		fmt.Fprintf(ins.Progress, "Relaunching %s...\n", ins.productName())
 		if err := startDetached([]string{filepath.Join(linuxCurrentPath(root), "AppRun")}); err != nil {
 			// Non-fatal: the swap succeeded — failing here would misreport a
 			// completed update. The user can open the app themselves.
@@ -261,23 +261,24 @@ func restoreLinuxSwap(progress io.Writer, dest, previous string) {
 // runs the before-quit and window close handlers, so the shell captures
 // lastPath exactly as the AppleScript quit does on macOS.
 func (ins *Installer) quitAppLinux(ctx context.Context, root string) error {
-	pattern, ok := linuxProbePattern(root)
+	pattern, ok := linuxProbePattern(root, ins.linuxBinName())
 	if !ok {
 		return nil
 	}
+	name := ins.productName()
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	out, err := ins.Run(probeCtx, "pgrep", "-o", "-f", pattern)
 	if err != nil {
-		return fmt.Errorf("finding the running %s process: %w", appName, err)
+		return fmt.Errorf("finding the running %s process: %w", name, err)
 	}
 	first, _, _ := strings.Cut(string(out), "\n")
 	pid, err := strconv.Atoi(strings.TrimSpace(first))
 	if err != nil {
-		return fmt.Errorf("parsing the oldest %s PID from pgrep output %q: %w", appName, first, err)
+		return fmt.Errorf("parsing the oldest %s PID from pgrep output %q: %w", name, first, err)
 	}
 	if err := ins.Signal(pid, syscall.SIGTERM); err != nil {
-		return fmt.Errorf("asking %s to quit: %w", appName, err)
+		return fmt.Errorf("asking %s to quit: %w", name, err)
 	}
 	return nil
 }
@@ -302,15 +303,18 @@ func startDetached(argv []string) error {
 // target is touched — the Linux analogue of the darwin "mounted bundle is
 // named HexoKit.app" check. It returns the hicolor icon size directory found
 // in the tree (e.g. "1024x1024") for the integration icon copy.
-func validateExtractedTree(dir, version string) (string, error) {
+func (ins *Installer) validateExtractedTree(dir, version string) (string, error) {
+	binName := ins.linuxBinName()
+	entryName := ins.linuxDesktopEntryName()
+	iconName := ins.linuxIconName()
 	for _, req := range []struct {
 		rel  string
 		exec bool
 	}{
 		{"AppRun", true},
-		{"hexokit-desktop", true},
+		{binName, true},
 		{filepath.Join("resources", "app.asar"), false},
-		{"hexokit-desktop.desktop", false},
+		{entryName, false},
 	} {
 		info, err := os.Stat(filepath.Join(dir, req.rel))
 		if err != nil || !info.Mode().IsRegular() {
@@ -324,7 +328,7 @@ func validateExtractedTree(dir, version string) (string, error) {
 	// The desktop entry's version stamp must equal the resolved release —
 	// both derive from the release job's extraMetadata.version, so a mismatch
 	// means the tree is not the build that was asked for.
-	entry, err := os.ReadFile(filepath.Join(dir, "hexokit-desktop.desktop"))
+	entry, err := os.ReadFile(filepath.Join(dir, entryName))
 	if err != nil {
 		return "", err
 	}
@@ -338,9 +342,9 @@ func validateExtractedTree(dir, version string) (string, error) {
 		return "", fmt.Errorf("mounted AppImage reports version %q, expected %q — refusing to install an unexpected build", reported, version)
 	}
 
-	icons, err := filepath.Glob(filepath.Join(dir, "usr", "share", "icons", "hicolor", "*", "apps", "hexokit-desktop.png"))
+	icons, err := filepath.Glob(filepath.Join(dir, "usr", "share", "icons", "hicolor", "*", "apps", iconName+".png"))
 	if err != nil || len(icons) == 0 {
-		return "", fmt.Errorf("extracted AppImage tree at %s carries no hicolor hexokit-desktop icon — refusing to install an unexpected build", dir)
+		return "", fmt.Errorf("extracted AppImage tree at %s carries no hicolor %s icon — refusing to install an unexpected build", dir, iconName)
 	}
 	iconSizeDir := filepath.Base(filepath.Dir(filepath.Dir(icons[0])))
 

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/filelock"
 )
 
@@ -71,7 +72,7 @@ func lockSwitchDir(dir *os.File, wait time.Duration) error {
 // writer must not overwrite an unreadable settings file with defaults.
 func loadConfigAt(path string) (Settings, error) {
 	data, err := readRegularFile(path)
-	if errors.Is(err, os.ErrNotExist) && !ConfigRootOverridden() {
+	if errors.Is(err, os.ErrNotExist) && !ConfigRootOverridden() && buildid.Current().UseLegacyHomeFallback {
 		legacy, pathErr := legacySettingsPath()
 		if pathErr != nil {
 			return Settings{}, pathErr

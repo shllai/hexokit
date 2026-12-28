@@ -31,13 +31,15 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"hexokit/internal/buildid"
 )
 
 // BrewKegs are the package names a managed HexoKit binary can live under,
-// primary first: `hexokit`, then the pre-rename `run-kit` name a binary may
-// still occupy under Homebrew Cellar or shll libexec. Used by both Homebrew
-// Cellar detection and shll libexec path matching.
-var BrewKegs = []string{"hexokit", "run-kit"}
+// primary first: `hexokit`, `hexokit-grid`, then the pre-rename `run-kit` name
+// a binary may still occupy under Homebrew Cellar or shll libexec. Used by
+// both Homebrew Cellar detection and shll libexec path matching.
+var BrewKegs = []string{"hexokit", "hexokit-grid", "run-kit"}
 
 // BrewFormula is the fully qualified formula `rk update` queries and upgrades,
 // and the one install guidance names. Qualified because the shll toolkit
@@ -149,7 +151,7 @@ func StableFor(resolved string) string {
 		return resolved[:idx] + "/bin/" + keg
 	}
 	if root, ok := shllLibexecRoot(resolved); ok {
-		return root + "/bin/hexokit"
+		return root + "/bin/" + buildid.Current().BinaryName
 	}
 	return resolved
 }
@@ -219,6 +221,7 @@ func ResolveShll() (string, error) {
 // Brew → shll migration), it falls back to $SHLL_HOME/bin/hexokit,
 // ${XDG_DATA_HOME:-$HOME/.local/share}/shll/bin/hexokit, and PATH.
 func ResolveRestartHexokit(currentExe string) (string, error) {
+	binName := buildid.Current().BinaryName
 	liveCurrent := currentExe != "" && !strings.HasSuffix(currentExe, " (deleted)") && isExecutableFile(currentExe)
 	if liveCurrent {
 		stable := StableFor(currentExe)
@@ -226,18 +229,18 @@ func ResolveRestartHexokit(currentExe string) (string, error) {
 			return stable, nil
 		}
 	}
-	for _, candidate := range shllBinCandidates("hexokit") {
+	for _, candidate := range shllBinCandidates(binName) {
 		if isExecutableFile(candidate) {
 			return candidate, nil
 		}
 	}
-	if p, err := exec.LookPath("hexokit"); err == nil {
+	if p, err := exec.LookPath(binName); err == nil {
 		return p, nil
 	}
 	if liveCurrent {
 		return currentExe, nil
 	}
-	return "", fmt.Errorf("hexokit binary not found (current=%q): %w", currentExe, exec.ErrNotFound)
+	return "", fmt.Errorf("%s binary not found (current=%q): %w", binName, currentExe, exec.ErrNotFound)
 }
 
 // LauncherRelDir is the per-machine launcher directory relative to $HOME. It
@@ -259,7 +262,8 @@ const (
 
 // LauncherFor returns the HexoKit-owned launcher symlink path for a given home.
 func LauncherFor(home string) string {
-	return filepath.Join(home, filepath.FromSlash(LauncherRelDir), LauncherName)
+	p := buildid.Current()
+	return filepath.Join(home, ".local", "share", p.HomeName, "bin", p.BinaryName)
 }
 
 // LegacyLauncherFor returns the pre-rename launcher symlink path for a given home.
@@ -280,9 +284,13 @@ func Launcher() (string, error) {
 // HexoKit-owned pointer — a symlink (HexoKit only ever places symlinks there;
 // a regular file is the user's and never HexoKit's) whose target currently
 // resolves. Checks LauncherFor first and falls back to LegacyLauncherFor across
-// upgrades.
+// upgrades on channels with legacy fallback enabled.
 func LiveLauncherFor(home string) (path string, ok bool) {
-	for _, p := range []string{LauncherFor(home), LegacyLauncherFor(home)} {
+	candidates := []string{LauncherFor(home)}
+	if buildid.Current().UseLegacyHomeFallback {
+		candidates = append(candidates, LegacyLauncherFor(home))
+	}
+	for _, p := range candidates {
 		info, err := os.Lstat(p)
 		if err != nil || info.Mode()&os.ModeSymlink == 0 {
 			continue

@@ -120,8 +120,9 @@ func runOperatorCheck(cmd *cobra.Command, args []string) error {
 	}
 	seen := make(map[string]bool, len(rawServers))
 	var servers []string
+	daemonSock := daemon.ActiveServerSocket()
 	for _, s := range rawServers {
-		if s == "" || s == daemon.ServerSocket || seen[s] {
+		if s == "" || s == daemonSock || seen[s] {
 			continue
 		}
 		seen[s] = true

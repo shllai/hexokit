@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"hexokit/internal/buildid"
 )
 
 func TestNormalizeTag(t *testing.T) {
@@ -981,7 +985,7 @@ func TestDefaultCheckResolvesShllFallbackOffPATH(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "")
 		t.Setenv("HOME", t.TempDir())
 
-		rep, err := defaultCheck(context.Background(), SourceReleased)
+		rep, err := defaultShllCheck(context.Background(), SourceReleased)
 		if err != nil {
 			t.Fatalf("defaultCheck() error = %v", err)
 		}
@@ -996,9 +1000,58 @@ func TestDefaultCheckResolvesShllFallbackOffPATH(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", t.TempDir())
 		t.Setenv("HOME", t.TempDir())
 
-		_, err := defaultCheck(context.Background(), SourceReleased)
+		_, err := defaultShllCheck(context.Background(), SourceReleased)
 		if err == nil || !strings.Contains(err.Error(), "shll not found on PATH") {
 			t.Errorf("defaultCheck() err = %v, want substring 'shll not found on PATH'", err)
 		}
 	})
+}
+
+func TestGridPrereleaseCheckAndAnyIncrease(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	if !AnyIncrease("4.1.0-grid.2", "4.1.0-grid.10") {
+		t.Error("AnyIncrease(4.1.0-grid.2, 4.1.0-grid.10) = false, want true")
+	}
+	if AnyIncrease("4.1.0-grid.10", "4.1.0-grid.10") {
+		t.Error("AnyIncrease(4.1.0-grid.10, 4.1.0-grid.10) = true, want false")
+	}
+	if AnyIncrease("4.1.0-grid.10", "4.1.0-grid.2") {
+		t.Error("AnyIncrease(4.1.0-grid.10, 4.1.0-grid.2) = true, want false")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.RequestURI(), "/repos/shllai/hexokit/releases?per_page=100") {
+			t.Errorf("unexpected path %q", r.URL.RequestURI())
+		}
+		_, _ = w.Write([]byte(`[
+		  {"tag_name": "v4.1.0", "draft": false, "prerelease": false},
+		  {"tag_name": "v4.1.0-grid.9", "draft": true, "prerelease": true},
+		  {"tag_name": "v4.1.0-grid.2", "draft": false, "prerelease": true},
+		  {"tag_name": "v4.1.0-grid.10", "draft": false, "prerelease": true}
+		]`))
+	}))
+	defer srv.Close()
+
+	// selfBrew=false on channel=grid must still detect hexokit-grid prerelease updates.
+	c := New("v4.1.0-grid.2", false)
+	c.SetGridFeedForTest(srv.URL, srv.Client())
+	res, err := c.CheckNow(context.Background(), SourceReleased)
+	if err != nil {
+		t.Fatalf("CheckNow on grid: %v", err)
+	}
+	if res.Latest != "4.1.0-grid.10" || res.Current != "4.1.0-grid.2" || res.Key != "hexokit-grid@4.1.0-grid.10" {
+		t.Errorf("grid Result = %+v, want hexokit-grid 4.1.0-grid.2 -> 4.1.0-grid.10", res)
+	}
+
+	// Already at latest prerelease -> no match.
+	c2 := New("v4.1.0-grid.10", false)
+	c2.SetGridFeedForTest(srv.URL, srv.Client())
+	res2, err := c2.CheckNow(context.Background(), SourceReleased)
+	if err != nil {
+		t.Fatalf("CheckNow up-to-date on grid: %v", err)
+	}
+	if len(res2.Matched) != 0 || res2.Key != "" {
+		t.Errorf("up-to-date grid Result = %+v, want empty match", res2)
+	}
 }

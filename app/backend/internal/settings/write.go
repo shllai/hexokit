@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/fsatomic"
 )
 
@@ -90,7 +91,7 @@ func saveAt(path string, s Settings) error {
 	if err := fsatomic.WriteFile(path, []byte(serialize(s)), mode); err != nil {
 		return err
 	}
-	if !ConfigRootOverridden() {
+	if !ConfigRootOverridden() && buildid.Current().UseLegacyHomeFallback {
 		if legacy, err := legacySettingsPath(); err == nil {
 			_ = os.Rename(legacy, legacy+".migrated")
 		}

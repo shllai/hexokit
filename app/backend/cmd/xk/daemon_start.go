@@ -123,7 +123,7 @@ OS autostart job runs ('xk daemon autostart').`,
 			}
 			if err == nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "HexoKit daemon started (%s/%s/%s)\n",
-					daemon.ServerSocket, daemon.SessionName, daemon.WindowName)
+					daemon.ActiveServerSocket(), daemon.ActiveSessionName(), daemon.WindowName)
 				return nil
 			}
 			if !force || !isPortInUseErr(err) {
@@ -151,7 +151,7 @@ OS autostart job runs ('xk daemon autostart').`,
 				return fmt.Errorf("starting daemon after --force port reclaim: %w", err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "HexoKit daemon started (%s/%s/%s)\n",
-				daemon.ServerSocket, daemon.SessionName, daemon.WindowName)
+				daemon.ActiveServerSocket(), daemon.ActiveSessionName(), daemon.WindowName)
 			return nil
 		},
 	}

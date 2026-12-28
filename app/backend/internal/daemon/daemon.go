@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/config"
 	"hexokit/internal/ports"
 	"hexokit/internal/tmux"
@@ -47,9 +48,6 @@ const (
 	// Exported as the single source of truth so cmd/xk does not duplicate the
 	// literal.
 	LogEnvVar = "RK_DAEMON_LOG"
-	// daemonLogDirName is the subdirectory under os.UserCacheDir() that holds
-	// the daemon log file.
-	daemonLogDirName = "rk"
 	// daemonLogFilename is the basename of the daemon log file.
 	daemonLogFilename = "daemon.log"
 	// portProbeTimeout bounds the net.DialTimeout liveness probe added before
@@ -70,7 +68,7 @@ var ErrAlreadyRunning = errors.New("daemon already running")
 // session and window segments anchored (`=`) so tmux performs exact-match
 // instead of prefix-match lookup.
 func target() string {
-	return targetFor(SessionName)
+	return targetFor(ActiveSessionName())
 }
 
 // targetFor returns an exact-match window target for the given session name.
@@ -78,10 +76,26 @@ func targetFor(session string) string {
 	return "=" + session + ":=" + WindowName
 }
 
-// serverSocket is the variable form of ServerSocket — overridable in tests so
-// integration tests can exercise IsRunning/Stop against an isolated socket
-// without touching a production daemon.
-var serverSocket = ServerSocket
+// ActiveServerSocket returns the tmux server socket name for the active build
+// channel ("rk-daemon" on stable, "rk-grid-daemon" on grid), honoring the
+// test socket override when set.
+func ActiveServerSocket() string {
+	if serverSocket != "" {
+		return serverSocket
+	}
+	return buildid.Current().DaemonSocket
+}
+
+// ActiveSessionName returns the daemon tmux session name for the active build
+// channel ("rk-daemon" on stable, "rk-grid-daemon" on grid).
+func ActiveSessionName() string {
+	return buildid.Current().DaemonSession
+}
+
+// serverSocket is the test override for ActiveServerSocket() — empty in
+// production so channel switches via buildid.Current() work dynamically; set
+// by withServerSocket in tests to isolate against a test socket.
+var serverSocket string
 
 // stopGracePeriod bounds Stop()'s wait for the inner `rk serve` to exit after
 // C-c. It must exceed the inner serve's combined graceful-shutdown budget —
@@ -120,14 +134,14 @@ func runTmuxInDir(ctx context.Context, dir string, args ...string) error {
 // the server hands its environment to it as the global environment for life,
 // so server-birthing calls pass the fresh login env here.
 func runTmuxInDirEnv(ctx context.Context, dir string, env []string, args ...string) error {
-	fullArgs := append([]string{"-L", serverSocket}, args...)
+	fullArgs := append([]string{"-L", ActiveServerSocket()}, args...)
 	return tmux.Run(ctx, fullArgs, tmux.RunOpts{Dir: dir, Env: env})
 }
 
 // runTmuxOutput executes a tmux command on the daemon server, returning stdout
 // on success and capturing stderr for diagnostics on failure.
 func runTmuxOutput(ctx context.Context, args ...string) ([]byte, error) {
-	fullArgs := append([]string{"-L", serverSocket}, args...)
+	fullArgs := append([]string{"-L", ActiveServerSocket()}, args...)
 	return tmux.RunOutput(ctx, fullArgs, tmux.RunOpts{})
 }
 
@@ -150,13 +164,15 @@ func sessionExists(name string) bool {
 }
 
 // runningSessionCtx returns the name of the live daemon session — preferring
-// the current SessionName, falling back to LegacySessionName for daemons
-// started by older binaries. Returns "" if neither exists.
+// the active channel's session name, falling back to LegacySessionName when
+// legacy fallback is enabled for daemons started by older binaries. Returns ""
+// if neither exists.
 func runningSessionCtx(ctx context.Context) string {
-	if sessionExistsCtx(ctx, SessionName) {
-		return SessionName
+	active := ActiveSessionName()
+	if sessionExistsCtx(ctx, active) {
+		return active
 	}
-	if sessionExistsCtx(ctx, LegacySessionName) {
+	if buildid.Current().UseLegacyHomeFallback && sessionExistsCtx(ctx, LegacySessionName) {
 		return LegacySessionName
 	}
 	return ""
@@ -192,13 +208,17 @@ func ProbeRunningSession(ctx context.Context, server string) (string, error) {
 		}
 		return "", err
 	}
+	active := ActiveSessionName()
+	useLegacy := buildid.Current().UseLegacyHomeFallback
 	legacy := ""
 	for _, name := range strings.Split(string(out), "\n") {
 		switch name {
-		case SessionName:
+		case active:
 			return name, nil
 		case LegacySessionName:
-			legacy = name
+			if useLegacy {
+				legacy = name
+			}
 		}
 	}
 	return legacy, nil
@@ -264,11 +284,12 @@ func guardPortAvailable() error {
 	if !portInUse(cfg.Host, cfg.Port) {
 		return nil
 	}
+	p := buildid.Current()
 	return fmt.Errorf(
-		"something is already serving on %s:%d, but not under the rk-daemon tmux session "+
-			"(likely a foreground `xk serve`, or another process holding the port). "+
-			"Stop it first, or set a different port (port: in ~/.config/hexokit/config.yaml, or RK_PORT).",
-		probeHost(cfg.Host), cfg.Port,
+		"something is already serving on %s:%d, but not under the %s tmux session "+
+			"(likely a foreground `%s serve`, or another process holding the port). "+
+			"Stop it first, or set a different port (port: in ~/.config/%s/config.yaml, or RK_PORT).",
+		probeHost(cfg.Host), cfg.Port, p.DaemonSession, p.ShortAlias, p.HomeName,
 	)
 }
 
@@ -292,11 +313,16 @@ func guardPortAvailable() error {
 // block startup — if anything is genuinely broken, the subsequent
 // startSession call will surface it.
 func reapStaleDaemonSocket(ctx context.Context) {
-	for _, session := range []string{SessionName, LegacySessionName} {
+	sessions := []string{ActiveSessionName()}
+	if buildid.Current().UseLegacyHomeFallback {
+		sessions = append(sessions, LegacySessionName)
+	}
+	sock := ActiveServerSocket()
+	for _, session := range sessions {
 		if !sessionExistsCtx(ctx, session) {
 			continue
 		}
-		slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", serverSocket, "target", session, "callers", "daemon.reapStaleDaemonSocket")
+		slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", sock, "target", session, "callers", "daemon.reapStaleDaemonSocket")
 		if err := runTmux(ctx, "kill-session", "-t", "="+session); err != nil {
 			slog.Debug("daemon session reap finished with error", "session", session, "err", err)
 		}
@@ -325,7 +351,7 @@ func KillServer() error {
 	hadCodeServer := codeServerSessionExists(probeCtx)
 	probeCancel()
 
-	err := tmux.KillServer(serverSocket)
+	err := tmux.KillServer(ActiveServerSocket())
 	if err != nil && tmux.IsServerGone(err) {
 		return nil
 	}
@@ -498,7 +524,7 @@ func startSession(exe string) error {
 	if cfg.CodeServerPort != 0 {
 		args = append(args, "-e", config.CodeServerPortEnvVar+"="+strconv.Itoa(cfg.CodeServerPort))
 	}
-	args = append(args, "-d", "-s", SessionName, "-n", WindowName, exe, "serve")
+	args = append(args, "-d", "-s", ActiveSessionName(), "-n", WindowName, exe, "serve")
 
 	// Create a detached tmux session that runs the resolved binary directly.
 	// When the serve process exits, the session closes automatically.
@@ -510,9 +536,10 @@ func startSession(exe string) error {
 	// IsManagedServer name-derivation). Best-effort: a stamp failure degrades
 	// the server to external for conf-pushing only and never fails daemon
 	// start. Fresh ctx — the birth ctx above may be near-spent.
+	sock := ActiveServerSocket()
 	stampCtx, stampCancel := context.WithTimeout(context.Background(), cmdTimeout)
-	if err := tmux.MarkServerManaged(stampCtx, serverSocket); err != nil {
-		slog.Warn("daemon server managed stamp failed", "server", serverSocket, "err", err)
+	if err := tmux.MarkServerManaged(stampCtx, sock); err != nil {
+		slog.Warn("daemon server managed stamp failed", "server", sock, "err", err)
 	}
 	stampCancel()
 
@@ -569,7 +596,7 @@ func applyDaemonEnv() []string {
 
 	syncCtx, syncCancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer syncCancel()
-	if err := tmux.ServerAlive(syncCtx, serverSocket); err != nil {
+	if err := tmux.ServerAlive(syncCtx, ActiveServerSocket()); err != nil {
 		return desired
 	}
 	if warn == nil {
@@ -595,7 +622,7 @@ func applyDaemonEnv() []string {
 // is running — a birth takes the caller env verbatim anyway. Best-effort:
 // failures log at Debug and never fail the start.
 func syncServerDeploymentEnv(ctx context.Context) {
-	if err := tmux.ServerAlive(ctx, serverSocket); err != nil {
+	if err := tmux.ServerAlive(ctx, ActiveServerSocket()); err != nil {
 		return
 	}
 	for _, key := range []string{config.PortEnvVar, config.HostEnvVar, config.CodeServerPortEnvVar} {
@@ -620,7 +647,7 @@ func resolveDaemonLogPath() (string, bool) {
 		slog.Warn("daemon log path unavailable", "err", err)
 		return "", false
 	}
-	return filepath.Join(cache, daemonLogDirName, daemonLogFilename), true
+	return filepath.Join(cache, buildid.Current().DaemonCacheDir, daemonLogFilename), true
 }
 
 // Stop delivers a graceful interrupt to the inner `rk serve` process and waits
@@ -723,7 +750,7 @@ func Stop() error {
 			// consistent with every other one-shot tmux command here.
 			killCtx, killCancel := context.WithTimeout(context.Background(), cmdTimeout)
 			defer killCancel()
-			slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", serverSocket, "target", session, "callers", "daemon.Stop(timeout)")
+			slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", ActiveServerSocket(), "target", session, "callers", "daemon.Stop(timeout)")
 			if err := runTmux(killCtx, "kill-session", "-t", "="+session); err != nil {
 				// kill-session errored. Re-confirm liveness under a fresh context:
 				// if the session is now gone the kill effectively succeeded (or the
@@ -750,7 +777,7 @@ func Stop() error {
 //
 // Returns (0, error) when the daemon session is absent or the tmux query fails.
 func InnerServePID() (int, error) {
-	return innerServePIDFor(SessionName)
+	return innerServePIDFor(ActiveSessionName())
 }
 
 // innerServePIDFor is the session-parameterized form of InnerServePID: Stop()

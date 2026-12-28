@@ -16,15 +16,15 @@ const linuxDesktopEntryName = "hexokit-desktop.desktop"
 
 // linuxDesktopEntry renders the user-scope launcher entry. Exec is quoted —
 // the install root may contain spaces.
-func linuxDesktopEntry(appRun string) string {
+func linuxDesktopEntry(productName, appRun, iconName string) string {
 	return "[Desktop Entry]\n" +
-		"Name=HexoKit\n" +
-		"Comment=HexoKit desktop viewer shell — loads an existing HexoKit URL (client only, never spawns or supervises the daemon)\n" +
+		"Name=" + productName + "\n" +
+		"Comment=" + productName + " desktop viewer shell — loads an existing HexoKit URL (client only, never spawns or supervises the daemon)\n" +
 		"Exec=\"" + appRun + "\" %U\n" +
 		"Terminal=false\n" +
 		"Type=Application\n" +
-		"Icon=hexokit-desktop\n" +
-		"StartupWMClass=HexoKit\n" +
+		"Icon=" + iconName + "\n" +
+		"StartupWMClass=" + productName + "\n" +
 		"Categories=Development;\n"
 }
 
@@ -41,10 +41,15 @@ func (ins *Installer) integrateLinux(ctx context.Context, root, iconSizeDir stri
 		return
 	}
 
+	entryName := ins.linuxDesktopEntryName()
+	iconName := ins.linuxIconName()
+	binName := ins.linuxBinName()
+	productName := ins.productName()
+
 	appsDir := filepath.Join(home, ".local", "share", "applications")
 	if err := os.MkdirAll(appsDir, 0o755); err != nil {
 		fmt.Fprintf(ins.Progress, "warning: creating %s: %v\n", appsDir, err)
-	} else if err := os.WriteFile(filepath.Join(appsDir, linuxDesktopEntryName), []byte(linuxDesktopEntry(appRun)), 0o644); err != nil {
+	} else if err := os.WriteFile(filepath.Join(appsDir, entryName), []byte(linuxDesktopEntry(productName, appRun, iconName)), 0o644); err != nil {
 		fmt.Fprintf(ins.Progress, "warning: writing the launcher entry: %v\n", err)
 	}
 
@@ -52,8 +57,9 @@ func (ins *Installer) integrateLinux(ctx context.Context, root, iconSizeDir stri
 	// carries only 1024x1024); a differently-labelled dir would mislabel the
 	// raster per the icon-theme spec. No gtk-update-icon-cache — hicolor user
 	// icons need no cache.
-	iconSrc := filepath.Join(linuxCurrentPath(root), "usr", "share", "icons", "hicolor", iconSizeDir, "apps", "hexokit-desktop.png")
-	iconDst := filepath.Join(home, ".local", "share", "icons", "hicolor", iconSizeDir, "apps", "hexokit-desktop.png")
+	iconFile := iconName + ".png"
+	iconSrc := filepath.Join(linuxCurrentPath(root), "usr", "share", "icons", "hicolor", iconSizeDir, "apps", iconFile)
+	iconDst := filepath.Join(home, ".local", "share", "icons", "hicolor", iconSizeDir, "apps", iconFile)
 	if data, err := os.ReadFile(iconSrc); err != nil {
 		fmt.Fprintf(ins.Progress, "warning: reading the bundled icon %s: %v\n", iconSrc, err)
 	} else if err := os.MkdirAll(filepath.Dir(iconDst), 0o755); err != nil {
@@ -75,7 +81,7 @@ func (ins *Installer) integrateLinux(ctx context.Context, root, iconSizeDir stri
 	// The PATH-adjacent symlink. ~/.local/bin being off PATH is the user's
 	// shell's concern — no PATH editing.
 	binDir := filepath.Join(home, ".local", "bin")
-	link := filepath.Join(binDir, "hexokit-desktop")
+	link := filepath.Join(binDir, binName)
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		fmt.Fprintf(ins.Progress, "warning: creating %s: %v\n", binDir, err)
 		return
@@ -118,11 +124,12 @@ func (ins *Installer) Uninstall(ctx context.Context) (UninstallResult, error) {
 	if err != nil {
 		return UninstallResult{}, fmt.Errorf("checking the installed app: %w", err)
 	}
+	productName := ins.productName()
 	if version == "" {
-		return UninstallResult{}, fmt.Errorf("HexoKit is not installed at %s", linuxCurrentPath(root))
+		return UninstallResult{}, fmt.Errorf("%s is not installed at %s", productName, linuxCurrentPath(root))
 	}
 	if ins.AppRunning(ctx) {
-		return UninstallResult{}, fmt.Errorf("HexoKit is running — quit it, then re-run this command")
+		return UninstallResult{}, fmt.Errorf("%s is running — quit it, then re-run this command", productName)
 	}
 
 	entries, err := os.ReadDir(root)
@@ -147,8 +154,8 @@ func (ins *Installer) Uninstall(ctx context.Context) (UninstallResult, error) {
 	}
 
 	// The PATH symlink is removed only when it points INTO the root — a
-	// foreign hexokit-desktop there is the user's, not this install's.
-	link := filepath.Join(home, ".local", "bin", "hexokit-desktop")
+	// foreign binary there is the user's, not this install's.
+	link := filepath.Join(home, ".local", "bin", ins.linuxBinName())
 	if target, err := os.Readlink(link); err == nil {
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(filepath.Dir(link), target)
@@ -161,10 +168,10 @@ func (ins *Installer) Uninstall(ctx context.Context) (UninstallResult, error) {
 	}
 
 	appsDir := filepath.Join(home, ".local", "share", "applications")
-	if err := os.Remove(filepath.Join(appsDir, linuxDesktopEntryName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(filepath.Join(appsDir, ins.linuxDesktopEntryName())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(ins.Progress, "warning: removing the launcher entry: %v\n", err)
 	}
-	icons, _ := filepath.Glob(filepath.Join(home, ".local", "share", "icons", "hicolor", "*", "apps", "hexokit-desktop.png"))
+	icons, _ := filepath.Glob(filepath.Join(home, ".local", "share", "icons", "hicolor", "*", "apps", ins.linuxIconName()+".png"))
 	for _, icon := range icons {
 		if err := os.Remove(icon); err != nil {
 			fmt.Fprintf(ins.Progress, "warning: removing the icon %s: %v\n", icon, err)

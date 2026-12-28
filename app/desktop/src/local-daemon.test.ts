@@ -509,3 +509,20 @@ test("the launchd flag never appears in user-facing failure text", () => {
   );
   assert.equal(message.includes("--via-launchd"), false);
 });
+
+test("rkCandidatePaths and resolveRkBinary support grid binary names", () => {
+  const candidates = rkCandidatePaths("darwin", SHLL_BIN, ["xk-grid", "hexokit-grid"]);
+  assert.deepEqual(candidates, [
+    `${SHLL_BIN}/xk-grid`,
+    `${SHLL_BIN}/hexokit-grid`,
+    "/opt/homebrew/bin/xk-grid",
+    "/opt/homebrew/bin/hexokit-grid",
+    "/usr/local/bin/xk-grid",
+    "/usr/local/bin/hexokit-grid",
+  ]);
+  assert.equal(
+    resolveRkBinary(candidates, (p) => p === `${SHLL_BIN}/hexokit-grid`, "xk-grid"),
+    `${SHLL_BIN}/hexokit-grid`,
+  );
+  assert.equal(resolveRkBinary(candidates, () => false, "xk-grid"), "xk-grid");
+});

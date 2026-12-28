@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/portpolicy"
 )
 
@@ -82,6 +83,19 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 			t.Errorf("Registry()[%q].Options = %v, want %v", c.key, info.Options, c.options)
 		}
 	}
+}
+
+func TestRegistry_gridPortDefault(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	for _, info := range Registry() {
+		if info.Key == "port" {
+			if want := strconv.Itoa(portpolicy.DaemonGridDefault); info.Default != want {
+				t.Fatalf("grid Registry()[port].Default = %q, want %q", info.Default, want)
+			}
+			return
+		}
+	}
+	t.Fatal("port key missing from Registry()")
 }
 
 func TestRegistry_optionsAreCopies(t *testing.T) {

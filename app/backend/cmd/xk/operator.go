@@ -176,7 +176,7 @@ Exit codes:
 }
 
 var (
-	operatorHomeServer      = daemon.ServerSocket
+	operatorHomeServer      string
 	operatorDaemonSessionFn = daemon.ProbeRunningSession
 	operatorFindHostFn      = tmux.FindHostOperatorWindow
 	operatorLaunchHostFn    = tmux.LaunchHostOperatorWindow
@@ -184,6 +184,13 @@ var (
 	operatorResolveAgentFn  = riff.ResolveAgentOr
 	operatorResolvePresetFn = riff.ResolveAgentPreset
 )
+
+func activeOperatorHomeServer() string {
+	if operatorHomeServer != "" {
+		return operatorHomeServer
+	}
+	return daemon.ActiveServerSocket()
+}
 
 func operatorOriginalTMUXFor(ctx context.Context) string {
 	if mcp.IsToolChild(ctx) {
@@ -243,7 +250,8 @@ func runOperator(cmd *cobra.Command, opts operatorOpts) error {
 	setupCtx, cancelSetup := context.WithTimeout(parent, operatorSetupTimeout)
 	defer cancelSetup()
 
-	daemonSession, err := operatorDaemonSessionFn(setupCtx, operatorHomeServer)
+	homeServer := activeOperatorHomeServer()
+	daemonSession, err := operatorDaemonSessionFn(setupCtx, homeServer)
 	if err != nil {
 		return &riff.ExitCodeError{Code: riff.ExitSubprocess, Msg: fmt.Sprintf("xk operator: probe daemon: %v", err)}
 	}
@@ -272,7 +280,7 @@ func runOperator(cmd *cobra.Command, opts operatorOpts) error {
 		rung = dirRungState
 	}
 
-	receipt, agent, err := ensureHostOperator(setupCtx, operatorHomeServer, daemonSession, windowDir, root, rung, opts.workers)
+	receipt, agent, err := ensureHostOperator(setupCtx, homeServer, daemonSession, windowDir, root, rung, opts.workers)
 	if err != nil {
 		return err
 	}

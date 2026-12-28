@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
 )
@@ -400,5 +401,22 @@ func TestDaemonDefaultPortVirtualPin(t *testing.T) {
 				t.Errorf("port = %d, want portpolicy.DaemonDefault %d", cfg.Port, portpolicy.DaemonDefault)
 			}
 		})
+	})
+
+	t.Run("channel=grid defaults to 6133/6135 and ignores legacy run-kit dir", func(t *testing.T) {
+		t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+		configRoot, stateRoot := isolateHomes(t)
+		mkLegacyConfigHome(t, configRoot, "port: 4100\n")
+		if err := os.MkdirAll(filepath.Join(stateRoot, "run-kit"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := Load()
+		if cfg.Port != portpolicy.DaemonGridDefault {
+			t.Errorf("grid port = %d, want %d", cfg.Port, portpolicy.DaemonGridDefault)
+		}
+		if got := cfg.ResolvedCodeServerPort(); got != portpolicy.DaemonGridDefault+2 {
+			t.Errorf("grid ResolvedCodeServerPort = %d, want %d", got, portpolicy.DaemonGridDefault+2)
+		}
 	})
 }

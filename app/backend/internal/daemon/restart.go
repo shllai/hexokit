@@ -53,7 +53,7 @@ func insideDaemonServer(tmuxEnv string) bool {
 	if sock == "" {
 		return false
 	}
-	return filepath.Base(sock) == ServerSocket
+	return filepath.Base(sock) == ActiveServerSocket()
 }
 
 // Restart is the single daemon restart sequencer. It owns the ordering
@@ -76,7 +76,7 @@ func insideDaemonServer(tmuxEnv string) bool {
 //     when Binary is non-empty.
 func Restart(opts RestartOptions) error {
 	if opts.Full && insideDaemonServer(restartOriginalTMUXFn()) {
-		return fmt.Errorf("refusing --full from inside the %s tmux server: kill-server would kill this pane mid-restart — run it from a shell outside that server", ServerSocket)
+		return fmt.Errorf("refusing --full from inside the %s tmux server: kill-server would kill this pane mid-restart — run it from a shell outside that server", ActiveServerSocket())
 	}
 
 	if restartIsRunningFn() {
@@ -87,7 +87,7 @@ func Restart(opts RestartOptions) error {
 
 	if opts.Full {
 		if err := restartKillServerFn(); err != nil {
-			return fmt.Errorf("killing the %s tmux server: %w", ServerSocket, err)
+			return fmt.Errorf("killing the %s tmux server: %w", ActiveServerSocket(), err)
 		}
 	}
 

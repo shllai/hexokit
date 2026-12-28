@@ -274,8 +274,8 @@ func resolveLandingSession(ctx context.Context, explicit, serverFlag, cwd string
 			server = "default"
 		}
 	}
-	if server == daemon.ServerSocket {
-		return "", "", "", fmt.Errorf("%s is the system workspace — create or switch to a regular workspace to add tabs", daemon.ServerSocket)
+	if server == daemon.ActiveServerSocket() {
+		return "", "", "", fmt.Errorf("%s is the system workspace — create or switch to a regular workspace to add tabs", server)
 	}
 
 	if session != "" {

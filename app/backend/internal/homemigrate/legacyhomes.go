@@ -10,6 +10,7 @@ import (
 
 	"hexokit/internal/agentcontext"
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/codebridge"
 	"hexokit/internal/gui"
 	"hexokit/internal/settings"
@@ -44,6 +45,9 @@ type LegacyHomeState struct {
 // sweep `rk code editors` performs). Every guard is evaluated per home, so a
 // held config home never holds back the state home.
 func LegacyHomes(ctx context.Context) []LegacyHomeState {
+	if !buildid.Current().UseLegacyHomeFallback {
+		return nil
+	}
 	var out []LegacyHomeState
 	for _, h := range []struct {
 		label             string
@@ -286,6 +290,10 @@ func legacyCBLive(ctx context.Context, legacy string) bool {
 func DeleteLegacyHomes(logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if !buildid.Current().UseLegacyHomeFallback {
+		logger.Debug("legacy home deletion skipped: build channel isolates home")
+		return
 	}
 	if settings.ConfigRootOverridden() {
 		logger.Debug("legacy home deletion skipped: " + settings.ConfigDirEnv + " isolates the run")

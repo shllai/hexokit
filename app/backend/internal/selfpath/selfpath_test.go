@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"hexokit/internal/buildid"
 )
 
 func TestStableForMapsCellarPathToBrewPrefixSymlink(t *testing.T) {
@@ -532,4 +534,33 @@ func TestResolveRestartHexokit(t *testing.T) {
 			t.Errorf("ResolveRestartHexokit() err = %v, want errors.Is(exec.ErrNotFound)", err)
 		}
 	})
+}
+
+func TestSelfpathGridChannel(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	libexec := "/home/u/.local/share/shll/libexec/hexokit-grid/4.1.0-grid.1/hexokit-grid"
+	if !IsShllInstalled(libexec) {
+		t.Fatalf("IsShllInstalled(%q) = false, want true", libexec)
+	}
+	if got := StableFor(libexec); got != "/home/u/.local/share/shll/bin/hexokit-grid" {
+		t.Errorf("StableFor(%q) = %q, want /home/u/.local/share/shll/bin/hexokit-grid", libexec, got)
+	}
+	if got := LauncherFor("/home/u"); got != "/home/u/.local/share/hexokit-grid/bin/hexokit-grid" {
+		t.Errorf("LauncherFor = %q, want /home/u/.local/share/hexokit-grid/bin/hexokit-grid", got)
+	}
+
+	// Legacy ~/.local/share/rk/bin/run-kit launcher must be ignored on channel=grid.
+	home := t.TempDir()
+	target := filepath.Join(t.TempDir(), "run-kit")
+	writeFakeExe(t, target)
+	if err := os.MkdirAll(filepath.Dir(LegacyLauncherFor(home)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, LegacyLauncherFor(home)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := LiveLauncherFor(home); ok {
+		t.Error("LiveLauncherFor on grid accepted legacy launcher, want false")
+	}
 }

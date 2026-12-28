@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/riff"
 )
 
@@ -427,5 +428,25 @@ func TestJSONErrorEnvelope_FlagParseFailureStaysBare(t *testing.T) {
 	}
 	if got := exitCode(err); got != exitUsage {
 		t.Errorf("exitCode = %d, want %d (usage)", got, exitUsage)
+	}
+}
+
+func TestRootCmdGridChannelIdentity(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	root := newRootCmd()
+	if root.Use != "hexokit-grid" {
+		t.Fatalf("grid root.Use = %q, want hexokit-grid", root.Use)
+	}
+	if !strings.HasPrefix(root.Short, "hexokit-grid") {
+		t.Fatalf("grid root.Short = %q, want prefix hexokit-grid", root.Short)
+	}
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--version"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("grid --version: %v", err)
+	}
+	if !strings.HasPrefix(out.String(), "hexokit-grid version ") {
+		t.Errorf("--version output = %q, want prefix 'hexokit-grid version '", out.String())
 	}
 }

@@ -72,7 +72,7 @@ var operatorLoopLivenessFn = operatorLoopLiveness
 // server on rk-daemon/_rk-operator (falling back to legacy per-server
 // _rk-operator during rollout).
 var runInFlightFn = func(ctx context.Context, server string) (bool, error) {
-	runs, err := tmux.ListOperatorRunWindows(ctx, daemon.ServerSocket)
+	runs, err := tmux.ListOperatorRunWindows(ctx, daemon.ActiveServerSocket())
 	if err == nil {
 		for _, r := range runs {
 			if r.Workspace == server {

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"hexokit/internal/buildid"
 )
 
 // Managed ownership of the default tmux.conf: rk declares ownership in-band
@@ -58,22 +60,33 @@ func managedHash(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// activeManagedHeaderSuffix returns the channel-scoped header suffix
+// pointing at ~/.config/<HomeName>/tmux.d/.
+func activeManagedHeaderSuffix() string {
+	return " — DO NOT EDIT; overrides go in ~/.config/" + buildid.Current().HomeName + "/tmux.d/"
+}
+
 // ManagedConfigBytes renders a managed file: the stamped header line, then the
 // body verbatim. The stamp covers exactly the bytes after the header line's
 // newline.
 func ManagedConfigBytes(body []byte) []byte {
-	header := managedHeaderPrefix + managedHash(body) + managedHeaderSuffix + "\n"
+	header := managedHeaderPrefix + managedHash(body) + activeManagedHeaderSuffix() + "\n"
 	return append([]byte(header), body...)
 }
 
 // matchManagedHeader splits a header line into its stamp and reports whether
 // the suffix is the current one. Only the prefix plus a known suffix (current
-// or legacy) qualify; anything else is not an rk-managed header.
+// or legacy, when legacy fallback is active) qualify; anything else is not an
+// rk-managed header.
 func matchManagedHeader(header string) (stamp string, current bool, ok bool) {
 	if !strings.HasPrefix(header, managedHeaderPrefix) {
 		return "", false, false
 	}
-	for i, suffix := range append([]string{managedHeaderSuffix}, legacyManagedHeaderSuffixes...) {
+	suffixes := []string{activeManagedHeaderSuffix()}
+	if buildid.Current().UseLegacyHomeFallback {
+		suffixes = append(suffixes, legacyManagedHeaderSuffixes...)
+	}
+	for i, suffix := range suffixes {
 		if strings.HasSuffix(header, suffix) {
 			return strings.TrimSuffix(strings.TrimPrefix(header, managedHeaderPrefix), suffix), i == 0, true
 		}
@@ -165,6 +178,9 @@ func scaffoldUserConf() error {
 // carry user edits and is left untouched for the doctor recipe (hand-edited
 // confs are never auto-migrated).
 func migrateLegacyConfPaths() {
+	if !buildid.Current().UseLegacyHomeFallback {
+		return
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return

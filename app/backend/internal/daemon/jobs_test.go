@@ -131,7 +131,7 @@ func TestRunJobFreshSpawnEnsuresSessionAndSpawns(t *testing.T) {
 	if !started {
 		t.Error("started = false, want true on a fresh spawn")
 	}
-	want := JobTarget{Server: serverSocket, Session: "rk-jobs", Window: "update", WindowID: "@7"}
+	want := JobTarget{Server: ActiveServerSocket(), Session: "rk-jobs", Window: "update", WindowID: "@7"}
 	if target != want {
 		t.Errorf("target = %+v, want %+v", target, want)
 	}

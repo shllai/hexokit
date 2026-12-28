@@ -197,7 +197,7 @@ func ensureGHHooksCore(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("resolving the rk path for the %s session: %w", GHHooksSessionName, err)
 	}
-	port := strconv.Itoa(portpolicy.GHHooks)
+	port := strconv.Itoa(portpolicy.ActiveGHHooks())
 	receiver := []string{exe, "operator", "hooks", "serve", "--port", port}
 
 	// A dead window (a pane kept by remain-on-exit) is replaced, not reused.
@@ -265,7 +265,7 @@ func spawnGHHooksWindow(ctx context.Context, sessionUp bool, name string, argv [
 }
 
 func killGHHooksWindow(ctx context.Context, w ghHooksWindow) {
-	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-window", "server", serverSocket, "target", GHHooksSessionName+":"+w.name, "callers", "daemon.ensureGHHooks")
+	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-window", "server", ActiveServerSocket(), "target", GHHooksSessionName+":"+w.name, "callers", "daemon.ensureGHHooks")
 	if err := ghHooksTmux(ctx, "kill-window", "-t", w.id); err != nil {
 		slog.Warn("gh hooks: could not remove a window", "window", w.name, "err", err)
 	}
@@ -276,7 +276,7 @@ func killGHHooksSessionIf(ctx context.Context, present bool, caller string) erro
 	if !present {
 		return nil
 	}
-	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", serverSocket, "target", GHHooksSessionName, "callers", caller)
+	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", ActiveServerSocket(), "target", GHHooksSessionName, "callers", caller)
 	if err := ghHooksTmux(ctx, "kill-session", "-t", "="+GHHooksSessionName); err != nil {
 		return fmt.Errorf("killing the %s session: %w", GHHooksSessionName, err)
 	}

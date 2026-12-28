@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"hexokit/internal/buildid"
 )
 
 // withTempDefaultConfig points DefaultConfigPath at a temp dir for the test's
@@ -511,5 +513,45 @@ func TestDefaultConfigMultiViewerSizingGuard(t *testing.T) {
 		if !strings.Contains(conf, want) {
 			t.Errorf("embedded managed conf missing %q", want)
 		}
+	}
+}
+
+func TestGridManagedConfHeaderAndNoLegacyMigration(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	body := []byte("set -g exit-empty off\n")
+	out := ManagedConfigBytes(body)
+	line, _, _ := bytes.Cut(out, []byte("\n"))
+	wantSuffix := " — DO NOT EDIT; overrides go in ~/.config/hexokit-grid/tmux.d/"
+	if !strings.HasSuffix(string(line), wantSuffix) {
+		t.Errorf("grid header = %q, want suffix %q", line, wantSuffix)
+	}
+	if got := ClassifyManagedConf(out, body); got != ConfManagedCurrent {
+		t.Errorf("grid ManagedConfigBytes round-trip = %v, want ConfManagedCurrent", got)
+	}
+
+	// Legacy run-kit headers must not be treated as owned on channel=grid.
+	legacy := []byte(managedHeaderPrefix + managedHash(body) + legacyManagedHeaderSuffixes[0] + "\n" + string(body))
+	if got := ClassifyManagedConf(legacy, body); got != ConfHandEdited {
+		t.Errorf("legacy run-kit header on grid = %v, want ConfHandEdited", got)
+	}
+
+	// migrateLegacyConfPaths must be a no-op on channel=grid.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	orig := DefaultConfigPath
+	DefaultConfigPath = filepath.Join(home, ".config", "hexokit-grid", "tmux.conf")
+	t.Cleanup(func() { DefaultConfigPath = orig })
+
+	legacyDropIn := filepath.Join(home, ".rk", "tmux.d", "10.conf")
+	if err := os.MkdirAll(filepath.Dir(legacyDropIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyDropIn, []byte("set -g status off\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	migrateLegacyConfPaths()
+	if _, err := os.Stat(legacyDropIn); err != nil {
+		t.Errorf("grid migrateLegacyConfPaths touched ~/.rk/tmux.d: %v", err)
 	}
 }

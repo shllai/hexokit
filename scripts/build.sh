@@ -33,10 +33,29 @@ echo "==> Copying code bridge VSIX to backend embed directory..."
 cp "rk-code-bridge-${VERSION}.vsix" "$REPO_ROOT/app/backend/build/codebridge/rk-code-bridge.vsix"
 echo "${VERSION}" > "$REPO_ROOT/app/backend/build/codebridge/VERSION"
 
-echo "==> Building hexokit v${VERSION}..."
+CHANNEL="${HEXOKIT_CHANNEL:-stable}"
+case "$CHANNEL" in
+  stable)
+    BINARY_NAME="hexokit"
+    LDFLAGS="-X main.version=${VERSION}"
+    ;;
+  grid)
+    BINARY_NAME="hexokit-grid"
+    LDFLAGS="-X main.version=${VERSION} -X hexokit/internal/buildid.rawChannel=grid"
+    ;;
+  *)
+    echo "error: invalid HEXOKIT_CHANNEL='$CHANNEL' (want 'stable' or 'grid')" >&2
+    exit 1
+    ;;
+esac
+
+echo "==> Building ${BINARY_NAME} v${VERSION} (channel=${CHANNEL})..."
 
 cd "$REPO_ROOT/app/backend"
 mkdir -p "$REPO_ROOT/dist"
-CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o "$REPO_ROOT/dist/hexokit" ./cmd/xk
+CGO_ENABLED=0 go build -ldflags "$LDFLAGS" -o "$REPO_ROOT/dist/${BINARY_NAME}" ./cmd/xk
+if [ "$CHANNEL" = "grid" ]; then
+  ln -sf "$BINARY_NAME" "$REPO_ROOT/dist/xk-grid"
+fi
 
-echo "==> Built dist/hexokit (v${VERSION})"
+echo "==> Built dist/${BINARY_NAME} (v${VERSION})"

@@ -1,8 +1,12 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/codeserver"
 	"hexokit/internal/daemon/autostart"
 	"hexokit/internal/desktop"
@@ -1824,4 +1829,333 @@ func TestUpdate_ShllManagedWithoutShll_PrintsGuidanceAndSkips(t *testing.T) {
 	if !strings.Contains(stdout.String(), "https://shll.ai/install") {
 		t.Errorf("stdout = %q, want install guidance", stdout.String())
 	}
+}
+
+type fakeTarEntry struct {
+	name     string
+	typeflag byte
+	body     string
+	linkname string
+}
+
+func makeGridTarGz(t *testing.T, entries []fakeTarEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		hdr := &tar.Header{
+			Name:     e.name,
+			Typeflag: e.typeflag,
+			Mode:     0o755,
+			Size:     int64(len(e.body)),
+			Linkname: e.linkname,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.body) > 0 {
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func withGridUpdateSeams(t *testing.T, apiBase string, client *http.Client, goos, goarch string) {
+	t.Helper()
+	origAPI, origClient, origOS, origArch := gridUpdateAPIBase, gridUpdateHTTPClient, gridUpdateGOOS, gridUpdateGOARCH
+	gridUpdateAPIBase = apiBase
+	gridUpdateHTTPClient = client
+	gridUpdateGOOS = goos
+	gridUpdateGOARCH = goarch
+	t.Cleanup(func() {
+		gridUpdateAPIBase, gridUpdateHTTPClient, gridUpdateGOOS, gridUpdateGOARCH = origAPI, origClient, origOS, origArch
+	})
+}
+
+func TestUpdateGrid_DirectVerifiedSwapAndPostSwap(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	withNoCodeServerLeg(t)
+	withNoDesktopLeg(t)
+
+	origVer := version
+	version = "4.1.0-grid.2"
+	t.Cleanup(func() { version = origVer })
+
+	binDir := t.TempDir()
+	targetBin := filepath.Join(binDir, "hexokit-grid")
+	if err := os.WriteFile(targetBin, []byte("old-grid-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	aliasLink := filepath.Join(binDir, "xk-grid")
+	if err := os.Symlink("hexokit-grid", aliasLink); err != nil {
+		t.Fatal(err)
+	}
+	withResolveExe(t, targetBin, nil)
+
+	// Ensure shll and brew are never called on channel=grid.
+	origShll := runShllUpdateFn
+	runShllUpdateFn = func(context.Context, string, ...string) error {
+		t.Fatal("shll update must not be called on channel=grid")
+		return nil
+	}
+	t.Cleanup(func() { runShllUpdateFn = origShll })
+	var brewCalls []string
+	withBrewRecorder(t, &brewCalls, "")
+
+	withUpdateDaemonRunning(t, true)
+	var restartedWith string
+	origRestart := restartDaemonFn
+	restartDaemonFn = func(p string) error {
+		restartedWith = p
+		return nil
+	}
+	t.Cleanup(func() { restartDaemonFn = origRestart })
+	stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+
+	tarBytes := makeGridTarGz(t, []fakeTarEntry{
+		{name: "hexokit-grid", typeflag: tar.TypeReg, body: "#!/bin/sh\necho new-grid\n"},
+		{name: "xk-grid", typeflag: tar.TypeSymlink, linkname: "hexokit-grid"},
+	})
+	sum := sha256.Sum256(tarBytes)
+	tarName := "hexokit-grid-4.1.0-grid.10-linux-amd64.tar.gz"
+	checksumTxt := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), tarName)
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/shllai/hexokit/releases":
+			fmt.Fprintf(w, `[
+			  {"tag_name": "v4.1.0", "draft": false, "prerelease": false, "assets": []},
+			  {"tag_name": "v4.1.0-grid.9", "draft": true, "prerelease": true, "assets": []},
+			  {"tag_name": "v4.1.0-grid.2", "draft": false, "prerelease": true, "assets": []},
+			  {"tag_name": "v4.1.0-grid.10", "draft": false, "prerelease": true, "assets": [
+			    {"name": %q, "browser_download_url": %q},
+			    {"name": "checksums.txt", "browser_download_url": %q}
+			  ]}
+			]`, tarName, srv.URL+"/dl/tar", srv.URL+"/dl/checksums.txt")
+		case "/dl/checksums.txt":
+			_, _ = w.Write([]byte(checksumTxt))
+		case "/dl/tar":
+			_, _ = w.Write(tarBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	withGridUpdateSeams(t, srv.URL, srv.Client(), "linux", "amd64")
+
+	var stdout, stderr bytes.Buffer
+	if err := execUpdateTest(t, updateOpts{}, false, &stdout, &stderr); err != nil {
+		t.Fatalf("grid update failed: %v\nstderr=%s", err, stderr.String())
+	}
+	if len(brewCalls) != 0 {
+		t.Errorf("brew called on grid: %v", brewCalls)
+	}
+	if !strings.Contains(stdout.String(), "Updated to v4.1.0-grid.10.") {
+		t.Errorf("stdout = %q, want 'Updated to v4.1.0-grid.10.'", stdout.String())
+	}
+	gotBin, err := os.ReadFile(targetBin)
+	if err != nil || string(gotBin) != "#!/bin/sh\necho new-grid\n" {
+		t.Errorf("swapped binary = %q (%v)", gotBin, err)
+	}
+	if linkTarget, err := os.Readlink(aliasLink); err != nil || linkTarget != "hexokit-grid" {
+		t.Errorf("xk-grid symlink = %q (%v), want hexokit-grid", linkTarget, err)
+	}
+	if restartedWith != targetBin {
+		t.Errorf("restartedWith = %q, want %q", restartedWith, targetBin)
+	}
+	if temps, _ := filepath.Glob(filepath.Join(binDir, ".hexokit-grid.tmp-*")); len(temps) != 0 {
+		t.Errorf("leftover staged temp files: %v", temps)
+	}
+}
+
+func TestUpdateGrid_AlreadyUpToDateStillRunsDesktopLeg(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	withNoCodeServerLeg(t)
+
+	origVer := version
+	version = "4.1.0-grid.10"
+	t.Cleanup(func() { version = origVer })
+	withResolveExe(t, filepath.Join(t.TempDir(), "hexokit-grid"), nil)
+
+	// Stub desktop leg with an up-to-date linux fake install so we prove the leg ran.
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	deskRoot := filepath.Join(xdg, "hexokit-grid", "desktop")
+	if err := os.MkdirAll(filepath.Join(deskRoot, "4.1.0-grid.10"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("4.1.0-grid.10", filepath.Join(deskRoot, "current")); err != nil {
+		t.Fatal(err)
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `[{
+		  "tag_name": "v4.1.0-grid.10",
+		  "draft": false,
+		  "prerelease": true,
+		  "assets": [
+		    {"name": "hexokit-grid-desktop-4.1.0-grid.10-x86_64.AppImage", "browser_download_url": %q}
+		  ]
+		}]`, srv.URL+"/dl")
+	}))
+	defer srv.Close()
+	withGridUpdateSeams(t, srv.URL, srv.Client(), "linux", "amd64")
+
+	origGOOS := desktopGOOS
+	desktopGOOS = "linux"
+	t.Cleanup(func() { desktopGOOS = origGOOS })
+	origDesk := newDesktopInstallerFn
+	newDesktopInstallerFn = func() *desktop.Installer {
+		ins := desktop.New()
+		ins.APIBase = srv.URL
+		ins.Client = srv.Client()
+		ins.Arch = "amd64"
+		ins.Token = ""
+		return ins
+	}
+	t.Cleanup(func() { newDesktopInstallerFn = origDesk })
+
+	var stdout, stderr bytes.Buffer
+	if err := execUpdateTest(t, updateOpts{}, false, &stdout, &stderr); err != nil {
+		t.Fatalf("grid up-to-date failed: %v", err)
+	}
+	if got := strings.Count(stdout.String(), "Already up to date (v4.1.0-grid.10)."); got != 2 {
+		t.Errorf("expected CLI + desktop Already up to date lines, got stdout:\n%s", stdout.String())
+	}
+}
+
+func TestUpdateGrid_FailClosedErrorsLeaveTargetUntouched(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	withNoCodeServerLeg(t)
+	withNoDesktopLeg(t)
+
+	origVer := version
+	version = "4.1.0-grid.1"
+	t.Cleanup(func() { version = origVer })
+
+	t.Run("checksum mismatch refuses swap", func(t *testing.T) {
+		binDir := t.TempDir()
+		targetBin := filepath.Join(binDir, "hexokit-grid")
+		if err := os.WriteFile(targetBin, []byte("original-binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		withResolveExe(t, targetBin, nil)
+
+		tarBytes := makeGridTarGz(t, []fakeTarEntry{
+			{name: "hexokit-grid", typeflag: tar.TypeReg, body: "tampered"},
+		})
+		tarName := "hexokit-grid-4.1.0-grid.2-linux-amd64.tar.gz"
+		badChecksum := strings.Repeat("0", 64) + "  " + tarName + "\n"
+
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/shllai/hexokit/releases":
+				fmt.Fprintf(w, `[{"tag_name":"v4.1.0-grid.2","draft":false,"prerelease":true,"assets":[{"name":%q,"browser_download_url":%q},{"name":"checksums.txt","browser_download_url":%q}]}]`,
+					tarName, srv.URL+"/tar", srv.URL+"/sum")
+			case "/sum":
+				_, _ = w.Write([]byte(badChecksum))
+			case "/tar":
+				_, _ = w.Write(tarBytes)
+			}
+		}))
+		defer srv.Close()
+		withGridUpdateSeams(t, srv.URL, srv.Client(), "linux", "amd64")
+
+		var stdout, stderr bytes.Buffer
+		err := execUpdateTest(t, updateOpts{}, false, &stdout, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+			t.Fatalf("err = %v, want checksum mismatch", err)
+		}
+		got, _ := os.ReadFile(targetBin)
+		if string(got) != "original-binary" {
+			t.Errorf("target binary mutated on checksum failure: %q", got)
+		}
+	})
+
+	t.Run("tar path traversal and unexpected member rejected", func(t *testing.T) {
+		for _, badEntry := range []fakeTarEntry{
+			{name: "../evil", typeflag: tar.TypeReg, body: "pwn"},
+			{name: "unexpected-bin", typeflag: tar.TypeReg, body: "nope"},
+		} {
+			binDir := t.TempDir()
+			targetBin := filepath.Join(binDir, "hexokit-grid")
+			if err := os.WriteFile(targetBin, []byte("original-binary"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			withResolveExe(t, targetBin, nil)
+
+			tarBytes := makeGridTarGz(t, []fakeTarEntry{
+				badEntry,
+				{name: "hexokit-grid", typeflag: tar.TypeReg, body: "good"},
+			})
+			sum := sha256.Sum256(tarBytes)
+			tarName := "hexokit-grid-4.1.0-grid.2-linux-amd64.tar.gz"
+			checksumTxt := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), tarName)
+
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/shllai/hexokit/releases":
+					fmt.Fprintf(w, `[{"tag_name":"v4.1.0-grid.2","draft":false,"prerelease":true,"assets":[{"name":%q,"browser_download_url":%q},{"name":"checksums.txt","browser_download_url":%q}]}]`,
+						tarName, srv.URL+"/tar", srv.URL+"/sum")
+				case "/sum":
+					_, _ = w.Write([]byte(checksumTxt))
+				case "/tar":
+					_, _ = w.Write(tarBytes)
+				}
+			}))
+			withGridUpdateSeams(t, srv.URL, srv.Client(), "linux", "amd64")
+
+			var stdout, stderr bytes.Buffer
+			err := execUpdateTest(t, updateOpts{}, false, &stdout, &stderr)
+			srv.Close()
+			if err == nil {
+				t.Fatalf("entry %q: expected error, got nil", badEntry.name)
+			}
+			got, _ := os.ReadFile(targetBin)
+			if string(got) != "original-binary" {
+				t.Errorf("target binary mutated on bad tar entry %q: %q", badEntry.name, got)
+			}
+			if temps, _ := filepath.Glob(filepath.Join(binDir, ".hexokit-grid.tmp-*")); len(temps) != 0 {
+				t.Errorf("leftover staged temp files: %v", temps)
+			}
+		}
+	})
+
+	t.Run("rate limit HTTP 429 and missing prerelease error cleanly", func(t *testing.T) {
+		withResolveExe(t, filepath.Join(t.TempDir(), "hexokit-grid"), nil)
+
+		srv429 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer srv429.Close()
+		withGridUpdateSeams(t, srv429.URL, srv429.Client(), "linux", "amd64")
+
+		var stdout, stderr bytes.Buffer
+		if err := execUpdateTest(t, updateOpts{}, false, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "HTTP 429") {
+			t.Errorf("429 err = %v, want HTTP 429 rate-limit error", err)
+		}
+
+		srvNone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`[{"tag_name":"v4.1.0","draft":false,"prerelease":false,"assets":[]}]`))
+		}))
+		defer srvNone.Close()
+		withGridUpdateSeams(t, srvNone.URL, srvNone.Client(), "linux", "amd64")
+
+		if err := execUpdateTest(t, updateOpts{}, false, &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "no grid prerelease found") {
+			t.Errorf("none err = %v, want 'no grid prerelease found'", err)
+		}
+	})
 }

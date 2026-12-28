@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/gui"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
@@ -700,5 +701,47 @@ func TestMigrateStateHomeGUISeedSymlink(t *testing.T) {
 	}
 	if got := readFile(t, p); got != "dotfiles prefs\n" {
 		t.Errorf("preferences resolves to %q, want the dotfiles content", got)
+	}
+}
+
+func TestGridChannelSkipsAllMigrationsAndDeletes(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	configRoot, stateRoot := isolateHomes(t)
+	home := filepath.Dir(configRoot)
+
+	writeFile(t, filepath.Join(configRoot, "run-kit", "config.yaml"), "theme: dark\n", 0o644)
+	writeFile(t, filepath.Join(stateRoot, "run-kit", "cron", "a.yaml"), "x\n", 0o600)
+	writeFile(t, filepath.Join(home, ".rk", "vapid.json"), "{}\n", 0o600)
+	writeFile(t, filepath.Join(home, ".rk", "settings.yaml"), "port: 4444\n", 0o644)
+
+	Migrate(discardLogger())
+	MoveRKTenants(discardLogger())
+	DeleteLegacyHomes(discardLogger())
+
+	if got := LegacyHomes(context.Background()); len(got) != 0 {
+		t.Errorf("LegacyHomes on grid = %+v, want empty", got)
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot, "hexokit-grid")); !os.IsNotExist(err) {
+		t.Error("Migrate must not create hexokit-grid config dir from run-kit")
+	}
+	if _, err := os.Lstat(filepath.Join(stateRoot, "hexokit-grid")); !os.IsNotExist(err) {
+		t.Error("MoveRKTenants/Migrate must not create hexokit-grid state dir")
+	}
+	if _, err := os.Lstat(filepath.Join(configRoot, "run-kit", "config.yaml")); err != nil {
+		t.Errorf("run-kit config must remain untouched: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".rk", "vapid.json")); err != nil {
+		t.Errorf("~/.rk/vapid.json must remain untouched: %v", err)
+	}
+
+	// settings.Load / Save must not read or rename ~/.rk/settings.yaml on grid.
+	if s := settings.Load(); s.Port != 0 {
+		t.Errorf("settings.Load on grid read ~/.rk/settings.yaml port=%d, want 0", s.Port)
+	}
+	if err := settings.Save(settings.Default()); err != nil {
+		t.Fatalf("settings.Save on grid: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".rk", "settings.yaml")); err != nil {
+		t.Errorf("settings.Save on grid renamed ~/.rk/settings.yaml: %v", err)
 	}
 }

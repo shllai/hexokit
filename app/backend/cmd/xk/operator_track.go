@@ -384,16 +384,17 @@ func operatorWorkspaceOrCaller(cmd *cobra.Command) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	daemonSock := daemon.ActiveServerSocket()
 	if explicit {
-		if ws == daemon.ServerSocket {
-			return "", usageError(fmt.Errorf("%s is the system server; pass -L <workspace> to select a target workspace", daemon.ServerSocket))
+		if ws == daemonSock {
+			return "", usageError(fmt.Errorf("%s is the system server; pass -L <workspace> to select a target workspace", daemonSock))
 		}
 		return ws, nil
 	}
 	rawTMUX := operatorOriginalTMUXFor(operatorTrackContext(cmd))
 	if rawTMUX != "" {
 		caller := cliServerLabel(rawTMUX)
-		if caller != "" && caller != daemon.ServerSocket {
+		if caller != "" && caller != daemonSock {
 			return caller, nil
 		}
 	}

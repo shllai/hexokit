@@ -352,10 +352,10 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 	if targetServer == "" && originalTMUX != "" {
 		targetServer = cliServerLabel(originalTMUX)
 	}
-	if targetServer == daemon.ServerSocket {
+	if targetServer == daemon.ActiveServerSocket() {
 		return &riff.ExitCodeError{
 			Code: riff.ExitPrecondition,
-			Msg:  fmt.Sprintf("xk riff: %s is the system workspace — create or switch to a regular workspace", daemon.ServerSocket),
+			Msg:  fmt.Sprintf("xk riff: %s is the system workspace — create or switch to a regular workspace", targetServer),
 		}
 	}
 

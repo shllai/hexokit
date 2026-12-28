@@ -319,7 +319,7 @@ func KillOpenAIMCPSession() (killed bool, err error) {
 // killOpenAIMCPSession kills the session and, when the layout resolved,
 // removes its stale health URL.
 func killOpenAIMCPSession(ctx context.Context, layout openaimcp.Layout) error {
-	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", serverSocket, "target", OpenAIMCPSessionName, "callers", "daemon.KillOpenAIMCPSession")
+	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", ActiveServerSocket(), "target", OpenAIMCPSessionName, "callers", "daemon.KillOpenAIMCPSession")
 	if err := openAIMCPKillRun(ctx, "kill-session", "-t", "="+OpenAIMCPSessionName); err != nil {
 		return fmt.Errorf("killing the %s session: %w", OpenAIMCPSessionName, err)
 	}

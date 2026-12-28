@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hexokit/internal/buildid"
 )
 
 // runShellInitCaptured invokes runShellInit (the os.Exit-free core) against a
@@ -398,5 +400,44 @@ func TestShellInitShimPathReassertStrictModeAndEmptyPath(t *testing.T) {
 				t.Errorf("empty PATH under set -eu: got %q, want %q", got, shims+"|")
 			}
 		})
+	}
+}
+
+func TestShellInitGridChannelCompletions(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	zshOut, _, err := runShellInitCaptured(t, "zsh")
+	if err != nil {
+		t.Fatalf("grid shell-init zsh: %v", err)
+	}
+	for _, want := range []string{
+		"# hexokit-grid(1) zsh completion",
+		`eval "$(xk-grid shell-init zsh)"`,
+		"compdef _hexokit-grid hexokit-grid",
+		"\ncompdef _hexokit-grid xk-grid\n",
+	} {
+		if !strings.Contains(zshOut, want) {
+			t.Errorf("grid zsh output missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"compdef _hexokit-grid rk\n", "compdef _hexokit-grid run-kit\n"} {
+		if strings.Contains(zshOut, unwanted) {
+			t.Errorf("grid zsh output unexpectedly contains %q", unwanted)
+		}
+	}
+
+	bashOut, _, err := runShellInitCaptured(t, "bash")
+	if err != nil {
+		t.Fatalf("grid shell-init bash: %v", err)
+	}
+	for _, want := range []string{
+		"# hexokit-grid(1) bash completion",
+		`eval "$(xk-grid shell-init bash)"`,
+		"complete -o default -F __start_hexokit-grid xk-grid\n",
+		"complete -o default -o nospace -F __start_hexokit-grid xk-grid\n",
+	} {
+		if !strings.Contains(bashOut, want) {
+			t.Errorf("grid bash output missing %q", want)
+		}
 	}
 }

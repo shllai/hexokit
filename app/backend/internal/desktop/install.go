@@ -124,13 +124,17 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 	if err != nil {
 		return InstallResult{}, err
 	}
-	if base := filepath.Base(srcApp); base != AppBundleName && base != legacyAppBundleName {
-		return InstallResult{}, fmt.Errorf("mounted DMG contains %q, expected %q (or pre-rename %q) — refusing to install an unexpected bundle", base, AppBundleName, legacyAppBundleName)
+	expectedBundle := ins.appBundleName()
+	if base := filepath.Base(srcApp); base != expectedBundle && (!ins.useLegacyDesktopFallback() || base != legacyAppBundleName) {
+		if ins.useLegacyDesktopFallback() {
+			return InstallResult{}, fmt.Errorf("mounted DMG contains %q, expected %q (or pre-rename %q) — refusing to install an unexpected bundle", base, expectedBundle, legacyAppBundleName)
+		}
+		return InstallResult{}, fmt.Errorf("mounted DMG contains %q, expected %q — refusing to install an unexpected bundle", base, expectedBundle)
 	}
 
 	codesignCtx, cancelCodesign := context.WithTimeout(ctx, codesignTimeout)
 	defer cancelCodesign()
-	fmt.Fprintf(ins.Progress, "Verifying signature of %s...\n", AppBundleName)
+	fmt.Fprintf(ins.Progress, "Verifying signature of %s...\n", expectedBundle)
 	if _, err := ins.Run(codesignCtx, "codesign", "--verify", "--deep", "--strict", srcApp); err != nil {
 		return InstallResult{}, fmt.Errorf("signature verification failed — refusing to install an unverifiable app: %w", err)
 	}
@@ -140,7 +144,7 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 	// leftover from a previously interrupted run is reclaimed here rather than
 	// accumulating.
 	dest := ins.AppPath()
-	staged := filepath.Join(root, "."+AppBundleName+".staging")
+	staged := filepath.Join(root, "."+expectedBundle+".staging")
 	if err := os.RemoveAll(staged); err != nil {
 		return InstallResult{}, fmt.Errorf("clearing leftover staged bundle %s: %w", staged, err)
 	}
@@ -187,12 +191,14 @@ func (ins *Installer) installDarwin(ctx context.Context, rel Release) (InstallRe
 	// same rk-installed app under its old bundle name, and leaving it beside
 	// the new one yields two Dock entries. Removal is best-effort — a failure
 	// must not misreport the completed install.
-	legacy := filepath.Join(root, legacyAppBundleName)
-	if _, err := os.Stat(legacy); err == nil {
-		if err := os.RemoveAll(legacy); err != nil {
-			fmt.Fprintf(ins.Progress, "warning: could not remove legacy %s: %v\n", legacy, err)
-		} else {
-			fmt.Fprintf(ins.Progress, "Removed legacy %s\n", legacy)
+	if ins.useLegacyDesktopFallback() {
+		legacy := filepath.Join(root, legacyAppBundleName)
+		if _, err := os.Stat(legacy); err == nil {
+			if err := os.RemoveAll(legacy); err != nil {
+				fmt.Fprintf(ins.Progress, "warning: could not remove legacy %s: %v\n", legacy, err)
+			} else {
+				fmt.Fprintf(ins.Progress, "Removed legacy %s\n", legacy)
+			}
 		}
 	}
 

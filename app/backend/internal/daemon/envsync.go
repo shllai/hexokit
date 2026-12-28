@@ -128,7 +128,7 @@ func (p envSyncPlan) render() string {
 // never argv, so secrets stay out of `ps`; the file is removed before
 // returning. Returns an error for the caller to log — the sync is best-effort.
 func syncServerGlobalEnv(ctx context.Context, desired []string) error {
-	current, err := tmux.ServerGlobalEnv(ctx, serverSocket)
+	current, err := tmux.ServerGlobalEnv(ctx, ActiveServerSocket())
 	if err != nil {
 		return fmt.Errorf("reading the server environment: %w", err)
 	}

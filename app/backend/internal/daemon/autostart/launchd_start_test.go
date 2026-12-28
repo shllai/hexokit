@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hexokit/internal/buildid"
 )
 
 const (
@@ -489,5 +491,39 @@ func mustWrite(t *testing.T, path, body string) {
 	}
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStartViaLaunchd_GridChannelLabel(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	f := &startFake{}
+	home := t.TempDir()
+	state := filepath.Join(home, ".local", "state", "hexokit-grid")
+	logs := filepath.Join(state, "logs")
+	s := &launchdStart{
+		launchd: &launchd{
+			run:      f.run,
+			homeDir:  func() (string, error) { return home, nil },
+			uid:      func() int { return 501 },
+			username: func() (string, error) { return "sahil", nil },
+			rkPath:   func() (string, error) { return "/opt/homebrew/bin/xk-grid", nil },
+			logsDir:  func() (string, error) { return logs, nil },
+		},
+		stateDir: func() (string, error) { return state, nil },
+		now:      time.Now,
+		sleep:    func(context.Context, time.Duration) error { return nil },
+		pathEnv:  func() string { return "/opt/homebrew/bin:/usr/bin:/bin" },
+	}
+	j, err := s.job(context.Background())
+	if err != nil {
+		t.Fatalf("grid job: %v", err)
+	}
+	wantPlist := filepath.Join(state, "launchd", "hexokit-grid.daemon-start.plist")
+	if j.label != "hexokit-grid.daemon-start" || j.plistPath != wantPlist {
+		t.Fatalf("grid job = %+v, want label=hexokit-grid.daemon-start path=%s", j, wantPlist)
+	}
+	if parsed := launchdParsePlist(t, j.plist); parsed["Label"] != "hexokit-grid.daemon-start" {
+		t.Errorf("grid start plist Label = %v, want hexokit-grid.daemon-start", parsed["Label"])
 	}
 }

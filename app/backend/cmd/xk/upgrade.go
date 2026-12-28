@@ -1,20 +1,28 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/codeserver"
 	"hexokit/internal/daemon"
 	"hexokit/internal/daemon/autostart"
@@ -327,6 +335,10 @@ func runUpdate(cmd *cobra.Command, opts updateOpts) error {
 		return runUpdatePostSwap(cmd, ctx, sink)
 	}
 
+	if buildid.Current().Channel == buildid.ChannelGrid {
+		return runUpdateGrid(cmd, ctx, sink)
+	}
+
 	resolved, resolveErr := resolveExeFn()
 	if resolveErr == nil && selfpath.IsManagedInstalled(resolved) {
 		if shllPath, err := lookShllForUpdateFn(resolved); err == nil {
@@ -391,7 +403,7 @@ func runUpdatePostSwap(cmd *cobra.Command, ctx context.Context, sink outputSink)
 				cliErr = fmt.Errorf("CLI update: restarting daemon after upgrade: %w", err)
 			} else {
 				sink.Notef("HexoKit daemon started (%s/%s/%s)\n",
-					daemon.ServerSocket, daemon.SessionName, daemon.WindowName)
+					daemon.ActiveServerSocket(), daemon.ActiveSessionName(), daemon.WindowName)
 			}
 		}
 	}
@@ -523,7 +535,7 @@ func runUpdateCLILeg(ctx context.Context, sink outputSink, resolved string, skip
 		return fmt.Errorf("restarting daemon after upgrade: %w", err)
 	}
 	sink.Notef("HexoKit daemon started (%s/%s/%s)\n",
-		daemon.ServerSocket, daemon.SessionName, daemon.WindowName)
+		daemon.ActiveServerSocket(), daemon.ActiveSessionName(), daemon.WindowName)
 
 	return nil
 }
@@ -637,4 +649,369 @@ func parseBrewVersion(data []byte) (string, error) {
 		return "", fmt.Errorf("no stable version found")
 	}
 	return result.Formulae[0].Versions.Stable, nil
+}
+
+const (
+	gridAPIRequestTimeout      = 30 * time.Second
+	gridChecksumTimeout        = 30 * time.Second
+	gridTarballDownloadTimeout = 10 * time.Minute
+	gridMaxChecksumBytes       = 1 << 20   // 1 MiB
+	gridMaxBinaryBytes         = 256 << 20 // 256 MiB
+)
+
+var (
+	gridUpdateAPIBase    = "https://api.github.com"
+	gridUpdateHTTPClient = &http.Client{}
+	gridUpdateRepo       = "shllai/hexokit"
+	gridUpdateGOOS       = runtime.GOOS
+	gridUpdateGOARCH     = runtime.GOARCH
+)
+
+type gridGHAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+}
+
+type gridGHRelease struct {
+	TagName    string        `json:"tag_name"`
+	Draft      bool          `json:"draft"`
+	Prerelease bool          `json:"prerelease"`
+	Assets     []gridGHAsset `json:"assets"`
+}
+
+// runUpdateGrid performs direct SHA256-verified self-update for channel=grid
+// against the latest non-draft v*-grid.* GitHub prerelease, followed by
+// post-swap side effects (launcher, autostart, daemon restart, desktop,
+// code-server).
+func runUpdateGrid(cmd *cobra.Command, ctx context.Context, sink outputSink) error {
+	resolved, err := resolveExeFn()
+	if err != nil {
+		return fmt.Errorf("CLI update: could not determine executable path: %w", err)
+	}
+
+	rel, err := fetchLatestGridPrerelease(ctx)
+	if err != nil {
+		return fmt.Errorf("CLI update: %w", err)
+	}
+	latest := strings.TrimPrefix(rel.TagName, "v")
+	if strings.TrimPrefix(version, "v") == latest {
+		sink.Dataf("Already up to date (v%s).\n", latest)
+		desktopErr := runUpdateDesktopLeg(ctx, sink)
+		if desktopErr != nil {
+			desktopErr = fmt.Errorf("desktop update: %w", desktopErr)
+		}
+		runUpdateCodeServerLeg(cmd, sink)
+		return desktopErr
+	}
+
+	p := buildid.Current()
+	tarballName := fmt.Sprintf("%s%s-%s-%s.tar.gz", p.TarballPrefix, latest, gridUpdateGOOS, gridUpdateGOARCH)
+	var tarballURL, checksumURL string
+	for _, a := range rel.Assets {
+		switch a.Name {
+		case tarballName:
+			tarballURL = a.BrowserDownloadURL
+		case "checksums.txt":
+			checksumURL = a.BrowserDownloadURL
+		}
+	}
+	if tarballURL == "" {
+		return fmt.Errorf("CLI update: release %s has no %s asset", rel.TagName, tarballName)
+	}
+	if checksumURL == "" {
+		return fmt.Errorf("CLI update: release %s has no checksums.txt asset", rel.TagName)
+	}
+
+	sink.Notef("Updating v%s → v%s...\n", strings.TrimPrefix(version, "v"), latest)
+
+	checksumBytes, err := gridDownloadBytes(ctx, checksumURL, gridChecksumTimeout, gridMaxChecksumBytes)
+	if err != nil {
+		return fmt.Errorf("CLI update: downloading checksums.txt: %w", err)
+	}
+	expectedSHA, err := parseChecksumEntry(checksumBytes, tarballName)
+	if err != nil {
+		return fmt.Errorf("CLI update: %w", err)
+	}
+
+	tmpTar, err := os.CreateTemp("", "hexokit-grid-*.tar.gz")
+	if err != nil {
+		return fmt.Errorf("CLI update: creating temp tarball: %w", err)
+	}
+	tmpTarPath := tmpTar.Name()
+	_ = tmpTar.Close()
+	defer os.Remove(tmpTarPath)
+
+	gotSHA, err := gridDownloadFileSHA256(ctx, tarballURL, tmpTarPath, gridTarballDownloadTimeout)
+	if err != nil {
+		return fmt.Errorf("CLI update: downloading %s: %w", tarballName, err)
+	}
+	if !strings.EqualFold(gotSHA, expectedSHA) {
+		return fmt.Errorf("CLI update: checksum mismatch for %s: got %s, want %s", tarballName, gotSHA, expectedSHA)
+	}
+
+	if err := extractAndSwapGridBinary(tmpTarPath, resolved, p.BinaryName, p.ShortAlias); err != nil {
+		return fmt.Errorf("CLI update: %w", err)
+	}
+
+	sink.Dataf("Updated to v%s.\n", latest)
+	return runUpdatePostSwap(cmd, ctx, sink)
+}
+
+func fetchLatestGridPrerelease(ctx context.Context) (gridGHRelease, error) {
+	endpoint := strings.TrimRight(gridUpdateAPIBase, "/") + "/repos/" + gridUpdateRepo + "/releases?per_page=100"
+	reqCtx, cancel := context.WithTimeout(ctx, gridAPIRequestTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return gridGHRelease{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if tok := gridUpdateGithubToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+
+	resp, err := gridUpdateHTTPClient.Do(req)
+	if err != nil {
+		return gridGHRelease{}, fmt.Errorf("querying GitHub releases: %w", err)
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusForbidden, http.StatusTooManyRequests:
+		return gridGHRelease{}, fmt.Errorf("GitHub API request denied (HTTP %d) — rate limited; set GITHUB_TOKEN or run `gh auth login`", resp.StatusCode)
+	case http.StatusNotFound:
+		return gridGHRelease{}, fmt.Errorf("repository %s releases not found", gridUpdateRepo)
+	default:
+		return gridGHRelease{}, fmt.Errorf("GitHub API returned HTTP %d", resp.StatusCode)
+	}
+
+	var releases []gridGHRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		return gridGHRelease{}, fmt.Errorf("decoding GitHub releases response: %w", err)
+	}
+
+	var best gridGHRelease
+	found := false
+	for _, r := range releases {
+		if r.Draft || !r.Prerelease || !buildid.MatchesPrereleaseTag(r.TagName, buildid.ChannelGrid) {
+			continue
+		}
+		if !found || buildid.ComparePrereleaseTags(r.TagName, best.TagName) > 0 {
+			best = r
+			found = true
+		}
+	}
+	if !found {
+		return gridGHRelease{}, fmt.Errorf("no grid prerelease found in %s", gridUpdateRepo)
+	}
+	return best, nil
+}
+
+func gridUpdateGithubToken() string {
+	for _, env := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func gridDownloadBytes(ctx context.Context, rawURL string, timeout time.Duration, maxBytes int64) ([]byte, error) {
+	dlCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if tok := gridUpdateGithubToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := gridUpdateHTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("response exceeded %d byte limit", maxBytes)
+	}
+	return data, nil
+}
+
+func gridDownloadFileSHA256(ctx context.Context, rawURL, dest string, timeout time.Duration) (string, error) {
+	dlCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	if tok := gridUpdateGithubToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := gridUpdateHTTPClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	f, err := os.Create(dest)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(f, h), resp.Body)
+	closeErr := f.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func parseChecksumEntry(checksums []byte, filename string) (string, error) {
+	for _, line := range strings.Split(string(checksums), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		digest := strings.ToLower(fields[0])
+		name := strings.TrimPrefix(fields[1], "*")
+		name = strings.TrimPrefix(name, "./")
+		if name != filename {
+			continue
+		}
+		if len(digest) != 64 {
+			return "", fmt.Errorf("invalid sha256 digest length for %s in checksums.txt", filename)
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return "", fmt.Errorf("invalid sha256 digest hex for %s in checksums.txt", filename)
+		}
+		return digest, nil
+	}
+	return "", fmt.Errorf("checksums.txt has no entry for %s", filename)
+}
+
+func extractAndSwapGridBinary(tarballPath, targetPath, binaryName, aliasName string) error {
+	f, err := os.Open(tarballPath)
+	if err != nil {
+		return fmt.Errorf("opening tarball: %w", err)
+	}
+	defer f.Close()
+
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("reading gzip stream: %w", err)
+	}
+	defer gz.Close()
+
+	targetDir := filepath.Dir(targetPath)
+	staged, err := os.CreateTemp(targetDir, "."+binaryName+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("creating staged binary in %s: %w", targetDir, err)
+	}
+	stagedPath := staged.Name()
+	keepStaged := false
+	defer func() {
+		_ = staged.Close()
+		if !keepStaged {
+			_ = os.Remove(stagedPath)
+		}
+	}()
+
+	tr := tar.NewReader(gz)
+	foundBinary := false
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("reading tar archive: %w", err)
+		}
+		clean, err := validateGridTarMemberName(hdr.Name)
+		if err != nil {
+			return err
+		}
+		switch {
+		case clean == "." && hdr.Typeflag == tar.TypeDir:
+			continue
+		case clean == binaryName && hdr.Typeflag == tar.TypeReg:
+			if foundBinary {
+				return fmt.Errorf("archive contains duplicate %s entry", binaryName)
+			}
+			n, err := io.Copy(staged, io.LimitReader(tr, gridMaxBinaryBytes+1))
+			if err != nil {
+				return fmt.Errorf("extracting %s: %w", binaryName, err)
+			}
+			if n > gridMaxBinaryBytes {
+				return fmt.Errorf("extracted %s exceeds %d byte limit", binaryName, gridMaxBinaryBytes)
+			}
+			foundBinary = true
+		case clean == aliasName && hdr.Typeflag == tar.TypeSymlink && hdr.Linkname == binaryName:
+			continue
+		default:
+			return fmt.Errorf("unexpected archive member %q (type %d)", hdr.Name, hdr.Typeflag)
+		}
+	}
+	if !foundBinary {
+		return fmt.Errorf("archive does not contain %s", binaryName)
+	}
+	if err := staged.Chmod(0o755); err != nil {
+		return fmt.Errorf("setting executable mode on %s: %w", stagedPath, err)
+	}
+	if err := staged.Close(); err != nil {
+		return fmt.Errorf("flushing staged binary: %w", err)
+	}
+
+	if err := os.Rename(stagedPath, targetPath); err != nil {
+		return fmt.Errorf("swapping %s: %w", targetPath, err)
+	}
+	keepStaged = true
+
+	aliasPath := filepath.Join(targetDir, aliasName)
+	if info, err := os.Lstat(aliasPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := selfpath.ReplaceSymlink(binaryName, aliasPath); err != nil {
+			return fmt.Errorf("updating sibling %s symlink: %w", aliasName, err)
+		}
+	}
+	return nil
+}
+
+func validateGridTarMemberName(name string) (string, error) {
+	if name == "" || strings.ContainsRune(name, '\x00') ||
+		strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") ||
+		filepath.IsAbs(name) {
+		return "", fmt.Errorf("invalid archive member path %q", name)
+	}
+	for _, seg := range strings.Split(strings.ReplaceAll(name, "\\", "/"), "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("path traversal in archive member %q", name)
+		}
+	}
+	trimmed := strings.TrimPrefix(name, "./")
+	if trimmed == "" {
+		trimmed = "."
+	}
+	clean := path.Clean(trimmed)
+	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("invalid archive member path %q", name)
+	}
+	return clean, nil
 }

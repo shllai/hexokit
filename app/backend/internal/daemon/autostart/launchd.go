@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/fsatomic"
 	"hexokit/internal/loginshell"
 )
@@ -33,8 +34,12 @@ const (
 	// launchdAutostartWriter names the owner of the autostart plist in the
 	// foreign-plist refusal.
 	launchdAutostartWriter = "rk daemon autostart"
-	launchdCmdTimeout      = 10 * time.Second
+	launchdCmdTimeout = 10 * time.Second
 )
+
+func activeLaunchdLabel() string {
+	return buildid.Current().LaunchdLabel
+}
 
 // launchdInjectedEnv are the variables launchd sets in every agent process.
 // Unstripped, they land in the rk-daemon tmux server's global environment and
@@ -125,9 +130,10 @@ func (l *launchd) desired(ctx context.Context) (launchdDesired, error) {
 	}
 	shell := l.loginShell(ctx)
 	log := filepath.Join(logs, launchdLogName)
+	label := activeLaunchdLabel()
 	return launchdDesired{
 		path:  launchdPlistPath(home),
-		plist: launchdPlist(launchdLabel, shell, StartScript(rk, launchdInjectedEnv), log, ""),
+		plist: launchdPlist(label, shell, StartScript(rk, launchdInjectedEnv), log, ""),
 		shell: shell,
 		rk:    rk,
 		log:   log,
@@ -204,7 +210,7 @@ func launchdEscape(s string) string {
 }
 
 func launchdPlistPath(home string) string {
-	return filepath.Join(home, filepath.FromSlash(launchdAgentsRelDir), launchdLabel+".plist")
+	return filepath.Join(home, filepath.FromSlash(launchdAgentsRelDir), activeLaunchdLabel()+".plist")
 }
 
 func (l *launchd) domain() string {
@@ -212,7 +218,7 @@ func (l *launchd) domain() string {
 }
 
 func (l *launchd) service() string {
-	return l.serviceFor(launchdLabel)
+	return l.serviceFor(activeLaunchdLabel())
 }
 
 func (l *launchd) serviceFor(label string) string {
@@ -233,7 +239,7 @@ func (l *launchd) launchctl(ctx context.Context, args ...string) error {
 // printService returns `launchctl print` output for the job and whether it
 // is loaded (launchctl exits non-zero for an unknown service).
 func (l *launchd) printService(ctx context.Context) ([]byte, bool) {
-	return l.printServiceFor(ctx, launchdLabel)
+	return l.printServiceFor(ctx, activeLaunchdLabel())
 }
 
 func (l *launchd) printServiceFor(ctx context.Context, label string) ([]byte, bool) {
@@ -313,7 +319,8 @@ func (l *launchd) On(ctx context.Context, opts OnOptions) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	job := launchdJob{label: launchdLabel, plistPath: want.path, plist: want.plist, logPath: want.log, writer: launchdAutostartWriter}
+	label := activeLaunchdLabel()
+	job := launchdJob{label: label, plistPath: want.path, plist: want.plist, logPath: want.log, writer: launchdAutostartWriter}
 	changed, err := l.install(job)
 	if err != nil {
 		return Result{}, err
@@ -323,7 +330,7 @@ func (l *launchd) On(ctx context.Context, opts OnOptions) (Result, error) {
 	if err := l.launchctl(ctx, "enable", l.service()); err != nil {
 		return Result{}, err
 	}
-	res := Result{Name: launchdLabel, Path: want.path, Changed: changed}
+	res := Result{Name: label, Path: want.path, Changed: changed}
 	if !opts.Now {
 		res.Hints = []string{"The daemon starts at your next login, not at boot, on macOS; add --now to start it now."}
 		return res, nil
@@ -360,7 +367,7 @@ func (l *launchd) Off(ctx context.Context) (Result, error) {
 			return Result{}, err
 		}
 	}
-	return Result{Name: launchdLabel, Path: path, Changed: exists || loaded}, nil
+	return Result{Name: activeLaunchdLabel(), Path: path, Changed: exists || loaded}, nil
 }
 
 func (l *launchd) Status(ctx context.Context) (Status, error) {
@@ -371,7 +378,7 @@ func (l *launchd) Status(ctx context.Context) (Status, error) {
 	st := Status{
 		Platform: "darwin",
 		Manager:  "launchd",
-		Name:     launchdLabel,
+		Name:     activeLaunchdLabel(),
 		Path:     want.path,
 		RKPath:   want.rk,
 		Shell:    want.shell,
@@ -421,7 +428,7 @@ func (l *launchd) disabled(ctx context.Context) bool {
 	if err != nil || code != 0 {
 		return false
 	}
-	key := `"` + launchdLabel + `" =>`
+	key := `"` + activeLaunchdLabel() + `" =>`
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), key); ok {

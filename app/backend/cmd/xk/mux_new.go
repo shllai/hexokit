@@ -99,8 +99,8 @@ func runMuxNew(cmd *cobra.Command, name string, opts muxNewOpts) error {
 	if msg := validate.ValidateServerName(name); msg != "" {
 		return usageError(fmt.Errorf("invalid server name: %s", msg))
 	}
-	if name == daemon.ServerSocket {
-		return fmt.Errorf("%s is the system workspace — choose a regular workspace name", daemon.ServerSocket)
+	if name == daemon.ActiveServerSocket() {
+		return fmt.Errorf("%s is the system workspace — choose a regular workspace name", name)
 	}
 
 	parent := cmd.Context()

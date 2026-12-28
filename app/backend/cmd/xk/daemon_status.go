@@ -107,10 +107,12 @@ func writeStatusJSON(cmd *cobra.Command, running bool, innerPID int, host string
 		Port:   statusPort{Host: host, Port: port, State: state},
 	}
 	if running {
-		report.Daemon.Socket = daemon.ServerSocket
-		report.Daemon.Session = daemon.SessionName
+		sock := daemon.ActiveServerSocket()
+		sess := daemon.ActiveSessionName()
+		report.Daemon.Socket = sock
+		report.Daemon.Session = sess
 		report.Daemon.Window = daemon.WindowName
-		report.Daemon.Target = "=" + daemon.SessionName + ":=" + daemon.WindowName
+		report.Daemon.Target = "=" + sess + ":=" + daemon.WindowName
 		if innerPID > 0 {
 			report.Daemon.PID = innerPID
 		}
@@ -128,14 +130,16 @@ func writeStatusJSON(cmd *cobra.Command, running bool, innerPID int, host string
 
 func writeStatusText(cmd *cobra.Command, running bool, innerPID int, host string, port int, state string, owner *ports.PortOwner, lookupErr error) {
 	out := cmd.OutOrStdout()
+	sock := daemon.ActiveServerSocket()
+	sess := daemon.ActiveSessionName()
 	if running {
 		fmt.Fprintln(out, "Daemon:    running")
-		fmt.Fprintf(out, "  Socket:  %s\n", daemon.ServerSocket)
-		fmt.Fprintf(out, "  Session: %s (window: %s)\n", daemon.SessionName, daemon.WindowName)
-		fmt.Fprintf(out, "  Target:  =%s:=%s\n", daemon.SessionName, daemon.WindowName)
+		fmt.Fprintf(out, "  Socket:  %s\n", sock)
+		fmt.Fprintf(out, "  Session: %s (window: %s)\n", sess, daemon.WindowName)
+		fmt.Fprintf(out, "  Target:  =%s:=%s\n", sess, daemon.WindowName)
 	} else {
 		fmt.Fprintln(out, "Daemon:    not running")
-		fmt.Fprintf(out, "  Socket:  %s (no live session)\n", daemon.ServerSocket)
+		fmt.Fprintf(out, "  Socket:  %s (no live session)\n", sock)
 	}
 	fmt.Fprintln(out)
 

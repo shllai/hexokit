@@ -3,6 +3,8 @@ package tailnet
 import (
 	"strings"
 	"testing"
+
+	"hexokit/internal/buildid"
 )
 
 func TestParseState(t *testing.T) {
@@ -151,5 +153,26 @@ func TestValidateControlURL(t *testing.T) {
 		if msg := ValidateControlURL(u); msg == "" {
 			t.Errorf("ValidateControlURL(%q) = \"\", want error message", u)
 		}
+	}
+}
+
+func TestDefaultHostnameGridChannel(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	if got := DefaultHostname("devbox.local"); got != "hk-grid-devbox" {
+		t.Errorf("DefaultHostname(devbox.local) = %q, want hk-grid-devbox", got)
+	}
+	if got := DefaultHostname("..."); got != "hk-grid-host" {
+		t.Errorf("DefaultHostname(...) = %q, want hk-grid-host", got)
+	}
+	if got := DefaultHostnameFrom("My Box", "devbox.local"); got != "hk-grid-my-box" {
+		t.Errorf("DefaultHostnameFrom = %q, want hk-grid-my-box", got)
+	}
+	if got := DefaultHostnameFrom("", "devbox.local"); got != "hk-grid-devbox" {
+		t.Errorf("DefaultHostnameFrom empty = %q, want hk-grid-devbox", got)
+	}
+	long := DefaultHostname(strings.Repeat("a", 80))
+	if msg := ValidateHostname(long); msg != "" || len(long) != maxDNSLabelLen || !strings.HasPrefix(long, "hk-grid-") {
+		t.Errorf("long grid hostname = %q (len %d, validate=%q)", long, len(long), ValidateHostname(long))
 	}
 }

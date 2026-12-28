@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/gui"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
@@ -53,6 +54,10 @@ var renameFn = os.Rename
 func Migrate(logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if !buildid.Current().UseLegacyHomeFallback {
+		logger.Debug("home migration skipped: build channel isolates home")
+		return
 	}
 	if settings.ConfigRootOverridden() {
 		logger.Debug("home migration skipped: " + settings.ConfigDirEnv + " isolates the run")

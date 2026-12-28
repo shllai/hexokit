@@ -468,7 +468,7 @@ func KillCodeServerSession() (killed bool, err error) {
 	if !codeServerSessionExists(ctx) {
 		return false, nil
 	}
-	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", serverSocket, "target", CodeServerSessionName, "callers", "daemon.KillCodeServerSession")
+	slog.Warn("tmux teardown", "audit", "kill", "op", "kill-session", "server", ActiveServerSocket(), "target", CodeServerSessionName, "callers", "daemon.KillCodeServerSession")
 	if err := codeServerKillRun(ctx, "kill-session", "-t", "="+CodeServerSessionName); err != nil {
 		return false, fmt.Errorf("killing the %s session: %w", CodeServerSessionName, err)
 	}

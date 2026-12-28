@@ -1,0 +1,10 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-28T21:55:23Z"}
+{"args":"SHL-122: Add hexokit-grid (xk-grid) canary build identity and prerelease pipeline","cmd":"fab-new","event":"command","ts":"2026-12-28T21:55:23Z"}
+{"delta":"+4.8","event":"confidence","score":4.8,"trigger":"calc-score","ts":"2026-12-28T21:57:45Z"}
+{"action":"exit","duration_s":152,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-28T21:57:55Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-28T22:02:28Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-28T22:03:32Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"6f82c03d","rung":"pane","stage":"apply","ts":"2026-12-28T22:05:18Z"}
+{"action":"end","cli":"pi","duration_s":1992,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"6f82c03d","rung":"pane","stage":"apply","state":"done","ts":"2026-12-28T22:38:30Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2114,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-28T22:38:46Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-28T22:38:46Z"}

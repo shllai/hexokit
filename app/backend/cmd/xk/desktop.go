@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/desktop"
 	"hexokit/internal/updatecheck"
 
@@ -50,10 +51,12 @@ var errDesktopUnsupportedPlatform = fmt.Errorf("xk desktop supports macOS and Li
 // — exit 1.
 var errDesktopHeadlessLinux = fmt.Errorf("xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)")
 
-// desktopRestartAnnouncement is the auto-restart outcome line — data (stdout,
-// survives --quiet): a caller must be able to tell "updated in place" from
-// "updated and the running app was restarted" (Toolkit Principle 9).
-const desktopRestartAnnouncement = "HexoKit was running — restarted on the new version.\n"
+// desktopRestartAnnouncement formats the auto-restart outcome line — data
+// (stdout, survives --quiet): a caller must be able to tell "updated in place"
+// from "updated and the running app was restarted" (Toolkit Principle 9).
+func desktopRestartAnnouncement(productName string) string {
+	return productName + " was running — restarted on the new version.\n"
+}
 
 func newDesktopCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -273,7 +276,7 @@ func runDesktopInstall(cmd *cobra.Command, _ []string) error {
 		// A legacy-only install at the same version is NOT a no-op: fall
 		// through so Install lands HexoKit.app and removes the old bundle.
 		// Outcome line — data: silence would misreport the no-op.
-		sink.Dataf("HexoKit v%s is already installed (%s). Use --force to reinstall.\n", installed, ins.AppPath())
+		sink.Dataf("%s v%s is already installed (%s). Use --force to reinstall.\n", ins.ProductName, installed, ins.AppPath())
 		return nil
 	}
 
@@ -281,9 +284,9 @@ func runDesktopInstall(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	sink.Dataf("Installed HexoKit v%s to %s\n", res.Version, res.Path)
+	sink.Dataf("Installed %s v%s to %s\n", ins.ProductName, res.Version, res.Path)
 	if res.Restarted {
-		sink.Dataf(desktopRestartAnnouncement)
+		sink.Dataf("%s", desktopRestartAnnouncement(ins.ProductName))
 	}
 	return nil
 }
@@ -303,7 +306,7 @@ func runDesktopUpdate(cmd *cobra.Command, _ []string) error {
 	}
 	if installed == "" {
 		// An update of nothing is a user error, not a silent no-op.
-		return fmt.Errorf("HexoKit is not installed at %s — run 'xk desktop install' first", ins.AppPath())
+		return fmt.Errorf("%s is not installed at %s — run '%s desktop install' first", ins.ProductName, ins.AppPath(), buildid.Current().ShortAlias)
 	}
 
 	return desktopUpdateToLatest(ctx, ins, sink, installed, force)
@@ -333,9 +336,9 @@ func desktopUpdateToLatest(ctx context.Context, ins *desktop.Installer, sink out
 	if err != nil {
 		return err
 	}
-	sink.Dataf("Updated HexoKit v%s -> v%s (%s)\n", installed, res.Version, res.Path)
+	sink.Dataf("Updated %s v%s -> v%s (%s)\n", ins.ProductName, installed, res.Version, res.Path)
 	if res.Restarted {
-		sink.Dataf(desktopRestartAnnouncement)
+		sink.Dataf("%s", desktopRestartAnnouncement(ins.ProductName))
 	}
 	return nil
 }
@@ -349,14 +352,14 @@ func runDesktopUninstall(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if desktopGOOS == "darwin" {
-		return fmt.Errorf(`xk desktop uninstall is Linux-only — on macOS drag "HexoKit.app" to the Trash`)
+		return fmt.Errorf(`%s desktop uninstall is Linux-only — on macOS drag %q to the Trash`, buildid.Current().ShortAlias, ins.AppBundleName)
 	}
 	res, err := ins.Uninstall(cmd.Context())
 	if err != nil {
 		return err
 	}
 	// Outcome line — data (survives --quiet).
-	sink.Dataf("Uninstalled HexoKit from %s\n", res.Root)
+	sink.Dataf("Uninstalled %s from %s\n", ins.ProductName, res.Root)
 	return nil
 }
 

@@ -3,13 +3,11 @@ package tailnet
 import (
 	"net/url"
 	"strings"
+
+	"hexokit/internal/buildid"
 )
 
-const (
-	maxDNSLabelLen  = 63
-	hostnamePrefix  = "hk-"
-	fallbackHost    = "hk-host"
-)
+const maxDNSLabelLen = 63
 
 // ValidateHostname checks that s is a valid non-empty RFC 1123 single DNS
 // label: 1..63 chars, lowercase ASCII [a-z0-9-], starting and ending with
@@ -38,29 +36,33 @@ func ValidateHostname(s string) string {
 	return ""
 }
 
-// DefaultHostname derives `hk-<sanitized-first-label>` from osHostname,
-// falling back to "hk-host" when nothing usable remains. The returned string
-// always satisfies ValidateHostname.
+// DefaultHostname derives `<prefix><sanitized-first-label>` from osHostname
+// (`hk-` on stable, `hk-grid-` on grid), falling back to `hk-host` /
+// `hk-grid-host` when nothing usable remains. The returned string always
+// satisfies ValidateHostname.
 func DefaultHostname(osHostname string) string {
+	p := buildid.Current()
 	first, _, _ := strings.Cut(strings.TrimSpace(osHostname), ".")
-	if h := derivePrefixedHostname(first); h != "" {
+	if h := derivePrefixedHostname(first, p.TailnetHostnamePrefix); h != "" {
 		return h
 	}
-	return fallbackHost
+	return p.TailnetFallbackHost
 }
 
-// DefaultHostnameFrom derives `hk-<sanitized>` from instanceName first
+// DefaultHostnameFrom derives `<prefix><sanitized>` from instanceName first
 // (converting dots, spaces, and punctuation to hyphens without dot-splitting),
 // falling back to DefaultHostname(osHostname) when instanceName sanitizes
-// empty, then "hk-host". Every returned value satisfies ValidateHostname.
+// empty, then the channel fallback host. Every returned value satisfies
+// ValidateHostname.
 func DefaultHostnameFrom(instanceName, osHostname string) string {
-	if h := derivePrefixedHostname(strings.TrimSpace(instanceName)); h != "" {
+	p := buildid.Current()
+	if h := derivePrefixedHostname(strings.TrimSpace(instanceName), p.TailnetHostnamePrefix); h != "" {
 		return h
 	}
 	return DefaultHostname(osHostname)
 }
 
-func derivePrefixedHostname(raw string) string {
+func derivePrefixedHostname(raw, prefix string) string {
 	lower := strings.ToLower(raw)
 	var b strings.Builder
 	prevHyphen := false
@@ -80,11 +82,11 @@ func derivePrefixedHostname(raw string) string {
 	if sanitized == "" {
 		return ""
 	}
-	candidate := hostnamePrefix + sanitized
+	candidate := prefix + sanitized
 	if len(candidate) > maxDNSLabelLen {
 		candidate = strings.TrimRight(candidate[:maxDNSLabelLen], "-")
 	}
-	if candidate == "" || candidate == strings.TrimRight(hostnamePrefix, "-") || ValidateHostname(candidate) != "" {
+	if candidate == "" || candidate == strings.TrimRight(prefix, "-") || ValidateHostname(candidate) != "" {
 		return ""
 	}
 	return candidate

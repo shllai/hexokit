@@ -65,7 +65,7 @@ rather than this process's. See 'xk daemon start --help'.`,
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "HexoKit daemon started (%s/%s/%s)\n",
-				daemon.ServerSocket, daemon.SessionName, daemon.WindowName)
+				daemon.ActiveServerSocket(), daemon.ActiveSessionName(), daemon.WindowName)
 			return nil
 		},
 	}

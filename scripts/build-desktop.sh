@@ -48,8 +48,24 @@ if [ ! -f build/icon.png ]; then
   exit 1
 fi
 
+CHANNEL="${HEXOKIT_CHANNEL:-stable}"
+case "$CHANNEL" in
+  stable)
+    BUILDER_CONFIG_ARGS=()
+    BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION")
+    ;;
+  grid)
+    BUILDER_CONFIG_ARGS=(--config electron-builder.grid.yml)
+    BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION" --config.extraMetadata.hexokitChannel=grid)
+    ;;
+  *)
+    echo "error: invalid HEXOKIT_CHANNEL='$CHANNEL' (want 'stable' or 'grid')" >&2
+    exit 1
+    ;;
+esac
+
 pnpm install --frozen-lockfile
 pnpm run compile
-pnpm exec electron-builder "$PLATFORM_FLAG" --publish never --config.extraMetadata.version="$VERSION"
+pnpm exec electron-builder "${BUILDER_CONFIG_ARGS[@]}" "$PLATFORM_FLAG" --publish never "${BUILDER_META_ARGS[@]}"
 
-echo "Built $TARGET packages (version $VERSION) in app/desktop/release/"
+echo "Built $TARGET packages (version $VERSION, channel $CHANNEL) in app/desktop/release/"

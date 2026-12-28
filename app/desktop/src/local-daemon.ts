@@ -141,9 +141,14 @@ function brewBinDirs(platform: string): string[] {
  * `rk` resolves via PATH there. Linux GUI sessions have the same trap. shll
  * comes first: a Homebrew copy beside it is a leftover of the older install.
  */
-export function rkCandidatePaths(platform: string, shllBin: string | null): string[] {
+export function rkCandidatePaths(
+  platform: string,
+  shllBin: string | null,
+  binaryNames: string[] = ["rk"],
+): string[] {
   const dirs = brewBinDirs(platform);
-  return (shllBin === null ? dirs : [shllBin, ...dirs]).map((dir) => `${dir}/rk`);
+  const allDirs = shllBin === null ? dirs : [shllBin, ...dirs];
+  return allDirs.flatMap((dir) => binaryNames.map((bin) => `${dir}/${bin}`));
 }
 
 /**
@@ -183,8 +188,9 @@ export function augmentPath(
 export function resolveRkBinary(
   candidates: string[],
   exists: (path: string) => boolean,
+  fallback: string = "rk",
 ): string {
-  return candidates.find((candidate) => exists(candidate)) ?? "rk";
+  return candidates.find((candidate) => exists(candidate)) ?? fallback;
 }
 
 /**

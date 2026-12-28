@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+
+	"hexokit/internal/buildid"
 
 	"github.com/spf13/cobra"
 )
@@ -20,28 +23,33 @@ import (
 // `rk`/`xk`/`run-kit` invocation names). Besides completion, the zsh/bash
 // output carries only shimPathReassert.
 func shellInitBanner(shell string, includeReassert bool) string {
+	p := buildid.Current()
 	installRC := "~/.zshrc"
 	if shell == "bash" {
 		installRC = "~/.bashrc"
 	}
 	reassert := ""
 	if includeReassert {
-		reassert = `
+		reassert = fmt.Sprintf(`
 #
-# It also re-asserts the HexoKit tmux guard shim (~/.local/share/hexokit/shims) at the
-# front of PATH when ~/.local/share/hexokit/shims/tmux exists, so a PATH prepend that
-# ran earlier in startup (e.g. ` + "`brew shellenv`" + ` in ~/.zprofile) cannot shadow it.`
+# It also re-asserts the HexoKit tmux guard shim (~/.local/share/%[1]s/shims) at the
+# front of PATH when ~/.local/share/%[1]s/shims/tmux exists, so a PATH prepend that
+# ran earlier in startup (e.g. `+"`brew shellenv`"+` in ~/.zprofile) cannot shadow it.`, p.HomeName)
 	}
-	return fmt.Sprintf(`# hexokit(1) %[1]s completion
+	var quotedAliases []string
+	for _, a := range p.CLIInvocationAliases {
+		quotedAliases = append(quotedAliases, "`"+a+"`")
+	}
+	return fmt.Sprintf(`# %[1]s(1) %[2]s completion
 # Install:
-#   echo 'eval "$(xk shell-init %[1]s)"' >> %[2]s
+#   echo 'eval "$(%[3]s shell-init %[2]s)"' >> %[4]s
 #
 # This snippet is intended for `+"`eval`"+`, not for autoload via $fpath. It defines
-# the cobra-generated _hexokit completion function and registers it with the shell's
-# completion system, for the canonical `+"`hexokit`"+` command name and the installed
-# invocation names `+"`rk`"+`, `+"`xk`"+`, and `+"`run-kit`"+`. hexokit has no shell function wrapper — every
-# subcommand is reached via `+"`hexokit <subcommand>`"+` (or `+"`rk <subcommand>`"+`).%[3]s
-`, shell, installRC, reassert)
+# the cobra-generated _%[1]s completion function and registers it with the shell's
+# completion system, for the canonical `+"`%[1]s`"+` command name and the installed
+# invocation names %[5]s. %[1]s has no shell function wrapper — every
+# subcommand is reached via `+"`%[1]s <subcommand>`"+` (or `+"`%[3]s <subcommand>`"+`).%[6]s
+`, p.BinaryName, shell, p.ShortAlias, installRC, strings.Join(quotedAliases, ", "), reassert)
 }
 
 // shimPathReassert keeps the tmux guard shims dir first on PATH when the
@@ -134,34 +142,28 @@ const zshCompinitShim = `
 
 `
 
-// zshAliasCompdef registers the cobra-generated _hexokit completion function
-// against the installed invocation names `rk`, `xk`, and the legacy `run-kit`
-// as well. Cobra's GenZshCompletion only emits `compdef _hexokit hexokit` for
-// the root name, so without these lines the daily-typed names would silently
-// lose tab completion — the binary answers to all four names (root dispatch
-// is by argv[0]; the formula symlinks each name to the one binary), and
-// completion must cover each.
-const zshAliasCompdef = "\ncompdef _hexokit rk\ncompdef _hexokit xk\ncompdef _hexokit run-kit\n"
+func zshAliasCompdefFor(p buildid.Profile) string {
+	var b strings.Builder
+	b.WriteByte('\n')
+	for _, alias := range p.CLIInvocationAliases {
+		b.WriteString("compdef _" + p.BinaryName + " " + alias + "\n")
+	}
+	return b.String()
+}
 
-// bashAliasComplete registers the cobra-generated __start_hexokit completion
-// function against the installed invocation names `rk`, `xk`, and the legacy
-// `run-kit` as well. Cobra's GenBashCompletionV2 only emits a
-// `complete ... hexokit` registration for the root name; this mirrors cobra's
-// own compopt-conditional registration block verbatim (same `-o default` /
-// `-o default -o nospace` flags, same `__start_hexokit` entry function) so
-// `rk <TAB>`, `xk <TAB>`, and `run-kit <TAB>` behave identically to
-// `hexokit <TAB>`.
-const bashAliasComplete = `
-if [[ $(type -t compopt) = "builtin" ]]; then
-    complete -o default -F __start_hexokit rk
-    complete -o default -F __start_hexokit xk
-    complete -o default -F __start_hexokit run-kit
-else
-    complete -o default -o nospace -F __start_hexokit rk
-    complete -o default -o nospace -F __start_hexokit xk
-    complete -o default -o nospace -F __start_hexokit run-kit
-fi
-`
+func bashAliasCompleteFor(p buildid.Profile) string {
+	var b strings.Builder
+	b.WriteString("\nif [[ $(type -t compopt) = \"builtin\" ]]; then\n")
+	for _, alias := range p.CLIInvocationAliases {
+		b.WriteString("    complete -o default -F __start_" + p.BinaryName + " " + alias + "\n")
+	}
+	b.WriteString("else\n")
+	for _, alias := range p.CLIInvocationAliases {
+		b.WriteString("    complete -o default -o nospace -F __start_" + p.BinaryName + " " + alias + "\n")
+	}
+	b.WriteString("fi\n")
+	return b.String()
+}
 
 // newShellInitCmd returns the `rk shell-init <shell>` cobra command. It emits
 // shell-eval-safe content for the given shell, suitable for the user (or the
@@ -223,64 +225,52 @@ on guarded sahil87/tmux >= 3.8a-hk4), the PATH re-assert is omitted.`,
 // so it's testable without the os.Exit side-effect that *exitCodeError
 // triggers in the wrapper.
 func runShellInit(cmd *cobra.Command, args []string) error {
+	p := buildid.Current()
 	if len(args) == 0 {
-		return &exitCodeError{code: 2, msg: "xk shell-init: missing shell. Supported: zsh, bash"}
+		return &exitCodeError{code: 2, msg: p.ShortAlias + " shell-init: missing shell. Supported: zsh, bash"}
 	}
 	shell := args[0]
 	switch shell {
 	case "zsh", "bash", "fish", "powershell":
 		// supported
 	default:
-		return &exitCodeError{code: 2, msg: fmt.Sprintf("xk shell-init: unsupported shell '%s'. Supported: zsh, bash", shell)}
+		return &exitCodeError{code: 2, msg: fmt.Sprintf("%s shell-init: unsupported shell '%s'. Supported: zsh, bash", p.ShortAlias, shell)}
 	}
 
 	out := cmd.OutOrStdout()
 	includeReassert := emitsShimPathReassert(shell)
 	if _, err := io.WriteString(out, shellInitBanner(shell, includeReassert)); err != nil {
-		return fmt.Errorf("xk shell-init: write banner: %w", err)
+		return fmt.Errorf("%s shell-init: write banner: %w", p.ShortAlias, err)
 	}
 
-	// Delegate the actual completion-script generation to cobra. The root
-	// command's existing `completion` subcommand uses these same generators
-	// internally — we call them directly so the shell-init output is
-	// self-contained (the user evals one blob; no second `run-kit completion <shell>`
-	// call needed).
-	//
-	// Cobra generates completion bound to the root name `hexokit` only. zsh and
-	// bash additionally register the same generated completion function against
-	// the installed invocation names `rk`, `xk`, and `run-kit` (formula
-	// symlinks to the one binary) so every daily-typed name keeps tab
-	// completion.
-	// fish/powershell keep cobra's single-name binding (undocumented targets —
-	// Assumption 9).
 	root := cmd.Root()
 	switch shell {
 	case "zsh":
 		if _, err := io.WriteString(out, zshCompinitShim); err != nil {
-			return fmt.Errorf("xk shell-init: write compinit shim: %w", err)
+			return fmt.Errorf("%s shell-init: write compinit shim: %w", p.ShortAlias, err)
 		}
 		if err := root.GenZshCompletion(out); err != nil {
-			return fmt.Errorf("xk shell-init: zsh completion: %w", err)
+			return fmt.Errorf("%s shell-init: zsh completion: %w", p.ShortAlias, err)
 		}
-		if _, err := io.WriteString(out, zshAliasCompdef+zshCommandMarkers); err != nil {
-			return fmt.Errorf("xk shell-init: zsh alias compdef: %w", err)
+		if _, err := io.WriteString(out, zshAliasCompdefFor(p)+zshCommandMarkers); err != nil {
+			return fmt.Errorf("%s shell-init: zsh alias compdef: %w", p.ShortAlias, err)
 		}
 	case "bash":
 		// V2 emits a richer script (with descriptions support); the second arg
 		// enables completion descriptions.
 		if err := root.GenBashCompletionV2(out, true); err != nil {
-			return fmt.Errorf("xk shell-init: bash completion: %w", err)
+			return fmt.Errorf("%s shell-init: bash completion: %w", p.ShortAlias, err)
 		}
-		if _, err := io.WriteString(out, bashAliasComplete+bashCommandMarkers); err != nil {
-			return fmt.Errorf("xk shell-init: bash alias complete: %w", err)
+		if _, err := io.WriteString(out, bashAliasCompleteFor(p)+bashCommandMarkers); err != nil {
+			return fmt.Errorf("%s shell-init: bash alias complete: %w", p.ShortAlias, err)
 		}
 	case "fish":
 		if err := root.GenFishCompletion(out, true); err != nil {
-			return fmt.Errorf("xk shell-init: fish completion: %w", err)
+			return fmt.Errorf("%s shell-init: fish completion: %w", p.ShortAlias, err)
 		}
 	case "powershell":
 		if err := root.GenPowerShellCompletionWithDesc(out); err != nil {
-			return fmt.Errorf("xk shell-init: powershell completion: %w", err)
+			return fmt.Errorf("%s shell-init: powershell completion: %w", p.ShortAlias, err)
 		}
 	}
 	if includeReassert {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 	"hexokit/internal/settings"
 	"hexokit/internal/validate"
 )
@@ -5516,7 +5517,7 @@ func GetServerAgentPreset(ctx context.Context, server string) (string, error) {
 // mark. The daemon check short-circuits before any tmux read, so the derived
 // answer needs no live server and never errors.
 func IsGuardedServer(ctx context.Context, name string) (bool, error) {
-	if name == productionDaemonServer {
+	if isProductionDaemonServer(name) {
 		return true, nil
 	}
 	return IsProtectedServer(ctx, name)
@@ -5556,7 +5557,7 @@ func UnmarkServerManaged(ctx context.Context, server string) error {
 // reads as (false, nil) — liveness is the caller's concern, and a gone server
 // is never managed. Other subprocess failures propagate wrapped.
 func IsManagedServer(ctx context.Context, name string) (bool, error) {
-	if name == productionDaemonServer {
+	if name == buildid.Current().DaemonSocket {
 		return true, nil
 	}
 	managed, err := readManagedServerMark(ctx, name)
@@ -5571,7 +5572,7 @@ func IsManagedServer(ctx context.Context, name string) (bool, error) {
 // error to distinguish a dead socket from a transient probe failure.
 func IsLiveManagedServer(ctx context.Context, name string) (bool, error) {
 	marked, err := readManagedServerMark(ctx, name)
-	return err == nil && (marked || name == productionDaemonServer), err
+	return err == nil && (marked || name == buildid.Current().DaemonSocket), err
 }
 
 func readManagedServerMark(ctx context.Context, name string) (bool, error) {

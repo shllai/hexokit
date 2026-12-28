@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"hexokit/internal/buildid"
 )
 
 // writeFakeBundleNamed creates <dir>/<name>/Contents/Info.plist (content is
@@ -282,5 +284,37 @@ func TestCurrentBundleInstalled(t *testing.T) {
 	ins.GOOS = "linux"
 	if !ins.CurrentBundleInstalled() {
 		t.Error("CurrentBundleInstalled = false on linux, want true")
+	}
+}
+
+func TestGridChannelBundleIdentityIgnoresRunKit(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	dir := t.TempDir()
+	writeFakeBundleNamed(t, dir, legacyAppBundleName)
+	writeFakeBundleNamed(t, dir, AppBundleName)
+
+	ins := New()
+	ins.GOOS = "darwin"
+	ins.InstallDir = dir
+	if ins.BundleID != "ai.shll.hexokit.grid" {
+		t.Errorf("BundleID = %q, want ai.shll.hexokit.grid", ins.BundleID)
+	}
+	if want := filepath.Join(dir, "HexoKit Grid.app"); ins.AppPath() != want {
+		t.Errorf("AppPath() = %q, want %q", ins.AppPath(), want)
+	}
+	if ins.CurrentBundleInstalled() {
+		t.Error("CurrentBundleInstalled() = true when only HexoKit.app/Run Kit.app exist, want false")
+	}
+	if v, err := ins.InstalledVersion(context.Background()); err != nil || v != "" {
+		t.Errorf("InstalledVersion() = (%q, %v), want ('', nil)", v, err)
+	}
+
+	writeFakeBundleNamed(t, dir, "HexoKit Grid.app")
+	if !ins.CurrentBundleInstalled() {
+		t.Error("CurrentBundleInstalled() = false after creating HexoKit Grid.app")
+	}
+	if paths := ins.installedBundlePaths(); len(paths) != 1 || filepath.Base(paths[0]) != "HexoKit Grid.app" {
+		t.Errorf("installedBundlePaths() = %v, want only HexoKit Grid.app", paths)
 	}
 }

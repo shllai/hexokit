@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"hexokit/internal/buildid"
 )
 
 const fakeDMGBytes = "fake-dmg-payload"
@@ -673,5 +675,55 @@ func TestInstallDownloadHTTPError(t *testing.T) {
 	}
 	if len(rec) != 0 {
 		t.Errorf("subprocesses ran despite download failure: %v", cmdNames(rec))
+	}
+}
+
+func TestInstallGridChannelBundleAndRejectsLegacyBundle(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	srv := assetServer(t)
+	installDir := t.TempDir()
+	// Pre-existing Run Kit.app and HexoKit.app must stay untouched by grid install.
+	legacyDir := filepath.Join(installDir, legacyAppBundleName)
+	stableDir := filepath.Join(installDir, AppBundleName)
+	for _, d := range []string{legacyDir, stableDir} {
+		if err := os.MkdirAll(filepath.Join(d, "Contents"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var rec []cmdRecord
+	ins := New()
+	ins.GOOS = "darwin"
+	ins.Client = srv.Client()
+	ins.InstallDir = installDir
+	ins.Token = ""
+	ins.Run = installRunner(t, &rec, runnerOpts{appName: "HexoKit Grid.app"})
+
+	rel := Release{
+		Version:   "4.1.0-grid.1",
+		AssetName: "hexokit-grid-desktop-4.1.0-grid.1-arm64.dmg",
+		AssetURL:  srv.URL + "/dl",
+		Digest:    fakeDMGDigest(),
+	}
+	res, err := ins.Install(context.Background(), rel)
+	if err != nil {
+		t.Fatalf("grid Install: %v", err)
+	}
+	if want := filepath.Join(installDir, "HexoKit Grid.app"); res.Path != want {
+		t.Errorf("res.Path = %q, want %q", res.Path, want)
+	}
+	if _, err := os.Stat(legacyDir); err != nil {
+		t.Errorf("grid install removed Run Kit.app: %v", err)
+	}
+	if _, err := os.Stat(stableDir); err != nil {
+		t.Errorf("grid install removed HexoKit.app: %v", err)
+	}
+
+	// Refuses a Run Kit.app bundle on channel=grid.
+	var rec2 []cmdRecord
+	ins.Run = installRunner(t, &rec2, runnerOpts{appName: legacyAppBundleName})
+	if _, err := ins.Install(context.Background(), rel); err == nil || !strings.Contains(err.Error(), `expected "HexoKit Grid.app"`) {
+		t.Errorf("err = %v, want rejection of Run Kit.app on grid", err)
 	}
 }

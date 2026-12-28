@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"hexokit/internal/apphome"
+	"hexokit/internal/buildid"
 )
 
 const (
@@ -80,7 +81,7 @@ func DefaultInstallDirFor(goos string) (string, error) {
 // target.
 func defaultInstallDirDisplay(goos string) string {
 	if goos == "linux" {
-		return filepath.Join("~", ".local", "state", "hexokit", "desktop")
+		return filepath.Join("~", ".local", "state", buildid.Current().HomeName, "desktop")
 	}
 	return "/Applications"
 }
@@ -162,25 +163,99 @@ type Installer struct {
 	QuitWait time.Duration
 	// QuitPoll is the cadence of the AppRunning poll during that wait.
 	QuitPoll time.Duration
+
+	// Channel-derived desktop identity fields (populated by New() from
+	// buildid.Current() so parallel tests can exercise both stable and grid
+	// Installer instances without racing on package globals).
+	Channel               buildid.Channel
+	ProductName           string
+	AppBundleName         string
+	BundleID              string
+	AssetPrefix           string
+	LinuxDesktopEntryName string
+	LinuxBinName          string
+	LinuxIconName         string
 }
 
-// New returns an Installer with production defaults.
+// New returns an Installer with production defaults for the active build channel.
 func New() *Installer {
+	p := buildid.Current()
 	return &Installer{
-		Client:   &http.Client{}, // per-call contexts carry the timeouts
-		Run:      runCommand,
-		RunInDir: runCommandInDir,
-		Signal:   syscall.Kill,
-		UserHome: os.UserHomeDir,
-		Repo:     DefaultRepo,
-		GOOS:     runtime.GOOS,
-		Arch:     runtime.GOARCH,
-		APIBase:  defaultAPIBase,
-		Token:    githubToken(),
-		Progress: io.Discard,
-		QuitWait: quitWaitTimeout,
-		QuitPoll: quitPollInterval,
+		Client:                &http.Client{}, // per-call contexts carry the timeouts
+		Run:                   runCommand,
+		RunInDir:              runCommandInDir,
+		Signal:                syscall.Kill,
+		UserHome:              os.UserHomeDir,
+		Repo:                  DefaultRepo,
+		GOOS:                  runtime.GOOS,
+		Arch:                  runtime.GOARCH,
+		APIBase:               defaultAPIBase,
+		Token:                 githubToken(),
+		Progress:              io.Discard,
+		QuitWait:              quitWaitTimeout,
+		QuitPoll:              quitPollInterval,
+		Channel:               p.Channel,
+		ProductName:           p.DesktopProductName,
+		AppBundleName:         p.DesktopAppBundleName,
+		BundleID:              p.DesktopBundleID,
+		AssetPrefix:           p.DesktopAssetPrefix,
+		LinuxDesktopEntryName: p.DesktopLinuxEntryName,
+		LinuxBinName:          p.DesktopLinuxBinName,
+		LinuxIconName:         p.DesktopLinuxIconName,
 	}
+}
+
+func (ins *Installer) effectiveChannel() buildid.Channel {
+	if ins.Channel != "" {
+		return ins.Channel
+	}
+	return buildid.Current().Channel
+}
+
+func (ins *Installer) useLegacyDesktopFallback() bool {
+	return ins.effectiveChannel() == buildid.ChannelStable
+}
+
+func (ins *Installer) productName() string {
+	if ins.ProductName != "" {
+		return ins.ProductName
+	}
+	return buildid.For(ins.effectiveChannel()).DesktopProductName
+}
+
+func (ins *Installer) appBundleName() string {
+	if ins.AppBundleName != "" {
+		return ins.AppBundleName
+	}
+	return buildid.For(ins.effectiveChannel()).DesktopAppBundleName
+}
+
+func (ins *Installer) assetPrefix() string {
+	if ins.AssetPrefix != "" {
+		return ins.AssetPrefix
+	}
+	return buildid.For(ins.effectiveChannel()).DesktopAssetPrefix
+}
+
+func (ins *Installer) linuxDesktopEntryName() string {
+	if ins.LinuxDesktopEntryName != "" {
+		return ins.LinuxDesktopEntryName
+	}
+	return buildid.For(ins.effectiveChannel()).DesktopLinuxEntryName
+}
+
+func (ins *Installer) linuxBinName() string {
+	if ins.LinuxBinName != "" {
+		return ins.LinuxBinName
+	}
+	return buildid.For(ins.effectiveChannel()).DesktopLinuxBinName
+}
+
+func (ins *Installer) linuxIconName() string {
+	if ins.LinuxIconName != "" {
+		return ins.LinuxIconName
+	}
+	return buildid.For(ins.effectiveChannel()).DesktopLinuxIconName
 }
 
 // githubToken resolves a token for rate-limit headroom, preferring the
@@ -219,7 +294,7 @@ func (ins *Installer) AppPath() string {
 	if ins.GOOS == "linux" {
 		return filepath.Join(root, currentLinkName)
 	}
-	return filepath.Join(root, AppBundleName)
+	return filepath.Join(root, ins.appBundleName())
 }
 
 // effectiveInstallDir resolves the install root: an explicit InstallDir

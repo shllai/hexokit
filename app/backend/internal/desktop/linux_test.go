@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"hexokit/internal/buildid"
 )
 
 // linuxTreeOpts shapes the fake extracted AppImage tree a test wants — the
@@ -617,7 +619,7 @@ func TestUninstallLinuxForeignSymlinkLeftAlone(t *testing.T) {
 func TestValidateExtractedTreeIconSize(t *testing.T) {
 	dir := t.TempDir()
 	writeLinuxTree(t, dir, linuxTreeOpts{version: "3.21.0", iconSizeDir: "256x256"})
-	size, err := validateExtractedTree(dir, "3.21.0")
+	size, err := (&Installer{}).validateExtractedTree(dir, "3.21.0")
 	if err != nil {
 		t.Fatalf("validateExtractedTree: %v", err)
 	}
@@ -798,5 +800,80 @@ func TestInstallLinuxSameVersionForceReplacesLiveTree(t *testing.T) {
 		if e.Name() != "3.21.0" && e.Name() != currentLinkName {
 			t.Errorf("root holds unexpected %q after the reinstall", e.Name())
 		}
+	}
+}
+
+func TestInstallLinuxGridChannelIntegration(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	xdg := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	t.Setenv("HOME", home)
+
+	defRoot, err := DefaultInstallDirFor("linux")
+	if err != nil {
+		t.Fatalf("DefaultInstallDirFor(linux): %v", err)
+	}
+	if want := filepath.Join(xdg, "hexokit-grid", "desktop"); defRoot != want {
+		t.Fatalf("grid DefaultInstallDirFor(linux) = %q, want %q", defRoot, want)
+	}
+
+	srv := assetServer(t)
+	ins := New()
+	ins.GOOS = "linux"
+	ins.Client = srv.Client()
+	ins.Token = ""
+	ins.UserHome = func() (string, error) { return home, nil }
+	ins.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "pgrep" {
+			return nil, errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	ins.RunInDir = func(_ context.Context, dir, _ string, _ ...string) ([]byte, error) {
+		tree := filepath.Join(dir, "squashfs-root")
+		mk := func(rel, content string, perm os.FileMode) {
+			p := filepath.Join(tree, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content), perm); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mk("AppRun", "#!/bin/sh\nexit 0\n", 0o755)
+		mk("hexokit-grid-desktop", "fake-elf", 0o755)
+		mk(filepath.Join("resources", "app.asar"), "fake-asar", 0o644)
+		mk("hexokit-grid-desktop.desktop", "[Desktop Entry]\nName=HexoKit Grid\nX-AppImage-Version=4.1.0-grid.1\n", 0o644)
+		mk(filepath.Join("usr", "share", "icons", "hicolor", "1024x1024", "apps", "hexokit-grid-desktop.png"), "fake-png", 0o644)
+		return nil, nil
+	}
+
+	rel := Release{
+		Version:   "4.1.0-grid.1",
+		AssetName: "hexokit-grid-desktop-4.1.0-grid.1-x86_64.AppImage",
+		AssetURL:  srv.URL + "/dl",
+		Digest:    fakeDMGDigest(),
+	}
+	if _, err := ins.Install(context.Background(), rel); err != nil {
+		t.Fatalf("grid linux Install: %v", err)
+	}
+
+	desktopPath := filepath.Join(home, ".local", "share", "applications", "hexokit-grid-desktop.desktop")
+	data, err := os.ReadFile(desktopPath)
+	if err != nil {
+		t.Fatalf("read grid desktop entry: %v", err)
+	}
+	for _, want := range []string{"Name=HexoKit Grid", "Icon=hexokit-grid-desktop", "StartupWMClass=HexoKit Grid"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("desktop entry missing %q:\n%s", want, string(data))
+		}
+	}
+	if _, err := os.Readlink(filepath.Join(home, ".local", "bin", "hexokit-grid-desktop")); err != nil {
+		t.Errorf("grid ~/.local/bin/hexokit-grid-desktop symlink missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "share", "icons", "hicolor", "1024x1024", "apps", "hexokit-grid-desktop.png")); err != nil {
+		t.Errorf("grid hicolor icon missing: %v", err)
 	}
 }

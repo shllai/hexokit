@@ -20,13 +20,6 @@ const (
 	relaunchTimeout  = 30 * time.Second
 )
 
-// appName is the product name as the user sees it — derived from
-// AppBundleName so messages can never drift from the bundle the installer
-// manages. The darwin quit target is the live bundle's own name instead
-// (installedAppName / runningBundlePath), which differs during the rename
-// window when the legacy bundle is the running install.
-var appName = strings.TrimSuffix(AppBundleName, ".app")
-
 // quitApp asks the running app to quit gracefully via AppleScript (the darwin
 // arm; the linux arm is quitAppLinux in linux.go — SIGTERM to the main
 // process through the Signal seam), addressing the name of the bundle that

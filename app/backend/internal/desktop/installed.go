@@ -34,9 +34,11 @@ func (ins *Installer) installedBundlePath() string {
 	if _, err := os.Stat(filepath.Join(newPath, "Contents", "Info.plist")); err == nil {
 		return newPath
 	}
-	legacyPath := ins.legacyAppPath()
-	if _, err := os.Stat(filepath.Join(legacyPath, "Contents", "Info.plist")); err == nil {
-		return legacyPath
+	if ins.useLegacyDesktopFallback() {
+		legacyPath := ins.legacyAppPath()
+		if _, err := os.Stat(filepath.Join(legacyPath, "Contents", "Info.plist")); err == nil {
+			return legacyPath
+		}
 	}
 	return newPath
 }
@@ -62,7 +64,7 @@ func (ins *Installer) CurrentBundleInstalled() bool {
 // bundle name; it reads the product name.
 func (ins *Installer) installedAppName() string {
 	if ins.GOOS == "linux" {
-		return appName
+		return ins.productName()
 	}
 	return strings.TrimSuffix(filepath.Base(ins.installedBundlePath()), ".app")
 }
@@ -80,9 +82,11 @@ func (ins *Installer) installedBundlePaths() []string {
 	if _, err := os.Stat(filepath.Join(newPath, "Contents", "Info.plist")); err == nil {
 		paths = append(paths, newPath)
 	}
-	legacyPath := ins.legacyAppPath()
-	if _, err := os.Stat(filepath.Join(legacyPath, "Contents", "Info.plist")); err == nil {
-		paths = append(paths, legacyPath)
+	if ins.useLegacyDesktopFallback() {
+		legacyPath := ins.legacyAppPath()
+		if _, err := os.Stat(filepath.Join(legacyPath, "Contents", "Info.plist")); err == nil {
+			paths = append(paths, legacyPath)
+		}
 	}
 	if len(paths) == 0 {
 		return []string{newPath}

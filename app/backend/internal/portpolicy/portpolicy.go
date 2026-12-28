@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"hexokit/internal/buildid"
 )
 
 //go:embed ports.env
@@ -37,6 +39,8 @@ var (
 	// DaemonDefault is the default daemon (Vite/serve) port. Dev backend is
 	// +1, code-server +2 by convention.
 	DaemonDefault int
+	// DaemonGridDefault is the canary Grid daemon default port (channel=grid).
+	DaemonGridDefault int
 	// DaemonLegacy is the pre-rename daemon default. Existing installs are
 	// pinned here through the HexoKit rename; only fresh installs take
 	// DaemonDefault once it moves.
@@ -50,6 +54,9 @@ var (
 	// GHHooks is the loopback port of the GitHub-webhook receiver
 	// (`rk operator hooks serve`).
 	GHHooks int
+	// GHHooksGrid is the canary Grid loopback port of the GitHub-webhook
+	// receiver (`xk-grid operator hooks serve`).
+	GHHooksGrid int
 )
 
 func init() {
@@ -58,10 +65,12 @@ func init() {
 		panic(fmt.Sprintf("portpolicy: %v", err))
 	}
 	DaemonDefault = vals["PORTPOLICY_DAEMON_DEFAULT"]
+	DaemonGridDefault = vals["PORTPOLICY_DAEMON_GRID_DEFAULT"]
 	DaemonLegacy = vals["PORTPOLICY_DAEMON_LEGACY"]
 	Rig = Block{Name: "rig", Start: vals["PORTPOLICY_RIG_START"], End: vals["PORTPOLICY_RIG_END"]}
 	Sentinel = vals["PORTPOLICY_SENTINEL"]
 	GHHooks = vals["PORTPOLICY_GH_HOOKS"]
+	GHHooksGrid = vals["PORTPOLICY_GH_HOOKS_GRID"]
 }
 
 // parse reads bash-sourceable KEY=integer lines; '#' comments and blank
@@ -86,11 +95,13 @@ func parse(data string) (map[string]int, error) {
 	}
 	for _, key := range []string{
 		"PORTPOLICY_DAEMON_DEFAULT",
+		"PORTPOLICY_DAEMON_GRID_DEFAULT",
 		"PORTPOLICY_DAEMON_LEGACY",
 		"PORTPOLICY_RIG_START",
 		"PORTPOLICY_RIG_END",
 		"PORTPOLICY_SENTINEL",
 		"PORTPOLICY_GH_HOOKS",
+		"PORTPOLICY_GH_HOOKS_GRID",
 	} {
 		if _, ok := vals[key]; !ok {
 			return nil, fmt.Errorf("ports.env: missing key %s", key)
@@ -99,13 +110,49 @@ func parse(data string) (map[string]int, error) {
 	return vals, nil
 }
 
+// DaemonDefaultFor returns the default daemon port for ch.
+func DaemonDefaultFor(ch buildid.Channel) int {
+	//exhaustive:enforce
+	switch ch {
+	case buildid.ChannelStable:
+		return DaemonDefault
+	case buildid.ChannelGrid:
+		return DaemonGridDefault
+	}
+	return DaemonDefault
+}
+
+// ActiveDaemonDefault returns the default daemon port for the active build channel.
+func ActiveDaemonDefault() int {
+	return DaemonDefaultFor(buildid.Current().Channel)
+}
+
+// GHHooksFor returns the gh-hooks loopback receiver port for ch.
+func GHHooksFor(ch buildid.Channel) int {
+	//exhaustive:enforce
+	switch ch {
+	case buildid.ChannelStable:
+		return GHHooks
+	case buildid.ChannelGrid:
+		return GHHooksGrid
+	}
+	return GHHooks
+}
+
+// ActiveGHHooks returns the gh-hooks loopback receiver port for the active build channel.
+func ActiveGHHooks() int {
+	return GHHooksFor(buildid.Current().Channel)
+}
+
 // Reserved returns every block a daemon must not land in: the rig block,
-// the sentinel, and the webhook receiver port as one-port blocks.
+// the sentinel, and the active channel's webhook receiver port as one-port
+// blocks.
 func Reserved() []Block {
+	hooksPort := ActiveGHHooks()
 	return []Block{
 		Rig,
 		{Name: "sentinel", Start: Sentinel, End: Sentinel},
-		{Name: "gh-hooks", Start: GHHooks, End: GHHooks},
+		{Name: "gh-hooks", Start: hooksPort, End: hooksPort},
 	}
 }
 

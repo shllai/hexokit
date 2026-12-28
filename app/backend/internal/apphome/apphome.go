@@ -19,6 +19,8 @@ package apphome
 import (
 	"os"
 	"path/filepath"
+
+	"hexokit/internal/buildid"
 )
 
 const (
@@ -30,6 +32,12 @@ const (
 	// ContextsLeaf holds private agent handoff notes in the active state home.
 	ContextsLeaf = "contexts"
 )
+
+// ActiveName returns the channel-scoped home dir name ("hexokit" on stable,
+// "hexokit-grid" on grid).
+func ActiveName() string {
+	return buildid.Current().HomeName
+}
 
 // ConfigDir resolves the active config home: $HOME/.config/<resolved> per the
 // dual-read rule. Only $HOME moves the root.
@@ -172,6 +180,9 @@ func stateLeaf(parts ...string) (string, error) {
 // the legacy default port. (Keying on the config home alone would miss the
 // state-only install, whose config home the migration creates with a pin.)
 func UnmigratedExistingInstall() bool {
+	if !buildid.Current().UseLegacyHomeFallback {
+		return false
+	}
 	if newCfg, err := NewConfigDir(); err != nil || isDir(newCfg) {
 		return false
 	}
@@ -192,7 +203,7 @@ func NewConfigDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, Name), nil
+	return filepath.Join(root, ActiveName()), nil
 }
 
 func LegacyConfigDir() (string, error) {
@@ -208,7 +219,7 @@ func NewStateDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, Name), nil
+	return filepath.Join(root, ActiveName()), nil
 }
 
 func LegacyStateDir() (string, error) {
@@ -242,10 +253,15 @@ func stateRoot() (string, error) {
 	return filepath.Join(home, ".local", "state"), nil
 }
 
-// resolve applies the dual-read rule under root: new when it exists, else
-// legacy when it exists, else new.
+// resolve applies the dual-read rule under root on channels with legacy
+// fallback enabled: new when it exists, else legacy when it exists, else new.
+// Canary channels (UseLegacyHomeFallback=false) always resolve directly to
+// ActiveName().
 func resolve(root string) string {
-	newDir := filepath.Join(root, Name)
+	newDir := filepath.Join(root, ActiveName())
+	if !buildid.Current().UseLegacyHomeFallback {
+		return newDir
+	}
 	if isDir(newDir) {
 		return newDir
 	}

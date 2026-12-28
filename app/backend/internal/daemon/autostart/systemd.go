@@ -15,15 +15,18 @@ import (
 	"syscall"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/fsatomic"
 	"hexokit/internal/loginshell"
 	"hexokit/internal/tmux"
 )
 
-// systemdUnitName is the user unit `on` writes and `off` removes. It names
-// the product, not the binary (rk ↔ run-kit has drifted before), because off
-// must find the same file forever.
+// systemdUnitName is the stable user unit name kept for test compatibility.
 const systemdUnitName = "hexokit-daemon.service"
+
+func activeSystemdUnitName() string {
+	return buildid.Current().SystemdUnitName
+}
 
 const (
 	systemdCtlTimeout = 10 * time.Second
@@ -63,9 +66,9 @@ var systemdErrMissing = errors.New("daemon autostart: systemd not found — on L
 // Restart= — the OS starts the daemon once and never supervises it.
 // TimeoutStartSec bounds a login profile that blocks (oneshot has no start
 // timeout by default).
-const systemdUnitTemplate = `# %s — rewritten by ` + "`xk daemon autostart on`" + `, removed by ` + "`off`" + `. Do not edit.
+const systemdUnitTemplate = `# %s — rewritten by ` + "`%s daemon autostart on`" + `, removed by ` + "`off`" + `. Do not edit.
 [Unit]
-Description=HexoKit daemon (started once at boot/login, not supervised)
+Description=%s daemon (started once at boot/login, not supervised)
 
 [Service]
 Type=oneshot
@@ -203,7 +206,8 @@ func (s *systemd) On(ctx context.Context, opts OnOptions) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Name: systemdUnitName, Path: path}
+	unitName := activeSystemdUnitName()
+	res := Result{Name: unitName, Path: path}
 	username, err := s.username()
 	if err != nil {
 		return res, err
@@ -235,7 +239,7 @@ func (s *systemd) On(ctx context.Context, opts OnOptions) (Result, error) {
 	}
 	wasEnabled := s.isEnabled(ctx)
 	if !wasEnabled {
-		if _, err := s.systemctl(ctx, systemdCtlTimeout, "enable", systemdUnitName); err != nil {
+		if _, err := s.systemctl(ctx, systemdCtlTimeout, "enable", unitName); err != nil {
 			return res, err
 		}
 	}
@@ -251,7 +255,7 @@ func (s *systemd) On(ctx context.Context, opts OnOptions) (Result, error) {
 	// --if-not-running that is a success that touches nothing when the daemon
 	// is already up.
 	if opts.Now {
-		if _, err := s.systemctl(ctx, systemdRestartTimeout, "restart", systemdUnitName); err != nil {
+		if _, err := s.systemctl(ctx, systemdRestartTimeout, "restart", unitName); err != nil {
 			return res, err
 		}
 		res.Started = true
@@ -271,7 +275,8 @@ func (s *systemd) Off(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Name: systemdUnitName, Path: path}
+	unitName := activeSystemdUnitName()
+	res := Result{Name: unitName, Path: path}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		// An enabled unit with no file here was loaded from another search
@@ -280,7 +285,7 @@ func (s *systemd) Off(ctx context.Context) (Result, error) {
 		if !s.isEnabled(ctx) {
 			return res, nil
 		}
-		if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", systemdUnitName); err != nil {
+		if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", unitName); err != nil {
 			return res, err
 		}
 		res.Changed = true
@@ -293,7 +298,7 @@ func (s *systemd) Off(ctx context.Context) (Result, error) {
 	if !systemdIsManaged(data) {
 		return res, systemdForeignError(path)
 	}
-	if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", systemdUnitName); err != nil {
+	if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", unitName); err != nil {
 		return res, err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -317,7 +322,7 @@ func (s *systemd) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st := Status{Platform: "linux", Manager: "systemd", Name: systemdUnitName, Path: path}
+	st := Status{Platform: "linux", Manager: "systemd", Name: activeSystemdUnitName(), Path: path}
 	username, err := s.username()
 	if err != nil {
 		return st, err
@@ -376,7 +381,7 @@ func (s *systemd) unitPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolving the config dir: %w", err)
 	}
-	return filepath.Join(dir, "systemd", "user", systemdUnitName), nil
+	return filepath.Join(dir, "systemd", "user", activeSystemdUnitName()), nil
 }
 
 func (s *systemd) systemctl(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
@@ -386,14 +391,14 @@ func (s *systemd) systemctl(ctx context.Context, timeout time.Duration, args ...
 // isEnabled reads `is-enabled`, which exits non-zero for disabled and
 // not-found units — those are answers, not failures.
 func (s *systemd) isEnabled(ctx context.Context) bool {
-	out, _ := s.systemctl(ctx, systemdCtlTimeout, "is-enabled", systemdUnitName)
+	out, _ := s.systemctl(ctx, systemdCtlTimeout, "is-enabled", activeSystemdUnitName())
 	return strings.TrimSpace(string(out)) == "enabled"
 }
 
 // lastRun returns the unit's last Result and main-process exit code, or
 // ("", nil) when the unit has not run since the user manager started.
 func (s *systemd) lastRun(ctx context.Context) (string, *int) {
-	out, err := s.systemctl(ctx, systemdCtlTimeout, "show", systemdUnitName,
+	out, err := s.systemctl(ctx, systemdCtlTimeout, "show", activeSystemdUnitName(),
 		"-p", "Result", "-p", "ExecMainStatus", "-p", "ExecMainStartTimestampMonotonic")
 	if err != nil {
 		return "", nil
@@ -503,7 +508,7 @@ func (s *systemd) ensureLingering(ctx context.Context, username, unitPath string
 
 func (s *systemd) rollbackUnit(ctx context.Context, path string) error {
 	var errs []error
-	if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", systemdUnitName); err != nil {
+	if _, err := s.systemctl(ctx, systemdCtlTimeout, "disable", activeSystemdUnitName()); err != nil {
 		errs = append(errs, err)
 	}
 	data, err := os.ReadFile(path)
@@ -623,7 +628,8 @@ func systemdRenderUnit(shell, rkPath string) (string, error) {
 		return "", err
 	}
 	script := StartScript(rkPath, systemdInjectedEnv)
-	return fmt.Sprintf(systemdUnitTemplate, ManagedMarker, systemdEscape(shell), systemdEscape(script)), nil
+	p := buildid.Current()
+	return fmt.Sprintf(systemdUnitTemplate, ManagedMarker, p.ShortAlias, p.DesktopProductName, systemdEscape(shell), systemdEscape(script)), nil
 }
 
 var systemdEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`)

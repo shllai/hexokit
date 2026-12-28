@@ -245,7 +245,7 @@ func collectUpgradeTmuxCandidates(ctx context.Context, targetServer string, all 
 		out = append(out, upgradeTmuxCandidate{
 			Name:     s,
 			Current:  sv,
-			IsDaemon: s == daemon.ServerSocket,
+			IsDaemon: s == daemon.ActiveServerSocket(),
 		})
 	}
 	return out, nil
@@ -394,11 +394,12 @@ func runUpgradeTmuxDetached(ctx context.Context, logOut io.Writer, nonDaemon []s
 		killed = append(killed, s)
 	}
 	if includeDaemon {
-		logf("killing tmux server %q", daemon.ServerSocket)
-		if err := upgradeTmuxKillServerFn(daemon.ServerSocket); err != nil {
-			logf("kill-server %q warning: %v", daemon.ServerSocket, err)
+		daemonSock := daemon.ActiveServerSocket()
+		logf("killing tmux server %q", daemonSock)
+		if err := upgradeTmuxKillServerFn(daemonSock); err != nil {
+			logf("kill-server %q warning: %v", daemonSock, err)
 		}
-		killed = append(killed, daemon.ServerSocket)
+		killed = append(killed, daemonSock)
 	}
 
 	upgradeTmuxSocketWaitFn(ctx, killed, logf)

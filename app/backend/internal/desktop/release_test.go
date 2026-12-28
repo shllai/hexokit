@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"hexokit/internal/buildid"
 )
 
 // releaseJSON is a canned GitHub release document with per-arch DMG assets
@@ -358,4 +360,101 @@ func TestParseSHA256Digest(t *testing.T) {
 			t.Errorf("parseSHA256Digest(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+}
+
+func TestResolveReleaseGridPrereleaseFeed(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.RequestURI()
+		w.Write([]byte(`[
+		  {
+		    "tag_name": "v4.1.0",
+		    "draft": false,
+		    "prerelease": false,
+		    "assets": [
+		      {"name": "hexokit-grid-desktop-4.1.0-arm64.dmg", "browser_download_url": "https://example.invalid/stable.dmg"}
+		    ]
+		  },
+		  {
+		    "tag_name": "v4.1.0-grid.9",
+		    "draft": true,
+		    "prerelease": true,
+		    "assets": [
+		      {"name": "hexokit-grid-desktop-4.1.0-grid.9-arm64.dmg", "browser_download_url": "https://example.invalid/draft.dmg"}
+		    ]
+		  },
+		  {
+		    "tag_name": "v4.1.0-grid.2",
+		    "draft": false,
+		    "prerelease": true,
+		    "assets": [
+		      {"name": "hexokit-grid-desktop-4.1.0-grid.2-arm64.dmg", "browser_download_url": "https://example.invalid/grid2.dmg"}
+		    ]
+		  },
+		  {
+		    "tag_name": "v4.1.0-grid.10",
+		    "draft": false,
+		    "prerelease": true,
+		    "assets": [
+		      {"name": "hexokit-grid-desktop-4.1.0-grid.10-arm64.dmg", "browser_download_url": "https://example.invalid/grid10.dmg", "digest": "sha256:beef"}
+		    ]
+		  }
+		]`))
+	}))
+	defer srv.Close()
+
+	ins := newTestInstaller(t, srv)
+	ins.GOOS = "darwin"
+	ins.Arch = "arm64"
+	rel, err := ins.ResolveRelease(context.Background(), "")
+	if err != nil {
+		t.Fatalf("grid ResolveRelease: %v", err)
+	}
+	if !strings.HasSuffix(gotPath, "/repos/shllai/hexokit/releases?per_page=100") {
+		t.Errorf("endpoint = %q, want /repos/shllai/hexokit/releases?per_page=100", gotPath)
+	}
+	if rel.Version != "4.1.0-grid.10" || rel.AssetName != "hexokit-grid-desktop-4.1.0-grid.10-arm64.dmg" || rel.Digest != "beef" {
+		t.Errorf("grid Release = %+v, want v4.1.0-grid.10", rel)
+	}
+}
+
+func TestResolveReleaseGridNoLegacyAssetPrefixAndNoPrereleaseError(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	t.Run("ignores legacy run-kit-desktop prefix", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`[{
+			  "tag_name": "v4.1.0-grid.1",
+			  "draft": false,
+			  "prerelease": true,
+			  "assets": [
+			    {"name": "run-kit-desktop-4.1.0-grid.1-arm64.dmg", "browser_download_url": "https://example.invalid/legacy.dmg"}
+			  ]
+			}]`))
+		}))
+		defer srv.Close()
+
+		ins := newTestInstaller(t, srv)
+		ins.GOOS = "darwin"
+		ins.Arch = "arm64"
+		if _, err := ins.ResolveRelease(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "hexokit-grid-desktop-") {
+			t.Errorf("err = %v, want missing hexokit-grid-desktop- asset error", err)
+		}
+	})
+
+	t.Run("no matching grid prerelease", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`[{"tag_name": "v4.1.0", "draft": false, "prerelease": false, "assets": []}]`))
+		}))
+		defer srv.Close()
+
+		ins := newTestInstaller(t, srv)
+		ins.GOOS = "darwin"
+		ins.Arch = "arm64"
+		if _, err := ins.ResolveRelease(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "no grid prerelease found") {
+			t.Errorf("err = %v, want 'no grid prerelease found'", err)
+		}
+	})
 }

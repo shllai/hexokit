@@ -1,0 +1,354 @@
+name: Release Grid (Canary)
+
+on:
+  push:
+    tags:
+      - "v*-grid.*"
+  workflow_dispatch:
+    inputs:
+      base_version:
+        description: 'Base X.Y.Z version (defaults to next minor above latest stable tag)'
+        type: string
+        default: ''
+      tag:
+        description: 'Explicit vX.Y.Z-grid.N tag (overrides base_version auto-increment)'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-grid
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    # workflow_dispatch must run from grid; tag-push is allowed from any ref.
+    if: github.event_name == 'push' || github.ref == 'refs/heads/grid'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'grid' || github.ref }}
+
+      - name: Create canary tag (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        id: create_tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          explicit_tag="${{ inputs.tag }}"
+          if [ -n "$explicit_tag" ]; then
+            if [[ ! "$explicit_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-grid\.[0-9]+$ ]]; then
+              echo "Invalid explicit tag '$explicit_tag' (expected vX.Y.Z-grid.N)" >&2
+              exit 1
+            fi
+            tag="$explicit_tag"
+          else
+            base="${{ inputs.base_version }}"
+            base="${base#v}"
+            if [ -z "$base" ]; then
+              latest_stable=""
+              while IFS= read -r t; do
+                if [[ "$t" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                  latest_stable="$t"
+                  break
+                fi
+              done <<< "$(git tag -l 'v*' --sort=-v:refname)"
+              if [ -n "$latest_stable" ]; then
+                IFS='.' read -r maj min _ <<< "${latest_stable#v}"
+                base="${maj}.$((min + 1)).0"
+              else
+                base="0.1.0"
+              fi
+            fi
+            if [[ ! "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid base_version '$base' (expected X.Y.Z)" >&2
+              exit 1
+            fi
+            max_n=0
+            while IFS= read -r t; do
+              suffix="${t#v${base}-grid.}"
+              if [[ "$suffix" =~ ^[0-9]+$ ]] && (( suffix > max_n )); then
+                max_n="$suffix"
+              fi
+            done <<< "$(git tag -l "v${base}-grid.*")"
+            tag="v${base}-grid.$((max_n + 1))"
+          fi
+
+          git tag "$tag"
+          git push origin "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ steps.create_tag.outputs.tag }}"
+          else
+            tag="${GITHUB_REF#refs/tags/}"
+          fi
+          version="${tag#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/frontend/package.json
+
+      - name: Install frontend dependencies
+        run: cd app/frontend && pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: cd app/frontend && pnpm build
+
+      - name: Build and package code bridge extension
+        run: |
+          cd app/code-bridge
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm run package -- "${{ steps.version.outputs.version }}"
+
+      - name: Stage embedded assets
+        run: |
+          mkdir -p embed-assets/codebridge
+          cp -r app/frontend/dist embed-assets/frontend
+          cp "app/code-bridge/rk-code-bridge-${{ steps.version.outputs.version }}.vsix" \
+            embed-assets/codebridge/rk-code-bridge.vsix
+          echo "${{ steps.version.outputs.version }}" > embed-assets/codebridge/VERSION
+          cp configs/tmux/default.conf embed-assets/tmux.conf
+
+      - name: Upload embedded assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: embed-assets
+          path: embed-assets
+          include-hidden-files: true
+          retention-days: 1
+
+      - name: Check if release already exists
+        id: release-exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create draft GitHub Prerelease
+        if: steps.release-exists.outputs.exists != 'true'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          draft: true
+          prerelease: true
+          make_latest: "false"
+          generate_release_notes: true
+
+  build-binary:
+    name: Build Grid (${{ matrix.os }}/${{ matrix.arch }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: darwin
+            arch: arm64
+          - os: darwin
+            arch: amd64
+          - os: linux
+            arch: arm64
+          - os: linux
+            arch: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/backend/go.mod
+          cache: false
+
+      - name: Download embedded assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: embed-assets
+          path: app/backend/build
+
+      - name: Compile and archive
+        run: |
+          cd app/backend
+          version="${{ needs.prepare.outputs.version }}"
+          output="hexokit-grid-${version}-${{ matrix.os }}-${{ matrix.arch }}"
+          mkdir -p "../../dist/${output}"
+          CGO_ENABLED=0 GOOS="${{ matrix.os }}" GOARCH="${{ matrix.arch }}" \
+            go build -ldflags "-s -w -X main.version=${version} -X main.telemetryRelease=true -X hexokit/internal/buildid.rawChannel=grid" \
+            -o "../../dist/${output}/hexokit-grid" ./cmd/xk
+          ln -s hexokit-grid "../../dist/${output}/xk-grid"
+          if command -v pigz >/dev/null 2>&1; then
+            tar -I pigz -cf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit-grid xk-grid
+          else
+            tar -czf "../../dist/${output}.tar.gz" -C "../../dist/${output}" hexokit-grid xk-grid
+          fi
+
+      - name: Upload binary tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/hexokit-grid-${{ needs.prepare.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: [prepare, build-binary]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download binary tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: (cd dist && sha256sum hexokit-grid-*.tar.gz > checksums.txt)
+
+      - name: Upload binaries and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ needs.prepare.outputs.tag }}" \
+            dist/hexokit-grid-*.tar.gz dist/checksums.txt \
+            --repo "${{ github.repository }}" --clobber
+          gh release edit "${{ needs.prepare.outputs.tag }}" \
+            --repo "${{ github.repository }}" --draft=false --prerelease --latest=false
+
+  desktop-macos:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/desktop/package.json
+
+      - name: Install desktop dependencies
+        run: cd app/desktop && pnpm install --frozen-lockfile
+
+      - name: Compile
+        run: cd app/desktop && pnpm run compile
+
+      - name: Build DMGs (ad-hoc signed)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          cd app/desktop
+          pnpm exec electron-builder --config electron-builder.grid.yml --mac --publish never \
+            --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
+            --config.extraMetadata.hexokitChannel=grid
+
+      - name: Verify ad-hoc signature
+        run: |
+          for app in app/desktop/release/mac*/*.app; do
+            codesign --verify --deep --strict "$app"
+            codesign -dv "$app"
+          done
+
+      - name: Attach DMGs to prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.dmg --clobber
+
+  desktop-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/desktop/package.json
+
+      - name: Install desktop dependencies
+        run: cd app/desktop && pnpm install --frozen-lockfile
+
+      - name: Compile
+        run: cd app/desktop && pnpm run compile
+
+      - name: Build Linux packages (AppImage, x64 + arm64)
+        run: |
+          cd app/desktop
+          pnpm exec electron-builder --config electron-builder.grid.yml --linux --publish never \
+            --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
+            --config.extraMetadata.hexokitChannel=grid
+
+      - name: Attach Linux packages to prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ needs.prepare.outputs.tag }}" \
+            app/desktop/release/*.AppImage --clobber
+
+  desktop-windows:
+    needs: prepare
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/desktop/package.json
+
+      - name: Install desktop dependencies
+        run: cd app/desktop && pnpm install --frozen-lockfile
+
+      - name: Compile
+        run: cd app/desktop && pnpm run compile
+
+      - name: Build Windows installer (NSIS, x64)
+        run: |
+          cd app/desktop
+          pnpm exec electron-builder --config electron-builder.grid.yml --win --publish never \
+            --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
+            --config.extraMetadata.hexokitChannel=grid
+
+      - name: Attach Windows installer to prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" app/desktop/release/*.exe --clobber

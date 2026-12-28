@@ -1,6 +1,10 @@
 package portpolicy
 
-import "testing"
+import (
+	"testing"
+
+	"hexokit/internal/buildid"
+)
 
 func TestCommittedValues(t *testing.T) {
 	if DaemonDefault != 6123 {
@@ -20,6 +24,38 @@ func TestCommittedValues(t *testing.T) {
 	}
 	if GHHooks != 21900 {
 		t.Errorf("GHHooks = %d, want 21900", GHHooks)
+	}
+	if DaemonGridDefault != 6133 {
+		t.Errorf("DaemonGridDefault = %d, want 6133", DaemonGridDefault)
+	}
+	if GHHooksGrid != 21901 {
+		t.Errorf("GHHooksGrid = %d, want 21901", GHHooksGrid)
+	}
+}
+
+func TestChannelPortResolution(t *testing.T) {
+	if got := DaemonDefaultFor(buildid.ChannelStable); got != 6123 {
+		t.Errorf("DaemonDefaultFor(stable) = %d, want 6123", got)
+	}
+	if got := DaemonDefaultFor(buildid.ChannelGrid); got != 6133 {
+		t.Errorf("DaemonDefaultFor(grid) = %d, want 6133", got)
+	}
+	if got := GHHooksFor(buildid.ChannelStable); got != 21900 {
+		t.Errorf("GHHooksFor(stable) = %d, want 21900", got)
+	}
+	if got := GHHooksFor(buildid.ChannelGrid); got != 21901 {
+		t.Errorf("GHHooksFor(grid) = %d, want 21901", got)
+	}
+
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	if got := ActiveDaemonDefault(); got != 6133 {
+		t.Errorf("ActiveDaemonDefault() on grid = %d, want 6133", got)
+	}
+	if got := ActiveGHHooks(); got != 21901 {
+		t.Errorf("ActiveGHHooks() on grid = %d, want 21901", got)
+	}
+	if want := "rig 21000–21299, sentinel 21999, gh-hooks 21901"; Summary() != want {
+		t.Errorf("Summary() on grid = %q, want %q", Summary(), want)
 	}
 }
 

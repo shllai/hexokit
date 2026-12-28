@@ -161,7 +161,12 @@ import {
   setHostUrl,
   syncHostsWithYaml,
 } from "./hosts";
-import { normalizeStrictOrigin, resolveHostsYamlPath, shortHostLabel } from "./hosts-yaml";
+import {
+  normalizeStrictOrigin,
+  resolveHostsYamlPath as resolveSharedHostsYamlPath,
+  shortHostLabel,
+} from "./hosts-yaml";
+import { channelProfile, readPackageChannel } from "./channel";
 import {
   parseExpectRenameOrigin,
   parseHostIdentityPayload,
@@ -442,7 +447,14 @@ const rawAccentReported = new Map<string, boolean>();
  *  persisted. */
 const DEV_HOST_ID = "__dev__";
 
-const PRODUCT_NAME = "HexoKit";
+const DESKTOP_PROFILE = channelProfile(readPackageChannel());
+const PRODUCT_NAME = DESKTOP_PROFILE.productName;
+
+const resolveHostsYamlPath = (): string =>
+  resolveSharedHostsYamlPath(process.env, homedir(), existsSync, {
+    homeName: DESKTOP_PROFILE.configHomeName,
+    useLegacyFallback: DESKTOP_PROFILE.useLegacyFallback,
+  });
 
 const userDataDir = (): string => app.getPath("userData");
 
@@ -466,7 +478,7 @@ if (!app.requestSingleInstanceLock()) {
 // .desktop filename the installer writes — without this the badge never
 // associates with the launcher entry.
 if (process.platform === "linux") {
-  app.setDesktopName("hexokit-desktop.desktop");
+  app.setDesktopName(DESKTOP_PROFILE.linuxDesktopEntryName);
 }
 
 const HOSTS_CHECK_CONCURRENCY = 8;
@@ -2552,7 +2564,11 @@ type RkRunResult =
 
 /** Resolve the rk binary: fixed candidates first (GUI PATH trap), then PATH. */
 function rkBinary(): string {
-  return resolveRkBinary(rkCandidatePaths(process.platform, shllBin()), existsSync);
+  return resolveRkBinary(
+    rkCandidatePaths(process.platform, shllBin(), DESKTOP_PROFILE.cliBinaryCandidates),
+    existsSync,
+    DESKTOP_PROFILE.cliFallbackBinary,
+  );
 }
 
 function shllBin(): string | null {
@@ -4707,14 +4723,17 @@ void app.whenReady().then(() => {
   // fresh directory — carry the legacy "Run Kit" sibling's stores forward
   // once, before any loadHosts/loadWindows read, then retire the sibling
   // (./user-data-migration). A failed carry-forward may be partial, so the
-  // sibling survives that start.
-  const legacyUserDataDir = join(dirname(userDataDir()), "Run Kit");
-  const { copied, failed } = carryForwardLegacyUserData(userDataDir(), legacyUserDataDir);
-  if (copied.length > 0) {
-    console.log(`carried forward legacy userData stores: ${copied.join(", ")}`);
-  }
-  if (!failed && retireLegacyUserData(userDataDir(), legacyUserDataDir).removed) {
-    console.log(`removed legacy userData dir: ${legacyUserDataDir}`);
+  // sibling survives that start. Canary builds skip legacy migration so they
+  // never touch stable's or Run Kit's userData.
+  if (!DESKTOP_PROFILE.skipLegacyUserDataMigration) {
+    const legacyUserDataDir = join(dirname(userDataDir()), "Run Kit");
+    const { copied, failed } = carryForwardLegacyUserData(userDataDir(), legacyUserDataDir);
+    if (copied.length > 0) {
+      console.log(`carried forward legacy userData stores: ${copied.join(", ")}`);
+    }
+    if (!failed && retireLegacyUserData(userDataDir(), legacyUserDataDir).removed) {
+      console.log(`removed legacy userData dir: ${legacyUserDataDir}`);
+    }
   }
 
   reconcileHostsYaml();
