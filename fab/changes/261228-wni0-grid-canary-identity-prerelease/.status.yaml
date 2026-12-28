@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-28T21:55:23Z", driver: fab-new, iterations: 1, completed_at: "2026-12-28T22:03:32Z", first_started_at: "2026-12-28T21:55:23Z", active_s: 152}
     apply: {started_at: "2026-12-28T22:49:47Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-28T22:59:41Z", first_started_at: "2026-12-28T22:03:32Z", active_s: 2708}
     review: {started_at: "2026-12-28T22:59:41Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-28T23:05:07Z", first_started_at: "2026-12-28T22:38:46Z", active_s: 987}
-    hydrate: {started_at: "2026-12-28T23:05:07Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T23:05:07Z"}
+    hydrate: {started_at: "2026-12-28T23:05:07Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T23:08:25Z", first_started_at: "2026-12-28T23:05:07Z", active_s: 198}
+    ship: {started_at: "2026-12-28T23:08:25Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T23:08:25Z"}
 prs: []
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 4014
-    deleted: 388
-    net: 3626
+    added: 4327
+    deleted: 453
+    net: 3874
     excluding:
-        added: 3428
-        deleted: 388
-        net: 3040
+        added: 3719
+        deleted: 453
+        net: 3266
     tests:
-        added: 1387
-        deleted: 5
-        net: 1382
-    computed_at: "2026-12-28T22:59:42Z"
-    computed_at_stage: apply
+        added: 1585
+        deleted: 10
+        net: 1575
+    computed_at: "2026-12-28T23:08:25Z"
+    computed_at_stage: hydrate
+summary: Add hexokit-grid (xk-grid) canary build identity, isolated homes/ports/daemon/desktop, and v*-grid.* prerelease pipeline
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-28T23:05:07Z
+last_updated: 2026-12-28T23:08:25Z

@@ -44,12 +44,12 @@ The CLI `status`, `doctor`, and Host system-card surfaces remain read-only. Sett
 
 `internal/daemon/autostart/systemd.go` registers for GOOS `linux`. Every package-level identifier carries a `systemd` prefix, because the macOS backend shares the package.
 
-- **Unit**: `hexokit-daemon.service` at `<os.UserConfigDir()>/systemd/user/` (`~/.config/systemd/user/`, honoring `XDG_CONFIG_HOME`), rendered byte-stably:
+- **Unit**: `buildid.Current().SystemdUnitName` (`hexokit-daemon.service` on `channel=stable`, `hexokit-grid.daemon.service` on `channel=grid`) at `<os.UserConfigDir()>/systemd/user/` (`~/.config/systemd/user/`, honoring `XDG_CONFIG_HOME`), rendered byte-stably with channel-derived short alias and product name (`xk`/`HexoKit` vs `xk-grid`/`HexoKit Grid`):
 
   ```ini
-  # Managed by xk daemon autostart — rewritten by `xk daemon autostart on`, removed by `off`. Do not edit.
+  # Managed by rk daemon autostart — rewritten by `<ShortAlias> daemon autostart on`, removed by `off`. Do not edit.
   [Unit]
-  Description=HexoKit daemon (started once at boot/login, not supervised)
+  Description=<DesktopProductName> daemon (started once at boot/login, not supervised)
 
   [Service]
   Type=oneshot
@@ -98,7 +98,7 @@ The CLI `status`, `doctor`, and Host system-card surfaces remain read-only. Sett
 
 `internal/daemon/autostart/launchd.go` registers for `darwin`. It is a per-user **LaunchAgent** in the `gui/<uid>` domain, so `starts_at` is always `login` and `Summary()` reports `login only (not boot)`. A boot-time LaunchDaemon with `UserName` does start the daemon as the user with nobody logged in, but the daemon and its agents never get the user's login keychain, even after a later GUI login, so macOS stays login-only ([spike](../../wiki/macos-boot-autostart-spike.md)).
 
-- **Identity**: label `ai.shll.hexokit.daemon`; plist `~/Library/LaunchAgents/ai.shll.hexokit.daemon.plist`; service target `gui/<uid>/ai.shll.hexokit.daemon`.
+- **Identity**: label `buildid.Current().LaunchdLabel` (`ai.shll.hexokit.daemon` on `channel=stable`, `hexokit-grid.daemon` on `channel=grid`); plist `~/Library/LaunchAgents/<label>.plist`; service target `gui/<uid>/<label>`. (`261228-wni0-grid-canary-identity-prerelease`)
 - **Plist**: the `ManagedMarker` comment; `ProgramArguments = [<login shell>, -lc, StartScript(rkPath, launchdInjectedEnv)]`, which strips `XPC_SERVICE_NAME`, `XPC_FLAGS` and `OSLogRateLimit` (launchd sets them in every agent; unstripped they reach the tmux server's global environment and every agent, and `OSLogRateLimit` throttles their logging); `RunAtLoad` and `AbandonProcessGroup` true; **no `KeepAlive`**; stdout and stderr go to `<state home>/logs/autostart.log` (`apphome.LogsDir()`). It is rendered by hand with `encoding/xml` text escaping, so the output is byte-stable and `stale` is a plain byte comparison.
 - **Login shell**: `dscl . -read /Users/<user> UserShell`, falling back to `/bin/zsh`. `$SHELL` is never read.
 - **`on`**:
@@ -132,7 +132,7 @@ The CLI `status`, `doctor`, and Host system-card surfaces remain read-only. Sett
 
 `xk daemon start --via-launchd` and `xk daemon restart --via-launchd` (macOS only) start the daemon through a one-off launchd job, so the daemon, its tmux server and every agent are born in a launchd-created resource coalition instead of the caller's. macOS charges energy to the coalition a process was born into; coalitions are inherited on fork and survive tmux daemonizing and the parent's exit, so a daemon started as a child of the desktop app puts every agent in that app's coalition and Activity Monitor's Energy tab blames the app for agent CPU. The code is `internal/daemon/autostart/launchd_start.go` (`StartViaLaunchd(ctx)`, `launchdStart`), beside the LaunchAgent backend whose helpers it reuses.
 
-- **Identity**: label `ai.shll.hexokit.daemon-start`, distinct from autostart's `ai.shll.hexokit.daemon`; plist `<state home>/launchd/ai.shll.hexokit.daemon-start.plist`, **never** under `~/Library/LaunchAgents`, so it never loads at login and registers no login item. Output goes to `<state home>/logs/daemon-start.log`.
+- **Identity**: label `buildid.Current().LaunchdStartLabel` (`ai.shll.hexokit.daemon-start` on `channel=stable`, `hexokit-grid.daemon-start` on `channel=grid`), distinct from autostart's login agent label; plist `<state home>/launchd/<label>.plist`, **never** under `~/Library/LaunchAgents`, so it never loads at login and registers no login item. Output goes to `<state home>/logs/daemon-start.log`. (`261228-wni0-grid-canary-identity-prerelease`)
 - **Plist**: the autostart shape (the `ManagedMarker` comment; `[<login shell>, -lc, StartScript(rkPath, launchdInjectedEnv)]`, which runs `xk daemon start --if-not-running`; `RunAtLoad` and `AbandonProcessGroup` true; no `KeepAlive`) plus `EnvironmentVariables` → `PATH` set to the calling process's `PATH` when it is non-empty, XML-escaped. The caller's PATH matters because a launchd job otherwise starts with launchd's minimal PATH, which loses the Homebrew dirs the desktop shell appends, and tmux would not be found. Only `PATH` is carried; `RK_PORT`, `TMUX_TMPDIR` and the rest follow the login-shell model of autostart. A caller with a different `PATH` rewrites the plist and reloads the job.
 - **Trigger**: `install` writes the plist when changed, then not loaded → `bootstrap gui/<uid> <plist>`; loaded and unchanged → `kickstart`; loaded and stale → `bootout` then `bootstrap`. A loaded, unchanged job already at `state = running` is neither kickstarted nor counted in the run baseline (`runs - 1`), so the wait completes on that in-flight run.
 - **Wait**: the call records the log size and the pre-trigger `runs`, then polls `launchctl print <service>` every 250 ms until `runs` exceeds the baseline and the job's own `state` (the first `state =` line; nested endpoint lines are ignored) is `not running`. `last exit code` is parsed with `launchdLastExit`. The whole call (plist planning including `dscl`, every `launchctl` call and the wait) shares one 25 s context, so it fits inside the desktop's 30 s `RK_DAEMON_TIMEOUT_MS`. Exit 0 returns the log bytes appended since the trigger, which the CLI prints. A non-zero exit fails with `daemon start job exited <code>`, the last 20 log lines of this run and the log path; a missed deadline fails with `did not finish within 25s`, the same tail and the path.
