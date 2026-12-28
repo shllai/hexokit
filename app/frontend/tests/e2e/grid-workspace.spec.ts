@@ -169,7 +169,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     });
     const s2 = await addSurfaceApi(request, ws.id, t1.rev, t1.tabId, {
       target_stack_id: t1.stackId,
-      surface: { kind: "webview", title: "Docs", webview: { url: "/api/health" } },
+      surface: { kind: "webview", title: "Docs", webview: { url: "/present/@0/docs.html" } },
     });
     const s3 = await addSurfaceApi(request, ws.id, s2.rev, t1.tabId, {
       target_stack_id: t1.stackId,
@@ -202,7 +202,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     const stk3Id = recBody2.workspace.tabs[t1.tabId].layout.children[1].children![1].id;
     const s5 = await addSurfaceApi(request, ws.id, s4.rev, t1.tabId, {
       target_stack_id: stk3Id,
-      surface: { kind: "webview", title: "Health2", webview: { url: "/api/health" } },
+      surface: { kind: "webview", title: "Docs2", webview: { url: "/present/@0/docs2.html" } },
     });
 
     await page.goto(`/grid/${ws.slug}/${t1.tabId}`);
@@ -298,7 +298,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     const tabB = await seedTab(request, ws.id, tabA.rev, "Tab B", {
       kind: "webview",
       title: "Web B",
-      webview: { url: "/api/health" },
+      webview: { url: "/present/@0/web-b.html" },
     });
 
     await page.goto(`/grid/${ws.slug}/${tabA.tabId}`);
@@ -376,14 +376,15 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       target_stack_id: tab1.stackId,
       split_dir: "h",
       split_after: true,
-      surface: { kind: "webview", title: "KeepOpen", webview: { url: "/api/health" } },
+      surface: { kind: "webview", title: "KeepOpen", webview: { url: "/present/@0/keep.html" } },
     });
     void sWeb;
 
     await page.goto(`/grid/${ws.slug}/${tab1.tabId}`);
     const term = page.getByTestId(`grid-terminal-${tab1.surfaceId}`);
-    await expect(term).toHaveAttribute("data-is-owner", "true");
+    // Click the unfocused split to focus its stack (promoting stream priority normal -> high).
     await term.click();
+    await expect(term).toHaveAttribute("data-is-owner", "true");
     await page.keyboard.type("DETACH_OK=yes");
     await page.keyboard.press("Enter");
     await expect(term.getByTestId("grid-accessible-layer")).toContainText("DETACH_OK=yes");
@@ -519,7 +520,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     const t1 = await seedTab(request, ws.id, ws.rev, "Chords", {
       kind: "webview",
       title: "Web 1",
-      webview: { url: "/api/health" },
+      webview: { url: "/present/@0/web1.html" },
     });
     const s2 = await addSurfaceApi(request, ws.id, t1.rev, t1.tabId, {
       target_stack_id: t1.stackId,
@@ -529,7 +530,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       target_stack_id: t1.stackId,
       split_dir: "h",
       split_after: true,
-      surface: { kind: "webview", title: "Web 3", webview: { url: "/api/health" } },
+      surface: { kind: "webview", title: "Web 3", webview: { url: "/present/@0/web3.html" } },
     });
 
     await page.goto(`/grid/${ws.slug}/${t1.tabId}`);
@@ -606,7 +607,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       target_stack_id: t1.stackId,
       split_dir: "h",
       split_after: true,
-      surface: { kind: "webview", title: "M-Docs", webview: { url: "/api/health" } },
+      surface: { kind: "webview", title: "M-Docs", webview: { url: "/present/@0/m-docs.html" } },
     });
     void s2;
 
@@ -633,5 +634,60 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload();
     await expect(page.getByTestId("grid-stage").locator("[data-grid-stack-id]")).toHaveCount(2);
+  });
+
+  /**
+   * Proves: Grid webview surfaces block same-origin HexoKit SPA routes from
+   * recursive self-embedding both on address-bar submission and when rendering
+   * a stored disallowed URL.
+   *
+   * Steps:
+   * 1. Seed a workspace with two webview surfaces: one pointing to an
+   *    allowlisted `/present/@0/docs.html` path and one storing `/grid/self`.
+   * 2. Navigate to `/grid/<slug>/<tab>` and verify the allowlisted surface
+   *    mounts an `<iframe>` while the stored `/grid/self` surface renders the
+   *    `blocked` overlay with zero `<iframe>`.
+   * 3. Submit `/plan/p1` and `/present/../grid/self` in the allowlisted
+   *    webview's address bar and assert an inline validation error appears
+   *    without changing the stored URL.
+   */
+  test("webview self-embed guard blocks same-origin SPA routes on submit and stored render", async ({
+    page,
+    request,
+  }) => {
+    const ws = await seedWorkspace(request, "guard-ws", "Guard WS");
+    const tab1 = await seedTab(request, ws.id, ws.rev, "Guard", {
+      kind: "webview",
+      title: "Allowed",
+      webview: { url: "/present/@0/docs.html" },
+    });
+    const blockedSfc = await addSurfaceApi(request, ws.id, tab1.rev, tab1.tabId, {
+      target_stack_id: tab1.stackId,
+      split_dir: "h",
+      split_after: true,
+      surface: { kind: "webview", title: "Blocked", webview: { url: `/grid/${ws.slug}` } },
+    });
+
+    await page.goto(`/grid/${ws.slug}/${tab1.tabId}`);
+
+    const allowedPane = page.getByTestId(`grid-webview-surface-${tab1.surfaceId}`);
+    await expect(allowedPane.locator("iframe")).toHaveCount(1);
+
+    const blockedPane = page.getByTestId(`grid-webview-surface-${blockedSfc.surfaceId}`);
+    await expect(blockedPane.getByTestId("grid-surface-overlay")).toHaveAttribute(
+      "data-state",
+      "blocked",
+    );
+    await expect(blockedPane.locator("iframe")).toHaveCount(0);
+
+    const urlInput = page.getByTestId(`grid-webview-url-${tab1.surfaceId}`);
+    await urlInput.fill("/plan/p1");
+    await urlInput.press("Enter");
+    await expect(allowedPane).toContainText("Cannot embed HexoKit app routes");
+    await expect(allowedPane.locator("iframe")).toHaveCount(1);
+
+    await urlInput.fill("/present/../grid/ws_1");
+    await urlInput.press("Enter");
+    await expect(allowedPane).toContainText("Cannot embed HexoKit app routes");
   });
 });

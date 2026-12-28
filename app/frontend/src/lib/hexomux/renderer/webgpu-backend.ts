@@ -16,7 +16,13 @@ interface GpuLikeNavigator {
 }
 
 interface GpuLikeAdapter {
+  isFallbackAdapter?: boolean;
+  info?: { isFallbackAdapter?: boolean };
   requestDevice(): Promise<GpuLikeDevice>;
+}
+
+export interface WebGPUCreateOptions {
+  allowFallback?: boolean;
 }
 
 interface GpuLikeDevice {
@@ -168,6 +174,7 @@ const QUAD_VERTS = new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]);
  */
 export class WebGPUBackend implements RendererBackend {
   readonly kind = "webgpu" as const;
+  readonly isFallbackAdapter: boolean;
 
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: GpuLikeCanvasContext;
@@ -200,12 +207,14 @@ export class WebGPUBackend implements RendererBackend {
     ctx: GpuLikeCanvasContext,
     device: GpuLikeDevice,
     format: string,
+    isFallbackAdapter: boolean,
     onLost: (reason: string) => void,
   ) {
     this.canvas = canvas;
     this.ctx = ctx;
     this.device = device;
     this.format = format;
+    this.isFallbackAdapter = isFallbackAdapter;
 
     this.ctx.configure({
       device: this.device,
@@ -314,13 +323,20 @@ export class WebGPUBackend implements RendererBackend {
     this.sampler = device.createSampler({ magFilter: "nearest", minFilter: "nearest" });
   }
 
-  static async create(onLost: (reason: string) => void): Promise<WebGPUBackend | null> {
+  static async create(
+    onLost: (reason: string) => void,
+    opts?: WebGPUCreateOptions,
+  ): Promise<WebGPUBackend | null> {
     if (typeof navigator === "undefined" || typeof document === "undefined") return null;
     const nav = navigator as unknown as GpuLikeNavigator;
     if (!nav.gpu || typeof nav.gpu.requestAdapter !== "function") return null;
     try {
       const adapter = await nav.gpu.requestAdapter();
       if (!adapter) return null;
+      const isFallback = Boolean(adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter);
+      if (!opts?.allowFallback && isFallback) {
+        return null;
+      }
       const device = await adapter.requestDevice();
       const format = nav.gpu.getPreferredCanvasFormat();
       const canvas = document.createElement("canvas");
@@ -331,7 +347,7 @@ export class WebGPUBackend implements RendererBackend {
         device.destroy?.();
         return null;
       }
-      return new WebGPUBackend(canvas, ctx, device, format, onLost);
+      return new WebGPUBackend(canvas, ctx, device, format, isFallback, onLost);
     } catch {
       return null;
     }

@@ -441,6 +441,82 @@ export function isAllowedUrl(input: string): boolean {
   return abs !== null && abs.host !== "";
 }
 
+const ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE =
+  /^\/api\/plans\/[^/]+\/artifacts(\/|$)/;
+
+const GRID_WEBVIEW_SELF_EMBED_REASON =
+  "Cannot embed HexoKit app routes inside a webview; same-origin URLs must use /present/, /proxy/, /files/, or /api/plans/<id>/artifacts/";
+
+export type GridWebviewUrlValidation =
+  | { allowed: true }
+  | { allowed: false; reason: string };
+
+function isAllowedSameOriginGridWebviewPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/present/") ||
+    pathname.startsWith("/proxy/") ||
+    pathname.startsWith("/files/") ||
+    ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE.test(pathname)
+  );
+}
+
+/**
+ * Validate a Grid webview URL against recursive SPA self-embedding.
+ * Permits cross-origin http(s) URLs and restricts same-origin URLs
+ * (after URL path normalization) strictly to `/present/`, `/proxy/`,
+ * `/files/`, and `/api/plans/<id>/artifacts/`.
+ */
+export function validateGridWebviewUrl(
+  rawUrl: string,
+  currentOrigin?: string,
+): GridWebviewUrlValidation {
+  const trimmed = rawUrl.trim();
+  if (!isAllowedUrl(trimmed)) {
+    return {
+      allowed: false,
+      reason: "Enter an http://, https://, or root-relative / path",
+    };
+  }
+
+  const origin =
+    currentOrigin ??
+    (typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "http://localhost");
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, origin);
+  } catch {
+    return { allowed: false, reason: "Invalid URL" };
+  }
+
+  const isSameOrigin = trimmed.startsWith("/") || parsed.origin === origin;
+  if (!isSameOrigin) {
+    return { allowed: true };
+  }
+
+  // Reject backslashes or encoded dot-segment traversal before prefix checking.
+  if (parsed.pathname.includes("\\")) {
+    return { allowed: false, reason: GRID_WEBVIEW_SELF_EMBED_REASON };
+  }
+  let normalizedPath = parsed.pathname;
+  try {
+    const decoded = decodeURIComponent(normalizedPath);
+    if (decoded.includes("\\")) {
+      return { allowed: false, reason: GRID_WEBVIEW_SELF_EMBED_REASON };
+    }
+    normalizedPath = new URL(decoded, origin).pathname;
+  } catch {
+    // Keep URL-normalized pathname if percent-decoding fails
+  }
+
+  if (!isAllowedSameOriginGridWebviewPath(normalizedPath)) {
+    return { allowed: false, reason: GRID_WEBVIEW_SELF_EMBED_REASON };
+  }
+  return { allowed: true };
+}
+
 /**
  * The iframe-src mapping: an absolute loopback URL with a proxied port
  * (`loopbackPortOf`) re-expressed as the same-origin `/proxy/{port}` path;

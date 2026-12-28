@@ -254,30 +254,60 @@ func (m *MuxManager) resolveBinary() (string, error) {
 	return bin, nil
 }
 
+// Stop terminates the detached hexomuxd recorded in hexomuxd.pid for muxID
+// (SIGTERM to process group and PID, escalating to SIGKILL after 2s) and
+// removes stale hexomuxd.pid / hexomux.sock files best-effort.
+func (m *MuxManager) Stop(muxID string) error {
+	if err := hexomux.ValidateMuxID(muxID); err != nil {
+		return err
+	}
+	stateDir, err := m.StateDir(muxID)
+	if err != nil {
+		return err
+	}
+	pidPath := filepath.Join(stateDir, "hexomuxd.pid")
+	sockPath := filepath.Join(stateDir, "hexomux.sock")
+
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			_ = os.Remove(sockPath)
+			return nil
+		}
+		return fmt.Errorf("gridstore: read hexomuxd.pid for %s: %w", muxID, err)
+	}
+
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(data)))
+	if perr == nil && pid > 0 && syscall.Kill(pid, 0) == nil {
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if syscall.Kill(pid, 0) != nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if syscall.Kill(pid, 0) == nil {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			killDeadline := time.Now().Add(500 * time.Millisecond)
+			for time.Now().Before(killDeadline) {
+				if syscall.Kill(pid, 0) != nil {
+					break
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	}
+
+	_ = os.Remove(pidPath)
+	_ = os.Remove(sockPath)
+	return nil
+}
+
 // StopForTest terminates the detached hexomuxd recorded in hexomuxd.pid for
 // muxID (used by test t.Cleanup hooks so no hexomuxd processes outlive tests).
 func (m *MuxManager) StopForTest(muxID string) {
-	stateDir, err := m.StateDir(muxID)
-	if err != nil {
-		return
-	}
-	data, err := os.ReadFile(filepath.Join(stateDir, "hexomuxd.pid"))
-	if err != nil {
-		return
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 0 {
-		return
-	}
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	_ = syscall.Kill(pid, syscall.SIGTERM)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if syscall.Kill(pid, 0) != nil {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+	_ = m.Stop(muxID)
 }

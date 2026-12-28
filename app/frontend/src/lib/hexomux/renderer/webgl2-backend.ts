@@ -97,6 +97,66 @@ export interface WebGL2Callbacks {
   onContextRestored: () => void;
 }
 
+export interface WebGL2CreateOptions {
+  allowSoftware?: boolean;
+}
+
+export interface WebGLRendererInfo {
+  isSoftware: boolean;
+  renderer: string;
+  vendor: string;
+}
+
+const SOFTWARE_GL_RE =
+  /\b(swiftshader|llvmpipe|softpipe|software|basic render driver|mesa offscreen|microsoft basic render)\b/i;
+
+/**
+ * Inspect WEBGL_debug_renderer_info and standard GL_RENDERER/GL_VENDOR strings
+ * to detect CPU software WebGL2 rasterizers (e.g. SwiftShader, llvmpipe,
+ * Microsoft Basic Render Driver) where offscreen WebGL2 -> 2D drawImage blits
+ * trigger synchronous GPU readback stalls.
+ */
+export function detectSoftwareWebGLRenderer(gl: WebGL2RenderingContext): WebGLRendererInfo {
+  let unmaskedRenderer = "";
+  let unmaskedVendor = "";
+  let glRenderer = "";
+  let glVendor = "";
+
+  try {
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info") as
+      | { UNMASKED_VENDOR_WEBGL: number; UNMASKED_RENDERER_WEBGL: number }
+      | null;
+    if (dbg) {
+      const r = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      const v = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+      if (typeof r === "string") unmaskedRenderer = r;
+      if (typeof v === "string") unmaskedVendor = v;
+    }
+  } catch {
+    // Ignore debug extension failures
+  }
+
+  try {
+    const r = gl.getParameter(gl.RENDERER);
+    if (typeof r === "string") glRenderer = r;
+  } catch {
+    // Ignore
+  }
+  try {
+    const v = gl.getParameter(gl.VENDOR);
+    if (typeof v === "string") glVendor = v;
+  } catch {
+    // Ignore
+  }
+
+  const renderer = unmaskedRenderer || glRenderer;
+  const vendor = unmaskedVendor || glVendor;
+  const isSoftware = [unmaskedRenderer, unmaskedVendor, glRenderer, glVendor].some((s) =>
+    SOFTWARE_GL_RE.test(s),
+  );
+  return { isSoftware, renderer, vendor };
+}
+
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
   const shader = gl.createShader(type);
   if (!shader) throw new Error("failed to create WebGL2 shader");
@@ -135,6 +195,8 @@ function createProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string)
  */
 export class WebGL2Backend implements RendererBackend {
   readonly kind = "webgl2" as const;
+  readonly isSoftwareRenderer: boolean;
+  readonly rendererInfo: WebGLRendererInfo;
 
   private readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext | null = null;
@@ -178,16 +240,23 @@ export class WebGL2Backend implements RendererBackend {
     }
   };
 
-  private constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, callbacks: WebGL2Callbacks) {
+  private constructor(
+    canvas: HTMLCanvasElement,
+    gl: WebGL2RenderingContext,
+    callbacks: WebGL2Callbacks,
+    rendererInfo: WebGLRendererInfo,
+  ) {
     this.canvas = canvas;
     this.gl = gl;
     this.callbacks = callbacks;
+    this.rendererInfo = rendererInfo;
+    this.isSoftwareRenderer = rendererInfo.isSoftware;
     this.canvas.addEventListener("webglcontextlost", this.onLost);
     this.canvas.addEventListener("webglcontextrestored", this.onRestored);
     this.initGLResources();
   }
 
-  static create(callbacks: WebGL2Callbacks): WebGL2Backend | null {
+  static create(callbacks: WebGL2Callbacks, opts?: WebGL2CreateOptions): WebGL2Backend | null {
     if (typeof document === "undefined") return null;
     const canvas = document.createElement("canvas");
     canvas.width = 512;
@@ -205,8 +274,12 @@ export class WebGL2Backend implements RendererBackend {
       gl = null;
     }
     if (!gl) return null;
+    const rendererInfo = detectSoftwareWebGLRenderer(gl);
+    if (!opts?.allowSoftware && rendererInfo.isSoftware) {
+      return null;
+    }
     try {
-      return new WebGL2Backend(canvas, gl, callbacks);
+      return new WebGL2Backend(canvas, gl, callbacks, rendererInfo);
     } catch {
       return null;
     }

@@ -1,5 +1,6 @@
-import { act, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { createRef } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CellContentKind,
   CellWidth,
@@ -8,7 +9,16 @@ import {
   type GridCell,
   type GridRow,
 } from "@/lib/hexomux/types";
-import { AccessibleTextLayer } from "./accessible-layer";
+import {
+  ACCESSIBLE_SYNC_INTERVAL_MS,
+  AccessibleTextLayer,
+  type AccessibleTextLayerHandle,
+} from "./accessible-layer";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 function makeRow(text: string, cols = 16): GridRow {
   const cells: GridCell[] = [];
@@ -48,6 +58,63 @@ describe("AccessibleTextLayer", () => {
     expect(log.children[0].textContent).toBe("line 0");
     expect(log.children[1].textContent).toBe("line 1");
     expect(screen.getByTestId("grid-accessible-status").textContent).toBe("Interactive owner");
-    vi.useRealTimers();
+  });
+
+  it("coalesces rapid scheduleSync bursts with >=250ms trailing debounce, skips equal lines, and flushes on immediate sync", () => {
+    vi.useFakeTimers();
+    let currentRows = [makeRow("init-0"), makeRow("init-1")];
+    const ref = createRef<AccessibleTextLayerHandle>();
+
+    render(
+      <AccessibleTextLayer
+        ref={ref}
+        getSnapshot={() => ({ rows: currentRows, maxVisibleRows: 4 })}
+        statusMessage="Connected"
+      />,
+    );
+
+    // Flush initial snapshot immediately
+    act(() => {
+      ref.current?.scheduleSync(true);
+    });
+    const log = screen.getByTestId("grid-accessible-layer");
+    expect(log.children[0].textContent).toBe("init-0");
+
+    // Rapid burst of 10 frames over 200ms should not rebuild DOM until >=250ms after last frame
+    for (let i = 1; i <= 10; i++) {
+      currentRows = [makeRow(`burst-${i}`), makeRow("init-1")];
+      act(() => {
+        ref.current?.scheduleSync(false);
+        vi.advanceTimersByTime(20);
+      });
+    }
+    expect(log.children[0].textContent).toBe("init-0");
+
+    // Advance just short of 250ms from last call (already +20ms after 10th call)
+    act(() => {
+      vi.advanceTimersByTime(ACCESSIBLE_SYNC_INTERVAL_MS - 30);
+    });
+    expect(log.children[0].textContent).toBe("init-0");
+
+    // Cross the trailing 250ms threshold -> updates once to latest line
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(log.children[0].textContent).toBe("burst-10");
+
+    // Identical lines should skip DOM node replacement (preserve same child element instance)
+    const firstRowEl = log.children[0];
+    currentRows = [makeRow("burst-10"), makeRow("init-1")];
+    act(() => {
+      ref.current?.flush();
+    });
+    expect(log.children[0]).toBe(firstRowEl);
+
+    // Immediate flush updates synchronously
+    currentRows = [makeRow("flushed-now"), makeRow("init-1")];
+    act(() => {
+      ref.current?.scheduleSync(true);
+    });
+    expect(log.children[0].textContent).toBe("flushed-now");
   });
 });

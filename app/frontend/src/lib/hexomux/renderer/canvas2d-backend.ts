@@ -1,7 +1,35 @@
-import { CellAttr, CellContentKind, CellWidth, type CursorShape } from "../types";
+import {
+  CellAttr,
+  CellContentKind,
+  CellWidth,
+  TerminalMode,
+  type CursorShape,
+} from "../types";
 import { cellText, type GlyphAtlas } from "./glyph-atlas";
-import { blendRgb, rgbToCss, type ResolvedPalette } from "./palette";
+import { blendRgb, rgbToCss, type ResolvedPalette, type RGBTuple } from "./palette";
 import type { PaneRenderFrame, RendererBackend } from "./types-renderer";
+
+const UL_MASK =
+  CellAttr.UnderlineSingle |
+  CellAttr.UnderlineDouble |
+  CellAttr.UnderlineCurly |
+  CellAttr.UnderlineDotted |
+  CellAttr.UnderlineDashed;
+
+function cssColorCached(
+  cache: Map<number, string>,
+  rgb: RGBTuple,
+  alpha: number,
+): string {
+  const alphaKey = alpha >= 0.999 ? 255 : Math.round(alpha * 254);
+  const key = ((rgb.r & 0xff) << 24) | ((rgb.g & 0xff) << 16) | ((rgb.b & 0xff) << 8) | alphaKey;
+  let s = cache.get(key);
+  if (s === undefined) {
+    s = rgbToCss(rgb, alpha);
+    cache.set(key, s);
+  }
+  return s;
+}
 
 function drawUnderline(
   ctx: CanvasRenderingContext2D,
@@ -90,6 +118,25 @@ function drawCursor(
 
 export class Canvas2DBackend implements RendererBackend {
   readonly kind = "canvas2d" as const;
+  private readonly colorCssCache = new Map<number, string>();
+  private readonly letterSpacingCache = new Map<string, string>();
+
+  private getLetterSpacing(
+    ctx: CanvasRenderingContext2D,
+    font: string,
+    cw: number,
+  ): string {
+    const key = `${cw}\0${font}`;
+    let cached = this.letterSpacingCache.get(key);
+    if (cached !== undefined) return cached;
+    ctx.font = font;
+    const sample = ctx.measureText("MMMMMMMMMM");
+    const adv = sample.width > 0 ? sample.width / 10 : cw;
+    const delta = cw - adv;
+    cached = Math.abs(delta) > 0.01 ? `${delta.toFixed(3)}px` : "0px";
+    this.letterSpacingCache.set(key, cached);
+    return cached;
+  }
 
   renderPane(frame: PaneRenderFrame, atlas: GlyphAtlas): boolean {
     const ctx = frame.canvas.getContext("2d");
@@ -108,12 +155,32 @@ export class Canvas2DBackend implements RendererBackend {
     }
 
     const pal = frame.palette;
-    const defaultBg = rgbToCss(pal.background);
-    ctx.fillStyle = defaultBg;
+    const reverseScreen = (frame.modes & TerminalMode.ReverseVideo) !== 0;
+    const defaultBgTuple = reverseScreen ? pal.foreground : pal.background;
+    const defaultFgTuple = reverseScreen ? pal.background : pal.foreground;
+    const defaultBgCss = cssColorCached(this.colorCssCache, pal.background, 1);
+
+    ctx.fillStyle = defaultBgCss;
     ctx.fillRect(0, 0, targetW, targetH);
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
 
     const fontPx = cfg.fontSizeCss * metrics.dpr;
+    const normalFont = `${fontPx}px ${cfg.fontFamily}`;
+    const boldFont = `bold ${fontPx}px ${cfg.fontFamily}`;
+    const italicFont = `italic ${fontPx}px ${cfg.fontFamily}`;
+    const boldItalicFont = `italic bold ${fontPx}px ${cfg.fontFamily}`;
+    const supportsLetterSpacing = "letterSpacing" in ctx;
+
+    let lastFont = "";
+    let lastFillStyle = defaultBgCss;
+    let lastLetterSpacing = "0px";
     const rowCount = Math.min(frame.rows, frame.rowsData.length);
+    const baselineYOffset = metrics.baselinePx;
+    const cursorRow = frame.cursor.row;
+    const cursorCol = frame.cursor.col;
+    const checkBlockCursor =
+      frame.cursorVisibleNow && frame.focused && frame.cursor.shape === "block";
 
     for (let r = 0; r < rowCount; r++) {
       const row = frame.rowsData[r];
@@ -121,17 +188,83 @@ export class Canvas2DBackend implements RendererBackend {
       const sel = frame.getSelectionForRow?.(r) ?? null;
       const matches = frame.getMatchesForRow?.(r) ?? null;
       const colCount = Math.min(frame.cols, row.cells.length);
+      const isCursorRow = checkBlockCursor && cursorRow === r;
+
+      // Batch contiguous same-style printable ASCII runs on this row.
+      let runText = "";
+      let runStartX = 0;
+      let runFont = "";
+      let runColor = "";
+      let runNextCol = -1;
+
+      const flushAsciiRun = () => {
+        if (!runText) return;
+        if (lastFont !== runFont) {
+          ctx.font = runFont;
+          lastFont = runFont;
+        }
+        if (supportsLetterSpacing) {
+          const ls = this.getLetterSpacing(ctx, runFont, cw);
+          if (lastLetterSpacing !== ls) {
+            (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = ls;
+            lastLetterSpacing = ls;
+          }
+        }
+        if (lastFillStyle !== runColor) {
+          ctx.fillStyle = runColor;
+          lastFillStyle = runColor;
+        }
+        ctx.fillText(runText, runStartX, y + baselineYOffset);
+        runText = "";
+        runNextCol = -1;
+      };
 
       for (let c = 0; c < colCount; c++) {
         const cell = row.cells[c];
-        const x = c * cw;
-        const resolved = pal.resolveCell(cell.style, frame.modes);
-
-        let bg = resolved.bg;
-        let fg = resolved.fg;
-        let fgAlpha = resolved.fgAlpha;
-
+        const style = cell.style;
+        const attrs = style.attrs;
+        const isBlockCursor = isCursorRow && cursorCol === c;
         const isSelected = sel !== null && c >= sel.startCol && c <= sel.endCol;
+
+        // Fast-path: completely empty default cell with no selection/match/cursor/underline.
+        if (
+          cell.contentKind === CellContentKind.Empty &&
+          style.bg.kind === "default" &&
+          attrs === 0 &&
+          !isSelected &&
+          !matches &&
+          !isBlockCursor &&
+          !reverseScreen &&
+          (frame.hoveredHyperlinkId === 0 || style.hyperlinkId !== frame.hoveredHyperlinkId)
+        ) {
+          continue;
+        }
+
+        const x = c * cw;
+        let fg: RGBTuple;
+        let bg: RGBTuple;
+        let fgAlpha = 1;
+        let underlineTuple: RGBTuple;
+
+        if (
+          style.fg.kind === "default" &&
+          style.bg.kind === "default" &&
+          (attrs & (CellAttr.Inverse | CellAttr.Invisible | CellAttr.Faint)) === 0
+        ) {
+          fg = defaultFgTuple;
+          bg = defaultBgTuple;
+          underlineTuple =
+            style.underlineColor.kind === "default"
+              ? fg
+              : pal.resolveColor(style.underlineColor, fg);
+        } else {
+          const resolved = pal.resolveCell(style, frame.modes);
+          fg = resolved.fg;
+          bg = resolved.bg;
+          fgAlpha = resolved.fgAlpha;
+          underlineTuple = resolved.underline;
+        }
+
         if (isSelected) {
           bg = pal.selectionBackground;
           fg = pal.selectionForeground;
@@ -148,13 +281,6 @@ export class Canvas2DBackend implements RendererBackend {
           }
         }
 
-        const isBlockCursor =
-          frame.cursorVisibleNow &&
-          frame.focused &&
-          frame.cursor.shape === "block" &&
-          frame.cursor.row === r &&
-          frame.cursor.col === c;
-
         if (isBlockCursor) {
           bg = pal.cursorColor;
           fg = pal.cursorText;
@@ -166,13 +292,17 @@ export class Canvas2DBackend implements RendererBackend {
           bg.g !== pal.background.g ||
           bg.b !== pal.background.b
         ) {
-          ctx.fillStyle = rgbToCss(bg);
+          flushAsciiRun();
+          const bgCss = cssColorCached(this.colorCssCache, bg, 1);
+          if (lastFillStyle !== bgCss) {
+            ctx.fillStyle = bgCss;
+            lastFillStyle = bgCss;
+          }
           ctx.fillRect(x, y, cw, ch);
         }
 
         const isHoveredLink =
-          frame.hoveredHyperlinkId !== 0 && cell.style.hyperlinkId === frame.hoveredHyperlinkId;
-        const attrs = cell.style.attrs;
+          frame.hoveredHyperlinkId !== 0 && style.hyperlinkId === frame.hoveredHyperlinkId;
         const span = cell.width === CellWidth.Wide ? 2 : 1;
         const cellW = span * cw;
 
@@ -183,20 +313,58 @@ export class Canvas2DBackend implements RendererBackend {
           fgAlpha > 0 &&
           ((attrs & CellAttr.Blink) === 0 || frame.blinkVisible)
         ) {
-          const text = cellText(cell);
-          if (text) {
-            const bold = (attrs & CellAttr.Bold) !== 0;
-            const italic = (attrs & CellAttr.Italic) !== 0;
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(x, y, cellW, ch);
-            ctx.clip();
-            ctx.font = `${italic ? "italic " : ""}${bold ? "bold " : ""}${fontPx}px ${cfg.fontFamily}`;
-            ctx.textBaseline = "alphabetic";
-            ctx.textAlign = "left";
-            ctx.fillStyle = rgbToCss(fg, fgAlpha);
-            ctx.fillText(text, x, y + metrics.baselinePx);
-            ctx.restore();
+          const bold = (attrs & CellAttr.Bold) !== 0;
+          const italic = (attrs & CellAttr.Italic) !== 0;
+          const targetFont = bold
+            ? italic
+              ? boldItalicFont
+              : boldFont
+            : italic
+              ? italicFont
+              : normalFont;
+          const fgCss = cssColorCached(this.colorCssCache, fg, fgAlpha);
+
+          if (
+            cell.contentKind === CellContentKind.ASCII &&
+            cell.width === CellWidth.Normal &&
+            cell.charCode >= 32 &&
+            cell.charCode <= 126
+          ) {
+            const chStr = String.fromCharCode(cell.charCode);
+            if (
+              runText &&
+              runNextCol === c &&
+              runFont === targetFont &&
+              runColor === fgCss
+            ) {
+              runText += chStr;
+              runNextCol = c + 1;
+            } else {
+              flushAsciiRun();
+              runText = chStr;
+              runStartX = x;
+              runFont = targetFont;
+              runColor = fgCss;
+              runNextCol = c + 1;
+            }
+          } else {
+            flushAsciiRun();
+            const text = cellText(cell);
+            if (text) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(x, y, cellW, ch);
+              ctx.clip();
+              if (lastFont !== targetFont) {
+                ctx.font = targetFont;
+              }
+              ctx.fillStyle = fgCss;
+              ctx.fillText(text, x, y + baselineYOffset);
+              ctx.restore();
+              lastFont = "";
+              lastFillStyle = "";
+              lastLetterSpacing = "";
+            }
           }
         }
 
@@ -204,17 +372,12 @@ export class Canvas2DBackend implements RendererBackend {
           cell.width !== CellWidth.SpacerTail &&
           cell.width !== CellWidth.SpacerHead
         ) {
-          const ulMask =
-            CellAttr.UnderlineSingle |
-            CellAttr.UnderlineDouble |
-            CellAttr.UnderlineCurly |
-            CellAttr.UnderlineDotted |
-            CellAttr.UnderlineDashed;
-          if ((attrs & ulMask) !== 0 || isHoveredLink) {
+          if ((attrs & UL_MASK) !== 0 || isHoveredLink) {
+            flushAsciiRun();
             drawUnderline(
               ctx,
               attrs,
-              rgbToCss(resolved.underline),
+              cssColorCached(this.colorCssCache, underlineTuple, 1),
               x,
               y,
               cellW,
@@ -223,32 +386,48 @@ export class Canvas2DBackend implements RendererBackend {
               metrics.dpr,
               isHoveredLink,
             );
+            lastFillStyle = "";
           }
           if ((attrs & CellAttr.Strikethrough) !== 0) {
-            ctx.fillStyle = rgbToCss(fg, fgAlpha || 1);
+            flushAsciiRun();
+            const strikeCss = cssColorCached(this.colorCssCache, fg, fgAlpha || 1);
+            if (lastFillStyle !== strikeCss) {
+              ctx.fillStyle = strikeCss;
+              lastFillStyle = strikeCss;
+            }
             ctx.fillRect(x, Math.round(y + ch * 0.52), cellW, Math.max(1, Math.round(metrics.dpr)));
           }
           if ((attrs & CellAttr.Overline) !== 0) {
-            ctx.fillStyle = rgbToCss(fg, fgAlpha || 1);
+            flushAsciiRun();
+            const overCss = cssColorCached(this.colorCssCache, fg, fgAlpha || 1);
+            if (lastFillStyle !== overCss) {
+              ctx.fillStyle = overCss;
+              lastFillStyle = overCss;
+            }
             ctx.fillRect(x, y, cellW, Math.max(1, Math.round(metrics.dpr)));
           }
         }
       }
+      flushAsciiRun();
+    }
+
+    if (supportsLetterSpacing && lastLetterSpacing !== "0px") {
+      (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "0px";
     }
 
     // Non-block cursor (or hollow block when unfocused)
     if (
       frame.cursorVisibleNow &&
-      frame.cursor.row < frame.rows &&
-      frame.cursor.col < frame.cols &&
+      cursorRow < frame.rows &&
+      cursorCol < frame.cols &&
       !(frame.focused && frame.cursor.shape === "block")
     ) {
       drawCursor(
         ctx,
         frame.cursor.shape,
         frame.focused,
-        frame.cursor.col * cw,
-        frame.cursor.row * ch,
+        cursorCol * cw,
+        cursorRow * ch,
         cw,
         ch,
         metrics.dpr,
@@ -260,6 +439,7 @@ export class Canvas2DBackend implements RendererBackend {
   }
 
   dispose(): void {
-    // Stateless per-pane 2D rendering; nothing to dispose.
+    this.colorCssCache.clear();
+    this.letterSpacingCache.clear();
   }
 }

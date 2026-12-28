@@ -2,8 +2,11 @@ package gridstore
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -81,5 +84,79 @@ func TestMuxManagerDialExistingDoesNotSpawn(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(muxDir, muxID)); !os.IsNotExist(err) {
 		t.Fatalf("DialExisting must not create state dir %s", muxID)
+	}
+}
+
+func TestMuxManagerStopEdgeCases(t *testing.T) {
+	muxDir := t.TempDir()
+	mgr := NewMuxManager(muxDir, "")
+
+	// Invalid muxID fails validation
+	if err := mgr.Stop("../bad"); err == nil {
+		t.Fatal("expected error for invalid mux_id")
+	}
+
+	// Missing hexomuxd.pid with stale socket cleans socket and returns nil
+	muxID1 := NewWorkspaceID()
+	stateDir1, err := mgr.StateDir(muxID1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stateDir1, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock1 := filepath.Join(stateDir1, "hexomux.sock")
+	if err := os.WriteFile(sock1, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Stop(muxID1); err != nil {
+		t.Fatalf("Stop missing pid: %v", err)
+	}
+	if _, err := os.Stat(sock1); !os.IsNotExist(err) {
+		t.Fatalf("expected stale socket removed, got err=%v", err)
+	}
+
+	// SIGTERM-resistant process escalates to SIGKILL and cleans pid/sock
+	muxID2 := NewWorkspaceID()
+	stateDir2, err := mgr.StateDir(muxID2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(stateDir2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `trap '' TERM; sleep 30`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start stubborn process: %v", err)
+	}
+	pid := cmd.Process.Pid
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	pidFile2 := filepath.Join(stateDir2, "hexomuxd.pid")
+	sockFile2 := filepath.Join(stateDir2, "hexomux.sock")
+	if err := os.WriteFile(pidFile2, []byte(fmt.Sprintf("%d\n", pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sockFile2, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := mgr.Stop(muxID2); err != nil {
+		t.Fatalf("Stop stubborn process: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("process %d did not exit after Stop SIGKILL escalation", pid)
+	}
+	if _, err := os.Stat(pidFile2); !os.IsNotExist(err) {
+		t.Fatalf("expected pid file removed, got err=%v", err)
+	}
+	if _, err := os.Stat(sockFile2); !os.IsNotExist(err) {
+		t.Fatalf("expected sock file removed, got err=%v", err)
 	}
 }

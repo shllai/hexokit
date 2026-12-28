@@ -83,7 +83,7 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
         target_stack_id: stk1,
         split_dir: "h",
         split_after: true,
-        surface: { kind: "webview", title: "Health", webview: { url: "/api/health" } },
+        surface: { kind: "webview", title: "Docs", webview: { url: "/present/@0/docs.html" } },
       },
     });
     const webBody = (await webRes.json()) as {
@@ -170,7 +170,7 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
       target_stack_id: tBody.tab.focused_stack_id,
       split_dir: "h",
       split_after: true,
-      surface: { kind: "webview", title: "Docs", webview: { url: "/api/health" } },
+      surface: { kind: "webview", title: "Docs", webview: { url: "/present/@0/docs.html" } },
     },
   });
 

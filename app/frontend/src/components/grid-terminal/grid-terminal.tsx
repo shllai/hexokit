@@ -23,7 +23,6 @@ import {
 import {
   GridTerminalState,
   mouseTrackingFromModes,
-  type PresentedGridFrame,
 } from "@/lib/hexomux/grid-state";
 import {
   acquireGridRendererEngine,
@@ -71,7 +70,11 @@ import {
   type TtyProgress,
 } from "@/lib/tty-progress";
 import type { ThemePalette } from "@/themes";
-import { AccessibleTextLayer } from "./accessible-layer";
+import {
+  AccessibleTextLayer,
+  type AccessibleTextLayerHandle,
+  type AccessibleTextLayerSnapshot,
+} from "./accessible-layer";
 import { ClipboardConsentBar } from "./clipboard-consent-bar";
 import {
   ImeCompositionController,
@@ -205,6 +208,8 @@ export function GridTerminal({
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const preeditRef = useRef<HTMLDivElement>(null);
+  const accessibleLayerRef = useRef<AccessibleTextLayerHandle>(null);
 
   const engineRef = useRef<GridRendererEngine | null>(null);
   const streamRef = useRef<GridStreamHandle | null>(null);
@@ -226,8 +231,10 @@ export function GridTerminal({
   const [localFocused, setLocalFocused] = useState(false);
   const isFocused = focusedProp ?? localFocused;
 
-  const [presented, setPresented] = useState<PresentedGridFrame | null>(null);
+  const hadPresentedRef = useRef(false);
+  const scrollOffsetRef = useRef(0);
   const [scrollOffset, setScrollOffset] = useState(0);
+  const lastImePosRef = useRef({ left: -1, top: -1 });
   const [preeditText, setPreeditText] = useState("");
   const [hoveredLink, setHoveredLink] = useState<{
     link: HoveredTerminalLink;
@@ -252,6 +259,10 @@ export function GridTerminal({
   const [findMatches, setFindMatches] = useState<SearchMatch[]>([]);
   const [findMatchIdx, setFindMatchIdx] = useState(0);
   const [searchRowsCache, setSearchRowsCache] = useState<GridRow[]>([]);
+  const [findRefreshTick, setFindRefreshTick] = useState(0);
+  const findStateRef = useRef({ open: findOpen, query: findQuery });
+  findStateRef.current = { open: findOpen, query: findQuery };
+  const findRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const selectionRef = useRef<GridSelection | null>(null);
   const isDraggingSelRef = useRef(false);
@@ -321,6 +332,69 @@ export function GridTerminal({
     engineRef.current?.requestRender(paneId);
   }, [paneId]);
 
+  const syncScrollOffset = useCallback((next: number) => {
+    if (scrollOffsetRef.current !== next) {
+      scrollOffsetRef.current = next;
+      setScrollOffset(next);
+      accessibleLayerRef.current?.scheduleSync(true);
+    }
+  }, []);
+
+  const updateImeAnchorPosition = useCallback(() => {
+    const frame = gridStateRef.current.getPresentedFrame();
+    const metrics = engineRef.current?.cellMetrics ?? {
+      cellWidthCss: 8,
+      cellHeightCss: 16,
+    };
+    const vpW = viewportRef.current?.clientWidth || 640;
+    const vpH = viewportRef.current?.clientHeight || 400;
+    const pos = frame
+      ? computeImeAnchorPosition(
+          frame.cursor.col,
+          frame.cursor.row,
+          metrics.cellWidthCss,
+          metrics.cellHeightCss,
+          vpW,
+          vpH,
+        )
+      : { left: 0, top: 0 };
+    if (lastImePosRef.current.left !== pos.left || lastImePosRef.current.top !== pos.top) {
+      lastImePosRef.current = pos;
+      if (textareaRef.current) {
+        textareaRef.current.style.left = `${pos.left}px`;
+        textareaRef.current.style.top = `${pos.top}px`;
+      }
+      if (preeditRef.current) {
+        preeditRef.current.style.left = `${pos.left}px`;
+        preeditRef.current.style.top = `${pos.top}px`;
+      }
+    }
+    if (preeditRef.current) {
+      preeditRef.current.style.lineHeight = `${metrics.cellHeightCss}px`;
+    }
+  }, []);
+
+  const scheduleFindRefresh = useCallback(() => {
+    if (findRefreshTimerRef.current !== null) return;
+    findRefreshTimerRef.current = setTimeout(() => {
+      findRefreshTimerRef.current = null;
+      if (findStateRef.current.open && findStateRef.current.query) {
+        setFindRefreshTick((t) => t + 1);
+      }
+    }, 150);
+  }, []);
+
+  const getAccessibleSnapshot = useCallback((): AccessibleTextLayerSnapshot | null => {
+    const frame = gridStateRef.current.getPresentedFrame();
+    if (!frame) return null;
+    const rows = scrollbackRef.current.buildViewportRows(
+      frame.rowsData,
+      frame.cols,
+      makeBlankRow,
+    );
+    return { rows, maxVisibleRows: frame.rows };
+  }, []);
+
   const scrollbackFetcher = useCallback(
     async (anchor: Parameters<GridStreamHandle["scrollbackGet"]>[0], limit: number) => {
       const handle = streamRef.current;
@@ -329,15 +403,6 @@ export function GridTerminal({
     },
     [],
   );
-
-  // Build visible viewport rows (live or spliced scrollback)
-  const visibleRows = useMemo(() => {
-    if (!presented) return [] as GridRow[];
-    const sb = scrollbackRef.current;
-    // Reference scrollOffset in memo deps so viewport updates on scroll
-    void scrollOffset;
-    return sb.buildViewportRows(presented.rowsData, presented.cols, makeBlankRow);
-  }, [presented, scrollOffset]);
 
   // Register shared GPU/Canvas2D engine and pane provider
   useEffect(() => {
@@ -428,13 +493,14 @@ export function GridTerminal({
       const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
       if (engine.configureAtlas({ fontFamily, fontSizeCss: fontSize, dpr })) {
         lastResizeSentRef.current = null;
+        updateImeAnchorPosition();
         requestPaneRender();
       }
     };
     updateAtlas();
     window.addEventListener("resize", updateAtlas);
     return () => window.removeEventListener("resize", updateAtlas);
-  }, [fontFamily, fontSize, requestPaneRender]);
+  }, [fontFamily, fontSize, requestPaneRender, updateImeAnchorPosition]);
 
   // Repaint on palette, selection, hover, focus, or search match updates
   useEffect(() => {
@@ -465,6 +531,14 @@ export function GridTerminal({
     return () => clearInterval(timer);
   }, [requestPaneRender]);
 
+  const priorityRef = useRef({ priority, maxFps });
+  priorityRef.current = { priority, maxFps };
+  const appliedPriorityRef = useRef<{
+    handle: GridStreamHandle | null;
+    priority: StreamPriority | undefined;
+    maxFps: number | undefined;
+  }>({ handle: null, priority: undefined, maxFps: undefined });
+
   // Subscribe to multiplexed /ws/grid/terminals stream
   useEffect(() => {
     const state = gridStateRef.current;
@@ -476,22 +550,38 @@ export function GridTerminal({
     explicitMouseModeRef.current = null;
     lastResizeSentRef.current = null;
     selectionRef.current = null;
+    hadPresentedRef.current = false;
+    lastImePosRef.current = { left: -1, top: -1 };
+    if (findRefreshTimerRef.current !== null) {
+      clearTimeout(findRefreshTimerRef.current);
+      findRefreshTimerRef.current = null;
+    }
     setSubscribed(false);
     setIsOwner(false);
     setTermState("running");
     setExitCode(null);
     progressRef.current = IDLE_PROGRESS;
     setProgress(IDLE_PROGRESS);
-    setPresented(null);
-    setScrollOffset(0);
+    syncScrollOffset(0);
     setHoveredLink(null);
     setStatusMessage("Connecting");
 
     state.setCallbacks({
       onPresent: (frame) => {
+        const isInitial = !hadPresentedRef.current;
+        hadPresentedRef.current = true;
         sb.onGridState(frame.scrollbackLines, frame.screen === "alternate");
-        setScrollOffset(sb.offset);
-        setPresented(frame);
+        const nextOffset = sb.offset;
+        const offsetChanged = nextOffset !== scrollOffsetRef.current;
+        if (offsetChanged) {
+          scrollOffsetRef.current = nextOffset;
+          setScrollOffset(nextOffset);
+        }
+        updateImeAnchorPosition();
+        accessibleLayerRef.current?.scheduleSync(isInitial || offsetChanged);
+        if (findStateRef.current.open && findStateRef.current.query) {
+          scheduleFindRefresh();
+        }
         requestPaneRender();
       },
       onNeedResync: (lastSeenSeq) => {
@@ -500,13 +590,14 @@ export function GridTerminal({
     });
 
     const wantTakeover = takeoverNonce > 0 || takeOwnership;
+    const { priority: initialPriority, maxFps: initialMaxFps } = priorityRef.current;
     const handle = mux.subscribe(
       {
         muxId,
         terminalId,
         incarnation,
-        priority,
-        maxFps,
+        priority: initialPriority,
+        maxFps: initialMaxFps,
         readOnly: effectiveReadOnly,
         takeOwnership: wantTakeover,
         includeEvents: true,
@@ -599,10 +690,24 @@ export function GridTerminal({
       },
     );
     streamRef.current = handle;
+    appliedPriorityRef.current = {
+      handle,
+      priority: initialPriority,
+      maxFps: initialMaxFps,
+    };
 
     return () => {
       handle.unsubscribe();
       streamRef.current = null;
+      appliedPriorityRef.current = {
+        handle: null,
+        priority: undefined,
+        maxFps: undefined,
+      };
+      if (findRefreshTimerRef.current !== null) {
+        clearTimeout(findRefreshTimerRef.current);
+        findRefreshTimerRef.current = null;
+      }
       state.dispose();
     };
   }, [
@@ -610,13 +715,43 @@ export function GridTerminal({
     muxId,
     terminalId,
     incarnation,
-    priority,
-    maxFps,
     effectiveReadOnly,
     takeOwnership,
     takeoverNonce,
     requestPaneRender,
+    syncScrollOffset,
+    updateImeAnchorPosition,
+    scheduleFindRefresh,
   ]);
+
+  // Dynamically update stream priority/maxFps without re-subscribing
+  useEffect(() => {
+    const handle = streamRef.current;
+    if (!handle) return;
+    const prev = appliedPriorityRef.current;
+    if (
+      prev.handle === handle &&
+      prev.priority === priority &&
+      prev.maxFps === maxFps
+    ) {
+      return;
+    }
+    appliedPriorityRef.current = { handle, priority, maxFps };
+    handle.setPriority(priority ?? (effectiveReadOnly ? "normal" : "high"), maxFps);
+  }, [priority, maxFps, effectiveReadOnly]);
+
+  // Synchronize Lane 2 relay focus priority & flush accessible mirror on focus
+  const prevFocusedPropRef = useRef(false);
+  useEffect(() => {
+    const becameFocused = Boolean(focusedProp) && !prevFocusedPropRef.current;
+    prevFocusedPropRef.current = Boolean(focusedProp);
+    if (focusedProp) {
+      if (becameFocused) {
+        streamRef.current?.focus();
+      }
+      accessibleLayerRef.current?.scheduleSync(true);
+    }
+  }, [focusedProp]);
 
   // Owner-only ResizeObserver
   const sendResizeIfOwner = useCallback(() => {
@@ -681,7 +816,7 @@ export function GridTerminal({
         const handle = streamRef.current;
         if (!handle || !callbacksRef.current.interactiveOwner) return;
         scrollbackRef.current.jumpToBottom();
-        setScrollOffset(0);
+        syncScrollOffset(0);
         handle.inputText(text);
       },
     });
@@ -693,15 +828,18 @@ export function GridTerminal({
       const frame = gridStateRef.current.getPresentedFrame();
       const sb = scrollbackRef.current;
       const next = sb.scrollBy(deltaLines);
-      setScrollOffset(next);
+      syncScrollOffset(next);
       if (next > 0 && frame) {
         void sb
           .ensureVisibleRange(frame.rows, scrollbackFetcher)
-          .then(() => requestPaneRender())
+          .then(() => {
+            accessibleLayerRef.current?.scheduleSync(true);
+            requestPaneRender();
+          })
           .catch(() => {});
       }
     },
-    [scrollbackFetcher, requestPaneRender],
+    [scrollbackFetcher, requestPaneRender, syncScrollOffset],
   );
 
   // Copy helper
@@ -727,6 +865,10 @@ export function GridTerminal({
   // Search runner across scrollback + live rows
   useEffect(() => {
     if (!findOpen || !findQuery) {
+      if (findRefreshTimerRef.current !== null) {
+        clearTimeout(findRefreshTimerRef.current);
+        findRefreshTimerRef.current = null;
+      }
       setFindMatches((prev) => (prev.length === 0 ? prev : []));
       setFindMatchIdx((prev) => (prev === 0 ? prev : 0));
       return;
@@ -758,7 +900,7 @@ export function GridTerminal({
     return () => {
       cancelled = true;
     };
-  }, [findOpen, findQuery, findCaseSensitive, findRegex, presented?.frameSeq, scrollbackFetcher]);
+  }, [findOpen, findQuery, findCaseSensitive, findRegex, findRefreshTick, scrollbackFetcher]);
 
   const jumpToMatch = useCallback(
     (idx: number) => {
@@ -777,17 +919,20 @@ export function GridTerminal({
           linesAboveLiveBottom - Math.floor(frame.rows / 2),
         );
         const next = scrollbackRef.current.scrollToOffset(desiredOffset);
-        setScrollOffset(next);
+        syncScrollOffset(next);
         void scrollbackRef.current
           .ensureVisibleRange(frame.rows, scrollbackFetcher)
-          .then(() => requestPaneRender())
+          .then(() => {
+            accessibleLayerRef.current?.scheduleSync(true);
+            requestPaneRender();
+          })
           .catch(() => {});
       } else {
         scrollbackRef.current.jumpToBottom();
-        setScrollOffset(0);
+        syncScrollOffset(0);
       }
     },
-    [findMatches, searchRowsCache.length, scrollbackFetcher, requestPaneRender],
+    [findMatches, searchRowsCache.length, scrollbackFetcher, requestPaneRender, syncScrollOffset],
   );
 
   const handleExport = useCallback(
@@ -813,6 +958,8 @@ export function GridTerminal({
     setLocalFocused(true);
     onFocusRequest?.();
     streamRef.current?.focus();
+    updateImeAnchorPosition();
+    accessibleLayerRef.current?.scheduleSync(true);
     textareaRef.current?.focus({ preventScroll: true });
     const frame = gridStateRef.current.getPresentedFrame();
     if (frame) {
@@ -823,7 +970,7 @@ export function GridTerminal({
         (f) => streamRef.current?.inputFocus(f),
       );
     }
-  }, [onFocusRequest]);
+  }, [onFocusRequest, updateImeAnchorPosition]);
 
   const handleTextareaBlur = useCallback(() => {
     setLocalFocused(false);
@@ -867,11 +1014,14 @@ export function GridTerminal({
             const total = scrollbackRef.current.totalScrollbackLines;
             if (total > 0) {
               const next = scrollbackRef.current.scrollToOffset(total);
-              setScrollOffset(next);
+              syncScrollOffset(next);
               if (frame) {
                 void scrollbackRef.current
                   .ensureVisibleRange(frame.rows, scrollbackFetcher)
-                  .then(() => requestPaneRender())
+                  .then(() => {
+                    accessibleLayerRef.current?.scheduleSync(true);
+                    requestPaneRender();
+                  })
                   .catch(() => {});
               }
             }
@@ -879,7 +1029,7 @@ export function GridTerminal({
           onScrollToBottom: () => {
             if (scrollbackRef.current.isScrolledUp) {
               scrollbackRef.current.jumpToBottom();
-              setScrollOffset(0);
+              syncScrollOffset(0);
             }
           },
           shouldYieldToAppChord: (ev) => {
@@ -890,7 +1040,7 @@ export function GridTerminal({
         },
       });
     },
-    [macOptionIsMeta, copyCurrentSelection, setFindOpen, scrollViewportBy, scrollbackFetcher],
+    [macOptionIsMeta, copyCurrentSelection, setFindOpen, scrollViewportBy, scrollbackFetcher, syncScrollOffset, requestPaneRender],
   );
 
   const handleKeyUp = useCallback(
@@ -916,11 +1066,11 @@ export function GridTerminal({
     if (!text) return;
     e.preventDefault();
     scrollbackRef.current.jumpToBottom();
-    setScrollOffset(0);
+    syncScrollOffset(0);
     for (const chunk of chunkPastePayloads(text, MAX_PASTE_LEN)) {
       streamRef.current?.inputPaste(chunk.data, chunk.encoding);
     }
-  }, []);
+  }, [syncScrollOffset]);
 
   // Mouse handlers on viewport
   const getCellAtPointer = useCallback((clientX: number, clientY: number) => {
@@ -1163,23 +1313,26 @@ export function GridTerminal({
     [getCellAtPointer, activeMouseTracking, interactiveOwner, scrollViewportBy],
   );
 
-  // Cursor-anchored IME coordinates
+  // Preedit coordinates are only needed during active IME composition.
   const metrics = engineRef.current?.cellMetrics ?? {
     cellWidthCss: 8,
     cellHeightCss: 16,
   };
-  const vpW = viewportRef.current?.clientWidth ?? 640;
-  const vpH = viewportRef.current?.clientHeight ?? 400;
-  const imePos = presented
-    ? computeImeAnchorPosition(
-        presented.cursor.col,
-        presented.cursor.row,
-        metrics.cellWidthCss,
-        metrics.cellHeightCss,
-        vpW,
-        vpH,
-      )
-    : { left: 0, top: 0 };
+  const preeditPos = useMemo(() => {
+    if (!preeditText) return { left: 0, top: 0 };
+    const frame = gridStateRef.current.getPresentedFrame();
+    if (!frame) return { left: 0, top: 0 };
+    const vpW = viewportRef.current?.clientWidth || 640;
+    const vpH = viewportRef.current?.clientHeight || 400;
+    return computeImeAnchorPosition(
+      frame.cursor.col,
+      frame.cursor.row,
+      metrics.cellWidthCss,
+      metrics.cellHeightCss,
+      vpW,
+      vpH,
+    );
+  }, [preeditText, metrics.cellWidthCss, metrics.cellHeightCss]);
 
   const linkClassification = hoveredLink
     ? classifyTerminalLink(hoveredLink.link.uri, [
@@ -1325,7 +1478,7 @@ export function GridTerminal({
           style={{ imageRendering: "pixelated" }}
         />
 
-        {/* Cursor-anchored hidden IME textarea */}
+        {/* Cursor-anchored hidden IME textarea (positioned imperatively via ref) */}
         <textarea
           ref={textareaRef}
           data-testid="grid-ime-input"
@@ -1335,13 +1488,15 @@ export function GridTerminal({
           autoCorrect="off"
           spellCheck={false}
           readOnly={!interactiveOwner}
-          className="absolute w-px h-4 opacity-0 resize-none border-0 p-0 m-0 outline-none pointer-events-none"
-          style={{ left: `${imePos.left}px`, top: `${imePos.top}px` }}
+          className="absolute left-0 top-0 w-px h-4 opacity-0 resize-none border-0 p-0 m-0 outline-none pointer-events-none"
           onKeyDown={handleKeyDown}
           onKeyUp={handleKeyUp}
           onPaste={handlePaste}
           onBlur={handleTextareaBlur}
-          onCompositionStart={() => imeControllerRef.current?.onCompositionStart()}
+          onCompositionStart={() => {
+            updateImeAnchorPosition();
+            imeControllerRef.current?.onCompositionStart();
+          }}
           onCompositionUpdate={(e) =>
             imeControllerRef.current?.onCompositionUpdate(e.data ?? "")
           }
@@ -1358,11 +1513,12 @@ export function GridTerminal({
         {/* IME preedit preview overlay */}
         {preeditText && (
           <div
+            ref={preeditRef}
             data-testid="grid-ime-preedit"
             className="absolute z-20 px-1 bg-bg-card text-text-primary border-b-2 border-accent-green font-mono pointer-events-none"
             style={{
-              left: `${imePos.left}px`,
-              top: `${imePos.top}px`,
+              left: `${preeditPos.left}px`,
+              top: `${preeditPos.top}px`,
               fontSize: `${fontSize}px`,
               lineHeight: `${metrics.cellHeightCss}px`,
             }}
@@ -1422,7 +1578,9 @@ export function GridTerminal({
         )}
 
         {/* Observer / Read-only pill + Take control */}
-        {subscribed && (!isOwner || effectiveReadOnly) && (
+        {subscribed &&
+          (effectiveReadOnly ||
+            (!isOwner && priority !== "normal" && priority !== "paused")) && (
           <div
             data-testid="grid-observer-pill"
             className="absolute top-2 left-2 z-20 flex items-center gap-2 px-2.5 py-1 rounded border border-border bg-bg-card/90 text-xs font-mono text-text-secondary shadow"
@@ -1462,7 +1620,7 @@ export function GridTerminal({
             onClick={(e) => {
               e.stopPropagation();
               scrollbackRef.current.jumpToBottom();
-              setScrollOffset(0);
+              syncScrollOffset(0);
             }}
             className="absolute bottom-2 right-2 z-20 px-2.5 py-1 rounded border border-border bg-bg-card/95 text-xs font-mono text-accent-green hover:bg-bg-inset shadow"
           >
@@ -1472,8 +1630,8 @@ export function GridTerminal({
 
         {/* Bounded accessible DOM text mirror + polite live announcer */}
         <AccessibleTextLayer
-          rows={visibleRows}
-          maxVisibleRows={presented?.rows ?? 24}
+          ref={accessibleLayerRef}
+          getSnapshot={getAccessibleSnapshot}
           statusMessage={statusMessage}
           label={`Terminal ${terminalId}`}
         />

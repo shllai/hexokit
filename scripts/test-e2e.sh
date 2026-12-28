@@ -200,6 +200,31 @@ E2E_DATA_HOME="$E2E_STATE_HOME/data"
 DEV_PGIDS=()
 _bench_wan_active=0
 
+reap_hexomuxd_under() {
+  local state_home="$1"
+  local pidfile pid i
+  [ -d "$state_home/hexokit/mux" ] || return 0
+  for pidfile in "$state_home"/hexokit/mux/*/hexomuxd.pid; do
+    [ -f "$pidfile" ] || continue
+    pid="$(tr -d '[:space:]' < "$pidfile" 2>/dev/null || true)"
+    case "$pid" in
+      ""|*[!0-9]*) continue ;;
+    esac
+    if [ "$pid" -gt 0 ] && kill -0 "$pid" 2>/dev/null; then
+      kill -TERM -- "-$pid" 2>/dev/null || true
+      kill -TERM "$pid" 2>/dev/null || true
+      for i in $(seq 1 20); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.05
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL -- "-$pid" 2>/dev/null || true
+        kill -KILL "$pid" 2>/dev/null || true
+      fi
+    fi
+  done
+}
+
 cleanup() {
   if [ "${_bench_wan_active:-0}" = "1" ]; then
     "$SCRIPT_DIR/gui-perf-link.sh" off >/dev/null 2>&1 || true
@@ -257,6 +282,12 @@ cleanup() {
       done
       ;;
   esac
+  reap_hexomuxd_under "$E2E_STATE_HOME"
+  local _rs
+  for _rs in ${RIG_STATE[@]+"${RIG_STATE[@]}"}; do
+    [ "$_rs" = "$E2E_STATE_HOME" ] && continue
+    reap_hexomuxd_under "$_rs"
+  done
   rm -rf "$E2E_STATE_HOME"
 }
 trap cleanup EXIT

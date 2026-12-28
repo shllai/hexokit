@@ -266,17 +266,20 @@ test.describe("Grid Terminal Renderer (real hexomuxd)", () => {
 
   /**
    * Proves: Full interaction stack (keyboard typing, IME composition, paged
-   * scrollback + FindBar across history + `.txt` export, and WebGL2 context
-   * loss -> Canvas2D fallback -> restore) operates end-to-end against `hexomuxd`.
+   * scrollback + FindBar across history + `.txt` export, default software-GL
+   * Canvas2D selection under `auto`, and explicit WebGL2 context loss ->
+   * Canvas2D fallback -> restore) operates end-to-end against `hexomuxd`.
    *
    * Steps:
-   * 1. Create a fresh interactive terminal and open it in `/__grid-terminal`.
+   * 1. Create a fresh interactive terminal and open it in `/__grid-terminal`
+   *    with default `auto` backend; assert headless SwiftShader selects
+   *    `canvas2d` with `webglContextCount === 0`.
    * 2. Type a command via keyboard and compose a CJK string via IME events.
    * 3. Generate 120 lines of output so scrollback populates, wheel-scroll up,
    *    open FindBar, search for `HIST_010`, and trigger `.txt` export download.
-   * 4. Trigger `Lose WebGL` -> assert backend falls back to `canvas2d` and
-   *    `contextLossCount` increments -> trigger `Restore WebGL` -> verify clean
-   *    recovery with zero uncaught page errors.
+   * 4. Switch backend explicitly to `webgl2`, trigger `Lose WebGL` -> assert
+   *    backend falls back to `canvas2d` and `contextLossCount` increments ->
+   *    trigger `Restore WebGL` -> verify clean recovery with zero uncaught page errors.
    */
   test("handles keyboard, IME, paged scrollback + FindBar + export, and WebGL context loss", async ({
     page,
@@ -287,6 +290,11 @@ test.describe("Grid Terminal Renderer (real hexomuxd)", () => {
 
     const term = page.getByTestId("grid-terminal-0");
     await expect(term).toHaveAttribute("data-is-owner", "true");
+
+    // Default "auto" skips software WebGL2 (SwiftShader) -> selects canvas2d with 0 WebGL contexts
+    const diag = page.getByTestId("harness-diagnostics");
+    await expect(diag).toHaveAttribute("data-backend", "canvas2d");
+    await expect(diag).toHaveAttribute("data-webgl-contexts", "0");
 
     // Keyboard input
     await term.getByTestId("grid-terminal-viewport").click();
@@ -330,8 +338,8 @@ test.describe("Grid Terminal Renderer (real hexomuxd)", () => {
     const download = await downloadPromise;
     expect(download.suggestedFilename()).toMatch(/\.txt$/);
 
-    // WebGL context loss -> Canvas2D fallback -> Restore
-    const diag = page.getByTestId("harness-diagnostics");
+    // Explicit WebGL2 override -> context loss -> Canvas2D fallback -> Restore
+    await page.getByTestId("harness-backend-select").selectOption("webgl2");
     await expect(diag).toHaveAttribute("data-backend", "webgl2");
     await page.getByTestId("harness-lose-webgl").click();
     await expect(diag).toHaveAttribute("data-backend", "canvas2d");

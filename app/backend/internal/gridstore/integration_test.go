@@ -808,3 +808,188 @@ func TestIntegration_AtomicSplitOnMovePreservesLivePTY(t *testing.T) {
 			afterTerm.TerminalID, afterTerm.Incarnation, *afterTerm.ShellPID)
 	}
 }
+
+func TestIntegration_DeleteWorkspaceTerminatesUnreferencedHexomuxdAndPreservesSharedMuxID(t *testing.T) {
+	if _, err := exec.LookPath("hexomuxd"); err != nil {
+		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	}
+
+	store := NewStore(t.TempDir())
+	t.Cleanup(func() { _ = store.Close() })
+	muxDir := newShortMuxDir(t)
+	muxMgr := NewMuxManager(muxDir, "")
+	svc := NewService(store, muxMgr, ServiceOptions{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// 1. Protected workspace with running hexomuxd -> DeleteWorkspace(force: true) terminates daemon + removes socket/pid.
+	host, wsA, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: 0,
+		Slug:        "del-ws-a",
+		Name:        "Delete A",
+		Ephemeral:   true,
+		Protected:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { muxMgr.StopForTest(wsA.MuxID) })
+
+	wsA, _, _, err = svc.CreateTab(ctx, wsA.ID, CreateTabReq{
+		ExpectedRev: wsA.Rev,
+		Title:       "shell-a",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 60"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pidPathA := filepath.Join(muxDir, wsA.MuxID, "hexomuxd.pid")
+	sockPathA := filepath.Join(muxDir, wsA.MuxID, "hexomux.sock")
+	pidBytesA, err := os.ReadFile(pidPathA)
+	if err != nil {
+		t.Fatalf("expected hexomuxd.pid for wsA: %v", err)
+	}
+	pidA, err := strconv.Atoi(strings.TrimSpace(string(pidBytesA)))
+	if err != nil || pidA <= 0 || syscall.Kill(pidA, 0) != nil {
+		t.Fatalf("expected alive hexomuxd pid for wsA, got %q", string(pidBytesA))
+	}
+
+	host, _, err = svc.DeleteWorkspace(ctx, wsA.ID, DeleteWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Force:       true,
+	})
+	if err != nil {
+		t.Fatalf("DeleteWorkspace(force=true) wsA: %v", err)
+	}
+	if syscall.Kill(pidA, 0) == nil {
+		t.Fatalf("expected hexomuxd pid %d to be terminated after DeleteWorkspace", pidA)
+	}
+	if _, err := os.Stat(pidPathA); !os.IsNotExist(err) {
+		t.Fatalf("expected hexomuxd.pid removed, got err=%v", err)
+	}
+	if _, err := os.Stat(sockPathA); !os.IsNotExist(err) {
+		t.Fatalf("expected hexomux.sock removed, got err=%v", err)
+	}
+
+	// 2. Shared mux_id across workspaces (terminal moved from wsB -> wsC):
+	// deleting wsB must preserve wsB.MuxID daemon while wsC still references it,
+	// and deleting wsC afterward must terminate it.
+	host, wsB, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Slug:        "del-ws-b",
+		Name:        "Delete B",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { muxMgr.StopForTest(wsB.MuxID) })
+
+	wsB, tabB, _, err := svc.CreateTab(ctx, wsB.ID, CreateTabReq{
+		ExpectedRev: wsB.Rev,
+		Title:       "shell-b",
+		Surface: &SurfaceSpec{
+			Kind:     SurfaceTerminal,
+			Terminal: &TerminalSpawnSpec{Cwd: t.TempDir(), Argv: []string{"/bin/sh", "-c", "sleep 60"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sfcB := DFSSurfaces(tabB.Layout)[0]
+	resB := wsB.Surfaces[sfcB].ResourceID
+
+	host, wsC, _, err := svc.CreateWorkspace(ctx, CreateWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Slug:        "del-ws-c",
+		Name:        "Delete C",
+		Ephemeral:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsC, tabC, _, err := svc.CreateTab(ctx, wsC.ID, CreateTabReq{
+		ExpectedRev: wsC.Rev,
+		Title:       "target-c",
+		Surface: &SurfaceSpec{
+			Kind:    SurfaceWebview,
+			Webview: &WebviewResource{URL: "/present/doc.html"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, wsC, _, _, err = store.MutateTwoWorkspaces(
+		wsB.ID, wsC.ID, wsB.Rev, wsC.Rev,
+		OpSpec{OpID: "move-shared-mux", Digest: "d-shared"},
+		func(src, dst *WorkspaceDoc) ([]byte, error) {
+			sfc := src.Surfaces[sfcB]
+			res := src.Resources[resB]
+			tb := src.Tabs[tabB.ID]
+			if _, derr := DetachSurface(&tb, sfcB); derr != nil {
+				return nil, derr
+			}
+			src.Tabs[tabB.ID] = tb
+			delete(src.Surfaces, sfcB)
+			delete(src.Resources, resB)
+
+			dst.Resources[resB] = res
+			dst.Surfaces[sfcB] = sfc
+			tc := dst.Tabs[tabC.ID]
+			if ierr := InsertIntoStack(&tc, "", sfcB, -1); ierr != nil {
+				return nil, ierr
+			}
+			dst.Tabs[tabC.ID] = tc
+			return nil, nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("MutateTwoWorkspaces: %v", err)
+	}
+
+	pidBytesB, err := os.ReadFile(filepath.Join(muxDir, wsB.MuxID, "hexomuxd.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidB, err := strconv.Atoi(strings.TrimSpace(string(pidBytesB)))
+	if err != nil || pidB <= 0 || syscall.Kill(pidB, 0) != nil {
+		t.Fatalf("expected alive hexomuxd pid for wsB, got %q", string(pidBytesB))
+	}
+
+	// Delete wsB: wsC still references wsB.MuxID on its moved terminal resource, so daemon MUST stay alive.
+	host, _, err = svc.DeleteWorkspace(ctx, wsB.ID, DeleteWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Force:       true,
+	})
+	if err != nil {
+		t.Fatalf("DeleteWorkspace wsB: %v", err)
+	}
+	if syscall.Kill(pidB, 0) != nil {
+		t.Fatalf("shared hexomuxd pid %d was killed prematurely while still referenced by wsC", pidB)
+	}
+	recC, err := svc.ReconcileWorkspace(ctx, wsC.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recC.Surfaces[sfcB].Terminal; got == nil || got.State != TerminalLive {
+		t.Fatalf("moved terminal in wsC should remain live, got %+v", got)
+	}
+
+	// Delete wsC: now wsB.MuxID is unreferenced, so daemon MUST terminate cleanly.
+	_, _, err = svc.DeleteWorkspace(ctx, wsC.ID, DeleteWorkspaceReq{
+		ExpectedRev: host.Rev,
+		Force:       true,
+	})
+	if err != nil {
+		t.Fatalf("DeleteWorkspace wsC: %v", err)
+	}
+	if syscall.Kill(pidB, 0) == nil {
+		t.Fatalf("expected shared hexomuxd pid %d to terminate after last referencing workspace wsC deleted", pidB)
+	}
+}

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/contexts/theme-context";
 import type {
@@ -17,9 +18,12 @@ import {
   type GridCell,
   type GridRow,
   type GridSnapshotMsg,
+  type GridUpdateMsg,
+  type StreamPriority,
 } from "@/lib/hexomux/types";
 import { GridRendererEngine } from "@/lib/hexomux/renderer/engine";
 import type { PaneRenderFrame } from "@/lib/hexomux/renderer/types-renderer";
+import { ACCESSIBLE_SYNC_INTERVAL_MS } from "./accessible-layer";
 import { GridTerminal } from "./grid-terminal";
 
 function makeRow(text: string, cols = 20, hyperlinkId = 0): GridRow {
@@ -85,7 +89,8 @@ class FakeGridMux {
         },
         focus: () => inputs.push({ op: "focus", args: [] }),
         resync: (seq: number | bigint) => inputs.push({ op: "resync", args: [seq] }),
-        setPriority: () => {},
+        setPriority: (priority: StreamPriority, maxFps?: number) =>
+          inputs.push({ op: "setPriority", args: [priority, maxFps] }),
         setOffscreenPaused: () => {},
         inputText: (text: string) => {
           inputs.push({ op: "inputText", args: [text] });
@@ -327,5 +332,117 @@ describe("<GridTerminal>", () => {
       fireEvent.change(findInput, { target: { value: "find-target" } });
     });
     expect(screen.getByLabelText("Match count").textContent).toBe("1/1");
+  });
+
+  it("incurs zero React re-renders on live GRID_UPDATE ticks while painting canvas and updating IME position imperatively", () => {
+    const fakeMux = new FakeGridMux();
+    const requestRenderSpy = vi.spyOn(GridRendererEngine.prototype, "requestRender");
+    const onRender = vi.fn();
+
+    render(
+      <ThemeProvider>
+        <Profiler id="grid-term" onRender={onRender}>
+          <GridTerminal
+            muxId="default"
+            terminalId={1}
+            priority="high"
+            focused={true}
+            mux={fakeMux as unknown as GridTerminalMux}
+          />
+        </Profiler>
+      </ThemeProvider>,
+    );
+
+    const sub = fakeMux.subscriptions[0];
+    act(() => {
+      sub.callbacks.onSubscribed?.({
+        op: "subscribed",
+        id: sub.handle.id,
+        muxId: "default",
+        terminalId: 1,
+        incarnation: 5,
+        priority: "high",
+        effectiveMaxFps: 60,
+        isOwner: true,
+      });
+      sub.callbacks.onSnapshot?.(makeSnapshot(["boot-line"]));
+    });
+
+    // Clear initial mount/subscription render counts
+    onRender.mockClear();
+    requestRenderSpy.mockClear();
+
+    // Send 20 consecutive GRID_UPDATE ticks (moving cursor each tick)
+    act(() => {
+      for (let seq = 2; seq <= 21; seq++) {
+        const upd: GridUpdateMsg = {
+          opcode: Opcode.GridUpdate,
+          ref: { terminalId: 1n, incarnation: 5n },
+          baseSeq: BigInt(seq - 1),
+          frameSeq: BigInt(seq),
+          cols: 20,
+          rows: 4,
+          screen: "normal",
+          cursor: { col: seq - 1, row: 1, visible: true, shape: "block", blinking: false },
+          modes: 0,
+          title: null,
+          scrollbackLines: 0,
+          dirtyRows: [{ rowIndex: 1, row: makeRow(`tick-${seq}`) }],
+        };
+        sub.callbacks.onUpdate?.(upd);
+      }
+    });
+
+    // Zero React reconciliations during live stream ticks
+    expect(onRender).not.toHaveBeenCalled();
+    // Shared renderer was scheduled for every frame
+    expect(requestRenderSpy).toHaveBeenCalledTimes(20);
+    // Hidden IME textarea anchor updated imperatively without React re-render
+    const ime = screen.getByTestId("grid-ime-input");
+    expect(ime.style.left).not.toBe("0px");
+    expect(ime.style.top).not.toBe("0px");
+
+    // After >=250ms trailing debounce, accessible layer catches up to tick-21
+    act(() => {
+      vi.advanceTimersByTime(ACCESSIBLE_SYNC_INTERVAL_MS + 10);
+    });
+    expect(screen.getByTestId("grid-accessible-layer").textContent).toContain("tick-21");
+  });
+
+  it("updates priority and focus dynamically via stream handle without re-subscribing", () => {
+    const fakeMux = new FakeGridMux();
+    const { rerender } = render(
+      <ThemeProvider>
+        <GridTerminal
+          muxId="default"
+          terminalId={1}
+          priority="normal"
+          focused={false}
+          mux={fakeMux as unknown as GridTerminalMux}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(fakeMux.subscriptions).toHaveLength(1);
+    const sub = fakeMux.subscriptions[0];
+    expect(sub.opts.priority).toBe("normal");
+
+    rerender(
+      <ThemeProvider>
+        <GridTerminal
+          muxId="default"
+          terminalId={1}
+          priority="high"
+          focused={true}
+          mux={fakeMux as unknown as GridTerminalMux}
+        />
+      </ThemeProvider>,
+    );
+
+    // Must not unsubscribe or open a second subscription
+    expect(fakeMux.subscriptions).toHaveLength(1);
+    expect(sub.inputs.some((i) => i.op === "unsubscribe")).toBe(false);
+    expect(sub.inputs).toContainEqual({ op: "setPriority", args: ["high", undefined] });
+    expect(sub.inputs).toContainEqual({ op: "focus", args: [] });
   });
 });

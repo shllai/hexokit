@@ -1,5 +1,6 @@
 import { GridTerminal } from "@/components/grid-terminal/grid-terminal";
 import { useOptionalChromeState } from "@/contexts/chrome-context";
+import type { StreamPriority } from "@/lib/hexomux/types";
 import type { ReconciledSurface, Resource, Surface } from "@/types/grid";
 import { GridSurfaceStateOverlay } from "./grid-surface-state-overlay";
 
@@ -78,6 +79,12 @@ export function GridTerminalSurface({
     );
   }
 
+  const priority: StreamPriority = !activeInStack
+    ? "paused"
+    : focused
+      ? "high"
+      : "normal";
+
   return (
     <div
       className="h-full w-full min-h-0 min-w-0 relative"
@@ -92,7 +99,7 @@ export function GridTerminalSurface({
         terminalId={term.terminal_id}
         incarnation={term.incarnation}
         focused={focused && activeInStack}
-        priority={activeInStack ? "high" : "paused"}
+        priority={priority}
         fontSize={fontSize}
         onFocusRequest={onFocusRequest}
         testId={`grid-terminal-${surface.id}`}

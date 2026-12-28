@@ -193,7 +193,8 @@ type DeleteWorkspaceReq struct {
 	Force       bool   `json:"force,omitempty"`
 }
 
-// DeleteWorkspace deletes the workspace and best-effort closes any live terminals.
+// DeleteWorkspace deletes the workspace, best-effort closes any live terminals,
+// and stops the workspace's hexomuxd daemon when no remaining workspace references it.
 func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req DeleteWorkspaceReq) (HostDoc, bool, error) {
 	wsID, err := sv.store.ResolveWorkspaceID(wsIDOrSlug)
 	if err != nil {
@@ -204,12 +205,27 @@ func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req D
 		return HostDoc{}, false, err
 	}
 
-	// Capture terminal resources prior to delete so we can close PTYs best-effort if delete succeeds.
+	// Capture workspace mux_id and terminal resources prior to delete so we can
+	// close PTYs and terminate any unreferenced hexomuxd daemons if delete succeeds.
+	var candidateMuxIDs []string
+	seenMuxID := map[string]struct{}{}
+	addMuxCandidate := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, ok := seenMuxID[id]; ok {
+			return
+		}
+		seenMuxID[id] = struct{}{}
+		candidateMuxIDs = append(candidateMuxIDs, id)
+	}
 	var terms []TerminalResource
 	if doc, rerr := sv.store.ReadWorkspace(wsID); rerr == nil {
+		addMuxCandidate(doc.MuxID)
 		for _, res := range doc.Resources {
 			if res.Kind == SurfaceTerminal && res.Terminal != nil {
 				terms = append(terms, *res.Terminal)
+				addMuxCandidate(res.Terminal.MuxID)
 			}
 		}
 	}
@@ -222,8 +238,38 @@ func (sv *Service) DeleteWorkspace(ctx context.Context, wsIDOrSlug string, req D
 		for _, tr := range terms {
 			sv.bestEffortCloseTerminal(ctx, tr)
 		}
+		for _, muxID := range candidateMuxIDs {
+			if !sv.isMuxIDReferenced(muxID) {
+				_ = sv.mux.Stop(muxID)
+			}
+		}
 	}
 	return host, replay, nil
+}
+
+func (sv *Service) isMuxIDReferenced(muxID string) bool {
+	if muxID == "" || sv.store == nil {
+		return false
+	}
+	ids, err := sv.store.ListWorkspaceIDs()
+	if err != nil {
+		return true
+	}
+	for _, id := range ids {
+		doc, err := sv.store.ReadWorkspace(id)
+		if err != nil {
+			return true
+		}
+		if doc.MuxID == muxID {
+			return true
+		}
+		for _, res := range doc.Resources {
+			if res.Kind == SurfaceTerminal && res.Terminal != nil && res.Terminal.MuxID == muxID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SurfaceSpec defines a surface + resource to create inside a tab.

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { validateGridWebviewUrl } from "@/lib/web-url";
 import type { ReconciledSurface, Resource, Surface } from "@/types/grid";
 import { GridSurfaceView } from "./grid-surface-view";
 
@@ -10,11 +11,15 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
     muxId,
     terminalId,
     incarnation,
+    priority,
+    focused,
     testId,
   }: {
     muxId: string;
     terminalId: number;
     incarnation?: number;
+    priority?: string;
+    focused?: boolean;
     testId?: string;
   }) => (
     <div
@@ -22,6 +27,8 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
       data-mux-id={muxId}
       data-terminal-id={String(terminalId)}
       data-incarnation={String(incarnation ?? 0)}
+      data-priority={priority ?? ""}
+      data-focused={String(Boolean(focused))}
     >
       Live GridTerminal
     </div>
@@ -160,6 +167,68 @@ describe("GridSurfaceView", () => {
     expect(screen.getByText(/remain unaffected/i)).toBeInTheDocument();
   });
 
+  it("assigns priority='high' only when activeInStack && focused, 'normal' when unfocused, and 'paused' when hidden in stack", () => {
+    const sfc: Surface = { id: "sfc_p", kind: "terminal", resource_id: "res_p", title: "Shell" };
+    const res: Resource = {
+      id: "res_p",
+      kind: "terminal",
+      terminal: { mux_id: "ws_1", terminal_id: 9, last_incarnation: 1 },
+    };
+    const reconciled: ReconciledSurface = {
+      ...sfc,
+      terminal: { mux_id: "ws_1", terminal_id: 9, incarnation: 1, state: "live" },
+    };
+
+    const { rerender } = renderSurface(sfc, res, reconciled, {
+      activeInStack: true,
+      focused: true,
+    });
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "high");
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-focused", "true");
+
+    rerender(
+      <GridSurfaceView
+        surface={sfc}
+        resource={res}
+        reconciled={reconciled}
+        activeInStack={true}
+        focused={false}
+        guiCapture={false}
+        onFocusRequest={noop}
+        onRespawn={noop}
+        onRetry={noop}
+        onDetach={noop}
+        onCloseView={noop}
+        onTerminate={noop}
+        onUpdateWebviewUrl={noop}
+        onToggleGuiCapture={noop}
+      />,
+    );
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "normal");
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-focused", "false");
+
+    rerender(
+      <GridSurfaceView
+        surface={sfc}
+        resource={res}
+        reconciled={reconciled}
+        activeInStack={false}
+        focused={true}
+        guiCapture={false}
+        onFocusRequest={noop}
+        onRespawn={noop}
+        onRetry={noop}
+        onDetach={noop}
+        onCloseView={noop}
+        onTerminate={noop}
+        onUpdateWebviewUrl={noop}
+        onToggleGuiCapture={noop}
+      />,
+    );
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-priority", "paused");
+    expect(screen.getByTestId("grid-terminal-sfc_p")).toHaveAttribute("data-focused", "false");
+  });
+
   it("renders Webview address bar updates and blocked states", () => {
     const sfc: Surface = { id: "sfc_w", kind: "webview", resource_id: "res_w", title: "Docs" };
     const res: Resource = {
@@ -199,6 +268,70 @@ describe("GridSurfaceView", () => {
         onToggleGuiCapture={noop}
       />,
     );
+    expect(screen.getByTestId("grid-surface-overlay")).toHaveAttribute("data-state", "blocked");
+  });
+
+  it("blocks same-origin SPA self-embed routes on both submit and stored render while permitting content prefixes", () => {
+    // Pure validator checks
+    expect(validateGridWebviewUrl("/present/doc.html", "http://localhost:3000").allowed).toBe(true);
+    expect(validateGridWebviewUrl("/proxy/3000/", "http://localhost:3000").allowed).toBe(true);
+    expect(validateGridWebviewUrl("/files/out.png", "http://localhost:3000").allowed).toBe(true);
+    expect(
+      validateGridWebviewUrl("/api/plans/p1/artifacts/report.html", "http://localhost:3000").allowed,
+    ).toBe(true);
+    expect(validateGridWebviewUrl("https://example.com", "http://localhost:3000").allowed).toBe(true);
+
+    for (const bad of [
+      "/",
+      "/grid",
+      "/grid/ws_1",
+      "/plan/p1",
+      "/board/b1",
+      "/api/health",
+      "/present/../grid/ws_1",
+      "http://localhost:3000/grid/ws_1",
+    ]) {
+      expect(validateGridWebviewUrl(bad, "http://localhost:3000").allowed, bad).toBe(false);
+    }
+
+    const sfc: Surface = { id: "sfc_guard", kind: "webview", resource_id: "res_guard", title: "Docs" };
+    const onUpdateWebviewUrl = vi.fn();
+    const { rerender } = renderSurface(
+      sfc,
+      { id: "res_guard", kind: "webview", webview: { url: "/present/doc.html" } },
+      { ...sfc, state: "ready" },
+      { onUpdateWebviewUrl },
+    );
+    expect(screen.getByTestId("mock-webframe")).toHaveAttribute("data-url", "/present/doc.html");
+
+    const input = screen.getByTestId("grid-webview-url-sfc_guard");
+    for (const badInput of ["/grid/ws_1", "/present/../grid/ws_1", "/"]) {
+      fireEvent.change(input, { target: { value: badInput } });
+      fireEvent.submit(input.closest("form")!);
+      expect(onUpdateWebviewUrl).not.toHaveBeenCalled();
+      expect(screen.getByText(/Cannot embed HexoKit app routes/i)).toBeInTheDocument();
+    }
+
+    // Stored disallowed URL renders blocked overlay with zero iframe mounted
+    rerender(
+      <GridSurfaceView
+        surface={sfc}
+        resource={{ id: "res_guard", kind: "webview", webview: { url: "/grid/ws_1" } }}
+        reconciled={{ ...sfc, state: "ready" }}
+        activeInStack={true}
+        focused={true}
+        guiCapture={false}
+        onFocusRequest={noop}
+        onRespawn={noop}
+        onRetry={noop}
+        onDetach={noop}
+        onCloseView={noop}
+        onTerminate={noop}
+        onUpdateWebviewUrl={onUpdateWebviewUrl}
+        onToggleGuiCapture={noop}
+      />,
+    );
+    expect(screen.queryByTestId("mock-webframe")).not.toBeInTheDocument();
     expect(screen.getByTestId("grid-surface-overlay")).toHaveAttribute("data-state", "blocked");
   });
 

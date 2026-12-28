@@ -21,6 +21,7 @@ import { GlyphAtlas } from "./glyph-atlas";
 import { PaneInstanceBuilder } from "./gpu-instances";
 import { ResolvedPalette } from "./palette";
 import type { PaneRenderFrame } from "./types-renderer";
+import { detectSoftwareWebGLRenderer } from "./webgl2-backend";
 
 function makeMock2DContext() {
   const calls: Array<{ op: string; args: unknown[] }> = [];
@@ -507,5 +508,194 @@ describe("GridRendererEngine & Backends", () => {
     const firstGlyphWidthPx = builder.glyphs.data[2];
     const firstU1MinusU0 = builder.glyphs.data[6] - builder.glyphs.data[4];
     expect(firstU1MinusU0).toBeCloseTo(firstGlyphWidthPx / atlas.width, 5);
+  });
+
+  it("detects software WebGL2 rasterizers and skips them under 'auto' while honoring explicit 'webgl2'", () => {
+    const makeGlMock = (rendererStr: string, vendorStr = "Google Inc.") => ({
+      RENDERER: 0x1f01,
+      VENDOR: 0x1f00,
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      ARRAY_BUFFER: 5,
+      STATIC_DRAW: 6,
+      DYNAMIC_DRAW: 7,
+      FLOAT: 8,
+      TEXTURE_2D: 9,
+      TEXTURE_MIN_FILTER: 10,
+      TEXTURE_MAG_FILTER: 11,
+      TEXTURE_WRAP_S: 12,
+      TEXTURE_WRAP_T: 13,
+      NEAREST: 14,
+      CLAMP_TO_EDGE: 15,
+      RGBA: 16,
+      UNSIGNED_BYTE: 17,
+      TEXTURE0: 18,
+      SCISSOR_TEST: 19,
+      COLOR_BUFFER_BIT: 20,
+      BLEND: 21,
+      SRC_ALPHA: 22,
+      ONE_MINUS_SRC_ALPHA: 23,
+      TRIANGLES: 24,
+      isContextLost: () => false,
+      getExtension: (name: string) =>
+        name === "WEBGL_debug_renderer_info"
+          ? { UNMASKED_RENDERER_WEBGL: 0x9246, UNMASKED_VENDOR_WEBGL: 0x9245 }
+          : null,
+      getParameter: (param: number) => {
+        if (param === 0x9246 || param === 0x1f01) return rendererStr;
+        if (param === 0x9245 || param === 0x1f00) return vendorStr;
+        return "";
+      },
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      deleteShader: () => {},
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteProgram: () => {},
+      getUniformLocation: () => ({}),
+      createBuffer: () => ({}),
+      deleteBuffer: () => {},
+      bindBuffer: () => {},
+      bufferData: () => {},
+      createVertexArray: () => ({}),
+      deleteVertexArray: () => {},
+      bindVertexArray: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      vertexAttribDivisor: () => {},
+      createTexture: () => ({}),
+      deleteTexture: () => {},
+      bindTexture: () => {},
+      texParameteri: () => {},
+      texImage2D: () => {},
+    });
+
+    for (const sw of [
+      "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)",
+      "llvmpipe (LLVM 15.0.7, 256 bits)",
+      "softpipe",
+      "Microsoft Basic Render Driver",
+      "Mesa OffScreen",
+    ]) {
+      expect(
+        detectSoftwareWebGLRenderer(makeGlMock(sw) as unknown as WebGL2RenderingContext).isSoftware,
+        sw,
+      ).toBe(true);
+    }
+    expect(
+      detectSoftwareWebGLRenderer(
+        makeGlMock("ANGLE (NVIDIA, NVIDIA GeForce RTX 4090)") as unknown as WebGL2RenderingContext,
+      ).isSoftware,
+    ).toBe(false);
+
+    // Under "auto" on SwiftShader -> selects canvas2d with webglContextCount === 0
+    let activeRenderer = "ANGLE (Google, SwiftShader Device)";
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = origCreateElement(tag);
+      if (el instanceof HTMLCanvasElement) {
+        vi.spyOn(el, "getContext").mockImplementation(((kind: string) => {
+          if (kind === "webgl2") {
+            return makeGlMock(activeRenderer) as unknown as WebGL2RenderingContext;
+          }
+          if (kind === "2d") return makeMock2DContext() as unknown as CanvasRenderingContext2D;
+          return null;
+        }) as typeof el.getContext);
+      }
+      return el;
+    });
+
+    const autoSwEngine = new GridRendererEngine("auto");
+    expect(autoSwEngine.activeBackend).toBe("canvas2d");
+    expect(autoSwEngine.getDiagnostics().webglContextCount).toBe(0);
+
+    // Explicit "webgl2" override honors WebGL2 even on software GL
+    autoSwEngine.setPreferredBackend("webgl2");
+    expect(autoSwEngine.activeBackend).toBe("webgl2");
+    expect(autoSwEngine.getDiagnostics().webglContextCount).toBe(1);
+    autoSwEngine.dispose();
+
+    // Under "auto" on hardware GPU -> selects webgl2
+    activeRenderer = "ANGLE (Apple, Apple M3 Max, OpenGL 4.1)";
+    const autoHwEngine = new GridRendererEngine("auto");
+    expect(autoHwEngine.activeBackend).toBe("webgl2");
+    expect(autoHwEngine.getDiagnostics().webglContextCount).toBe(1);
+    autoHwEngine.dispose();
+  });
+
+  it("skips WebGPU fallback adapters under 'auto' while honoring explicit 'webgpu'", async () => {
+    const mockDevice = {
+      lost: new Promise<{ reason?: string; message?: string }>(() => {}),
+      queue: {
+        writeBuffer: () => {},
+        copyExternalImageToTexture: () => {},
+        submit: () => {},
+      },
+      createShaderModule: () => ({}),
+      createBuffer: () => ({ destroy: () => {} }),
+      createTexture: () => ({ createView: () => ({}), destroy: () => {} }),
+      createSampler: () => ({}),
+      createBindGroup: () => ({}),
+      createRenderPipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createCommandEncoder: () => ({
+        beginRenderPass: () => ({
+          setPipeline: () => {},
+          setBindGroup: () => {},
+          setVertexBuffer: () => {},
+          draw: () => {},
+          end: () => {},
+        }),
+        finish: () => ({}),
+      }),
+      destroy: () => {},
+    };
+
+    const origGpu = (navigator as unknown as { gpu?: unknown }).gpu;
+    Object.defineProperty(navigator, "gpu", {
+      configurable: true,
+      value: {
+        requestAdapter: async () => ({
+          isFallbackAdapter: true,
+          requestDevice: async () => mockDevice,
+        }),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const el = origCreateElement(tag);
+      if (el instanceof HTMLCanvasElement) {
+        vi.spyOn(el, "getContext").mockImplementation(((kind: string) => {
+          if (kind === "webgpu") {
+            return {
+              configure: () => {},
+              getCurrentTexture: () => ({ createView: () => ({}), destroy: () => {} }),
+            } as unknown as RenderingContext;
+          }
+          if (kind === "2d") return makeMock2DContext() as unknown as CanvasRenderingContext2D;
+          return null;
+        }) as typeof el.getContext);
+      }
+      return el;
+    });
+
+    const engine = new GridRendererEngine("auto");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(engine.activeBackend).toBe("canvas2d");
+
+    engine.setPreferredBackend("webgpu");
+    await vi.waitFor(() => {
+      expect(engine.activeBackend).toBe("webgpu");
+    });
+
+    engine.dispose();
+    Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
   });
 });

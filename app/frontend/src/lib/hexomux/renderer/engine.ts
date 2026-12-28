@@ -43,7 +43,9 @@ export class GridRendererEngine {
 
   private contextLossCount = 0;
   private renderCount = 0;
-  private webgpuProbeStarted = false;
+  private webgpuProbing = false;
+  private webgpuProbeDoneForAuto = false;
+  private webgpuProbeDoneForExplicit = false;
   private disposed = false;
   private readonly listeners = new Set<(diag: GridRendererDiagnostics) => void>();
 
@@ -194,41 +196,68 @@ export class GridRendererEngine {
     if (preferred === "webgpu" && this.webgpu) {
       return this.webgpu;
     }
-    const gl = this.ensureWebGL2();
+    const allowSoftware = preferred === "webgl2";
+    const gl = this.ensureWebGL2(allowSoftware);
     if (gl && !gl.isContextLost) {
       return gl;
     }
     return this.canvas2d;
   }
 
-  private ensureWebGL2(): WebGL2Backend | null {
-    if (this.webgl2) return this.webgl2;
-    this.webgl2 = WebGL2Backend.create({
-      onContextLost: () => this.handleWebGLContextLost(),
-      onContextRestored: () => this.handleWebGLContextRestored(),
-    });
+  private ensureWebGL2(allowSoftware: boolean): WebGL2Backend | null {
+    if (this.webgl2) {
+      if (!allowSoftware && this.webgl2.isSoftwareRenderer) {
+        this.webgl2.dispose();
+        this.webgl2 = null;
+        return null;
+      }
+      return this.webgl2;
+    }
+    this.webgl2 = WebGL2Backend.create(
+      {
+        onContextLost: () => this.handleWebGLContextLost(),
+        onContextRestored: () => this.handleWebGLContextRestored(),
+      },
+      { allowSoftware },
+    );
     return this.webgl2;
   }
 
   private async probeWebGPU(): Promise<void> {
-    if (this.webgpuProbeStarted || this.disposed) return;
-    this.webgpuProbeStarted = true;
-    const gpu = await WebGPUBackend.create((reason) => {
-      console.warn(`rk: grid WebGPU device lost (${reason}) — falling back`);
-      this.contextLossCount++;
-      this.webgpu = null;
-      if (!this.disposed && this.backend.kind === "webgpu") {
-        this.backend = this.selectSyncBackend(this.preferred === "webgpu" ? "auto" : this.preferred);
-        this.scheduleAllPanes();
-        this.publishDiagnostics();
-      }
-    });
+    if (this.disposed || this.webgpu || this.webgpuProbing) return;
+    const allowFallback = this.preferred === "webgpu";
+    if (!allowFallback && this.webgpuProbeDoneForAuto) return;
+    if (allowFallback && this.webgpuProbeDoneForExplicit) return;
+
+    this.webgpuProbing = true;
+    const gpu = await WebGPUBackend.create(
+      (reason) => {
+        console.warn(`rk: grid WebGPU device lost (${reason}) — falling back`);
+        this.contextLossCount++;
+        this.webgpu = null;
+        if (!this.disposed && this.backend.kind === "webgpu") {
+          this.backend = this.selectSyncBackend(this.preferred === "webgpu" ? "auto" : this.preferred);
+          this.scheduleAllPanes();
+          this.publishDiagnostics();
+        }
+      },
+      { allowFallback },
+    );
+    this.webgpuProbing = false;
+    if (allowFallback) {
+      this.webgpuProbeDoneForExplicit = true;
+    } else {
+      this.webgpuProbeDoneForAuto = true;
+    }
     if (!gpu || this.disposed) {
       gpu?.dispose();
       return;
     }
     this.webgpu = gpu;
-    if (this.preferred === "auto" || this.preferred === "webgpu") {
+    if (
+      this.preferred === "webgpu" ||
+      (this.preferred === "auto" && !gpu.isFallbackAdapter)
+    ) {
       this.backend = gpu;
       this.scheduleAllPanes();
       this.publishDiagnostics();
