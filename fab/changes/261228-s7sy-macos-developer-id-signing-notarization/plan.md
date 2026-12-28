@@ -112,39 +112,43 @@ The `desktop-macos` job in `.github/workflows/release.yml` SHALL detect signing 
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `app/desktop/build/entitlements.mac.plist` exists, parses as valid XML plist, enables only `com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory`, and `com.apple.security.cs.disable-library-validation`, and omits `app-sandbox`, `allow-dyld-environment-variables`, `disable-executable-page-protection`, and `device.*`.
-- [ ] A-002 R2: `app/desktop/electron-builder.yml` omits `mac.identity: null`, retains `appId: ai.shll.run-kit` and `productName: HexoKit`, configures `mac.hardenedRuntime: true`, `mac.gatekeeperAssess: false`, `mac.entitlements: build/entitlements.mac.plist`, `mac.entitlementsInherit: build/entitlements.mac.plist`, `mac.notarize: true`, and `dmg.sign: true`, and leaves `win` and `linux` blocks unchanged.
-- [ ] A-003 R3: `app/desktop/after-pack.js` skips `codesign` on non-darwin platforms and on darwin when `CSC_LINK` is non-empty, and executes `codesign --force --deep --sign - <appPath>` on darwin when `CSC_LINK` is unset, empty, or whitespace-only.
-- [ ] A-004 R4: `scripts/build-desktop.sh` defaults `CSC_IDENTITY_AUTO_DISCOVERY=false` and disables notarization (and DMG signing if needed by `dmg-builder`) on macOS when `CSC_LINK` is unset, while preserving full signing when `CSC_LINK` is explicitly supplied.
-- [ ] A-005 R5: `.github/workflows/release.yml` (`desktop-macos` job) conditionally executes Developer ID signing (`--config.forceCodeSigning=true`), post-build `.dmg` notarization + stapling (`xcrun notarytool submit --wait` + `xcrun stapler staple`), and strict verification (`codesign --verify --deep --strict`, `Developer ID Application` authority + `runtime` flag + optional `TeamIdentifier`, `spctl --assess --type execute`, `xcrun stapler validate` on `.app` and `.dmg`) when signing secrets are present, and falls back to ad-hoc signing + `codesign --verify --deep --strict` when `CSC_LINK` is absent.
+- [x] A-001 R1: `app/desktop/build/entitlements.mac.plist` exists, parses as valid XML plist, enables only `com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory`, and `com.apple.security.cs.disable-library-validation`, and omits `app-sandbox`, `allow-dyld-environment-variables`, `disable-executable-page-protection`, and `device.*`.
+- [x] A-002 R2: `app/desktop/electron-builder.yml` omits `mac.identity: null`, retains `appId: ai.shll.run-kit` and `productName: HexoKit`, configures `mac.hardenedRuntime: true`, `mac.gatekeeperAssess: false`, `mac.entitlements: build/entitlements.mac.plist`, `mac.entitlementsInherit: build/entitlements.mac.plist`, `mac.notarize: true`, and `dmg.sign: true`, and leaves `win` and `linux` blocks unchanged.
+- [x] A-003 R3: `app/desktop/after-pack.js` skips `codesign` on non-darwin platforms and on darwin when `CSC_LINK` is non-empty, and executes `codesign --force --deep --sign - <appPath>` on darwin when `CSC_LINK` is unset, empty, or whitespace-only.
+- [x] A-004 R4: `scripts/build-desktop.sh` defaults `CSC_IDENTITY_AUTO_DISCOVERY=false` and disables notarization (and DMG signing if needed by `dmg-builder`) on macOS when `CSC_LINK` is unset, while preserving full signing when `CSC_LINK` is explicitly supplied.
+- [x] A-005 R5: `.github/workflows/release.yml` (`desktop-macos` job) conditionally executes Developer ID signing (`--config.forceCodeSigning=true`), post-build `.dmg` notarization + stapling (`xcrun notarytool submit --wait` + `xcrun stapler staple`), and strict verification (`codesign --verify --deep --strict`, `Developer ID Application` authority + `runtime` flag + optional `TeamIdentifier`, `spctl --assess --type execute`, `xcrun stapler validate` on `.app` and `.dmg`) when signing secrets are present, and falls back to ad-hoc signing + `codesign --verify --deep --strict` when `CSC_LINK` is absent.
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: No new packages are added to `app/desktop/package.json` or `app/desktop/pnpm-lock.yaml` (`@electron/osx-sign` and `@electron/notarize` come from `electron-builder@26.18.0`).
-- [ ] A-007 R5: Other jobs in `.github/workflows/release.yml` (`prepare`, `build-binary`, `publish`, `desktop-linux`, `desktop-windows`) remain unmodified.
+- [x] A-006 R2: No new packages are added to `app/desktop/package.json` or `app/desktop/pnpm-lock.yaml` (`@electron/osx-sign` and `@electron/notarize` come from `electron-builder@26.18.0`).
+- [x] A-007 R5: Other jobs in `.github/workflows/release.yml` (`prepare`, `build-binary`, `publish`, `desktop-linux`, `desktop-windows`) remain unmodified.
 
 ### Scenario Coverage
 
-- [ ] A-008 R1: Automated tests in `app/desktop/src/signing-config.test.ts` pass via `just test-desktop-unit`, covering `after-pack.js` (darwin/non-darwin × `CSC_LINK` unset/empty/whitespace/set), `entitlements.mac.plist`, and `electron-builder.yml`.
-- [ ] A-009 R5: `.github/workflows/release.yml` passes YAML parsing and workflow lint validation (`actionlint` / shellcheck where available) with zero errors.
+- [x] A-008 R1: Automated tests in `app/desktop/src/signing-config.test.ts` pass via `just test-desktop-unit`, covering `after-pack.js` (darwin/non-darwin × `CSC_LINK` unset/empty/whitespace/set), `entitlements.mac.plist`, and `electron-builder.yml`.
+- [x] A-009 R5: `.github/workflows/release.yml` passes YAML parsing and workflow lint validation (`actionlint` / shellcheck where available) with zero errors.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R5: In `.github/workflows/release.yml`, setting `CSC_LINK` without `CSC_KEY_PASSWORD` or without a complete notarization credential set (API key triple or Apple ID triple) fails fast before `electron-builder` runs, and verification/notarization loops guard against unmatched globs (`nullglob` + non-zero count assertion).
+- [x] A-010 R5: In `.github/workflows/release.yml`, setting `CSC_LINK` without `CSC_KEY_PASSWORD` or without a complete notarization credential set (API key triple or Apple ID triple) fails fast before `electron-builder` runs, and verification/notarization loops guard against unmatched globs (`nullglob` + non-zero count assertion).
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: `after-pack.js`, `signing-config.test.ts`, `scripts/build-desktop.sh`, and `.github/workflows/release.yml` follow existing repository conventions (CommonJS hook in `app/desktop/`, electron-free `node:test` tests excluded from packaging via `!dist/**/*.test.js`, no `exec()` shell strings, concise non-narrating comments).
+- [x] A-011 Pattern consistency: `after-pack.js`, `signing-config.test.ts`, `scripts/build-desktop.sh`, and `.github/workflows/release.yml` follow existing repository conventions (CommonJS hook in `app/desktop/`, electron-free `node:test` tests excluded from packaging via `!dist/**/*.test.js`, no `exec()` shell strings, concise non-narrating comments).
 
 ### Security
 
-- [ ] A-012 R5: `APPLE_API_KEY_BASE64` is decoded to `"$RUNNER_TEMP/AuthKey.p8"` with `chmod 600` (never written into the workspace or printed to logs), passed to `@electron/notarize` and `notarytool` as a file path, and removed in an `if: always()` cleanup step.
+- [x] A-012 R5: `APPLE_API_KEY_BASE64` is decoded to `"$RUNNER_TEMP/AuthKey.p8"` with `chmod 600` (never written into the workspace or printed to logs), passed to `@electron/notarize` and `notarytool` as a file path, and removed in an `if: always()` cleanup step.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 
