@@ -38,6 +38,7 @@ import {
   type UpdateWorkspaceRequest,
 } from "@/api/grid-client";
 import { useOptionalToast } from "@/components/toast";
+import { parseGridSurfaceKindFragment } from "@/lib/grid-chords";
 import {
   collectGridSurfaces,
   findStackForSurface,
@@ -49,7 +50,6 @@ import type {
   LayoutNode,
   ReconciledHost,
   ReconciledWorkspace,
-  SurfaceKind,
   Tab,
   WorkspaceDoc,
 } from "@/types/grid";
@@ -370,24 +370,7 @@ export function GridWorkspaceProvider({
     if (surfaceFragment.startsWith("sfc_")) {
       targetSurfaceId = surfaceFragment;
     } else {
-      let wantKind: SurfaceKind | null = null;
-      switch (surfaceFragment) {
-        case "terminal":
-        case "tty":
-          wantKind = "terminal";
-          break;
-        case "webview":
-        case "web":
-          wantKind = "webview";
-          break;
-        case "vscode":
-        case "code":
-          wantKind = "vscode";
-          break;
-        case "gui":
-          wantKind = "gui";
-          break;
-      }
+      const wantKind = parseGridSurfaceKindFragment(surfaceFragment);
       if (wantKind) {
         for (const id of collectGridSurfaces(activeTab.layout)) {
           if (workspace.surfaces[id]?.kind === wantKind) {

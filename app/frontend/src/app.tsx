@@ -356,19 +356,39 @@ const SettingsDialog = lazy(() => import("@/components/settings-dialog").then(m 
 const QuakeTerminal = lazy(() => import("@/components/quake-terminal").then(m => ({ default: m.QuakeTerminal })));
 const QuakeTerminalTongue = lazy(() => import("@/components/quake-terminal").then(m => ({ default: m.QuakeTerminalTongue })));
 
+function safeDecodeRouteSegment(seg: string): string {
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+
+function parseSpaRouteSearch(rawSearch: string): Record<string, string> {
+  if (!rawSearch) return {};
+  const out: Record<string, string> = {};
+  const params = new URLSearchParams(rawSearch);
+  for (const [k, v] of params.entries()) {
+    out[k] = v;
+  }
+  return out;
+}
+
 function navigateToClassifiedSpaRoute(
   navigateFn: ReturnType<typeof useNavigate>,
   route: {
     segment: SpaRouteFirstSegment;
     pathname: string;
+    search: string;
     hash: string;
   },
 ): void {
   const hash = route.hash.replace(/^#/, "") || undefined;
+  const search = parseSpaRouteSearch(route.search);
   const segs = route.pathname.slice(1).split("/").filter(Boolean);
   switch (route.segment) {
     case "":
-      void navigateFn({ to: "/", search: {}, hash });
+      void navigateFn({ to: "/", search, hash });
       return;
     case "workspace":
     case "grid":
@@ -376,45 +396,45 @@ function navigateToClassifiedSpaRoute(
         void navigateFn({
           to: "/workspace/$workspace/$tab",
           params: {
-            workspace: decodeURIComponent(segs[1]),
-            tab: decodeURIComponent(segs[2]),
+            workspace: safeDecodeRouteSegment(segs[1]),
+            tab: safeDecodeRouteSegment(segs[2]),
           },
-          search: {},
+          search,
           hash,
         });
       } else if (segs.length === 2) {
         void navigateFn({
           to: "/workspace/$workspace",
-          params: { workspace: decodeURIComponent(segs[1]) },
-          search: {},
+          params: { workspace: safeDecodeRouteSegment(segs[1]) },
+          search,
           hash,
         });
       } else {
-        void navigateFn({ to: "/workspace", search: {}, hash });
+        void navigateFn({ to: "/workspace", search, hash });
       }
       return;
     case "plan":
       if (segs.length >= 2) {
         void navigateFn({
           to: "/plan/$id",
-          params: { id: decodeURIComponent(segs[1]) },
-          search: {},
+          params: { id: safeDecodeRouteSegment(segs[1]) },
+          search,
           hash,
         });
       } else {
-        void navigateFn({ to: "/", search: {}, hash });
+        void navigateFn({ to: "/", search, hash });
       }
       return;
     case "board":
       if (segs.length >= 2) {
         void navigateFn({
           to: "/board/$name",
-          params: { name: decodeURIComponent(segs[1]) },
-          search: {},
+          params: { name: safeDecodeRouteSegment(segs[1]) },
+          search,
           hash,
         });
       } else {
-        void navigateFn({ to: "/", search: {}, hash });
+        void navigateFn({ to: "/", search, hash });
       }
       return;
   }

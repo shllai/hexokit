@@ -16,7 +16,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
-import { matchGridChord } from "@/lib/grid-chords";
+import { matchGridChord, parseGridSurfaceKindFragment } from "@/lib/grid-chords";
 import { buildCanonicalGridUrl } from "@/lib/tab-ref";
 import {
   collectGridStacks,
@@ -77,16 +77,7 @@ export function GridWorkspacePage() {
 
   const surfaceFragment = useMemo(() => {
     const raw = (location.hash || "").replace(/^#/, "");
-    if (
-      raw.startsWith("sfc_") ||
-      raw === "terminal" ||
-      raw === "webview" ||
-      raw === "vscode" ||
-      raw === "gui" ||
-      raw === "tty" ||
-      raw === "web" ||
-      raw === "code"
-    ) {
+    if (raw.startsWith("sfc_") || parseGridSurfaceKindFragment(raw) !== null) {
       return raw;
     }
     return undefined;

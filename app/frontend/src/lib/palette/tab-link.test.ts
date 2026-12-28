@@ -242,4 +242,10 @@ describe("resolvePasteJumpAction", () => {
     expect(remotePane?.disabled).toBe(true);
     expect(remotePane?.description).toContain("@N");
   });
+
+  it("ignores Grid surface-only shorthand so resolveQueryAction does not render a broken disabled row", () => {
+    expect(
+      resolvePasteJumpAction(makeInput({ query: "alpha/sfc_01JH9999999999999999999999" })),
+    ).toBeNull();
+  });
 });

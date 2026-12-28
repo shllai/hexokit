@@ -4099,10 +4099,10 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
       expect(router.state.location.hash).toBe("webview");
     });
 
-    // Other same-origin SPA routes (/plan/..., /board/...) navigate in-app
+    // Other same-origin SPA routes (/plan/..., /board/...) navigate in-app preserving search params
     act(() => {
       dispatchTerminalLink({
-        uri: `${window.location.origin}/plan/a8be2eda5241`,
+        uri: `${window.location.origin}/plan/a8be2eda5241?settings=general`,
         mode: "internal",
         server: "",
         windowId: "",
@@ -4111,6 +4111,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/plan/a8be2eda5241");
+      expect(router.state.location.search).toMatchObject({ settings: "general" });
     });
 
     act(() => {

@@ -105,44 +105,48 @@ Both `validateGridWebviewUrl` (used by `GridWebviewSurface` on submit and stored
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `app/frontend/src/router.tsx` serves Grid workspaces/tabs at `/workspace`, `/workspace/$workspace`, and `/workspace/$workspace/$tab` ahead of `/$server`.
-- [ ] A-002 R2: `/grid`, `/grid/$workspace`, and `/grid/$workspace/$tab` redirect cleanly (`replace: true`) to `/workspace...` preserving search params and hash fragments.
-- [ ] A-003 R3: `GridWorkspacePage`, `useGlobalPaletteActions`, `app.tsx` paste-to-jump, and copy-link actions emit `/workspace/{ws}[/{tab_id}]` URLs and resolve `#<surface_id>` and `#terminal|#webview|#vscode|#gui` fragments.
-- [ ] A-004 R4: Go `tabaddr.FormatCanonicalGridURL`, `gridstore.ResolveTargetWithOrigin`, and `xk tab url` emit `<origin>/workspace/{ws}/{tab_id}[#<surface_id>]` while `tabaddr.ParseRef` parses canonical `/workspace/...`, legacy `/grid/...`, legacy 2-segment `/{ws}/{tab_id}`, and legacy numeric `/{ws}/{N}` URLs.
-- [ ] A-005 R5: TypeScript `tab-ref.ts` parses canonical `/workspace/...`, legacy `/grid/...`, legacy `/{ws}/{tab_id}`, and numeric `/{ws}/{N}` URLs and exports `buildCanonicalGridUrl`, `buildShortGridAddr`, and `gridRoutePath`.
-- [ ] A-006 R6: `web-url.ts` exports a single shared first-segment URL classifier (`spa-route` vs. `host-web-tile` vs. `external-web-tile`) consumed by both `GridWebviewSurface` (`validateGridWebviewUrl`) and terminal link classification/click routing (`terminal-links.ts`, `app.tsx`, `grid-terminal.tsx`).
+- [x] A-001 R1: `app/frontend/src/router.tsx` serves Grid workspaces/tabs at `/workspace`, `/workspace/$workspace`, and `/workspace/$workspace/$tab` ahead of `/$server`.
+- [x] A-002 R2: `/grid`, `/grid/$workspace`, and `/grid/$workspace/$tab` redirect cleanly (`replace: true`) to `/workspace...` preserving search params and hash fragments.
+- [x] A-003 R3: `GridWorkspacePage`, `useGlobalPaletteActions`, `app.tsx` paste-to-jump, and copy-link actions emit `/workspace/{ws}[/{tab_id}]` URLs and resolve `#<surface_id>` and `#terminal|#webview|#vscode|#gui` fragments.
+- [x] A-004 R4: Go `tabaddr.FormatCanonicalGridURL`, `gridstore.ResolveTargetWithOrigin`, and `xk tab url` emit `<origin>/workspace/{ws}/{tab_id}[#<surface_id>]` while `tabaddr.ParseRef` parses canonical `/workspace/...`, legacy `/grid/...`, legacy 2-segment `/{ws}/{tab_id}`, and legacy numeric `/{ws}/{N}` URLs.
+- [x] A-005 R5: TypeScript `tab-ref.ts` parses canonical `/workspace/...`, legacy `/grid/...`, legacy `/{ws}/{tab_id}`, and numeric `/{ws}/{N}` URLs and exports `buildCanonicalGridUrl`, `buildShortGridAddr`, and `gridRoutePath`.
+- [x] A-006 R6: `web-url.ts` exports a single shared first-segment URL classifier (`spa-route` vs. `host-web-tile` vs. `external-web-tile`) consumed by both `GridWebviewSurface` (`validateGridWebviewUrl`) and terminal link classification/click routing (`terminal-links.ts`, `app.tsx`, `grid-terminal.tsx`).
 
 ### Behavioral Correctness
 
-- [ ] A-007 R6: Plain-clicking a same-origin `/workspace/{ws}/{tab_id}`, `/grid/...`, `/plan/...`, `/board/...`, or `/` terminal link navigates in-app via TanStack Router and never attempts to open it inside a Web Tile.
-- [ ] A-008 R6: `GridWebviewSurface` blocks `/workspace`, `/workspace/...`, `/grid/...`, `/plan/...`, `/board/...`, `/`, and path-traversal attempts (e.g. `/present/../workspace/ws_1`) on both submit and stored render while permitting `/present/...`, `/proxy/...`, `/files/...`, `/api/plans/<id>/artifacts/...`, and cross-origin `http(s)://` URLs.
+- [x] A-007 R6: Plain-clicking a same-origin `/workspace/{ws}/{tab_id}`, `/grid/...`, `/plan/...`, `/board/...`, or `/` terminal link navigates in-app via TanStack Router and never attempts to open it inside a Web Tile.
+- [x] A-008 R6: `GridWebviewSurface` blocks `/workspace`, `/workspace/...`, `/grid/...`, `/plan/...`, `/board/...`, `/`, and path-traversal attempts (e.g. `/present/../workspace/ws_1`) on both submit and stored render while permitting `/present/...`, `/proxy/...`, `/files/...`, `/api/plans/<id>/artifacts/...`, and cross-origin `http(s)://` URLs.
 
 ### Scenario Coverage
 
-- [ ] A-009 R4: Go tests (`just test-backend`) pass covering `internal/tabaddr`, `internal/gridstore`, `cmd/xk` (`tab_url`), and `api` (`grid_store`).
-- [ ] A-010 R1: Frontend unit tests (`just test-frontend`) and typecheck/lint (`just lint`) pass covering `tab-ref`, `web-url`, `terminal-links`, `grid-workspace-page`, `grid-surface-view`, and `app`.
-- [ ] A-011 R2: Playwright E2E tests (`just test-e2e "grid-workspace"`) pass covering `/workspace/{ws}/{tab_id}`, `/grid*` redirects, webview self-embed blocking, and terminal link in-app navigation, with Constitution-compliant `Proves:`/`Steps:` JSDoc comments.
+- [x] A-009 R4: Go tests (`just test-backend`) pass covering `internal/tabaddr`, `internal/gridstore`, `cmd/xk` (`tab_url`), and `api` (`grid_store`).
+- [x] A-010 R1: Frontend unit tests (`just test-frontend`) and typecheck/lint (`just lint`) pass covering `tab-ref`, `web-url`, `terminal-links`, `grid-workspace-page`, `grid-surface-view`, and `app`.
+- [x] A-011 R2: Playwright E2E tests (`just test-e2e "grid-workspace"`) pass covering `/workspace/{ws}/{tab_id}`, `/grid*` redirects, webview self-embed blocking, and terminal link in-app navigation, with Constitution-compliant `Proves:`/`Steps:` JSDoc comments.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R4: Malformed 3-segment URLs with unknown prefixes, invalid ULIDs, backslashes, or encoded `..` traversal segments are rejected fail-closed in both Go `tabaddr.ParseRef` and frontend `web-url.ts` classification.
-- [ ] A-013 R5: Existing legacy tmux `parseTabRef` callers and tests remain 100% backward-compatible with unchanged `TabRef` shapes on non-Grid references.
+- [x] A-012 R4: Malformed 3-segment URLs with unknown prefixes, invalid ULIDs, backslashes, or encoded `..` traversal segments are rejected fail-closed in both Go `tabaddr.ParseRef` and frontend `web-url.ts` classification.
+- [x] A-013 R5: Existing legacy tmux `parseTabRef` callers and tests remain 100% backward-compatible with unchanged `TabRef` shapes on non-Grid references.
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: New code follows existing Go and TypeScript naming, type-narrowing (no unnecessary `as` casts), and error-handling conventions from `fab/project/code-quality.md`.
-- [ ] A-015 No unnecessary duplication: `GridWebviewSurface` and terminal link handlers delegate to the single shared first-segment classifier in `app/frontend/src/lib/web-url.ts`, and `grid-chords.ts` avoids divergent Grid URL parsing logic.
-- [ ] A-016 Comment hygiene: Comments state invariants and constraints without narrating code or citing change IDs / PR numbers.
+- [x] A-014 Pattern consistency: New code follows existing Go and TypeScript naming, type-narrowing (no unnecessary `as` casts), and error-handling conventions from `fab/project/code-quality.md`.
+- [x] A-015 No unnecessary duplication: `GridWebviewSurface` and terminal link handlers delegate to the single shared first-segment classifier in `app/frontend/src/lib/web-url.ts`, and `grid-chords.ts` avoids divergent Grid URL parsing logic.
+- [x] A-016 Comment hygiene: Comments state invariants and constraints without narrating code or citing change IDs / PR numbers.
 
 ### Security
 
-- [ ] A-017 R6: No recursive SPA self-embedding is possible in `GridWebviewSurface` or terminal link clicks via path normalization, percent-decoding, backslash, or scheme tricks.
+- [x] A-017 R6: No recursive SPA self-embedding is possible in `GridWebviewSurface` or terminal link clicks via path normalization, percent-decoding, backslash, or scheme tricks.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality and cleans up its superseded helpers/regexes in place without making other existing code redundant.
 
 ## Assumptions
 

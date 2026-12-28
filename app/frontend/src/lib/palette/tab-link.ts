@@ -164,7 +164,7 @@ export function resolvePasteJumpAction(input: ResolvePasteJumpInput): PaletteAct
   if (trimmed === "") return null;
 
   const ref = parseTabRef(trimmed);
-  if (!ref || ref.kind === "bare") return null;
+  if (!ref || ref.kind === "bare" || ref.isGrid) return null;
 
   const selfOriginSet = new Set<string>();
   const selfNameSet = new Set<string>();

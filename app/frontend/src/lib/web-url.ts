@@ -526,47 +526,7 @@ function asHostWebTileSegment(seg: string): "present" | "proxy" | "files" | null
   }
 }
 
-/**
- * Normalize and classify a same-origin pathname strictly by its first segment:
- * - Internal SPA routes (TanStack Router): `/`, `/workspace/...`, `/grid/...`, `/plan/...`, `/board/...`
- * - Host-served Web Tile content (Go handlers): `/present/...`, `/proxy/...`, `/files/...`, `/api/plans/<id>/artifacts/...`
- * - Everything else (including backslashes, `/api/*`, `/ws/*`, unknown roots): `same-origin-blocked`
- */
-export function classifySameOriginPath(
-  rawPathname: string,
-  origin = "http://localhost",
-): SameOriginPathClassification {
-  if (rawPathname.includes("\\")) {
-    return {
-      kind: "same-origin-blocked",
-      normalizedPath: rawPathname,
-      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
-    };
-  }
-  let normalizedPath: string;
-  try {
-    normalizedPath = new URL(rawPathname, origin).pathname;
-  } catch {
-    return {
-      kind: "same-origin-blocked",
-      normalizedPath: rawPathname,
-      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
-    };
-  }
-  try {
-    const decoded = decodeURIComponent(normalizedPath);
-    if (decoded.includes("\\")) {
-      return {
-        kind: "same-origin-blocked",
-        normalizedPath,
-        reason: GRID_WEBVIEW_SELF_EMBED_REASON,
-      };
-    }
-    normalizedPath = new URL(decoded, origin).pathname;
-  } catch {
-    // Keep URL-normalized pathname if percent-decoding fails
-  }
-
+function classifyNormalizedPath(normalizedPath: string): SameOriginPathClassification {
   if (normalizedPath === "/") {
     return { kind: "spa-route", segment: "", normalizedPath };
   }
@@ -606,6 +566,105 @@ export function classifySameOriginPath(
 }
 
 /**
+ * Normalize and classify a same-origin pathname strictly by its first segment:
+ * - Internal SPA routes (TanStack Router): `/`, `/workspace/...`, `/grid/...`, `/plan/...`, `/board/...`
+ * - Host-served Web Tile content (Go handlers): `/present/...`, `/proxy/...`, `/files/...`, `/api/plans/<id>/artifacts/...`
+ * - Everything else (including backslashes, malformed percent-encoding, decoded `//` host shifts,
+ *   `/api/*`, `/ws/*`, unknown roots): `same-origin-blocked`
+ */
+export function classifySameOriginPath(
+  rawPathname: string,
+  origin = "http://localhost",
+): SameOriginPathClassification {
+  if (
+    !rawPathname.startsWith("/") ||
+    rawPathname.startsWith("//") ||
+    rawPathname.includes("\\")
+  ) {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawPathname,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+
+  let expectedOrigin: string;
+  let rawUrl: URL;
+  try {
+    expectedOrigin = new URL(origin).origin;
+    rawUrl = new URL(rawPathname, expectedOrigin);
+  } catch {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawPathname,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+  if (rawUrl.origin !== expectedOrigin) {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawPathname,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+
+  const rawNormPath = rawUrl.pathname;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawNormPath);
+  } catch {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawNormPath,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+  if (!decoded.startsWith("/") || decoded.startsWith("//") || decoded.includes("\\")) {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawNormPath,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+
+  let decodedUrl: URL;
+  try {
+    decodedUrl = new URL(decoded, expectedOrigin);
+  } catch {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawNormPath,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+  if (decodedUrl.origin !== expectedOrigin) {
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawNormPath,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+
+  const rawClass = classifyNormalizedPath(rawNormPath);
+  const decodedClass = classifyNormalizedPath(decodedUrl.pathname);
+
+  // Require both raw and percent-decoded normalized paths to pass the host-served
+  // content allowlist so encoded prefix/traversal tricks cannot smuggle an SPA path.
+  if (decodedClass.kind === "host-web-tile") {
+    if (rawClass.kind === "host-web-tile") {
+      return decodedClass;
+    }
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: decodedUrl.pathname,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
+  }
+
+  return decodedClass;
+}
+
+/**
  * Single shared first-segment URL classifier for Router vs. Web Tile routing
  * (used by both `GridWebviewSurface` and terminal link clicks).
  */
@@ -618,6 +677,15 @@ export function classifyUrlTarget(
     return {
       kind: "invalid",
       reason: "Enter an http://, https://, or root-relative / path",
+    };
+  }
+
+  // Reject backslashes in authority/path BEFORE WHATWG `new URL()` normalizes `\` to `/`.
+  const beforeQueryHash = trimmed.split(/[?#]/, 1)[0];
+  if (beforeQueryHash.includes("\\")) {
+    return {
+      kind: "invalid",
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
     };
   }
 
@@ -653,6 +721,10 @@ export function classifyUrlTarget(
     parsed = new URL(trimmed, primaryOrigin);
   } catch {
     return { kind: "invalid", reason: "Invalid URL" };
+  }
+
+  if (trimmed.startsWith("/") && parsed.origin !== primaryOrigin) {
+    return { kind: "invalid", reason: GRID_WEBVIEW_SELF_EMBED_REASON };
   }
 
   const isSameOrigin = trimmed.startsWith("/") || selfOriginSet.has(parsed.origin);

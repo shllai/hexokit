@@ -718,10 +718,17 @@ describe("first-segment Router vs Web Tile URL classification", () => {
     );
   });
 
-  it("rejects traversal, backslashes, non-allowlisted same-origin paths, and unsafe schemes", () => {
+  it("rejects traversal, backslashes, decoded // host shifts, malformed percent-encoding, non-allowlisted same-origin paths, and unsafe schemes", () => {
     expect(classifySameOriginPath("/present/../workspace/alpha").kind).toBe("spa-route");
     expect(classifySameOriginPath("/present/%2e%2e/workspace/alpha").kind).toBe("spa-route");
     expect(classifySameOriginPath("/present/..\\workspace/alpha").kind).toBe("same-origin-blocked");
+    expect(classifySameOriginPath("/%2fx/present/doc.html").kind).toBe("same-origin-blocked");
+    expect(classifySameOriginPath("/present/%ZZ%2e%2e/workspace/alpha").kind).toBe(
+      "same-origin-blocked",
+    );
+    expect(classifySameOriginPath("/workspace/..%2fpresent/doc.html").kind).toBe(
+      "same-origin-blocked",
+    );
     expect(classifySameOriginPath("/api/servers").kind).toBe("same-origin-blocked");
     expect(classifySameOriginPath("/present").kind).toBe("same-origin-blocked");
 
@@ -729,6 +736,12 @@ describe("first-segment Router vs Web Tile URL classification", () => {
       "/present/../workspace/alpha",
       "/present/%2e%2e/grid/alpha",
       "/present/..\\workspace/alpha",
+      "/present/foo\\bar",
+      "/\\evil.example/present/doc.html",
+      "/%2fx/present/doc.html",
+      `${SELF_ORIGIN}/%2fx/present/doc.html`,
+      "/present/%ZZ%2e%2e/workspace/alpha",
+      "/workspace/..%2fpresent/doc.html",
       "/api/servers",
       "/ws/grid/terminals",
       "javascript:alert(1)",

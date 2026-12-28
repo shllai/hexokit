@@ -1,3 +1,10 @@
+import {
+  isValidGridWorkspaceSeg,
+  parseTabRef,
+  tabRefFragment,
+} from "@/lib/tab-ref";
+import type { SurfaceKind } from "@/types/grid";
+
 export type GridChordAction =
   | "focus-prev-stack"
   | "focus-next-stack"
@@ -89,16 +96,33 @@ export function matchGridChord(
   return null;
 }
 
-import {
-  isValidGridWorkspaceSeg,
-  parseTabRef,
-  tabRefFragment,
-} from "@/lib/tab-ref";
-
 export interface ParsedGridRef {
   workspace: string;
   tab?: string;
   fragment?: string;
+}
+
+/**
+ * Map a Grid surface-kind URL fragment (`terminal|webview|vscode|gui` or legacy
+ * aliases `tty|web|code`, with or without leading `#`) to a `SurfaceKind`.
+ */
+export function parseGridSurfaceKindFragment(raw: string): SurfaceKind | null {
+  const frag = raw.replace(/^#/, "");
+  switch (frag) {
+    case "terminal":
+    case "tty":
+      return "terminal";
+    case "webview":
+    case "web":
+      return "webview";
+    case "vscode":
+    case "code":
+      return "vscode";
+    case "gui":
+      return "gui";
+    default:
+      return null;
+  }
 }
 
 const GRID_PREFIXED_WORKSPACE_ONLY_RE =
