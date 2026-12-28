@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,13 +34,14 @@ stage_metrics:
     apply: {started_at: "2026-12-28T04:31:47Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-28T04:35:04Z", first_started_at: "2026-12-28T03:45:29Z", active_s: 2207}
     review: {started_at: "2026-12-28T04:35:04Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-28T04:37:22Z", first_started_at: "2026-12-28T04:18:59Z", active_s: 906}
     hydrate: {started_at: "2026-12-28T04:37:22Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T04:40:31Z", first_started_at: "2026-12-28T04:37:22Z", active_s: 189}
-    ship: {started_at: "2026-12-28T04:40:31Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T04:40:31Z"}
-prs: []
+    ship: {started_at: "2026-12-28T04:40:31Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T04:48:13Z", first_started_at: "2026-12-28T04:40:31Z", active_s: 462}
+prs:
+    - https://github.com/shllai/hexokit/pull/1558
 base_branch: grid
 true_impact:
-    added: 2637
-    deleted: 201
-    net: 2436
+    added: 2701
+    deleted: 206
+    net: 2495
     excluding:
         added: 2161
         deleted: 201
@@ -49,9 +50,9 @@ true_impact:
         added: 881
         deleted: 16
         net: 865
-    computed_at: "2026-12-28T04:40:31Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-28T04:48:13Z"
+    computed_at_stage: ship
 summary: Decouple GridTerminal canvas painting from React re-renders with debounced AccessibleTextLayer, focused-only high stream priority, auto software-GL Canvas2D fallback, GridWebviewSurface self-embed guard, and hexomuxd workspace-delete/E2E teardown
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-28T04:40:31Z
+last_updated: 2026-12-28T04:48:13Z
