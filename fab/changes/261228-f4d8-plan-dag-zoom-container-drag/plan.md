@@ -89,36 +89,40 @@ Existing unit, e2e, and demo tests that selected a container by clicking `contai
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Wheel zoom anchors at the mouse cursor relative to `viewportRef` (`(mx - x) / scale` preserved before and after zoom) and `+`/`−` zoom buttons anchor at the viewport center
-- [ ] A-002 R2: `dag-viewport` uses a native `{ passive: false }` `wheel` listener that normalizes `deltaMode` (pixel/line/page), clamps delta, calls `preventDefault()` when zooming, and applies smooth delta-proportional exponential scaling (`Math.exp(-clampedDelta * k)`)
-- [ ] A-003 R3: Outer `container-frame-${key}` is `pointer-events-none` with no `data-dag-interactive` or `onClick`, allowing smooth canvas drag-panning from inside a container body without selecting the container, while `container-header-${key}` carries `pointer-events-auto`, `data-dag-interactive="true"`, `role="button"`, `tabIndex={0}`, `cursor-pointer`, `aria-label`, `onClick`, and `onKeyDown`
+- [x] A-001 R1: Wheel zoom anchors at the mouse cursor relative to `viewportRef` (`(mx - x) / scale` preserved before and after zoom) and `+`/`−` zoom buttons anchor at the viewport center — verified in `dag-canvas.tsx` (`zoomViewportAt`, `zoomByButton`, `onWheel`), `dag-canvas.test.tsx`, and `plan-dag.spec.ts`
+- [x] A-002 R2: `dag-viewport` uses a native `{ passive: false }` `wheel` listener that normalizes `deltaMode` (pixel/line/page), clamps delta, calls `preventDefault()` when zooming, and applies smooth delta-proportional exponential scaling (`Math.exp(-clampedDelta * k)`) — verified in `dag-canvas.tsx` and `dag-canvas.test.tsx`
+- [x] A-003 R3: Outer `container-frame-${key}` is `pointer-events-none` with no `data-dag-interactive` or `onClick`, allowing smooth canvas drag-panning from inside a container body without selecting the container, while `container-header-${key}` carries `pointer-events-auto`, `data-dag-interactive="true"`, `role="button"`, `tabIndex={0}`, `cursor-pointer`, `aria-label`, `onClick`, and `onKeyDown` — verified in `dag-canvas.tsx`, `dag-canvas.test.tsx`, and `plan-dag.spec.ts`
 
 ### Behavioral Correctness
 
-- [ ] A-004 R2: Small trackpad wheel/pinch deltas (e.g., `deltaY = ±4`) produce gentle, bounded scale steps well below `±6%` instead of fixed `±0.06` jumps
-- [ ] A-005 R3: Existing container visibility/opacity/text assertions on `container-frame-SHL-9` remain intact while container selection tests target `container-header-SHL-9`
+- [x] A-004 R2: Small trackpad wheel/pinch deltas (e.g., `deltaY = ±4`) produce gentle, bounded scale steps well below `±6%` instead of fixed `±0.06` jumps — verified in `dag-canvas.test.tsx` and `plan-dag.spec.ts`
+- [x] A-005 R3: Existing container visibility/opacity/text assertions on `container-frame-SHL-9` remain intact while container selection tests target `container-header-SHL-9` — verified across `plan-page.test.tsx`, `plan-dag.spec.ts`, and `plan-dag.demo.ts`
 
 ### Scenario Coverage
 
-- [ ] A-006 R4: `app/frontend/src/components/plan/dag-canvas.test.tsx` and `app/frontend/src/components/plan/plan-page.test.tsx` pass via `just test-frontend`
-- [ ] A-007 R4: `app/frontend/tests/e2e/plan-dag.spec.ts` passes via `just test-e2e plan-dag`, including the new zoom/pan/container-drag Playwright test with valid JSDoc **Proves:** and **Steps:** intent comments
-- [ ] A-008 R4: `just demo plan-dag-zoom-pan --before --desktop-only` succeeds and produces Before/After desktop recordings
+- [x] A-006 R4: `app/frontend/src/components/plan/dag-canvas.test.tsx` and `app/frontend/src/components/plan/plan-page.test.tsx` pass via `just test-frontend` — 26/26 passed (`tsc --noEmit && vite build` clean)
+- [x] A-007 R4: `app/frontend/tests/e2e/plan-dag.spec.ts` passes via `just test-e2e plan-dag`, including the new zoom/pan/container-drag Playwright test with valid JSDoc **Proves:** and **Steps:** intent comments — all 17 tests passed via `just test-e2e tests/e2e/plan-dag.spec.ts`
+- [x] A-008 R4: `just demo plan-dag-zoom-pan --before --desktop-only` succeeds and produces Before/After desktop recordings — `.demo/plan-dag-zoom-pan-before-desktop.webm` (7.1M) and `.demo/plan-dag-zoom-pan-after-desktop.webm` (7.7M)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-009 R1: Wheel zoom at `MIN_SCALE` (`0.45`) or `MAX_SCALE` (`1.5`) boundary clamps cleanly without drifting `pan` coordinates
-- [ ] A-010 R2: Zero `deltaY` wheel events do not alter transform or call `preventDefault()`, and non-primary pointer buttons (`e.button !== 0`) do not initiate drag pan
+- [x] A-009 R1: Wheel zoom at `MIN_SCALE` (`0.45`) or `MAX_SCALE` (`1.5`) boundary clamps cleanly without drifting `pan` coordinates — verified in `dag-canvas.test.tsx`
+- [x] A-010 R2: Zero `deltaY` wheel events do not alter transform or call `preventDefault()`, and non-primary pointer buttons (`e.button !== 0`) do not initiate drag pan — verified in `dag-canvas.test.tsx`
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: New helpers, constants, and tests follow existing frontend TypeScript/React/Vitest/Playwright patterns with no magic numbers or unguarded type assertions
-- [ ] A-012 No unnecessary duplication: Shared `zoomViewportAt` helper drives both wheel zoom and `+`/`−` button zoom; comments state only non-obvious contracts/invariants per `fab/project/code-quality.md`
+- [x] A-011 Pattern consistency: New helpers, constants, and tests follow existing frontend TypeScript/React/Vitest/Playwright patterns with no magic numbers or unguarded type assertions — verified in diff review
+- [x] A-012 No unnecessary duplication: Shared `zoomViewportAt` helper drives both wheel zoom and `+`/`−` button zoom; comments state only non-obvious contracts/invariants per `fab/project/code-quality.md` — verified in diff review
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change replaces the old React `onWheel` handler and moves container interactivity to the title bar without leaving redundant code.
 
 ## Assumptions
 
