@@ -588,8 +588,8 @@ describe("PlanPage", () => {
     expect(within(inspector).queryByTestId("inspector-answer-form")).toBeNull();
     expect(within(inspector).getByRole("button", { name: "↺ Retry → Ready" })).toBeInTheDocument();
 
-    // Select CONTAINER SHL-9 -> shows Sub-Issues, omits leaf Ready/Backlog/Cancel/Answer
-    fireEvent.click(screen.getByTestId("container-frame-SHL-9"));
+    // Select CONTAINER SHL-9 via its title bar -> shows Sub-Issues, omits leaf Ready/Backlog/Cancel/Answer
+    fireEvent.click(screen.getByTestId("container-header-SHL-9"));
     expect(within(inspector).getByText("Sub-Issues (1/2 Done)")).toBeInTheDocument();
     expect(within(inspector).queryByTestId("inspector-answer-form")).toBeNull();
     fireEvent.click(within(inspector).getByTestId("inspector-more-actions-btn"));

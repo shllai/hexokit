@@ -376,8 +376,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(drawer).toBeHidden();
     await expect(page.getByTestId("plan-header-needs-you")).toHaveText("Needs You (2)");
 
-    // 4. CONTAINER SHL-9 shows sub-issues and omits leaf Cancel in ⋯ More actions
-    await page.getByTestId("container-frame-SHL-9").click();
+    // 4. CONTAINER SHL-9 title bar selects container, shows sub-issues, and omits leaf Cancel in ⋯ More actions
+    await page.getByTestId("container-header-SHL-9").click();
     await expect(inspector).toContainText("Sub-Issues (1/2 Done)");
     await inspector.getByTestId("inspector-more-actions-btn").click();
     await expect(
@@ -897,6 +897,123 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       window.localStorage.getItem("hexokit-plan-inspector-width"),
     );
     expect(storedAfterReset).toBe("342");
+  });
+
+  /**
+   * Proves: desktop `DagCanvas` anchors wheel zoom at the cursor, scales
+   * smoothly and gently on small trackpad wheel deltas, anchors `+`/`−` button
+   * zoom at the viewport center, allows drag-panning from inside a `CONTAINER`
+   * frame body without selecting it, and restricts container selection to its
+   * title bar (`container-header-SHL-9`).
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` at `1280x800` and read initial `dag-canvas`
+   *    transform `(x, y, scale)` and `dag-viewport` bounds.
+   * 2. Move the mouse to an off-origin point inside `dag-viewport` and fire a
+   *    small trackpad wheel event (`deltaY = -4`); assert scale increases by
+   *    far less than 6% and the world coordinate under the cursor stays pinned.
+   * 3. Fire a larger wheel zoom-in (`deltaY = -80`) at the same cursor point
+   *    and verify the world coordinate under the cursor remains pinned while
+   *    pan shifts away from top-left; click `+` and verify viewport center stays
+   *    pinned.
+   * 4. Compute an empty interior point inside `container-frame-SHL-9` (below
+   *    `container-header-SHL-9` and outside child cards), drag 70px right and
+   *    35px down, and verify `dag-canvas` pans without selecting `SHL-9`.
+   * 5. Click `container-header-SHL-9` and verify the Issue Inspector opens
+   *    `SHL-9` (`Sub-Issues (1/2 Done)`).
+   */
+  test("anchors wheel/button zoom smoothly and allows dragging from container body while selecting via title bar", async ({
+    page,
+  }) => {
+    await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const viewport = page.getByTestId("dag-viewport");
+    const canvas = page.getByTestId("dag-canvas");
+    const containerFrame = page.getByTestId("container-frame-SHL-9");
+    const containerHeader = page.getByTestId("container-header-SHL-9");
+    const inspector = page.getByTestId("issue-inspector");
+    await expect(containerFrame).toBeVisible({ timeout: 10_000 });
+
+    const readTransform = () =>
+      canvas.evaluate((el) => {
+        const raw = (el as HTMLElement).style.transform;
+        const m = raw.match(/translate\(([-\d.eE]+)px,\s*([-\d.eE]+)px\)\s*scale\(([-\d.eE]+)\)/);
+        if (!m) throw new Error(`Unexpected transform: ${raw}`);
+        return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
+      });
+
+    const vpBox = await viewport.boundingBox();
+    expect(vpBox).not.toBeNull();
+
+    // 1–2. Small trackpad wheel tick at off-origin cursor keeps world point pinned with gentle scale step
+    const before = await readTransform();
+    const anchorX = vpBox!.x + vpBox!.width * 0.68;
+    const anchorY = vpBox!.y + vpBox!.height * 0.62;
+    const mx = anchorX - vpBox!.x;
+    const my = anchorY - vpBox!.y;
+    const worldBeforeX = (mx - before.x) / before.scale;
+    const worldBeforeY = (my - before.y) / before.scale;
+
+    await page.mouse.move(anchorX, anchorY);
+    await page.mouse.wheel(0, -4);
+
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(before.scale);
+    const afterSmall = await readTransform();
+    expect(afterSmall.scale - before.scale).toBeLessThan(0.015);
+    expect(Math.abs((mx - afterSmall.x) / afterSmall.scale - worldBeforeX)).toBeLessThan(0.5);
+    expect(Math.abs((my - afterSmall.y) / afterSmall.scale - worldBeforeY)).toBeLessThan(0.5);
+
+    // 3. Larger wheel zoom keeps the same world point pinned and updates pan away from (0,0)
+    await page.mouse.wheel(0, -80);
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterSmall.scale + 0.04);
+    const afterBig = await readTransform();
+    expect(Math.abs(afterBig.x - before.x)).toBeGreaterThan(5);
+    expect(Math.abs((mx - afterBig.x) / afterBig.scale - worldBeforeX)).toBeLessThan(0.5);
+    expect(Math.abs((my - afterBig.y) / afterBig.scale - worldBeforeY)).toBeLessThan(0.5);
+
+    // + zoom button anchors around viewport center
+    const cx = vpBox!.width / 2;
+    const cy = vpBox!.height / 2;
+    const centerWorldX = (cx - afterBig.x) / afterBig.scale;
+    const centerWorldY = (cy - afterBig.y) / afterBig.scale;
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterBig.scale + 0.05);
+    const afterBtn = await readTransform();
+    expect(Math.abs((cx - afterBtn.x) / afterBtn.scale - centerWorldX)).toBeLessThan(0.5);
+    expect(Math.abs((cy - afterBtn.y) / afterBtn.scale - centerWorldY)).toBeLessThan(0.5);
+
+    // 4. Drag inside empty container body pans the canvas without selecting SHL-9
+    await page.getByRole("button", { name: "Fit DAG" }).click();
+    await page.getByTestId("dag-node-SHL-22").click();
+    await expect(inspector).toContainText("SHL-22");
+
+    const frameBox = await containerFrame.boundingBox();
+    const headerBox = await containerHeader.boundingBox();
+    expect(frameBox).not.toBeNull();
+    expect(headerBox).not.toBeNull();
+
+    // Pick a point inside container-frame-SHL-9's bottom interior band (below child cards & header)
+    const bodyX = frameBox!.x + frameBox!.width * 0.5;
+    const bodyY = frameBox!.y + frameBox!.height - 4;
+    expect(bodyY).toBeGreaterThan(headerBox!.y + headerBox!.height);
+
+    const beforeDrag = await readTransform();
+    await page.mouse.move(bodyX, bodyY);
+    await page.mouse.down();
+    await page.mouse.move(bodyX + 70, bodyY + 35, { steps: 6 });
+    await page.mouse.up();
+
+    const afterDrag = await readTransform();
+    expect(Math.abs(afterDrag.x - (beforeDrag.x + 70))).toBeLessThan(3);
+    expect(Math.abs(afterDrag.y - (beforeDrag.y + 35))).toBeLessThan(3);
+    // Inspector remains on SHL-22 — dragging container body did NOT select SHL-9
+    await expect(inspector).toContainText("SHL-22");
+    await expect(inspector).not.toContainText("Sub-Issues (1/2 Done)");
+
+    // 5. Clicking the container title bar selects SHL-9
+    await containerHeader.click();
+    await expect(inspector).toContainText("Sub-Issues (1/2 Done)");
   });
 });
 
