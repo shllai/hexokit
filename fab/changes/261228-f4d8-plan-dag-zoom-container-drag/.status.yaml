@@ -8,8 +8,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -32,24 +32,25 @@ stage_metrics:
     intake: {started_at: "2026-12-28T03:52:24Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-28T03:54:40Z", first_started_at: "2026-12-28T03:52:24Z", active_s: 117}
     apply: {started_at: "2026-12-28T03:54:40Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T04:13:36Z", first_started_at: "2026-12-28T03:54:40Z", active_s: 1136}
     review: {started_at: "2026-12-28T04:13:36Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T04:15:12Z", first_started_at: "2026-12-28T04:13:36Z", active_s: 96}
-    hydrate: {started_at: "2026-12-28T04:15:12Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T04:15:12Z"}
+    hydrate: {started_at: "2026-12-28T04:15:12Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-28T04:16:06Z", first_started_at: "2026-12-28T04:15:12Z", active_s: 54}
+    ship: {started_at: "2026-12-28T04:16:06Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-28T04:16:06Z"}
 prs: []
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 1001
+    deleted: 70
+    net: 931
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 691
+        deleted: 70
+        net: 621
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-28T04:13:36Z"
-    computed_at_stage: apply
+        added: 119
+        deleted: 2
+        net: 117
+    computed_at: "2026-12-28T04:16:06Z"
+    computed_at_stage: hydrate
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-28T04:15:12Z
+last_updated: 2026-12-28T04:16:06Z
