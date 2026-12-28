@@ -28,3 +28,4 @@
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-28T23:08:25Z"}
 {"action":"start","cli":"pi","effort":"low","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-3.8-flash","run":"01d305bc","rung":"pane","stage":"ship","ts":"2026-12-28T23:09:46Z"}
 {"action":"exit","driver":"git-pr","duration_s":232,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-28T23:12:17Z"}
+{"action":"end","cli":"pi","duration_s":178,"effort":"low","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-3.8-flash","run":"01d305bc","rung":"pane","stage":"ship","state":"done","ts":"2026-12-28T23:12:44Z"}
