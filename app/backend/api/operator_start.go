@@ -171,7 +171,7 @@ func operatorStartDir(ctx context.Context, sess []sessions.ProjectSession, windo
 // POST /api/operator/start → 202 {"windowId","server":"rk-daemon"} | 400 {"error"} | 409 {code:operator_exists,windowId,server:"rk-daemon"} | 500/502/504 {"error"}
 func (s *Server) handleOperatorStart(w http.ResponseWriter, r *http.Request) {
 	subjectServer := serverFromRequest(r)
-	hostServer := daemon.ServerSocket
+	hostServer := daemon.ActiveServerSocket()
 
 	hostSess, err := s.sessions.FetchSessions(r.Context(), hostServer)
 	if err != nil {

@@ -171,8 +171,8 @@ func (s *Server) chartRepoRoot(ctx context.Context, server string, project linea
 // killed.
 func (s *Server) spawnPlanTab(ctx context.Context, server string, g *linear.PlanGraph, issue linear.Issue, body planChartBody) (planChartResponse, error) {
 	var none planChartResponse
-	if server == daemonServerName {
-		return none, planErrorf(http.StatusForbidden, "%s", daemonCreateForbiddenMsg)
+	if server == activeDaemonServerName() {
+		return none, planErrorf(http.StatusForbidden, "%s", daemonCreateForbiddenMessage(server))
 	}
 	session, err := s.chartSession(ctx, server, body.Session)
 	if err != nil {

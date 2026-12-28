@@ -117,3 +117,32 @@ func TestAMissingBinaryIsNeverMemoized(t *testing.T) {
 		t.Fatal("a gh that appeared on PATH must be seen immediately")
 	}
 }
+
+func TestTokenPriorityAndFallback(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "env-gh-token")
+	t.Setenv("GH_TOKEN", "secondary-token")
+	if got := Token(context.Background()); got != "env-gh-token" {
+		t.Errorf("Token() = %q, want env-gh-token", got)
+	}
+
+	t.Setenv("GITHUB_TOKEN", "")
+	if got := Token(context.Background()); got != "secondary-token" {
+		t.Errorf("Token() = %q, want secondary-token", got)
+	}
+
+	t.Setenv("GH_TOKEN", "")
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho cli-token\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	if got := Token(context.Background()); got != "cli-token" {
+		t.Errorf("Token() from gh auth token = %q, want cli-token", got)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	if got := Token(context.Background()); got != "" {
+		t.Errorf("Token() with no env/gh = %q, want empty", got)
+	}
+}

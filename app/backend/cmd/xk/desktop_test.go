@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/desktop"
 
 	"github.com/spf13/cobra"
@@ -1113,5 +1114,46 @@ func TestDesktopDarwinUnsetDisplayUnchanged(t *testing.T) {
 	}
 	if assetHits != 1 {
 		t.Errorf("asset downloads = %d, want 1", assetHits)
+	}
+}
+
+func TestDesktopStatusGridHintsUseXkGrid(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{
+		  "tag_name": "v4.1.0-grid.2",
+		  "draft": false,
+		  "prerelease": true,
+		  "assets": [{"name": "hexokit-grid-desktop-4.1.0-grid.2-arm64.dmg", "browser_download_url": "https://example.invalid/grid.dmg"}]
+		}]`))
+	}))
+	defer srv.Close()
+
+	withDesktopStub(t, srv, desktopFakeRunner(t, "", false))
+	dir := t.TempDir()
+
+	stdout, _, err := execDesktop(t, "desktop", "status", "--path", dir)
+	if err != nil {
+		t.Fatalf("grid status (not installed): %v", err)
+	}
+	if !strings.Contains(stdout, "Run 'xk-grid desktop install' to install.") {
+		t.Errorf("not-installed stdout = %q, want xk-grid install hint", stdout)
+	}
+
+	gridContents := filepath.Join(dir, "HexoKit Grid.app", "Contents")
+	if err := os.MkdirAll(gridContents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gridContents, "Info.plist"), []byte("fake"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withDesktopStub(t, srv, desktopFakeRunner(t, "4.1.0-grid.1", false))
+	stdout, _, err = execDesktop(t, "desktop", "status", "--path", dir)
+	if err != nil {
+		t.Fatalf("grid status (update available): %v", err)
+	}
+	if !strings.Contains(stdout, "Update available — run 'xk-grid desktop update'.") {
+		t.Errorf("update-available stdout = %q, want xk-grid update hint", stdout)
 	}
 }

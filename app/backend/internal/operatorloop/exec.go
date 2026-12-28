@@ -595,7 +595,8 @@ func isDaemonHostTMUX(originalTMUX, server string) bool {
 	if sock == "" {
 		return false
 	}
-	return filepath.Base(sock) == daemon.ServerSocket && operator.ServerLabel(server) != daemon.ServerSocket
+	hostSock := daemon.ActiveServerSocket()
+	return filepath.Base(sock) == hostSock && operator.ServerLabel(server) != hostSock
 }
 
 // launcherEnv is the launcher's environment: the wrapper's, with $TMUX
@@ -637,7 +638,7 @@ func formatExecHeader(opts ExecOptions, originalTMUX, cwd, tail string) string {
 	var line string
 	if isDaemonHostTMUX(originalTMUX, opts.Server) {
 		line = fmt.Sprintf("%s server=%s run=%s host=%s tmux=%s cwd=%s %s",
-			headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, daemon.ServerSocket, shown, cwd, tail)
+			headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, daemon.ActiveServerSocket(), shown, cwd, tail)
 	} else {
 		line = fmt.Sprintf("%s server=%s run=%s tmux=%s cwd=%s %s",
 			headerPrefix, operator.ServerLabel(opts.Server), opts.RunID, shown, cwd, tail)

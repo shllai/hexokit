@@ -577,3 +577,15 @@ func TestEphemeralServers_markedLiveServerListedSorted(t *testing.T) {
 		t.Errorf("EphemeralServers = %v, want %q gone after unset", got, server)
 	}
 }
+
+func TestClassifyReap_SymmetricDaemonProtection(t *testing.T) {
+	for _, srv := range []string{"rk-daemon", "rk-grid-daemon"} {
+		ephem := map[string]bool{srv: true}
+		if got := classifyReap(srv, "rk", ephem, nil, true); got != ReapActionSkip {
+			t.Errorf("classifyReap(%q) = %v, want ReapActionSkip", srv, got)
+		}
+		if probeNeeded(srv, "rk", ephem, nil) {
+			t.Errorf("probeNeeded(%q) = true, want false", srv)
+		}
+	}
+}

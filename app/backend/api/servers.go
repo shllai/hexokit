@@ -11,31 +11,29 @@ import (
 	"sort"
 	"sync"
 
+	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
 	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 )
 
-// daemonServerName is the tmux server name of the live production daemon
-// (mirrors internal/daemon.ServerSocket, kept as a local literal to avoid a
-// new import edge for one string — the same trade-off internal/tmux's
-// productionDaemonServer makes). Protected by derivation; the protect toggle
-// endpoint rejects it.
-const daemonServerName = "rk-daemon"
+func activeDaemonServerName() string {
+	return daemon.ActiveServerSocket()
+}
 
-// daemonCreateForbiddenMsg is the 403 error message returned when a user-facing
-// creation mutation targets the rk-daemon system workspace.
-const daemonCreateForbiddenMsg = daemonServerName + " is the system workspace — create or switch to a regular workspace to add groups or tabs"
+func daemonCreateForbiddenMessage(server string) string {
+	return server + " is the system workspace — create or switch to a regular workspace to add groups or tabs"
+}
 
 // rejectDaemonWorkspaceCreate refuses user-facing group/tab/workspace creation
-// targeting the rk-daemon system server with 403 Forbidden. Returns true when
+// targeting the daemon system server with 403 Forbidden. Returns true when
 // rejected so callers can return immediately before any tmux or state mutation.
 func rejectDaemonWorkspaceCreate(w http.ResponseWriter, server string) bool {
-	if server != daemonServerName {
+	if server != activeDaemonServerName() {
 		return false
 	}
-	writeError(w, http.StatusForbidden, daemonCreateForbiddenMsg)
+	writeError(w, http.StatusForbidden, daemonCreateForbiddenMessage(server))
 	return true
 }
 
@@ -142,6 +140,7 @@ func (s *Server) handleServersList(w http.ResponseWriter, r *http.Request) {
 				s.logger.Warn("servers: ReadServerMarks failed", "server", name, "err", merr)
 				marks = tmux.ServerMarks{}
 			}
+			daemonSock := activeDaemonServerName()
 			mu.Lock()
 			counts[name] = n
 			windowCounts[name] = windows
@@ -149,8 +148,8 @@ func (s *Server) handleServersList(w http.ResponseWriter, r *http.Request) {
 			paths[name] = path
 			ranks[name] = marks.Rank
 			ephemeral[name] = marks.Ephemeral
-			protected[name] = marks.Protected || name == daemonServerName
-			managed[name] = marks.Managed || name == daemonServerName
+			protected[name] = marks.Protected || name == daemonSock
+			managed[name] = marks.Managed || name == daemonSock
 			agentPresets[name] = marks.AgentPreset
 			mu.Unlock()
 		}(name)
@@ -342,7 +341,7 @@ func (s *Server) handleServerKill(w http.ResponseWriter, r *http.Request) {
 		// The restart alternative applies only to the daemon; an
 		// option-marked server's alternatives are unmark or force.
 		msg := body.Name + " is protected (" + tmux.ProtectedOption + "). Unprotect it first, or pass force to kill anyway."
-		if body.Name == daemonServerName {
+		if body.Name == activeDaemonServerName() {
 			msg = body.Name + " is protected — it hosts the HexoKit daemon. Use Restart (POST /api/restart) instead, or pass force to kill anyway."
 		}
 		writeJSON(w, http.StatusConflict, map[string]interface{}{
@@ -396,8 +395,8 @@ func (s *Server) handleServerProtect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.Name == daemonServerName {
-		writeError(w, http.StatusBadRequest, daemonServerName+" is protected by derivation — its protection is not togglable")
+	if body.Name == activeDaemonServerName() {
+		writeError(w, http.StatusBadRequest, body.Name+" is protected by derivation — its protection is not togglable")
 		return
 	}
 

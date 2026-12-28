@@ -278,7 +278,7 @@ func (s *Server) handleOperatorActivityAll(w http.ResponseWriter, r *http.Reques
 	sort.Strings(candidateScopes)
 
 	var leadRows []activityRow
-	if wins, err := s.listRunWindows(r.Context(), daemon.ServerSocket); err == nil && len(wins) > 0 {
+	if wins, err := s.listRunWindows(r.Context(), daemon.ActiveServerSocket()); err == nil && len(wins) > 0 {
 		for _, win := range wins {
 			srv := win.Workspace
 			rDir := runsDirFor(srv)
@@ -360,12 +360,13 @@ func listCronServerSlugs(dir string) ([]string, error) {
 }
 
 func (s *Server) activityRunWindows(ctx context.Context, server, runsDir string) []tmux.RunWindow {
-	if wins, err := s.listRunWindows(ctx, daemon.ServerSocket); err == nil {
+	hostServer := daemon.ActiveServerSocket()
+	if wins, err := s.listRunWindows(ctx, hostServer); err == nil {
 		if matched := filterRunWindowsForServer(wins, server, runsDir); len(matched) > 0 {
 			return matched
 		}
 	}
-	if server != daemon.ServerSocket {
+	if server != hostServer {
 		if wins, err := s.listRunWindows(ctx, server); err == nil {
 			if matched := filterRunWindowsForServer(wins, server, runsDir); len(matched) > 0 {
 				return matched

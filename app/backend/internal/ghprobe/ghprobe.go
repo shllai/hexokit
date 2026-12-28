@@ -9,10 +9,14 @@ package ghprobe
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 )
+
+const tokenProbeTimeout = 10 * time.Second
 
 // How long an answer is trusted. The asymmetry is the whole point: "gh works"
 // is a fact that changes about once a month, while "gh is broken" is a fact the
@@ -82,4 +86,25 @@ func Reset() {
 	mu.Lock()
 	defer mu.Unlock()
 	memoHeld, memoOK, memoAt = false, false, time.Time{}
+}
+
+// Token resolves a GitHub API token for rate-limit headroom, checking
+// GITHUB_TOKEN, GH_TOKEN, and finally a bounded `gh auth token` invocation
+// when gh is on PATH. Never fails: an absent/unauthenticated gh yields "".
+func Token(ctx context.Context) string {
+	for _, env := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			return v
+		}
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		return ""
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, tokenProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, "gh", "auth", "token").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

@@ -1911,15 +1911,25 @@ func TestUpdateGrid_DirectVerifiedSwapAndPostSwap(t *testing.T) {
 	var brewCalls []string
 	withBrewRecorder(t, &brewCalls, "")
 
-	withUpdateDaemonRunning(t, true)
-	var restartedWith string
-	origRestart := restartDaemonFn
-	restartDaemonFn = func(p string) error {
-		restartedWith = p
+	withUpdateDaemonRunning(t, false)
+	stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+
+	type postSwapCall struct {
+		binPath string
+		quiet   bool
+		content string
+	}
+	var postSwapCalls []postSwapCall
+	origPostSwap := runGridPostSwapFn
+	runGridPostSwapFn = func(_ context.Context, binPath string, quiet bool, _, _ io.Writer) error {
+		data, err := os.ReadFile(binPath)
+		if err != nil {
+			return err
+		}
+		postSwapCalls = append(postSwapCalls, postSwapCall{binPath: binPath, quiet: quiet, content: string(data)})
 		return nil
 	}
-	t.Cleanup(func() { restartDaemonFn = origRestart })
-	stubServeLauncherSeams(t, &serveLauncherSeams{lstatErr: os.ErrNotExist})
+	t.Cleanup(func() { runGridPostSwapFn = origPostSwap })
 
 	tarBytes := makeGridTarGz(t, []fakeTarEntry{
 		{name: "hexokit-grid", typeflag: tar.TypeReg, body: "#!/bin/sh\necho new-grid\n"},
@@ -1970,11 +1980,38 @@ func TestUpdateGrid_DirectVerifiedSwapAndPostSwap(t *testing.T) {
 	if linkTarget, err := os.Readlink(aliasLink); err != nil || linkTarget != "hexokit-grid" {
 		t.Errorf("xk-grid symlink = %q (%v), want hexokit-grid", linkTarget, err)
 	}
-	if restartedWith != targetBin {
-		t.Errorf("restartedWith = %q, want %q", restartedWith, targetBin)
+	if len(postSwapCalls) != 1 {
+		t.Fatalf("post-swap re-exec calls = %d, want 1", len(postSwapCalls))
+	}
+	if postSwapCalls[0].binPath != targetBin || postSwapCalls[0].quiet || postSwapCalls[0].content != "#!/bin/sh\necho new-grid\n" {
+		t.Errorf("post-swap call = %+v, want bin=%q quiet=false with new binary already on disk", postSwapCalls[0], targetBin)
 	}
 	if temps, _ := filepath.Glob(filepath.Join(binDir, ".hexokit-grid.tmp-*")); len(temps) != 0 {
 		t.Errorf("leftover staged temp files: %v", temps)
+	}
+
+	// Quiet flag forwards --quiet to the re-exec'd replacement binary, and
+	// defaultRunGridPostSwap invokes the replacement binary with update --post-swap [--quiet].
+	argsLog := filepath.Join(t.TempDir(), "args.txt")
+	tarQuiet := makeGridTarGz(t, []fakeTarEntry{
+		{name: "hexokit-grid", typeflag: tar.TypeReg, body: fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" > %q\n", argsLog)},
+	})
+	sumQuiet := sha256.Sum256(tarQuiet)
+	tarBytes = tarQuiet
+	checksumTxt = fmt.Sprintf("%s  %s\n", hex.EncodeToString(sumQuiet[:]), tarName)
+	runGridPostSwapFn = origPostSwap
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := execUpdateTest(t, updateOpts{}, true, &stdout, &stderr); err != nil {
+		t.Fatalf("grid quiet update with real re-exec failed: %v\nstderr=%s", err, stderr.String())
+	}
+	gotArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("read re-exec args log: %v", err)
+	}
+	if strings.TrimSpace(string(gotArgs)) != "update --post-swap --quiet" {
+		t.Errorf("re-exec'd argv = %q, want 'update --post-swap --quiet'", strings.TrimSpace(string(gotArgs)))
 	}
 }
 
@@ -2043,6 +2080,13 @@ func TestUpdateGrid_FailClosedErrorsLeaveTargetUntouched(t *testing.T) {
 	origVer := version
 	version = "4.1.0-grid.1"
 	t.Cleanup(func() { version = origVer })
+
+	origPostSwap := runGridPostSwapFn
+	runGridPostSwapFn = func(context.Context, string, bool, io.Writer, io.Writer) error {
+		t.Fatal("post-swap re-exec must not run on update failure")
+		return nil
+	}
+	t.Cleanup(func() { runGridPostSwapFn = origPostSwap })
 
 	t.Run("checksum mismatch refuses swap", func(t *testing.T) {
 		binDir := t.TempDir()

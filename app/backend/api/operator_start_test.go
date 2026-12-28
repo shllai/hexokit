@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/sessions"
 	"hexokit/internal/testutil"
 	"hexokit/internal/tmux"
@@ -768,4 +769,46 @@ func TestOperatorStart_ExplicitDir(t *testing.T) {
 			t.Errorf("argv = %v, want %v", *gotArgv, want)
 		}
 	})
+}
+
+type recordingSessionFetcher struct {
+	result  []sessions.ProjectSession
+	servers []string
+}
+
+func (f *recordingSessionFetcher) FetchSessions(_ context.Context, server string) ([]sessions.ProjectSession, error) {
+	f.servers = append(f.servers, server)
+	return f.result, nil
+}
+
+func TestOperatorStart_GridChannelUsesGridDaemonSocket(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	fetcher := &recordingSessionFetcher{result: []sessions.ProjectSession{{
+		Name:    "s1",
+		Windows: []tmux.WindowInfo{{WindowID: "@3", Name: "operator", Role: "operator"}},
+	}}}
+	router := NewTestRouter(slog.New(slog.NewTextHandler(io.Discard, nil)), fetcher, &mockTmuxOps{}, "test-host")
+
+	rec, req := operatorStartRequest("work")
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+	if len(fetcher.servers) != 1 || fetcher.servers[0] != "rk-grid-daemon" {
+		t.Errorf("FetchSessions servers = %v, want [rk-grid-daemon]", fetcher.servers)
+	}
+	body := decodeOperatorStartBody(t, rec)
+	if body["server"] != "rk-grid-daemon" {
+		t.Errorf("body[server] = %v, want rk-grid-daemon", body["server"])
+	}
+
+	// Server protect endpoint also guards rk-grid-daemon by derivation on channel=grid.
+	protReq := httptest.NewRequest(http.MethodPost, "/api/servers/protect", strings.NewReader(`{"name":"rk-grid-daemon","protected":true}`))
+	protRec := httptest.NewRecorder()
+	router.ServeHTTP(protRec, protReq)
+	if protRec.Code != http.StatusBadRequest || !strings.Contains(protRec.Body.String(), "rk-grid-daemon") {
+		t.Errorf("protect rk-grid-daemon = %d %s, want 400 naming rk-grid-daemon", protRec.Code, protRec.Body.String())
+	}
 }

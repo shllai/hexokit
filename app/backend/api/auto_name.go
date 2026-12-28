@@ -120,13 +120,14 @@ func (t *autoNameTracker) decide(server string, wins []*tmux.WindowInfo) *autoNa
 			break
 		}
 	}
-	if server == daemon.ServerSocket {
+	hostServer := daemon.ActiveServerSocket()
+	if server == hostServer {
 		t.hostOperator = localOp
 	}
 	operatorServer := server
 	operator := localOp
-	if server != daemon.ServerSocket && t.hostOperator != nil {
-		operatorServer = daemon.ServerSocket
+	if server != hostServer && t.hostOperator != nil {
+		operatorServer = hostServer
 		operator = t.hostOperator
 	}
 
@@ -198,11 +199,12 @@ func (t *autoNameTracker) retain(live map[string]bool, polled map[string]bool) {
 			delete(t.lastSent, server)
 		}
 	}
-	if polled[daemon.ServerSocket] {
+	hostServer := daemon.ActiveServerSocket()
+	if polled[hostServer] {
 		hasDaemonWindows := false
 		for key := range live {
 			server, _, _ := strings.Cut(key, "\x00")
-			if server == daemon.ServerSocket {
+			if server == hostServer {
 				hasDaemonWindows = true
 				break
 			}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/cron"
 	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
@@ -737,5 +738,27 @@ func TestHostLoopPreRecordLaunchFailureLogsRunLost(t *testing.T) {
 	}
 	if len(st.Watches[0].Notes) == 0 || !strings.HasPrefix(st.Watches[0].Notes[0].Text, operator.FailureNotePrefix+"launch:") {
 		t.Errorf("notes = %+v, want run failed: launch: note", st.Watches[0].Notes)
+	}
+}
+
+func TestHostLoop_GridChannelHostServerAndWorkspaceDiscovery(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	r := newHostLoopRig(t)
+	deps := r.baseDeps()
+	deps.HostServer = ""
+	deps.ListServers = func(context.Context) ([]string, error) {
+		return []string{"rk-grid-daemon", "ws-alpha"}, nil
+	}
+	hl := NewHostLoop(deps)
+	if hl.deps.HostServer != "rk-grid-daemon" {
+		t.Fatalf("HostServer = %q, want rk-grid-daemon", hl.deps.HostServer)
+	}
+	got, err := hl.discoverLiveWorkspaces(context.Background())
+	if err != nil {
+		t.Fatalf("discoverLiveWorkspaces: %v", err)
+	}
+	if !reflect.DeepEqual(got, []string{"ws-alpha"}) {
+		t.Errorf("discoverLiveWorkspaces = %v, want [ws-alpha]", got)
 	}
 }

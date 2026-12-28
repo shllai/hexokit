@@ -23,7 +23,8 @@ import (
 const productionDaemonServer = "rk-daemon"
 
 func isProductionDaemonServer(name string) bool {
-	return name == productionDaemonServer || name == buildid.Current().DaemonSocket
+	return name == buildid.For(buildid.ChannelStable).DaemonSocket ||
+		name == buildid.For(buildid.ChannelGrid).DaemonSocket
 }
 
 // minSafePrefixLen is the shortest prefix the reaper will act on without

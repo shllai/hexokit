@@ -708,12 +708,13 @@ func validateOperatorText(tmpl operatorTemplate, id, text string) (string, bool)
 // first via findOperatorWindow, falling back to findOperatorWindow(subjectSess)
 // on subjectServer when no Host Operator is running on rk-daemon.
 func (s *Server) resolveOperatorTarget(ctx context.Context, subjectServer string, subjectSess []sessions.ProjectSession) (operatorServer string, operator *tmux.WindowInfo) {
-	if subjectServer == daemon.ServerSocket {
-		return daemon.ServerSocket, findOperatorWindow(subjectSess)
+	hostServer := daemon.ActiveServerSocket()
+	if subjectServer == hostServer {
+		return hostServer, findOperatorWindow(subjectSess)
 	}
-	if hostSess, err := s.sessions.FetchSessions(ctx, daemon.ServerSocket); err == nil {
+	if hostSess, err := s.sessions.FetchSessions(ctx, hostServer); err == nil {
 		if op := findOperatorWindow(hostSess); op != nil {
-			return daemon.ServerSocket, op
+			return hostServer, op
 		}
 	}
 	if op := findOperatorWindow(subjectSess); op != nil {

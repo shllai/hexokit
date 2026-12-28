@@ -303,8 +303,8 @@ func (s *Server) handleHopCloneWorkspace(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, errMsg)
 		return
 	}
-	if body.Server == daemonServerName {
-		writeError(w, http.StatusBadRequest, daemonServerName+" is reserved and cannot be used as a workspace name")
+	if body.Server == activeDaemonServerName() {
+		writeError(w, http.StatusBadRequest, body.Server+" is reserved and cannot be used as a workspace name")
 		return
 	}
 

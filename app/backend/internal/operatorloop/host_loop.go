@@ -94,7 +94,7 @@ type HostLoop struct {
 // NewHostLoop constructs a HostLoop with production defaults for nil deps.
 func NewHostLoop(deps HostLoopDeps) *HostLoop {
 	if deps.HostServer == "" {
-		deps.HostServer = daemon.ServerSocket
+		deps.HostServer = daemon.ActiveServerSocket()
 	}
 	if deps.StatePath == nil {
 		deps.StatePath = operator.HostStatePath
@@ -396,8 +396,9 @@ func (h *HostLoop) discoverLiveWorkspaces(ctx context.Context) ([]string, error)
 	}
 	seen := map[string]bool{}
 	var out []string
+	hostSock := daemon.ActiveServerSocket()
 	for _, s := range servers {
-		if s == "" || s == h.deps.HostServer || s == daemon.ServerSocket || seen[s] {
+		if s == "" || s == h.deps.HostServer || s == hostSock || seen[s] {
 			continue
 		}
 		seen[s] = true

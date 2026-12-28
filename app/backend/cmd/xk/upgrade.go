@@ -26,6 +26,7 @@ import (
 	"hexokit/internal/codeserver"
 	"hexokit/internal/daemon"
 	"hexokit/internal/daemon/autostart"
+	"hexokit/internal/ghprobe"
 	"hexokit/internal/selfpath"
 
 	"github.com/spf13/cobra"
@@ -655,6 +656,7 @@ const (
 	gridAPIRequestTimeout      = 30 * time.Second
 	gridChecksumTimeout        = 30 * time.Second
 	gridTarballDownloadTimeout = 10 * time.Minute
+	gridPostSwapTimeout        = 20 * time.Minute
 	gridMaxChecksumBytes       = 1 << 20   // 1 MiB
 	gridMaxBinaryBytes         = 256 << 20 // 256 MiB
 )
@@ -665,7 +667,21 @@ var (
 	gridUpdateRepo       = "shllai/hexokit"
 	gridUpdateGOOS       = runtime.GOOS
 	gridUpdateGOARCH     = runtime.GOARCH
+	runGridPostSwapFn    = defaultRunGridPostSwap
 )
+
+func defaultRunGridPostSwap(ctx context.Context, binPath string, quiet bool, stdout, stderr io.Writer) error {
+	args := []string{"update", "--post-swap"}
+	if quiet {
+		args = append(args, "--quiet")
+	}
+	postCtx, cancel := context.WithTimeout(ctx, gridPostSwapTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(postCtx, binPath, args...)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	return cmd.Run()
+}
 
 type gridGHAsset struct {
 	Name               string `json:"name"`
@@ -689,7 +705,9 @@ func runUpdateGrid(cmd *cobra.Command, ctx context.Context, sink outputSink) err
 		return fmt.Errorf("CLI update: could not determine executable path: %w", err)
 	}
 
-	rel, err := fetchLatestGridPrerelease(ctx)
+	token := ghprobe.Token(ctx)
+
+	rel, err := fetchLatestGridPrerelease(ctx, token)
 	if err != nil {
 		return fmt.Errorf("CLI update: %w", err)
 	}
@@ -724,7 +742,7 @@ func runUpdateGrid(cmd *cobra.Command, ctx context.Context, sink outputSink) err
 
 	sink.Notef("Updating v%s → v%s...\n", strings.TrimPrefix(version, "v"), latest)
 
-	checksumBytes, err := gridDownloadBytes(ctx, checksumURL, gridChecksumTimeout, gridMaxChecksumBytes)
+	checksumBytes, err := gridDownloadBytes(ctx, checksumURL, token, gridChecksumTimeout, gridMaxChecksumBytes)
 	if err != nil {
 		return fmt.Errorf("CLI update: downloading checksums.txt: %w", err)
 	}
@@ -741,7 +759,7 @@ func runUpdateGrid(cmd *cobra.Command, ctx context.Context, sink outputSink) err
 	_ = tmpTar.Close()
 	defer os.Remove(tmpTarPath)
 
-	gotSHA, err := gridDownloadFileSHA256(ctx, tarballURL, tmpTarPath, gridTarballDownloadTimeout)
+	gotSHA, err := gridDownloadFileSHA256(ctx, tarballURL, token, tmpTarPath, gridTarballDownloadTimeout)
 	if err != nil {
 		return fmt.Errorf("CLI update: downloading %s: %w", tarballName, err)
 	}
@@ -754,10 +772,13 @@ func runUpdateGrid(cmd *cobra.Command, ctx context.Context, sink outputSink) err
 	}
 
 	sink.Dataf("Updated to v%s.\n", latest)
-	return runUpdatePostSwap(cmd, ctx, sink)
+	// Re-exec the newly swapped binary rather than calling runUpdatePostSwap
+	// in-process: on Linux /proc/self/exe becomes "<path> (deleted)" after
+	// os.Rename over the running executable.
+	return runGridPostSwapFn(ctx, resolved, isQuiet(cmd), cmd.OutOrStdout(), cmd.ErrOrStderr())
 }
 
-func fetchLatestGridPrerelease(ctx context.Context) (gridGHRelease, error) {
+func fetchLatestGridPrerelease(ctx context.Context, token string) (gridGHRelease, error) {
 	endpoint := strings.TrimRight(gridUpdateAPIBase, "/") + "/repos/" + gridUpdateRepo + "/releases?per_page=100"
 	reqCtx, cancel := context.WithTimeout(ctx, gridAPIRequestTimeout)
 	defer cancel()
@@ -767,8 +788,8 @@ func fetchLatestGridPrerelease(ctx context.Context) (gridGHRelease, error) {
 		return gridGHRelease{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if tok := gridUpdateGithubToken(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	resp, err := gridUpdateHTTPClient.Do(req)
@@ -809,24 +830,15 @@ func fetchLatestGridPrerelease(ctx context.Context) (gridGHRelease, error) {
 	return best, nil
 }
 
-func gridUpdateGithubToken() string {
-	for _, env := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
-		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func gridDownloadBytes(ctx context.Context, rawURL string, timeout time.Duration, maxBytes int64) ([]byte, error) {
+func gridDownloadBytes(ctx context.Context, rawURL, token string, timeout time.Duration, maxBytes int64) ([]byte, error) {
 	dlCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	if tok := gridUpdateGithubToken(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := gridUpdateHTTPClient.Do(req)
 	if err != nil {
@@ -846,15 +858,15 @@ func gridDownloadBytes(ctx context.Context, rawURL string, timeout time.Duration
 	return data, nil
 }
 
-func gridDownloadFileSHA256(ctx context.Context, rawURL, dest string, timeout time.Duration) (string, error) {
+func gridDownloadFileSHA256(ctx context.Context, rawURL, token, dest string, timeout time.Duration) (string, error) {
 	dlCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
-	if tok := gridUpdateGithubToken(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := gridUpdateHTTPClient.Do(req)
 	if err != nil {

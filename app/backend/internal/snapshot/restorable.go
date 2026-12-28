@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/gigfacts"
 )
 
@@ -63,7 +64,9 @@ type OfferWindow struct {
 // rule is a second line of defense.
 func infraServerName(name string) bool {
 	switch name {
-	case "rk-daemon", "rk-jobs", "rk-code-server":
+	case buildid.For(buildid.ChannelStable).DaemonSocket,
+		buildid.For(buildid.ChannelGrid).DaemonSocket,
+		"rk-jobs", "rk-code-server":
 		return true
 	}
 	return strings.HasPrefix(name, "rk-test-")

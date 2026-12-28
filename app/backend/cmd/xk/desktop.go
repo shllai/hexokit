@@ -386,16 +386,17 @@ func runDesktopStatus(cmd *cobra.Command, _ []string) error {
 	// Everything status prints is data — a read-only report is the requested
 	// result, so --quiet legitimately changes nothing (the rk status / reaper
 	// posture).
+	alias := buildid.Current().ShortAlias
 	if installed == "" {
 		sink.Dataf("Installed: not installed\n")
 		sink.Dataf("Latest:    v%s\n", rel.Version)
-		sink.Dataf("Run 'xk desktop install' to install.\n")
+		sink.Dataf("Run '%s desktop install' to install.\n", alias)
 		return nil
 	}
 	sink.Dataf("Installed: v%s\n", installed)
 	sink.Dataf("Latest:    v%s\n", rel.Version)
 	if updatecheck.AnyIncrease(installed, rel.Version) {
-		sink.Dataf("Update available — run 'xk desktop update'.\n")
+		sink.Dataf("Update available — run '%s desktop update'.\n", alias)
 	} else {
 		sink.Dataf("Up to date.\n")
 	}

@@ -618,16 +618,17 @@ func (s *Server) autoNameDeliver() func(ctx context.Context, subjectServer, oper
 	return func(ctx context.Context, subjectServer, operatorServer string, subject, operator *tmux.WindowInfo) error {
 		resolvedServer := operatorServer
 		resolvedOp := operator
-		if subjectServer != daemon.ServerSocket {
-			if hostSess, err := s.sessions.FetchSessions(ctx, daemon.ServerSocket); err == nil {
+		hostServer := daemon.ActiveServerSocket()
+		if subjectServer != hostServer {
+			if hostSess, err := s.sessions.FetchSessions(ctx, hostServer); err == nil {
 				if hostOp := findOperatorWindow(hostSess); hostOp != nil {
-					return s.deliverOperatorRequest(ctx, subjectServer, daemon.ServerSocket, subject, hostOp, operatorTemplates["fix-tab-name"], "")
+					return s.deliverOperatorRequest(ctx, subjectServer, hostServer, subject, hostOp, operatorTemplates["fix-tab-name"], "")
 				}
 			}
-			// Host Operator on rk-daemon is absent or unreachable. Never reuse
-			// rk-daemon's WindowInfo against subjectServer; verify a local
+			// Host Operator on daemon server is absent or unreachable. Never reuse
+			// daemon server's WindowInfo against subjectServer; verify a local
 			// RoleOperator on subjectServer before falling back.
-			if resolvedServer == daemon.ServerSocket {
+			if resolvedServer == hostServer {
 				subjSess, err := s.sessions.FetchSessions(ctx, subjectServer)
 				if err != nil {
 					return &operatorReject{http.StatusNotFound, "no operator on this server"}

@@ -733,8 +733,8 @@ func (m *mockTmuxOps) IsGuardedServer(ctx context.Context, server string) (bool,
 			return false, err
 		}
 	}
-	// rk-daemon is guarded by derivation, never by the option map.
-	if server == daemonServerName {
+	// rk-daemon (or rk-grid-daemon) is guarded by derivation, never by the option map.
+	if server == activeDaemonServerName() {
 		return true, nil
 	}
 	return m.isProtectedByServer[server], nil
@@ -765,8 +765,8 @@ func (m *mockTmuxOps) IsManagedServer(ctx context.Context, server string) (bool,
 			return false, err
 		}
 	}
-	// rk-daemon is managed by derivation, never by the option map.
-	if server == daemonServerName {
+	// rk-daemon (or rk-grid-daemon) is managed by derivation, never by the option map.
+	if server == activeDaemonServerName() {
 		return true, nil
 	}
 	return m.isManagedByServer[server], nil

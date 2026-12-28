@@ -135,19 +135,19 @@ On `channel=stable`, all three paths MUST remain unchanged.
 
 - [x] T002 Update `app/backend/internal/apphome/apphome.go`, `app/backend/internal/apphome/state_lock.go`, `app/backend/internal/homemigrate/homemigrate.go`, `app/backend/internal/homemigrate/legacyhomes.go`, `app/backend/internal/homemigrate/rkhome.go`, `app/backend/internal/settings/settings.go`, and `app/backend/internal/tmux/managedconf.go` to resolve `hexokit-grid` homes/locks and disable all legacy `run-kit`/`~/.rk` fallbacks and migrations on `channel=grid`, with unit tests in `apphome_test.go` and `homemigrate_test.go` <!-- R3 -->
 - [x] T003 [P] Update `app/backend/internal/portpolicy/ports.env`, `app/backend/internal/portpolicy/portpolicy.go`, `app/backend/internal/config/config.go`, and `app/backend/internal/settings/settings.go` to add `PORTPOLICY_DAEMON_GRID_DEFAULT=6133` and `PORTPOLICY_GH_HOOKS_GRID=21901` and wire channel-aware default port resolution, with unit tests in `portpolicy_test.go` and `config_test.go` <!-- R4 -->
-- [x] T004 [P] Update `app/backend/internal/daemon/daemon.go`, `app/backend/internal/daemon/ghhooks.go`, `app/backend/internal/daemon/autostart/launchd.go`, `app/backend/internal/daemon/autostart/launchd_start.go`, `app/backend/internal/daemon/autostart/systemd.go`, and `cmd/xk` daemon log/status call sites to resolve `rk-grid-daemon`, `rk-grid`, `hexokit-grid.daemon`, `hexokit-grid.daemon-start`, and `hexokit-grid.daemon.service` on `channel=grid`, with unit tests in `daemon_test.go`, `launchd_test.go`, `launchd_start_test.go`, and `systemd_test.go` <!-- R5 -->
+- [x] T004 [P] Update `app/backend/internal/daemon/daemon.go`, `app/backend/internal/daemon/ghhooks.go`, `app/backend/internal/daemon/autostart/launchd.go`, `app/backend/internal/daemon/autostart/launchd_start.go`, `app/backend/internal/daemon/autostart/systemd.go`, and `cmd/xk` daemon log/status call sites to resolve `rk-grid-daemon`, `rk-grid`, `hexokit-grid.daemon`, `hexokit-grid.daemon-start`, and `hexokit-grid.daemon.service` on `channel=grid`, with unit tests in `daemon_test.go`, `launchd_test.go`, `launchd_start_test.go`, and `systemd_test.go` <!-- R5 --> <!-- rework: replace remaining hardcoded daemon.ServerSocket / "rk-daemon" in internal/operatorloop, api/*, and internal/snapshot/restorable.go with daemon.ActiveServerSocket() and protect rk-grid-daemon symmetrically in internal/tmux/reaper.go -->
 - [x] T005 [P] Update `app/backend/internal/tailnet/validate.go`, `app/backend/cmd/xk/root.go`, `app/backend/cmd/xk/shell_init.go`, and `app/backend/internal/selfpath/selfpath.go` for `hk-grid-` default Tailscale hostname prefix, `hexokit-grid` Cobra root `Use`, `hexokit-grid`/`xk-grid` shell completions, and `hexokit-grid` `selfpath` resolution, with unit tests in `validate_test.go`, `root_test.go`, `shell_init_test.go`, and `selfpath_test.go` <!-- R6 -->
 
 ### Phase 3: Integration & Edge Cases
 
 - [x] T006 Add `app/desktop/electron-builder.grid.yml` and `app/desktop/src/channel.ts` (`channel.test.ts`), and update `app/desktop/src/hosts-yaml.ts`, `app/desktop/src/local-daemon.ts`, and `app/desktop/src/main.ts` (+ unit tests) to support side-by-side `HexoKit Grid.app` (`ai.shll.hexokit.grid`, isolated `userData`, `hexokit-grid` `hosts.yaml`, `xk-grid`/`hexokit-grid` CLI resolution, `hexokit-grid-desktop.desktop`, and skipped `Run Kit` legacy userData migration) <!-- R7 -->
-- [x] T007 Update `app/backend/internal/desktop/desktop.go`, `installed.go`, `install.go`, `linux.go`, `integrate.go`, and `release.go` (plus `app/backend/cmd/xk/desktop.go`) to derive desktop bundle/asset/Linux integration identity from `buildid.Current()`, disable `Run Kit.app`/`run-kit-desktop-` fallbacks on `channel=grid`, and resolve latest `v*-grid.*` prereleases from `/repos/<repo>/releases`, with unit tests in `release_test.go`, `installed_test.go`, `install_test.go`, and `linux_test.go` <!-- R7 --> <!-- R8 -->
-- [x] T008 Update `app/backend/cmd/xk/upgrade.go` and `app/backend/internal/updatecheck/updatecheck.go` so `xk-grid update` performs direct SHA256-verified self-update from the latest `v*-grid.*` GitHub prerelease tarball + `checksums.txt` followed by `--post-swap` side effects, and `updatecheck` checks the `v*-grid.*` prerelease feed on `channel=grid`, with unit tests in `upgrade_test.go` and `updatecheck_test.go` <!-- R8 -->
-- [x] T009 Add `.github/workflows/release-grid.yml`, add `!v*-grid.*` tag exclusion to `.github/workflows/release.yml`, update `scripts/release.sh` (and `scripts/test-release.sh`) to ignore `v*-grid.*` prerelease tags on stable bumps, and add optional `HEXOKIT_CHANNEL=grid` support to `scripts/build.sh` and `scripts/build-desktop.sh` <!-- R9 -->
+- [x] T007 Update `app/backend/internal/desktop/desktop.go`, `installed.go`, `install.go`, `linux.go`, `integrate.go`, and `release.go` (plus `app/backend/cmd/xk/desktop.go`) to derive desktop bundle/asset/Linux integration identity from `buildid.Current()`, disable `Run Kit.app`/`run-kit-desktop-` fallbacks on `channel=grid`, and resolve latest `v*-grid.*` prereleases from `/repos/<repo>/releases`, with unit tests in `release_test.go`, `installed_test.go`, `install_test.go`, and `linux_test.go` <!-- R7 --> <!-- R8 --> <!-- rework: use buildid.Current().ShortAlias in cmd/xk/desktop.go status hints and restore doc comments in internal/desktop/reintegrate.go -->
+- [x] T008 Update `app/backend/cmd/xk/upgrade.go` and `app/backend/internal/updatecheck/updatecheck.go` so `xk-grid update` performs direct SHA256-verified self-update from the latest `v*-grid.*` GitHub prerelease tarball + `checksums.txt` followed by `--post-swap` side effects, and `updatecheck` checks the `v*-grid.*` prerelease feed on `channel=grid`, with unit tests in `upgrade_test.go` and `updatecheck_test.go` <!-- R8 --> <!-- rework: re-exec newly swapped binary with ["update", "--post-swap"] (forwarding --quiet) behind a test seam instead of calling runUpdatePostSwap in-process after os.Rename; unify GitHub token lookup across upgrade.go/updatecheck.go -->
+- [x] T009 Add `.github/workflows/release-grid.yml`, add `!v*-grid.*` tag exclusion to `.github/workflows/release.yml`, update `scripts/release.sh` (and `scripts/test-release.sh`) to ignore `v*-grid.*` prerelease tags on stable bumps, and add optional `HEXOKIT_CHANNEL=grid` support to `scripts/build.sh` and `scripts/build-desktop.sh` <!-- R9 --> <!-- rework: replace release.yml:44 git tag --sort=-v:refname | head -1 with ./scripts/latest-release-tag.sh -->
 
 ### Phase 4: Polish
 
-- [x] T010 Run full verification (`just test-backend`, `just test-release`, `just lint`, and `app/desktop` compile + `pnpm test`) and verify a `channel=grid` `go build -ldflags "-X hexokit/internal/buildid.rawChannel=grid"` binary compiles cleanly and prints `hexokit-grid version ...` <!-- R1 --> <!-- R9 -->
+- [x] T010 Run full verification (`just test-backend`, `just test-release`, `just lint`, and `app/desktop` compile + `pnpm test`) and verify a `channel=grid` `go build -ldflags "-X hexokit/internal/buildid.rawChannel=grid"` binary compiles cleanly and prints `hexokit-grid version ...` <!-- R1 --> <!-- R9 --> <!-- rework: re-run verification after Cycle 1 fixes -->
 
 ## Execution Order
 
@@ -162,48 +162,55 @@ On `channel=stable`, all three paths MUST remain unchanged.
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/buildid` defines closed-set `Channel` (`ChannelStable`, `ChannelGrid`) with `ParseChannel`, link-time `rawChannel`, pure `For`/`Current` profiles, and test override seam; compiling with `-X hexokit/internal/buildid.rawChannel=grid` resolves the complete `ChannelGrid` profile
-- [ ] A-002 R2: `MatchesPrereleaseTag` and `ComparePrereleaseTags` accept `v*-grid.*` tags only and sort semver + numeric `-grid.<N>` suffixes correctly
-- [ ] A-003 R3: On `channel=grid`, `apphome.ConfigDir()` resolves `$HOME/.config/hexokit-grid`, `apphome.StateDir()` resolves `${XDG_STATE_HOME:-$HOME/.local/state}/hexokit-grid`, `LockStateHome` uses a channel-isolated lock target, `UnmigratedExistingInstall()` returns `false`, and `homemigrate` / legacy `~/.rk` fallbacks are no-ops
-- [ ] A-004 R4: `ports.env` declares `PORTPOLICY_DAEMON_GRID_DEFAULT=6133` and `PORTPOLICY_GH_HOOKS_GRID=21901`; `config.Load()` resolves port `6133` (code-server `6135`) on `channel=grid` and `6123` (code-server `6125`) on `channel=stable`
-- [ ] A-005 R5: On `channel=grid`, daemon resolves socket/session `rk-grid-daemon` and cache dir `rk-grid`; macOS autostart uses label `hexokit-grid.daemon` (and `hexokit-grid.daemon-start`) and Linux systemd uses `hexokit-grid.daemon.service`
-- [ ] A-006 R6: On `channel=grid`, `tailnet.DefaultHostname` / `DefaultHostnameFrom` prefix with `hk-grid-` (fallback `hk-grid-host`), Cobra root `Use` is `hexokit-grid`, `shell-init` completes `hexokit-grid`/`xk-grid`, and `selfpath` handles `hexokit-grid`
-- [ ] A-007 R7: `app/desktop/electron-builder.grid.yml` sets `appId: ai.shll.hexokit.grid`, `productName: HexoKit Grid`, `artifactName: hexokit-grid-desktop-${version}-${arch}.${ext}`; Electron shell reads `hexokitChannel` to isolate `hosts.yaml`, CLI binary discovery (`xk-grid`/`hexokit-grid`), Linux desktop name, and skip `Run Kit` legacy userData migration; Go `internal/desktop` mirrors `HexoKit Grid.app` / `ai.shll.hexokit.grid` / `hexokit-grid-desktop-*`
-- [ ] A-008 R8: On `channel=grid`, `xk-grid desktop` (`internal/desktop`), `xk-grid update` (`cmd/xk/upgrade.go`), and `internal/updatecheck` resolve the latest non-draft `v*-grid.*` GitHub prerelease on `shllai/hexokit`, and `xk-grid update` verifies SHA256 fail-closed against `checksums.txt` before atomic binary swap + post-swap side effects
-- [ ] A-009 R9: `.github/workflows/release-grid.yml` builds and publishes `hexokit-grid-<ver>-<os>-<arch>.tar.gz` (containing `hexokit-grid` + `xk-grid`), desktop bundles, and `checksums.txt` as a GitHub Prerelease (`--prerelease --latest=false`), `.github/workflows/release.yml` excludes `!v*-grid.*`, `scripts/release.sh` ignores `v*-grid.*` tags on stable bumps, and `scripts/build.sh` / `scripts/build-desktop.sh` honor optional `HEXOKIT_CHANNEL=grid`
+- [x] A-001 R1: `internal/buildid` defines closed-set `Channel` (`ChannelStable`, `ChannelGrid`) with `ParseChannel`, link-time `rawChannel`, pure `For`/`Current` profiles, and test override seam; compiling with `-X hexokit/internal/buildid.rawChannel=grid` resolves the complete `ChannelGrid` profile
+- [x] A-002 R2: `MatchesPrereleaseTag` and `ComparePrereleaseTags` accept `v*-grid.*` tags only and sort semver + numeric `-grid.<N>` suffixes correctly
+- [x] A-003 R3: On `channel=grid`, `apphome.ConfigDir()` resolves `$HOME/.config/hexokit-grid`, `apphome.StateDir()` resolves `${XDG_STATE_HOME:-$HOME/.local/state}/hexokit-grid`, `LockStateHome` uses a channel-isolated lock target, `UnmigratedExistingInstall()` returns `false`, and `homemigrate` / legacy `~/.rk` fallbacks are no-ops
+- [x] A-004 R4: `ports.env` declares `PORTPOLICY_DAEMON_GRID_DEFAULT=6133` and `PORTPOLICY_GH_HOOKS_GRID=21901`; `config.Load()` resolves port `6133` (code-server `6135`) on `channel=grid` and `6123` (code-server `6125`) on `channel=stable`
+- [x] A-005 R5: On `channel=grid`, daemon resolves socket/session `rk-grid-daemon` and cache dir `rk-grid`; macOS autostart uses label `hexokit-grid.daemon` (and `hexokit-grid.daemon-start`) and Linux systemd uses `hexokit-grid.daemon.service`
+- [x] A-006 R6: On `channel=grid`, `tailnet.DefaultHostname` / `DefaultHostnameFrom` prefix with `hk-grid-` (fallback `hk-grid-host`), Cobra root `Use` is `hexokit-grid`, `shell-init` completes `hexokit-grid`/`xk-grid`, and `selfpath` handles `hexokit-grid`
+- [x] A-007 R7: `app/desktop/electron-builder.grid.yml` sets `appId: ai.shll.hexokit.grid`, `productName: HexoKit Grid`, `artifactName: hexokit-grid-desktop-${version}-${arch}.${ext}`; Electron shell reads `hexokitChannel` to isolate `hosts.yaml`, CLI binary discovery (`xk-grid`/`hexokit-grid`), Linux desktop name, and skip `Run Kit` legacy userData migration; Go `internal/desktop` mirrors `HexoKit Grid.app` / `ai.shll.hexokit.grid` / `hexokit-grid-desktop-*`
+- [x] A-008 R8: On `channel=grid`, `xk-grid desktop` (`internal/desktop`), `xk-grid update` (`cmd/xk/upgrade.go`), and `internal/updatecheck` resolve the latest non-draft `v*-grid.*` GitHub prerelease on `shllai/hexokit`, and `xk-grid update` verifies SHA256 fail-closed against `checksums.txt` before atomic binary swap + post-swap side effects
+- [x] A-009 R9: `.github/workflows/release-grid.yml` builds and publishes `hexokit-grid-<ver>-<os>-<arch>.tar.gz` (containing `hexokit-grid` + `xk-grid`), desktop bundles, and `checksums.txt` as a GitHub Prerelease (`--prerelease --latest=false`), `.github/workflows/release.yml` excludes `!v*-grid.*`, `scripts/release.sh` ignores `v*-grid.*` tags on stable bumps, and `scripts/build.sh` / `scripts/build-desktop.sh` honor optional `HEXOKIT_CHANNEL=grid`
 
 ### Behavioral Correctness
 
-- [ ] A-010 R1: Default `channel=stable` builds preserve every existing behavior — `apphome` (`hexokit` + `run-kit` dual-read), port `6123`, `rk-daemon`, `ai.shll.hexokit.daemon` / `hexokit-daemon.service`, `hk-` Tailscale prefix, `HexoKit.app` / `ai.shll.run-kit`, and `/releases/latest` + `shll update hexokit` — with zero regressions across existing backend, release, and desktop test suites
+- [x] A-010 R1: Default `channel=stable` builds preserve every existing behavior — `apphome` (`hexokit` + `run-kit` dual-read), port `6123`, `rk-daemon`, `ai.shll.hexokit.daemon` / `hexokit-daemon.service`, `hk-` Tailscale prefix, `HexoKit.app` / `ai.shll.run-kit`, and `/releases/latest` + `shll update hexokit` — with zero regressions across existing backend, release, and desktop test suites
 
 ### Scenario Coverage
 
-- [ ] A-011 R3: Unit tests prove `channel=grid` ignores pre-existing `run-kit` config/state directories and never pins legacy port `3000` or invokes `homemigrate`
-- [ ] A-012 R8: Unit tests with mock GitHub Releases responses prove `channel=grid` selects `v4.1.0-grid.10` over `v4.1.0-grid.2`, ignores stable `v4.1.0` and draft `v4.1.0-grid.9`, and refuses a SHA256 mismatch fail-closed without mutating the target binary
-- [ ] A-013 R9: `scripts/test-release.sh` proves `scripts/release.sh patch` computes `v4.0.1` when `v4.0.0` and `v4.1.0-grid.3` tags both exist
+- [x] A-011 R3: Unit tests prove `channel=grid` ignores pre-existing `run-kit` config/state directories and never pins legacy port `3000` or invokes `homemigrate`
+- [x] A-012 R8: Unit tests with mock GitHub Releases responses prove `channel=grid` selects `v4.1.0-grid.10` over `v4.1.0-grid.2`, ignores stable `v4.1.0` and draft `v4.1.0-grid.9`, and refuses a SHA256 mismatch fail-closed without mutating the target binary
+- [x] A-013 R9: `scripts/test-release.sh` proves `scripts/release.sh patch` computes `v4.0.1` when `v4.0.0` and `v4.1.0-grid.3` tags both exist
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R1: `ParseChannel` rejects unknown channel strings and `init()` panics on an invalid `rawChannel` ldflag
-- [ ] A-015 R8: Missing `v*-grid.*` prereleases, HTTP 403/429 GitHub rate limits, missing `checksums.txt` entry, or corrupt tarball return clear, actionable errors without leaving partial binaries on disk
+- [x] A-014 R1: `ParseChannel` rejects unknown channel strings and `init()` panics on an invalid `rawChannel` ldflag
+- [x] A-015 R8: Missing `v*-grid.*` prereleases, HTTP 403/429 GitHub rate limits, missing `checksums.txt` entry, or corrupt tarball return clear, actionable errors without leaving partial binaries on disk
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New Go and TypeScript code follows repository naming, seam-injection, and test conventions (`*_test.go`, `*.test.ts`)
-- [ ] A-017 Closed-set enum discipline: `buildid.Channel` uses typed constants and `ParseChannel`; every `switch` over `Channel` passes `just lint` (`exhaustive`) without raw conversions outside `internal/buildid`
-- [ ] A-018 No unnecessary duplication: Prerelease tag matching/comparison and profile definitions live once in `internal/buildid` and are reused across `internal/desktop`, `cmd/xk`, and `internal/updatecheck`
-- [ ] A-019 Subprocess safety: All Go subprocess calls use `exec.CommandContext` with bounded timeouts and explicit argument slices (Constitution I)
-- [ ] A-020 Fast feedback: All backend, release, lint, and desktop unit tests complete cleanly well within the 5-minute target (6-minute wall timeout)
+- [x] A-016 Pattern consistency: New Go and TypeScript code follows repository naming, seam-injection, and test conventions (`*_test.go`, `*.test.ts`)
+- [x] A-017 Closed-set enum discipline: `buildid.Channel` uses typed constants and `ParseChannel`; every `switch` over `Channel` passes `just lint` (`exhaustive`) without raw conversions outside `internal/buildid`
+- [x] A-018 No unnecessary duplication: Prerelease tag matching/comparison and profile definitions live once in `internal/buildid` and are reused across `internal/desktop`, `cmd/xk`, and `internal/updatecheck`
+- [x] A-019 Subprocess safety: All Go subprocess calls use `exec.CommandContext` with bounded timeouts and explicit argument slices (Constitution I)
+- [x] A-020 Fast feedback: All backend, release, lint, and desktop unit tests complete cleanly well within the 5-minute target (6-minute wall timeout)
 
 ### Security
 
-- [ ] A-021 R8: `xk-grid update` verifies the downloaded tarball's SHA256 against `checksums.txt` fail-closed and validates archive entry names (rejecting path traversal / unexpected members) before writing or swapping executables
+- [x] A-021 R8: `xk-grid update` verifies the downloaded tarball's SHA256 against `checksums.txt` fail-closed and validates archive entry names (rejecting path traversal / unexpected members) before writing or swapping executables
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/internal/tmux/managedconf.go:28` (`managedHeaderSuffix`) — replaced in production by `activeManagedHeaderSuffix()`; only referenced by two assertions in `managedconf_test.go`
+- `app/backend/internal/tmux/reaper.go:23` (`productionDaemonServer`) — replaced in production by `isProductionDaemonServer()` using `buildid.For(...)`; only referenced by `reaper_test.go` and `tmux_test.go`
+- `app/backend/internal/daemon/autostart/launchd.go:30` (`launchdLabel`), `launchd_start.go:27` (`launchdStartLabel`), and `systemd.go:25` (`systemdUnitName`) — replaced in production by `activeLaunchdLabel()` / `activeLaunchdStartLabel()` / `activeSystemdUnitName()`; kept only for stable unit test assertions
+- `app/backend/internal/desktop/desktop.go:59` (`assetPrefix`) and `app/backend/internal/desktop/integrate.go:15` (`linuxDesktopEntryName`) — replaced in production by `ins.assetPrefix()` and `ins.linuxDesktopEntryName()`; kept only for one unit test assertion each
 
 ## Assumptions
 

@@ -14,7 +14,7 @@ func TestRestorableOffers_ExcludesInfraTombstoneAndLive(t *testing.T) {
 
 	// A live-latest for kit (orphaned), one per infra name, and a tombstone
 	// for old. Only `dev` has a live socket.
-	for _, server := range []string{"kit", "rk-daemon", "rk-jobs", "rk-code-server", "rk-test-unit-1", "old"} {
+	for _, server := range []string{"kit", "rk-daemon", "rk-grid-daemon", "rk-jobs", "rk-code-server", "rk-test-unit-1", "old"} {
 		if _, err := s.Write(testSnap(server, base, "serve")); err != nil {
 			t.Fatalf("write %s: %v", server, err)
 		}

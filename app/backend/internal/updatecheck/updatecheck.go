@@ -40,7 +40,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -50,6 +49,7 @@ import (
 	"time"
 
 	"hexokit/internal/buildid"
+	"hexokit/internal/ghprobe"
 	"hexokit/internal/selfpath"
 )
 
@@ -553,7 +553,7 @@ func (c *Checker) checkGridPrerelease(ctx context.Context) (CheckReport, error) 
 		return CheckReport{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if tok := gridGithubToken(); tok != "" {
+	if tok := ghprobe.Token(ctx); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 
@@ -601,15 +601,6 @@ func (c *Checker) checkGridPrerelease(ctx context.Context) (CheckReport, error) 
 			},
 		},
 	}, nil
-}
-
-func gridGithubToken() string {
-	for _, env := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
-		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func defaultShllCheck(ctx context.Context, source string) (CheckReport, error) {
