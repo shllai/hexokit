@@ -10,15 +10,15 @@ import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "
  * Appearance / Shortcuts, one `role="tablist"`: a left rail ≥480px, a
  * horizontal strip under the title below; riding a stage-filling absolute
  * overlay), mounted once at AppLayout so it opens on every route
- * (server routes AND `/board/$name`, which renders no AppShell), triggered
+ * (server routes, Host Overview `/`, and fallback Not Found routes), triggered
  * from the command palette and the top-bar gear, with a visible
  * scope strip and per-row storage marks inside Settings, and
  * host-scoped edits persisting through `/api/settings`. These tests prove the
  * intake-level behaviors:
  *   1. palette-open on a server route — General by default (name/SSH/
  *      notifications), Appearance carrying theme/accent/font,
- *   2. palette-open on /board/$name (the AppLayout mount's whole point —
- *      the board route renders no AppShell),
+ *   2. palette-open on Host Overview `/` and Not Found routes (verifying the
+ *      AppLayout mount outside AppShell),
  *   3. top-bar gear open (the gear lives in the top-bar right cluster),
  *   4. a host-scoped edit (instance name) persists through the API.
  *   5. 375px: the horizontal tab strip fits, and the tall Shortcuts panel
@@ -36,10 +36,10 @@ import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "
  * against a `just dev` rig with no RK_CONFIG_DIR — there SETTINGS_PATH is
  * the REAL ~/.config/hexokit/config.yaml and the snapshot still protects
  * it; under the harness the same snapshot/restore is a harmless no-op on
- * the temp file — the board-list-reorder.spec.ts pattern. `beforeAll` also
+ * the temp file. `beforeAll` also
  * creates an `e2e-settings-<timestamp>` tmux session on `rk-test-e2e` with
- * one named window (`win-a`); `afterAll` kills it. A unique board name and
- * instance name are generated per run so reruns
+ * one named window (`win-a`); `afterAll` kills it. A unique
+ * instance name is generated per run so reruns
  * don't collide. `openPaletteSettings` opens the palette through the shared
  * `openPalette` helper, which gates on the palette and retries — a chord
  * reaching a focused xterm is consumed, not merely delayed, so a single long

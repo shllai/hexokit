@@ -485,7 +485,7 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    * 2. Open `/` (Host Overview) and assert `host-plans-section` lists all 3
    *    plans, showing dashed `Unbound` + `Needs You: 1` on the unbound tile
    *    and omitting `Needs You: 0` on the zero-waiting bound tile.
-   * 3. Click into `/${PLAN_SERVER}` and verify `PLANS` renders above `BOARDS`,
+   * 3. Click into `/${PLAN_SERVER}` and verify `PLANS` renders in the sidebar,
    *    `sidebar-plans-total-needs` reads `4`, `Quiet Plan` renders no `Needs
    *    You` pill, and `Multi-Host Sync` shows dashed `Unbound` + `Bind / Create ▾`.
    * 4. Assert `sidebar-plan-row-${PLAN_SERVER}` is absent, click

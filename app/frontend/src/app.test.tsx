@@ -1555,9 +1555,10 @@ describe("desktop operator route and role boards", () => {
     localStorage.clear();
   });
 
-  it("renders NotFoundPage for retired board routes /board/work, /board/conductors, and /board/operators", async () => {
+  it("renders NotFoundPage for retired board routes /board/work, /board/conductors, and /board/operators without treating board as a server", async () => {
     renderAt(["/board/work"]);
     expect(await screen.findByText("Page not found")).toBeInTheDocument();
+    expect(localStorage.getItem("hexokit-last-server")).toBeNull();
 
     cleanup();
     renderAt(["/board/Conductors"]);
@@ -1566,6 +1567,11 @@ describe("desktop operator route and role boards", () => {
     cleanup();
     renderAt(["/board/operators"]);
     expect(await screen.findByText("Page not found")).toBeInTheDocument();
+
+    cleanup();
+    renderAt(["/board/x/y"]);
+    expect(await screen.findByText("Page not found")).toBeInTheDocument();
+    expect(localStorage.getItem("hexokit-last-server")).toBeNull();
   });
 
   it("suppresses create-window and split-new-tab chords while a modal is open", async () => {

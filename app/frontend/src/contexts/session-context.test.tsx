@@ -14,6 +14,7 @@ import {
   narrowTailscaleSignal,
   useGui,
   useMetrics,
+  useCurrentServerFromRoute,
   StandaloneSessionContextProvider,
   shouldReloadOnVersion,
   deriveUpdateFeed,
@@ -1922,5 +1923,15 @@ describe("SessionProvider: shared updating & updateWatchTarget state", () => {
     expect((caught as Error).message).toBe("daemon not running");
     expect(result.current.updating).toBe(false);
     expect(result.current.updateWatchTarget).toBeNull();
+  });
+
+  it("useCurrentServerFromRoute excludes retired board route params", () => {
+    setMockMatches([{ params: { server: "board" } }, { params: { server: "board", window: "work" } }]);
+    const { result, rerender } = renderHook(() => useCurrentServerFromRoute());
+    expect(result.current).toBeNull();
+
+    setMockMatches([{ params: { server: "work" } }, { params: { server: "work", window: "@1" } }]);
+    rerender();
+    expect(result.current).toBe("work");
   });
 });

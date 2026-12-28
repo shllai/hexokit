@@ -20,7 +20,7 @@ import { DEFINITIONS, LEGACY_PRESET_ROW, SAVED_KIMI_MODEL } from "../../src/test
  * tmux session is needed) and opens the dialog through the palette's
  * `Settings: Agents` entry. The tests that need workspace, group and tab
  * bindings navigate to a terminal route instead and mock `/api/servers`,
- * `/api/boards`, the terminals mux WebSocket and the state socket (a session
+ * the terminals mux WebSocket and the state socket (a session
  * `dev` with one window `main`), because bindings are read from the streamed
  * state. The Spawn agent link also stubs the riff preflight. Arrival tests
  * hold the fab response to exercise loading. The phone tests run at 375px.

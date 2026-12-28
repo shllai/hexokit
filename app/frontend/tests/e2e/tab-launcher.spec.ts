@@ -2,11 +2,10 @@ import { test, expect, type Page } from "@playwright/test";
 import { seedComposeStrip } from "./_ready";
 import { emitSessions, mockStateSocket } from "./_state-socket-mock";
 
-// Tab & Split Launcher (`⌘T` / `⌘D` tap-vs-hold progressive disclosure) and
-// shortcut reassignment (`⌘O`/`⇧⌘O` Conductors/Operators boards).
+// Tab & Split Launcher (`⌘T` / `⌘D` tap-vs-hold progressive disclosure).
 //
 // Shared setup: fully mocked — no live tmux, no real `wt` or backend state.
-// `mockBackend(page)` stubs `/api/servers`, `/api/boards`, `/api/sessions/*/windows`
+// `mockBackend(page)` stubs `/api/servers`, `/api/sessions/*/windows`
 // (recording request bodies and returning `{ ok: true, windowId: "@9" }`),
 // `/api/windows/*/options` (recording `@rk_win_layout` writes), `/api/riff`
 // (recording worktree/shell spawn bodies and returning `@9`), `/api/windows/*/select`,
@@ -14,7 +13,7 @@ import { emitSessions, mockStateSocket } from "./_state-socket-mock";
 // active, in a git repo on branch `main`, with `agentCanFork: true`) and `@2`
 // ("win-two"). `beforeEach` opts out of the compose strip so keystrokes focus the
 // stage cleanly, and `spoofMacPlatform(page)` sets `Navigator.prototype.platform`
-// to `"MacIntel"` so `⌘O`, `⇧⌘O`, and `⌘D` bindings are exercised on Linux CI.
+// to `"MacIntel"` so `⌘T` and `⌘D` bindings are exercised on Linux CI.
 
 const SERVER = "default";
 
@@ -135,7 +134,7 @@ test.beforeEach(async ({ page }) => {
   await seedComposeStrip(page, false);
 });
 
-test.describe("tab & split launcher and board shortcuts", () => {
+test.describe("tab & split launcher", () => {
   /**
    * Proves: a quick tap (`< 180 ms`) of `⌘D` renders no launcher flash,
    * creates a detached tab (`detached: true`), and splits `@rk_win_layout`

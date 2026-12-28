@@ -8,7 +8,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 // `TabLauncherOverlay` (`⌘T` / `⌘D`) and `⌘K`.
 //
 // Shared setup: fully mocked — no live tmux, no real `gig` or backend state.
-// `mockBackend(page)` stubs `/api/servers`, `/api/boards`, `/api/riff`,
+// `mockBackend(page)` stubs `/api/servers`, `/api/riff`,
 // `/api/windows/*/fork` (recording request URLs and returning switch receipts
 // with `mode` and `targetCli`), `/api/windows/*/select`, `/api/windows/*/options`,
 // `/ws/terminals`, and `/ws/state` with session `dev` containing `@1`

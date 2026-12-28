@@ -208,10 +208,10 @@ export function useTopBarSlot(): TopBarSlot {
  * Read whether the not-found page is currently rendered. `RootTopBar` uses this
  * to force the minimal `host`-like fallback mode: TanStack Router's fuzzy
  * not-found handling retains the partially-matched route params in
- * `useMatches()` (e.g. `/board/x/y` keeps `name=x`), so route params alone
- * would derive `board` mode ("Board: x") over the not-found body. This explicit
+ * `useMatches()` (e.g. `/unknown/x/y` keeps `server=unknown`), so route params
+ * alone would derive a parametric mode over the not-found body. This explicit
  * signal is the only thing that distinguishes "NotFoundPage is rendering" from
- * a real board route (260707-4vq2 rework). Throws outside a provider.
+ * a real route (260707-4vq2 rework). Throws outside a provider.
  */
 export function useTopBarNotFound(): boolean {
   const ctx = useContext(TopBarSlotContext);

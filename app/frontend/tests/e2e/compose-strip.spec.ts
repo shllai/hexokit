@@ -60,8 +60,8 @@ import { TMUX_SERVER, createSession, killSession, listWindows, stampWebTab } fro
  * composer prompt (its window carries a stamped web tab, stamped up front: the
  * backend's window payload refreshes on an interval, and the split-layout
  * test's web tile reads the active web tab from it), and
- * `e2e-compose-board-<ts>`, two named windows (`cs-alpha`, `cs-bravo`) pinned
- * to a fresh per-run-unique board (`cs<digits>`) for the target-label test.
+ * `e2e-compose-multi-<ts>`, two named windows (`cs-alpha`, `cs-bravo`) for
+ * multi-target draft isolation tests.
  * S4 literal-append tests create and clean up a separate pane holding an
  * existing unsent draft. `afterAll` kills both sessions. Each test
  * resolves the tmux `windowId` via `GET /api/sessions` (by session, optionally
@@ -362,7 +362,7 @@ test.describe("Docked compose strip", () => {
    * localStorage under `hexokit-compose-drafts`).
    *
    * Steps:
-   * 1. Resolve the `cs-alpha` and `cs-bravo` window IDs from the board session.
+   * 1. Resolve the `cs-alpha` and `cs-bravo` window IDs from the multi-window session.
    * 2. Navigate to `cs-alpha`'s terminal route; enable the strip via the `a▏`
    *    chip; fill the input with a unique draft-A marker.
    * 3. Navigate to `cs-bravo`'s terminal route; wait for the strip input to be

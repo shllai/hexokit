@@ -75,7 +75,7 @@ import { buildFitWindowActions, requestWindowFit } from "@/components/pinned-win
 import { ChromeProvider, useChromeState, useChromeDispatch } from "@/contexts/chrome-context";
 import { ZenProvider, useZenState, useZenDispatch, zenApplies } from "@/contexts/zen-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
-import { TopBarSlotProvider, useTopBarSlot, useTopBarPopout, useTopBarPopoutTitle, useRegisterTopBarSlot, useRegisterTopBarPopout, useRegisterTopBarPopoutTitle } from "@/contexts/top-bar-slot-context";
+import { TopBarSlotProvider, useTopBarSlot, useTopBarNotFound, useTopBarPopout, useTopBarPopoutTitle, useRegisterTopBarSlot, useRegisterTopBarPopout, useRegisterTopBarPopoutTitle } from "@/contexts/top-bar-slot-context";
 import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
 import { computeKillRedirect } from "@/lib/navigation";
 import {
@@ -272,7 +272,7 @@ import {
   recallFocus,
   type FocusKind,
 } from "@/lib/focus-memory";
-import type { PaletteAction } from "@/components/command-palette";
+import { CommandPalette, type PaletteAction } from "@/components/command-palette";
 import { Dialog } from "@/components/dialog";
 import { controlClass } from "@/components/control";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
@@ -339,7 +339,6 @@ import { entryKey, useWindowStore } from "@/store/window-store";
 import { useForkWindow } from "@/hooks/use-fork-window";
 import { SETTINGS_PLACES, validateAppLayoutSearch } from "@/lib/settings-address";
 
-const CommandPalette = lazy(() => import("@/components/command-palette").then(m => ({ default: m.CommandPalette })));
 const ThemeSelector = lazy(() => import("@/components/theme-selector").then(m => ({ default: m.ThemeSelector })));
 const SessionNamePrompt = lazy(() => import("@/components/session-name-prompt").then(m => ({ default: m.SessionNamePrompt })));
 const GuiGeometryPrompt = lazy(() => import("@/components/gui-geometry-prompt").then(m => ({ default: m.GuiGeometryPrompt })));
@@ -445,13 +444,12 @@ function deriveInstantSessionName(cwd: string | undefined, existingNames: string
 /** Root wrapper — provides theme, chrome, session, focused-terminal, and
  *  optimistic contexts above ALL routes. Mounting `SessionProvider` here
  *  means the multi-server state socket is shared across `/$server/...`,
- *  `/board/$name`, and `/`; navigating between routes only flips
- *  `currentServer`, never tearing down the provider.
+ *  `/workspace/...`, `/plan/$id`, and `/`; navigating between routes only
+ *  flips `currentServer`, never tearing down the provider.
  *
  *  `FocusedTerminalProvider` lives at the same level so the BottomBar
  *  (rendered once per shell) can read the focused terminal regardless of
- *  which route is active. AppShell's TerminalClient and BoardPage's
- *  BoardPanes both register into this single provider instance. */
+ *  which route is active. */
 export function RootWrapper() {
   // `useVisualViewport` maintains the `--app-height` / `--app-offset-top` CSS
   // vars (iOS keyboard handling) on `document.documentElement`. It moved here
@@ -510,7 +508,7 @@ export function RootWrapper() {
  * asymmetry.)
  *
  * The `<Suspense fallback={null}>` boundary wraps only the content region, so a
- * lazy-chunk load (e.g. the board) blanks the body while the bar stays painted.
+ * lazy-chunk load blanks the body while the bar stays painted.
  */
 export function AppLayout() {
   const { dismissSidebar } = useChromeDispatch();
@@ -521,15 +519,15 @@ export function AppLayout() {
 
   return (
     // Settings dialog (o7q8): provided HERE — the true every-page layer — so
-    // any descendant (AppShell palette, board palette, sidebar gear) can call
+    // any descendant (AppShell palette, sidebar gear) can call
     // `openSettings()` while the dialog renders exactly once below. AppShell
-    // is server-scoped and `/board/$name` doesn't render it, so a lower mount
-    // would either miss boards or duplicate the dialog.
+    // is server-scoped, so a lower mount would miss host/plan routes or
+    // duplicate the dialog.
     //
     // Server dialogs + the palette-actions slot (260811-239r) join it at the
     // same layer: the create/kill server dialogs and the single CommandPalette
     // each mount exactly once below, and any route
-    // (boards included) triggers them through `server-dialogs-context` /
+    // triggers them through `server-dialogs-context` /
     // registers route-scoped palette actions into `palette-actions-context`.
     // Order matters: the palette slot's global actions are built INSIDE
     // `SettingsDialogProvider` (`Settings: Open` consumes it), and
@@ -575,7 +573,7 @@ function AppLayoutContent() {
 
   // Root-level terminal-link listener (bubble phase, after AppShell's capture
   // listener): owns external opens, cross-workspace / remote canonical tab
-  // jumps, and non-terminal-route internal opens (Boards, Quake drawer, foreign
+  // jumps, and non-terminal-route internal opens (Quake drawer, foreign
   // tty tiles) so every TerminalClient mount routes through one contract.
   useEffect(() => {
     const handleTerminalLink = (event: Event) => {
@@ -866,13 +864,18 @@ function AppLayoutContent() {
   }, [router]);
 
   const { zenActive } = useZenState();
+  const notFound = useTopBarNotFound();
   const matches = useMatches();
   let layoutServerParam: string | undefined;
   let zenWindowParam: string | undefined;
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as { server?: string; window?: string };
-    if (layoutServerParam === undefined && typeof p.server === "string") layoutServerParam = p.server;
-    if (zenWindowParam === undefined && typeof p.window === "string") zenWindowParam = p.window;
+  if (!notFound) {
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const p = (matches[i]?.params ?? {}) as { server?: string; window?: string };
+      if (layoutServerParam === undefined && typeof p.server === "string" && p.server !== "board") {
+        layoutServerParam = p.server;
+      }
+      if (zenWindowParam === undefined && typeof p.window === "string") zenWindowParam = p.window;
+    }
   }
 
   const workspaceLauncherRef = useRef<WorkspaceLauncherController | null>(null);
@@ -989,21 +992,21 @@ function AppLayoutContent() {
     [isMobileLayout, popoutChromeless, layoutNewSheetOpen, paletteOpen],
   );
 
-  // ⌘N / ⇧⌘N / ⇧⌘W workspace and app-window chords plus ⌘O / ⇧⌘O role-board
-  // toggles — dispatched at the LAYOUT so they work on every route (including
-  // the host overview and NotFound routes, which mount no AppShell/BoardPage).
+  // ⌘N / ⇧⌘N / ⇧⌘W workspace and app-window chords — dispatched at the LAYOUT
+  // so they work on every route (including the host overview and NotFound
+  // routes, which mount no AppShell).
   useKeybindingDispatch(
     {
       "new-app-window": canNewShellWindow() ? () => void newShellWindow() : undefined,
       "close-app-window": canCloseShellWindow() ? () => void closeShellWindow() : undefined,
       // The quake terminal chord works from everywhere the SPA runs (Host,
-      // Server, Terminal, Board) — same every-route reasoning as the app-window
+      // Server, Terminal, Plan, Grid) — same every-route reasoning as the app-window
       // pair. On desktop the machine steps rest→focused→open→rest; on mobile
       // the seam navigates to the operator window's terminal route. The
       // layout-mounted quake terminal owns the fork, this only dispatches.
       "quake-terminal": () => requestQuakeTerminal({ action: "toggle" }),
-      // Terminal-text zoom works wherever terminals render (window routes and
-      // boards) and is a viewer preference, so the layout owns the chord.
+      // Terminal-text zoom works wherever terminals render and is a viewer
+      // preference, so the layout owns the chord.
       "terminal-font-increase": increaseTerminalFont,
       "terminal-font-decrease": decreaseTerminalFont,
       "terminal-font-reset": resetTerminalFont,
@@ -1370,25 +1373,21 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
   );
 
   return (
-    <Suspense fallback={null}>
-      <CommandPalette
-        actions={allActions}
-        askOperator={askOperator}
-        resolveQueryAction={resolveQueryAction}
-        onOpenChange={handleOpenChange}
-      />
-    </Suspense>
+    <CommandPalette
+      actions={allActions}
+      askOperator={askOperator}
+      resolveQueryAction={resolveQueryAction}
+      onOpenChange={handleOpenChange}
+    />
   );
 }
 
 /**
  * `RootTopBar` — the single persistent `TopBar` mount (260707-4vq2). Delivers
  * the bar's inputs through two channels (see `top-bar-slot-context.tsx`):
- *   - Route-derived (here, synchronously from `useMatches()`): `mode` +
- *     `boardName`. This flips the instant the URL changes, so the heading
- *     never waits on the incoming page's mount — critical for the lazily
- *     loaded board (`Board: <name>` renders from the URL param while the
- *     chunk is still loading).
+ *   - Route-derived (here, synchronously from `useMatches()`): `mode`,
+ *     `serverParam`, and `planId`. This flips the instant the URL changes,
+ *     so the heading never waits on the incoming page's mount.
  *   - Page-registered (`useTopBarSlot()`): the data/handler props a page owns.
  *     When no page has registered yet (first frame after navigation, or a lazy
  *     chunk still loading), we render the tolerant-empty prop shape every mode
@@ -1444,9 +1443,15 @@ function RootTopBar({
  *  lives in `RootWrapper` (above ALL routes); `ServerShell` is now a thin
  *  pass-through that exists for tanstack-router's component slot. */
 export function ServerShell() {
-  const { serverParam } = useTopBarMode();
-  if (serverParam === "board") {
-    return <NotFoundPage />;
+  const matches = useMatches();
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const p = (matches[i]?.params ?? {}) as { server?: string };
+    if (typeof p.server === "string") {
+      if (p.server === "board") {
+        return <NotFoundPage />;
+      }
+      break;
+    }
   }
   return <AppShell />;
 }

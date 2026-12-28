@@ -19,10 +19,10 @@ import { mockStateSocket } from "./_state-socket-mock";
 //      back to the minimal `host` heading.
 //
 // Shared setup: `beforeEach` installs the routes. `**/api/servers` returns
-// two servers (`default` with one session, `spare` with zero — two clickable
-// Host-page tiles); the state socket (mockStateSocket) carries a per-server
-// payload (`sessionsByServer`: `default` gets session `dev` with a single active
-// window `@1` "feature-work", `spare` gets `[]`); `**/api/windows/*/select*`
+// two servers (`default` with one session and `defaultWindowId: "@1"`, `spare`
+// with zero — two clickable Host-page tiles); the state socket (mockStateSocket)
+// carries a per-server payload (`sessionsByServer`: `default` gets session
+// `dev` with a single active window `@1` "feature-work", `spare` gets `[]`); `**/api/windows/*/select*`
 // fulfills `{ ok: true }` so window-selection POSTs during nav don't error;
 // the `/ws/terminals` mux WebSocket is stubbed so any terminal pane mounts
 // without a backend.
@@ -59,8 +59,8 @@ async function mockBackend(page: Page): Promise<void> {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([
-        { name: SERVER, sessionCount: 1 },
-        { name: EMPTY_SERVER, sessionCount: 0 },
+        { name: SERVER, sessionCount: 1, windowCount: 1, defaultWindowId: "@1" },
+        { name: EMPTY_SERVER, sessionCount: 0, windowCount: 0 },
       ]),
     }),
   );

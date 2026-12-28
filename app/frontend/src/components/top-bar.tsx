@@ -167,9 +167,6 @@ type TopBarProps = {
    * - `server` (`/$server` with no window, the tmux Server) — left: brand +
    *   hamburger (ends at the parent = home). Center: `tmux Server: <server>`
    *   display heading (the server leaf moved here from the left breadcrumb).
-   * - `board` (`/board/$name`) — left: brand + hamburger + pane/server counts +
-   *   cycle hint (the `Board ▸` home button is gone). Center: `Board: <board>`
-   *   display heading + ▾ board switcher (moved from the left breadcrumb).
    * - `host` (`/`, the Server List home) — brand crumb ONLY (left). Center:
    *   the solo `Host` word. No hamburger
    *   (the Host page has no sidebar), no terminal-font control, no split/close
@@ -179,8 +176,7 @@ type TopBarProps = {
    *   260724-6j1v (the Host page, having no sidebar, shows no dot).
    *   Session/server-dependent props are passed
    *   empty (`sessions=[]`, `currentSession=null`, `currentWindow=null`,
-   *   `sessionName=""`, `server=""`, no-op callbacks) — the same tolerant-empty
-   *   shape board mode already uses.
+   *   `sessionName=""`, `server=""`, no-op callbacks).
    */
   mode?: TopBarMode;
   sessions: ProjectSession[];
@@ -2069,8 +2065,8 @@ type SweepPhase = "rest" | "resolved" | "cursor" | "ahead";
 type SweepCell = { ch: string; kind: SweepKind; phase: SweepPhase };
 
 /**
- * Build the resting cell list for a heading. Terminal/board/server headings pass
- * a `prefix` (e.g. `Terminal`) + `name`; host passes `solo` alone (no
+ * Build the resting cell list for a heading. Terminal/server/plan headings pass
+ * a `prefix` (e.g. `Tab:`) + `name`; host passes `solo` alone (no
  * prefix, no instance name — just the type word).
  *
  * The separating space is its own `sp` cell so the cursor visibly crosses it

@@ -389,17 +389,18 @@ test.describe("shortcuts overlay", () => {
 
   /**
    * Proves: the Shortcuts tab is the single merged shortcuts surface — it
-   * renders the sticky jump-nav chip row (key map · global · terminal · board
-   * · tmux), folds the current server's curated tmux keybindings in as a
-   * read-only locked section (prefix rows as `Ctrl` `S` *then* `\`
-   * sequences), and one filter spans app + tmux rows with live per-chip match
-   * counts (zero-hit chips dim).
+   * renders the sticky jump-nav chip row (key map · global · terminal · tmux),
+   * omits the retired board chip, folds the current server's curated tmux
+   * keybindings in as a read-only locked section (prefix rows as `Ctrl` `S`
+   * *then* `\` sequences), and one filter spans app + tmux rows with live
+   * per-chip match counts (zero-hit chips dim).
    *
    * Steps:
    * 1. Mock the backend (incl. the keybindings API route glob); open
    *    `/default/1`;
    *    open the Shortcuts tab with Shift+Ctrl+/.
-   * 2. Assert every jump chip renders in the nav (`shortcuts-jump-nav`).
+   * 2. Assert every active jump chip renders in the nav (`shortcuts-jump-nav`)
+   *    and the retired `"board"` chip is absent.
    * 3. Assert the TMUX section (`tmux-section`) shows the mocked root rows
    *    and the prefix row's "then" sequence separator.
    * 4. Fill the filter with "split" → the tmux "Split horizontally" row stays
@@ -414,9 +415,10 @@ test.describe("shortcuts overlay", () => {
 
     // Sticky jump-nav chips, one per section.
     const nav = page.getByTestId("shortcuts-jump-nav");
-    for (const chip of ["key map", "global", "terminal", "board", "tmux"]) {
+    for (const chip of ["key map", "global", "terminal", "tmux"]) {
       await expect(nav.getByText(chip, { exact: true })).toBeVisible();
     }
+    await expect(nav.getByText("board", { exact: true })).toHaveCount(0);
 
     // TMUX locked section from the mocked GET /api/keybindings: Direct rows,
     // and a Prefix row rendered as a Ctrl S then \ sequence.

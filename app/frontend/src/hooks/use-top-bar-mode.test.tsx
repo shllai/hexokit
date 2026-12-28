@@ -35,9 +35,18 @@ describe("useTopBarMode", () => {
     });
   });
 
-  it("forces host and withholds the plan id while the not-found page renders (retained fuzzy params must not win)", () => {
+  it("forces host and withholds route params while the not-found page renders (retained fuzzy params must not win)", () => {
     const planOut = read([{ params: { id: "573761b6c268" } }], true);
     expect(planOut.mode).toBe("host");
     expect(planOut.planId).toBeUndefined();
+
+    const boardOut = read([{ params: { server: "board" } }, { params: { server: "board", window: "x" } }], true);
+    expect(boardOut.mode).toBe("host");
+    expect(boardOut.serverParam).toBeUndefined();
+
+    // Even before NotFoundPage's effect sets notFound=true, reserved "board" never drives server/terminal mode.
+    const boardImmediateOut = read([{ params: { server: "board" } }, { params: { server: "board", window: "work" } }], false);
+    expect(boardImmediateOut.mode).toBe("host");
+    expect(boardImmediateOut.serverParam).toBeUndefined();
   });
 });

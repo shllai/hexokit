@@ -102,16 +102,16 @@ The frontend test suite MUST delete all Board-only E2E specs (`_boards.ts`, `boa
 ### Phase 3: Frontend Route, Chrome, Components, Hooks, Palette, and Keybindings Retirement
 
 - [x] T005 Relocate `WINDOW_DRAG_MIME` out of `app/frontend/src/components/sidebar/boards-section.tsx` into a shared non-board module (e.g. `app/frontend/src/lib/drag-image.ts`) and update imports in `surface-layout.tsx`, `compose-strip.tsx`, and `sidebar/index.tsx`; delete `app/frontend/src/components/board/`, `boards-section.*`, `pin-popover.*`, `pin-icon.*`, `src/api/boards.*`, `src/hooks/use-boards.*`, `use-board-*`, `use-active-board.ts`, `use-pin-actions.*`, `use-window-pins.ts`, `src/lib/board-reorder.*`, `src/lib/last-pinned-board.*`, `src/lib/palette/pin.*`, and `src/components/command-palette.boards.test.tsx` <!-- R5 -->
-- [x] T006 Remove `/board/$name` route from `app/frontend/src/router.tsx`, `"board"` `TopBarMode` and board controls/props from `src/components/top-bar.tsx` + `top-bar.test.tsx`, `src/hooks/use-top-bar-mode.ts`, `src/contexts/top-bar-slot-context.tsx`, and `subscribeBoardChange`/`subscribeBoardOrder` from `src/contexts/session-context.tsx` <!-- R4 -->
+- [x] T006 Remove `/board/$name` route from `app/frontend/src/router.tsx`, `"board"` `TopBarMode` and board controls/props from `src/components/top-bar.tsx` + `top-bar.test.tsx`, `src/hooks/use-top-bar-mode.ts`, `src/contexts/top-bar-slot-context.tsx`, and `subscribeBoardChange`/`subscribeBoardOrder` from `src/contexts/session-context.tsx` <!-- R4 --> <!-- rework: exclude "board" in useCurrentServerFromRoute() & withhold serverParam in useTopBarMode() when notFound; fix CommandPalette readiness / NotFoundPage route handling so /board/x/y doesn't trigger spurious /api/cron?server=board or /api/open-apps; clean stale board comments in top-bar.tsx & terminals_ws.go -->
 - [x] T007 Clean up `app/frontend/src/components/sidebar/index.tsx` + `index.test.tsx`, `window-row.tsx`, `row-flyout-card.tsx`, `src/hooks/use-sidebar-sections.ts` + test, `src/components/sidebar/section-rail.tsx`, `src/hooks/use-global-palette-actions.ts`, `src/components/host-overview-page.tsx` + test, and `src/lib/help-topics.ts` + tests (`help-topics.test.ts`, `top-bar-overflow-menu.test.tsx`) to remove all Board UI, pin affordances, `"boards"` rail toggle, and Boards help topic <!-- R5 -->
 - [x] T008 Remove board palette actions and wiring from `app/frontend/src/app.tsx` + `app.test.tsx` and `src/lib/palette/*` (`selection.ts`, `open.ts`, `cron.ts`, `shell.ts`, `server-kill.ts`, `lib/selection.ts`, `lib/open-in-app.ts`, `lib/last-window-per-server.ts`); remove `"board"` from `BindingScope` and retire `board-cycle-next`/`board-cycle-prev` (with `parseOverrides` stripping) in `app/frontend/src/lib/keybindings.ts` + `keybindings.test.ts` and `src/hooks/use-keybinding-dispatch.ts` <!-- R6 -->
 
 ### Phase 4: Frontend E2E, Demo, Benchmark, Constitution, and Site/Skill Docs
 
-- [x] T009 Delete Board E2E specs (`app/frontend/tests/e2e/_boards.ts`, `board-*.spec.ts`, `boards-*.spec.ts`, `builtin-boards.spec.ts`) and Board demo specs (`groups-cur-scope-on-boards.demo.ts`, `role-boards.demo.ts`); update all remaining E2E and demo specs (`_state-socket-mock.ts`, `sidebar-panels.spec.ts`, `minimal-ui.spec.ts`, `row-flyout.spec.ts`, `window-heading.spec.ts`, `top-bar-persistence.spec.ts`, `canonical-tab-links.spec.ts`, `restart-route-preserve.spec.ts`, `fresh-home-landing.spec.ts`, `sessions-scope-toggle.spec.ts`, `sidebar-multiselect-drag.spec.ts`, `connection-budget.spec.ts`, `compose-strip.spec.ts`, `settings-dialog.spec.ts`, etc.) to remove `/api/boards` mocks and `BOARDS` assertions; keep `pinned-window-fit.*` and `operator-pinned-row.spec.ts` intact <!-- R7 -->
+- [x] T009 Delete Board E2E specs (`app/frontend/tests/e2e/_boards.ts`, `board-*.spec.ts`, `boards-*.spec.ts`, `builtin-boards.spec.ts`) and Board demo specs (`groups-cur-scope-on-boards.demo.ts`, `role-boards.demo.ts`); update all remaining E2E and demo specs (`_state-socket-mock.ts`, `sidebar-panels.spec.ts`, `minimal-ui.spec.ts`, `row-flyout.spec.ts`, `window-heading.spec.ts`, `top-bar-persistence.spec.ts`, `canonical-tab-links.spec.ts`, `restart-route-preserve.spec.ts`, `fresh-home-landing.spec.ts`, `sessions-scope-toggle.spec.ts`, `sidebar-multiselect-drag.spec.ts`, `connection-budget.spec.ts`, `compose-strip.spec.ts`, `settings-dialog.spec.ts`, etc.) to remove `/api/boards` mocks and `BOARDS` assertions; keep `pinned-window-fit.*` and `operator-pinned-row.spec.ts` intact <!-- R7 --> <!-- rework: cycle 2 — update shortcut-registry.spec.ts:417 (remove retired "board" chip + update JSDoc line 392) and fix top-bar-persistence.spec.ts:139 (/ws/state session delivery race on default Host tile) -->
 - [x] T010 Remove the legacy `/board/`-backed `board` scaling workload (and `/board/` usage in `echo`) from `app/frontend/tests/bench/terminal-bench.spec.ts`, `scripts/bench-terminal.sh`, `scripts/bench-terminal-report.mjs`, and `scripts/bench-terminal-report.test.mjs`, ensuring `node --test scripts/bench-terminal-report.test.mjs` passes <!-- R7 -->
-- [x] T011 Update `fab/project/constitution.md` Principle IV to remove `Board /board/$name` from the fixed route set; delete `docs/site/boards.md`; remove Boards references from `README.md` and `docs/site/skill*.md` (`skill.md`, `skill/address.md`, `skill/display.md`, `skill/mux.md`); run `scripts/sync-skill.sh` to update embedded `app/backend/cmd/xk/skill/*.md` <!-- R8 -->
-- [x] T012 Run full verification (`just lint`, `just test-backend-race`, `just test-demo`, `just test-frontend`, `node --test scripts/bench-terminal-report.test.mjs`, `pnpm --dir app/frontend run build`, and Playwright E2E checks across affected specs/shards) and fix any regressions or remaining dead Board references <!-- R1, R2, R3, R4, R5, R6, R7, R8 -->
+- [x] T011 Update `fab/project/constitution.md` Principle IV to remove `Board /board/$name` from the fixed route set; delete `docs/site/boards.md`; remove Boards references from `README.md` and `docs/site/skill*.md` (`skill.md`, `skill/address.md`, `skill/display.md`, `skill/mux.md`); run `scripts/sync-skill.sh` to update embedded `app/backend/cmd/xk/skill/*.md` <!-- R8 --> <!-- rework: align Principle IV route text with SHL-108 (/workspace[/$workspace[/$tab]] with /grid* redirect) -->
+- [x] T012 Run full verification (`just lint`, `just test-backend-race`, `just test-demo`, `just test-frontend`, `node --test scripts/bench-terminal-report.test.mjs`, `pnpm --dir app/frontend run build`, and Playwright E2E checks across affected specs/shards) and fix any regressions or remaining dead Board references <!-- R1, R2, R3, R4, R5, R6, R7, R8 --> <!-- rework: cycle 2 — verify shortcut-registry + top-bar-persistence + workspace-header-overview pass cleanly -->
 
 ## Execution Order
 
@@ -125,46 +125,56 @@ The frontend test suite MUST delete all Board-only E2E specs (`_boards.ts`, `boa
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/tmux/board.go`, `board_test.go`, `PinSessionName`, `WindowIDFromPinSession`, `ListPinSessionNames`, and `SessionRolePin` are removed while `ValidWindowID`, session-option helpers, `EnsureIsoSession`, and `_rk-iso-*` remain intact and `IsHiddenLinkSession` still filters `_rk-pin-*`
-- [ ] A-002 R1: `MigrateLegacyOptions` in `internal/tmux/legacy_options.go` unsets retired board options (`@rk_board`, `@rk_home`, `@rk_board_order`, `@rk_ses_pin_board`, `@rk_ses_pin_home`, `@rk_ses_pin_order`) with `New: ""`
-- [ ] A-003 R2: `/api/boards*` routes, `api/boards.go`, `board-changed`/`board-order` SSE hub events, `_rk-pin-*` attach branch in `api/terminals_ws.go`, and `board_order` in `internal/settings` + `api/settings.go` are removed
-- [ ] A-004 R3: `xk board` CLI commands (`cmd/xk/board.go`, `root.go`, `target_resolve.go`, `role-boards.demo`) and the `board` MCP tool row (`internal/mcp/policy.go`, `invert.go`) are removed and CLI/MCP/help-dump tests pass
-- [ ] A-005 R4: `/board/$name` route (`router.tsx`), `"board"` `TopBarMode` (`top-bar.tsx`, `use-top-bar-mode.ts`, `top-bar-slot-context.tsx`), and `subscribeBoardChange`/`subscribeBoardOrder` (`session-context.tsx`) are removed
-- [ ] A-006 R5: All Board UI components, hooks, API client, `BoardsSection`, `PinPopover`, `PinIcon`, Host Overview `BOARDS` zone, `"boards"` sidebar section rail toggle, and `"boards"` help topic are removed while `WINDOW_DRAG_MIME`, `pinned-window-fit.*`, `operator-pinned-row.spec.ts`, and `buildQuakeTerminalPinAction` remain intact
-- [ ] A-007 R6: All Board/Pin palette actions, `"board"` `BindingScope`, and `board-cycle-next`/`board-cycle-prev` keybindings are removed, with `parseOverrides` stripping retired `board-cycle-*` overrides
-- [ ] A-008 R7: Board E2E specs, Board demo specs, and the legacy `/board/` benchmark workload are deleted/updated with zero remaining `/api/boards` or `/board/` references
-- [ ] A-009 R8: `fab/project/constitution.md` Principle IV removes `Board /board/$name`, `docs/site/boards.md` is deleted, `README.md` and `docs/site/skill*.md` are updated, and `app/backend/cmd/xk/skill/*.md` is synced byte-identically
+- [x] A-001 R1: `internal/tmux/board.go`, `board_test.go`, `PinSessionName`, `WindowIDFromPinSession`, `ListPinSessionNames`, and `SessionRolePin` are removed while `ValidWindowID`, session-option helpers, `EnsureIsoSession`, and `_rk-iso-*` remain intact and `IsHiddenLinkSession` still filters `_rk-pin-*`
+- [x] A-002 R1: `MigrateLegacyOptions` in `internal/tmux/legacy_options.go` unsets retired board options (`@rk_board`, `@rk_home`, `@rk_board_order`, `@rk_ses_pin_board`, `@rk_ses_pin_home`, `@rk_ses_pin_order`) with `New: ""`
+- [x] A-003 R2: `/api/boards*` routes, `api/boards.go`, `board-changed`/`board-order` SSE hub events, `_rk-pin-*` attach branch in `api/terminals_ws.go`, and `board_order` in `internal/settings` + `api/settings.go` are removed
+- [x] A-004 R3: `xk board` CLI commands (`cmd/xk/board.go`, `root.go`, `target_resolve.go`, `role-boards.demo`) and the `board` MCP tool row (`internal/mcp/policy.go`, `invert.go`) are removed and CLI/MCP/help-dump tests pass
+- [x] A-005 R4: `/board/$name` route (`router.tsx`), `"board"` `TopBarMode` (`top-bar.tsx`, `use-top-bar-mode.ts`, `top-bar-slot-context.tsx`), and `subscribeBoardChange`/`subscribeBoardOrder` (`session-context.tsx`) are removed
+- [x] A-006 R5: All Board UI components, hooks, API client, `BoardsSection`, `PinPopover`, `PinIcon`, Host Overview `BOARDS` zone, `"boards"` sidebar section rail toggle, and `"boards"` help topic are removed while `WINDOW_DRAG_MIME`, `pinned-window-fit.*`, `operator-pinned-row.spec.ts`, and `buildQuakeTerminalPinAction` remain intact
+- [x] A-007 R6: All Board/Pin palette actions, `"board"` `BindingScope`, and `board-cycle-next`/`board-cycle-prev` keybindings are removed, with `parseOverrides` stripping retired `board-cycle-*` overrides
+- [x] A-008 R7: Board E2E specs, Board demo specs, and the legacy `/board/` benchmark workload are deleted/updated with zero remaining `/api/boards` or `/board/` references
+- [x] A-009 R8: `fab/project/constitution.md` Principle IV removes `Board /board/$name`, `docs/site/boards.md` is deleted, `README.md` and `docs/site/skill*.md` are updated, and `app/backend/cmd/xk/skill/*.md` is synced byte-identically
 
 ### Behavioral Correctness
 
-- [ ] A-010 R2: `settings.Load()` silently tolerates an existing `config.yaml` containing a legacy `board_order:` section, while `GET /api/settings` omits `board_order`
-- [ ] A-011 R4: Navigating to `/board/work` renders `NotFoundPage` without triggering board chrome or errors
+- [x] A-010 R2: `settings.Load()` silently tolerates an existing `config.yaml` containing a legacy `board_order:` section, while `GET /api/settings` omits `board_order`
+- [x] A-011 R4: Navigating to `/board/work` renders `NotFoundPage` without triggering board chrome or errors
 
 ### Removal Verification
 
-- [ ] A-012 R1: Repository search confirms zero dead Board UI controls, `/api/boards` routes, `xk board` subcommands, `board` MCP policy entries, or broken links to `docs/site/boards.md` remain
+- [x] A-012 R1: Repository search confirms zero dead Board UI controls, `/api/boards` routes, `xk board` subcommands, `board` MCP policy entries, or broken links to `docs/site/boards.md` remain
 
 ### Scenario Coverage
 
-- [ ] A-013 R3: `just lint`, `just test-backend-race`, and `just test-demo` pass cleanly
-- [ ] A-014 R7: `just test-frontend`, `pnpm --dir app/frontend run build`, `node --test scripts/bench-terminal-report.test.mjs`, and Playwright E2E checks pass cleanly within the Fast Feedback budget
+- [x] A-013 R3: `just lint`, `just test-backend-race`, and `just test-demo` pass cleanly
+- [x] A-014 R7: `just test-frontend`, `pnpm --dir app/frontend run build`, `node --test scripts/bench-terminal-report.test.mjs`, and Playwright E2E checks pass cleanly within the Fast Feedback budget
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R5: Dragging a sidebar tab row onto a split drop zone (`surface-layout.tsx`) or compose strip (`compose-strip.tsx`) still carries `WINDOW_DRAG_MIME` and works as before
-- [ ] A-016 R6: Stored keybinding overrides in `localStorage` containing `board-cycle-next` or `board-cycle-prev` are silently discarded by `parseOverrides` without throwing
+- [x] A-015 R5: Dragging a sidebar tab row onto a split drop zone (`surface-layout.tsx`) or compose strip (`compose-strip.tsx`) still carries `WINDOW_DRAG_MIME` and works as before
+- [x] A-016 R6: Stored keybinding overrides in `localStorage` containing `board-cycle-next` or `board-cycle-prev` are silently discarded by `parseOverrides` without throwing
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: All touched Go and TypeScript files conform to surrounding patterns, pass `just lint` and `tsc --noEmit`, and introduce zero unused exports or dead helpers
-- [ ] A-018 No unnecessary duplication: Relocated helpers (`WINDOW_DRAG_MIME`, `ValidWindowID`, session-option helpers) live in single canonical homes with no duplicated copies
-- [ ] A-019 Constitution compliance: No shell string `exec.Command` calls introduced (Principle I), no database additions (Principle II), and Playwright E2E specs retain Proves/Steps intent comments
+- [x] A-017 Pattern consistency: All touched Go and TypeScript files conform to surrounding patterns, pass `just lint` and `tsc --noEmit`, and introduce zero unused exports or dead helpers
+- [x] A-018 No unnecessary duplication: Relocated helpers (`WINDOW_DRAG_MIME`, `ValidWindowID`, session-option helpers) live in single canonical homes with no duplicated copies
+- [x] A-019 Constitution compliance: No shell string `exec.Command` calls introduced (Principle I), no database additions (Principle II), and Playwright E2E specs retain Proves/Steps intent comments
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - Memory docs (`docs/memory/hexokit/**` and `docs/memory/_shared/removed-domains.md`) are updated in the **hydrate** stage, followed by `fab docs-index`
+
+## Deletion Candidates
+
+- `app/frontend/src/contexts/focused-pane-context.tsx` (+ `focused-pane-context.test.tsx`) & `app/frontend/src/lib/focused-pane-window.ts` (+ `focused-pane-window.test.ts`) — `useRegisterFocusedPane` has zero production call sites after `BoardPage` removal, so `FocusedPaneProvider` always holds `null` in production
+- `app/frontend/src/hooks/use-sessions-scope.ts:40` & `app/frontend/src/hooks/use-workspace-filter.ts:110,186` (`focusedServer` parameter) — only fed by `focusedPane?.server` in `sidebar/index.tsx:324`, which is always `undefined` in production now
+- `app/frontend/src/components/top-bar-icons.tsx:311` (`AutofitGlyph`) — zero call sites anywhere in the repository after `BoardAutofitToggle` / `AutofitMenuRow` removal
+- `app/frontend/src/components/top-bar.tsx:2723` (`SplitControl`) — only referenced inside `barRender` of the `split` registry entry, which is now unconditionally `menuOnly: true` (never rendered in-bar)
+- `app/frontend/src/lib/viewer-prefs.ts:21,25,29`, `app/frontend/src/lib/viewer-prefs-cache.ts:22,26,30`, & `app/desktop/src/prefs.ts:45,49,53` (`sidebarSectionBoards`, `panelBoardsOpen`, `panelBoardsHeight`) — viewer preference keys for the retired sidebar Boards section have no remaining UI consumers (touching `app/desktop/src/` requires a desktop-shell demo recording per Constitution § PR Evidence)
+- `scripts/perf-idle-cpu.mjs:63,73` (`"/board/"` in `NON_TTY_ROUTE_PREFIXES` and `/board/ops` help example) — retired route prefix in the idle-CPU probe script
+- `app/frontend/src/components/settings-dialog.test.tsx:224,1277,1564` & `app/frontend/src/contexts/settings-dialog-context.test.tsx:49` — unit-test fixtures still use the retired `board_order` setting key and a mock `/board/$name` route
 
 ## Assumptions
 

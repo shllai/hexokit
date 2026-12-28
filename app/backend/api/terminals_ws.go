@@ -52,13 +52,10 @@ import (
 // resolution → session-scoped SelectWindowInSession → forceTERM →
 // pty.StartWithSize at the open op's cols/rows (the managed-only conf reload is
 // once-per-server and fully async — never a subprocess on this path). Session
-// resolution picks pin → iso → home: the window's `_rk-pin-*` pin-session when
-// it exists (a pinned window is linked into both its pin-session and its home
-// session, and attaching to the pin-session leaves home's active-window pointer
-// untouched); else, when the open op carries `isolate: true`, the window's
-// `_rk-iso-*` session via EnsureIsoSession (the same independent-pointer effect,
-// on demand — a borrowed or popped-out tile never fights home's pointer); else
-// the home session via ResolveWindowSession (5s). The iso attach chains
+// resolution picks iso → home: when the open op carries `isolate: true`, the
+// window's `_rk-iso-*` session via EnsureIsoSession (on demand, so a borrowed
+// or popped-out tile never fights home's active-window pointer); else the home
+// session via ResolveWindowSession (5s). The iso attach chains
 // `destroy-unattached on` onto its own argv (setting it at creation would
 // destroy the never-attached session immediately), so tmux reaps the iso
 // session when its last client leaves. A stream-level failure (bad window,

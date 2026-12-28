@@ -12,7 +12,7 @@ import { mockStateSocket } from "./_state-socket-mock";
 // Shared setup: fully mocked — no live tmux or host `hop.yaml` required.
 // `mockBackend(page, hopStatus)` intercepts `/api/servers` (GET and POST),
 // `/api/hop/repos` (supporting `?trees=1`), `/api/hop/scan`, `/api/hop/add`,
-// `/api/hop/clone`, `/api/hop/rm`, `/api/hop/clone-workspace`, `/api/boards`,
+// `/api/hop/clone`, `/api/hop/rm`, `/api/hop/clone-workspace`,
 // `/api/directories`, `/api/worktrees`, `/ws/terminals`, and `/ws/state`
 // (serving workspace `hexokit` at `/home/u/code/sahil87/hexokit.worktrees/sunny-merlin`).
 // `spoofMacShell(page)` sets `Navigator.prototype.platform = "MacIntel"` and

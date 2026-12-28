@@ -198,7 +198,7 @@ test.describe("Row flyout card (fine pointer)", () => {
    * with its decisive tokens and the slug continues on an indented line; the
    * `pr` register is a single anchored line carrying number, state, checks
    * and review. The card's bottom carries the sectioned action rows in the
-   * fixed change-color → fork → pin → kill order, each with its sub-hint. The
+   * fixed change-color → fork → kill order, each with its sub-hint. The
    * pr identity line is itself the open-first anchor (the panel's PrLinkRow
    * idiom): it wraps the colored identity segments, ends in an always-visible
    * inline ↗, and opens the PR in a new tab (noopener noreferrer).
@@ -213,9 +213,8 @@ test.describe("Row flyout card (fine pointer)", () => {
    *    with the slug on its continuation line, and the pr register carries
    *    `#386`.
    * 3. Assert the sectioned action rows: change color ("Change color…"),
-   *    fork ("Fork conversation" / "new tab, same directory"), pin ("Pin to
-   *    board…" / "not pinned"), kill ("Kill tab" / "confirms first"), in that
-   *    vertical order (bounding-box y).
+   *    fork ("Fork conversation" / "new tab, same directory"), kill ("Kill tab" /
+   *    "confirms first"), in that vertical order (bounding-box y).
    * 4. Assert the pr-register anchor wraps the identity segments (`#386`,
    *    `↗`), carries the "Open PR #386 in a new tab" aria-label +
    *    href/target/rel, and the docs link href.
@@ -983,7 +982,7 @@ test.describe("Row flyout card (coarse pointer)", () => {
    *    rail contains the row-pr-glyph and @2's does not; both rails show the
    *    › chevron hint; @1 contains NO pin/kill buttons.
    * 4. Tap @1's rail: assert the card opens with the pr register (`#386`),
-   *    carries the change-color/fork/pin/kill action rows (color first, by
+   *    carries the change-color/fork/kill action rows (color first, by
    *    bounding-box y), and the URL is still the bare server route (the tap
    *    did not select the row).
    * 5. Assert coarse placement + containment via bounding boxes: the card's

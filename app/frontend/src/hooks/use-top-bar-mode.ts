@@ -39,15 +39,16 @@ export function useTopBarMode(): {
     if (windowParam === undefined && typeof p.window === "string") windowParam = p.window;
     if (planParam === undefined && typeof p.id === "string") planParam = p.id;
   }
+  const effectiveNotFound = notFound || serverParam === "board";
   let mode: TopBarMode;
-  if (notFound) mode = "host";
+  if (effectiveNotFound) mode = "host";
   else if (planParam !== undefined) mode = "plan";
   else if (windowParam !== undefined) mode = "terminal";
   else if (serverParam !== undefined) mode = "server";
   else mode = "host";
   return {
     mode,
-    serverParam,
-    planId: notFound ? undefined : planParam,
+    serverParam: effectiveNotFound ? undefined : serverParam,
+    planId: effectiveNotFound ? undefined : planParam,
   };
 }

@@ -485,9 +485,11 @@ export function useCurrentServerFromRoute(): string | null {
   // Walk matches from deepest first looking for a `server` param. This is
   // resilient to the route-tree shape — `/$server/$window` puts
   // `server` on the layout match while child matches inherit it.
+  // Retired `/board/*` URLs fuzzy-match `/$server` with `server="board"`, so
+  // exclude `"board"` here to avoid persisting or subscribing to a phantom server.
   for (let i = matches.length - 1; i >= 0; i--) {
     const params = (matches[i]?.params ?? {}) as Record<string, string | undefined>;
-    if (typeof params.server === "string" && params.server.length > 0) {
+    if (typeof params.server === "string" && params.server.length > 0 && params.server !== "board") {
       return params.server;
     }
   }
