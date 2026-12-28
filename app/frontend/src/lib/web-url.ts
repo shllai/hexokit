@@ -447,74 +447,270 @@ const ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE =
 const GRID_WEBVIEW_SELF_EMBED_REASON =
   "Cannot embed HexoKit app routes inside a webview; same-origin URLs must use /present/, /proxy/, /files/, or /api/plans/<id>/artifacts/";
 
+export type SpaRouteFirstSegment = "" | "workspace" | "grid" | "plan" | "board";
+export type HostWebTileContentSegment = "present" | "proxy" | "files" | "plan-artifact";
+
+export type SameOriginPathClassification =
+  | {
+      kind: "spa-route";
+      segment: SpaRouteFirstSegment;
+      normalizedPath: string;
+    }
+  | {
+      kind: "host-web-tile";
+      segment: HostWebTileContentSegment;
+      normalizedPath: string;
+    }
+  | {
+      kind: "same-origin-blocked";
+      normalizedPath: string;
+      reason: string;
+    };
+
+export type UrlTargetClassification =
+  | {
+      kind: "spa-route";
+      segment: SpaRouteFirstSegment;
+      pathname: string;
+      search: string;
+      hash: string;
+      fullPath: string;
+    }
+  | {
+      kind: "host-web-tile";
+      segment: HostWebTileContentSegment;
+      pathname: string;
+      search: string;
+      hash: string;
+      fullPath: string;
+    }
+  | {
+      kind: "external-web-tile";
+      url: string;
+      origin: string;
+    }
+  | {
+      kind: "same-origin-blocked";
+      pathname: string;
+      reason: string;
+    }
+  | {
+      kind: "invalid";
+      reason: string;
+    };
+
 export type GridWebviewUrlValidation =
   | { allowed: true }
   | { allowed: false; reason: string };
 
-function isAllowedSameOriginGridWebviewPath(pathname: string): boolean {
-  return (
-    pathname.startsWith("/present/") ||
-    pathname.startsWith("/proxy/") ||
-    pathname.startsWith("/files/") ||
-    ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE.test(pathname)
-  );
+function asSpaRouteSegment(seg: string): SpaRouteFirstSegment | null {
+  switch (seg) {
+    case "workspace":
+    case "grid":
+    case "plan":
+    case "board":
+      return seg;
+    default:
+      return null;
+  }
+}
+
+function asHostWebTileSegment(seg: string): "present" | "proxy" | "files" | null {
+  switch (seg) {
+    case "present":
+    case "proxy":
+    case "files":
+      return seg;
+    default:
+      return null;
+  }
 }
 
 /**
- * Validate a Grid webview URL against recursive SPA self-embedding.
- * Permits cross-origin http(s) URLs and restricts same-origin URLs
- * (after URL path normalization) strictly to `/present/`, `/proxy/`,
- * `/files/`, and `/api/plans/<id>/artifacts/`.
+ * Normalize and classify a same-origin pathname strictly by its first segment:
+ * - Internal SPA routes (TanStack Router): `/`, `/workspace/...`, `/grid/...`, `/plan/...`, `/board/...`
+ * - Host-served Web Tile content (Go handlers): `/present/...`, `/proxy/...`, `/files/...`, `/api/plans/<id>/artifacts/...`
+ * - Everything else (including backslashes, `/api/*`, `/ws/*`, unknown roots): `same-origin-blocked`
  */
-export function validateGridWebviewUrl(
-  rawUrl: string,
-  currentOrigin?: string,
-): GridWebviewUrlValidation {
-  const trimmed = rawUrl.trim();
-  if (!isAllowedUrl(trimmed)) {
+export function classifySameOriginPath(
+  rawPathname: string,
+  origin = "http://localhost",
+): SameOriginPathClassification {
+  if (rawPathname.includes("\\")) {
     return {
-      allowed: false,
-      reason: "Enter an http://, https://, or root-relative / path",
+      kind: "same-origin-blocked",
+      normalizedPath: rawPathname,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
     };
   }
-
-  const origin =
-    currentOrigin ??
-    (typeof window !== "undefined" && window.location?.origin
-      ? window.location.origin
-      : "http://localhost");
-
-  let parsed: URL;
+  let normalizedPath: string;
   try {
-    parsed = new URL(trimmed, origin);
+    normalizedPath = new URL(rawPathname, origin).pathname;
   } catch {
-    return { allowed: false, reason: "Invalid URL" };
+    return {
+      kind: "same-origin-blocked",
+      normalizedPath: rawPathname,
+      reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+    };
   }
-
-  const isSameOrigin = trimmed.startsWith("/") || parsed.origin === origin;
-  if (!isSameOrigin) {
-    return { allowed: true };
-  }
-
-  // Reject backslashes or encoded dot-segment traversal before prefix checking.
-  if (parsed.pathname.includes("\\")) {
-    return { allowed: false, reason: GRID_WEBVIEW_SELF_EMBED_REASON };
-  }
-  let normalizedPath = parsed.pathname;
   try {
     const decoded = decodeURIComponent(normalizedPath);
     if (decoded.includes("\\")) {
-      return { allowed: false, reason: GRID_WEBVIEW_SELF_EMBED_REASON };
+      return {
+        kind: "same-origin-blocked",
+        normalizedPath,
+        reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+      };
     }
     normalizedPath = new URL(decoded, origin).pathname;
   } catch {
     // Keep URL-normalized pathname if percent-decoding fails
   }
 
-  if (!isAllowedSameOriginGridWebviewPath(normalizedPath)) {
+  if (normalizedPath === "/") {
+    return { kind: "spa-route", segment: "", normalizedPath };
+  }
+
+  const firstSeg = normalizedPath.slice(1).split("/")[0];
+  const spaSeg = asSpaRouteSegment(firstSeg);
+  if (spaSeg !== null) {
+    return {
+      kind: "spa-route",
+      segment: spaSeg,
+      normalizedPath,
+    };
+  }
+
+  const contentSeg = asHostWebTileSegment(firstSeg);
+  if (contentSeg !== null && normalizedPath.startsWith(`/${contentSeg}/`)) {
+    return {
+      kind: "host-web-tile",
+      segment: contentSeg,
+      normalizedPath,
+    };
+  }
+
+  if (ALLOWED_GRID_WEBVIEW_PLAN_ARTIFACTS_RE.test(normalizedPath)) {
+    return {
+      kind: "host-web-tile",
+      segment: "plan-artifact",
+      normalizedPath,
+    };
+  }
+
+  return {
+    kind: "same-origin-blocked",
+    normalizedPath,
+    reason: GRID_WEBVIEW_SELF_EMBED_REASON,
+  };
+}
+
+/**
+ * Single shared first-segment URL classifier for Router vs. Web Tile routing
+ * (used by both `GridWebviewSurface` and terminal link clicks).
+ */
+export function classifyUrlTarget(
+  rawUrl: string,
+  selfOrigins?: string | ReadonlyArray<string | null | undefined>,
+): UrlTargetClassification {
+  const trimmed = rawUrl.trim();
+  if (!isAllowedUrl(trimmed)) {
+    return {
+      kind: "invalid",
+      reason: "Enter an http://, https://, or root-relative / path",
+    };
+  }
+
+  const fallbackOrigin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "http://localhost";
+
+  const rawSelfList: ReadonlyArray<string | null | undefined> =
+    typeof selfOrigins === "string"
+      ? [selfOrigins]
+      : selfOrigins && selfOrigins.length > 0
+        ? selfOrigins
+        : [fallbackOrigin];
+
+  const selfOriginSet = new Set<string>();
+  let primaryOrigin = "";
+  for (const raw of rawSelfList) {
+    if (!raw) continue;
+    const norm = normalizeTabOrigin(raw);
+    if (norm) {
+      if (!primaryOrigin) primaryOrigin = norm;
+      selfOriginSet.add(norm);
+    }
+  }
+  if (!primaryOrigin) {
+    primaryOrigin = normalizeTabOrigin(fallbackOrigin) ?? "http://localhost";
+    selfOriginSet.add(primaryOrigin);
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed, primaryOrigin);
+  } catch {
+    return { kind: "invalid", reason: "Invalid URL" };
+  }
+
+  const isSameOrigin = trimmed.startsWith("/") || selfOriginSet.has(parsed.origin);
+  if (!isSameOrigin) {
+    return {
+      kind: "external-web-tile",
+      url: parsed.href,
+      origin: parsed.origin,
+    };
+  }
+
+  const pathResult = classifySameOriginPath(parsed.pathname, primaryOrigin);
+  const fullPath = `${pathResult.normalizedPath}${parsed.search}${parsed.hash}`;
+  if (pathResult.kind === "spa-route") {
+    return {
+      kind: "spa-route",
+      segment: pathResult.segment,
+      pathname: pathResult.normalizedPath,
+      search: parsed.search,
+      hash: parsed.hash,
+      fullPath,
+    };
+  }
+  if (pathResult.kind === "host-web-tile") {
+    return {
+      kind: "host-web-tile",
+      segment: pathResult.segment,
+      pathname: pathResult.normalizedPath,
+      search: parsed.search,
+      hash: parsed.hash,
+      fullPath,
+    };
+  }
+  return {
+    kind: "same-origin-blocked",
+    pathname: pathResult.normalizedPath,
+    reason: pathResult.reason,
+  };
+}
+
+/**
+ * Validate a Grid webview URL against recursive SPA self-embedding using the
+ * shared first-segment classifier. Permits cross-origin `http(s)://` URLs and
+ * host-served Web Tile content (`/present/`, `/proxy/`, `/files/`,
+ * `/api/plans/<id>/artifacts/`).
+ */
+export function validateGridWebviewUrl(
+  rawUrl: string,
+  selfOrigins?: string | ReadonlyArray<string | null | undefined>,
+): GridWebviewUrlValidation {
+  const verdict = classifyUrlTarget(rawUrl, selfOrigins);
+  if (verdict.kind === "host-web-tile" || verdict.kind === "external-web-tile") {
+    return { allowed: true };
+  }
+  if (verdict.kind === "spa-route") {
     return { allowed: false, reason: GRID_WEBVIEW_SELF_EMBED_REASON };
   }
-  return { allowed: true };
+  return { allowed: false, reason: verdict.reason };
 }
 
 /**

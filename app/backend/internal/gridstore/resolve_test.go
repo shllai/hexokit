@@ -80,10 +80,14 @@ func TestResolveTargetAndTerminalOwner(t *testing.T) {
 			if got.WorkspaceID != wsID || got.TabID != tabID || got.SurfaceID != tc.wantSfc || got.ResourceID != tc.wantRes {
 				t.Fatalf("got %+v", got)
 			}
-			wantURL := "https://hk.ts.net/hexokit/" + tabID
+			wantPath := "/workspace/hexokit/" + tabID
 			if tc.wantSfc != "" {
-				wantURL += "#" + tc.wantSfc
+				wantPath += "#" + tc.wantSfc
 			}
+			if got.CanonicalPath != wantPath {
+				t.Fatalf("CanonicalPath = %q, want %q", got.CanonicalPath, wantPath)
+			}
+			wantURL := "https://hk.ts.net" + wantPath
 			if got.CanonicalURL != wantURL {
 				t.Fatalf("CanonicalURL = %q, want %q", got.CanonicalURL, wantURL)
 			}

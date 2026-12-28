@@ -29,6 +29,7 @@ export interface TerminalLinkCardProps {
 function kindChipClass(kind: TerminalLinkClassification["kind"]): string {
   switch (kind) {
     case "tab":
+    case "app-route":
     case "file":
       return "border-accent-green/50 text-accent-green";
     case "proxy":
@@ -105,7 +106,9 @@ export function TerminalLinkCard({
     ? "Open in Code"
     : classification.kind === "tab"
       ? "Jump to tab"
-      : "Web tile";
+      : classification.kind === "app-route"
+        ? "Open in app"
+        : "Web tile";
   const modKey = externalLinkModifierLabel(platform);
 
   // Invisible hit-bridge spanning the gap between the link row and the visible

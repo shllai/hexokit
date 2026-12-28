@@ -205,6 +205,10 @@ func TestGridAPI_CRUDConflictsIdempotencyMoveAndResolve(t *testing.T) {
 	if resolved.SurfaceID != termSfcID {
 		t.Fatalf("resolve returned surface %s, want %s", resolved.SurfaceID, termSfcID)
 	}
+	wantCanonPath := "/workspace/hexokit/" + tabAID + "#" + termSfcID
+	if resolved.CanonicalPath != wantCanonPath {
+		t.Fatalf("resolve CanonicalPath = %q, want %q", resolved.CanonicalPath, wantCanonPath)
+	}
 
 	// Close terminal with mode=terminate -> appears in GET /closed -> reopen
 	recClose := doGridJSON(t, router, http.MethodPost, "/api/grid/workspaces/"+wsID+"/surfaces/"+termSfcID+"/close", map[string]any{

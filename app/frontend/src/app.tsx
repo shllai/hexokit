@@ -322,13 +322,19 @@ import { useOptimisticAction } from "@/hooks/use-optimistic-action";
 import { useCodeWorkspace } from "@/hooks/use-code-workspace";
 import { useToast } from "@/components/toast";
 import { HELP_TOPIC_EVENT, isHelpTopic } from "@/lib/help-topics";
-import { parseTabTargetFragment, tabRefFragment, tabRoutePath } from "@/lib/tab-ref";
+import {
+  gridRoutePath,
+  parseTabTargetFragment,
+  tabRefFragment,
+  tabRoutePath,
+} from "@/lib/tab-ref";
 import {
   TERMINAL_LINK_EVENT,
   classifyTerminalLink,
   isTerminalLinkOpenDetail,
   terminalLinkHostLabel,
 } from "@/lib/terminal-links";
+import { validateGridWebviewUrl, type SpaRouteFirstSegment } from "@/lib/web-url";
 import { useShellTerminalLinkHosts } from "@/hooks/use-shell-terminal-link-hosts";
 import { useBrowserTitle } from "@/hooks/use-browser-title";
 import { usePushSubscription } from "@/hooks/use-push-subscription";
@@ -349,6 +355,70 @@ const SwatchPopover = lazy(() => import("@/components/swatch-popover").then(m =>
 const SettingsDialog = lazy(() => import("@/components/settings-dialog").then(m => ({ default: m.SettingsDialog })));
 const QuakeTerminal = lazy(() => import("@/components/quake-terminal").then(m => ({ default: m.QuakeTerminal })));
 const QuakeTerminalTongue = lazy(() => import("@/components/quake-terminal").then(m => ({ default: m.QuakeTerminalTongue })));
+
+function navigateToClassifiedSpaRoute(
+  navigateFn: ReturnType<typeof useNavigate>,
+  route: {
+    segment: SpaRouteFirstSegment;
+    pathname: string;
+    hash: string;
+  },
+): void {
+  const hash = route.hash.replace(/^#/, "") || undefined;
+  const segs = route.pathname.slice(1).split("/").filter(Boolean);
+  switch (route.segment) {
+    case "":
+      void navigateFn({ to: "/", search: {}, hash });
+      return;
+    case "workspace":
+    case "grid":
+      if (segs.length >= 3) {
+        void navigateFn({
+          to: "/workspace/$workspace/$tab",
+          params: {
+            workspace: decodeURIComponent(segs[1]),
+            tab: decodeURIComponent(segs[2]),
+          },
+          search: {},
+          hash,
+        });
+      } else if (segs.length === 2) {
+        void navigateFn({
+          to: "/workspace/$workspace",
+          params: { workspace: decodeURIComponent(segs[1]) },
+          search: {},
+          hash,
+        });
+      } else {
+        void navigateFn({ to: "/workspace", search: {}, hash });
+      }
+      return;
+    case "plan":
+      if (segs.length >= 2) {
+        void navigateFn({
+          to: "/plan/$id",
+          params: { id: decodeURIComponent(segs[1]) },
+          search: {},
+          hash,
+        });
+      } else {
+        void navigateFn({ to: "/", search: {}, hash });
+      }
+      return;
+    case "board":
+      if (segs.length >= 2) {
+        void navigateFn({
+          to: "/board/$name",
+          params: { name: decodeURIComponent(segs[1]) },
+          search: {},
+          hash,
+        });
+      } else {
+        void navigateFn({ to: "/", search: {}, hash });
+      }
+      return;
+  }
+}
 
 /** The keyboard-lock capability (Chrome desktop's "all keys to the guest"
  *  mode for the gui fullscreen verb). Absent everywhere else — the `in` guard
@@ -600,6 +670,28 @@ function AppLayoutContent() {
       const classification = classifyTerminalLink(detail.uri, selfOrigins, layoutShellHosts);
       if (classification.kind === "tab") {
         const frag = tabRefFragment(classification);
+        if (classification.isGrid && classification.tabId) {
+          if (classification.scope === "self") {
+            void layoutNavigate({
+              to: "/workspace/$workspace/$tab",
+              params: {
+                workspace: classification.server,
+                tab: classification.tabId,
+              },
+              search: {},
+              hash: frag || undefined,
+            });
+            return;
+          }
+          if (classification.scope === "remote" && isShell() && classification.hostId) {
+            const path = gridRoutePath(classification.server, classification.tabId, frag);
+            if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
+            else void switchShellServer(classification.hostId);
+            return;
+          }
+          window.open(detail.uri, "_blank", "noopener,noreferrer");
+          return;
+        }
         if (classification.scope === "self") {
           void layoutNavigate({
             to: "/$server/$window",
@@ -622,7 +714,12 @@ function AppLayoutContent() {
         return;
       }
 
-      if (!detail.server || !detail.windowId) {
+      if (classification.kind === "app-route") {
+        navigateToClassifiedSpaRoute(layoutNavigate, classification);
+        return;
+      }
+
+      if (!detail.server || !detail.windowId || !validateGridWebviewUrl(detail.uri, selfOrigins).allowed) {
         window.open(detail.uri, "_blank", "noopener,noreferrer");
         return;
       }
@@ -1188,7 +1285,7 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
           onSelect: () => {
             if (!gridRef.tab) {
               void navigate({
-                to: "/grid/$workspace",
+                to: "/workspace/$workspace",
                 params: { workspace: gridRef.workspace },
               });
               return;
@@ -1200,7 +1297,7 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
             })
               .then((resolved) => {
                 void navigate({
-                  to: "/grid/$workspace/$tab",
+                  to: "/workspace/$workspace/$tab",
                   params: {
                     workspace: resolved.workspace_slug,
                     tab: resolved.tab_id,
@@ -1210,7 +1307,7 @@ function LayoutCommandPalette({ onOpenChange }: { onOpenChange: (open: boolean) 
               })
               .catch(() => {
                 void navigate({
-                  to: "/grid/$workspace/$tab",
+                  to: "/workspace/$workspace/$tab",
                   params: {
                     workspace: gridRef.workspace,
                     tab: gridRef.tab!,
@@ -4029,6 +4126,21 @@ function AppShell() {
     const selfOrigins = [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin];
     const classification = classifyTerminalLink(detail.uri, selfOrigins, shellHosts);
     if (classification.kind === "tab") {
+      if (classification.isGrid && classification.tabId) {
+        if (classification.scope === "self") {
+          event.preventDefault();
+          const frag = tabRefFragment(classification);
+          void navigate({
+            to: "/workspace/$workspace/$tab",
+            params: {
+              workspace: classification.server,
+              tab: classification.tabId,
+            },
+            hash: frag || undefined,
+          });
+        }
+        return;
+      }
       if (classification.scope === "self" && classification.server === server) {
         event.preventDefault();
         const frag = tabRefFragment(classification);
@@ -4048,7 +4160,18 @@ function AppShell() {
       return;
     }
 
+    if (classification.kind === "app-route") {
+      event.preventDefault();
+      navigateToClassifiedSpaRoute(navigate, classification);
+      return;
+    }
+
     if (detail.server !== server || detail.windowId !== windowParam) return;
+    if (!validateGridWebviewUrl(detail.uri, selfOrigins).allowed) {
+      event.preventDefault();
+      window.open(detail.uri, "_blank", "noopener,noreferrer");
+      return;
+    }
     event.preventDefault();
 
     const hasWeb = leaves(layout).includes("web");

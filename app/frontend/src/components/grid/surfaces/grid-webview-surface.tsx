@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Control } from "@/components/control";
 import { WebFrameIframe } from "@/components/web-frame-iframe";
+import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import {
   normalizeAddressInput,
   toProxySrc,
@@ -67,20 +68,26 @@ export function GridWebviewSurface({
     return toProxySrc(storedUrl);
   }, [storedUrl]);
 
+  const tabLinkCtx = useTabLinkContext();
+  const selfOrigins = useMemo(
+    () => [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin],
+    [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin],
+  );
+
   const storedValidation = useMemo(() => {
     if (!storedUrl) return null;
-    const direct = validateGridWebviewUrl(storedUrl);
+    const direct = validateGridWebviewUrl(storedUrl, selfOrigins);
     if (!direct.allowed) return direct;
     if (normalizedStored && normalizedStored !== storedUrl) {
-      return validateGridWebviewUrl(normalizedStored);
+      return validateGridWebviewUrl(normalizedStored, selfOrigins);
     }
     return direct;
-  }, [storedUrl, normalizedStored]);
+  }, [storedUrl, normalizedStored, selfOrigins]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const candidate = normalizeAddressInput(addressDraft);
-    const verdict = validateGridWebviewUrl(candidate);
+    const verdict = validateGridWebviewUrl(candidate, selfOrigins);
     if (!verdict.allowed) {
       setAddressError(verdict.reason);
       return;

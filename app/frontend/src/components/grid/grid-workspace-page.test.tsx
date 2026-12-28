@@ -11,8 +11,9 @@ import { GridWorkspacePage } from "./grid-workspace-page";
 
 const mocks = vi.hoisted(() => ({
   params: { workspace: "alpha", tab: "tab_1" } as { workspace?: string; tab?: string },
-  location: { pathname: "/grid/alpha/tab_1", hash: "" },
+  location: { pathname: "/workspace/alpha/tab_1", hash: "" },
   navigate: vi.fn(),
+  copyToClipboard: vi.fn(async (_text: string) => true),
   isMobile: false,
   sidebarOpen: true,
   setSidebarOpen: vi.fn(),
@@ -20,6 +21,10 @@ const mocks = vi.hoisted(() => ({
   addToast: vi.fn(),
   registeredPaletteActions: [] as PaletteAction[],
   registerTopBar: vi.fn(),
+}));
+
+vi.mock("@/lib/clipboard", () => ({
+  copyToClipboard: (text: string) => mocks.copyToClipboard(text),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -284,7 +289,7 @@ const sampleClosed: ClosedEntry[] = [
 
 beforeEach(() => {
   mocks.params = { workspace: "alpha", tab: "tab_1" };
-  mocks.location = { pathname: "/grid/alpha/tab_1", hash: "" };
+  mocks.location = { pathname: "/workspace/alpha/tab_1", hash: "" };
   mocks.isMobile = false;
   mocks.sidebarOpen = true;
   mocks.registeredPaletteActions = [];
@@ -533,5 +538,61 @@ describe("GridWorkspacePage", () => {
     expect(screen.getByTestId("grid-stack-stk_2")).toBeInTheDocument();
     expect(screen.queryByTestId("grid-stack-stk_1")).toBeNull();
     expect(mutatingUrls).toEqual([]);
+  });
+
+  it("emits canonical /workspace/{ws}/{tab_id} routes, copy-surface-link URLs, and resolves #kind fragments", async () => {
+    const ws = makeRichWorkspace();
+    const layoutBodies: Array<{ action: string; surface_id?: string }> = [];
+    mocks.location = { pathname: "/workspace/alpha/tab_1", hash: "#webview" };
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) {
+        return jsonResp(200, { entries: [] });
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/layout` && init?.method === "POST") {
+        layoutBodies.push(JSON.parse(String(init.body)) as { action: string; surface_id?: string });
+        return jsonResp(200, { workspace: { ...ws, rev: ws.rev + 1 }, idempotent_replay: false });
+      }
+      return jsonResp(200, { workspace: ws, idempotent_replay: false });
+    });
+
+    render(<GridWorkspacePage />);
+
+    // #webview fragment resolves DFS-first webview surface (sfc_web)
+    await waitFor(() => {
+      expect(layoutBodies).toContainEqual(
+        expect.objectContaining({ action: "select_surface", surface_id: "sfc_web" }),
+      );
+    });
+
+    // Next-tab palette action navigates to /workspace/$workspace/$tab
+    const nextTab = mocks.registeredPaletteActions.find((a) => a.id === "grid:next-tab");
+    expect(nextTab).toBeDefined();
+    act(() => {
+      nextTab?.onSelect();
+    });
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/workspace/$workspace/$tab",
+      params: { workspace: "alpha", tab: "tab_2" },
+      replace: false,
+    });
+
+    // Copy surface link emits <origin>/workspace/alpha/tab_1#sfc_term
+    const copyAction = mocks.registeredPaletteActions.find(
+      (a) => a.id === "grid:copy-surface-link",
+    );
+    expect(copyAction).toBeDefined();
+    act(() => {
+      copyAction?.onSelect();
+    });
+    await waitFor(() => {
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        `${window.location.origin}/workspace/alpha/tab_1#sfc_term`,
+      );
+    });
   });
 });

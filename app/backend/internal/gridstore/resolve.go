@@ -47,7 +47,7 @@ func (s *Store) ResolveTargetWithOrigin(origin, wsSlugOrID, tabOrLegacyWindow, f
 		WorkspaceSlug: doc.Slug,
 		MuxID:         doc.MuxID,
 		TabID:         tab.ID,
-		CanonicalPath: "/" + doc.Slug + "/" + tab.ID,
+		CanonicalPath: "/workspace/" + doc.Slug + "/" + tab.ID,
 	}
 
 	frag := strings.TrimPrefix(strings.TrimSpace(fragment), "#")

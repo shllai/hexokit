@@ -3919,6 +3919,26 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
       path: "/board/$name",
       component: () => <div data-testid="board-stub" />,
     });
+    const planStubRoute = createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/plan/$id",
+      component: () => <div data-testid="plan-stub" />,
+    });
+    const workspaceIndexStubRoute = createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/workspace",
+      component: () => <div data-testid="workspace-stub" />,
+    });
+    const workspaceStubRoute = createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/workspace/$workspace",
+      component: () => <div data-testid="workspace-stub" />,
+    });
+    const workspaceTabStubRoute = createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/workspace/$workspace/$tab",
+      component: () => <div data-testid="workspace-tab-stub" />,
+    });
     const serverRoute = createRoute({
       getParentRoute: () => appLayoutRoute,
       path: "/$server",
@@ -3940,6 +3960,10 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     const routeTree = rootRoute.addChildren([
       appLayoutRoute.addChildren([
         boardStubRoute,
+        planStubRoute,
+        workspaceIndexStubRoute,
+        workspaceStubRoute,
+        workspaceTabStubRoute,
         serverRoute.addChildren([serverIndexRoute, terminalRoute]),
       ]),
     ]);
@@ -4033,6 +4057,75 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/srv/5");
     });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("navigates in-app via TanStack Router for same-origin /workspace, /grid, /plan, and /board terminal links without opening a Web Tile", async () => {
+    const tabId = "tab_01JH8888888888888888888888";
+    const sfcId = "sfc_01JH9999999999999999999999";
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const { router } = TerminalLinkHarness({ initialEntry: "/srv/0" });
+    await waitFor(() => screen.getByTestId("mock-surface-layout"));
+
+    act(() => {
+      dispatchTerminalLink({
+        uri: `${window.location.origin}/workspace/alpha/${tabId}#${sfcId}`,
+        mode: "internal",
+        server: "srv",
+        windowId: "@0",
+      });
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/workspace/alpha/${tabId}`);
+      expect(router.state.location.hash).toBe(sfcId);
+    });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Legacy /grid/... link also routes in-app to /workspace/...
+    act(() => {
+      dispatchTerminalLink({
+        uri: `${window.location.origin}/grid/beta/${tabId}#webview`,
+        mode: "internal",
+        server: "",
+        windowId: "",
+      });
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(`/workspace/beta/${tabId}`);
+      expect(router.state.location.hash).toBe("webview");
+    });
+
+    // Other same-origin SPA routes (/plan/..., /board/...) navigate in-app
+    act(() => {
+      dispatchTerminalLink({
+        uri: `${window.location.origin}/plan/a8be2eda5241`,
+        mode: "internal",
+        server: "",
+        windowId: "",
+      });
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/plan/a8be2eda5241");
+    });
+
+    act(() => {
+      dispatchTerminalLink({
+        uri: `${window.location.origin}/board/ops`,
+        mode: "internal",
+        server: "",
+        windowId: "",
+      });
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/board/ops");
+    });
+
     expect(apiSpies.addWebTab).not.toHaveBeenCalled();
     expect(openSpy).not.toHaveBeenCalled();
   });

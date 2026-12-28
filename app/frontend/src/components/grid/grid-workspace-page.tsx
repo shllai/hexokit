@@ -14,8 +14,10 @@ import {
 } from "@/contexts/grid-workspace-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import { matchGridChord } from "@/lib/grid-chords";
+import { buildCanonicalGridUrl } from "@/lib/tab-ref";
 import {
   collectGridStacks,
   collectGridSurfaces,
@@ -75,7 +77,19 @@ export function GridWorkspacePage() {
 
   const surfaceFragment = useMemo(() => {
     const raw = (location.hash || "").replace(/^#/, "");
-    return raw.startsWith("sfc_") ? raw : undefined;
+    if (
+      raw.startsWith("sfc_") ||
+      raw === "terminal" ||
+      raw === "webview" ||
+      raw === "vscode" ||
+      raw === "gui" ||
+      raw === "tty" ||
+      raw === "web" ||
+      raw === "code"
+    ) {
+      return raw;
+    }
+    return undefined;
   }, [location.hash]);
 
   const handleClearFragment = useCallback(() => {
@@ -92,18 +106,18 @@ export function GridWorkspacePage() {
     (wsSlugOrId?: string, tabId?: string, replace?: boolean) => {
       if (wsSlugOrId && tabId) {
         void navigate({
-          to: "/grid/$workspace/$tab",
+          to: "/workspace/$workspace/$tab",
           params: { workspace: wsSlugOrId, tab: tabId },
           replace: Boolean(replace),
         });
       } else if (wsSlugOrId) {
         void navigate({
-          to: "/grid/$workspace",
+          to: "/workspace/$workspace",
           params: { workspace: wsSlugOrId },
           replace: Boolean(replace),
         });
       } else {
-        void navigate({ to: "/grid", replace: Boolean(replace) });
+        void navigate({ to: "/workspace", replace: Boolean(replace) });
       }
     },
     [navigate],
@@ -137,6 +151,7 @@ function GridWorkspacePageInner({
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
   const { bindings, host: bindingHost } = useKeybindings();
+  const tabLinkCtx = useTabLinkContext();
 
   const {
     hostData,
@@ -328,15 +343,25 @@ function GridWorkspacePageInner({
   const handleCopySurfaceLink = useCallback(
     (surfaceId: string) => {
       if (!workspace || !activeTab) return;
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const url = `${origin}/grid/${workspace.slug}/${activeTab.id}#${surfaceId}`;
+      const origin =
+        tabLinkCtx.canonicalUrl ||
+        tabLinkCtx.windowOrigin ||
+        (typeof window !== "undefined" ? window.location.origin : "");
+      const url =
+        buildCanonicalGridUrl({
+          canonicalUrl: tabLinkCtx.canonicalUrl,
+          windowOrigin: tabLinkCtx.windowOrigin,
+          workspace: workspace.slug,
+          tabId: activeTab.id,
+          surfaceId,
+        }) ?? `${origin}/workspace/${workspace.slug}/${activeTab.id}#${surfaceId}`;
       void copyToClipboard(url).then((ok) => {
         if (ok) {
           toast?.addToast("Copied canonical surface link", "info");
         }
       });
     },
-    [activeTab, toast, workspace],
+    [activeTab, tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin, toast, workspace],
   );
 
   const handleSwitchTabDelta = useCallback(
@@ -1083,7 +1108,7 @@ function GridWorkspacePageInner({
         onCreateWorkspace={async ({ slug, name, starter }) => {
           const created = await createWorkspace({ slug, name }, { navigate: true });
           if (created && starter && starter !== "empty") {
-            // createWorkspace navigated to /grid/$workspace; once loaded, user can add tabs,
+            // createWorkspace navigated to /workspace/$workspace; once loaded, user can add tabs,
             // or createTab immediately if desired via direct API after refresh.
           }
         }}

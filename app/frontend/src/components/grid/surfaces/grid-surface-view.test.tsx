@@ -283,12 +283,17 @@ describe("GridSurfaceView", () => {
 
     for (const bad of [
       "/",
+      "/workspace",
+      "/workspace/ws_1",
+      "/workspace/ws_1/tab_01JH8888888888888888888888",
       "/grid",
       "/grid/ws_1",
       "/plan/p1",
       "/board/b1",
       "/api/health",
+      "/present/../workspace/ws_1",
       "/present/../grid/ws_1",
+      "http://localhost:3000/workspace/ws_1",
       "http://localhost:3000/grid/ws_1",
     ]) {
       expect(validateGridWebviewUrl(bad, "http://localhost:3000").allowed, bad).toBe(false);
@@ -305,7 +310,7 @@ describe("GridSurfaceView", () => {
     expect(screen.getByTestId("mock-webframe")).toHaveAttribute("data-url", "/present/doc.html");
 
     const input = screen.getByTestId("grid-webview-url-sfc_guard");
-    for (const badInput of ["/grid/ws_1", "/present/../grid/ws_1", "/"]) {
+    for (const badInput of ["/workspace/ws_1", "/grid/ws_1", "/present/../workspace/ws_1", "/"]) {
       fireEvent.change(input, { target: { value: badInput } });
       fireEvent.submit(input.closest("form")!);
       expect(onUpdateWebviewUrl).not.toHaveBeenCalled();
@@ -316,7 +321,7 @@ describe("GridSurfaceView", () => {
     rerender(
       <GridSurfaceView
         surface={sfc}
-        resource={{ id: "res_guard", kind: "webview", webview: { url: "/grid/ws_1" } }}
+        resource={{ id: "res_guard", kind: "webview", webview: { url: "/workspace/ws_1" } }}
         reconciled={{ ...sfc, state: "ready" }}
         activeInStack={true}
         focused={true}

@@ -130,23 +130,40 @@ func parseURLRef(raw string) (Ref, error) {
 
 	escPath := u.EscapedPath()
 	if !strings.HasPrefix(escPath, "/") {
-		return Ref{}, fmt.Errorf("invalid tab URL %q: expected path /{server}/{window}", raw)
+		return Ref{}, fmt.Errorf("invalid tab URL %q: expected path /workspace/{workspace}/{tab_id} or /{server}/{window}", raw)
 	}
 	segs := strings.Split(escPath[1:], "/")
-	if len(segs) != 2 || segs[0] == "" || segs[1] == "" {
-		return Ref{}, fmt.Errorf("invalid tab URL %q: expected exactly 2 path segments /{server}/{window}", raw)
+	var (
+		serverSeg    string
+		winSeg       string
+		gridPrefixed bool
+	)
+	switch len(segs) {
+	case 2:
+		if segs[0] == "" || segs[1] == "" {
+			return Ref{}, fmt.Errorf("invalid tab URL %q: expected path /workspace/{workspace}/{tab_id} or /{server}/{window}", raw)
+		}
+		serverSeg, winSeg = segs[0], segs[1]
+	case 3:
+		if (segs[0] != "workspace" && segs[0] != "grid") || segs[1] == "" || segs[2] == "" {
+			return Ref{}, fmt.Errorf("invalid tab URL %q: expected /workspace/{workspace}/{tab_id} or /grid/{workspace}/{tab_id}", raw)
+		}
+		serverSeg, winSeg = segs[1], segs[2]
+		gridPrefixed = true
+	default:
+		return Ref{}, fmt.Errorf("invalid tab URL %q: expected /workspace/{workspace}/{tab_id} or /{server}/{window}", raw)
 	}
 
-	server, err := url.PathUnescape(segs[0])
+	server, err := url.PathUnescape(serverSeg)
 	if err != nil {
 		return Ref{}, fmt.Errorf("invalid tab URL %q: invalid server segment: %w", raw, err)
 	}
-	winRaw, err := url.PathUnescape(segs[1])
+	winRaw, err := url.PathUnescape(winSeg)
 	if err != nil {
 		return Ref{}, fmt.Errorf("invalid tab URL %q: invalid window segment: %w", raw, err)
 	}
 
-	if strings.HasPrefix(winRaw, "tab_") {
+	if strings.HasPrefix(winRaw, "tab_") || gridPrefixed {
 		if !isValidPrefixedULID("tab_", winRaw) {
 			return Ref{}, fmt.Errorf("invalid tab URL %q: invalid Grid tab ID %q", raw, winRaw)
 		}
@@ -538,8 +555,17 @@ func FormatShortSurface(host, server, windowID, paneID, surface string, index in
 	return server + "/" + target
 }
 
-// FormatCanonicalGridURL builds `<normalizedOrigin>/{workspace_slug}/{tab_id}[#<surface_id>]`.
-func FormatCanonicalGridURL(origin, workspaceSlug, tabID, surfaceID string) (string, error) {
+func isGridSurfaceKind(s string) bool {
+	switch s {
+	case "terminal", "webview", "vscode", "gui":
+		return true
+	default:
+		return false
+	}
+}
+
+// FormatCanonicalGridURL builds `<normalizedOrigin>/workspace/{workspace_slug}/{tab_id}[#<surface_id>|<kind>]`.
+func FormatCanonicalGridURL(origin, workspaceSlug, tabID, surfaceOrKind string) (string, error) {
 	normOrigin, err := hosts.NormalizeOrigin(origin)
 	if err != nil {
 		return "", err
@@ -550,12 +576,12 @@ func FormatCanonicalGridURL(origin, workspaceSlug, tabID, surfaceID string) (str
 	if !isValidPrefixedULID("tab_", tabID) {
 		return "", fmt.Errorf("invalid Grid tab ID %q", tabID)
 	}
-	out := normOrigin + "/" + workspaceSlug + "/" + tabID
-	if surfaceID != "" {
-		if !isValidPrefixedULID("sfc_", surfaceID) {
-			return "", fmt.Errorf("invalid Grid surface ID %q", surfaceID)
+	out := normOrigin + "/workspace/" + workspaceSlug + "/" + tabID
+	if surfaceOrKind != "" {
+		if !isValidPrefixedULID("sfc_", surfaceOrKind) && !isGridSurfaceKind(surfaceOrKind) {
+			return "", fmt.Errorf("invalid Grid surface fragment %q", surfaceOrKind)
 		}
-		out += "#" + surfaceID
+		out += "#" + surfaceOrKind
 	}
 	return out, nil
 }

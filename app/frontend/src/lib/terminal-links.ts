@@ -7,6 +7,11 @@
  */
 
 import { normalizeTabOrigin, parseTabRef } from "@/lib/tab-ref";
+import {
+  classifyUrlTarget,
+  proxyPortOf,
+  type SpaRouteFirstSegment,
+} from "@/lib/web-url";
 
 /** Pointer travel beyond this threshold cancels a link press (drag-cancel). */
 export const TERMINAL_LINK_DRAG_THRESHOLD_PX = 5;
@@ -103,7 +108,19 @@ export type TerminalLinkClassification =
       paneId?: string;
       surface?: string;
       index?: number;
+      tabId?: string;
+      surfaceId?: string;
+      isGrid?: boolean;
       hostId?: string;
+      chip: string;
+    }
+  | {
+      kind: "app-route";
+      segment: SpaRouteFirstSegment;
+      pathname: string;
+      search: string;
+      hash: string;
+      fullPath: string;
       chip: string;
     }
   | {
@@ -182,13 +199,22 @@ export function classifyTerminalLink(
   }
 
   const ref = parseTabRef(uri);
-  if (ref && ref.kind === "url" && ref.windowId) {
+  if (ref && ref.kind === "url" && (ref.windowId || (ref.isGrid && ref.tabId))) {
     const selfSet = new Set<string>();
     for (const raw of selfOrigins) {
       if (!raw) continue;
       const norm = normalizeTabOrigin(raw);
       if (norm) selfSet.add(norm);
     }
+    const targetId = ref.isGrid && ref.tabId ? ref.tabId : ref.windowId;
+    const gridFields =
+      ref.isGrid && ref.tabId
+        ? {
+            tabId: ref.tabId,
+            surfaceId: ref.surfaceId || undefined,
+            isGrid: true as const,
+          }
+        : {};
     if (selfSet.has(ref.origin)) {
       return {
         kind: "tab",
@@ -198,7 +224,8 @@ export function classifyTerminalLink(
         paneId: ref.paneId || undefined,
         surface: ref.surface || undefined,
         index: ref.index || undefined,
-        chip: `${ref.server} / ${ref.windowId}`,
+        ...gridFields,
+        chip: `${ref.server} / ${targetId}`,
       };
     }
     const matched = remoteHosts.find((h) => hostMatchesOrigin(h, ref.origin));
@@ -211,10 +238,41 @@ export function classifyTerminalLink(
         paneId: ref.paneId || undefined,
         surface: ref.surface || undefined,
         index: ref.index || undefined,
+        ...gridFields,
         hostId: matched.id,
-        chip: `${matched.name} › ${ref.server} / ${ref.windowId}`,
+        chip: `${matched.name} › ${ref.server} / ${targetId}`,
       };
     }
+  }
+
+  // Unified first-segment classification for same-origin SPA routes and
+  // host-served Web Tile content (shared with GridWebviewSurface).
+  const targetVerdict = classifyUrlTarget(uri, selfOrigins);
+  if (targetVerdict.kind === "spa-route") {
+    return {
+      kind: "app-route",
+      segment: targetVerdict.segment,
+      pathname: targetVerdict.pathname,
+      search: targetVerdict.search,
+      hash: targetVerdict.hash,
+      fullPath: targetVerdict.fullPath,
+      chip: targetVerdict.segment || "host",
+    };
+  }
+  if (targetVerdict.kind === "host-web-tile") {
+    if (targetVerdict.segment === "proxy") {
+      const port = proxyPortOf(targetVerdict.pathname);
+      if (port !== null) {
+        return {
+          kind: "proxy",
+          port: String(port),
+          chip: `:${port} proxy`,
+        };
+      }
+    }
+    const chip =
+      targetVerdict.segment === "plan-artifact" ? "artifact" : targetVerdict.segment;
+    return { kind: "external", chip };
   }
 
   try {
@@ -240,14 +298,20 @@ export function classifyTerminalLink(
 
 /**
  * Option A (Adaptive) hover-card rule: show the destination URI header row for
- * OSC 8 masked links, wrapped multi-line URLs, and canonical HexoKit tab URLs;
- * omit it for single-line bare URLs already legible directly underneath.
+ * OSC 8 masked links, wrapped multi-line URLs, canonical HexoKit tab URLs, and
+ * internal SPA app routes; omit it for single-line bare external URLs already
+ * legible directly underneath.
  */
 export function shouldShowLinkCardUriHeader(
   link: Pick<HoveredTerminalLink, "kind" | "wrapped">,
   classification: TerminalLinkClassification,
 ): boolean {
-  return link.kind === "osc8" || link.wrapped || classification.kind === "tab";
+  return (
+    link.kind === "osc8" ||
+    link.wrapped ||
+    classification.kind === "tab" ||
+    classification.kind === "app-route"
+  );
 }
 
 /**

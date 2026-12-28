@@ -2,6 +2,7 @@ import {
   createRouter,
   createRootRoute,
   createRoute,
+  redirect,
 } from "@tanstack/react-router";
 import { lazy } from "react";
 import { RootWrapper, AppLayout, ServerShell } from "@/app";
@@ -147,24 +148,67 @@ const planRoute = createRoute({
   component: PlanPage,
 });
 
+const workspaceIndexRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/workspace",
+  component: GridWorkspacePage,
+});
+
+const workspaceDetailRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/workspace/$workspace",
+  parseParams: (params) => ({ workspace: params.workspace }),
+  component: GridWorkspacePage,
+});
+
+const workspaceTabRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/workspace/$workspace/$tab",
+  parseParams: (params) => ({ workspace: params.workspace, tab: params.tab }),
+  component: GridWorkspacePage,
+});
+
 const gridIndexRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/grid",
-  component: GridWorkspacePage,
+  beforeLoad: ({ location }) => {
+    throw redirect({
+      to: "/workspace",
+      search: location.search,
+      hash: location.hash || undefined,
+      replace: true,
+    });
+  },
 });
 
 const gridWorkspaceRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/grid/$workspace",
   parseParams: (params) => ({ workspace: params.workspace }),
-  component: GridWorkspacePage,
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      to: "/workspace/$workspace",
+      params: { workspace: params.workspace },
+      search: location.search,
+      hash: location.hash || undefined,
+      replace: true,
+    });
+  },
 });
 
 const gridTabRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/grid/$workspace/$tab",
   parseParams: (params) => ({ workspace: params.workspace, tab: params.tab }),
-  component: GridWorkspacePage,
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      to: "/workspace/$workspace/$tab",
+      params: { workspace: params.workspace, tab: params.tab },
+      search: location.search,
+      hash: location.hash || undefined,
+      replace: true,
+    });
+  },
 });
 
 // Dev-only harness route; `ControlGalleryPage` is null in prod builds, so the
@@ -186,21 +230,28 @@ const gridTerminalHarnessRoute = GridTerminalHarnessPage
   : null;
 
 // Canonical page names (spoken/doc vocabulary — see docs/memory/hexokit/ui-patterns.md):
-//   /                  → Host         (HostOverviewPage — global home / server list)
-//   /$server           → tmux Server  (ServerShell — a single server's view)
-//   /$server/$window   → Terminal     (inherited layout — a specific window;
-//                                       URL segment is the window id's numeric
-//                                       part, @N sans @; parse restores @N)
-//   /board/$name       → Board        (BoardPage — cross-server pane board)
-//   /plan/$id          → Plan         (PlanPage — Linear Project DAG & policy)
-//   not-found fallback → Not Found    (NotFoundPage — app-layout route's
-//                                       notFoundComponent, rendered below the
-//                                       persistent TopBar; see appLayoutRoute)
+//   /                           → Host         (HostOverviewPage — global home / server list)
+//   /workspace                  → Grid         (GridWorkspacePage — mixed-surface Grid home)
+//   /workspace/$workspace       → Grid         (GridWorkspacePage — single Grid workspace)
+//   /workspace/$workspace/$tab  → Grid         (GridWorkspacePage — specific Grid tab;
+//                                               /grid* routes redirect here with replace)
+//   /$server                    → tmux Server  (ServerShell — a single legacy tmux server)
+//   /$server/$window            → Terminal     (inherited layout — a specific tmux window;
+//                                               URL segment is the window id's numeric
+//                                               part, @N sans @; parse restores @N)
+//   /board/$name                → Board        (BoardPage — cross-server pane board)
+//   /plan/$id                   → Plan         (PlanPage — Linear Project DAG & policy)
+//   not-found fallback          → Not Found    (NotFoundPage — app-layout route's
+//                                               notFoundComponent, rendered below the
+//                                               persistent TopBar; see appLayoutRoute)
 const routeTree = rootRoute.addChildren([
   appLayoutRoute.addChildren([
     indexRoute,
     boardRoute,
     planRoute,
+    workspaceIndexRoute,
+    workspaceDetailRoute,
+    workspaceTabRoute,
     gridIndexRoute,
     gridWorkspaceRoute,
     gridTabRoute,

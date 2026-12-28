@@ -1,5 +1,5 @@
 /**
- * Demo: Mixed-surface Grid workspace UI (`/grid/$workspace/$tab`) wired to live
+ * Demo: Mixed-surface Grid workspace UI (`/workspace/$workspace/$tab`) wired to live
  * `gridstore`, real isolated `hexomuxd`, and `<GridTerminal>` over
  * `/ws/grid/terminals` — showcasing empty workspace -> webview -> mixed split
  * stacks (Terminal, Webview, VS Code, GUI), Smart Close detach & re-attach,
@@ -46,7 +46,7 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
 
   if (!isMobileProject) {
     // Desktop narrative: Empty Host -> Empty Workspace -> Webview -> Mixed Splits & Smart Close
-    await page.goto("/grid");
+    await page.goto("/workspace");
     await expect(page.getByTestId("grid-empty-host")).toBeVisible();
     await page.getByTestId("grid-empty-host-name").fill("Grid Demo");
     await page.getByTestId("grid-empty-host-slug").fill("grid-demo");
@@ -103,7 +103,7 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
       },
     });
 
-    await page.goto(`/grid/grid-demo/${tabBody.tab.id}`);
+    await page.goto(`/workspace/grid-demo/${tabBody.tab.id}`);
     const term = page.getByTestId(`grid-terminal-${sfcTerm}`);
     await expect(term).toHaveAttribute("data-is-owner", "true");
     await term.click();
@@ -174,7 +174,7 @@ test("mixed-surface grid workspace stacks, splits, smart close, and mobile pill 
     },
   });
 
-  await page.goto(`/grid/mob-demo/${tBody.tab.id}`);
+  await page.goto(`/workspace/mob-demo/${tBody.tab.id}`);
   await expect(page.getByTestId("grid-mobile-single-stack")).toBeVisible();
   await expect(page.getByTestId("grid-mobile-stack-bar")).toBeVisible();
   await beat(page, 700);

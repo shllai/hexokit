@@ -1,0 +1,14 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-28T04:57:57Z"}
+{"args":"SHL-108: GR4c Canonical /workspace/{ws}/{tab_id} routes and first-segment Router vs Web Tile URL classification","cmd":"fab-new","event":"command","ts":"2026-12-28T04:57:57Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-28T05:00:15Z"}
+{"delta":"-0.1","event":"confidence","score":4.8,"trigger":"calc-score","ts":"2026-12-28T05:00:38Z"}
+{"action":"exit","duration_s":168,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-28T05:00:45Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-28T05:05:23Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-28T05:05:23Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-28T05:08:45Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-28T05:12:05Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-28T05:14:24Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-28T05:17:30Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-28T05:31:56Z"}
+{"action":"exit","driver":"fab-fff","duration_s":1593,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-28T05:31:56Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-28T05:31:56Z"}

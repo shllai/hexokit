@@ -1084,7 +1084,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       id: "grid-open-workspace",
       label: "Grid: Open Grid Workspace",
       onSelect: () => {
-        void navigate({ to: "/grid" });
+        void navigate({ to: "/workspace" });
       },
     }),
     [navigate],

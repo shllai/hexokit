@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyAddress,
+  classifySameOriginPath,
+  classifyUrlTarget,
   daemonLoopbackOrigin,
   displayForm,
   presentRootKey,
@@ -13,6 +15,7 @@ import {
   toProxySrc,
   toTrackedLocation,
   toWebAddTarget,
+  validateGridWebviewUrl,
   webKindChip,
   webTabTitle,
   webTileSelfOrigins,
@@ -654,5 +657,84 @@ describe("webKindChip", () => {
     expect(webKindChip("/tutorial/tutorial.html#ch1")).toBeNull();
     expect(webKindChip("")).toBeNull();
     expect(webKindChip("   ")).toBeNull();
+  });
+});
+
+describe("first-segment Router vs Web Tile URL classification", () => {
+  const SELF_ORIGIN = "http://localhost:3000";
+  const CANON_ORIGIN = "https://hk-loom2.tail1234.ts.net";
+
+  it("classifies internal SPA app routes by first path segment", () => {
+    const cases: Array<[string, string]> = [
+      ["/", ""],
+      ["/workspace", "workspace"],
+      ["/workspace/alpha", "workspace"],
+      ["/workspace/alpha/tab_01JH8888888888888888888888#sfc_01JH9999999999999999999999", "workspace"],
+      [`${SELF_ORIGIN}/workspace/alpha/tab_01JH8888888888888888888888`, "workspace"],
+      [`${CANON_ORIGIN}/workspace/alpha`, "workspace"],
+      ["/grid", "grid"],
+      ["/grid/alpha/tab_01JH8888888888888888888888", "grid"],
+      ["/plan/a8be2eda5241?tab=graph", "plan"],
+      ["/board/ops", "board"],
+    ];
+    for (const [input, wantSegment] of cases) {
+      const res = classifyUrlTarget(input, [CANON_ORIGIN, SELF_ORIGIN]);
+      expect(res.kind, input).toBe("spa-route");
+      if (res.kind === "spa-route") {
+        expect(res.segment, input).toBe(wantSegment);
+      }
+      expect(validateGridWebviewUrl(input, [CANON_ORIGIN, SELF_ORIGIN]).allowed, input).toBe(false);
+    }
+  });
+
+  it("classifies host-served Web Tile content paths and permits them in webviews", () => {
+    const cases: Array<[string, string]> = [
+      ["/present/runKit/3f9a2c8e1b77/report.html?v=1", "present"],
+      ["/proxy/3000/docs", "proxy"],
+      ["/files/output/chart.png", "files"],
+      ["/api/plans/p1/artifacts/report.html", "plan-artifact"],
+      [`${SELF_ORIGIN}/present/doc.html`, "present"],
+      [`${CANON_ORIGIN}/proxy/5173/`, "proxy"],
+    ];
+    for (const [input, wantSegment] of cases) {
+      const res = classifyUrlTarget(input, [CANON_ORIGIN, SELF_ORIGIN]);
+      expect(res.kind, input).toBe("host-web-tile");
+      if (res.kind === "host-web-tile") {
+        expect(res.segment, input).toBe(wantSegment);
+      }
+      expect(validateGridWebviewUrl(input, [CANON_ORIGIN, SELF_ORIGIN]).allowed, input).toBe(true);
+    }
+  });
+
+  it("classifies cross-origin http(s) URLs as external Web Tile content", () => {
+    const res = classifyUrlTarget("https://example.com/docs?q=1", [CANON_ORIGIN, SELF_ORIGIN]);
+    expect(res).toEqual({
+      kind: "external-web-tile",
+      url: "https://example.com/docs?q=1",
+      origin: "https://example.com",
+    });
+    expect(validateGridWebviewUrl("https://example.com/docs", [CANON_ORIGIN, SELF_ORIGIN]).allowed).toBe(
+      true,
+    );
+  });
+
+  it("rejects traversal, backslashes, non-allowlisted same-origin paths, and unsafe schemes", () => {
+    expect(classifySameOriginPath("/present/../workspace/alpha").kind).toBe("spa-route");
+    expect(classifySameOriginPath("/present/%2e%2e/workspace/alpha").kind).toBe("spa-route");
+    expect(classifySameOriginPath("/present/..\\workspace/alpha").kind).toBe("same-origin-blocked");
+    expect(classifySameOriginPath("/api/servers").kind).toBe("same-origin-blocked");
+    expect(classifySameOriginPath("/present").kind).toBe("same-origin-blocked");
+
+    for (const bad of [
+      "/present/../workspace/alpha",
+      "/present/%2e%2e/grid/alpha",
+      "/present/..\\workspace/alpha",
+      "/api/servers",
+      "/ws/grid/terminals",
+      "javascript:alert(1)",
+      "//evil.example/workspace/alpha",
+    ]) {
+      expect(validateGridWebviewUrl(bad, SELF_ORIGIN).allowed, bad).toBe(false);
+    }
   });
 });

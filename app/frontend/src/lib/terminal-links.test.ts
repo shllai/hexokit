@@ -103,6 +103,124 @@ describe("classifyTerminalLink", () => {
     });
   });
 
+  it("classifies canonical /workspace/{ws}/{tab_id} and legacy /grid/{ws}/{tab_id} Grid URLs as tab", () => {
+    const tabId = "tab_01JH8888888888888888888888";
+    const sfcId = "sfc_01JH9999999999999999999999";
+
+    expect(
+      classifyTerminalLink(
+        `https://hk-loom2.tail1234.ts.net/workspace/alpha/${tabId}#${sfcId}`,
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({
+      kind: "tab",
+      scope: "self",
+      server: "alpha",
+      windowId: "",
+      paneId: undefined,
+      surface: undefined,
+      index: undefined,
+      tabId,
+      surfaceId: sfcId,
+      isGrid: true,
+      chip: `alpha / ${tabId}`,
+    });
+
+    expect(
+      classifyTerminalLink(
+        `https://hk-mac.tail1234.ts.net/grid/alpha/${tabId}#webview`,
+        selfOrigins,
+        remoteHosts,
+      ),
+    ).toEqual({
+      kind: "tab",
+      scope: "remote",
+      server: "alpha",
+      windowId: "",
+      paneId: undefined,
+      surface: "webview",
+      index: undefined,
+      tabId,
+      surfaceId: undefined,
+      isGrid: true,
+      hostId: "host-mac",
+      chip: `macbook › alpha / ${tabId}`,
+    });
+  });
+
+  it("classifies same-origin internal SPA routes as app-route and host-served content for web tile", () => {
+    expect(
+      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/workspace/alpha", selfOrigins),
+    ).toEqual({
+      kind: "app-route",
+      segment: "workspace",
+      pathname: "/workspace/alpha",
+      search: "",
+      hash: "",
+      fullPath: "/workspace/alpha",
+      chip: "workspace",
+    });
+
+    expect(
+      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/plan/a8be2eda5241#SHL-108", selfOrigins),
+    ).toEqual({
+      kind: "app-route",
+      segment: "plan",
+      pathname: "/plan/a8be2eda5241",
+      search: "",
+      hash: "#SHL-108",
+      fullPath: "/plan/a8be2eda5241#SHL-108",
+      chip: "plan",
+    });
+
+    expect(
+      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/board/ops", selfOrigins),
+    ).toMatchObject({
+      kind: "app-route",
+      segment: "board",
+      pathname: "/board/ops",
+      chip: "board",
+    });
+
+    expect(classifyTerminalLink("http://127.0.0.1:6123/", selfOrigins)).toMatchObject({
+      kind: "app-route",
+      segment: "",
+      pathname: "/",
+      chip: "host",
+    });
+
+    // Host-served Web Tile content classifies for web tile, not app-route
+    expect(
+      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/present/doc.html", selfOrigins),
+    ).toEqual({
+      kind: "external",
+      chip: "present",
+    });
+    expect(
+      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/proxy/5173/app", selfOrigins),
+    ).toEqual({
+      kind: "proxy",
+      port: "5173",
+      chip: ":5173 proxy",
+    });
+    expect(
+      classifyTerminalLink("https://hk-loom2.tail1234.ts.net/files/out.png", selfOrigins),
+    ).toEqual({
+      kind: "external",
+      chip: "files",
+    });
+    expect(
+      classifyTerminalLink(
+        "https://hk-loom2.tail1234.ts.net/api/plans/p1/artifacts/report.html",
+        selfOrigins,
+      ),
+    ).toEqual({
+      kind: "external",
+      chip: "artifact",
+    });
+  });
+
   it("classifies loopback URLs as proxy with port chip", () => {
     expect(classifyTerminalLink("http://localhost:5173/dashboard", selfOrigins)).toEqual({
       kind: "proxy",

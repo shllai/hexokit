@@ -5,7 +5,7 @@
  * `requestAnimationFrame` p99, active rendering backend, `webglContextCount`,
  * and focused typing-to-canvas-paint latency (20 single-keystroke probes into
  * `cat` while all `V-1` neighbor visible splits stream ANSI output at 10 Hz)
- * on the live `/grid` workspace route backed by real `hexomuxd`.
+ * on the live `/workspace` route backed by real `hexomuxd`.
  *
  * Excluded from default `just test-e2e` via `@perf`; run on demand with:
  *   RK_E2E_PERF=1 just test-e2e grid-terminal-perf
@@ -180,7 +180,7 @@ test.describe("@perf Grid Multi-Pane Performance", () => {
      *
      * Steps:
      * 1. Seed a Grid workspace tab with 1 interactive `cat` pane and `V-1`
-     *    neighbor panes streaming 10 Hz ANSI lines, then open `/grid/<slug>/<tab>`.
+     *    neighbor panes streaming 10 Hz ANSI lines, then open `/workspace/<slug>/<tab>`.
      * 2. Focus Pane 0 and verify it holds `data-is-owner="true"` while the
      *    shared engine selects `canvas2d` with `webglContextCount === 0`.
      * 3. Sample Chromium renderer CPU %, `TaskDuration` %, long tasks, and rAF
@@ -237,7 +237,7 @@ test.describe("@perf Grid Multi-Pane Performance", () => {
         };
       });
 
-      await page.goto(`/grid/${slug}/${tabId}`);
+      await page.goto(`/workspace/${slug}/${tabId}`);
       await expect(page.locator("[data-testid^='grid-terminal-sfc_']")).toHaveCount(paneCount, {
         timeout: 20_000,
       });

@@ -69,7 +69,8 @@ func newTabURLCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "url [@N | <ref>] [--short] [--pane] [--json]",
 		Short: "Print the canonical URL (or short address) of a tab",
-		Long: "Print the canonical HTTPS tab URL (<origin>/{server}/{N}[#<frag>]) or\n" +
+		Long: "Print the canonical HTTPS tab URL (<origin>/workspace/{workspace}/{tab_id}[#<frag>]\n" +
+			"for Grid tabs, or <origin>/{server}/{N}[#<frag>] for tmux tabs) or\n" +
 			"short slash address ([host/]{server}/@N[/<surface>[/<n>]]) of the\n" +
 			"caller's own tab or an explicit tab, pane, surface, or web-tab ref.\n\n" +
 			"With no positional argument, resolves the caller's own tab from\n" +
@@ -328,12 +329,15 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 	if parsed.Kind == tabaddr.RefURL && parsed.TabID != "" {
 		origin := parsed.Origin
 		canonical := strings.HasPrefix(strings.ToLower(origin), "https://")
-		fragSfc := parsed.SurfaceID
-		formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, parsed.Server, parsed.TabID, fragSfc)
+		frag := parsed.SurfaceID
+		if frag == "" && (parsed.Surface == "terminal" || parsed.Surface == "webview" || parsed.Surface == "vscode" || parsed.Surface == "gui") {
+			frag = parsed.Surface
+		}
+		formattedURL, err := tabaddr.FormatCanonicalGridURL(origin, parsed.Server, parsed.TabID, frag)
 		if err != nil {
 			return err
 		}
-		shortAddr := tabaddr.FormatShortGrid(parsed.Host, parsed.Server, parsed.TabID, fragSfc)
+		shortAddr := tabaddr.FormatShortGrid(parsed.Host, parsed.Server, parsed.TabID, frag)
 		sink := newSink(cmd)
 		if opts.asJSON {
 			return sink.Envelope(tabURLResult{
@@ -343,6 +347,7 @@ func runGridTabURLRef(cmd *cobra.Command, opts tabURLOpts, cache *targetResolver
 				Canonical: canonical,
 				Server:    parsed.Server,
 				Window:    parsed.TabID,
+				Surface:   parsed.Surface,
 				SurfaceID: parsed.SurfaceID,
 			}, nil)
 		}

@@ -442,12 +442,12 @@ func TestTabURLHexomuxSelfAndGridRef(t *testing.T) {
 	t.Setenv("TMUX_PANE", "")
 
 	stdout, _, err := runTargetCmd(t, "", "tab", "url")
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/hexokit/"+tabID+"\n" {
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"\n" {
 		t.Fatalf("grid tab url = %q, %v", stdout, err)
 	}
 
 	stdout, _, err = runTargetCmd(t, "", "tab", "url", "--pane")
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/hexokit/"+tabID+"#"+sfcID+"\n" {
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#"+sfcID+"\n" {
 		t.Fatalf("grid tab url --pane = %q, %v", stdout, err)
 	}
 
@@ -457,7 +457,19 @@ func TestTabURLHexomuxSelfAndGridRef(t *testing.T) {
 	}
 
 	stdout, _, err = runTargetCmd(t, "", "tab", "url", "hexokit/"+tabID+"#"+sfcID)
-	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/hexokit/"+tabID+"#"+sfcID+"\n" {
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#"+sfcID+"\n" {
 		t.Fatalf("grid tab url explicit shorthand = %q, %v", stdout, err)
+	}
+
+	// Legacy /grid/... URL normalizes to canonical /workspace/... URL.
+	stdout, _, err = runTargetCmd(t, "", "tab", "url", "https://hk-loom2.tail1234.ts.net/grid/hexokit/"+tabID+"#"+sfcID)
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#"+sfcID+"\n" {
+		t.Fatalf("grid tab url legacy /grid ref = %q, %v", stdout, err)
+	}
+
+	// Canonical /workspace/... URL with surface-kind fragment preserves kind fragment.
+	stdout, _, err = runTargetCmd(t, "", "tab", "url", "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#webview")
+	if err != nil || stdout != "https://hk-loom2.tail1234.ts.net/workspace/hexokit/"+tabID+"#webview\n" {
+		t.Fatalf("grid tab url kind fragment = %q, %v", stdout, err)
 	}
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildCanonicalGridUrl,
   buildCanonicalTabUrl,
+  buildShortGridAddr,
   buildShortTabAddr,
+  gridRoutePath,
   normalizeTabOrigin,
   parseTabRef,
   parseTabTargetFragment,
@@ -422,5 +425,146 @@ describe("buildCanonicalTabUrl / buildShortTabAddr / tabRoutePath", () => {
     expect(parseTabTargetFragment("#2")).toBeNull();
     expect(parseTabTargetFragment("#code/1")).toBeNull();
     expect(parseTabTargetFragment("#%bad")).toBeNull();
+  });
+});
+
+describe("Grid canonical /workspace/{ws}/{tab_id} addressing", () => {
+  const TAB_ID = "tab_01JH8888888888888888888888";
+  const SFC_ID = "sfc_01JH9999999999999999999999";
+
+  it("formats canonical /workspace/{ws}/{tab_id}[#<sfc_id>|<kind>] URLs and round-trips", () => {
+    const url = buildCanonicalGridUrl({
+      canonicalUrl: "HTTPS://HK-Loom2.tail1234.ts.net:443/",
+      windowOrigin: "http://127.0.0.1:6123",
+      workspace: "hexokit.v1",
+      tabId: TAB_ID,
+      surfaceId: SFC_ID,
+    });
+    expect(url).toBe(
+      `https://hk-loom2.tail1234.ts.net/workspace/hexokit.v1/${TAB_ID}#${SFC_ID}`,
+    );
+    expect(parseTabRef(url!)).toEqual({
+      kind: "url",
+      origin: "https://hk-loom2.tail1234.ts.net",
+      host: "hk-loom2.tail1234.ts.net",
+      server: "hexokit.v1",
+      windowId: "",
+      paneId: "",
+      surface: "",
+      index: 0,
+      tabId: TAB_ID,
+      surfaceId: SFC_ID,
+      isGrid: true,
+    });
+
+    for (const surface of ["terminal", "webview", "vscode", "gui"] as const) {
+      const kindUrl = buildCanonicalGridUrl({
+        windowOrigin: "http://127.0.0.1:6123",
+        workspace: "hexokit",
+        tabId: TAB_ID,
+        surface,
+      });
+      expect(kindUrl).toBe(`http://127.0.0.1:6123/workspace/hexokit/${TAB_ID}#${surface}`);
+      expect(parseTabRef(kindUrl!)).toMatchObject({
+        kind: "url",
+        isGrid: true,
+        server: "hexokit",
+        tabId: TAB_ID,
+        surface,
+        surfaceId: "",
+      });
+    }
+  });
+
+  it("parses legacy /grid/{ws}/{tab_id}, legacy 2-segment /{ws}/{tab_id}, and Grid shorthand", () => {
+    expect(
+      parseTabRef(`https://box.ts.net/grid/hexokit/${TAB_ID}#${SFC_ID}`),
+    ).toMatchObject({
+      kind: "url",
+      isGrid: true,
+      server: "hexokit",
+      tabId: TAB_ID,
+      surfaceId: SFC_ID,
+    });
+
+    expect(parseTabRef(`https://box.ts.net/hexokit/${TAB_ID}#webview`)).toMatchObject({
+      kind: "url",
+      isGrid: true,
+      server: "hexokit",
+      tabId: TAB_ID,
+      surface: "webview",
+    });
+
+    expect(parseTabRef(`https://box.ts.net/workspace/hexokit/${TAB_ID}#web/2`)).toMatchObject({
+      kind: "url",
+      isGrid: true,
+      server: "hexokit",
+      tabId: TAB_ID,
+      surface: "web",
+      index: 2,
+    });
+
+    expect(parseTabRef(`hexokit/${TAB_ID}#${SFC_ID}`)).toMatchObject({
+      kind: "workspace-short",
+      isGrid: true,
+      server: "hexokit",
+      tabId: TAB_ID,
+      surfaceId: SFC_ID,
+    });
+
+    expect(parseTabRef(`loom2/hexokit/${TAB_ID}#terminal`)).toMatchObject({
+      kind: "host-short",
+      isGrid: true,
+      host: "loom2",
+      server: "hexokit",
+      tabId: TAB_ID,
+      surface: "terminal",
+    });
+  });
+
+  it("rejects malformed 3-segment prefixes and invalid Grid IDs/fragments", () => {
+    const bad = [
+      `https://box.ts.net/other/hexokit/${TAB_ID}`,
+      "https://box.ts.net/workspace/hexokit/12",
+      "https://box.ts.net/grid/hexokit/12",
+      "https://box.ts.net/workspace/hexokit/tab_bad",
+      "https://box.ts.net/workspace/hexokit",
+      "https://box.ts.net/hexokit/12#terminal",
+      `https://box.ts.net/hexokit/12#${SFC_ID}`,
+    ];
+    for (const input of bad) {
+      expect(parseTabRef(input), `expected null for ${input}`).toBeNull();
+    }
+    expect(
+      buildCanonicalGridUrl({
+        windowOrigin: "http://127.0.0.1:6123",
+        workspace: "hexokit",
+        tabId: TAB_ID,
+        surfaceId: SFC_ID,
+        surface: "webview",
+      }),
+    ).toBeNull();
+    expect(
+      buildCanonicalGridUrl({
+        windowOrigin: "http://127.0.0.1:6123",
+        workspace: "hexokit",
+        tabId: TAB_ID,
+        surface: "bogus",
+      }),
+    ).toBeNull();
+  });
+
+  it("formats short Grid addresses, fragments, and route paths", () => {
+    expect(buildShortGridAddr({ workspace: "hexokit", tabId: TAB_ID, surfaceId: SFC_ID })).toBe(
+      `hexokit/${TAB_ID}#${SFC_ID}`,
+    );
+    expect(
+      buildShortGridAddr({ hostName: "loom2", workspace: "hexokit", tabId: TAB_ID }),
+    ).toBe(`loom2/hexokit/${TAB_ID}`);
+    expect(tabRefFragment({ surfaceId: SFC_ID })).toBe(SFC_ID);
+    expect(gridRoutePath("hexokit", TAB_ID, SFC_ID)).toBe(
+      `/workspace/hexokit/${TAB_ID}#${SFC_ID}`,
+    );
+    expect(gridRoutePath("hexokit")).toBe("/workspace/hexokit");
   });
 });

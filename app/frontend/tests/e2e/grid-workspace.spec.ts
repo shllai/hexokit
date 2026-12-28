@@ -1,10 +1,10 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 /**
- * End-to-end verification of the mixed-surface Grid workspace UI (`/grid`,
- * `/grid/$workspace`, `/grid/$workspace/$tab`) wired to the live Go
- * `gridstore` API (`/api/grid/*`), real isolated `hexomuxd` daemons, and
- * `/ws/grid/terminals` HMXP v1 streams.
+ * End-to-end verification of the mixed-surface Grid workspace UI (`/workspace`,
+ * `/workspace/$workspace`, `/workspace/$workspace/$tab`, plus `/grid*`
+ * transition redirects) wired to the live Go `gridstore` API (`/api/grid/*`),
+ * real isolated `hexomuxd` daemons, and `/ws/grid/terminals` HMXP v1 streams.
  *
  * Shared setup:
  * - `beforeEach` and `afterEach` clear all existing Grid workspaces via
@@ -145,7 +145,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
    * Steps:
    * 1. Seed a workspace with 5 mixed surfaces across 3 stacks (Terminal +
    *    Webview in Stack 1, VS Code in Stack 2, GUI + Webview in Stack 3).
-   * 2. Navigate to `/grid/<slug>/<tab>` and verify live shell echo in
+   * 2. Navigate to `/workspace/<slug>/<tab>` and verify live shell echo in
    *    `<GridTerminal>`.
    * 3. Switch surfaces in Stack 1 via chip click, drag a split sash and double-
    *    click it to equalize weights, then maximize Stack 1 via `⤢` and restore
@@ -205,7 +205,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       surface: { kind: "webview", title: "Docs2", webview: { url: "/present/@0/docs2.html" } },
     });
 
-    await page.goto(`/grid/${ws.slug}/${t1.tabId}`);
+    await page.goto(`/workspace/${ws.slug}/${t1.tabId}`);
     // Stack 1 currently displays s2 (added last); switch to Shell surface chip
     await page.getByTestId(`grid-surface-chip-${t1.surfaceId}`).click();
     const term = page.getByTestId(`grid-terminal-${t1.surfaceId}`);
@@ -301,7 +301,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       webview: { url: "/present/@0/web-b.html" },
     });
 
-    await page.goto(`/grid/${ws.slug}/${tabA.tabId}`);
+    await page.goto(`/workspace/${ws.slug}/${tabA.tabId}`);
     const term = page.getByTestId(`grid-terminal-${tabA.surfaceId}`);
     await expect(term).toHaveAttribute("data-is-owner", "true");
 
@@ -380,7 +380,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     });
     void sWeb;
 
-    await page.goto(`/grid/${ws.slug}/${tab1.tabId}`);
+    await page.goto(`/workspace/${ws.slug}/${tab1.tabId}`);
     const term = page.getByTestId(`grid-terminal-${tab1.surfaceId}`);
     // Click the unfocused split to focus its stack (promoting stream priority normal -> high).
     await term.click();
@@ -424,7 +424,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
    * overlay whose Respawn action increments incarnation and restores live I/O.
    *
    * Steps:
-   * 1. Create an empty workspace via `/grid` Empty Host onboarding and verify
+   * 1. Create an empty workspace via `/workspace` Empty Host onboarding and verify
    *    the Empty Workspace state reports `hexomuxd: stopped (lazy)`.
    * 2. Click `+ Webview` to create a webview-only tab and assert `/api/grid/host`
    *    still reports `mux_running: false`.
@@ -437,7 +437,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     request,
   }) => {
     test.setTimeout(25_000);
-    await page.goto("/grid");
+    await page.goto("/workspace");
     await expect(page.getByTestId("grid-empty-host")).toBeVisible();
     await page.getByTestId("grid-empty-host-name").fill("Zero Mux");
     await page.getByTestId("grid-empty-host-slug").fill("zero-mux");
@@ -468,7 +468,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       terminal: { cwd: "/tmp" },
     });
 
-    await page.goto(`/grid/zero-mux/${exitedTab.tabId}`);
+    await page.goto(`/workspace/zero-mux/${exitedTab.tabId}`);
     const liveTerm = page.getByTestId(`grid-terminal-${exitedTab.surfaceId}`);
     await expect(liveTerm).toHaveAttribute("data-is-owner", "true");
     await liveTerm.click();
@@ -533,7 +533,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       surface: { kind: "webview", title: "Web 3", webview: { url: "/present/@0/web3.html" } },
     });
 
-    await page.goto(`/grid/${ws.slug}/${t1.tabId}`);
+    await page.goto(`/workspace/${ws.slug}/${t1.tabId}`);
     // Focus Stack 1 explicitly (the split added above focused the new Stack 2)
     await page.getByTestId(`grid-stack-${t1.stackId}`).click();
     await expect(page.getByTestId(`grid-stack-${t1.stackId}`)).toHaveAttribute(
@@ -585,7 +585,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
    *
    * Steps:
    * 1. Seed a workspace with 2 split stacks and set viewport to `375×812`.
-   * 2. Navigate to `/grid/<slug>/<tab>`, verify zero horizontal page overflow
+   * 2. Navigate to `/workspace/<slug>/<tab>`, verify zero horizontal page overflow
    *    (`scrollWidth <= 375`), Single Active Stack rendering, and the bottom
    *    Stack Switcher Pill Bar.
    * 3. Toggle the sidebar drawer open via TopBar hamburger, assert TopBar stays
@@ -612,7 +612,7 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     void s2;
 
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(`/grid/${ws.slug}/${t1.tabId}`);
+    await page.goto(`/workspace/${ws.slug}/${t1.tabId}`);
 
     await expect(page.getByTestId("grid-mobile-single-stack")).toBeVisible();
     await expect(page.getByTestId("grid-mobile-stack-bar")).toBeVisible();
@@ -643,13 +643,15 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
    *
    * Steps:
    * 1. Seed a workspace with two webview surfaces: one pointing to an
-   *    allowlisted `/present/@0/docs.html` path and one storing `/grid/self`.
-   * 2. Navigate to `/grid/<slug>/<tab>` and verify the allowlisted surface
-   *    mounts an `<iframe>` while the stored `/grid/self` surface renders the
-   *    `blocked` overlay with zero `<iframe>`.
-   * 3. Submit `/plan/p1` and `/present/../grid/self` in the allowlisted
-   *    webview's address bar and assert an inline validation error appears
-   *    without changing the stored URL.
+   *    allowlisted `/present/@0/docs.html` path and one storing
+   *    `/workspace/guard-ws`.
+   * 2. Navigate to `/workspace/<slug>/<tab>` and verify the allowlisted
+   *    surface mounts an `<iframe>` while the stored `/workspace/guard-ws`
+   *    surface renders the `blocked` overlay with zero `<iframe>`.
+   * 3. Submit `/workspace/guard-ws`, `/plan/p1`, and
+   *    `/present/../workspace/ws_1` in the allowlisted webview's address bar
+   *    and assert an inline validation error appears without changing the
+   *    stored URL.
    */
   test("webview self-embed guard blocks same-origin SPA routes on submit and stored render", async ({
     page,
@@ -665,10 +667,10 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
       target_stack_id: tab1.stackId,
       split_dir: "h",
       split_after: true,
-      surface: { kind: "webview", title: "Blocked", webview: { url: `/grid/${ws.slug}` } },
+      surface: { kind: "webview", title: "Blocked", webview: { url: `/workspace/${ws.slug}` } },
     });
 
-    await page.goto(`/grid/${ws.slug}/${tab1.tabId}`);
+    await page.goto(`/workspace/${ws.slug}/${tab1.tabId}`);
 
     const allowedPane = page.getByTestId(`grid-webview-surface-${tab1.surfaceId}`);
     await expect(allowedPane.locator("iframe")).toHaveCount(1);
@@ -681,13 +683,87 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     await expect(blockedPane.locator("iframe")).toHaveCount(0);
 
     const urlInput = page.getByTestId(`grid-webview-url-${tab1.surfaceId}`);
-    await urlInput.fill("/plan/p1");
-    await urlInput.press("Enter");
-    await expect(allowedPane).toContainText("Cannot embed HexoKit app routes");
-    await expect(allowedPane.locator("iframe")).toHaveCount(1);
+    for (const badUrl of [`/workspace/${ws.slug}`, "/plan/p1", "/present/../workspace/ws_1"]) {
+      await urlInput.fill(badUrl);
+      await urlInput.press("Enter");
+      await expect(allowedPane).toContainText("Cannot embed HexoKit app routes");
+      await expect(allowedPane.locator("iframe")).toHaveCount(1);
+    }
+  });
 
-    await urlInput.fill("/present/../grid/ws_1");
-    await urlInput.press("Enter");
-    await expect(allowedPane).toContainText("Cannot embed HexoKit app routes");
+  /**
+   * Proves: Legacy `/grid`, `/grid/$workspace`, and `/grid/$workspace/$tab`
+   * URLs redirect cleanly to `/workspace...` (preserving surface fragments),
+   * and clicking a same-origin `/workspace/...` terminal link navigates in-app
+   * via TanStack Router rather than embedding inside a webview.
+   *
+   * Steps:
+   * 1. Seed a workspace with two tabs (Tab 1 with a Terminal + Webview stack,
+   *    Tab 2 with a Webview).
+   * 2. Visit `/grid`, `/grid/<slug>`, and `/grid/<slug>/<tab1>#<terminalSfc>`
+   *    and verify each redirects cleanly to `/workspace...` and selects the
+   *    addressed surface fragment.
+   * 3. Dispatch a same-origin `/workspace/<slug>/<tab2>` internal terminal link
+   *    event (`rk:terminal-link`) and assert the browser navigates in-app to
+   *    `/workspace/<slug>/<tab2>` without opening a popup or embedding an app
+   *    route in an iframe.
+   */
+  test("legacy /grid* routes redirect to /workspace* and same-origin /workspace terminal links navigate in-app", async ({
+    page,
+    request,
+  }) => {
+    const ws = await seedWorkspace(request, "redir-ws", "Redirect WS");
+    const tab1 = await seedTab(request, ws.id, ws.rev, "Tab One", {
+      kind: "terminal",
+      title: "Shell",
+      terminal: { cwd: "/tmp" },
+    });
+    const webSfc = await addSurfaceApi(request, ws.id, tab1.rev, tab1.tabId, {
+      target_stack_id: tab1.stackId,
+      surface: { kind: "webview", title: "Docs", webview: { url: "/present/@0/docs.html" } },
+    });
+    const tab2 = await seedTab(request, ws.id, webSfc.rev, "Tab Two", {
+      kind: "webview",
+      title: "Target Web",
+      webview: { url: "/present/@0/target.html" },
+    });
+
+    // 1. /grid -> /workspace
+    await page.goto("/grid");
+    await expect(page).toHaveURL(/\/workspace(\/redir-ws(\/tab_[^/?#]+)?)?$/);
+
+    // 2. /grid/<slug> -> /workspace/<slug> (auto-selecting tab)
+    await page.goto(`/grid/${ws.slug}`);
+    await expect(page).toHaveURL(new RegExp(`/workspace/${ws.slug}(/tab_[^/?#]+)?$`));
+
+    // 3. /grid/<slug>/<tab1>#<surfaceId> -> /workspace/<slug>/<tab1> selecting target surface
+    await page.goto(`/grid/${ws.slug}/${tab1.tabId}#${tab1.surfaceId}`);
+    await expect(page).toHaveURL(new RegExp(`/workspace/${ws.slug}/${tab1.tabId}$`));
+    await expect(page.getByTestId(`grid-surface-chip-${tab1.surfaceId}`)).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+
+    // 4. Same-origin /workspace/<slug>/<tab2> terminal link navigates in-app via TanStack Router
+    let popupOpened = false;
+    page.on("popup", () => {
+      popupOpened = true;
+    });
+    await page.evaluate(
+      ({ slug, targetTabId }) => {
+        const uri = `${window.location.origin}/workspace/${slug}/${targetTabId}`;
+        document.dispatchEvent(
+          new CustomEvent("rk:terminal-link", {
+            detail: { kind: "url", uri, mode: "internal", server: "", windowId: "" },
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      },
+      { slug: ws.slug, targetTabId: tab2.tabId },
+    );
+    await expect(page).toHaveURL(new RegExp(`/workspace/${ws.slug}/${tab2.tabId}$`));
+    await expect(page.getByTestId(`grid-webview-surface-${tab2.surfaceId}`)).toBeVisible();
+    expect(popupOpened).toBe(false);
   });
 });

@@ -89,38 +89,61 @@ export function matchGridChord(
   return null;
 }
 
+import {
+  isValidGridWorkspaceSeg,
+  parseTabRef,
+  tabRefFragment,
+} from "@/lib/tab-ref";
+
 export interface ParsedGridRef {
   workspace: string;
   tab?: string;
   fragment?: string;
 }
 
-const GRID_ROUTE_RE =
-  /^(?:https?:\/\/[^/]+)?\/grid\/([a-z0-9][a-z0-9._-]{0,63}|ws_[0-9A-Za-z]{26})(?:\/(tab_[0-9A-Za-z]{26}))?(?:#(sfc_[0-9A-Za-z]{26}|[A-Za-z0-9/_%-]+))?\/?$/;
+const GRID_PREFIXED_WORKSPACE_ONLY_RE =
+  /^(?:https?:\/\/[^/]+)?\/(?:workspace|grid)\/([^/?#]+)\/?$/;
 
-const GRID_CANONICAL_RE =
-  /^(?:https?:\/\/[^/]+\/)?([a-z0-9][a-z0-9._-]{0,63}|ws_[0-9A-Za-z]{26})\/(tab_[0-9A-Za-z]{26})(?:#(sfc_[0-9A-Za-z]{26}|[A-Za-z0-9/_%-]+))?\/?$/;
+const GRID_PREFIXED_PATH_RE =
+  /^\/(?:workspace|grid)\/([^/?#]+)\/(tab_[^/?#]+)(?:#([^?#]+))?\/?$/;
 
+/**
+ * Parse a Grid canonical or legacy reference (`/workspace/{ws}[/{tab_id}][#<frag>]`,
+ * `/grid/{ws}[/{tab_id}][#<frag>]`, or `{ws}/{tab_id}[#<frag>]`, with or without
+ * an `http(s)://origin`) by delegating tab-bearing refs to `parseTabRef`.
+ */
 export function parseGridCanonicalRef(raw: string): ParsedGridRef | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  const gridMatch = trimmed.match(GRID_ROUTE_RE);
-  if (gridMatch) {
+  const ref = parseTabRef(trimmed);
+  if (ref?.isGrid && ref.server && ref.tabId) {
+    const frag = tabRefFragment(ref);
     return {
-      workspace: gridMatch[1],
-      tab: gridMatch[2],
-      fragment: gridMatch[3],
+      workspace: ref.server,
+      tab: ref.tabId,
+      fragment: frag || undefined,
     };
   }
 
-  const canonicalMatch = trimmed.match(GRID_CANONICAL_RE);
-  if (canonicalMatch) {
-    return {
-      workspace: canonicalMatch[1],
-      tab: canonicalMatch[2],
-      fragment: canonicalMatch[3],
-    };
+  // Root-relative `/workspace/{ws}/{tab_id}[#<frag>]` or `/grid/{ws}/{tab_id}[#<frag>]`
+  const relTabMatch = trimmed.match(GRID_PREFIXED_PATH_RE);
+  if (relTabMatch) {
+    const parsedRel = parseTabRef(`http://localhost${trimmed.replace(/\/+$/, "")}`);
+    if (parsedRel?.isGrid && parsedRel.server && parsedRel.tabId) {
+      const frag = tabRefFragment(parsedRel);
+      return {
+        workspace: parsedRel.server,
+        tab: parsedRel.tabId,
+        fragment: frag || undefined,
+      };
+    }
+  }
+
+  // Workspace-only `/workspace/{ws}` or `/grid/{ws}` (with optional origin)
+  const wsOnly = trimmed.match(GRID_PREFIXED_WORKSPACE_ONLY_RE);
+  if (wsOnly && isValidGridWorkspaceSeg(wsOnly[1])) {
+    return { workspace: wsOnly[1] };
   }
 
   return null;

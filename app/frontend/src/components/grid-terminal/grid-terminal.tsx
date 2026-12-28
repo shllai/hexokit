@@ -10,6 +10,7 @@ import { FindBar } from "@/components/find-bar";
 import { TerminalLinkCard } from "@/components/terminal-link-card";
 import { useTheme } from "@/contexts/theme-context";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import {
   ClipboardConsentController,
@@ -201,6 +202,7 @@ export function GridTerminal({
   const activePalette = paletteOverride ?? theme.palette;
   const resolvedPalette = useMemo(() => new ResolvedPalette(activePalette), [activePalette]);
   const { bindings: appBindings, host: keybindingHost } = useKeybindings();
+  const tabLinkCtx = useTabLinkContext();
 
   const mux = muxProp ?? getGridTerminalMux();
 
@@ -1338,7 +1340,8 @@ export function GridTerminal({
 
   const linkClassification = hoveredLink
     ? classifyTerminalLink(hoveredLink.link.uri, [
-        typeof window !== "undefined" ? window.location.origin : "",
+        tabLinkCtx.canonicalUrl,
+        tabLinkCtx.windowOrigin || (typeof window !== "undefined" ? window.location.origin : ""),
       ])
     : null;
 

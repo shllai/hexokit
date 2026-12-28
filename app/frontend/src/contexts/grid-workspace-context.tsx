@@ -38,13 +38,18 @@ import {
   type UpdateWorkspaceRequest,
 } from "@/api/grid-client";
 import { useOptionalToast } from "@/components/toast";
-import { findStackForSurface, resolveFocusedStackId } from "@/lib/grid-layout";
+import {
+  collectGridSurfaces,
+  findStackForSurface,
+  resolveFocusedStackId,
+} from "@/lib/grid-layout";
 import type {
   CloseMode,
   ClosedEntry,
   LayoutNode,
   ReconciledHost,
   ReconciledWorkspace,
+  SurfaceKind,
   Tab,
   WorkspaceDoc,
 } from "@/types/grid";
@@ -355,22 +360,57 @@ export function GridWorkspaceProvider({
     handledFragmentRef.current = null;
   }, [activeTabId]);
 
-  // Handle #sfc_<ulid> focus fragment once the tab is loaded.
+  // Handle #sfc_<ulid> or #<surface_kind> focus fragment once the tab is loaded.
   useEffect(() => {
     if (!surfaceFragment || !activeTab || !workspace) return;
     const key = `${activeTab.id}:${surfaceFragment}`;
     if (handledFragmentRef.current === key) return;
-    const stk = findStackForSurface(activeTab.layout, surfaceFragment);
+
+    let targetSurfaceId: string | null = null;
+    if (surfaceFragment.startsWith("sfc_")) {
+      targetSurfaceId = surfaceFragment;
+    } else {
+      let wantKind: SurfaceKind | null = null;
+      switch (surfaceFragment) {
+        case "terminal":
+        case "tty":
+          wantKind = "terminal";
+          break;
+        case "webview":
+        case "web":
+          wantKind = "webview";
+          break;
+        case "vscode":
+        case "code":
+          wantKind = "vscode";
+          break;
+        case "gui":
+          wantKind = "gui";
+          break;
+      }
+      if (wantKind) {
+        for (const id of collectGridSurfaces(activeTab.layout)) {
+          if (workspace.surfaces[id]?.kind === wantKind) {
+            targetSurfaceId = id;
+            break;
+          }
+        }
+      }
+    }
+    if (!targetSurfaceId) return;
+
+    const stk = findStackForSurface(activeTab.layout, targetSurfaceId);
     if (!stk) return;
     handledFragmentRef.current = key;
     setFocusedStackOverride({ tabId: activeTab.id, stackId: stk.id });
-    if (stk.active_surface_id !== surfaceFragment || activeTab.focused_stack_id !== stk.id) {
+    if (stk.active_surface_id !== targetSurfaceId || activeTab.focused_stack_id !== stk.id) {
+      const resolvedId = targetSurfaceId;
       void enqueueWorkspaceMutation(async (wsDoc) => {
         const res = await updateGridLayout(wsDoc.id, {
           expected_rev: wsDoc.rev,
           tab_id: activeTab.id,
           action: "select_surface",
-          surface_id: surfaceFragment,
+          surface_id: resolvedId,
         });
         return { doc: res.workspace, reconcile: false };
       });

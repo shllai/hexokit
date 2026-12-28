@@ -365,7 +365,7 @@ func TestParseRefGridCanonicalAndShorthand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FormatCanonicalGridURL: %v", err)
 	}
-	if u != "https://hk-loom2.tail1234.ts.net/hexokit.v1/"+tabID+"#"+sfcID {
+	if u != "https://hk-loom2.tail1234.ts.net/workspace/hexokit.v1/"+tabID+"#"+sfcID {
 		t.Fatalf("FormatCanonicalGridURL = %q", u)
 	}
 	parsed, err := ParseRef(u)
@@ -376,24 +376,61 @@ func TestParseRefGridCanonicalAndShorthand(t *testing.T) {
 		t.Fatalf("parsed Grid URL = %+v", parsed)
 	}
 
-	// Legacy fragments (#%P, #web/2, #terminal) on Grid canonical URLs
+	// Kind fragments (#terminal|#webview|#vscode|#gui) format and round-trip cleanly.
+	for _, kind := range []string{"terminal", "webview", "vscode", "gui"} {
+		ku, err := FormatCanonicalGridURL("https://hk-loom2.tail1234.ts.net", "hexokit", tabID, kind)
+		if err != nil {
+			t.Fatalf("FormatCanonicalGridURL(%s): %v", kind, err)
+		}
+		want := "https://hk-loom2.tail1234.ts.net/workspace/hexokit/" + tabID + "#" + kind
+		if ku != want {
+			t.Fatalf("FormatCanonicalGridURL(%s) = %q, want %q", kind, ku, want)
+		}
+		kp, err := ParseRef(ku)
+		if err != nil || !kp.IsGrid || kp.Server != "hexokit" || kp.TabID != tabID || kp.Surface != kind {
+			t.Fatalf("ParseRef(%q) = (%+v, %v)", ku, kp, err)
+		}
+	}
+	if _, err := FormatCanonicalGridURL("https://hk-loom2.tail1234.ts.net", "hexokit", tabID, "bogus"); err == nil {
+		t.Fatalf("expected error for invalid Grid surface fragment")
+	}
+
+	// Legacy /grid/{ws}/{tab_id} and 2-segment /{ws}/{tab_id} URLs plus legacy fragments parse cleanly.
 	for _, tc := range []struct {
 		url      string
+		wantSfcI string
 		wantPane string
 		wantSfc  string
 		wantIdx  int
 	}{
-		{"https://box.ts.net/hexokit/" + tabID + "#%7", "%7", "", 0},
-		{"https://box.ts.net/hexokit/" + tabID + "#web/2", "", "web", 2},
-		{"https://box.ts.net/hexokit/" + tabID + "#terminal", "", "terminal", 0},
-		{"https://box.ts.net/hexokit/" + tabID + "#vscode", "", "vscode", 0},
+		{"https://box.ts.net/workspace/hexokit/" + tabID + "#%7", "", "%7", "", 0},
+		{"https://box.ts.net/workspace/hexokit/" + tabID + "#web/2", "", "", "web", 2},
+		{"https://box.ts.net/grid/hexokit/" + tabID + "#" + sfcID, sfcID, "", "", 0},
+		{"https://box.ts.net/grid/hexokit/" + tabID + "#terminal", "", "", "terminal", 0},
+		{"https://box.ts.net/hexokit/" + tabID + "#%7", "", "%7", "", 0},
+		{"https://box.ts.net/hexokit/" + tabID + "#web/2", "", "", "web", 2},
+		{"https://box.ts.net/hexokit/" + tabID + "#terminal", "", "", "terminal", 0},
+		{"https://box.ts.net/hexokit/" + tabID + "#vscode", "", "", "vscode", 0},
 	} {
 		got, err := ParseRef(tc.url)
 		if err != nil {
 			t.Fatalf("ParseRef(%q): %v", tc.url, err)
 		}
-		if !got.IsGrid || got.TabID != tabID || got.PaneID != tc.wantPane || got.Surface != tc.wantSfc || got.Index != tc.wantIdx {
+		if !got.IsGrid || got.Server != "hexokit" || got.TabID != tabID || got.SurfaceID != tc.wantSfcI || got.PaneID != tc.wantPane || got.Surface != tc.wantSfc || got.Index != tc.wantIdx {
 			t.Fatalf("ParseRef(%q) = %+v", tc.url, got)
+		}
+	}
+
+	// Unknown 3-segment prefix or non-tab ID under /workspace or /grid must fail closed.
+	for _, bad := range []string{
+		"https://box.ts.net/other/hexokit/" + tabID,
+		"https://box.ts.net/workspace/hexokit/12",
+		"https://box.ts.net/grid/hexokit/12",
+		"https://box.ts.net/workspace/hexokit/tab_bad",
+		"https://box.ts.net/workspace/hexokit",
+	} {
+		if got, err := ParseRef(bad); err == nil {
+			t.Errorf("ParseRef(%q) = %+v, want error", bad, got)
 		}
 	}
 
