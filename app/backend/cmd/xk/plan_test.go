@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"hexokit/internal/linear"
 )
@@ -507,5 +506,4 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
 		t.Errorf("key file still exists after clear")
 	}
-	_ = time.Second
 }

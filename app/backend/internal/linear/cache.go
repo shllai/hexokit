@@ -193,23 +193,6 @@ func (hc *HostCache) Governor() *RateLimitGovernor {
 	return hc.governor
 }
 
-// PeekGraph returns the last cached PlanGraph and its adaptive PollTier without
-// issuing any Linear request.
-func (hc *HostCache) PeekGraph(idOrSlug string) (*PlanGraph, PollTier, bool) {
-	key := ExtractProjectSlug(idOrSlug)
-	hc.mu.Lock()
-	entry, ok := hc.graphs[key]
-	if !ok {
-		entry, ok = hc.lastGoodGraphs[key]
-	}
-	hc.mu.Unlock()
-	if !ok || entry.graph == nil {
-		return nil, PollTierActive, false
-	}
-	g := cloneGraph(entry.graph)
-	return g, ClassifyPollTier(g), true
-}
-
 func staleGraphClone(g *PlanGraph, resetAt time.Time) *PlanGraph {
 	cp := cloneGraph(g)
 	if cp == nil {

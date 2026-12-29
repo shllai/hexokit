@@ -147,11 +147,6 @@ func newClientBase(token string, kind AuthKind, provider TokenProvider, opts ...
 	return c
 }
 
-// Governor returns the attached RateLimitGovernor, if any.
-func (c *Client) Governor() *RateLimitGovernor {
-	return c.governor
-}
-
 // ErrProjectNotFound means Linear answered and has no such project.
 var ErrProjectNotFound = errors.New("linear project not found")
 

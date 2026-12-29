@@ -127,43 +127,47 @@ HexoKit SHALL add `linear.oauth_client_id` to `internal/settings` (category `con
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `GetProjectRevisions` batches N>1 project IDs into 1 aliased GraphQL HTTP request (chunked at 15) using GraphQL variables, returns 0 calls for 0 IDs, and matches `GetProjectRevision` for 1 ID
-- [ ] A-002 R2: `PollTier` closed-set enum + `ParsePollTier` + `ClassifyPollTier` + `PollIntervalFor` classify Active (60s), HITL-quiescent (4m), and Completed/Canceled (20m) plans accurately
-- [ ] A-003 R3: Inside `xk serve`, `runBoundWorkspacePlanTick`, `HostLoop`, and `planWatcher` share `apiServer.PlanCache()` (45m team schema TTL, batched revision probes, shared `lastProbedAt`), eliminating duplicate 30s uncached polling
-- [ ] A-004 R4: `Client.do` parses `X-RateLimit-Requests-Limit`/`Remaining`/`Reset` and `Retry-After` into `RateLimitGovernor`, stretches background polling 2× when remaining < 20%, and pauses background polling until reset on HTTP 429 or GraphQL `RATELIMITED`
-- [ ] A-005 R5: `HostCache` returns stale-while-error `PlanGraph` (`Stale: true`, `StaleReason`, `RateLimitedUntil`) on rate limits, API routes propagate stale fields on `GET /api/plans*` and return HTTP `429` + `Retry-After` on rate-limited writes, and sidebar + `/plan/$id` render a quiet non-fatal stale indicator instead of red `!`
-- [ ] A-006 R6: `internal/linear` resolves `LINEAR_API_KEY` > `linear-oauth.json` (`Bearer`) > `linear-key`, auto-refreshes expiring OAuth tokens under `filelock` + mutex (and retries once on HTTP 401), writes `linear-oauth.json` mode `0600`, and redacts all secrets from errors
-- [ ] A-007 R7: `xk plan auth login` completes PKCE `S256` loopback flow honoring `--client-id` > `LINEAR_OAUTH_CLIENT_ID` > `linear.oauth_client_id`, `xk plan auth status` & `xk doctor` surface OAuth metadata without secrets, and `xk plan auth clear` removes both `linear-oauth.json` and `linear-key`
-- [ ] A-008 R8: `merge_mode: integration-branch` with `base_branch` enqueues cleanly through real `autopilot.Enqueue` without `invalid --mode`
+- [x] A-001 R1: `GetProjectRevisions` batches N>1 project IDs into 1 aliased GraphQL HTTP request (chunked at 15) using GraphQL variables, returns 0 calls for 0 IDs, and matches `GetProjectRevision` for 1 ID (`TestClient_GetProjectRevisions_BatchesAliasedQueryAndChunks`)
+- [x] A-002 R2: `PollTier` closed-set enum + `ParsePollTier` + `ClassifyPollTier` + `PollIntervalFor` classify Active (60s), HITL-quiescent (4m), and Completed/Canceled (20m) plans accurately (`TestParsePollTierAndIntervals`, `TestClassifyPollTier`)
+- [x] A-003 R3: Inside `xk serve`, `runBoundWorkspacePlanTick`, `HostLoop`, and `planWatcher` share `apiServer.PlanCache()` (45m team schema TTL, batched revision probes, shared `lastProbedAt`), eliminating duplicate 30s uncached polling (`TestDaemonPlanTickSharesHostCacheAndBatchedProbes`, `TestPlanWatcherBatchesMultiPlanProbesAndSharesHostCacheSchedule`, `TestHostLoopPlanBatchProbeGatesQuiescentAndHonorsLocalWake`)
+- [x] A-004 R4: `Client.do` parses `X-RateLimit-Requests-Limit`/`Remaining`/`Reset` and `Retry-After` into `RateLimitGovernor`, stretches background polling 2× when remaining < 20%, and pauses background polling until reset on HTTP 429 or GraphQL `RATELIMITED` (`TestRateLimitGovernor_HeadersLowBudgetStretchAndPause`, `TestClient_RateLimitHTTP429AndGraphQLRATELIMITED`)
+- [x] A-005 R5: `HostCache` returns stale-while-error `PlanGraph` (`Stale: true`, `StaleReason`, `RateLimitedUntil`) on rate limits, API routes propagate stale fields on `GET /api/plans*` and return HTTP `429` + `Retry-After` on rate-limited writes, and sidebar + `/plan/$id` render a quiet non-fatal stale indicator instead of red `!` (`TestHostCache_ProbeBatchAdaptiveCadenceStretchAndStaleWhileError`, `TestPlanRoutes_StaleWhileErrorOnRateLimitAnd429OnWrites`, Vitest `plans-section.test.tsx`/`plan-page.test.tsx`, Playwright `plan-dag.spec.ts`)
+- [x] A-006 R6: `internal/linear` resolves `LINEAR_API_KEY` > `linear-oauth.json` (`Bearer`) > `linear-key`, auto-refreshes expiring OAuth tokens under `filelock` + mutex (and retries once on HTTP 401), writes `linear-oauth.json` mode `0600`, and redacts all secrets from errors (`TestResolveCredential_PrecedenceEnvOAuthFile`, `TestOAuthTokenSource_AutoRefresh401RetryAndRedaction`)
+- [x] A-007 R7: `xk plan auth login` completes PKCE `S256` loopback flow honoring `--client-id` > `LINEAR_OAUTH_CLIENT_ID` > `linear.oauth_client_id`, `xk plan auth status` & `xk doctor` surface OAuth metadata without secrets, and `xk plan auth clear` removes both `linear-oauth.json` and `linear-key` (`TestRunOAuthPKCELogin_MockFlowAndCSRFRejection`, `TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear`, `TestLinearOAuthClientID`)
+- [x] A-008 R8: `merge_mode: integration-branch` with `base_branch` enqueues cleanly through real `autopilot.Enqueue` without `invalid --mode` (`TestEnqueue_IntegrationBranchModeWithBase`, `TestTick_IntegrationBranchDispatchesThroughRealAutopilotEnqueue`)
 
 ### Behavioral Correctness
 
-- [ ] A-009 R3: Five bound plans across Active/HITL/Completed tiers make zero redundant `GetProjectGraph` or `GetTeamSchema` calls while unchanged, and local wakes bypass adaptive cadence for immediate reconciliation
-- [ ] A-010 R5: Existing `GET /api/plans` and `GET /api/plans/{id}` responses remain backwards-compatible (`stale` omitted when false)
+- [x] A-009 R3: Five bound plans across Active/HITL/Completed tiers make zero redundant `GetProjectGraph` or `GetTeamSchema` calls while unchanged, and local wakes bypass adaptive cadence for immediate reconciliation
+- [x] A-010 R5: Existing `GET /api/plans` and `GET /api/plans/{id}` responses remain backwards-compatible (`stale` omitted when false)
 
 ### Scenario Coverage
 
-- [ ] A-011 R1, R2, R3, R4, R5, R6, R7, R8: Every requirement's GIVEN/WHEN/THEN scenario is exercised by automated mock-HTTP tests (`just test-backend`, `just test-backend-race`, `just test-frontend`, Playwright) with zero live Linear API calls
+- [x] A-011 R1, R2, R3, R4, R5, R6, R7, R8: Every requirement's GIVEN/WHEN/THEN scenario is exercised by automated mock-HTTP tests (`just test-backend`, `just test-backend-race`, `just test-frontend`, Playwright `just test-e2e`) with zero live Linear API calls
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R4, R5: Cold cache (no prior `lastGood`) on HTTP 429 returns an error cleanly (`502` or `429`) rather than panicking or serving nil
-- [ ] A-013 R7: `xk plan auth login` rejects missing client ID, non-loopback `--redirect-uri`, mismatched CSRF `state`, and OAuth error callbacks cleanly without writing credentials
+- [x] A-012 R4, R5: Cold cache (no prior `lastGood`) on HTTP 429 returns an error cleanly (`429`) rather than panicking or serving nil
+- [x] A-013 R7: `xk plan auth login` rejects missing client ID, non-loopback `--redirect-uri`, mismatched CSRF `state`, and OAuth error callbacks cleanly without writing credentials
 
 ### Code Quality
 
-- [ ] A-014 Pattern consistency: Closed-set enums (`PollTier`, `AuthKind`, `AuthSource`) carry constants and `Parse*` helpers; switches pass `exhaustive` (`just lint`)
-- [ ] A-015 No unnecessary duplication: Existing `apphome`, `fsatomic`, `filelock`, `settings` registry, and `plans_fake_test.go` helpers are reused
-- [ ] A-016 Test integrity & clean comments: No live Linear calls; comments explain constraints/invariants only (no change-ID narration)
+- [x] A-014 Pattern consistency: Closed-set enums (`PollTier`, `AuthKind`, `AuthSource`) carry constants and `Parse*` helpers; switches pass `exhaustive` (`just lint` — 0 issues)
+- [x] A-015 No unnecessary duplication: Existing `apphome`, `fsatomic`, `filelock`, `settings` registry, and `plans_fake_test.go` helpers are reused; unused `HostCache.PeekGraph` and `Client.Governor` removed during parsimony pass
+- [x] A-016 Test integrity & clean comments: No live Linear calls; comments explain constraints/invariants only (no change-ID narration)
 
 ### Security
 
-- [ ] A-017 R6, R7: Browser launch uses `exec.CommandContext` with explicit argv slices (Constitution I); OAuth files are mode `0600` in state home (Constitution II); access tokens, refresh tokens, and API keys never appear in logs, stdout, or error text; loopback redirect URI enforces loopback hosts only
+- [x] A-017 R6, R7: Browser launch uses `exec.CommandContext` with explicit argv slices and `cmd.Run()` under 5s timeout (Constitution I); OAuth files are mode `0600` in state home (Constitution II); access tokens, refresh tokens, and API keys never appear in logs, stdout, or error text; loopback redirect URI enforces loopback hosts only
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+None — this change extends existing `HostCache`, `planWatcher`, `HostLoop`, and `xk plan auth` without leaving redundant files or symbols behind (unused `PeekGraph` and `Client.Governor` helpers were removed during review).
 
 ## Assumptions
 

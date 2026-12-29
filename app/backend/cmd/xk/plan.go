@@ -49,7 +49,7 @@ func openBrowserURL(ctx context.Context, rawURL string) error {
 	default:
 		cmd = exec.CommandContext(openCtx, "xdg-open", rawURL)
 	}
-	return cmd.Start()
+	return cmd.Run()
 }
 
 func planAuthPaths() (keyPath, oauthPath string, err error) {
