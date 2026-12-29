@@ -96,39 +96,48 @@ All automated verification checks (`just lint`, `just test-backend`, `just test-
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `origin/main` (`153e8c1e5`, including `#1573` Linear `RateLimitGovernor` stale-cache lockout fix) is a true git ancestor of `HEAD`, `origin/grid` is an ancestor of `HEAD`, `scripts/test-release.sh` passes, and `release-grid.yml` / `scripts/release-grid.sh` / `just release-grid` remain intact
-- [ ] A-002 R2: `cmd/xk/plan.go`, `cmd/xk/plan_tick.go`, `cmd/xk/cron_operator_loop.go`, and `cmd/xk/serve.go` preserve `SHL-128` Grid-native workspace bindings and `ChannelGrid` operator discovery while routing Linear calls through `#1568`'s `HostCache`, `linear.NewCachedClient`, `RateLimitGovernor`, `batchProbeBoundPlans`, and OAuth 2.0 PKCE `TokenProvider`, plus `#1551`'s `snapStore` durability wiring
-- [ ] A-003 R2: `internal/settings` exposes `linear.oauth_client_id` and `integration-branch` merge mode while keeping `board_order` retired and `port` `defFn` intact
-- [ ] A-004 R3: `PlansSection` renders 1-row compact plans + row-hover flyout card + stale/rate-limited indicators inside `GridSidebar`, with `GridSidebarPlans` wiring `onOpenWorkspace` to `/workspace/$workspace`, while `PlanPage` retains `<GridSidebar>`/`<GridStatusBar>` and integrates DAG cursor-anchored zoom/pan, inspector artifact dedupe/resize, and stale-while-error banner
-- [ ] A-005 R4: Conflicted memory files (`configuration.md`, `plan-machine.md`, `ui/routes-and-shell.md`, `ui/sidebar.md`) are cleanly reconciled with zero conflict markers and `fab docs-index --check` passes
+- [x] A-001 R1: `origin/main` (`153e8c1e5`, including `#1573` Linear `RateLimitGovernor` stale-cache lockout fix) is a true git ancestor of `HEAD`, `origin/grid` is an ancestor of `HEAD`, `scripts/test-release.sh` passes, and `release-grid.yml` / `scripts/release-grid.sh` / `just release-grid` remain intact — verified via `git merge-base --is-ancestor`, `git rev-list --parents -n 1 dfcf7fd59`, `just test-release` (3.2s, exit 0), and file inspection
+- [x] A-002 R2: `cmd/xk/plan.go`, `cmd/xk/plan_tick.go`, `cmd/xk/cron_operator_loop.go`, and `cmd/xk/serve.go` preserve `SHL-128` Grid-native workspace bindings and `ChannelGrid` operator discovery while routing Linear calls through `#1568`'s `HostCache`, `linear.NewCachedClient`, `RateLimitGovernor`, `batchProbeBoundPlans`, and OAuth 2.0 PKCE `TokenProvider`, plus `#1551`'s `snapStore` durability wiring — verified via combined diff inspection and `TestDaemonPlanTickSharesHostCacheAndBatchedProbes`
+- [x] A-003 R2: `internal/settings` exposes `linear.oauth_client_id` and `integration-branch` merge mode while keeping `board_order` retired and `port` `defFn` intact — verified in `internal/settings/settings.go`, `settings_test.go`, `registry_test.go`, and `api/settings_test.go`
+- [x] A-004 R3: `PlansSection` renders 1-row compact plans + row-hover flyout card + stale/rate-limited indicators inside `GridSidebar`, with `GridSidebarPlans` wiring `onOpenWorkspace` to `/workspace/$workspace`, while `PlanPage` retains `<GridSidebar>`/`<GridStatusBar>` and integrates DAG cursor-anchored zoom/pan, inspector artifact dedupe/resize, and stale-while-error banner — verified via code inspection, `grid-sidebar.test.tsx`, `plan-page.test.tsx`, and `plan-dag.spec.ts`
+- [x] A-005 R4: Conflicted memory files (`configuration.md`, `plan-machine.md`, `ui/routes-and-shell.md`, `ui/sidebar.md`) are cleanly reconciled with zero conflict markers and `fab docs-index --check` passes — verified via `rg` conflict-marker scan (0 matches) and `fab docs-index --check` (exit 0)
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: Backend unit tests (including `cmd/xk`, `api`, `internal/linear`, `internal/operator`, `internal/operatorloop`, `internal/planmachine`, `internal/autopilot`, `internal/snapshot`, `internal/settings`) pass under `just test-backend`
-- [ ] A-007 R3: Frontend unit tests (including `plans-section.test.tsx`, `grid-sidebar.test.tsx`, `plan-page.test.tsx`, `dag-canvas.test.tsx`, `plan-artifacts.test.ts`, `drawer.test.tsx`) pass under `just test-frontend`
+- [x] A-006 R2: Backend unit tests (including `cmd/xk`, `api`, `internal/linear`, `internal/operator`, `internal/operatorloop`, `internal/planmachine`, `internal/autopilot`, `internal/snapshot`, `internal/settings`) pass under `just test-backend` — verified via `just test-backend` and `-race -count=1` across all touched packages
+- [x] A-007 R3: Frontend unit tests (including `plans-section.test.tsx`, `grid-sidebar.test.tsx`, `plan-page.test.tsx`, `dag-canvas.test.tsx`, `plan-artifacts.test.ts`, `drawer.test.tsx`) pass under `just test-frontend` — verified via `just test-frontend` (7 files, 81 tests passed)
 
 ### Removal Verification
 
-- [ ] A-008 R3: `app/frontend/src/components/sidebar/index.tsx` and `app/frontend/src/components/sidebar/index.core.test.tsx` remain absent, zero legacy `/$server` workspace links exist in `app/frontend/src/`, and `SHL-126` Grid brand assets are unmodified
+- [x] A-008 R3: `app/frontend/src/components/sidebar/index.tsx` and `app/frontend/src/components/sidebar/index.core.test.tsx` remain absent, zero legacy `/$server` workspace links exist in `app/frontend/src/`, and `SHL-126` Grid brand assets are unmodified — verified via filesystem check, `rg` scan, and `git diff`
 
 ### Scenario Coverage
 
-- [ ] A-009 R5: Playwright Plan & Grid E2E specs (`plan-dag.spec.ts` covering compact 1-row `PLANS` sidebar, flyout card, bind popover, DAG zoom/pan, inspector dedupe/resize, stale banner, plus Grid sidebar/workspace E2E specs) pass against mock Linear server only (zero live Linear calls)
+- [x] A-009 R5: Playwright Plan & Grid E2E specs (`plan-dag.spec.ts` covering compact 1-row `PLANS` sidebar, flyout card, bind popover, DAG zoom/pan, inspector dedupe/resize, stale banner, plus Grid sidebar/workspace E2E specs) pass against mock Linear server only (zero live Linear calls) — verified via `just test-e2e tests/e2e/plan-dag.spec.ts` (19/19 passed), `just test-e2e tests/e2e/grid-sidebar.spec.ts tests/e2e/grid-host-overview.spec.ts tests/e2e/plan-clear-queue.spec.ts` (25/25 passed), and `just build`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R2: Linear rate-limit backoff (`429` + `Retry-After` + stale-while-error banner/indicator) and post-reboot workspace GC preservation (`GCStaleWorkspacesWithOptions`) are covered by passing tests without breaking `ChannelGrid` workspace discovery
+- [x] A-010 R2: Linear rate-limit backoff (`429` + `Retry-After` + stale-while-error banner/indicator) and post-reboot workspace GC preservation (`GCStaleWorkspacesWithOptions`) are covered by passing tests without breaking `ChannelGrid` workspace discovery — verified via `-race` tests in `internal/linear`, `api`, `internal/operator`, `internal/operatorloop`, `internal/snapshot`, plus `plan-page.test.tsx` and `plan-dag.spec.ts`
 
 ### Code Quality
 
-- [ ] A-011 Pattern consistency: Resolved merge code passes `just lint` (including Go `exhaustive` and TypeScript/ESLint rules), has zero leftover conflict markers, and maintains Constitution § Test Intent Comments on modified Playwright `test()` blocks
-- [ ] A-012 No unnecessary duplication: Shared `HostCache`, `planClientWithOptions`, and `GridSidebarPlans` helpers are reused without duplicating Linear client or route logic
+- [x] A-011 Pattern consistency: Resolved merge code passes `just lint` (including Go `exhaustive` and TypeScript/ESLint rules), has zero leftover conflict markers, and maintains Constitution § Test Intent Comments on modified Playwright `test()` blocks — verified via `just lint` (`0 issues.`), `rg` conflict-marker check, and JSDoc audit on `plan-dag.spec.ts`
+- [x] A-012 No unnecessary duplication: Shared `HostCache`, `planClientWithOptions`, and `GridSidebarPlans` helpers are reused without duplicating Linear client or route logic — verified via `daemonAwarePlanLinearClient()` in `cmd/xk/plan_tick.go`, `planClient()` → `planClientWithOptions()` in `cmd/xk/plan.go`, and `GridSidebarPlans` in `grid-sidebar-plans.tsx`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
+
+## Deferred Findings
+
+- scope — `app/frontend/src/components/sidebar/plans-section.tsx:509` — `PlansSection`'s `Bind ▾` popover currently populates `liveWorkspaces` from `SessionContext.servers` (tmux servers) per Assumption #3; on a pure-HexoMux Grid host with zero tmux servers, passing `hostData.workspaces` from `GridSidebar` → `GridSidebarPlans` → `PlansSection` (matching `PlanPage`'s Operator bind picker) would let users bind directly to Grid workspaces from the sidebar popover.
+- should-fix — `app/frontend/tests/e2e/plan-dag.spec.ts:499` — Step 4 of the JSDoc intent comment states `Open workspace (sandbox) (navigating to /workspace/sandbox)`, while the test body at line 600 asserts `plan-flyout-open-ws-sandbox` visibility without clicking it (`grid-sidebar.test.tsx` tests the click navigation); align the step wording or add the click assertion so the intent comment matches the test body 1:1.
 
 ## Assumptions
 
