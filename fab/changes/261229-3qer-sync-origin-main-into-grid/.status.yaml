@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-29T12:44:12Z", driver: fab-new, iterations: 1, completed_at: "2026-12-29T12:51:06Z", first_started_at: "2026-12-29T12:44:12Z", active_s: 99}
     apply: {started_at: "2026-12-29T12:51:06Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T13:26:19Z", first_started_at: "2026-12-29T12:51:06Z", active_s: 2113}
     review: {started_at: "2026-12-29T13:26:19Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T13:39:45Z", first_started_at: "2026-12-29T13:26:19Z", active_s: 806}
-    hydrate: {started_at: "2026-12-29T13:39:45Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T13:39:45Z"}
+    hydrate: {started_at: "2026-12-29T13:39:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T13:40:08Z", first_started_at: "2026-12-29T13:39:45Z", active_s: 23}
+    ship: {started_at: "2026-12-29T13:40:08Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T13:40:08Z"}
 prs: []
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 11753
+    added: 12177
     deleted: 786
-    net: 10967
+    net: 11391
     excluding:
-        added: 9223
+        added: 9273
         deleted: 743
-        net: 8480
+        net: 8530
     tests:
         added: 3922
         deleted: 64
         net: 3858
-    computed_at: "2026-12-29T13:26:19Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-29T13:40:08Z"
+    computed_at_stage: hydrate
+summary: 'Sync origin/main (153e8c1e5) into grid: Linear API rationing, RateLimitGovernor cooldown fix, OAuth 2.0 PKCE, Plan DAG zoom/pan, compact 1-row PLANS sidebar with Grid workspace flyout routing, and inspector artifact dedupe/resize'
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T13:39:45Z
+last_updated: 2026-12-29T13:40:08Z
