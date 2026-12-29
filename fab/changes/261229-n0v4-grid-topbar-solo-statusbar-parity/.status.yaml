@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-29T06:33:24Z", driver: fab-new, iterations: 1, completed_at: "2026-12-29T06:41:13Z", first_started_at: "2026-12-29T06:33:24Z", active_s: 172}
     apply: {started_at: "2026-12-29T07:21:54Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T07:28:41Z", first_started_at: "2026-12-29T06:41:13Z", active_s: 2318}
     review: {started_at: "2026-12-29T07:28:41Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T07:31:17Z", first_started_at: "2026-12-29T07:13:04Z", active_s: 686}
-    hydrate: {started_at: "2026-12-29T07:31:17Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T07:31:17Z"}
+    hydrate: {started_at: "2026-12-29T07:31:17Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T07:34:20Z", first_started_at: "2026-12-29T07:31:17Z", active_s: 183}
+    ship: {started_at: "2026-12-29T07:34:20Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T07:34:20Z"}
 prs: []
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 3239
-    deleted: 186
-    net: 3053
+    added: 3488
+    deleted: 341
+    net: 3147
     excluding:
-        added: 2756
-        deleted: 186
-        net: 2570
+        added: 2982
+        deleted: 341
+        net: 2641
     tests:
         added: 375
         deleted: 17
         net: 358
-    computed_at: "2026-12-29T07:28:41Z"
-    computed_at_stage: apply
+    computed_at: "2026-12-29T07:34:20Z"
+    computed_at_stage: hydrate
+summary: Add TopBar /workspace mode, solo-surface 0px header promotion, shared SVG/Control icons, and expandable StatusBar parity
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T07:31:17Z
+last_updated: 2026-12-29T07:34:20Z
