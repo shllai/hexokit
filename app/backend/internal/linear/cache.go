@@ -295,6 +295,10 @@ func (hc *HostCache) InvalidateProjects() {
 // host (or the governor is in cooldown) and a prior snapshot exists, it serves
 // that snapshot stale-while-error with Stale: true instead of failing.
 func (hc *HostCache) GetGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error) {
+	return hc.getGraph(ctx, idOrSlug, false)
+}
+
+func (hc *HostCache) getGraph(ctx context.Context, idOrSlug string, bypassPause bool) (*PlanGraph, error) {
 	key := ExtractProjectSlug(idOrSlug)
 	now := hc.nowFn()
 
@@ -304,11 +308,13 @@ func (hc *HostCache) GetGraph(ctx context.Context, idOrSlug string) (*PlanGraph,
 		hc.mu.Unlock()
 		return g, nil
 	}
-	if paused, resetAt := hc.governor.IsPaused(now); paused {
-		if entry, ok := hc.lastGoodGraphs[key]; ok && entry.graph != nil {
-			g := staleGraphClone(entry.graph, resetAt)
-			hc.mu.Unlock()
-			return g, nil
+	if !bypassPause {
+		if paused, resetAt := hc.governor.IsPaused(now); paused {
+			if entry, ok := hc.lastGoodGraphs[key]; ok && entry.graph != nil {
+				g := staleGraphClone(entry.graph, resetAt)
+				hc.mu.Unlock()
+				return g, nil
+			}
 		}
 	}
 	if call, ok := hc.inFlight[key]; ok {
@@ -666,11 +672,13 @@ func GraphRevision(g *PlanGraph) time.Time {
 	return rev
 }
 
-// RefreshGraph invalidates the cached project graph and fetches a fresh copy.
-// On rate limits, falls back to the lastGood snapshot stale-while-error.
+// RefreshGraph invalidates the cached project graph and probes Linear directly,
+// bypassing any active governor pause so manual refreshes can recover as soon
+// as Linear's leaky bucket has refilled. On 429/RATELIMITED it refreshes the
+// bounded cooldown and falls back to the lastGood snapshot stale-while-error.
 func (hc *HostCache) RefreshGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error) {
 	hc.InvalidateGraph(idOrSlug)
-	return hc.GetGraph(ctx, idOrSlug)
+	return hc.getGraph(ctx, idOrSlug, true)
 }
 
 // InvalidateGraph drops any cached PlanGraph for idOrSlug and detaches any

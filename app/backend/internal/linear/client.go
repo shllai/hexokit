@@ -238,7 +238,7 @@ func (c *Client) doOnce(ctx context.Context, payload []byte, out any, refreshed 
 	} else if resp.StatusCode == http.StatusTooManyRequests || gqlRateLimited {
 		parsedReset, hasReset := parseResetHeader(resp.Header, headerRateLimitRequestsReset)
 		retryAfter, hasRetryAfter := parseRetryAfterHeader(resp.Header, now)
-		resetAt = choosePauseUntil(now, parsedReset, hasReset, retryAfter, hasRetryAfter)
+		resetAt = choosePauseUntil(now, parsedReset, hasReset, retryAfter, hasRetryAfter, 1)
 	}
 
 	if decodeErr != nil {

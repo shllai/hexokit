@@ -1,0 +1,13 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2026-12-29T12:02:23Z"}
+{"args":"Fix Linear RateLimitGovernor 1-hour stale-cache lockout bug: cap choosePauseUntil cooldown, clear PausedUntil on healthy responses, bypass IsPaused in RefreshGraph","cmd":"fab-proceed","event":"command","ts":"2026-12-29T12:02:23Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T12:03:15Z"}
+{"action":"exit","duration_s":52,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-29T12:03:15Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-29T12:03:32Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-29T12:03:37Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-29T12:13:01Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-29T12:13:01Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-29T12:13:01Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-29T12:13:01Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-29T12:13:01Z"}
+{"action":"exit","driver":"fab-fff","duration_s":564,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-29T12:13:01Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-29T12:13:01Z"}
