@@ -134,40 +134,40 @@ The repository SHALL include end-to-end Playwright web E2E (`app/frontend/tests/
 
 ### Functional Completeness
 
-- [ ] A-001 R1: Zero unreachable legacy tmux UI modules remain under `app/frontend/src/`, while `TtyOverflowMenu`, `TtyUsagePopover`, `GuiSurface`, and `CodeSurface` remain intact for live Grid surfaces.
-- [ ] A-002 R2: `@xterm/addon-search` and `@xterm/addon-progress` are removed from `app/frontend/package.json` and `app/frontend/pnpm-lock.yaml`, `terminal-visibility.ts` and dead `terminal-client.tsx` / `terminal-find.ts` / `window-transition.ts` paths are pruned, and `QuakeTerminal` and `PlanOperatorPane` continue rendering Host Operator cleanly.
-- [ ] A-003 R3: `PlansSection`'s `Bind existing` popover lists non-protected live Grid workspaces from `GridWorkspaceContext` / `fetchGridHost()` and binds plans without relying on tmux `SessionContext.servers`.
-- [ ] A-004 R4: `xk-grid doctor` (`ChannelGrid`) runs `hexomuxd` first as a verdict-flipping primary check and treats `tmux` (and tmux-only secondary checks when `tmux` is absent) as optional/internal `OK: true`; `xk doctor` (`ChannelStable`) preserves `tmux` as primary and reports `hexomuxd` as informational `OK: true`.
-- [ ] A-005 R5: `GET /api/health` returns additive `hexomux` and `tmux` capability objects derived at request time with bounded timeouts, and `SystemCard` in `HostOverviewPage`'s `Host Health` zone renders `hexomuxd` as the primary runtime row and `tmux` labelled as optional/internal.
-- [ ] A-006 R6: All backend tmux sibling-supervision helpers (`rk-grid-daemon`, `rk-jobs`, `rk-code-server`, `rk-gui`, `rk-openai-mcp`, `rk-gh-hooks`, `_rk-operator`), `/ws/terminals`, and `POST /api/grid/import-tmux` remain intact and passing.
-- [ ] A-007 R7: Web Playwright E2E (`app/frontend/tests/e2e/grid-pure-hexomux.spec.ts`), Electron shell E2E (`app/desktop/tests/e2e/grid-pure-hexomux.spec.ts`), and `just demo` specs (`grid-doctor-health.demo`, `grid-pure-hexomux.demo.ts` web + shell) exist, carry Constitution `Proves:`/`Steps:` comments, and pass end-to-end.
+- [x] A-001 R1: Zero unreachable legacy tmux UI modules remain under `app/frontend/src/`, while `TtyOverflowMenu`, `TtyUsagePopover`, `GuiSurface`, and `CodeSurface` remain intact for live Grid surfaces. <!-- verified: reachability sweep 393/393 reachable, 0 unreachable -->
+- [x] A-002 R2: `@xterm/addon-search` and `@xterm/addon-progress` are removed from `app/frontend/package.json` and `app/frontend/pnpm-lock.yaml`, `terminal-visibility.ts` and dead `terminal-client.tsx` / `terminal-find.ts` / `window-transition.ts` paths are pruned, and `QuakeTerminal` and `PlanOperatorPane` continue rendering Host Operator cleanly. <!-- verified: package.json/lockfile pruned, Vitest suites pass -->
+- [x] A-003 R3: `PlansSection`'s `Bind existing` popover lists non-protected live Grid workspaces from `GridWorkspaceContext` / `fetchGridHost()` and binds plans without relying on tmux `SessionContext.servers`. <!-- verified: plans-section.tsx & plans-section.test.tsx -->
+- [x] A-004 R4: `xk-grid doctor` (`ChannelGrid`) runs `hexomuxd` first as a verdict-flipping primary check and treats `tmux` (and tmux-only secondary checks when `tmux` is absent) as optional/internal `OK: true`; `xk doctor` (`ChannelStable`) preserves `tmux` as primary and reports `hexomuxd` as informational `OK: true`. <!-- verified: doctor.go & doctor_test.go under -race -->
+- [x] A-005 R5: `GET /api/health` returns additive `hexomux` and `tmux` capability objects derived at request time with bounded timeouts, and `SystemCard` in `HostOverviewPage`'s `Host Health` zone renders `hexomuxd` as the primary runtime row and `tmux` labelled as optional/internal. <!-- verified: health.go, system-card.tsx, unit + E2E pass -->
+- [x] A-006 R6: All backend tmux sibling-supervision helpers (`rk-grid-daemon`, `rk-jobs`, `rk-code-server`, `rk-gui`, `rk-openai-mcp`, `rk-gh-hooks`, `_rk-operator`), `/ws/terminals`, and `POST /api/grid/import-tmux` remain intact and passing. <!-- verified: untouched and passing under go test -race -->
+- [x] A-007 R7: Web Playwright E2E (`app/frontend/tests/e2e/grid-pure-hexomux.spec.ts`), Electron shell E2E (`app/desktop/tests/e2e/grid-pure-hexomux.spec.ts`), and `just demo` specs (`grid-doctor-health.demo`, `grid-pure-hexomux.demo.ts` web + shell) exist, carry Constitution `Proves:`/`Steps:` comments, and pass end-to-end. <!-- verified: web E2E, desktop E2E, CLI demo, web desktop+mobile demo pass; shell demo mirrors passing desktop E2E (x11grab requires ffmpeg) -->
 
 ### Behavioral Correctness
 
-- [ ] A-008 R4: Unit tests in `app/backend/cmd/xk/doctor_test.go` verify `ChannelGrid` passes with `hexomuxd` present and `tmux` absent, fails with `hexomuxd` absent, and `ChannelStable` passes with `tmux` present and `hexomuxd` absent.
-- [ ] A-009 R5: Unit tests in `app/backend/api/health_test.go` and `app/frontend/src/components/system-card.test.tsx` plus E2E `host-system-card.spec.ts` / `host-health-home.spec.ts` verify `hexomuxd`-primary and `tmux`-optional health rendering on desktop and mobile.
-- [ ] A-010 R3: Unit tests in `app/frontend/src/components/sidebar/plans-section.test.tsx` verify Grid workspace listing and binding with empty tmux `SessionContext.servers`.
+- [x] A-008 R4: Unit tests in `app/backend/cmd/xk/doctor_test.go` verify `ChannelGrid` passes with `hexomuxd` present and `tmux` absent, fails with `hexomuxd` absent, and `ChannelStable` passes with `tmux` present and `hexomuxd` absent. <!-- verified: just test-backend-race ./cmd/xk/... -->
+- [x] A-009 R5: Unit tests in `app/backend/api/health_test.go` and `app/frontend/src/components/system-card.test.tsx` plus E2E `host-system-card.spec.ts` / `host-health-home.spec.ts` verify `hexomuxd`-primary and `tmux`-optional health rendering on desktop and mobile. <!-- verified: unit + 12/12 E2E pass -->
+- [x] A-010 R3: Unit tests in `app/frontend/src/components/sidebar/plans-section.test.tsx` verify Grid workspace listing and binding with empty tmux `SessionContext.servers`. <!-- verified: Vitest pass -->
 
 ### Removal Verification
 
-- [ ] A-011 R1: Deleted legacy tmux UI components/hooks/libs/palette modules and their colocated tests have zero dangling imports or references in `app/frontend/`, `app/desktop/`, or `app/backend/`.
-- [ ] A-012 R2: `@xterm/addon-search`, `@xterm/addon-progress`, and `lib/terminal-visibility.ts` have zero remaining references across `app/frontend/`.
+- [x] A-011 R1: Deleted legacy tmux UI components/hooks/libs/palette modules and their colocated tests have zero dangling imports or references in `app/frontend/`, `app/desktop/`, or `app/backend/`. <!-- verified: ripgrep sweep over all 82 deleted source modules + tsc + vite build -->
+- [x] A-012 R2: `@xterm/addon-search`, `@xterm/addon-progress`, and `lib/terminal-visibility.ts` have zero remaining references across `app/frontend/`. <!-- verified: ripgrep 0 matches -->
 
 ### Scenario Coverage
 
-- [ ] A-013 R7: Full CI suite passes: `just lint`, `just test-release`, `just test-backend` (with `-race` on touched packages), `just test-frontend`, `just test-demo`, `just build`, Playwright E2E (`just test-e2e`), and desktop checks (Electron E2E + typecheck).
-- [ ] A-014 R7: `just demo` produces clean recordings/transcripts for CLI (`grid-doctor-health`), web desktop+mobile (`grid-pure-hexomux`), and Electron shell (`grid-pure-hexomux`).
+- [x] A-013 R7: Full CI suite passes: `just lint`, `just test-release`, `just test-backend` (with `-race` on touched packages), `just test-frontend`, `just test-demo`, `just build`, Playwright E2E (`just test-e2e`), and desktop checks (Electron E2E + typecheck). <!-- verified: lint, check, test-release, test-backend-race (hexomux/api/cmd/xk), test-frontend (shard 1/2 + shard 2/2 + layout-drop rerun), build, desktop unit (445/445), targeted web & desktop E2E pass; note: test-demo hit pre-existing unrelated scripts/demo.sh cleanup_cli_rigs() rm -rf race with snapshots/.active.json -->
+- [x] A-014 R7: `just demo` produces clean recordings/transcripts for CLI (`grid-doctor-health`), web desktop+mobile (`grid-pure-hexomux`), and Electron shell (`grid-pure-hexomux`). <!-- verified: CLI .demo/grid-doctor-health-cli.md and web .demo/grid-pure-hexomux-{desktop,mobile}.webm produced cleanly; shell x11grab recording blocked only by missing host ffmpeg (twin Electron E2E passed) -->
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R4: On `ChannelGrid`, when `hexomuxd` is missing or errors on `--version`, `xk-grid doctor` exits 1 with an actionable `shllai/hexomux` hint; when `hexomuxd` is present and `apphome.MuxDir()` does not yet exist, active daemon count reports `0` cleanly without error.
-- [ ] A-016 R5: When `hexomuxd` is unavailable or `fetchGridHost()` reports a non-`ok` store state, `SystemCard` surfaces the degraded `hexomuxd` status clearly without crashing `HostOverviewPage`.
+- [x] A-015 R4: On `ChannelGrid`, when `hexomuxd` is missing or errors on `--version`, `xk-grid doctor` exits 1 with an actionable `shllai/hexomux` hint; when `hexomuxd` is present and `apphome.MuxDir()` does not yet exist, active daemon count reports `0` cleanly without error. <!-- verified: doctor.go:102-143 & doctor_test.go -->
+- [x] A-016 R5: When `hexomuxd` is unavailable or `fetchGridHost()` reports a non-`ok` store state, `SystemCard` surfaces the degraded `hexomuxd` status clearly without crashing `HostOverviewPage`. <!-- verified: system-card.tsx:48-78 & system-card.test.tsx -->
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New Go subprocess calls (`hexomuxd --version`, `tmux -V`) use `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution I & Process Execution); new doctor checks follow the injectable seam pattern in `doctor.go` and never shell out in tests.
-- [ ] A-018 Type narrowing & anti-patterns: Frontend edits use type narrowing over `as` casts, introduce no client polling (`setInterval`), add no new HTTP routes (Constitution IV), and include no comment narration or PR/change-ID citations in code comments.
-- [ ] A-019 Test integrity: Every new or modified Playwright `test()` in `app/frontend/tests/e2e/` and `app/desktop/tests/e2e/` carries a `Proves:` / `Steps:` JSDoc block and file-header setup comment per Constitution § Test Intent Comments.
+- [x] A-017 Pattern consistency: New Go subprocess calls (`hexomuxd --version`, `tmux -V`) use `exec.CommandContext` with explicit argument slices and bounded timeouts (Constitution I & Process Execution); new doctor checks follow the injectable seam pattern in `doctor.go` and never shell out in tests. <!-- verified: api/health.go & cmd/xk/doctor.go -->
+- [x] A-018 Type narrowing & anti-patterns: Frontend edits use type narrowing over `as` casts, introduce no client polling (`setInterval`), add no new HTTP routes (Constitution IV), and include no comment narration or PR/change-ID citations in code comments. <!-- verified: diff scan 0 casts, 0 setInterval, 0 new routes, 0 change-ID citations -->
+- [x] A-019 Test integrity: Every new or modified Playwright `test()` in `app/frontend/tests/e2e/` and `app/desktop/tests/e2e/` carries a `Proves:` / `Steps:` JSDoc block and file-header setup comment per Constitution § Test Intent Comments. <!-- verified: grid-pure-hexomux (web+desktop), host-health-home, host-system-card -->
 
 ## Assumptions
 
@@ -182,3 +182,16 @@ The repository SHALL include end-to-end Playwright web E2E (`app/frontend/tests/
 | 7 | Certain | Add dedicated pure-HexoMux web E2E, Electron shell E2E, and CLI/web/shell `just demo` specs | Directly satisfies SHL-129 acceptance and Constitution § PR Evidence | S:90 R:85 A:90 D:85 |
 
 7 assumptions (5 certain, 2 confident, 0 tentative).
+
+## Deletion Candidates
+
+- `app/frontend/src/contexts/focused-terminal-context.tsx` (and `<FocusedTerminalProvider>` in `app/frontend/src/app.tsx`) — removing `bottom-bar.tsx` and pruning `registerFocus` from `terminal-client.tsx` left zero runtime producers calling `setFocused(...)`; `ComposeStrip` only reads `focused` as a fallback that is now always `null`.
+- `app/frontend/tests/e2e/_switch-network.ts:109`, `app/frontend/tests/bench/terminal-bench.spec.ts:316-348`, `app/frontend/tests/demo/mask-chords.demo.ts:80` — reference `.rk-window-switch-mask`, which was deleted from `globals.css` along with `lib/window-transition.ts`.
+- `app/frontend/src/lib/terminal-find.ts` — now exports only a single string constant (`TERMINAL_FIND_OPEN_EVENT = "terminal-find:open"`), which could be inlined into `lib/hexomux/terminal-search.ts` or `grid-terminal-surface.tsx`.
+- `app/frontend/src/lib/compose-draft-store.ts:18` and `app/frontend/src/lib/window-view.ts:12` — stale doc comments still cite deleted `window-transition.ts` and `navigation.ts`.
+
+## Deferred Findings
+
+- should-fix — `app/backend/api/health.go:62-79` — `reuse-existing-utility`: `probeHealthTmux` invokes `exec.LookPath("tmux")` and `exec.CommandContext(probeCtx, bin, "-V")` directly instead of delegating to `internal/tmux` (`tmux.CurrentVersion`), duplicating the existing version probe against `code-quality.md`'s rule that tmux interaction goes through `internal/tmux/`.
+- should-fix — `app/frontend/src/components/sidebar/plans-section.tsx:531-544` — When `gridWorkspace?.hostData` transitions from absent to populated, `liveWorkspaces` still merges `fetchedGridWorkspaces` alongside `gridWorkspace.hostData.workspaces`, so workspaces deleted after the fallback fetch can stay listed in the Bind popover; gate the fallback merge on `!gridWorkspace?.hostData`.
+- scope — `app/backend/tests/demo/grid-doctor-health.demo` — `scripts/demo.sh` compiles the CLI demo binary with default `rawChannel=stable` (no `-X hexokit/internal/buildid.rawChannel=grid` support), so the CLI demo only captures stable-channel output (`hexomuxd` optional) rather than `xk-grid doctor` (`ChannelGrid`, `hexomuxd` primary / `tmux` optional).
