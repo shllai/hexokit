@@ -116,38 +116,46 @@ Stock `app/frontend/public/icon.svg` MUST remain byte-identical and untouched.
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `app/frontend/public/icon-grid.svg` exists with `viewBox="7 10 50 44"`, 18 flat grayscale `<polygon>` elements, zero strokes, and exact C3 fills (`#b4b4b4`, `#2a2a2a`, `#b0b0b0`, `#888888`, `#969696`, `#737373`, `#747474`, `#545454`), while stock `app/frontend/public/icon.svg` is untouched
-- [ ] A-002 R2: `scripts/generate-icons.sh` generates `favicon-grid.svg`, `icon-grid-{192,512,512-maskable}.png`, and 1024×1024 squircle `app/desktop/build-grid/icon.png` (distinct from `app/desktop/build/icon.png`), `app/desktop/electron-builder.grid.yml` uses `buildResources: build-grid`, and `scripts/build-desktop.sh` guards the channel's icon file
-- [ ] A-003 R3: `icontint.TintSVG` tints all 8 grayscale fills in a single pass via `strings.NewReplacer` and matches `TintPNG` luminance ramp values
-- [ ] A-004 R4: On `buildid.ChannelGrid`, `/manifest.json` returns `"name": "HexoKit Grid"` / `"short_name": "HexoKit Grid"`, `/generated-icons/favicon.svg` serves `favicon-grid.svg`, `/generated-icons/icon-{192,512,512-maskable}.png` serve `icon-grid-*.png`, and `/api/health` emits `"channel": "grid"`
-- [ ] A-005 R5: Frontend reads `channel` from `/api/health` via `useBuildChannel()`, `LogoSpinner` renders the 18-polygon C3 Grid mark on `channel="grid"` with intact `logo-chase` and `useBrandLogoSweep`, brand crumbs show the `GRID` pill badge (`data-testid="grid-brand-badge"`), and `useBrowserTitle` uses `"HexoKit Grid"`
+- [x] A-001 R1: `app/frontend/public/icon-grid.svg` exists with `viewBox="7 10 50 44"`, 18 flat grayscale `<polygon>` elements, zero strokes, and exact C3 fills (`#b4b4b4`, `#2a2a2a`, `#b0b0b0`, `#888888`, `#969696`, `#737373`, `#747474`, `#545454`), while stock `app/frontend/public/icon.svg` is untouched
+- [x] A-002 R2: `scripts/generate-icons.sh` generates `favicon-grid.svg`, `icon-grid-{192,512,512-maskable}.png`, and 1024×1024 squircle `app/desktop/build-grid/icon.png` (distinct from `app/desktop/build/icon.png`), `app/desktop/electron-builder.grid.yml` uses `buildResources: build-grid`, and `scripts/build-desktop.sh` guards the channel's icon file
+- [x] A-003 R3: `icontint.TintSVG` tints all 8 grayscale fills in a single pass via `strings.NewReplacer` and matches `TintPNG` luminance ramp values
+- [x] A-004 R4: On `buildid.ChannelGrid`, `/manifest.json` returns `"name": "HexoKit Grid"` / `"short_name": "HexoKit Grid"`, `/generated-icons/favicon.svg` serves `favicon-grid.svg`, `/generated-icons/icon-{192,512,512-maskable}.png` serve `icon-grid-*.png`, and `/api/health` emits `"channel": "grid"`
+- [x] A-005 R5: Frontend reads `channel` from `/api/health` via `useBuildChannel()`, `LogoSpinner` renders the 18-polygon C3 Grid mark on `channel="grid"` with intact `logo-chase` and `useBrandLogoSweep`, brand crumbs show the `GRID` pill badge (`data-testid="grid-brand-badge"`), and `useBrowserTitle` uses `"HexoKit Grid"`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R4: On `buildid.ChannelStable`, `/manifest.json` and `/generated-icons/*` serve stock bytes byte-identically and `/api/health` emits `"channel": "stable"`
-- [ ] A-007 R5: On `channel="stable"` (or absent provider), `LogoSpinner` renders 9 polygons (`data-logo-variant="stable"`), no `GRID` badge appears, and `useBrowserTitle` renders `"HexoKit"`
+- [x] A-006 R4: On `buildid.ChannelStable`, `/manifest.json` and `/generated-icons/*` serve stock bytes byte-identically and `/api/health` emits `"channel": "stable"`
+- [x] A-007 R5: On `channel="stable"` (or absent provider), `LogoSpinner` renders 9 polygons (`data-logo-variant="stable"`), no `GRID` badge appears, and `useBrowserTitle` renders `"HexoKit"`
 
 ### Scenario Coverage
 
-- [ ] A-008 R3: Unit tests in `app/backend/internal/icontint/icontint_test.go` exercise `TintSVG` on the real `icon-grid.svg` across owned accents (including slate/blue) and confirm zero raw C3 fills remain
-- [ ] A-009 R4: Unit tests in `app/backend/api/pwa_test.go` and `app/backend/api/health_test.go` exercise both `ChannelStable` and `ChannelGrid` (untinted and tinted with owned/blend accents)
-- [ ] A-010 R5: Vitest unit tests cover `LogoSpinner` Grid variant + hover sweep, `useBrowserTitle`, `TopBar`, and `Sidebar` brand crumbs across `"stable"` and `"grid"`, and `app/frontend/tests/demo/grid-brand-assets.demo.ts` records desktop + mobile PR evidence via `just demo`
+- [x] A-008 R3: Unit tests in `app/backend/internal/icontint/icontint_test.go` exercise `TintSVG` on the real `icon-grid.svg` across owned accents (including slate/blue) and confirm zero raw C3 fills remain
+- [x] A-009 R4: Unit tests in `app/backend/api/pwa_test.go` and `app/backend/api/health_test.go` exercise both `ChannelStable` and `ChannelGrid` (untinted and tinted with owned/blend accents)
+- [x] A-010 R5: Vitest unit tests cover `LogoSpinner` Grid variant + hover sweep, `useBrowserTitle`, `TopBar`, and `Sidebar` brand crumbs across `"stable"` and `"grid"`, and `app/frontend/tests/demo/grid-brand-assets.demo.ts` records desktop + mobile PR evidence via `just demo`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R4: On `ChannelGrid`, invalid/unowned `?c=` query descriptors on `/generated-icons/icon-*.png` return 200 with untinted Grid PNG bytes (never 400 and never falling back to stable stock PNGs), and separate tint cache keys keep stable and Grid memoized outputs isolated
-- [ ] A-012 R5: Narrow/collapsed brand crumb rungs (where the `HexoKit` wordmark hides) omit the `GRID` badge cleanly without breaking `SidebarHead` host-square folding or `aria-label="HexoKit home"`
+- [x] A-011 R4: On `ChannelGrid`, invalid/unowned `?c=` query descriptors on `/generated-icons/icon-*.png` return 200 with untinted Grid PNG bytes (never 400 and never falling back to stable stock PNGs), and separate tint cache keys keep stable and Grid memoized outputs isolated
+- [x] A-012 R5: Narrow/collapsed brand crumb rungs (where the `HexoKit` wordmark hides) omit the `GRID` badge cleanly without breaking `SidebarHead` host-square folding or `aria-label="HexoKit home"`
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: Go channel switches over `buildid.Channel` carry `//exhaustive:enforce` with no `default`, frontend uses type narrowing without unnecessary `as` casts, and no comment narration or change IDs appear in code comments
-- [ ] A-014 No unnecessary duplication: Shared helper/constants reused across `scripts/generate-icons.sh`, `pwa.go`, `logo-spinner.tsx`, and brand crumb components; `just lint`, targeted `just test-backend`, and targeted `just test-frontend` pass
+- [x] A-013 Pattern consistency: Go channel switches over `buildid.Channel` carry `//exhaustive:enforce` with no `default`, frontend uses type narrowing without unnecessary `as` casts, and no comment narration or change IDs appear in code comments
+- [x] A-014 No unnecessary duplication: Shared helper/constants reused across `scripts/generate-icons.sh`, `pwa.go`, `logo-spinner.tsx`, and brand crumb components; `just lint`, targeted `just test-backend`, and targeted `just test-frontend` pass
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/top-bar.tsx:413` — In the legacy single-row `SidebarHead` measurement effect (`!twoRowDesktop`), `ResizeObserver` observes only `head` rather than both `head` and `brand` (unlike the `twoRowDesktop` branch at line 387); if `/api/health` resolves `channel: "grid"` asynchronously after mount on a narrow single-row sidebar, `<GridBrandBadge />` widens `brand` without re-measuring rung folding until `head` resizes.
 
 ## Assumptions
 
