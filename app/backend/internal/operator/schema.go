@@ -162,16 +162,17 @@ const FailureNotePrefix = "run failed: "
 
 // Merge modes an Attempt may carry in merge_mode.
 const (
-	MergeModeCherryPickLadder = "cherry-pick-ladder"
-	MergeModeStackedPRs       = "stacked-prs"
-	MergeModeMergeAuto        = "merge-auto"
+	MergeModeCherryPickLadder  = "cherry-pick-ladder"
+	MergeModeStackedPRs        = "stacked-prs"
+	MergeModeMergeAuto         = "merge-auto"
+	MergeModeIntegrationBranch = "integration-branch"
 )
 
 // stageNames is the valid pipeline-stage list for the pane stage flags.
 var stageNames = []string{"intake", "apply", "review", "hydrate", "ship", "review-pr"}
 
 // MergeModes lists the valid --mode values.
-var MergeModes = []string{MergeModeCherryPickLadder, MergeModeStackedPRs, MergeModeMergeAuto}
+var MergeModes = []string{MergeModeCherryPickLadder, MergeModeStackedPRs, MergeModeMergeAuto, MergeModeIntegrationBranch}
 
 // NoteAuthors lists the valid note authors.
 var NoteAuthors = []string{ByUser, ByRun, ByChat}
@@ -401,13 +402,28 @@ func (a Attempt) EffectiveDeliverable() DeliverableKind {
 	return DeliverablePR
 }
 
+// DeferDoneUntilPRTerminal reports whether completion of an attempt's agent
+// work (e.g. fab ship: done) must leave DoneAt unset while its PR is still
+// absent or open/draft/unmerged. Scoped strictly to deliverable: pr with
+// auto_merge: true running to the PR terminus so non-auto-merge, result, and
+// early stop_stage attempts keep their built-in completion semantics.
+func (a Attempt) DeferDoneUntilPRTerminal() bool {
+	if a.EffectiveDeliverable() != DeliverablePR || !a.EffectiveAutoMerge() {
+		return false
+	}
+	if a.StopStage != "" && a.StopStage != terminusStage {
+		return false
+	}
+	return a.PR == nil || a.PR.Terminal == ""
+}
+
 // EffectiveStackStrategy returns the attempt's stack strategy.
 func (a Attempt) EffectiveStackStrategy() StackStrategy {
 	if a.StackStrategy != "" {
 		return a.StackStrategy
 	}
 	switch a.EffectiveMergeMode() {
-	case MergeModeMergeAuto:
+	case MergeModeMergeAuto, MergeModeIntegrationBranch:
 		return StackStrategyNone
 	case MergeModeStackedPRs:
 		return StackStrategyStacked
@@ -452,6 +468,7 @@ type BranchMapEntry struct {
 	Branch    string `yaml:"branch" json:"branch"`
 	Repo      string `yaml:"repo" json:"repo"`
 	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+	PRURL     string `yaml:"pr_url,omitempty" json:"pr_url,omitempty"`
 }
 
 // State is the typed view of the host-level state.yaml file: the owned

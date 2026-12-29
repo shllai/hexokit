@@ -1,0 +1,19 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2026-12-27T15:25:57Z"}
+{"args":"Fix stale BranchMap write-once race, premature DoneAt on ship: done for auto_merge PRs, and planmachine auto-ready for completed green draft PRs","cmd":"fab-proceed","event":"command","ts":"2026-12-27T15:25:57Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-27T15:27:01Z"}
+{"action":"exit","duration_s":64,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-27T15:27:01Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-27T15:27:12Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-27T15:27:12Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-27T15:37:10Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-27T15:37:10Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-27T15:37:10Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-27T15:37:10Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-27T15:37:10Z"}
+{"action":"exit","driver":"fab-fff","duration_s":598,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-27T15:37:10Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-27T15:37:10Z"}
+{"action":"exit","driver":"fab-fff","duration_s":314,"event":"stage-transition","stage":"review","state":"done","ts":"2026-12-27T15:42:24Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"hydrate","ts":"2026-12-27T15:42:24Z"}
+{"event":"review","result":"passed","ts":"2026-12-27T15:42:24Z"}
+{"action":"exit","driver":"fab-fff","duration_s":65,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-27T15:43:29Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-27T15:43:29Z"}
+{"action":"exit","driver":"git-pr","duration_s":41,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-27T15:44:10Z"}

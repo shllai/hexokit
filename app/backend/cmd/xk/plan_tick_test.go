@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -323,5 +326,220 @@ func TestPlanTickCLI_SkippedForeignOwner(t *testing.T) {
 	}
 	if !strings.Contains(logged.String(), "owned by another host") || !strings.Contains(logged.String(), "owner_host=aws-01") {
 		t.Fatalf("expected INFO skip log, got:\n%s", logged.String())
+	}
+}
+
+func TestDaemonPlanTickSharesHostCacheAndBatchedProbes(t *testing.T) {
+	t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	now := t0
+
+	var (
+		mu          sync.Mutex
+		graphCalls  int
+		schemaCalls int
+		probeCalls  int
+	)
+	gql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		defer mu.Unlock()
+
+		switch {
+		case strings.Contains(body.Query, "comments(filter:"):
+			probeCalls++
+			if strings.Contains(body.Query, "p0_project:") {
+				data := map[string]any{}
+				for i := 0; ; i++ {
+					if _, ok := body.Variables[fmt.Sprintf("id%d", i)]; !ok {
+						break
+					}
+					data[fmt.Sprintf("p%d_project", i)] = map[string]any{"updatedAt": t0}
+					data[fmt.Sprintf("p%d_issues", i)] = map[string]any{"nodes": []any{}}
+					data[fmt.Sprintf("p%d_comments", i)] = map[string]any{"nodes": []any{}}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"project":  map[string]any{"updatedAt": t0},
+					"issues":   map[string]any{"nodes": []any{}},
+					"comments": map[string]any{"nodes": []any{}},
+				},
+			})
+		case strings.Contains(body.Query, "bySlug: projects"):
+			graphCalls++
+			ref, _ := body.Variables["ref"].(string)
+			state := "started"
+			if ref == "plan-done" {
+				state = "completed"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"bySlug": map[string]any{"nodes": []any{map[string]any{
+						"id": "id-" + ref, "name": ref, "slugId": ref, "state": state,
+						"url": "https://linear.app/x/" + ref, "content": "", "updatedAt": t0,
+						"teams": map[string]any{"nodes": []any{map[string]any{"id": "team-1", "key": "SHL", "name": "Shell"}}},
+					}}},
+				},
+			})
+		case strings.Contains(body.Query, "issues(filter:"):
+			pid, _ := body.Variables["pid"].(string)
+			var nodes []any
+			switch pid {
+			case "id-plan-active":
+				nodes = []any{map[string]any{
+					"id": "i1", "identifier": "SHL-1", "title": "Active build", "url": "https://linear.app/i/1", "updatedAt": t0,
+					"team":             map[string]any{"id": "team-1", "key": "SHL"},
+					"state":            map[string]any{"id": "st-ip", "name": "In Progress", "type": "started"},
+					"children":         map[string]any{"nodes": []any{}},
+					"labels":           map[string]any{"nodes": []any{map[string]any{"name": "build", "parent": map[string]any{"name": "kind"}}}},
+					"relations":        map[string]any{"nodes": []any{}},
+					"inverseRelations": map[string]any{"nodes": []any{}},
+					"comments":         map[string]any{"nodes": []any{}},
+				}}
+			case "id-plan-hitl":
+				nodes = []any{map[string]any{
+					"id": "i2", "identifier": "SHL-2", "title": "Decision", "url": "https://linear.app/i/2", "updatedAt": t0,
+					"team":             map[string]any{"id": "team-1", "key": "SHL"},
+					"state":            map[string]any{"id": "st-ni", "name": "Needs Input", "type": "unstarted"},
+					"children":         map[string]any{"nodes": []any{}},
+					"labels":           map[string]any{"nodes": []any{map[string]any{"name": "decision", "parent": map[string]any{"name": "kind"}}}},
+					"relations":        map[string]any{"nodes": []any{}},
+					"inverseRelations": map[string]any{"nodes": []any{}},
+					"comments":         map[string]any{"nodes": []any{}},
+				}}
+			case "id-plan-done":
+				nodes = []any{map[string]any{
+					"id": "i3", "identifier": "SHL-3", "title": "Finished", "url": "https://linear.app/i/3", "updatedAt": t0,
+					"team":             map[string]any{"id": "team-1", "key": "SHL"},
+					"state":            map[string]any{"id": "st-done", "name": "Done", "type": "completed"},
+					"children":         map[string]any{"nodes": []any{}},
+					"labels":           map[string]any{"nodes": []any{map[string]any{"name": "build", "parent": map[string]any{"name": "kind"}}}},
+					"relations":        map[string]any{"nodes": []any{}},
+					"inverseRelations": map[string]any{"nodes": []any{}},
+					"comments":         map[string]any{"nodes": []any{}},
+				}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"issues": map[string]any{
+						"nodes":    nodes,
+						"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+					},
+				},
+			})
+		case strings.Contains(body.Query, "team(id: $id)"):
+			schemaCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"team": map[string]any{
+						"id": "team-1", "key": "SHL",
+						"states": map[string]any{"nodes": []any{
+							map[string]any{"id": "st-ip", "name": "In Progress", "type": "started"},
+							map[string]any{"id": "st-ni", "name": "Needs Input", "type": "unstarted"},
+							map[string]any{"id": "st-done", "name": "Done", "type": "completed"},
+						}},
+						"labels": map[string]any{"nodes": []any{}},
+					},
+				},
+			})
+		}
+	}))
+	defer gql.Close()
+
+	origEndpoint := planEndpoint
+	origKeyPath := planKeyPathFn
+	origOAuthPath := planOAuthPathFn
+	origDaemonCache := daemonPlanCacheFn
+	t.Cleanup(func() {
+		planEndpoint = origEndpoint
+		planKeyPathFn = origKeyPath
+		planOAuthPathFn = origOAuthPath
+		daemonPlanCacheFn = origDaemonCache
+	})
+
+	dir := t.TempDir()
+	planEndpoint = gql.URL
+	planKeyPathFn = func() (string, error) { return filepath.Join(dir, "linear-key"), nil }
+	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
+	t.Setenv(linear.EnvAPIKey, "lin_api_test_cache_123456")
+
+	// Build a shared HostCache backed by the mock Linear server.
+	rawClient, err := linear.NewClient("lin_api_test_cache_123456", linear.WithEndpoint(gql.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedCache := linear.NewHostCache(rawClient, linear.WithClock(func() time.Time { return now }))
+	daemonPlanCacheFn = func() *linear.HostCache { return sharedCache }
+
+	// Warm-up batch probe loads all 3 plans once.
+	refs := []string{"plan-active", "plan-hitl", "plan-done"}
+	should := batchProbeBoundPlans(context.Background(), refs, nil)
+	if !should["plan-active"] || !should["plan-hitl"] || !should["plan-done"] {
+		t.Fatalf("cold warm-up should tick all 3: %v", should)
+	}
+	if graphCalls != 3 {
+		t.Fatalf("warm-up graphCalls = %d, want 3", graphCalls)
+	}
+
+	// Build daemon PlanMachine env -> uses shared HostCache for Graph + 45m TeamSchema!
+	env, err := defaultPlanMachineEnv(context.Background(), "ws-active", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Linear.GetProjectGraph(context.Background(), "plan-active"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Linear.GetTeamSchema(context.Background(), "team-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Linear.GetTeamSchema(context.Background(), "team-1"); err != nil {
+		t.Fatal(err)
+	}
+	if graphCalls != 3 || schemaCalls != 1 {
+		t.Fatalf("cached daemon reads: graphCalls=%d schemaCalls=%d, want 3 and 1", graphCalls, schemaCalls)
+	}
+
+	// 30s later: 0 probes, only plan-active ticks (quiescent & completed skipped).
+	now = now.Add(30 * time.Second)
+	should = batchProbeBoundPlans(context.Background(), refs, nil)
+	if !should["plan-active"] || should["plan-hitl"] || should["plan-done"] {
+		t.Fatalf("30s adaptive gate = %v, want only plan-active", should)
+	}
+	if probeCalls != 0 || graphCalls != 3 {
+		t.Fatalf("30s should issue 0 probes and 0 graph fetches: probe=%d graph=%d", probeCalls, graphCalls)
+	}
+
+	// 60s later: 1 probe for plan-active only; unchanged -> 0 graph refetches.
+	now = now.Add(30 * time.Second)
+	should = batchProbeBoundPlans(context.Background(), refs, nil)
+	if !should["plan-active"] || should["plan-hitl"] || should["plan-done"] {
+		t.Fatalf("60s adaptive gate = %v, want only plan-active", should)
+	}
+	if probeCalls != 1 || graphCalls != 3 {
+		t.Fatalf("60s probe=%d graph=%d, want 1 and 3", probeCalls, graphCalls)
+	}
+
+	// Grid channel PlanMachine env also shares the daemon HostCache (zero extra graph/schema calls).
+	gridEnv, err := defaultGridPlanMachineEnv(context.Background(), "ws-active", false)
+	if err != nil {
+		t.Fatalf("defaultGridPlanMachineEnv: %v", err)
+	}
+	if !gridEnv.GridMode {
+		t.Fatal("defaultGridPlanMachineEnv GridMode = false, want true")
+	}
+	if _, err := gridEnv.Linear.GetProjectGraph(context.Background(), "plan-active"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gridEnv.Linear.GetTeamSchema(context.Background(), "team-1"); err != nil {
+		t.Fatal(err)
+	}
+	if graphCalls != 3 || schemaCalls != 1 {
+		t.Fatalf("grid daemon reads bypassed shared HostCache: graphCalls=%d schemaCalls=%d, want 3 and 1", graphCalls, schemaCalls)
 	}
 }

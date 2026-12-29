@@ -22,13 +22,20 @@ const (
 	defaultHTTPTimeout        = 20 * time.Second
 	defaultProjectStatusesTTL = 5 * time.Minute
 	issuePageSize             = 50
+	// maxRevisionBatchSize caps how many projects are aliased into one GraphQL
+	// revision probe request so query complexity stays well below Linear's
+	// 10,000 limit.
+	maxRevisionBatchSize = 15
 )
 
 // Client talks to Linear's GraphQL API using bounded, complexity-safe queries.
 type Client struct {
-	apiKey     string
-	endpoint   string
-	httpClient *http.Client
+	apiKey        string
+	authKind      AuthKind
+	tokenProvider TokenProvider
+	endpoint      string
+	httpClient    *http.Client
+	governor      *RateLimitGovernor
 
 	projectStatusesTTL time.Duration
 	nowFn              func() time.Time
@@ -77,15 +84,55 @@ func WithClientClock(fn func() time.Time) ClientOption {
 	}
 }
 
-// NewClient constructs a Linear GraphQL client authenticated with apiKey.
+// WithRateLimitGovernor attaches a shared RateLimitGovernor updated on every
+// GraphQL HTTP response.
+func WithRateLimitGovernor(gov *RateLimitGovernor) ClientOption {
+	return func(c *Client) {
+		if gov != nil {
+			c.governor = gov
+		}
+	}
+}
+
+// NewClient constructs a Linear GraphQL client authenticated with a Personal
+// API key (`Authorization: <apiKey>`).
 func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 	trimmed := strings.TrimSpace(apiKey)
 	if trimmed == "" {
 		return nil, ErrNoAPIKey
 	}
+	return newClientBase(trimmed, AuthKindAPIKey, nil, opts...), nil
+}
+
+// NewClientWithCredential constructs a Linear GraphQL client from a resolved
+// Credential (Personal API key or OAuth 2.0 Bearer token).
+func NewClientWithCredential(cred Credential, opts ...ClientOption) (*Client, error) {
+	trimmed := strings.TrimSpace(cred.Token)
+	if trimmed == "" {
+		return nil, ErrNoAPIKey
+	}
+	kind := cred.Kind
+	if kind == "" {
+		kind = AuthKindAPIKey
+	}
+	return newClientBase(trimmed, kind, nil, opts...), nil
+}
+
+// NewClientWithTokenProvider constructs a Linear GraphQL client backed by a
+// dynamic TokenProvider (such as OAuthTokenSource with automatic refresh).
+func NewClientWithTokenProvider(provider TokenProvider, opts ...ClientOption) (*Client, error) {
+	if provider == nil {
+		return nil, ErrNoAPIKey
+	}
+	return newClientBase("", AuthKindBearer, provider, opts...), nil
+}
+
+func newClientBase(token string, kind AuthKind, provider TokenProvider, opts ...ClientOption) *Client {
 	c := &Client{
-		apiKey:   trimmed,
-		endpoint: DefaultEndpoint,
+		apiKey:        token,
+		authKind:      kind,
+		tokenProvider: provider,
+		endpoint:      DefaultEndpoint,
 		httpClient: &http.Client{
 			Timeout: defaultHTTPTimeout,
 		},
@@ -97,15 +144,19 @@ func NewClient(apiKey string, opts ...ClientOption) (*Client, error) {
 			opt(c)
 		}
 	}
-	return c, nil
+	return c
 }
 
 // ErrProjectNotFound means Linear answered and has no such project.
 var ErrProjectNotFound = errors.New("linear project not found")
 
-// redact keeps the API key out of error text built from a response.
-func (c *Client) redact(s string) string {
-	return strings.ReplaceAll(s, c.apiKey, "[redacted]")
+// redact keeps the API key and any active OAuth tokens out of error text built
+// from a response.
+func (c *Client) redact(s string, extraSecrets ...string) string {
+	if c.apiKey != "" {
+		s = strings.ReplaceAll(s, c.apiKey, "[redacted]")
+	}
+	return redactSecrets(s, extraSecrets)
 }
 
 // maxErrorBodyBytes bounds how much of a non-JSON error body, such as a proxy's
@@ -117,8 +168,13 @@ type gqlRequest struct {
 	Variables map[string]any `json:"variables,omitempty"`
 }
 
+type gqlErrorExtensions struct {
+	Code string `json:"code"`
+}
+
 type gqlError struct {
-	Message string `json:"message"`
+	Message    string             `json:"message"`
+	Extensions gqlErrorExtensions `json:"extensions"`
 }
 
 type gqlResponse struct {
@@ -126,17 +182,34 @@ type gqlResponse struct {
 	Errors []gqlError      `json:"errors"`
 }
 
+func (c *Client) authHeader(ctx context.Context, forceRefresh bool) (string, []string, error) {
+	if c.tokenProvider != nil {
+		return c.tokenProvider.AuthHeader(ctx, forceRefresh)
+	}
+	cred := Credential{Token: c.apiKey, Kind: c.authKind}
+	return cred.HeaderValue(), nonEmptySecrets(c.apiKey), nil
+}
+
 func (c *Client) do(ctx context.Context, query string, vars map[string]any, out any) error {
 	payload, err := json.Marshal(gqlRequest{Query: query, Variables: vars})
 	if err != nil {
 		return fmt.Errorf("encode linear request: %w", err)
 	}
+	return c.doOnce(ctx, payload, out, false)
+}
+
+func (c *Client) doOnce(ctx context.Context, payload []byte, out any, refreshed bool) error {
+	authVal, secrets, err := c.authHeader(ctx, refreshed)
+	if err != nil {
+		return fmt.Errorf("resolve linear auth: %w", err)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build linear request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", c.apiKey)
+	req.Header.Set("Authorization", authVal)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -149,24 +222,56 @@ func (c *Client) do(ctx context.Context, query string, vars map[string]any, out 
 		return fmt.Errorf("read linear response: %w", err)
 	}
 
+	// Retry once after forcing an OAuth token refresh on 401 Unauthorized.
+	if resp.StatusCode == http.StatusUnauthorized && c.tokenProvider != nil && !refreshed {
+		return c.doOnce(ctx, payload, out, true)
+	}
+
+	now := c.nowFn()
 	var parsed gqlResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
+	decodeErr := json.Unmarshal(body, &parsed)
+	gqlRateLimited := decodeErr == nil && isGraphQLRateLimitError(parsed.Errors)
+
+	var resetAt time.Time
+	if c.governor != nil {
+		resetAt = c.governor.ObserveResponse(resp.Header, resp.StatusCode, gqlRateLimited, now)
+	} else if resp.StatusCode == http.StatusTooManyRequests || gqlRateLimited {
+		parsedReset, hasReset := parseResetHeader(resp.Header, headerRateLimitRequestsReset)
+		retryAfter, hasRetryAfter := parseRetryAfterHeader(resp.Header, now)
+		resetAt = choosePauseUntil(now, parsedReset, hasReset, retryAfter, hasRetryAfter, 1)
+	}
+
+	if decodeErr != nil {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			text := c.redact(strings.TrimSpace(string(body)), secrets...)
+			if len(text) > maxErrorBodyBytes {
+				text = strings.ToValidUTF8(text[:maxErrorBodyBytes], "") + "…"
+			}
+			return &RateLimitError{ResetAt: resetAt, Message: text}
+		}
 		if resp.StatusCode >= 400 {
-			// Redacted before the cut, which could otherwise split the key.
-			text := c.redact(strings.TrimSpace(string(body)))
+			// Redacted before the cut, which could otherwise split the secret.
+			text := c.redact(strings.TrimSpace(string(body)), secrets...)
 			if len(text) > maxErrorBodyBytes {
 				text = strings.ToValidUTF8(text[:maxErrorBodyBytes], "") + "…"
 			}
 			return fmt.Errorf("linear HTTP %d: %s", resp.StatusCode, text)
 		}
-		return fmt.Errorf("decode linear response: %w", err)
+		return fmt.Errorf("decode linear response: %w", decodeErr)
 	}
 	if len(parsed.Errors) > 0 {
 		msgs := make([]string, 0, len(parsed.Errors))
 		for _, e := range parsed.Errors {
 			msgs = append(msgs, e.Message)
 		}
-		return fmt.Errorf("linear graphql error: %s", c.redact(strings.Join(msgs, "; ")))
+		joined := c.redact(strings.Join(msgs, "; "), secrets...)
+		if resp.StatusCode == http.StatusTooManyRequests || gqlRateLimited {
+			return &RateLimitError{ResetAt: resetAt, Message: joined}
+		}
+		return fmt.Errorf("linear graphql error: %s", joined)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &RateLimitError{ResetAt: resetAt, Message: "HTTP 429 Too Many Requests"}
 	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("linear HTTP %d", resp.StatusCode)
@@ -356,6 +461,99 @@ func (c *Client) GetProjectRevision(ctx context.Context, projectID string) (time
 		}
 	}
 	return rev, nil
+}
+
+// GetProjectRevisions probes multiple Linear projects in a single aliased
+// GraphQL request (chunked at maxRevisionBatchSize), passing all project IDs
+// strictly via GraphQL variables. Zero IDs issue zero HTTP calls; one ID
+// delegates to GetProjectRevision.
+func (c *Client) GetProjectRevisions(ctx context.Context, projectIDs []string) (map[string]time.Time, error) {
+	seen := make(map[string]bool, len(projectIDs))
+	unique := make([]string, 0, len(projectIDs))
+	for _, raw := range projectIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	out := make(map[string]time.Time, len(unique))
+	if len(unique) == 0 {
+		return out, nil
+	}
+	if len(unique) == 1 {
+		rev, err := c.GetProjectRevision(ctx, unique[0])
+		if err != nil {
+			return nil, err
+		}
+		out[unique[0]] = rev
+		return out, nil
+	}
+
+	for start := 0; start < len(unique); start += maxRevisionBatchSize {
+		end := min(start+maxRevisionBatchSize, len(unique))
+		chunk := unique[start:end]
+		revs, err := c.getProjectRevisionsChunk(ctx, chunk)
+		if err != nil {
+			return nil, err
+		}
+		for id, rev := range revs {
+			out[id] = rev
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) getProjectRevisionsChunk(ctx context.Context, chunk []string) (map[string]time.Time, error) {
+	var decls strings.Builder
+	var body strings.Builder
+	vars := make(map[string]any, len(chunk)*2)
+	for i, id := range chunk {
+		if i > 0 {
+			decls.WriteString(", ")
+		}
+		fmt.Fprintf(&decls, "$id%d: String!, $pid%d: ID!", i, i)
+		fmt.Fprintf(&body, "\tp%d_project: project(id: $id%d) { updatedAt }\n", i, i)
+		fmt.Fprintf(&body, "\tp%d_issues: issues(filter: { project: { id: { eq: $pid%d } } }, first: 1, orderBy: updatedAt) { nodes { updatedAt } }\n", i, i)
+		fmt.Fprintf(&body, "\tp%d_comments: comments(filter: { issue: { project: { id: { eq: $pid%d } } } }, first: 1, orderBy: updatedAt) { nodes { updatedAt } }\n", i, i)
+		vars[fmt.Sprintf("id%d", i)] = id
+		vars[fmt.Sprintf("pid%d", i)] = id
+	}
+	q := fmt.Sprintf("query(%s) {\n%s}", decls.String(), body.String())
+
+	var raw map[string]json.RawMessage
+	if err := c.do(ctx, q, vars, &raw); err != nil {
+		return nil, err
+	}
+
+	type stamped struct {
+		UpdatedAt time.Time `json:"updatedAt"`
+	}
+	type newest struct {
+		Nodes []stamped `json:"nodes"`
+	}
+
+	out := make(map[string]time.Time, len(chunk))
+	for i, id := range chunk {
+		var rev time.Time
+		if b := raw[fmt.Sprintf("p%d_project", i)]; len(b) > 0 {
+			var p stamped
+			if err := json.Unmarshal(b, &p); err == nil && p.UpdatedAt.After(rev) {
+				rev = p.UpdatedAt
+			}
+		}
+		for _, suffix := range []string{"issues", "comments"} {
+			if b := raw[fmt.Sprintf("p%d_%s", i, suffix)]; len(b) > 0 {
+				var n newest
+				if err := json.Unmarshal(b, &n); err == nil && len(n.Nodes) > 0 && n.Nodes[0].UpdatedAt.After(rev) {
+					rev = n.Nodes[0].UpdatedAt
+				}
+			}
+		}
+		out[id] = rev
+	}
+	return out, nil
 }
 
 // ListTeams returns accessible Linear teams.

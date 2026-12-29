@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   DAEMON_SERVER,
@@ -63,6 +63,10 @@ import {
 } from "./plan-buckets";
 import { PlanMapDrawer } from "./plan-map-drawer";
 import { PlanOperatorPane } from "./plan-operator-pane";
+import {
+  PLAN_INSPECTOR_MIN_WIDTH,
+  usePlanInspectorResize,
+} from "./use-plan-inspector-resize";
 
 const ALL_MERGE_MODES: readonly PlanMergeMode[] = [
   "merge-auto",
@@ -170,6 +174,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [mobileTab, setMobileTab] = useState<"frontier" | "graph" | "operator">("frontier");
   const [operatorFocusSignal, setOperatorFocusSignal] = useState(0);
   const [pendingOperatorDraft, setPendingOperatorDraft] = useState<string | null>(null);
+  const inspectorResize = usePlanInspectorResize();
 
   const { target: hostOperatorTarget } = useMemo(
     () => resolveHostOperatorTarget(sessionsByServer),
@@ -395,6 +400,8 @@ function PlanPageContent({ planId }: { planId: string }) {
         },
         onToggleMap: () => setMapOpen((v) => !v),
         onFitDag: () => setFitSignal((n) => n + 1),
+        onResetInspectorWidth:
+          !isMobile && desktopTab === "dag" ? inspectorResize.resetWidth : undefined,
         onToggleCanceled:
           detail && canceledCount > 0 ? handleToggleShowCanceled : undefined,
         onSetMergeMode: (mode) => handleChangeMergeMode(mode),
@@ -406,10 +413,13 @@ function PlanPageContent({ planId }: { planId: string }) {
       }),
     [
       canceledCount,
+      desktopTab,
       detail,
       handleChangeMergeMode,
       handleDiscussSelected,
       handleToggleShowCanceled,
+      inspectorResize.resetWidth,
+      isMobile,
       queueOpen,
       selectedArtifacts,
       selectedIssue,
@@ -935,23 +945,47 @@ function PlanPageContent({ planId }: { planId: string }) {
                       )}
                     </div>
 
-                    <div
-                      data-testid="plan-capacity-pill"
-                      className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
-                        capFull
-                          ? "border-marker-ink text-marker-ink"
-                          : "border-border text-text-secondary"
-                      }`}
-                    >
-                      Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
-                      {reviewCap}
-                      {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
-                      {detail.plan_complete ? " · Plan Complete" : ""}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {detail.stale && (
+                        <span
+                          data-testid="plan-stale-badge"
+                          title={detail.stale_reason || "Linear API rate-limited; showing cached data"}
+                          className="shrink-0 whitespace-nowrap rounded border border-signal-yellow/60 bg-signal-yellow/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] text-signal-yellow"
+                        >
+                          ◷ Cached · rate-limited
+                        </span>
+                      )}
+                      <div
+                        data-testid="plan-capacity-pill"
+                        className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
+                          capFull
+                            ? "border-marker-ink text-marker-ink"
+                            : "border-border text-text-secondary"
+                        }`}
+                      >
+                        Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
+                        {reviewCap}
+                        {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
+                        {detail.plan_complete ? " · Plan Complete" : ""}
+                      </div>
                     </div>
                   </div>
 
                   {/* DAG Canvas + Right-Side Issue Inspector */}
-                  <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_342px]">
+                  <div
+                    ref={inspectorResize.containerRef}
+                    data-testid="plan-dag-split"
+                    style={
+                      {
+                        "--plan-inspector-width": `${inspectorResize.width}px`,
+                      } as CSSProperties
+                    }
+                    className={`relative grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_var(--plan-inspector-width)] ${
+                      inspectorResize.isDragging
+                        ? "select-none [&>[data-testid='dag-viewport']]:pointer-events-none"
+                        : ""
+                    }`}
+                  >
                     <DagCanvas
                       layout={layout}
                       selectedKey={selectedIssue?.identifier ?? null}
@@ -960,10 +994,40 @@ function PlanPageContent({ planId }: { planId: string }) {
                       fitSignal={fitSignal}
                       hiddenCanceledCount={hiddenCanceledCount}
                     />
+                    <div
+                      data-testid="issue-inspector-resize-handle"
+                      role="separator"
+                      tabIndex={0}
+                      aria-orientation="vertical"
+                      aria-label="Resize issue inspector"
+                      aria-valuenow={inspectorResize.width}
+                      aria-valuemin={PLAN_INSPECTOR_MIN_WIDTH}
+                      aria-valuemax={inspectorResize.maxWidth}
+                      title="Drag to resize · Double-click to reset"
+                      onPointerDown={inspectorResize.handlePointerDown}
+                      onDoubleClick={inspectorResize.handleDoubleClick}
+                      onKeyDown={inspectorResize.handleKeyDown}
+                      style={{
+                        right: `${inspectorResize.width}px`,
+                        touchAction: "none",
+                      }}
+                      className={`rk-divider absolute top-0 bottom-0 z-10 hidden w-3.5 translate-x-1/2 cursor-col-resize focus-visible:outline-2 focus-visible:outline-accent lg:block ${
+                        inspectorResize.isDragging ? "rk-sash-lit" : ""
+                      }`}
+                    >
+                      <span aria-hidden="true" className="rk-sash rk-sash-v pointer-events-none" />
+                      <span aria-hidden="true" className="rk-grips rk-grips-v pointer-events-none">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    </div>
                     <aside
                       aria-label="Issue Inspector"
                       data-testid="issue-inspector"
-                      className="max-h-full overflow-y-auto border-t border-border bg-bg-card p-3.5 lg:border-l lg:border-t-0"
+                      className={`max-h-full overflow-y-auto border-t border-border bg-bg-card p-3.5 lg:border-l lg:border-t-0 ${
+                        inspectorResize.isDragging ? "pointer-events-none" : ""
+                      }`}
                     >
                       {selectedIssue ? (
                         <IssueInspector

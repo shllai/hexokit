@@ -29,9 +29,10 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
    * 2. Verify the `Plans` section shows `Plan to Plan` and click its tile to
    *    navigate to `/plan/573761b6c268`.
    * 3. Assert the TopBar renders `Plan: Plan to Plan`, the top-level `PLANS`
-   *    sidebar section shows the active row (`aria-current="page"`) and yellow
-   *    `Needs You (3)` badge while the legacy boxed `sidebar-plan-row-*` is
-   *    absent, and `plan-header` shows the clean workspace chip without
+   *    sidebar section shows the compact single-row active item
+   *    (`aria-current="page"`) and compact yellow `3` badge (`Plan Needs You
+   *    (3)`) while the legacy boxed `sidebar-plan-row-*` is absent, and
+   *    `plan-header` shows the clean workspace chip without
    *    `@rk_srv_plan_project` or duplicate `Plan:` heading.
    * 4. Assert the 9 status bucket filter chips render in 3 semantic tiers with
    *    2 dividers, `bucket-chip-CONTAINER` is absent, `plan-capacity-pill` shares
@@ -58,7 +59,9 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       "aria-current",
       "page",
     );
-    await expect(page.getByTestId(`sidebar-plan-needs-${PLAN_ID}`)).toHaveText("Needs You (3)");
+    const needsPill = page.getByTestId(`sidebar-plan-needs-${PLAN_ID}`);
+    await expect(needsPill).toHaveText("3");
+    await expect(needsPill).toHaveAttribute("aria-label", "Plan Needs You (3)");
 
     const header = page.getByTestId("plan-header");
     await expect(header).not.toContainText("@rk_srv_plan_project");
@@ -373,8 +376,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(drawer).toBeHidden();
     await expect(page.getByTestId("plan-header-needs-you")).toHaveText("Needs You (2)");
 
-    // 4. CONTAINER SHL-9 shows sub-issues and omits leaf Cancel in ⋯ More actions
-    await page.getByTestId("container-frame-SHL-9").click();
+    // 4. CONTAINER SHL-9 title bar selects container, shows sub-issues, and omits leaf Cancel in ⋯ More actions
+    await page.getByTestId("container-header-SHL-9").click();
     await expect(inspector).toContainText("Sub-Issues (1/2 Done)");
     await inspector.getByTestId("inspector-more-actions-btn").click();
     await expect(
@@ -472,20 +475,35 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   });
 
   /**
-   * Proves: Host Overview `Plans` lists bound & unbound plans, `GridSidebar`
-   * on `/workspace/$slug` renders `PLANS` above `Workspaces` with live badges
-   * and inline `Bind / Create ▾`, and clicking a bound plan row navigates to
-   * `/plan/$id`.
+   * Proves: Host Overview `Plans` and `GridSidebar`'s single-row `PLANS`
+   * section on `/workspace/$slug` discover bound and unbound plans with
+   * priority-ordered compact trailing indicators (`{needsYou}` yellow pill >
+   * `!` > `✓` > `{done}/{total}`, zero `(0)` pills), render fine-pointer
+   * row-hover flyout cards with facts and Grid workspace actions, bind via
+   * the portalled `Bind ▾` popover, and navigate into `/plan/$id`.
    *
    * Steps:
-   * 1. Mock two workspaces (`default`, `sandbox`), two bound plans, and one
-   *    unbound plan (`Multi-Host Sync`).
-   * 2. Open `/` and assert `host-plans-section` lists all 3 plans.
+   * 1. Mock two workspaces (`default`, `sandbox`), one bound plan with
+   *    `needs_you: 3`, one bound zero-waiting plan (`needs_you: 0`, `done: 2`,
+   *    `ai_ready: 1`), and one unbound plan (`needs_you: 1`).
+   * 2. Open `/` (Host Overview) and assert `host-plans-section` lists all 3
+   *    plans, showing dashed `Unbound` + `Needs You: 1` on the unbound tile
+   *    and omitting `Needs You: 0` on the zero-waiting bound tile.
    * 3. Navigate to `/workspace/${PLAN_SERVER}` and verify `PLANS` renders in
-   *    `GridSidebar` above `Workspaces`, then bind `sandbox` via `Bind / Create ▾`,
-   *    and click `Plan to Plan` to navigate to `/plan/${PLAN_ID}`.
+   *    `GridSidebar` above `Workspaces` as single ~24px rows (`height <= 32`),
+   *    `sidebar-plans-total-needs` reads `4`, `Quiet Plan` renders muted `2/3`
+   *    progress with no `Needs You` pill, and `Multi-Host Sync` shows `◇` +
+   *    compact `1` pill with no `sidebar-plan-unbound-*` badge.
+   * 4. Hover `Quiet Plan` to verify the right-edge flyout card displays
+   *    `Plan · Quiet Plan`, `workspace: sandbox · 2/3 done`, and
+   *    `Open workspace (sandbox)` (navigating to `/workspace/sandbox`).
+   * 5. Hover `Multi-Host Sync`, verify its unbound flyout card (`Unbound ·
+   *    Linear project`), click `Bind workspace…` (close-then-open) to open the
+   *    portalled bind popover, assert `+ Create workspace` is visible, bind to
+   *    `sandbox`, verify `POST /bind` + popover close + bound `◈` glyph, and
+   *    click `Plan to Plan` to navigate to `/plan/${PLAN_ID}`.
    */
-  test("discovers bound and unbound plans in PLANS sidebar & Host Overview and binds via inline popover", async ({
+  test("discovers bound and unbound plans in single-row PLANS sidebar with flyout cards and portalled bind popover", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -546,13 +564,19 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
 
     await page.goto(`/workspace/${PLAN_SERVER}`);
     const sidebar = page.getByTestId("grid-sidebar");
-    await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible({
-      timeout: 10_000,
-    });
+    const boundRow = sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`);
+    await expect(boundRow).toBeVisible({ timeout: 10_000 });
     await expect(sidebar.getByTestId("sidebar-plans-total-needs")).toHaveText("4");
+    await expect(sidebar.getByTestId(`sidebar-plan-needs-${PLAN_ID}`)).toHaveText("3");
     await expect(sidebar.getByTestId("sidebar-plan-needs-3c8d4e5f6a7b")).toHaveCount(0);
+    await expect(sidebar.getByTestId("sidebar-plan-progress-3c8d4e5f6a7b")).toHaveText("2/3");
     await expect(sidebar.getByText("Needs You (0)")).toHaveCount(0);
-    await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveText("Unbound");
+    await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveCount(0);
+
+    // Compact single-row geometry (~24px fine, well below the legacy ~50px 2-row block).
+    const rowBox = await boundRow.boundingBox();
+    expect(rowBox).not.toBeNull();
+    expect(rowBox!.height).toBeLessThanOrEqual(32);
 
     // PLANS appears above Workspaces in DOM order.
     const plansBeforeWork = await sidebar.evaluate((el) => {
@@ -563,16 +587,37 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     });
     expect(plansBeforeWork).toBe(true);
 
-    // Inline Bind / Create popover on unbound plan binds existing workspace.
-    await sidebar.getByTestId("sidebar-plan-bind-9a4f12e01234").click();
-    const pop = sidebar.getByTestId("sidebar-plan-bind-popover-9a4f12e01234");
+    // Hover bound row -> right-edge flyout card with full title, facts, and Grid workspace action.
+    const quietRow = sidebar.getByTestId("sidebar-plan-item-3c8d4e5f6a7b");
+    await quietRow.hover();
+    const boundCard = page.getByTestId("row-flyout-card");
+    await expect(boundCard).toBeVisible();
+    await expect(boundCard.getByTestId("popup-title-bar")).toContainText("Plan · Quiet Plan");
+    await expect(boundCard.getByTestId("plan-flyout-facts")).toContainText(
+      "workspace: sandbox · 2/3 done",
+    );
+    await expect(boundCard.getByTestId("plan-flyout-open-ws-sandbox")).toBeVisible();
+
+    // Hover unbound row -> flyout card -> Bind workspace… close-then-open -> portalled popover.
+    const unboundRow = sidebar.getByTestId("sidebar-plan-item-9a4f12e01234");
+    await expect(unboundRow).toContainText("◇");
+    await unboundRow.hover();
+    const unboundCard = page.getByTestId("row-flyout-card");
+    await expect(unboundCard).toBeVisible();
+    await expect(unboundCard.getByTestId("plan-flyout-facts")).toContainText(
+      "Unbound · Linear project",
+    );
+    await unboundCard.getByTestId("plan-flyout-bind-action").click();
+    await expect(unboundCard).toBeHidden();
+
+    const pop = page.getByTestId("sidebar-plan-bind-popover-9a4f12e01234");
     await expect(pop).toBeVisible();
     await expect(pop.getByTestId("sidebar-plan-create-ws-9a4f12e01234")).toBeVisible();
     await pop.getByRole("button", { name: "Bind existing: sandbox" }).click();
 
     await expect.poll(() => stub.binds).toEqual([{ slug: "9a4f12e01234", server: "sandbox" }]);
     await expect(pop).toBeHidden();
-    await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveCount(0);
+    await expect(unboundRow).toContainText("◈");
 
     // Clicking the bound plan link navigates to /plan/$id.
     await sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link", { name: /Plan to Plan/ }).click();
@@ -734,6 +779,256 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("dag-viewport")).toBeVisible();
   });
+
+  /**
+   * Proves: `/plan/$id` deduplicates presented (`/present/...?v=...`) and
+   * repo-relative (`docs/wiki/...`) references to the same artifact into a
+   * single Preview button in both Issue Inspector and Clear Queue, and lets
+   * desktop users drag-resize the right-side Issue Inspector panel with
+   * localStorage persistence across reload and double-click reset to 342px.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` with `duplicateArtifacts: true` and select
+   *    gate `SHL-18` whose upstream `## Result` and description repeat the same
+   *    HTML file via two `/present/...?v=` URLs and a repo-relative path.
+   * 2. Assert `issue-inspector` renders exactly one Preview button (`↗ Preview
+   *    Artifact`) pointing at the durable `/api/plans/.../artifacts/...` route,
+   *    and verify Clear Queue also renders one Preview button for `SHL-18`.
+   * 3. Measure the default Issue Inspector width (`342px`), drag
+   *    `issue-inspector-resize-handle` left by `160px`, assert the panel
+   *    widens to `~502px` and persists `"hexokit-plan-inspector-width"`.
+   * 4. Reload `/plan/573761b6c268` and verify the widened width restores, then
+   *    double-click the handle and verify reset to `342px`.
+   */
+  test("deduplicates artifact preview buttons and persists Issue Inspector resize across reload", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { duplicateArtifacts: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const inspector = page.getByTestId("issue-inspector");
+    await expect(inspector).toBeVisible({ timeout: 10_000 });
+
+    // 1. Select SHL-18 (upstream + description repeat /present/ + repo-relative path)
+    await page.getByTestId("dag-node-SHL-18").click();
+    const previewBtns = inspector.getByRole("button", { name: /Preview/ });
+    await expect(previewBtns).toHaveCount(1);
+    await expect(previewBtns.first()).toHaveText("↗ Preview Artifact");
+
+    await previewBtns.first().click();
+    const modal = page.getByTestId("artifact-preview-modal");
+    await expect(modal).toBeVisible();
+    await expect(modal.locator("iframe")).toHaveAttribute(
+      "src",
+      /\/api\/plans\/573761b6c268\/artifacts\/docs\/wiki\/gr-p1-grid-layout-prototype\.html\?repo=hexokit&source=SHL-6$/,
+    );
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeHidden();
+
+    // 2. Clear Queue renders a single Preview button for SHL-18 too
+    await page.getByTestId("plan-header-needs-you").click();
+    const drawer = page.getByRole("dialog", { name: "Clear Queue" });
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole("button", { name: "Skip" }).click();
+    await drawer.getByRole("button", { name: "Skip" }).click();
+    await expect(drawer.getByRole("heading", { level: 3 })).toContainText("SHL-18");
+    const cqPreviewBtns = drawer.getByRole("button", { name: /Preview/ });
+    await expect(cqPreviewBtns).toHaveCount(1);
+    await expect(cqPreviewBtns.first()).toHaveText("↗ Preview Artifact");
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+
+    // 3. Drag the Issue Inspector resize handle left by 160px
+    const handle = page.getByTestId("issue-inspector-resize-handle");
+    await expect(handle).toBeVisible();
+    const initialBox = await inspector.boundingBox();
+    expect(initialBox).not.toBeNull();
+    expect(Math.round(initialBox!.width)).toBe(342);
+
+    const handleBox = await handle.boundingBox();
+    expect(handleBox).not.toBeNull();
+    const startX = handleBox!.x + handleBox!.width / 2;
+    const startY = handleBox!.y + handleBox!.height / 2;
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX - 160, startY, { steps: 8 });
+    await page.mouse.up();
+
+    const widenedBox = await inspector.boundingBox();
+    expect(widenedBox).not.toBeNull();
+    expect(Math.round(widenedBox!.width)).toBeGreaterThanOrEqual(495);
+    expect(Math.round(widenedBox!.width)).toBeLessThanOrEqual(510);
+
+    const stored = await page.evaluate(() =>
+      window.localStorage.getItem("hexokit-plan-inspector-width"),
+    );
+    expect(Number(stored)).toBeGreaterThanOrEqual(495);
+
+    // 4. Reload restores persisted width, and double-click resets to 342px
+    await page.reload();
+    await expect(inspector).toBeVisible({ timeout: 10_000 });
+    const restoredBox = await inspector.boundingBox();
+    expect(restoredBox).not.toBeNull();
+    expect(Math.round(restoredBox!.width)).toBe(Number(stored));
+
+    await page.getByTestId("issue-inspector-resize-handle").dblclick();
+    const resetBox = await inspector.boundingBox();
+    expect(resetBox).not.toBeNull();
+    expect(Math.round(resetBox!.width)).toBe(342);
+    const storedAfterReset = await page.evaluate(() =>
+      window.localStorage.getItem("hexokit-plan-inspector-width"),
+    );
+    expect(storedAfterReset).toBe("342");
+  });
+
+  /**
+   * Proves: desktop `DagCanvas` anchors wheel zoom at the cursor, scales
+   * smoothly and gently on small trackpad wheel deltas, anchors `+`/`−` button
+   * zoom at the viewport center, allows drag-panning from inside a `CONTAINER`
+   * frame body without selecting it, and restricts container selection to its
+   * title bar (`container-header-SHL-9`).
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` at `1280x800` and read initial `dag-canvas`
+   *    transform `(x, y, scale)` and `dag-viewport` bounds.
+   * 2. Move the mouse to an off-origin point inside `dag-viewport` and fire a
+   *    small trackpad wheel event (`deltaY = -4`); assert scale increases by
+   *    far less than 6% and the world coordinate under the cursor stays pinned.
+   * 3. Fire a larger wheel zoom-in (`deltaY = -80`) at the same cursor point
+   *    and verify the world coordinate under the cursor remains pinned while
+   *    pan shifts away from top-left; click `+` and verify viewport center stays
+   *    pinned.
+   * 4. Compute an empty interior point inside `container-frame-SHL-9` (below
+   *    `container-header-SHL-9` and outside child cards), drag 70px right and
+   *    35px down, and verify `dag-canvas` pans without selecting `SHL-9`.
+   * 5. Click `container-header-SHL-9` and verify the Issue Inspector opens
+   *    `SHL-9` (`Sub-Issues (1/2 Done)`).
+   */
+  test("anchors wheel/button zoom smoothly and allows dragging from container body while selecting via title bar", async ({
+    page,
+  }) => {
+    await mockPlanDag(page);
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const viewport = page.getByTestId("dag-viewport");
+    const canvas = page.getByTestId("dag-canvas");
+    const containerFrame = page.getByTestId("container-frame-SHL-9");
+    const containerHeader = page.getByTestId("container-header-SHL-9");
+    const inspector = page.getByTestId("issue-inspector");
+    await expect(containerFrame).toBeVisible({ timeout: 10_000 });
+
+    const readTransform = () =>
+      canvas.evaluate((el) => {
+        const raw = (el as HTMLElement).style.transform;
+        const m = raw.match(/translate\(([-\d.eE]+)px,\s*([-\d.eE]+)px\)\s*scale\(([-\d.eE]+)\)/);
+        if (!m) throw new Error(`Unexpected transform: ${raw}`);
+        return { x: Number(m[1]), y: Number(m[2]), scale: Number(m[3]) };
+      });
+
+    const vpBox = await viewport.boundingBox();
+    expect(vpBox).not.toBeNull();
+
+    // 1–2. Small trackpad wheel tick at off-origin cursor keeps world point pinned with gentle scale step
+    const before = await readTransform();
+    const anchorX = vpBox!.x + vpBox!.width * 0.68;
+    const anchorY = vpBox!.y + vpBox!.height * 0.62;
+    const mx = anchorX - vpBox!.x;
+    const my = anchorY - vpBox!.y;
+    const worldBeforeX = (mx - before.x) / before.scale;
+    const worldBeforeY = (my - before.y) / before.scale;
+
+    await page.mouse.move(anchorX, anchorY);
+    await page.mouse.wheel(0, -4);
+
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(before.scale);
+    const afterSmall = await readTransform();
+    expect(afterSmall.scale - before.scale).toBeLessThan(0.015);
+    expect(Math.abs((mx - afterSmall.x) / afterSmall.scale - worldBeforeX)).toBeLessThan(0.5);
+    expect(Math.abs((my - afterSmall.y) / afterSmall.scale - worldBeforeY)).toBeLessThan(0.5);
+
+    // 3. Larger wheel zoom keeps the same world point pinned and updates pan away from (0,0)
+    await page.mouse.wheel(0, -80);
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterSmall.scale + 0.04);
+    const afterBig = await readTransform();
+    expect(Math.abs(afterBig.x - before.x)).toBeGreaterThan(5);
+    expect(Math.abs((mx - afterBig.x) / afterBig.scale - worldBeforeX)).toBeLessThan(0.5);
+    expect(Math.abs((my - afterBig.y) / afterBig.scale - worldBeforeY)).toBeLessThan(0.5);
+
+    // + zoom button anchors around viewport center
+    const cx = vpBox!.width / 2;
+    const cy = vpBox!.height / 2;
+    const centerWorldX = (cx - afterBig.x) / afterBig.scale;
+    const centerWorldY = (cy - afterBig.y) / afterBig.scale;
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect.poll(async () => (await readTransform()).scale).toBeGreaterThan(afterBig.scale + 0.05);
+    const afterBtn = await readTransform();
+    expect(Math.abs((cx - afterBtn.x) / afterBtn.scale - centerWorldX)).toBeLessThan(0.5);
+    expect(Math.abs((cy - afterBtn.y) / afterBtn.scale - centerWorldY)).toBeLessThan(0.5);
+
+    // 4. Drag inside empty container body pans the canvas without selecting SHL-9
+    await page.getByRole("button", { name: "Fit DAG" }).click();
+    await page.getByTestId("dag-node-SHL-22").click();
+    await expect(inspector).toContainText("SHL-22");
+
+    const frameBox = await containerFrame.boundingBox();
+    const headerBox = await containerHeader.boundingBox();
+    expect(frameBox).not.toBeNull();
+    expect(headerBox).not.toBeNull();
+
+    // Pick a point inside container-frame-SHL-9's bottom interior band (below child cards & header)
+    const bodyX = frameBox!.x + frameBox!.width * 0.5;
+    const bodyY = frameBox!.y + frameBox!.height - 4;
+    expect(bodyY).toBeGreaterThan(headerBox!.y + headerBox!.height);
+
+    const beforeDrag = await readTransform();
+    await page.mouse.move(bodyX, bodyY);
+    await page.mouse.down();
+    await page.mouse.move(bodyX + 70, bodyY + 35, { steps: 6 });
+    await page.mouse.up();
+
+    const afterDrag = await readTransform();
+    expect(Math.abs(afterDrag.x - (beforeDrag.x + 70))).toBeLessThan(3);
+    expect(Math.abs(afterDrag.y - (beforeDrag.y + 35))).toBeLessThan(3);
+    // Inspector remains on SHL-22 — dragging container body did NOT select SHL-9
+    await expect(inspector).toContainText("SHL-22");
+    await expect(inspector).not.toContainText("Sub-Issues (1/2 Done)");
+
+    // 5. Clicking the container title bar selects SHL-9
+    await containerHeader.click();
+    await expect(inspector).toContainText("Sub-Issues (1/2 Done)");
+  });
+
+  /**
+   * Proves: when Linear is rate-limited and the backend serves stale-while-error
+   * cached data (`stale: true`), the desktop sidebar keeps the plan title and
+   * Needs You pill intact with a non-fatal stale indicator (never a red `!`),
+   * and `/plan/$id` renders the full DAG alongside a non-fatal `Cached · rate-limited` badge.
+   *
+   * Steps:
+   * 1. Stub `/api/plans` and `/api/plans/573761b6c268` with `stale: true`.
+   * 2. Navigate to `/plan/573761b6c268` at `1280x800`.
+   * 3. Assert the sidebar row renders `sidebar-plan-stale-573761b6c268` and
+   *    `sidebar-plan-needs-573761b6c268` with zero `sidebar-plan-error-573761b6c268`.
+   * 4. Assert `/plan/$id` renders `plan-stale-badge` (`Cached · rate-limited`)
+   *    and keeps `dag-canvas` visible and interactive.
+   */
+  test("shows non-fatal stale indicator in sidebar and /plan/$id on rate limit without breaking DAG", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { stale: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    await expect(page.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toContainText("Plan to Plan");
+    await expect(page.getByTestId(`sidebar-plan-stale-${PLAN_ID}`)).toBeVisible();
+    await expect(page.getByTestId(`sidebar-plan-needs-${PLAN_ID}`)).toBeVisible();
+    await expect(page.getByTestId(`sidebar-plan-error-${PLAN_ID}`)).toHaveCount(0);
+
+    const badge = page.getByTestId("plan-stale-badge");
+    await expect(badge).toBeVisible();
+    await expect(badge).toContainText("Cached · rate-limited");
+    await expect(page.getByTestId("dag-canvas")).toBeVisible();
+  });
 });
 
 test.describe("Plan DAG Mobile (375x812)", () => {
@@ -836,21 +1131,24 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     test.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
 
     /**
-     * Proves: on 375px coarse-pointer viewports, the mobile drawer renders
-     * the top-level `PLANS` section (bound + unbound) and opens the inline
-     * `Bind / Create ▾` disclosure without clipping or horizontal overflow.
+     * Proves: on 375px coarse-pointer viewports, the mobile `GridSidebar`
+     * drawer renders the single-row `PLANS` section (bound + unbound with
+     * always-reachable `Bind ▾` and compact `{needsYou}` pills) and opens the
+     * portalled bind popover without clipping or horizontal overflow.
      *
      * Steps:
-     * 1. Mock two workspaces (`default`, `sandbox`), one bound plan (`PLAN_ID`),
-     *    and one unbound plan (`9a4f12e01234`).
+     * 1. Mock two workspaces (`default`, `sandbox`), one bound plan (`PLAN_ID`,
+     *    `needs_you: 3`), and one unbound plan (`9a4f12e01234`, `needs_you: 1`).
      * 2. Open `/workspace/${PLAN_SERVER}` at `375x812` with touch enabled and
      *    open the navigation drawer.
-     * 3. Assert `sidebar-plan-item-${PLAN_ID}` and
-     *    `sidebar-plan-unbound-9a4f12e01234` are visible inside `grid-sidebar`.
-     * 4. Tap `Bind / Create ▾` and verify the inline popover is visible with
-     *    zero horizontal page overflow.
+     * 3. Assert `sidebar-plan-item-${PLAN_ID}` and `sidebar-plan-item-9a4f12e01234`
+     *    (with `◇` and always-visible `Bind ▾` trigger) are visible inside
+     *    `grid-sidebar`, while legacy `sidebar-plan-unbound-9a4f12e01234` is
+     *    absent.
+     * 4. Tap `Bind ▾` and verify the portalled popover is visible within the
+     *    375px viewport with zero horizontal page overflow.
      */
-    test("renders PLANS and inline Bind/Create popover cleanly in 375px drawer", async ({
+    test("renders single-row PLANS and portalled Bind popover cleanly in 375px drawer", async ({
       page,
     }) => {
       await mockPlanDag(page, {
@@ -883,10 +1181,20 @@ test.describe("Plan DAG Mobile (375x812)", () => {
       await expect(drawer).toBeVisible({ timeout: 10_000 });
 
       await expect(drawer.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible();
-      await expect(drawer.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toBeVisible();
+      const unboundRow = drawer.getByTestId("sidebar-plan-item-9a4f12e01234");
+      await expect(unboundRow).toBeVisible();
+      await expect(unboundRow).toContainText("◇");
+      await expect(drawer.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveCount(0);
 
-      await drawer.getByTestId("sidebar-plan-bind-9a4f12e01234").click();
-      await expect(drawer.getByTestId("sidebar-plan-bind-popover-9a4f12e01234")).toBeVisible();
+      const bindBtn = drawer.getByTestId("sidebar-plan-bind-9a4f12e01234");
+      await expect(bindBtn).toBeVisible();
+      await bindBtn.click();
+      const pop = page.getByTestId("sidebar-plan-bind-popover-9a4f12e01234");
+      await expect(pop).toBeVisible();
+      const popBox = await pop.boundingBox();
+      expect(popBox).not.toBeNull();
+      expect(popBox!.x).toBeGreaterThanOrEqual(0);
+      expect(popBox!.x + popBox!.width).toBeLessThanOrEqual(375);
 
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -970,6 +1278,67 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     await expect(pane).toBeVisible();
     await expect(pane.getByTestId("plan-operator-unbound-banner")).toBeVisible();
     await expect(pane.getByTestId("quake-terminal-context")).toContainText("Plan: Plan to Plan");
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  /**
+   * Proves: at `375x812` mobile viewport, `/plan/$id` deduplicates presented
+   * and repo-relative artifact references into a single Preview button inside
+   * the Mobile Inspector sheet and does not mount the desktop resize handle.
+   *
+   * Steps:
+   * 1. Open `/plan/573761b6c268` with `duplicateArtifacts: true` at `375x812`.
+   * 2. Assert `issue-inspector-resize-handle` is absent on mobile.
+   * 3. Tap `SHL-18` to open the Mobile Inspector sheet and assert it renders a
+   *    single `↗ Preview Artifact` button with zero horizontal overflow.
+   */
+  test("deduplicates artifact preview buttons on 375px mobile and omits resize handle", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { duplicateArtifacts: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const mobileView = page.getByTestId("mobile-plan-view");
+    await expect(mobileView).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("issue-inspector-resize-handle")).toHaveCount(0);
+
+    await mobileView.getByRole("button", { name: /SHL-18/ }).first().click();
+    const sheet = page.getByTestId("mobile-issue-inspector");
+    await expect(sheet).toBeVisible();
+    const previewBtns = sheet.getByRole("button", { name: /Preview/ });
+    await expect(previewBtns).toHaveCount(1);
+    await expect(previewBtns.first()).toHaveText("↗ Preview Artifact");
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  /**
+   * Proves: at `375x812` mobile viewport, stale-while-error responses render
+   * the non-fatal `mobile-plan-stale-badge` while keeping Frontier usable with
+   * zero horizontal overflow.
+   *
+   * Steps:
+   * 1. Stub `/api/plans` and `/api/plans/573761b6c268` with `stale: true`.
+   * 2. Navigate to `/plan/573761b6c268` at `375x812`.
+   * 3. Assert `mobile-plan-stale-badge` shows `Cached · rate-limited` and
+   *    `document.documentElement.scrollWidth <= clientWidth`.
+   */
+  test("shows non-fatal stale badge on 375px mobile with zero overflow", async ({ page }) => {
+    await mockPlanDag(page, { stale: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const mobileView = page.getByTestId("mobile-plan-view");
+    await expect(mobileView).toBeVisible({ timeout: 10_000 });
+    await expect(mobileView.getByTestId("mobile-plan-stale-badge")).toContainText(
+      "Cached · rate-limited",
+    );
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

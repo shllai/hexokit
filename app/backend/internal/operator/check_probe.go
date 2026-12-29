@@ -87,7 +87,7 @@ func runDueProbes(ctx context.Context, st *State, targetServers map[string]bool,
 		if !targetServers[a.Workspace] {
 			continue
 		}
-		if !a.IsDone() || a.Paused || a.PR == nil || a.PR.Terminal != "" || a.PR.Number <= 0 || a.PR.RepoNWO == "" {
+		if a.Paused || a.PR == nil || a.PR.Terminal != "" || a.PR.Number <= 0 || a.PR.RepoNWO == "" {
 			continue
 		}
 		if !attemptPRDue(a.PR, obs.now) {
@@ -175,7 +175,7 @@ func defaultProbeRunner(ctx context.Context, argv []string) (string, error) {
 
 func applyAttemptPRProbe(a *Attempt, obs observation) ([]CheckDelta, *CheckNotice) {
 	out, ok := obs.probes[a.ID]
-	if !ok || !a.IsDone() || a.Paused || a.PR == nil || a.PR.Terminal != "" || !out.matchesAttemptPR(a.PR) {
+	if !ok || a.Paused || a.PR == nil || a.PR.Terminal != "" || !out.matchesAttemptPR(a.PR) {
 		return nil, nil
 	}
 	a.PR.CheckedAt = &out.at
@@ -221,6 +221,10 @@ func applyAttemptPRProbe(a *Attempt, obs observation) ([]CheckDelta, *CheckNotic
 			a.PR.Terminal = "closed"
 		} else {
 			a.PR.Terminal = "merged"
+		}
+		if !a.IsDone() {
+			doneAt := out.at
+			a.DoneAt = &doneAt
 		}
 		a.UpdatedAt = out.at
 	}

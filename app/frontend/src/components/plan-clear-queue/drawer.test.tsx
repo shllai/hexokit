@@ -515,4 +515,60 @@ describe("ClearQueueDrawer", () => {
       search: {},
     });
   });
+
+  it("renders a single Clear Queue preview button when upstream and question duplicate the same artifact via /present/ and repo path", async () => {
+    const dupGate = detail(
+      [
+        card("G-2", {
+          type: "gate",
+          kind: "gate",
+          question:
+            "Approve /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=999 (`docs/wiki/gr-p1-grid-layout-prototype.html`)?",
+          upstream: [
+            {
+              key: "P-1",
+              title: "Prototype",
+              url: "https://linear.app/shllai/issue/P-1",
+              result:
+                "Presented: /present/hexokit/abc12345/gr-p1-grid-layout-prototype.html?v=100\nFile: `docs/wiki/gr-p1-grid-layout-prototype.html`",
+            },
+          ],
+          options: [{ label: "Approve", detail: "", recommended: false, source: "G-2" }],
+          actions: ["answer", "reject", "chart"],
+        }),
+      ],
+      {
+        issues: [
+          {
+            identifier: "P-1",
+            title: "Prototype",
+            url: "https://linear.app/shllai/issue/P-1",
+            kind: "prototype",
+            repo: "hexokit",
+            canonical_state: "Done",
+            tabs: [],
+            pr: null,
+          },
+          {
+            identifier: "G-2",
+            title: "G-2 title",
+            url: "https://linear.app/shllai/issue/G-2",
+            kind: "gate",
+            canonical_state: "Ready",
+            blocked_by: ["P-1"],
+            tabs: [],
+            pr: null,
+          },
+        ],
+      },
+    );
+
+    render(<Harness data={dupGate} />);
+    await ready();
+
+    const previewButtons = screen.getAllByRole("button", { name: /Preview/ });
+    expect(previewButtons).toHaveLength(1);
+    expect(previewButtons[0]).toHaveAttribute("data-testid", "clear-queue-preview-artifact-btn");
+    expect(previewButtons[0]).toHaveTextContent("↗ Preview Artifact");
+  });
 });

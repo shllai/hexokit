@@ -37,10 +37,13 @@ type planCounts struct {
 
 // planRowSummary is the part of a list row that needs the plan from Linear.
 type planRowSummary struct {
-	Counts        planCounts `json:"counts"`
-	HITLQuiescent bool       `json:"hitl_quiescent"`
-	PlanComplete  bool       `json:"plan_complete"`
-	FetchedAt     time.Time  `json:"fetched_at"`
+	Counts           planCounts `json:"counts"`
+	HITLQuiescent    bool       `json:"hitl_quiescent"`
+	PlanComplete     bool       `json:"plan_complete"`
+	FetchedAt        time.Time  `json:"fetched_at"`
+	Stale            bool       `json:"stale,omitempty"`
+	StaleReason      string     `json:"stale_reason,omitempty"`
+	RateLimitedUntil *time.Time `json:"rate_limited_until,omitempty"`
 }
 
 type planRow struct {
@@ -126,10 +129,13 @@ type planDetail struct {
 	Issues     []planIssueView `json:"issues"`
 	HumanQueue []string        `json:"human_queue"`
 	// ClearQueue is HumanQueue as cards, in the same order.
-	ClearQueue    []planmachine.BlockerCard `json:"clear_queue"`
-	HITLQuiescent bool                      `json:"hitl_quiescent"`
-	PlanComplete  bool                      `json:"plan_complete"`
-	FetchedAt     time.Time                 `json:"fetched_at"`
+	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
+	HITLQuiescent    bool                      `json:"hitl_quiescent"`
+	PlanComplete     bool                      `json:"plan_complete"`
+	FetchedAt        time.Time                 `json:"fetched_at"`
+	Stale            bool                      `json:"stale,omitempty"`
+	StaleReason      string                    `json:"stale_reason,omitempty"`
+	RateLimitedUntil *time.Time                `json:"rate_limited_until,omitempty"`
 }
 
 // planBoard is a plan's frontier with capacity holds applied, indexed by issue.
@@ -292,10 +298,13 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 	row.Name = cmp.Or(g.Project.Name, row.Name)
 	row.URL = cmp.Or(g.Project.URL, row.URL)
 	row.planRowSummary = &planRowSummary{
-		Counts:        board.counts(),
-		HITLQuiescent: board.frontier.HITLQuiescent,
-		PlanComplete:  board.frontier.PlanComplete,
-		FetchedAt:     g.FetchedAt,
+		Counts:           board.counts(),
+		HITLQuiescent:    board.frontier.HITLQuiescent,
+		PlanComplete:     board.frontier.PlanComplete,
+		FetchedAt:        g.FetchedAt,
+		Stale:            g.Stale,
+		StaleReason:      g.StaleReason,
+		RateLimitedUntil: g.RateLimitedUntil,
 	}
 	return row
 }
@@ -313,10 +322,13 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, bindings map[str
 	row.Name = g.Project.Name
 	row.URL = g.Project.URL
 	row.planRowSummary = &planRowSummary{
-		Counts:        board.counts(),
-		HITLQuiescent: board.frontier.HITLQuiescent,
-		PlanComplete:  board.frontier.PlanComplete,
-		FetchedAt:     g.FetchedAt,
+		Counts:           board.counts(),
+		HITLQuiescent:    board.frontier.HITLQuiescent,
+		PlanComplete:     board.frontier.PlanComplete,
+		FetchedAt:        g.FetchedAt,
+		Stale:            g.Stale,
+		StaleReason:      g.StaleReason,
+		RateLimitedUntil: g.RateLimitedUntil,
 	}
 	return g.Project.ID
 }
@@ -356,14 +368,17 @@ func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetai
 	board := classifyPlan(g)
 	p := g.Project
 	detail := planDetail{
-		Project:       planProjectView{SlugID: p.SlugID, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
-		Workspaces:    workspaces,
-		Issues:        make([]planIssueView, 0, len(g.Issues)),
-		HumanQueue:    []string{},
-		ClearQueue:    planmachine.ClearQueue(g),
-		HITLQuiescent: board.frontier.HITLQuiescent,
-		PlanComplete:  board.frontier.PlanComplete,
-		FetchedAt:     g.FetchedAt,
+		Project:          planProjectView{SlugID: p.SlugID, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
+		Workspaces:       workspaces,
+		Issues:           make([]planIssueView, 0, len(g.Issues)),
+		HumanQueue:       []string{},
+		ClearQueue:       planmachine.ClearQueue(g),
+		HITLQuiescent:    board.frontier.HITLQuiescent,
+		PlanComplete:     board.frontier.PlanComplete,
+		FetchedAt:        g.FetchedAt,
+		Stale:            g.Stale,
+		StaleReason:      g.StaleReason,
+		RateLimitedUntil: g.RateLimitedUntil,
 	}
 	for _, ci := range board.frontier.HumanFrontier {
 		detail.HumanQueue = append(detail.HumanQueue, ci.Issue.Identifier)

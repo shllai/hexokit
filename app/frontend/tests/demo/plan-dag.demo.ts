@@ -57,7 +57,7 @@ test("plan DAG view and merge_mode control", async ({ page }, testInfo) => {
     );
     await beat(page, 2_000);
 
-    await page.getByTestId("container-frame-SHL-9").click();
+    await page.getByTestId("container-header-SHL-9").click();
     await expect(page.getByTestId("issue-inspector")).toContainText("Sub-Issues (1/2 Done)");
     await beat(page, 1_600);
 

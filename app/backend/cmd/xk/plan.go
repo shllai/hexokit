@@ -7,14 +7,18 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"hexokit/internal/buildid"
 	"hexokit/internal/gridstore"
 	"hexokit/internal/linear"
+	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 
 	"github.com/spf13/cobra"
@@ -23,17 +27,57 @@ import (
 // Package-level seams keep plan CLI unit tests isolated from real tmux servers,
 // ~/.local/state, and the live Linear API.
 var (
-	planKeyPathFn        = linear.DefaultKeyPath
-	planEndpoint         = linear.DefaultEndpoint
-	planOriginalTMUXFn   = func() string { return tmux.OriginalTMUX }
-	planGetBindingFn     = tmux.GetPlanProject
-	planSetBindingFn     = tmux.SetPlanProject
-	planClearBindingFn   = tmux.ClearPlanProject
-	planListServersFn    = tmux.ListServers
-	planLocalIdentityFn  = resolveLocalHostIdentity
-	planGridStoreFn      = gridstore.OpenDefaultStore
-	planGridMuxManagerFn = gridstore.NewDefaultMuxManager
+	planKeyPathFn              = linear.DefaultKeyPath
+	planOAuthPathFn            = linear.DefaultOAuthPath
+	planEndpoint               = linear.DefaultEndpoint
+	planOAuthAuthorizeURL      = linear.DefaultOAuthAuthorizeURL
+	planOAuthTokenURL          = linear.DefaultOAuthTokenURL
+	planOpenBrowserFn          = openBrowserURL
+	planOAuthClientIDSettingFn = func() string { return settings.Load().LinearOAuthClientID }
+	planOriginalTMUXFn         = func() string { return tmux.OriginalTMUX }
+	planGetBindingFn           = tmux.GetPlanProject
+	planSetBindingFn           = tmux.SetPlanProject
+	planClearBindingFn         = tmux.ClearPlanProject
+	planListServersFn          = tmux.ListServers
+	planLocalIdentityFn        = resolveLocalHostIdentity
+	planGridStoreFn            = gridstore.OpenDefaultStore
+	planGridMuxManagerFn       = gridstore.NewDefaultMuxManager
 )
+
+func openBrowserURL(ctx context.Context, rawURL string) error {
+	openCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.CommandContext(openCtx, "open", rawURL)
+	default:
+		cmd = exec.CommandContext(openCtx, "xdg-open", rawURL)
+	}
+	return cmd.Run()
+}
+
+func planAuthPaths() (keyPath, oauthPath string, err error) {
+	keyPath, err = planKeyPathFn()
+	if err != nil {
+		return "", "", fmt.Errorf("resolve linear key path: %w", err)
+	}
+	oauthPath, err = planOAuthPathFn()
+	if err != nil {
+		return "", "", fmt.Errorf("resolve linear oauth path: %w", err)
+	}
+	return keyPath, oauthPath, nil
+}
+
+func resolveLinearOAuthClientID(flagVal string) string {
+	if v := strings.TrimSpace(flagVal); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv(linear.EnvOAuthClientID)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(planOAuthClientIDSettingFn())
+}
 
 func planUseGrid(workspaceFlag string) bool {
 	return buildid.Current().Channel == buildid.ChannelGrid || strings.TrimSpace(workspaceFlag) != ""
@@ -178,15 +222,24 @@ func planServer(flagVal string) string {
 }
 
 func planClient() (*linear.Client, error) {
-	keyPath, err := planKeyPathFn()
-	if err != nil {
-		return nil, fmt.Errorf("resolve linear key path: %w", err)
-	}
-	apiKey, _, err := linear.ResolveKey(keyPath)
+	return planClientWithOptions()
+}
+
+func planClientWithOptions(extraOpts ...linear.ClientOption) (*linear.Client, error) {
+	keyPath, oauthPath, err := planAuthPaths()
 	if err != nil {
 		return nil, err
 	}
-	return linear.NewClient(apiKey, linear.WithEndpoint(planEndpoint))
+	cred, err := linear.ResolveCredential(keyPath, oauthPath)
+	if err != nil {
+		return nil, err
+	}
+	opts := append([]linear.ClientOption{linear.WithEndpoint(planEndpoint)}, extraOpts...)
+	if cred.Source == linear.AuthSourceOAuth {
+		src := linear.NewOAuthTokenSource(oauthPath, linear.WithOAuthTokenURL(planOAuthTokenURL))
+		return linear.NewClientWithTokenProvider(src, opts...)
+	}
+	return linear.NewClientWithCredential(cred, opts...)
 }
 
 func resolvePlanTarget(ctx context.Context, argRef, serverFlag, workspaceFlag string) (string, string, bool, error) {
@@ -259,7 +312,7 @@ func newPlanAuthCmd() *cobra.Command {
 	var verify bool
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "Inspect or manage the Linear API key (env or 0600 state-home fallback)",
+		Short: "Inspect or manage Linear credentials (OAuth 2.0 PKCE, env, or 0600 key file)",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPlanAuthStatus(cmd, verify, asJSON)
@@ -270,7 +323,7 @@ func newPlanAuthCmd() *cobra.Command {
 
 	statusCmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show Linear API key source without printing the secret",
+		Short: "Show active Linear auth source and metadata without printing secrets",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPlanAuthStatus(cmd, verify, asJSON)
@@ -279,14 +332,85 @@ func newPlanAuthCmd() *cobra.Command {
 	statusCmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	statusCmd.Flags().BoolVar(&verify, "verify", false, "Verify reachability against Linear viewer API")
 
+	var (
+		loginClientID    string
+		loginPort        int
+		loginRedirectURI string
+		loginNoBrowser   bool
+		loginTimeout     time.Duration
+		loginJSON        bool
+	)
+	loginCmd := &cobra.Command{
+		Use:   "login",
+		Short: "Authenticate with Linear via OAuth 2.0 PKCE loopback browser flow",
+		Long: `Authenticate HexoKit with Linear using OAuth 2.0 Authorization Code + PKCE
+(S256) over a local loopback callback server and save the resulting Bearer
+tokens with mode 0600 in $XDG_STATE_HOME/hexokit/linear-oauth.json.
+
+Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client_id setting.`,
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			sink := newSink(cmd)
+			clientID := resolveLinearOAuthClientID(loginClientID)
+			if clientID == "" {
+				return finishPlanResult(sink, loginJSON, nil, usageError(errors.New(
+					"linear OAuth client_id not configured (pass --client-id, set LINEAR_OAUTH_CLIENT_ID, or configure linear.oauth_client_id in ~/.config/hexokit/config.yaml)",
+				)))
+			}
+			keyPath, oauthPath, err := planAuthPaths()
+			if err != nil {
+				return finishPlanResult(sink, loginJSON, nil, err)
+			}
+			loginCtx, cancel := context.WithTimeout(cmd.Context(), loginTimeout)
+			defer cancel()
+
+			creds, err := linear.RunOAuthPKCELogin(loginCtx, linear.OAuthLoginConfig{
+				ClientID:     clientID,
+				AuthorizeURL: planOAuthAuthorizeURL,
+				TokenURL:     planOAuthTokenURL,
+				Port:         loginPort,
+				RedirectURI:  loginRedirectURI,
+				OnAuthURL: func(authURL string) error {
+					if !loginJSON {
+						sink.Notef("Open this URL to authenticate with Linear:\n  %s\n", authURL)
+					}
+					if !loginNoBrowser {
+						if openErr := planOpenBrowserFn(loginCtx, authURL); openErr != nil && !loginJSON {
+							sink.Notef("warning: could not launch browser automatically (%v); open the URL above manually\n", openErr)
+						}
+					}
+					return nil
+				},
+			})
+			if err != nil {
+				return finishPlanResult(sink, loginJSON, nil, err)
+			}
+			if err := linear.WriteOAuthCredentials(oauthPath, creds); err != nil {
+				return finishPlanResult(sink, loginJSON, nil, err)
+			}
+			st := linear.CheckAuthAll(keyPath, oauthPath)
+			if loginJSON {
+				return sink.Envelope(st, nil)
+			}
+			sink.Dataf("saved linear OAuth credentials to %s (active source: %s, kind: %s)\n", oauthPath, st.Source, st.AuthKind)
+			return nil
+		},
+	}
+	loginCmd.Flags().StringVar(&loginClientID, "client-id", "", "Linear OAuth 2.0 application client_id (overrides LINEAR_OAUTH_CLIENT_ID and linear.oauth_client_id)")
+	loginCmd.Flags().IntVar(&loginPort, "port", 0, "Loopback callback port (default: ephemeral free port)")
+	loginCmd.Flags().StringVar(&loginRedirectURI, "redirect-uri", "", "Explicit loopback redirect URI for org apps with a fixed registered callback (e.g. http://127.0.0.1:18492/callback)")
+	loginCmd.Flags().BoolVar(&loginNoBrowser, "no-browser", false, "Print the authorization URL without opening a browser")
+	loginCmd.Flags().DurationVar(&loginTimeout, "timeout", 3*time.Minute, "Maximum time to wait for the OAuth callback")
+	loginCmd.Flags().BoolVar(&loginJSON, "json", false, "Emit JSON envelope")
+
 	var setJSON bool
 	setCmd := &cobra.Command{
 		Use:   "set <api-key | ->",
-		Short: "Write Linear API key to the 0600 state-home fallback file",
+		Short: "Write Linear Personal API key to the 0600 state-home fallback file",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			keyPath, err := planKeyPathFn()
+			keyPath, oauthPath, err := planAuthPaths()
 			if err != nil {
 				return finishPlanResult(sink, setJSON, nil, err)
 			}
@@ -297,7 +421,7 @@ func newPlanAuthCmd() *cobra.Command {
 			if err := linear.WriteKey(keyPath, val); err != nil {
 				return finishPlanResult(sink, setJSON, nil, usageError(err))
 			}
-			st := linear.CheckAuth(keyPath)
+			st := linear.CheckAuthAll(keyPath, oauthPath)
 			if setJSON {
 				return sink.Envelope(st, nil)
 			}
@@ -310,28 +434,31 @@ func newPlanAuthCmd() *cobra.Command {
 	var clearJSON bool
 	clearCmd := &cobra.Command{
 		Use:   "clear",
-		Short: "Remove the state-home Linear API key fallback file",
+		Short: "Remove stored Linear OAuth and Personal API key files from state home",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
-			keyPath, err := planKeyPathFn()
+			keyPath, oauthPath, err := planAuthPaths()
 			if err != nil {
+				return finishPlanResult(sink, clearJSON, nil, err)
+			}
+			if err := linear.ClearOAuthCredentials(oauthPath); err != nil {
 				return finishPlanResult(sink, clearJSON, nil, err)
 			}
 			if err := linear.ClearKey(keyPath); err != nil {
 				return finishPlanResult(sink, clearJSON, nil, err)
 			}
-			st := linear.CheckAuth(keyPath)
+			st := linear.CheckAuthAll(keyPath, oauthPath)
 			if clearJSON {
 				return sink.Envelope(st, nil)
 			}
-			sink.Dataf("cleared %s (active source: %s)\n", keyPath, st.Source)
+			sink.Dataf("cleared %s and %s (active source: %s)\n", oauthPath, keyPath, st.Source)
 			return nil
 		},
 	}
 	clearCmd.Flags().BoolVar(&clearJSON, "json", false, "Emit JSON envelope")
 
-	cmd.AddCommand(statusCmd, setCmd, clearCmd)
+	cmd.AddCommand(statusCmd, loginCmd, setCmd, clearCmd)
 	return cmd
 }
 
@@ -342,11 +469,11 @@ type planAuthStatusResult struct {
 
 func runPlanAuthStatus(cmd *cobra.Command, verify, asJSON bool) error {
 	sink := newSink(cmd)
-	keyPath, err := planKeyPathFn()
+	keyPath, oauthPath, err := planAuthPaths()
 	if err != nil {
 		return finishPlanResult(sink, asJSON, nil, err)
 	}
-	res := planAuthStatusResult{AuthStatus: linear.CheckAuth(keyPath)}
+	res := planAuthStatusResult{AuthStatus: linear.CheckAuthAll(keyPath, oauthPath)}
 	if verify {
 		if !res.Configured {
 			return finishPlanResult(sink, asJSON, res, linear.ErrNoAPIKey)
@@ -360,19 +487,36 @@ func runPlanAuthStatus(cmd *cobra.Command, verify, asJSON bool) error {
 			return finishPlanResult(sink, asJSON, res, err)
 		}
 		res.Viewer = &v
+		// Re-read status in case Viewer triggered an automatic OAuth refresh.
+		res.AuthStatus = linear.CheckAuthAll(keyPath, oauthPath)
 	}
 	if asJSON {
 		return sink.Envelope(res, nil)
 	}
 	if !res.Configured {
-		sink.Dataf("linear auth: not configured (export %s or run `xk plan auth set -`)\n", linear.EnvAPIKey)
+		sink.Dataf("linear auth: not configured (export %s, run `xk plan auth login`, or run `xk plan auth set -`)\n", linear.EnvAPIKey)
 		return nil
+	}
+	detail := string(res.Source)
+	if res.Source == linear.AuthSourceOAuth {
+		parts := []string{"oauth", string(res.AuthKind)}
+		if res.ExpiresAt != nil {
+			if res.Expired {
+				parts = append(parts, "expired "+res.ExpiresAt.Format(time.RFC3339))
+			} else {
+				parts = append(parts, "expires "+res.ExpiresAt.Format(time.RFC3339))
+			}
+		}
+		if res.HasRefreshToken {
+			parts = append(parts, "auto-refresh")
+		}
+		detail = strings.Join(parts, ", ")
 	}
 	if res.Viewer != nil {
-		sink.Dataf("linear auth: %s (verified: %s <%s>)\n", res.Source, res.Viewer.Name, res.Viewer.Email)
+		sink.Dataf("linear auth: %s (verified: %s <%s>)\n", detail, res.Viewer.Name, res.Viewer.Email)
 		return nil
 	}
-	sink.Dataf("linear auth: %s\n", res.Source)
+	sink.Dataf("linear auth: %s\n", detail)
 	return nil
 }
 

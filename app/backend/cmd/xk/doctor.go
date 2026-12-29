@@ -280,21 +280,31 @@ func runDoctorChecks() doctorReport {
 
 func linearDoctorCheck() doctorCheck {
 	check := doctorCheck{Name: "linear", OK: true}
-	keyPath, err := planKeyPathFn()
+	keyPath, oauthPath, err := planAuthPaths()
 	if err != nil {
-		check.Note = fmt.Sprintf("key path unavailable (%v)", err)
+		check.Note = fmt.Sprintf("credential path unavailable (%v)", err)
 		return check
 	}
-	st := linear.CheckAuth(keyPath)
+	st := linear.CheckAuthAll(keyPath, oauthPath)
 	if !st.Configured {
-		check.Note = "not configured (optional — export LINEAR_API_KEY or run `xk plan auth set -`)"
+		check.Note = "not configured (optional — export LINEAR_API_KEY, run `xk plan auth login`, or run `xk plan auth set -`)"
 		return check
 	}
-	if st.Source == linear.AuthSourceFile {
+	//exhaustive:enforce
+	switch st.Source {
+	case linear.AuthSourceOAuth:
+		if st.ExpiresAt != nil {
+			check.Note = fmt.Sprintf("configured via oauth (%s, expires %s)", st.OAuthPath, st.ExpiresAt.Format(time.RFC3339))
+		} else {
+			check.Note = fmt.Sprintf("configured via oauth (%s)", st.OAuthPath)
+		}
+	case linear.AuthSourceFile:
 		check.Note = fmt.Sprintf("configured via file (%s)", st.KeyPath)
-		return check
+	case linear.AuthSourceEnv:
+		check.Note = fmt.Sprintf("configured via %s (%s)", st.Source, linear.EnvAPIKey)
+	case linear.AuthSourceNone:
+		// Already handled by !st.Configured above.
 	}
-	check.Note = fmt.Sprintf("configured via %s (%s)", st.Source, linear.EnvAPIKey)
 	return check
 }
 

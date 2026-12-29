@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"hexokit/internal/daemon"
 	"hexokit/internal/operator"
 	"hexokit/internal/settings"
+	"hexokit/internal/snapshot"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 )
@@ -31,6 +33,12 @@ const (
 	// deterministic passes inside HostLoop.
 	DefaultMaxDeterministicWorkers = 4
 
+	// DefaultStartupGCGrace defers stale-workspace GC purges right after
+	// HostLoop starts (e.g. post-boot / daemon restart) so pre-existing
+	// missing_since stamps cannot purge on the first sweep before workspaces
+	// finish coming up.
+	DefaultStartupGCGrace = 5 * time.Minute
+
 	hostLoopEntryID = "host"
 )
 
@@ -46,22 +54,26 @@ type HostLoopDeps struct {
 	ListServers       func(ctx context.Context) ([]string, error)
 	ListRunWindows    func(ctx context.Context, server string) ([]tmux.RunWindow, error)
 	ListWindows       func(ctx context.Context, server string) ([]tmux.WindowInfo, error)
-	PlanProject       func(ctx context.Context, server string) (string, error)
-	PlanTick          func(ctx context.Context, server, reason string) (bool, error)
-	AutopilotStep     func(ctx context.Context, server string) (*PassRecord, error)
-	GCStaleWorkspaces func(path string, live []string, grace time.Duration) (operator.GCResult, error)
-	CheckHost         func(ctx context.Context, path string, servers []string, opts operator.CheckOptions) (operator.HostCheckResult, error)
-	LaunchWindow      func(ctx context.Context, hostServer, workspace, name, cwd, shellCmd, runID string) (tmux.WindowBirth, error)
-	CronTicker        func() bool
-	MaxConcurrentRuns func() int
-	SweepCronLoop     func(dir, slug string) ([]string, error)
-	Now               func() time.Time
-	NewRunID          func(now time.Time) (string, error)
+	PlanProject                  func(ctx context.Context, server string) (string, error)
+	PlanBatchProbe               func(ctx context.Context, projectRefs []string, forcedRefs map[string]bool) map[string]bool
+	PlanTick                     func(ctx context.Context, server, reason string) (bool, error)
+	AutopilotStep                func(ctx context.Context, server string) (*PassRecord, error)
+	HasRestorableSnapshot        func(workspace string) bool
+	GCStaleWorkspaces            func(path string, live []string, grace time.Duration) (operator.GCResult, error)
+	GCStaleWorkspacesWithOptions func(path string, live []string, opts operator.GCStaleOptions) (operator.GCResult, error)
+	CheckHost                    func(ctx context.Context, path string, servers []string, opts operator.CheckOptions) (operator.HostCheckResult, error)
+	LaunchWindow                 func(ctx context.Context, hostServer, workspace, name, cwd, shellCmd, runID string) (tmux.WindowBirth, error)
+	CronTicker                   func() bool
+	MaxConcurrentRuns            func() int
+	SweepCronLoop                func(dir, slug string) ([]string, error)
+	Now                          func() time.Time
+	NewRunID                     func(now time.Time) (string, error)
 
 	DeterministicInterval time.Duration
 	WakePollInterval      time.Duration
 	CheckMin              time.Duration
 	CheckMax              time.Duration
+	StartupGCGrace        time.Duration
 }
 
 // HostLoop drives the decoupled host-level operator loop:
@@ -123,8 +135,11 @@ func NewHostLoop(deps HostLoopDeps) *HostLoop {
 	if deps.PlanProject == nil {
 		deps.PlanProject = tmux.GetPlanProject
 	}
-	if deps.GCStaleWorkspaces == nil {
-		deps.GCStaleWorkspaces = operator.GCStaleWorkspaces
+	if deps.GCStaleWorkspacesWithOptions == nil && deps.GCStaleWorkspaces == nil {
+		deps.GCStaleWorkspacesWithOptions = operator.GCStaleWorkspacesWithOptions
+	}
+	if deps.StartupGCGrace == 0 {
+		deps.StartupGCGrace = DefaultStartupGCGrace
 	}
 	if deps.CheckHost == nil {
 		deps.CheckHost = operator.CheckHost
@@ -308,9 +323,7 @@ func (h *HostLoop) step(ctx context.Context, runDeterministic, wakeTriggered boo
 	h.sweepLegacyCronEntries(liveWorkspaces)
 
 	// Fail-closed stale-workspace GC right after ListServers succeeds.
-	if _, gcErr := h.deps.GCStaleWorkspaces(statePath, liveWorkspaces, operator.DefaultStaleWorkspaceGrace); gcErr != nil {
-		slog.Warn("host loop: stale workspace GC failed", "err", gcErr)
-	}
+	h.runStaleWorkspaceGC(statePath, liveWorkspaces, now)
 
 	// Phase 1: Deterministic PlanTick + unbound Autopilot Step (never blocked by LLM runs).
 	if runDeterministic || len(h.pendingWakes) > 0 {
@@ -344,6 +357,29 @@ func (h *HostLoop) step(ctx context.Context, runDeterministic, wakeTriggered boo
 
 	// Phase 3: Evaluate check readiness & run one CheckHost sweep.
 	h.runCheckAndTriagePhase(ctx, statePath, logPath, liveWorkspaces, activeScopes, &activeCount, maxConcurrent, now)
+}
+
+func (h *HostLoop) runStaleWorkspaceGC(statePath string, liveWorkspaces []string, now time.Time) {
+	if h.deps.GCStaleWorkspacesWithOptions == nil && h.deps.GCStaleWorkspaces != nil {
+		if _, gcErr := h.deps.GCStaleWorkspaces(statePath, liveWorkspaces, operator.DefaultStaleWorkspaceGrace); gcErr != nil {
+			slog.Warn("host loop: stale workspace GC failed", "err", gcErr)
+		}
+		return
+	}
+	preserve := h.deps.HasRestorableSnapshot
+	if preserve == nil {
+		snapDir := filepath.Join(filepath.Dir(filepath.Dir(statePath)), "snapshots")
+		preserve = snapshot.NewStore(snapDir).HasRestorableSnapshot
+	}
+	deferPurge := h.deps.StartupGCGrace > 0 && now.Sub(h.createdAt) < h.deps.StartupGCGrace
+	opts := operator.GCStaleOptions{
+		Grace:             operator.DefaultStaleWorkspaceGrace,
+		PreserveWorkspace: preserve,
+		DeferPurge:        deferPurge,
+	}
+	if _, gcErr := h.deps.GCStaleWorkspacesWithOptions(statePath, liveWorkspaces, opts); gcErr != nil {
+		slog.Warn("host loop: stale workspace GC failed", "err", gcErr)
+	}
 }
 
 func (h *HostLoop) mergePendingPasses(passes map[string]*PassRecord) {
@@ -517,19 +553,32 @@ func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, 
 	}
 
 	type detJob struct {
-		ws     string
-		bound  bool
-		reason string
+		ws      string
+		bound   bool
+		project string
+		reason  string
 	}
 	var jobs []detJob
+	var boundRefs []string
+	boundRefSeen := map[string]bool{}
+	forcedRefs := map[string]bool{}
 	for _, ws := range liveWorkspaces {
 		var project string
 		if h.deps.PlanProject != nil {
 			project, _ = h.deps.PlanProject(ctx, ws)
 		}
-		if strings.TrimSpace(project) != "" {
+		project = strings.TrimSpace(project)
+		if project != "" {
 			if h.deps.PlanTick != nil {
-				jobs = append(jobs, detJob{ws: ws, bound: true, reason: h.pendingWakes[ws].Reason})
+				reason := h.pendingWakes[ws].Reason
+				jobs = append(jobs, detJob{ws: ws, bound: true, project: project, reason: reason})
+				if !boundRefSeen[project] {
+					boundRefSeen[project] = true
+					boundRefs = append(boundRefs, project)
+				}
+				if reason != "" && reason != "clock" {
+					forcedRefs[project] = true
+				}
 			}
 			continue
 		}
@@ -539,6 +588,20 @@ func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, 
 	}
 	if len(jobs) == 0 {
 		return nil
+	}
+
+	if h.deps.PlanBatchProbe != nil && len(boundRefs) > 0 {
+		shouldTick := h.deps.PlanBatchProbe(ctx, boundRefs, forcedRefs)
+		filtered := make([]detJob, 0, len(jobs))
+		for _, j := range jobs {
+			if !j.bound || forcedRefs[j.project] || shouldTick[j.project] {
+				filtered = append(filtered, j)
+			}
+		}
+		jobs = filtered
+		if len(jobs) == 0 {
+			return nil
+		}
 	}
 
 	results := make(map[string]*PassRecord)

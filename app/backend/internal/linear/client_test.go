@@ -3,6 +3,7 @@ package linear
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -369,5 +370,97 @@ func TestClient_GetProject_PrefersStatusTypeOverLegacyState(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].State != string(ProjectStatusStarted) {
 		t.Errorf("ListProjects = %+v, want State=%q", list, ProjectStatusStarted)
+	}
+}
+
+func TestClient_GetProjectRevisions_BatchesAliasedQueryAndChunks(t *testing.T) {
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Minute)
+	t2 := t0.Add(5 * time.Minute)
+
+	var reqCount int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqCount++
+		var body struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !strings.Contains(body.Query, "p0_project:") {
+			// Single-ID path delegates to GetProjectRevision.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"project":  map[string]any{"updatedAt": t0},
+					"issues":   map[string]any{"nodes": []any{}},
+					"comments": map[string]any{"nodes": []any{}},
+				},
+			})
+			return
+		}
+		data := map[string]any{}
+		for i := 0; ; i++ {
+			idKey := fmt.Sprintf("id%d", i)
+			rawID, ok := body.Variables[idKey]
+			if !ok {
+				break
+			}
+			id, _ := rawID.(string)
+			pTime, iTime, cTime := t0, t0, t0
+			if id == "proj-2" {
+				iTime = t1
+			}
+			if id == "proj-4" {
+				cTime = t2
+			}
+			data[fmt.Sprintf("p%d_project", i)] = map[string]any{"updatedAt": pTime}
+			data[fmt.Sprintf("p%d_issues", i)] = map[string]any{"nodes": []any{map[string]any{"updatedAt": iTime}}}
+			data[fmt.Sprintf("p%d_comments", i)] = map[string]any{"nodes": []any{map[string]any{"updatedAt": cTime}}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 0 IDs -> 0 HTTP requests.
+	revs, err := c.GetProjectRevisions(context.Background(), nil)
+	if err != nil || len(revs) != 0 || reqCount != 0 {
+		t.Fatalf("0 IDs: revs=%v err=%v reqCount=%d", revs, err, reqCount)
+	}
+
+	// 1 ID -> delegates to single GetProjectRevision.
+	revs, err = c.GetProjectRevisions(context.Background(), []string{"proj-0"})
+	if err != nil || !revs["proj-0"].Equal(t0) || reqCount != 1 {
+		t.Fatalf("1 ID: revs=%v err=%v reqCount=%d", revs, err, reqCount)
+	}
+
+	// 5 IDs (with duplicate) -> exactly 1 batched HTTP request.
+	reqCount = 0
+	revs, err = c.GetProjectRevisions(context.Background(), []string{"proj-0", "proj-1", "proj-2", "proj-3", "proj-4", "proj-2"})
+	if err != nil {
+		t.Fatalf("5 IDs: %v", err)
+	}
+	if reqCount != 1 {
+		t.Fatalf("5 IDs sent %d HTTP requests, want 1", reqCount)
+	}
+	if !revs["proj-0"].Equal(t0) || !revs["proj-2"].Equal(t1) || !revs["proj-4"].Equal(t2) {
+		t.Fatalf("unexpected batched revisions: %v", revs)
+	}
+
+	// 18 IDs -> 2 chunked HTTP requests (15 + 3).
+	reqCount = 0
+	var many []string
+	for i := 0; i < 18; i++ {
+		many = append(many, fmt.Sprintf("p-%02d", i))
+	}
+	revs, err = c.GetProjectRevisions(context.Background(), many)
+	if err != nil || len(revs) != 18 || reqCount != 2 {
+		t.Fatalf("18 IDs: len=%d err=%v reqCount=%d, want len=18 reqCount=2", len(revs), err, reqCount)
 	}
 }

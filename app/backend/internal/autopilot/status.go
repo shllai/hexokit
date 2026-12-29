@@ -82,6 +82,9 @@ func attemptDone(f *facts, a operator.Attempt) bool {
 	if a.IsDone() {
 		return true
 	}
+	if a.PR != nil {
+		return true
+	}
 	if q := f.queue[a.ID]; q != nil && q.completed {
 		return true
 	}

@@ -531,6 +531,10 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 			`["a/b","c/d"]`, []string{"a/b", "c/d"},
 			`["e/f"]`, []string{"e/f"},
 			[]string(nil)),
+		"linear.oauth_client_id": registryValueFixture(
+			`"lin_client_1"`, ptr("lin_client_1"),
+			`"lin_client_2"`, ptr("lin_client_2"),
+			(*string)(nil)),
 	}
 
 	for i := range registry {
@@ -1886,6 +1890,43 @@ func TestTailscaleSettings(t *testing.T) {
 		s.TailscaleControlURL = "https://hs.example.com"
 		if err := ApplyValue(&s, "tailscale.control_url", json.RawMessage(`null`)); err != nil || s.TailscaleControlURL != "" {
 			t.Errorf("null control_url apply = %v, %q", err, s.TailscaleControlURL)
+		}
+	})
+}
+
+func TestLinearOAuthClientID(t *testing.T) {
+	t.Run("absent key defaults to empty and serializes to nothing", func(t *testing.T) {
+		s := parse("")
+		if s.LinearOAuthClientID != "" {
+			t.Fatalf("default = %q, want empty", s.LinearOAuthClientID)
+		}
+		if got := serialize(s); strings.Contains(got, "linear.oauth_client_id") {
+			t.Fatalf("default serialized: %q", got)
+		}
+	})
+
+	t.Run("valid value round-trips and null clears", func(t *testing.T) {
+		s := Default()
+		if err := ApplyValue(&s, "linear.oauth_client_id", json.RawMessage(`"lin_oauth_client_abc123"`)); err != nil {
+			t.Fatalf("apply valid: %v", err)
+		}
+		if got := parse(serialize(s)).LinearOAuthClientID; got != "lin_oauth_client_abc123" {
+			t.Fatalf("round-trip = %q", got)
+		}
+		if err := ApplyValue(&s, "linear.oauth_client_id", json.RawMessage(`null`)); err != nil || s.LinearOAuthClientID != "" {
+			t.Fatalf("null apply = %v, %q", err, s.LinearOAuthClientID)
+		}
+	})
+
+	t.Run("rejects whitespace, control chars, and overly long values", func(t *testing.T) {
+		s := Default()
+		for _, raw := range []string{`"has space"`, `"has\nnewline"`, `"` + strings.Repeat("x", maxLinearOAuthClientIDLen+1) + `"`} {
+			if err := ApplyValue(&s, "linear.oauth_client_id", json.RawMessage(raw)); err == nil {
+				t.Errorf("expected rejection for %s", raw)
+			}
+		}
+		if got := parse("linear.oauth_client_id: \"bad id\"\n").LinearOAuthClientID; got != "" {
+			t.Errorf("parse kept invalid client_id: %q", got)
 		}
 	})
 }

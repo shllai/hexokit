@@ -217,9 +217,12 @@ type Issue struct {
 
 // PlanGraph is the complete in-memory snapshot of one Linear Project.
 type PlanGraph struct {
-	Project   Project   `json:"project"`
-	Issues    []Issue   `json:"issues"`
-	FetchedAt time.Time `json:"fetched_at"`
+	Project          Project    `json:"project"`
+	Issues           []Issue    `json:"issues"`
+	FetchedAt        time.Time  `json:"fetched_at"`
+	Stale            bool       `json:"stale,omitempty"`
+	StaleReason      string     `json:"stale_reason,omitempty"`
+	RateLimitedUntil *time.Time `json:"rate_limited_until,omitempty"`
 }
 
 // CreateIssueInput carries fields for creating a new Linear issue in a project.

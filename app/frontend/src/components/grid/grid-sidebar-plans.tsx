@@ -34,11 +34,20 @@ function GridSidebarPlansInner({ onNavigate }: GridSidebarPlansProps) {
     [navigate, onNavigate],
   );
 
+  const handleOpenWorkspace = useCallback(
+    (workspace: string) => {
+      void navigate({ to: "/workspace/$workspace", params: { workspace } });
+      onNavigate?.();
+    },
+    [navigate, onNavigate],
+  );
+
   return (
     <PlansSection
       activePlanId={planQueue?.planId ?? null}
       onOpenPlan={handleOpenPlan}
       onOpenPlanQueue={handleOpenPlanQueue}
+      onOpenWorkspace={handleOpenWorkspace}
     />
   );
 }

@@ -66,7 +66,10 @@ type LayoutWindow struct {
 	// verbatim so the note's age stays honest across a restore.
 	Note string
 	// AgentPreset is the raw @rk_win_agent_preset value — the tab's own preset.
-	AgentPreset  string
+	AgentPreset string
+	// PlanIssue is the raw @rk_win_plan_issue value — the Linear issue key a
+	// worker tab is linked to.
+	PlanIssue    string
 	PRNudge      string
 	PRNudgeState string
 }
@@ -128,6 +131,7 @@ var layoutWindowFormat = func() string {
 		"#{"+OwnerOption+"}",
 		"#{"+NoteOption+"}",
 		"#{"+WindowAgentPresetOption+"}",
+		"#{"+PlanIssueOption+"}",
 		"#{"+legacyNoteOption+"}",
 	)
 	return prNudgeFormat() + listDelim + strings.Join(fields, listDelim)
@@ -274,7 +278,8 @@ const (
 	layoutWindowOwnerField       = layoutWindowWebActiveField + 5
 	layoutWindowNoteField        = layoutWindowWebActiveField + 6
 	layoutWindowAgentPresetField = layoutWindowWebActiveField + 7
-	layoutWindowLegacyNoteField  = layoutWindowWebActiveField + 8
+	layoutWindowPlanIssueField   = layoutWindowWebActiveField + 8
+	layoutWindowLegacyNoteField  = layoutWindowWebActiveField + 9
 	// layoutWindowFullFields is the field count of a complete current-format
 	// line; a shorter line is a pre-16-slot capture (see legacyWebTabSlots).
 	layoutWindowFullFields = layoutWindowLegacyNoteField + 1
@@ -384,14 +389,18 @@ func parseLayoutWindows(lines []string) []LayoutWindow {
 		if len(parts) > webActiveField+6 {
 			win.Note = parts[webActiveField+6]
 		}
-		// @rk_win_agent_preset rides full-format lines only: a shorter capture
-		// predates it and its legacy note sits where this field would.
+		// @rk_win_agent_preset and @rk_win_plan_issue ride full-format lines
+		// only: a shorter capture predates them and its legacy note sits where
+		// the agent-preset field would.
 		legacyNoteField := webActiveField + 7
 		if full {
 			if len(parts) > webActiveField+7 {
 				win.AgentPreset = strings.TrimSpace(parts[webActiveField+7])
 			}
-			legacyNoteField = webActiveField + 8
+			if len(parts) > webActiveField+8 {
+				win.PlanIssue = strings.TrimSpace(parts[webActiveField+8])
+			}
+			legacyNoteField = webActiveField + 9
 		}
 		// The legacy note is optional and LAST: free text, so its tail is
 		// rejoined to survive tabs inside the value. It fills in only when the

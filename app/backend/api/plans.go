@@ -151,6 +151,25 @@ func (f planFetcher) GetProjectRevision(ctx context.Context, projectID string) (
 	return c.GetProjectRevision(ctx, projectID)
 }
 
+func (f planFetcher) GetProjectRevisions(ctx context.Context, projectIDs []string) (map[string]time.Time, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return nil, err
+	}
+	if bf, ok := c.(linear.BatchRevisionFetcher); ok {
+		return bf.GetProjectRevisions(ctx, projectIDs)
+	}
+	out := make(map[string]time.Time, len(projectIDs))
+	for _, id := range projectIDs {
+		rev, err := c.GetProjectRevision(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = rev
+	}
+	return out, nil
+}
+
 func (f planFetcher) GetTeamSchema(ctx context.Context, teamID string) (linear.TeamSchema, error) {
 	c, err := f.s.planClient()
 	if err != nil {
@@ -161,8 +180,22 @@ func (f planFetcher) GetTeamSchema(ctx context.Context, teamID string) (linear.T
 
 // planCache is the one Linear cache shared by every workspace and viewer.
 func (s *Server) planCache() *linear.HostCache {
-	s.plans.cacheOnce.Do(func() { s.plans.cache = linear.NewHostCache(planFetcher{s}) })
+	s.plans.cacheOnce.Do(func() {
+		s.plans.cache = linear.NewHostCache(planFetcher{s}, linear.WithClock(s.now))
+	})
 	return s.plans.cache
+}
+
+// PlanCache exposes the host's shared Linear HostCache for daemon PlanTick and
+// HostLoop batched revision probes.
+func (s *Server) PlanCache() *linear.HostCache {
+	return s.planCache()
+}
+
+// PlanGovernor returns the host's shared Linear RateLimitGovernor so every
+// daemon Linear client updates and honors the same quota state.
+func (s *Server) PlanGovernor() *linear.RateLimitGovernor {
+	return s.planCache().Governor()
 }
 
 // PlanChanged drops the cached graph and project list for a plan and tells
@@ -372,6 +405,7 @@ func planErrorStatus(err error) (int, string) {
 		pe            *planError
 		notAnswerable *planmachine.NotAnswerableError
 		missingState  *planmachine.MissingStateError
+		rlErr         *linear.RateLimitError
 	)
 	switch {
 	case errors.As(err, &pe):
@@ -382,12 +416,20 @@ func planErrorStatus(err error) (int, string) {
 		return http.StatusServiceUnavailable, linear.ErrNoAPIKey.Error()
 	case errors.Is(err, linear.ErrProjectNotFound):
 		return http.StatusNotFound, "unknown plan"
+	case errors.As(err, &rlErr):
+		return http.StatusTooManyRequests, rlErr.Error()
 	default:
 		return http.StatusBadGateway, "Linear request failed: " + err.Error()
 	}
 }
 
 func (s *Server) writePlanError(w http.ResponseWriter, err error) {
+	var rlErr *linear.RateLimitError
+	if errors.As(err, &rlErr) && !rlErr.ResetAt.IsZero() {
+		if secs := int(time.Until(rlErr.ResetAt).Seconds()); secs > 0 {
+			w.Header().Set("Retry-After", fmt.Sprintf("%d", secs))
+		}
+	}
 	status, msg := planErrorStatus(err)
 	if status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable {
 		s.logger.Warn("plan request failed", "status", status, "err", err)

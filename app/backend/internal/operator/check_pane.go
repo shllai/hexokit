@@ -35,6 +35,7 @@ type paneRow struct {
 	Change       string
 	Stage        string
 	DisplayState string
+	PRURL        string
 }
 
 // defaultPaneSnapshot lists every pane of the server through internal/tmux.
@@ -64,7 +65,7 @@ func defaultPaneSnapshot(ctx context.Context, server string) (map[string]paneRow
 					PaneID: p.PaneID, WindowID: w.WindowID, Cwd: p.Cwd, Command: p.Command,
 					PanePID: p.PanePID, AgentPID: p.AgentPID,
 					AgentState: p.AgentState, AgentEpoch: p.AgentStateEpoch,
-					Change: fab.Change, Stage: fab.Stage, DisplayState: fab.DisplayState,
+					Change: fab.Change, Stage: fab.Stage, DisplayState: fab.DisplayState, PRURL: fab.PRURL,
 				}
 			}
 		}
@@ -89,7 +90,13 @@ func defaultGitBranch(ctx context.Context, cwd string) (string, error) {
 }
 
 func livePaneAttempt(a Attempt) bool {
-	return !a.IsDone() && a.Pane != ""
+	if a.IsDone() || a.Pane == "" {
+		return false
+	}
+	if a.PR != nil && a.Stage == terminusStage {
+		return false
+	}
+	return true
 }
 
 func livePaneWatch(w Watch) bool {
@@ -166,9 +173,6 @@ func resolveBranchesForServer(ctx context.Context, st *State, server string, pan
 		if !ok || row.Change == "" || row.Cwd == "" {
 			return
 		}
-		if _, have := st.BranchMap[row.Change]; have {
-			return
-		}
 		if _, done := branches[row.Cwd]; done {
 			return
 		}
@@ -231,14 +235,15 @@ func diffAttemptPane(a *Attempt, st *State, obs serverObservation, now time.Time
 		})
 	}
 	if row.Change != "" && a.Repo != "" {
-		if _, have := st.BranchMap[row.Change]; !have {
-			if branch := obs.branches[row.Cwd]; branch != "" {
-				st.BranchMap[row.Change] = BranchMapEntry{Branch: branch, Repo: a.Repo, Workspace: a.Workspace}
-			}
+		branch := obs.branches[row.Cwd]
+		updateBranchMap(st, row.Change, branch, a.Repo, a.Workspace, row.PRURL)
+		if branch != "" && branch != a.Branch {
+			a.Branch = branch
+			a.UpdatedAt = nowStr
 		}
 	}
 	if row.Stage != "" {
-		if a.Change != "" && !a.IsDone() && builtInCompleted(a.StopStage, row.Stage, row.DisplayState) {
+		if a.Change != "" && !a.IsDone() && !a.DeferDoneUntilPRTerminal() && builtInCompleted(a.StopStage, row.Stage, row.DisplayState) {
 			a.DoneAt = &nowStr
 			a.UpdatedAt = nowStr
 		}
@@ -301,10 +306,11 @@ func joinWatchPane(w *Watch, row paneRow, st *State, obs serverObservation, now 
 		})
 	}
 	if repo := scopeString(w.Scope, "repo"); row.Change != "" && repo != "" {
-		if _, have := st.BranchMap[row.Change]; !have {
-			if branch := obs.branches[row.Cwd]; branch != "" {
-				st.BranchMap[row.Change] = BranchMapEntry{Branch: branch, Repo: repo, Workspace: w.Workspace}
-			}
+		branch := obs.branches[row.Cwd]
+		updateBranchMap(st, row.Change, branch, repo, w.Workspace, row.PRURL)
+		if branch != "" && branch != scopeString(w.Scope, "branch") {
+			w.Scope["branch"] = branch
+			w.UpdatedAt = nowStr
 		}
 	}
 	if row.Stage != "" {
@@ -327,6 +333,36 @@ func joinWatchPane(w *Watch, row paneRow, st *State, obs serverObservation, now 
 	}
 	v.conds = append(v.conds, trackAgentConds(w.ID, prev, row, obs.panes, now, obs.ignoreIdleFloor)...)
 	return v
+}
+
+func updateBranchMap(st *State, change, branch, repo, workspace, prURL string) {
+	if change == "" || repo == "" {
+		return
+	}
+	if st.BranchMap == nil {
+		st.BranchMap = map[string]BranchMapEntry{}
+	}
+	prev, have := st.BranchMap[change]
+	if branch == "" {
+		if !have || prURL == "" || prev.PRURL == prURL {
+			return
+		}
+		prev.PRURL = prURL
+		st.BranchMap[change] = prev
+		return
+	}
+	next := BranchMapEntry{
+		Branch:    branch,
+		Repo:      repo,
+		Workspace: workspace,
+		PRURL:     prURL,
+	}
+	if next.PRURL == "" {
+		next.PRURL = prev.PRURL
+	}
+	if !have || prev != next {
+		st.BranchMap[change] = next
+	}
 }
 
 func trackStageField(id, paneID string, baseline *string, observedStage, nowStr string, updatedAt *string) (CheckDelta, bool) {

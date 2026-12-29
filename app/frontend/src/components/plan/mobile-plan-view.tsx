@@ -225,6 +225,16 @@ export function MobilePlanView({
           </span>
         )}
 
+        {detail.stale && (
+          <span
+            data-testid="mobile-plan-stale-badge"
+            title={detail.stale_reason || "Linear API rate-limited; showing cached data"}
+            className="inline-flex items-center rounded border border-signal-yellow/60 bg-signal-yellow/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-signal-yellow"
+          >
+            ◷ Cached · rate-limited
+          </span>
+        )}
+
         {canceledCount > 0 && (
           <button
             type="button"

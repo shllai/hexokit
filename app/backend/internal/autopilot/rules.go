@@ -68,7 +68,7 @@ func spawnInterruptedText(c *ruleCtx) (string, string) {
 
 // ruleTable is strictly Q1–Q5 (no projection-sync X0/X1 rows).
 var ruleTable = []rule{
-	{id: "Q1", queue: QueueDone, guard: func(c *ruleCtx) bool { return !c.a.IsDone() || needsPRTrack(c.a) }, action: ActionRecordDone},
+	{id: "Q1", queue: QueueDone, guard: func(c *ruleCtx) bool { return (!c.a.IsDone() && !c.a.DeferDoneUntilPRTerminal()) || needsPRTrack(c.a) }, action: ActionRecordDone},
 	{id: "Q2", queue: QueuePending, action: ActionSpawn},
 	{id: "Q3", queue: QueueSpawnUnknown, action: ActionEscalate, text: spawnInterruptedText,
 		guard: func(c *ruleCtx) bool { key, _ := spawnInterruptedText(c); return !escalatedSeen(c.a, key) }},

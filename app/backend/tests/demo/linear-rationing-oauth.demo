@@ -1,0 +1,8 @@
+# Linear OAuth 2.0 PKCE CLI surface + integration-branch autopilot mode (offline, zero live Linear calls).
+xk plan auth --help
+xk plan auth status --json
+xk plan auth login --no-browser
+printf 'demo-key-not-a-real-one' | xk plan auth set - --json
+xk plan auth status --json
+xk plan auth clear --json
+xk operator autopilot queue --help | grep -- --mode

@@ -47,23 +47,34 @@ func (e *engine) trackPR(ctx context.Context, d Decision) error {
 		return nil
 	}
 	a := st.Attempts[i]
-	repo, branch := cleanRepo(a.Repo), itemBranch(st, a)
+	repo, branch, prURL := cleanRepo(a.Repo), itemBranch(st, a), itemPRURL(st, a)
 	switch {
 	case repo == "":
 		e.escalatePRTracking(a, "cannot track PR: no repo recorded")
 		return nil
-	case branch == "":
+	case branch == "" && prURL == "":
 		e.escalatePRTracking(a, "cannot track PR: no branch recorded")
 		return nil
 	}
-	v, err := e.viewPR(ctx, repo, branch, "number,url,state,headRefName")
+	var v prView
+	viaURL := false
+	if branch != "" {
+		v, err = e.viewPR(ctx, repo, branch, "number,url,state,headRefName")
+		if err != nil && noPRFound(err) && prURL != "" {
+			v, err = e.viewPR(ctx, repo, prURL, "number,url,state,headRefName")
+			viaURL = true
+		}
+	} else {
+		v, err = e.viewPR(ctx, repo, prURL, "number,url,state,headRefName")
+		viaURL = true
+	}
 	if err != nil {
 		if !noPRFound(err) {
 			e.escalatePRTracking(a, "PR lookup failed: "+stderrOf(err))
 		}
 		return nil
 	}
-	if v.HeadRefName != branch {
+	if !viaURL && v.HeadRefName != branch {
 		e.escalatePRTracking(a, fmt.Sprintf("PR lookup failed: PR #%d has head branch %q, expected %q", v.Number, v.HeadRefName, branch))
 		return nil
 	}
@@ -120,8 +131,12 @@ func (e *engine) writeInlinePR(id string, pr *operator.AttemptPR) error {
 		if idx < 0 {
 			return fmt.Errorf("item %s is no longer in state", id)
 		}
+		now := operator.NowRFC3339()
 		st.Attempts[idx].PR = pr
-		st.Attempts[idx].UpdatedAt = operator.NowRFC3339()
+		if pr != nil && pr.Terminal != "" && !st.Attempts[idx].IsDone() {
+			st.Attempts[idx].DoneAt = &now
+		}
+		st.Attempts[idx].UpdatedAt = now
 		return nil
 	})
 }

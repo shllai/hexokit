@@ -341,21 +341,41 @@ func Tick(ctx context.Context, env Env, projectSlug string, opts TickOptions) (T
 					transitionIssue(i, linear.StateNeedsInput, note, ActionEscalate, detail, pr.URL, "")
 					continue
 				}
-				if canAutoMergePR(policy, effMode, pr) {
+				shouldReady := canAutoReadyDraftPR(policy, effMode, pr, *iss, apItem, hasAP, panes, panesKnown, env.LivePanes != nil)
+				if shouldReady || canAutoMergePR(policy, effMode, pr) {
 					if !opts.DryRun {
-						if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
-							res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
-						} else {
-							var fallbackComment string
-							if iss.Result == nil {
-								fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
+						readyOK := true
+						if shouldReady {
+							if rErr := env.PR.ReadyPR(ctx, repoDir, pr.Number); rErr != nil {
+								res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-ready PR #%d: %v", iss.Identifier, pr.Number, rErr))
+								readyOK = false
+							} else {
+								pr.IsDraft = false
 							}
-							res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("auto-merged green PR #%d", pr.Number), Applied: true, PRURL: pr.URL})
-							transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + %s)", pr.Number, effMode), pr.URL, "")
-							continue
+						}
+						if readyOK {
+							if mErr := env.PR.MergePR(ctx, repoDir, pr.Number); mErr != nil {
+								res.Warnings = append(res.Warnings, fmt.Sprintf("%s auto-merge PR #%d: %v", iss.Identifier, pr.Number, mErr))
+							} else {
+								var fallbackComment string
+								if iss.Result == nil {
+									fallbackComment = linear.FormatResultComment(fmt.Sprintf("Auto-merged green PR #%d: %s (%s)", pr.Number, pr.Title, pr.URL))
+								}
+								detail := fmt.Sprintf("auto-merged green PR #%d", pr.Number)
+								if shouldReady {
+									detail = fmt.Sprintf("readied and auto-merged green draft PR #%d", pr.Number)
+								}
+								res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: detail, Applied: true, PRURL: pr.URL})
+								transitionIssue(i, linear.StateDone, fallbackComment, ActionMarkDone, fmt.Sprintf("PR #%d merged (deliver + %s)", pr.Number, effMode), pr.URL, "")
+								continue
+							}
 						}
 					} else {
-						res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: fmt.Sprintf("would auto-merge green PR #%d", pr.Number), Applied: false, PRURL: pr.URL})
+						detail := fmt.Sprintf("would auto-merge green PR #%d", pr.Number)
+						if shouldReady {
+							detail = fmt.Sprintf("would ready and auto-merge green draft PR #%d", pr.Number)
+						}
+						res.Actions = append(res.Actions, Action{Kind: ActionAutoMerge, IssueKey: iss.Identifier, Detail: detail, Applied: false, PRURL: pr.URL})
 						res.Changed = true
 					}
 				}
@@ -869,8 +889,8 @@ func effectiveIssueMode(iss linear.Issue, pol linear.ProjectPolicy) string {
 	return linear.MergeModeCherryPickLadder
 }
 
-func canAutoMergePR(policy linear.ProjectPolicy, effMode string, pr PRInfo) bool {
-	if policy.Authority != linear.AuthorityDeliver || pr.IsDraft || !pr.ChecksGreen {
+func canAutoMergePolicy(policy linear.ProjectPolicy, effMode string, pr PRInfo) bool {
+	if policy.Authority != linear.AuthorityDeliver || !pr.ChecksGreen {
 		return false
 	}
 	switch effMode {
@@ -881,6 +901,47 @@ func canAutoMergePR(policy linear.ProjectPolicy, effMode string, pr PRInfo) bool
 	default:
 		return false
 	}
+}
+
+func canAutoMergePR(policy linear.ProjectPolicy, effMode string, pr PRInfo) bool {
+	return !pr.IsDraft && canAutoMergePolicy(policy, effMode, pr)
+}
+
+// canAutoReadyDraftPR reports whether a still-Draft PR under deliver +
+// merge-auto/integration-branch is safe to un-draft (`gh pr ready`) before
+// auto-merging. It requires policy/mode/checks/base_branch eligibility
+// (fail-closed on base_branch), a posted ## Result on Linear, and verified
+// worker completion (fab ship done/skipped or finished non-fab worker) so
+// in-flight apply/review/hydrate draft PRs are never un-drafted.
+func canAutoReadyDraftPR(
+	policy linear.ProjectPolicy,
+	effMode string,
+	pr PRInfo,
+	iss linear.Issue,
+	apItem autopilot.QueueSnapshotItem,
+	hasAP bool,
+	panes map[string]operator.PaneInfo,
+	panesKnown bool,
+	hasLivePanes bool,
+) bool {
+	if !pr.IsDraft || iss.Result == nil || !canAutoMergePolicy(policy, effMode, pr) {
+		return false
+	}
+	if hasAP && apItem.Pane != "" {
+		if hasLivePanes && !panesKnown {
+			return false
+		}
+		if p, alive := panes[apItem.Pane]; alive {
+			if p.Stage != "" {
+				return operator.BuiltInCompleted("ship", p.Stage, p.DisplayState)
+			}
+			return apItem.Done || workerIdleOrGone(apItem, panes)
+		}
+	}
+	if hasAP && !apItem.Done && apItem.Runner == autopilot.RunnerFab && apItem.Stage != "" {
+		return apItem.Stage == "ship" || apItem.Stage == "review-pr"
+	}
+	return true
 }
 
 func dispatchBaseBranch(policy linear.ProjectPolicy, kind string, stackStrategy autopilot.StackStrategy, needsCodeFrom []string) string {
