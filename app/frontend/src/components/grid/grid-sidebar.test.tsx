@@ -502,6 +502,56 @@ describe("GridSidebar", () => {
     expect(screen.queryByTestId("sidebar-plan-item-grid-polish")).toBeNull();
   });
 
+  it("wires PlansSection flyout Open workspace action to /workspace/$workspace", () => {
+    vi.useFakeTimers();
+    try {
+      const { props } = makeFixtures();
+      const plans: PlanRow[] = [
+        {
+          slug_id: "grid-polish",
+          name: "Grid UI Polish",
+          workspaces: ["hexokit"],
+          counts: {
+            needs_you: 0,
+            ai_ready: 1,
+            running: 0,
+            in_review: 0,
+            waiting_capacity: 0,
+            blocked: 0,
+            backlog: 0,
+            done: 2,
+          },
+          hitl_quiescent: true,
+          plan_complete: false,
+        },
+      ];
+
+      render(
+        <ToastProvider>
+          <StandaloneSessionContextProvider value={{ servers: [{ name: "hexokit", sessionCount: 1 }] }}>
+            <PlanQueueContext.Provider value={makePlanQueue(plans)}>
+              <GridSidebar {...props} />
+            </PlanQueueContext.Provider>
+          </StandaloneSessionContextProvider>
+        </ToastProvider>,
+      );
+
+      const row = screen.getByTestId("sidebar-plan-item-grid-polish");
+      act(() => {
+        fireEvent.pointerEnter(row, { pointerType: "mouse" });
+        fireEvent.mouseEnter(row);
+        vi.advanceTimersByTime(500);
+      });
+      fireEvent.click(screen.getByTestId("plan-flyout-open-ws-hexokit"));
+      expect(routerMocks.navigate).toHaveBeenCalledWith({
+        to: "/workspace/$workspace",
+        params: { workspace: "hexokit" },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("wires NewSplitButton (+ Workspace / + New ▾) and capture-phase Cmd+N / Cmd+T to Grid launchers", async () => {
     (window as unknown as { runkitShell?: unknown }).runkitShell = {
       version: "1.0.0",

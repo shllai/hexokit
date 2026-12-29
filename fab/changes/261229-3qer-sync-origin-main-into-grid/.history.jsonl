@@ -1,0 +1,14 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-29T12:44:12Z"}
+{"args":"SHL-131: PG8 · Sync origin/main into grid (Linear rationing, OAuth PKCE, DAG zoom \u0026 Plans polish)","cmd":"fab-new","event":"command","ts":"2026-12-29T12:44:12Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T12:45:37Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T12:45:51Z"}
+{"action":"exit","duration_s":99,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-29T12:45:51Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-29T12:50:12Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-29T12:51:06Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-29T13:01:27Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-29T13:05:45Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-29T13:11:00Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-29T13:21:56Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-29T13:26:19Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2113,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-29T13:26:19Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-29T13:26:19Z"}
