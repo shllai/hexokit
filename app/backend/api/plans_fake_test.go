@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,8 +57,9 @@ type fakeLinearAPI struct {
 	extraProjects []fakeExtraProject
 	clock         time.Time
 	// fail makes the next request whose query contains the key fail once.
-	fail     map[string]bool
-	requests int
+	fail           map[string]bool
+	rateLimitReset time.Time // when non-zero, returns HTTP 429 with X-RateLimit-Requests-Reset
+	requests       int
 	writes   []string
 	// onRequest runs once, before the next request is answered.
 	onRequest func()
@@ -204,6 +206,29 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 		}
 		return map[string]any{"bySlug": nodes()}, nil
 	case strings.Contains(query, "comments(filter:"):
+		if strings.Contains(query, "p0_project:") {
+			out := map[string]any{}
+			for i := 0; ; i++ {
+				rawID, ok := vars[fmt.Sprintf("id%d", i)]
+				if !ok {
+					break
+				}
+				id, _ := rawID.(string)
+				rev := f.clock
+				if id != "proj-1" {
+					for _, ep := range f.extraProjects {
+						if ep.id == id {
+							rev = ep.updatedAt
+							break
+						}
+					}
+				}
+				out[fmt.Sprintf("p%d_project", i)] = map[string]any{"updatedAt": rev}
+				out[fmt.Sprintf("p%d_issues", i)] = nodes()
+				out[fmt.Sprintf("p%d_comments", i)] = nodes()
+			}
+			return out, nil
+		}
 		return map[string]any{"project": map[string]any{"updatedAt": f.clock}, "issues": nodes(), "comments": nodes()}, nil
 	case strings.Contains(query, "project(id: $id)"):
 		id := str("id")
@@ -305,6 +330,16 @@ func (f *fakeLinearAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests++
+	if !f.rateLimitReset.IsZero() {
+		w.Header().Set("X-RateLimit-Requests-Limit", "2500")
+		w.Header().Set("X-RateLimit-Requests-Remaining", "0")
+		w.Header().Set("X-RateLimit-Requests-Reset", strconv.FormatInt(f.rateLimitReset.UnixMilli(), 10))
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"errors": []any{map[string]any{"message": "Rate limit exceeded", "extensions": map[string]any{"code": "RATELIMITED"}}},
+		})
+		return
+	}
 	for marker := range f.fail {
 		if strings.Contains(req.Query, marker) {
 			delete(f.fail, marker)
@@ -438,7 +473,11 @@ func newPlanRig(t *testing.T) *planRig {
 		if rig.key == "" {
 			return nil, linear.ErrNoAPIKey
 		}
-		return linear.NewClient(rig.key, linear.WithEndpoint(gql.URL))
+		return linear.NewClient(rig.key,
+			linear.WithEndpoint(gql.URL),
+			linear.WithRateLimitGovernor(srv.PlanGovernor()),
+			linear.WithClientClock(srv.now),
+		)
 	})
 	srv.plans.boundProject = func(_ context.Context, server string) (string, error) {
 		rig.tmux.mu.Lock()

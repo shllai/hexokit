@@ -172,6 +172,10 @@ type Settings struct {
 	// can execute concurrently across all workspaces on this host (1..16,
 	// default 3).
 	OperatorMaxConcurrentRuns int
+	// LinearOAuthClientID configures the OAuth 2.0 client_id used by
+	// `xk plan auth login` (for org-private Linear OAuth apps). Overridden by
+	// LINEAR_OAUTH_CLIENT_ID and --client-id.
+	LinearOAuthClientID string
 	// LogLevel is the daemon log verbosity: "info" or "debug". Read at serve
 	// startup (the LOG_LEVEL env escape wins when set), so a change applies on
 	// the next daemon restart.
@@ -236,7 +240,7 @@ const (
 // OperatorMergeModes is the closed set of operator.merge_mode values. It
 // mirrors operator.MergeModes (settings cannot import operator: tmux imports
 // settings), and a test pins the two together.
-var OperatorMergeModes = []string{"cherry-pick-ladder", "stacked-prs", "merge-auto"}
+var OperatorMergeModes = []string{"cherry-pick-ladder", "stacked-prs", "merge-auto", "integration-branch"}
 
 func validateOperatorMergeMode(value string) string {
 	for _, m := range OperatorMergeModes {
@@ -245,6 +249,23 @@ func validateOperatorMergeMode(value string) string {
 		}
 	}
 	return "operator.merge_mode must be one of: " + strings.Join(OperatorMergeModes, ", ")
+}
+
+const maxLinearOAuthClientIDLen = 128
+
+func validateLinearOAuthClientID(value string) string {
+	if value == "" {
+		return ""
+	}
+	if len(value) > maxLinearOAuthClientIDLen {
+		return fmt.Sprintf("linear.oauth_client_id must be at most %d characters", maxLinearOAuthClientIDLen)
+	}
+	for _, r := range value {
+		if r <= 0x20 || r == 0x7f {
+			return "linear.oauth_client_id must not contain whitespace or control characters"
+		}
+	}
+	return ""
 }
 
 // ConfigDirEnv is the test-isolation env var that relocates the config root.
@@ -832,6 +853,15 @@ var registry = []registryEntry{
 			s.OperatorMaxConcurrentRuns = n
 			return nil
 		},
+	},
+	{
+		key: "linear.oauth_client_id", kind: "string", def: "",
+		desc:     "Linear OAuth 2.0 application client_id used by `xk plan auth login` (for org-private Linear OAuth apps). Overridden by LINEAR_OAUTH_CLIENT_ID or --client-id.",
+		category: "connectivity", ui: false, live: true,
+		parse:     validatedQuoteTrimmedScalar(func(s *Settings) *string { return &s.LinearOAuthClientID }, validateLinearOAuthClientID),
+		serialize: quotedScalar("linear.oauth_client_id", func(s *Settings) *string { return &s.LinearOAuthClientID }),
+		read:      emptyableString(func(s *Settings) *string { return &s.LinearOAuthClientID }),
+		apply:     validatedScalar(func(s *Settings) *string { return &s.LinearOAuthClientID }, validateLinearOAuthClientID, ""),
 	},
 	{
 		key: "tmux_conf", kind: "path", def: "",

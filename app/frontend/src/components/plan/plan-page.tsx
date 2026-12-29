@@ -873,18 +873,29 @@ function PlanPageContent({ planId }: { planId: string }) {
                       )}
                     </div>
 
-                    <div
-                      data-testid="plan-capacity-pill"
-                      className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
-                        capFull
-                          ? "border-marker-ink text-marker-ink"
-                          : "border-border text-text-secondary"
-                      }`}
-                    >
-                      Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
-                      {reviewCap}
-                      {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
-                      {detail.plan_complete ? " · Plan Complete" : ""}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {detail.stale && (
+                        <span
+                          data-testid="plan-stale-badge"
+                          title={detail.stale_reason || "Linear API rate-limited; showing cached data"}
+                          className="shrink-0 whitespace-nowrap rounded border border-signal-yellow/60 bg-signal-yellow/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] text-signal-yellow"
+                        >
+                          ◷ Cached · rate-limited
+                        </span>
+                      )}
+                      <div
+                        data-testid="plan-capacity-pill"
+                        className={`shrink-0 whitespace-nowrap rounded border border-dashed bg-bg-inset px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-[-0.03em] ${
+                          capFull
+                            ? "border-marker-ink text-marker-ink"
+                            : "border-border text-text-secondary"
+                        }`}
+                      >
+                        Workers {counts.AI_RUNNING}/{MAX_WORKERS} · Review Cap {openReviewPRs}/
+                        {reviewCap}
+                        {detail.hitl_quiescent ? " · HITL Quiescent" : ""}
+                        {detail.plan_complete ? " · Plan Complete" : ""}
+                      </div>
                     </div>
                   </div>
 

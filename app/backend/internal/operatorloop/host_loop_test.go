@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -831,5 +832,77 @@ func TestHostLoopGCPreservesRestorableSnapshotAndDefersStartupPurge(t *testing.T
 	}
 	if len(st.Attempts) != 0 {
 		t.Fatalf("dismissed hexokit not purged after grace: %+v", st.Attempts)
+	}
+}
+
+func TestHostLoopPlanBatchProbeGatesQuiescentAndHonorsLocalWake(t *testing.T) {
+	r := newHostLoopRig(t)
+	r.seedState(func(*operator.State) {})
+
+	deps := r.baseDeps()
+	deps.ListServers = func(context.Context) ([]string, error) {
+		return []string{"ws-active", "ws-hitl", "ws-done"}, nil
+	}
+	deps.ListRunWindows = func(context.Context, string) ([]tmux.RunWindow, error) { return nil, nil }
+	deps.PlanProject = func(_ context.Context, srv string) (string, error) {
+		return map[string]string{
+			"ws-active": "slug-active",
+			"ws-hitl":   "slug-hitl",
+			"ws-done":   "slug-done",
+		}[srv], nil
+	}
+	deps.CheckHost = func(context.Context, string, []string, operator.CheckOptions) (operator.HostCheckResult, error) {
+		return operator.HostCheckResult{}, nil
+	}
+
+	var batchCalls [][]string
+	var lastForced map[string]bool
+	deps.PlanBatchProbe = func(_ context.Context, refs []string, forced map[string]bool) map[string]bool {
+		batchCalls = append(batchCalls, append([]string(nil), refs...))
+		lastForced = make(map[string]bool, len(forced))
+		for k, v := range forced {
+			lastForced[k] = v
+		}
+		return map[string]bool{
+			"slug-active": true,
+			"slug-hitl":   false,
+			"slug-done":   false,
+		}
+	}
+
+	var tickMu sync.Mutex
+	var ticked []string
+	deps.PlanTick = func(_ context.Context, srv, _ string) (bool, error) {
+		tickMu.Lock()
+		ticked = append(ticked, srv)
+		tickMu.Unlock()
+		return false, nil
+	}
+
+	hl := NewHostLoop(deps)
+
+	// Periodic pass: all 3 bound refs are passed in ONE PlanBatchProbe call,
+	// and only ws-active ticks while quiescent/completed plans are skipped.
+	hl.Step(context.Background())
+	if len(batchCalls) != 1 || len(batchCalls[0]) != 3 {
+		t.Fatalf("batchCalls = %v, want 1 call with 3 refs", batchCalls)
+	}
+	if !reflect.DeepEqual(ticked, []string{"ws-active"}) {
+		t.Fatalf("periodic ticked = %v, want [ws-active]", ticked)
+	}
+
+	// Local wake on ws-hitl: PlanBatchProbe sees forcedRefs["slug-hitl"]=true
+	// and HostLoop dispatches PlanTick for ws-hitl immediately!
+	ticked = nil
+	if err := operator.WriteHostWake(r.wakePath, "ws-hitl", "plan-answer:SHL-1", r.now); err != nil {
+		t.Fatal(err)
+	}
+	hl.Step(context.Background())
+	if !lastForced["slug-hitl"] {
+		t.Fatalf("expected slug-hitl forced on local wake, got forced=%v", lastForced)
+	}
+	sort.Strings(ticked)
+	if !reflect.DeepEqual(ticked, []string{"ws-active", "ws-hitl"}) {
+		t.Fatalf("woken ticked = %v, want [ws-active ws-hitl]", ticked)
 	}
 }

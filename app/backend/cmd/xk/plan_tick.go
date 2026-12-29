@@ -13,6 +13,7 @@ import (
 	"hexokit/internal/autopilot"
 	"hexokit/internal/fabconfig"
 	"hexokit/internal/hop"
+	"hexokit/internal/linear"
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/tmux"
@@ -117,9 +118,21 @@ func renderPlanTick(sink outputSink, res planmachine.TickResult) {
 }
 
 func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (planmachine.Env, error) {
-	client, err := planClient()
+	var clientOpts []linear.ClientOption
+	var hc *linear.HostCache
+	if daemonPlanCacheFn != nil {
+		hc = daemonPlanCacheFn()
+		if hc != nil {
+			clientOpts = append(clientOpts, linear.WithRateLimitGovernor(hc.Governor()))
+		}
+	}
+	client, err := planClientWithOptions(clientOpts...)
 	if err != nil {
 		return planmachine.Env{}, err
+	}
+	var linearClient planmachine.LinearClient = client
+	if hc != nil {
+		linearClient = linear.NewCachedClient(hc, client)
 	}
 	statePath, err := operator.HostStatePath()
 	if err != nil {
@@ -145,7 +158,7 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 
 	selfID := resolveLocalHostIdentity(ctx)
 	return planmachine.Env{
-		Linear:     client,
+		Linear:     linearClient,
 		Workspace:  server,
 		SelfHost:   selfID.ownerHostName(),
 		IsSelfHost: selfID.matchesOwnerHost,
@@ -247,17 +260,71 @@ func wakeWorkspacePlanLoop(server, reason string) {
 	_ = operator.WriteHostWake(wakePath, server, norm, time.Now().UTC())
 }
 
+// daemonPlanCacheFn, set by `xk serve`, returns the daemon's shared
+// *linear.HostCache so PlanTick, HostLoop, and planWatcher share cached
+// PlanGraphs, 45m TeamSchemas, batched probes, and RateLimitGovernor.
+// Nil in standalone CLI invocations (`xk plan tick`).
+var daemonPlanCacheFn func() *linear.HostCache
+
 // planTickChangedFn, set by `xk serve`, drops the daemon's cached plan and
 // tells clients to refetch after a tick wrote to Linear.
 var planTickChangedFn = func(slug string) {}
 
-// servePlanLinear builds the plan API's client from the key stored right now.
+// servePlanLinear builds the plan API's client from the currently stored
+// credentials (env, OAuth, or key file) wired to the host's shared governor.
 func servePlanLinear() (api.PlanLinear, error) {
-	client, err := planClient()
-	if err != nil {
-		return nil, err
+	var opts []linear.ClientOption
+	if daemonPlanCacheFn != nil {
+		if hc := daemonPlanCacheFn(); hc != nil {
+			opts = append(opts, linear.WithRateLimitGovernor(hc.Governor()))
+		}
 	}
-	return client, nil
+	return planClientWithOptions(opts...)
+}
+
+// batchProbeBoundPlans runs one batched aliased revision probe across all due
+// bound projects before HostLoop dispatches individual PlanTick passes, and
+// decides which bound plans need a PlanTick on this pass.
+func batchProbeBoundPlans(ctx context.Context, projectRefs []string, forcedRefs map[string]bool) map[string]bool {
+	shouldTick := make(map[string]bool, len(projectRefs))
+	if daemonPlanCacheFn == nil {
+		for _, ref := range projectRefs {
+			shouldTick[ref] = true
+		}
+		return shouldTick
+	}
+	hc := daemonPlanCacheFn()
+	if hc == nil {
+		for _, ref := range projectRefs {
+			shouldTick[ref] = true
+		}
+		return shouldTick
+	}
+	// Verify credentials exist before probing so an unconfigured host stays silent.
+	if _, err := servePlanLinear(); err != nil {
+		return shouldTick
+	}
+
+	normalizedForced := make(map[string]bool, len(forcedRefs))
+	for ref, v := range forcedRefs {
+		if v {
+			normalizedForced[linear.ExtractProjectSlug(ref)] = true
+		}
+	}
+	outcomes := hc.ProbeBatch(ctx, projectRefs, linear.ProbeBatchOptions{
+		ForceRefs: normalizedForced,
+	})
+	for _, ref := range projectRefs {
+		key := linear.ExtractProjectSlug(ref)
+		out := outcomes[key]
+		if out.Err != nil {
+			slog.Warn("plan machine batch probe failed", "project", ref, "err", out.Err)
+		}
+		if forcedRefs[ref] || normalizedForced[key] || out.Changed || out.Tier == linear.PollTierActive {
+			shouldTick[ref] = true
+		}
+	}
+	return shouldTick
 }
 
 // planTickGates holds one single-slot channel per workspace.

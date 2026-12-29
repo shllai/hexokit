@@ -331,7 +331,7 @@ func TestPlanWatcherReadsASlowProbeLater(t *testing.T) {
 	pass("first tab read", 1)
 	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: "SHL-2"})
 	pass("tab opened during the probe", 1)
-	probe := watch.probes[planSlug]
+	probe := watch.batchProbe
 	if probe == nil {
 		t.Fatal("the unanswered probe was dropped")
 	}

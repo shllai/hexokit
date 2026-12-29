@@ -1279,4 +1279,25 @@ describe("PlanPage", () => {
     await waitFor(() => expect(screen.getByTestId("mobile-plan-view")).toBeInTheDocument());
     expect(screen.queryByTestId("issue-inspector-resize-handle")).toBeNull();
   });
+
+  it("renders non-fatal stale rate-limited badge on desktop and mobile while keeping DAG usable", async () => {
+    const staleDetail: PlanDetail = {
+      ...sampleDetail(),
+      stale: true,
+      stale_reason: "Linear API rate-limited until 2026-12-29T12:05:00Z; showing cached data",
+      rate_limited_until: "2026-12-29T12:05:00Z",
+    };
+    mocks.getPlan.mockResolvedValue(staleDetail);
+
+    const desktop = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-stale-badge")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-stale-badge")).toHaveTextContent("Cached · rate-limited");
+    expect(screen.getByTestId("dag-canvas")).toBeInTheDocument();
+    desktop.unmount();
+
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-stale-badge")).toBeInTheDocument());
+    expect(screen.getByTestId("mobile-plan-stale-badge")).toHaveTextContent("Cached · rate-limited");
+  });
 });

@@ -3,6 +3,9 @@ package planmachine
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1780,4 +1783,89 @@ func TestTick_AutoReadyCompletedDraftPR(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestTick_IntegrationBranchDispatchesThroughRealAutopilotEnqueue(t *testing.T) {
+	// Verify merge_mode: integration-branch with base_branch passes
+	// autopilot.ResolveMode and real autopilot.Enqueue without "invalid --mode".
+	pol := linear.ProjectPolicy{
+		Authority:   linear.AuthorityDeliver,
+		MergeMode:   linear.MergeModeIntegrationBranch,
+		ReviewCap:   3,
+		DefaultRepo: "repo",
+		BaseBranch:  "feat/integration",
+	}
+	fl := newFakeLinear(pol, linear.Issue{
+		ID:             "i1",
+		Identifier:     "SHL-77",
+		Title:          "Implement feature on integration branch",
+		Kind:           linear.KindBuild,
+		Actor:          linear.ActorAI,
+		CanonicalState: linear.StateReady,
+	})
+
+	// Build a minimal real git repo with origin/feat/integration so
+	// autopilot.Enqueue validates repo + base branch for real.
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	repo := filepath.Join(root, "repo")
+	git := func(dir string, args ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git(root, "init", "--bare", "-b", "main", origin)
+	git(root, "init", "-b", "main", repo)
+	git(repo, "remote", "add", "origin", origin)
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(repo, "add", "README.md")
+	git(repo, "commit", "-m", "init")
+	git(repo, "push", "-u", "origin", "main")
+	git(repo, "push", "origin", "main:feat/integration")
+
+	statePath := filepath.Join(root, "state.yaml")
+	apEnv := autopilot.Env{
+		Server:    "ws",
+		StatePath: statePath,
+		Run:       autopilot.ExecRunner{},
+		DryRun:    true, // Validate full ResolveMode + buildAttempts + base check without spawning tmux.
+	}
+
+	var gotMode string
+	env := Env{
+		Linear:      fl,
+		Workspace:   "ws",
+		ResolveRepo: func(context.Context, string, string) (string, error) { return repo, nil },
+		HasFab:      func(string) bool { return false },
+		Enqueue: func(ctx context.Context, entries []autopilot.Entry, mode string) error {
+			gotMode = mode
+			_, err := autopilot.Enqueue(ctx, apEnv, entries, autopilot.QueueOptions{Mode: mode, ModeSet: mode != ""}, "")
+			return err
+		},
+	}
+
+	res, err := Tick(context.Background(), env, "abc", TickOptions{})
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if len(res.Warnings) > 0 {
+		t.Fatalf("unexpected warnings: %v", res.Warnings)
+	}
+	if gotMode != linear.MergeModeIntegrationBranch {
+		t.Fatalf("Enqueue mode = %q, want %q", gotMode, linear.MergeModeIntegrationBranch)
+	}
+	if fl.graph.Issues[0].CanonicalState != linear.StateInProgress {
+		t.Fatalf("issue state = %s, want In Progress", fl.graph.Issues[0].CanonicalState)
+	}
 }

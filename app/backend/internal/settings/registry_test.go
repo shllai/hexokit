@@ -20,7 +20,7 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 		"instance_name", "auto_name", PRNudgeKey, "cron_ticker", TelemetryEnabledKey, "announcements.whats_new", DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry",
 		"openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
-		"operator.merge_mode", "operator.max_concurrent_runs", "tmux_conf", "log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
+		"operator.merge_mode", "operator.max_concurrent_runs", "linear.oauth_client_id", "tmux_conf", "log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
 	}
 	if len(infos) != len(wantKeys) {
 		t.Fatalf("Registry() returned %d entries, want %d", len(infos), len(wantKeys))
@@ -56,8 +56,9 @@ func TestRegistry_orderAndMetadata(t *testing.T) {
 		{"tailscale.hostname", "string", "", "connectivity", true, true, nil},
 		{"tailscale.allow_tailnet_members", "bool", "false", "connectivity", true, true, nil},
 		{"tailscale.control_url", "string", "", "connectivity", true, true, nil},
-		{"operator.merge_mode", "enum", "cherry-pick-ladder", "behavior", true, true, []string{"cherry-pick-ladder", "stacked-prs", "merge-auto"}},
+		{"operator.merge_mode", "enum", "cherry-pick-ladder", "behavior", true, true, []string{"cherry-pick-ladder", "stacked-prs", "merge-auto", "integration-branch"}},
 		{"operator.max_concurrent_runs", "int", strconv.Itoa(DefaultOperatorMaxConcurrentRuns), "behavior", false, true, nil},
+		{"linear.oauth_client_id", "string", "", "connectivity", false, true, nil},
 		{"port", "port", strconv.Itoa(portpolicy.DaemonDefault), "connectivity", false, false, nil},
 		{"log_level", "enum", "info", "advanced", true, false, []string{"info", "debug"}},
 		{"server_colors", "map", "{}", "appearance", true, true, nil},

@@ -2,7 +2,9 @@ package api
 
 // plans_watch.go — the watcher that turns outside changes (tmux bindings and
 // tabs, PR status, edits made in Linear) into `plans` events. It keeps only
-// in-memory fingerprints and reads nothing while no state socket is connected.
+// in-memory fingerprints, reads nothing while no state socket is connected,
+// and delegates Linear revision probing to the host's shared HostCache.ProbeBatch
+// so HostLoop and SSE viewers share one adaptive, rate-limit-governed schedule.
 
 import (
 	"context"
@@ -20,8 +22,9 @@ import (
 
 const (
 	planWatchInterval = 10 * time.Second
-	// planProbeInterval is the least time between Linear probes of one plan.
-	planProbeInterval = 30 * time.Second
+	// planProbeInterval is the base retry/active interval aligned with
+	// linear.PollIntervalActive; per-plan intervals adapt via HostCache.ProbeBatch.
+	planProbeInterval = linear.PollIntervalActive
 	planPassTimeout   = 30 * time.Second
 	// planProbeWait is the longest a pass waits on Linear, which leaves the
 	// rest of it to the tab reads. planProbeTimeout bounds the probe itself,
@@ -30,15 +33,14 @@ const (
 	planProbeTimeout = 30 * time.Second
 )
 
-// planProbe is one Linear probe of a plan. g is set before done closes and
-// stays nil when the probe fails.
-type planProbe struct {
-	started time.Time
-	done    chan struct{}
-	g       *linear.PlanGraph
+// planBatchProbe tracks one in-flight batched Linear probe across due plans.
+type planBatchProbe struct {
+	started  time.Time
+	done     chan struct{}
+	outcomes map[string]linear.ProbeOutcome
 }
 
-func (p *planProbe) finished() bool {
+func (p *planBatchProbe) finished() bool {
 	select {
 	case <-p.done:
 		return true
@@ -70,12 +72,11 @@ type planWatcher struct {
 	probeWait     time.Duration
 
 	// mu serializes passes: the ticker and the PR change detector both run them.
-	mu       sync.Mutex
-	primed   bool
-	bindings map[string]string
-	marks    map[string]planMark
-	// probes holds, by project ref, each probe whose answer is not yet read.
-	probes map[string]*planProbe
+	mu         sync.Mutex
+	primed     bool
+	bindings   map[string]string
+	marks      map[string]planMark
+	batchProbe *planBatchProbe
 }
 
 func newPlanWatcher(s *Server) *planWatcher {
@@ -103,7 +104,7 @@ func (w *planWatcher) pass(parent context.Context) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.s.hasStateClients() {
-		w.primed, w.bindings, w.marks, w.probes = false, nil, nil, nil
+		w.primed, w.bindings, w.marks, w.batchProbe = false, nil, nil, nil
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, w.passTimeout)
@@ -128,10 +129,10 @@ func (w *planWatcher) pass(parent context.Context) {
 	differs := make(map[string]bool, len(byRef))
 	// Plans are probed before any tabs are read, so a tab opened while Linear
 	// answers is in the read this pass announces.
-	w.probePlans(parent, ctx, refs)
+	outcomes, probeStarted := w.probePlans(parent, ctx, refs)
 	for _, ref := range refs {
 		slices.Sort(byRef[ref])
-		marks[ref], differs[ref] = w.observeGraph(ref, byRef[ref], w.marks[ref])
+		marks[ref], differs[ref] = w.observeGraph(ref, byRef[ref], w.marks[ref], outcomes, probeStarted)
 	}
 	// All workspaces are read together: a hung one delays no other.
 	workspaces := slices.Sorted(maps.Keys(bindings))
@@ -160,55 +161,83 @@ func (w *planWatcher) pass(parent context.Context) {
 	}
 }
 
-// probePlans starts a probe of every plan due one, then waits at most
-// probeWait for those it started. One still running is read by a later pass, so
-// a slow Linear delays no tab read and loses no answer.
-func (w *planWatcher) probePlans(parent, ctx context.Context, refs []string) {
-	probes := make(map[string]*planProbe, len(refs))
-	var started []*planProbe
-	for _, ref := range refs {
-		p, last := w.probes[ref], w.marks[ref].probedAt
-		if p == nil && (last.IsZero() || w.s.now().Sub(last) >= w.probeInterval) {
-			p = w.startProbe(parent, ref)
-			started = append(started, p)
+// probePlans runs one batched HostCache.ProbeBatch for all eligible bound
+// plans, waiting at most probeWait so a slow Linear response never delays tab
+// reads. Plans already probed recently by HostLoop are skipped by HostCache
+// with zero Linear HTTP calls while still surfacing their cached PlanGraph.
+func (w *planWatcher) probePlans(parent, ctx context.Context, refs []string) (map[string]linear.ProbeOutcome, time.Time) {
+	if len(refs) == 0 {
+		return nil, time.Time{}
+	}
+	if w.batchProbe == nil {
+		now := w.s.now()
+		var toProbe []string
+		force := map[string]bool{}
+		for _, ref := range refs {
+			prev := w.marks[ref]
+			if prev.graph == "" && !prev.probedAt.IsZero() && now.Sub(prev.probedAt) < w.probeInterval {
+				// Cold-cache failure backoff: wait probeInterval before retrying.
+				continue
+			}
+			toProbe = append(toProbe, ref)
+			// First observation after clients connect probes once so edits
+			// made in Linear while cached are surfaced immediately.
+			if prev.probedAt.IsZero() {
+				force[ref] = true
+			}
 		}
-		if p != nil {
-			probes[ref] = p
+		if len(toProbe) > 0 {
+			w.batchProbe = w.startBatchProbe(parent, toProbe, force)
 		}
 	}
-	w.probes = probes
+	p := w.batchProbe
+	if p == nil {
+		return nil, time.Time{}
+	}
 
-	wait := time.NewTimer(w.probeWait)
-	defer wait.Stop()
-	for _, p := range started {
+	if !p.finished() {
+		wait := time.NewTimer(w.probeWait)
+		defer wait.Stop()
 		select {
 		case <-p.done:
 		case <-wait.C:
-			return
+			return nil, p.started
 		case <-ctx.Done():
-			return
+			return nil, p.started
 		}
 	}
+	w.batchProbe = nil
+	return p.outcomes, p.started
 }
 
-// startProbe probes under the daemon's context rather than the pass's, so an
-// answer slower than the pass still arrives.
-func (w *planWatcher) startProbe(parent context.Context, ref string) *planProbe {
-	p := &planProbe{started: w.s.now(), done: make(chan struct{})}
+func (w *planWatcher) startBatchProbe(parent context.Context, refs []string, force map[string]bool) *planBatchProbe {
+	p := &planBatchProbe{started: w.s.now(), done: make(chan struct{})}
 	go func() {
 		defer close(p.done)
 		ctx, cancel := context.WithTimeout(parent, planProbeTimeout)
 		defer cancel()
-		p.g = w.probe(ctx, ref)
+		if _, err := w.s.planClient(); err != nil {
+			return
+		}
+		opts := linear.ProbeBatchOptions{ForceRefs: force}
+		if w.probeInterval > 0 && w.probeInterval != planProbeInterval {
+			opts.MinIntervalOverride = w.probeInterval
+		}
+		out := w.s.planCache().ProbeBatch(ctx, refs, opts)
+		for ref, res := range out {
+			if res.Err != nil {
+				w.s.logger.Warn("plan probe failed", "project", ref, "err", res.Err)
+			}
+		}
+		p.outcomes = out
 	}()
 	return p
 }
 
-// observeGraph starts a plan's mark from prev, reads its probe if one has
-// answered, and says whether the graph or the set of workspaces differs. The
-// first successful read of the graph is a difference; a failed one keeps what
-// was last read.
-func (w *planWatcher) observeGraph(ref string, workspaces []string, prev planMark) (planMark, bool) {
+// observeGraph starts a plan's mark from prev, reads its batched probe outcome
+// (or cached graph when skipped by shared cadence), and says whether the graph
+// or the set of workspaces differs.
+func (w *planWatcher) observeGraph(ref string, workspaces []string, prev planMark, outcomes map[string]linear.ProbeOutcome, probeStarted time.Time) (planMark, bool) {
 	mark := prev
 	if mark.slug == "" {
 		mark.slug = ref
@@ -216,14 +245,16 @@ func (w *planWatcher) observeGraph(ref string, workspaces []string, prev planMar
 	mark.workspaces = strings.Join(workspaces, ",")
 	differs := prev.workspaces != "" && prev.workspaces != mark.workspaces
 
-	if p := w.probes[ref]; p != nil {
-		mark.probedAt = p.started
-		if p.finished() {
-			delete(w.probes, ref)
-			if g := p.g; g != nil {
-				mark.slug, mark.graph, mark.kinds = g.Project.SlugID, graphFingerprint(g), issueKinds(g)
-				differs = differs || prev.graph != mark.graph
-			}
+	if !probeStarted.IsZero() && prev.probedAt.IsZero() {
+		mark.probedAt = probeStarted
+	}
+	if out, ok := outcomes[ref]; ok {
+		if out.Probed {
+			mark.probedAt = probeStarted
+		}
+		if out.Err == nil && out.Graph != nil {
+			mark.slug, mark.graph, mark.kinds = out.Graph.Project.SlugID, graphFingerprint(out.Graph), issueKinds(out.Graph)
+			differs = differs || prev.graph != mark.graph
 		}
 	}
 	return mark, differs
@@ -261,18 +292,6 @@ func (w *planWatcher) observeTabs(mark *planMark, prev planMark, workspaces []st
 	return differs
 }
 
-func (w *planWatcher) probe(ctx context.Context, ref string) *linear.PlanGraph {
-	if _, err := w.s.planClient(); err != nil {
-		return nil
-	}
-	g, _, err := w.s.planCache().FetchIfChanged(ctx, ref)
-	if err != nil {
-		w.s.logger.Warn("plan probe failed", "project", ref, "err", err)
-		return nil
-	}
-	return g
-}
-
 // localFingerprint covers the plan tabs and the PR overlay of every issue.
 func (w *planWatcher) localFingerprint(tabs map[string][]planTab, kinds map[string]string) (string, bool) {
 	var snapshot map[string]prstatus.PRStatus
@@ -307,7 +326,8 @@ func graphFingerprint(g *linear.PlanGraph) string {
 	out, err := json.Marshal(struct {
 		Project linear.Project
 		Issues  []linear.Issue
-	}{g.Project, g.Issues})
+		Stale   bool
+	}{g.Project, g.Issues, g.Stale})
 	if err != nil {
 		return ""
 	}

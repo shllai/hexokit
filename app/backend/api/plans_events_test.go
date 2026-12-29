@@ -19,6 +19,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"hexokit/internal/linear"
 	"hexokit/internal/prstatus"
 	"hexokit/internal/sessions"
 	"hexokit/internal/tmux"
@@ -503,5 +504,119 @@ func TestPlanWatcherRunsUntilCancelled(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("watcher did not stop")
+	}
+}
+
+func TestPlanWatcherBatchesMultiPlanProbesAndSharesHostCacheSchedule(t *testing.T) {
+	rig := newPlanRig(t)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	rig.srv.nowFn = func() time.Time { return now }
+
+	// Bind two additional active plans alongside planSlug (3 bound plans total).
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id: "proj-2", slugID: "bbbb2222bbbb", name: "Plan Two", state: "started",
+			url: "https://linear.app/x/project/p-bbbb2222bbbb", updatedAt: now,
+			issues: []*fakeIssue{{key: "SHL-21", title: "Active two", kind: "build", state: "In Progress"}},
+		},
+		{
+			id: "proj-3", slugID: "cccc3333cccc", name: "Plan Three", state: "started",
+			url: "https://linear.app/x/project/p-cccc3333cccc", updatedAt: now,
+			issues: []*fakeIssue{{key: "SHL-31", title: "Active three", kind: "build", state: "In Progress"}},
+		},
+	}
+	rig.tmux.bindings["work2"] = "bbbb2222bbbb"
+	rig.tmux.bindings["work3"] = "cccc3333cccc"
+	rig.srv.plans.listServers = func(context.Context) ([]string, error) {
+		return []string{"work", "work2", "work3"}, nil
+	}
+
+	sock := dialPlanSocket(t, rig)
+	watch := newPlanWatcher(rig.srv)
+
+	// Warm-up pass observes all 3 plans.
+	watch.pass(context.Background())
+	sock.expect(planSlug, "bbbb2222bbbb", "cccc3333cccc")
+
+	// Advance past active cadence: all 3 bound plans are probed in ONE aliased HTTP call.
+	now = now.Add(planProbeInterval)
+	_, _, before := rig.linear.snapshot()
+	watch.pass(context.Background())
+	_, _, after := rig.linear.snapshot()
+	if after-before != 1 {
+		t.Fatalf("expected 1 batched Linear probe for 3 bound plans, got %d requests", after-before)
+	}
+	sock.expectSilence()
+
+	// Advance another interval and run HostLoop's shared HostCache.ProbeBatch first:
+	// planWatcher must reuse the shared probe timestamp and make 0 additional Linear calls!
+	now = now.Add(planProbeInterval)
+	_, _, beforeHost := rig.linear.snapshot()
+	rig.srv.PlanCache().ProbeBatch(context.Background(), []string{planSlug, "bbbb2222bbbb", "cccc3333cccc"}, linear.ProbeBatchOptions{})
+	_, _, afterHost := rig.linear.snapshot()
+	if afterHost-beforeHost != 1 {
+		t.Fatalf("HostLoop ProbeBatch expected 1 request, got %d", afterHost-beforeHost)
+	}
+	watch.pass(context.Background())
+	_, _, afterWatch := rig.linear.snapshot()
+	if afterWatch != afterHost {
+		t.Fatalf("planWatcher duplicated probe after HostLoop: %d -> %d", afterHost, afterWatch)
+	}
+}
+
+func TestPlanRoutes_StaleWhileErrorOnRateLimitAnd429OnWrites(t *testing.T) {
+	rig := newPlanRig(t)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	rig.srv.nowFn = func() time.Time { return now }
+
+	// Warm the cache with a healthy read.
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK || detail["stale"] != nil {
+		t.Fatalf("initial GET = %d, stale=%v", code, detail["stale"])
+	}
+
+	// Expire cache TTL and trigger Linear HTTP 429 with future reset.
+	now = now.Add(2 * time.Minute)
+	resetAt := now.Add(5 * time.Minute)
+	rig.linear.mu.Lock()
+	rig.linear.rateLimitReset = resetAt
+	rig.linear.mu.Unlock()
+
+	// GET /api/plans/{id} returns 200 with cached issues + stale metadata instead of failing.
+	code, staleDetail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("stale GET detail = %d %v, want 200", code, staleDetail)
+	}
+	if staleDetail["stale"] != true || staleDetail["stale_reason"] == "" || staleDetail["rate_limited_until"] == nil {
+		t.Fatalf("missing stale metadata on detail: %+v", staleDetail)
+	}
+	if issues, _ := staleDetail["issues"].([]any); len(issues) == 0 {
+		t.Fatalf("stale detail lost cached issues: %+v", staleDetail)
+	}
+
+	// GET /api/plans returns 200 with cached row counts + stale: true and NO error.
+	code, list := rig.do(t, http.MethodGet, "/api/plans", "")
+	if code != http.StatusOK {
+		t.Fatalf("stale GET list = %d %v, want 200", code, list)
+	}
+	rows, _ := list["plans"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %v", rows)
+	}
+	row := rows[0].(map[string]any)
+	if row["error"] != nil && row["error"] != "" {
+		t.Fatalf("stale list row should not have error: %+v", row)
+	}
+	if row["stale"] != true || row["counts"] == nil {
+		t.Fatalf("stale list row missing stale/counts: %+v", row)
+	}
+
+	// Writes MUST NOT serve stale data: POST .../answer returns HTTP 429.
+	req := httptest.NewRequest(http.MethodPost, answerPath, strings.NewReader(`{"result":"WebGL."}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	rig.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("write during 429 = %d %s, want 429", rec.Code, rec.Body.String())
 	}
 }

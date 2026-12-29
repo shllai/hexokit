@@ -114,6 +114,13 @@ function PlanCardContent({
             {" · "}
             <span className="text-signal-red">{plan.error}</span>
           </>
+        ) : plan.stale ? (
+          <>
+            {" · "}
+            <span data-testid="plan-flyout-stale" className="text-signal-yellow">
+              {plan.stale_reason || "Cached data (Linear rate-limited)"}
+            </span>
+          </>
         ) : null}
       </span>
       <CardActionList>
@@ -399,6 +406,18 @@ function PlanRowItem({
               <span>Bind</span>
               <span aria-hidden="true">▾</span>
             </button>
+          )}
+
+          {plan.stale && !plan.error && (
+            <span
+              data-testid={`sidebar-plan-stale-${plan.slug_id}`}
+              role="img"
+              aria-label={plan.stale_reason || "Cached plan data (Linear rate-limited)"}
+              title={plan.stale_reason || "Cached plan data (Linear rate-limited)"}
+              className="shrink-0 px-0.5 text-[10px] font-mono leading-none text-signal-yellow"
+            >
+              ◷
+            </span>
           )}
 
           {needsYou > 0 ? (

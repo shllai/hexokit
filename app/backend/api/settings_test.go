@@ -78,7 +78,7 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 		"instance_color", "ssh_host", "port",
 		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
-		"operator.merge_mode", "operator.max_concurrent_runs", "tmux_conf",
+		"operator.merge_mode", "operator.max_concurrent_runs", "linear.oauth_client_id", "tmux_conf",
 		"log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
 	}
 	if len(entries) != len(wantKeys) {
@@ -135,8 +135,8 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 	if got := byKey["gui.enabled"].Value; got != false {
 		t.Errorf("gui.enabled.value = %v, want false", got)
 	}
-	if e := byKey["operator.merge_mode"]; e.Kind != "enum" || e.Default != "cherry-pick-ladder" || e.Value != "cherry-pick-ladder" || !e.UI || len(e.Options) != 3 {
-		t.Errorf("operator.merge_mode entry = %+v, want a UI enum defaulting to cherry-pick-ladder with 3 options", e)
+	if e := byKey["operator.merge_mode"]; e.Kind != "enum" || e.Default != "cherry-pick-ladder" || e.Value != "cherry-pick-ladder" || !e.UI || len(e.Options) != 4 {
+		t.Errorf("operator.merge_mode entry = %+v, want a UI enum defaulting to cherry-pick-ladder with 4 options", e)
 	}
 	if got := byKey["log_level"].Value; got != "info" {
 		t.Errorf("log_level.value = %v, want %q", got, "info")
@@ -197,7 +197,7 @@ func TestGetSettings_enumOptionsWireShape(t *testing.T) {
 	}
 
 	wantOptions := map[string][]any{
-		"operator.merge_mode": {"cherry-pick-ladder", "stacked-prs", "merge-auto"},
+		"operator.merge_mode": {"cherry-pick-ladder", "stacked-prs", "merge-auto", "integration-branch"},
 		"log_level":           {"info", "debug"},
 	}
 	for key, want := range wantOptions {

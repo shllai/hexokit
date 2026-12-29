@@ -54,7 +54,8 @@ type HostLoopDeps struct {
 	ListServers       func(ctx context.Context) ([]string, error)
 	ListRunWindows    func(ctx context.Context, server string) ([]tmux.RunWindow, error)
 	ListWindows       func(ctx context.Context, server string) ([]tmux.WindowInfo, error)
-	PlanProject       func(ctx context.Context, server string) (string, error)
+	PlanProject                  func(ctx context.Context, server string) (string, error)
+	PlanBatchProbe               func(ctx context.Context, projectRefs []string, forcedRefs map[string]bool) map[string]bool
 	PlanTick                     func(ctx context.Context, server, reason string) (bool, error)
 	AutopilotStep                func(ctx context.Context, server string) (*PassRecord, error)
 	HasRestorableSnapshot        func(workspace string) bool
@@ -551,19 +552,32 @@ func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, 
 	}
 
 	type detJob struct {
-		ws     string
-		bound  bool
-		reason string
+		ws      string
+		bound   bool
+		project string
+		reason  string
 	}
 	var jobs []detJob
+	var boundRefs []string
+	boundRefSeen := map[string]bool{}
+	forcedRefs := map[string]bool{}
 	for _, ws := range liveWorkspaces {
 		var project string
 		if h.deps.PlanProject != nil {
 			project, _ = h.deps.PlanProject(ctx, ws)
 		}
-		if strings.TrimSpace(project) != "" {
+		project = strings.TrimSpace(project)
+		if project != "" {
 			if h.deps.PlanTick != nil {
-				jobs = append(jobs, detJob{ws: ws, bound: true, reason: h.pendingWakes[ws].Reason})
+				reason := h.pendingWakes[ws].Reason
+				jobs = append(jobs, detJob{ws: ws, bound: true, project: project, reason: reason})
+				if !boundRefSeen[project] {
+					boundRefSeen[project] = true
+					boundRefs = append(boundRefs, project)
+				}
+				if reason != "" && reason != "clock" {
+					forcedRefs[project] = true
+				}
 			}
 			continue
 		}
@@ -573,6 +587,20 @@ func (h *HostLoop) runDeterministicPhase(ctx context.Context, statePath string, 
 	}
 	if len(jobs) == 0 {
 		return nil
+	}
+
+	if h.deps.PlanBatchProbe != nil && len(boundRefs) > 0 {
+		shouldTick := h.deps.PlanBatchProbe(ctx, boundRefs, forcedRefs)
+		filtered := make([]detJob, 0, len(jobs))
+		for _, j := range jobs {
+			if !j.bound || forcedRefs[j.project] || shouldTick[j.project] {
+				filtered = append(filtered, j)
+			}
+		}
+		jobs = filtered
+		if len(jobs) == 0 {
+			return nil
+		}
 	}
 
 	results := make(map[string]*PassRecord)

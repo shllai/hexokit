@@ -119,7 +119,7 @@ func boolPtrCopy(p *bool) *bool {
 
 func defaultStackStrategyForMode(mode string) StackStrategy {
 	switch mode {
-	case operator.MergeModeMergeAuto:
+	case operator.MergeModeMergeAuto, operator.MergeModeIntegrationBranch:
 		return StackStrategyNone
 	case operator.MergeModeStackedPRs:
 		return StackStrategyStacked

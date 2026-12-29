@@ -131,6 +131,14 @@ func LinearKeyPath() (string, error) {
 	return stateLeaf("linear-key")
 }
 
+// LinearOAuthPath is the 0600 JSON credential file for Linear OAuth 2.0
+// Bearer tokens (written by `xk plan auth login` and refreshed automatically).
+// Lives in the state home rather than ~/.config so secrets never leak into
+// dotfiles repositories (Constitution II).
+func LinearOAuthPath() (string, error) {
+	return stateLeaf("linear-oauth.json")
+}
+
 // HomeSeededPath is the one-time marker written once fresh-install `home`
 // workspace seeding has been evaluated (either seeded on a brand-new install
 // or skipped because workspaces/snapshots already existed).
