@@ -145,17 +145,11 @@ func choosePauseUntil(now, resetAt time.Time, hasReset bool, retryAfter time.Tim
 }
 
 func rateLimitBackoff(consecutive int) time.Duration {
-	if consecutive <= 1 {
-		return initialRateLimitCooldown
-	}
 	cooldown := initialRateLimitCooldown
 	for i := 1; i < consecutive && cooldown < maxRateLimitCooldown; i++ {
 		cooldown *= 2
 	}
-	if cooldown > maxRateLimitCooldown {
-		return maxRateLimitCooldown
-	}
-	return cooldown
+	return min(cooldown, maxRateLimitCooldown)
 }
 
 // IsPaused reports whether background Linear polling should pause and the time

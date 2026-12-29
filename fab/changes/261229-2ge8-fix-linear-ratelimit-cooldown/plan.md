@@ -66,47 +66,51 @@
 ### Phase 1: Core Implementation
 
 - [x] T001 Update `app/backend/internal/linear/ratelimit.go` and `app/backend/internal/linear/client.go` to cap `choosePauseUntil` with `initialRateLimitCooldown` (`30s`) / `maxRateLimitCooldown` (`2m`), `Retry-After` preference (capped at `2m`), `30s → 60s → 2m` consecutive backoff, preserved `ResetAt` window tracking, and immediate `PausedUntil` + backoff clearing on healthy responses in `ObserveResponse` <!-- R1 --> <!-- R2 -->
-- [x] T002 Update `app/backend/internal/linear/cache.go` to extract `getGraph(ctx, idOrSlug, bypassPause bool)` so `GetGraph` preserves pause short-circuiting while `RefreshGraph` bypasses `IsPaused` and probes Linear directly <!-- R3 -->
+- [x] T002 Update `app/backend/internal/linear/cache.go` to extract `getGraph(ctx, idOrSlug, bypassPause bool)` so `GetGraph` preserves pause short-circuiting while `RefreshGraph` bypasses `IsPaused` and probes Linear directly <!-- R3 --> <!-- rework: extract refreshGraph(ctx, idOrSlug, bypassPause) so FetchIfChanged and ProbeBatch pass false and honor mid-batch/post-probe pause -->
 
 ### Phase 2: Tests & Verification
 
 - [x] T003 [P] Update and expand `app/backend/internal/linear/ratelimit_test.go` covering 60m `X-RateLimit-Requests-Reset` capping to `<= maxRateLimitCooldown`, backoff progression (`30s → 60s → 2m`), `Retry-After` preference and 2m cap, short reset preservation, `ResetAt` low-budget preservation, and immediate unpause + backoff reset on healthy 200 responses <!-- R1 --> <!-- R2 -->
-- [x] T004 [P] Update and expand `app/backend/internal/linear/cache_test.go` and `app/backend/api/plans_events_test.go` covering bounded stale-while-error cooldown, `RefreshGraph` bypassing `IsPaused` (200 immediate recovery + 429 cooldown refresh), and `POST /api/plans/{id}/refresh` recovery while paused against mock `httptest.Server` <!-- R3 -->
-- [x] T005 Run `just test-backend` and `just lint` and confirm all backend tests and linters pass <!-- R1 --> <!-- R2 --> <!-- R3 -->
+- [x] T004 [P] Update and expand `app/backend/internal/linear/cache_test.go` and `app/backend/api/plans_events_test.go` covering bounded stale-while-error cooldown, `RefreshGraph` bypassing `IsPaused` (200 immediate recovery + 429 cooldown refresh), and `POST /api/plans/{id}/refresh` recovery while paused against mock `httptest.Server` <!-- R3 --> <!-- rework: add unit tests for ProbeBatch/FetchIfChanged mid-batch pause enforcement and cold-cache RefreshGraph 429 -->
+- [x] T005 Run `just test-backend` and `just lint` and confirm all backend tests and linters pass <!-- R1 --> <!-- R2 --> <!-- R3 --> <!-- rework: re-verify after rework -->
 
 ## Acceptance
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `choosePauseUntil` caps pause durations at `maxRateLimitCooldown` (`2m`), prefers `Retry-After` (capped at `2m`), applies `30s → 60s → 2m` backoff across consecutive rate-limit responses, honors shorter future `X-RateLimit-Requests-Reset` values, and keeps `State().ResetAt` tracking Linear's full reset window separately
-- [ ] A-002 R2: `ObserveResponse` immediately clears `PausedUntil` and resets the consecutive rate-limit backoff counter on any `< 400` response with positive or absent remaining quota, even while `now < PausedUntil`
-- [ ] A-003 R3: `HostCache.RefreshGraph` bypasses `governor.IsPaused(now)` so manual refresh (`POST /api/plans/{id}/refresh`) probes Linear directly, immediately unpausing and returning fresh data on `200` and refreshing the short cooldown with stale-while-error on `429`
+- [x] A-001 R1: `choosePauseUntil` caps pause durations at `maxRateLimitCooldown` (`2m`), prefers `Retry-After` (capped at `2m`), applies `30s → 60s → 2m` backoff across consecutive rate-limit responses, honors shorter future `X-RateLimit-Requests-Reset` values, and keeps `State().ResetAt` tracking Linear's full reset window separately
+- [x] A-002 R2: `ObserveResponse` immediately clears `PausedUntil` and resets the consecutive rate-limit backoff counter on any `< 400` response with positive or absent remaining quota, even while `now < PausedUntil`
+- [x] A-003 R3: `HostCache.RefreshGraph` bypasses `governor.IsPaused(now)` so manual refresh (`POST /api/plans/{id}/refresh`) probes Linear directly, immediately unpausing and returning fresh data on `200` and refreshing the short cooldown with stale-while-error on `429`
 
 ### Behavioral Correctness
 
-- [ ] A-004 R1: A 60-minute `X-RateLimit-Requests-Reset` header no longer locks `HostCache` into stale mode for an hour; `PausedUntil` and `RateLimitError.ResetAt` stay `<= maxRateLimitCooldown` (`2m`) while `IsLowBudget` still respects the 60-minute `ResetAt` window
-- [ ] A-005 R3: Background reads (`GetGraph`, `FetchIfChanged`, `ProbeBatch`, `ListProjects`, `GetTeamSchema`) still honor `IsPaused(now)` and serve `lastGood` stale-while-error without hitting Linear during an active cooldown
+- [x] A-004 R1: A 60-minute `X-RateLimit-Requests-Reset` header no longer locks `HostCache` into stale mode for an hour; `PausedUntil` and `RateLimitError.ResetAt` stay `<= maxRateLimitCooldown` (`2m`) while `IsLowBudget` still respects the 60-minute `ResetAt` window
+- [x] A-005 R3: Background reads (`GetGraph`, `FetchIfChanged`, `ProbeBatch`, `ListProjects`, `GetTeamSchema`) still honor `IsPaused(now)` and serve `lastGood` stale-while-error without hitting Linear during an active cooldown
 
 ### Scenario Coverage
 
-- [ ] A-006 R1: Unit tests in `app/backend/internal/linear/ratelimit_test.go` verify 60m reset capping, `30s → 60s → 2m` backoff, `Retry-After` preference/cap, short reset handling, and `IsLowBudget` after cooldown expiry
-- [ ] A-007 R2: Unit tests in `app/backend/internal/linear/ratelimit_test.go` verify healthy `200` responses (with `remaining > 0` and with absent remaining header) immediately clear active `PausedUntil` and reset backoff, while `500` and `remaining == 0` do not unpause
-- [ ] A-008 R3: Unit and API mock-server tests in `app/backend/internal/linear/cache_test.go` and `app/backend/api/plans_events_test.go` verify `RefreshGraph` and `POST /api/plans/{id}/refresh` probe Linear while paused, recover immediately on `200`, and refresh cooldown + serve stale on `429`
+- [x] A-006 R1: Unit tests in `app/backend/internal/linear/ratelimit_test.go` verify 60m reset capping, `30s → 60s → 2m` backoff, `Retry-After` preference/cap, short reset handling, and `IsLowBudget` after cooldown expiry
+- [x] A-007 R2: Unit tests in `app/backend/internal/linear/ratelimit_test.go` verify healthy `200` responses (with `remaining > 0` and with absent remaining header) immediately clear active `PausedUntil` and reset backoff, while `500` and `remaining == 0` do not unpause
+- [x] A-008 R3: Unit and API mock-server tests in `app/backend/internal/linear/cache_test.go` and `app/backend/api/plans_events_test.go` verify `RefreshGraph` and `POST /api/plans/{id}/refresh` probe Linear while paused, recover immediately on `200`, and refresh cooldown + serve stale on `429`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-009 R1: Nil-governor `Client.do` fallback uses bounded `choosePauseUntil` (`consecutive = 1`) and cold-cache `RefreshGraph` on `429` still returns `*RateLimitError` with bounded `ResetAt` without panicking or leaking secrets
+- [x] A-009 R1: Nil-governor `Client.do` fallback uses bounded `choosePauseUntil` (`consecutive = 1`) and cold-cache `RefreshGraph` on `429` still returns `*RateLimitError` with bounded `ResetAt` without panicking or leaking secrets
 
 ### Code Quality
 
-- [ ] A-010 Pattern consistency: New constants, helper functions, and tests follow `app/backend/internal/linear/` naming, locking, and mock-server conventions, with comments stating invariants rather than narrating lines
-- [ ] A-011 No unnecessary duplication: `GetGraph` and `RefreshGraph` share a single `getGraph(ctx, idOrSlug, bypassPause)` implementation without duplicating singleflight or cache-store logic
-- [ ] A-012 Verification: `just test-backend` and `just lint` pass cleanly with zero live Linear API calls
+- [x] A-010 Pattern consistency: New constants, helper functions, and tests follow `app/backend/internal/linear/` naming, locking, and mock-server conventions, with comments stating invariants rather than narrating lines
+- [x] A-011 No unnecessary duplication: `GetGraph` and `RefreshGraph` share a single `getGraph(ctx, idOrSlug, bypassPause)` implementation without duplicating singleflight or cache-store logic
+- [x] A-012 Verification: `just test-backend` and `just lint` pass cleanly with zero live Linear API calls
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+None — this change replaces the unbounded reset pause with bounded cooldown and adds a pause-bypass path on manual `RefreshGraph` without making other existing code redundant.
 
 ## Assumptions
 

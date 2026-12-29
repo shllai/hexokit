@@ -419,7 +419,7 @@ func (hc *HostCache) FetchIfChanged(ctx context.Context, idOrSlug string) (*Plan
 	}
 
 	if !ok || entry.graph == nil || entry.graph.Project.ID == "" {
-		g, err := hc.RefreshGraph(ctx, key)
+		g, err := hc.refreshGraph(ctx, key, false)
 		return g, err == nil && g != nil && !g.Stale, err
 	}
 
@@ -442,7 +442,7 @@ func (hc *HostCache) FetchIfChanged(ctx context.Context, idOrSlug string) (*Plan
 		hc.mu.Unlock()
 		return cloneGraph(entry.graph), false, nil
 	}
-	g, err := hc.RefreshGraph(ctx, key)
+	g, err := hc.refreshGraph(ctx, key, false)
 	if err != nil {
 		return g, false, err
 	}
@@ -594,7 +594,7 @@ func (hc *HostCache) ProbeBatch(ctx context.Context, refs []string, opts ProbeBa
 					}
 					continue
 				}
-				g, rErr := hc.RefreshGraph(ctx, d.ref)
+				g, rErr := hc.refreshGraph(ctx, d.ref, false)
 				if rErr != nil {
 					outcomes[d.ref] = ProbeOutcome{
 						Graph:  cloneGraph(d.graph),
@@ -677,8 +677,12 @@ func GraphRevision(g *PlanGraph) time.Time {
 // as Linear's leaky bucket has refilled. On 429/RATELIMITED it refreshes the
 // bounded cooldown and falls back to the lastGood snapshot stale-while-error.
 func (hc *HostCache) RefreshGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error) {
+	return hc.refreshGraph(ctx, idOrSlug, true)
+}
+
+func (hc *HostCache) refreshGraph(ctx context.Context, idOrSlug string, bypassPause bool) (*PlanGraph, error) {
 	hc.InvalidateGraph(idOrSlug)
-	return hc.getGraph(ctx, idOrSlug, true)
+	return hc.getGraph(ctx, idOrSlug, bypassPause)
 }
 
 // InvalidateGraph drops any cached PlanGraph for idOrSlug and detaches any
