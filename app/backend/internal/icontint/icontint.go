@@ -161,28 +161,32 @@ func TintPNG(stock []byte, hex string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// logoGrayFills are the five grayscale fill values of the canonical logo SVG
-// (app/frontend/public/icon.svg / generated-icons/favicon.svg), lowercase as
-// written in the file.
-var logoGrayFills = []string{"#b4b4b4", "#2a2a2a", "#888888", "#737373", "#545454"}
+// logoGrayFills are the eight grayscale fill values shared across the stock
+// (app/frontend/public/icon.svg) and Grid (app/frontend/public/icon-grid.svg)
+// canonical logo SVGs, lowercase as written in those files.
+var logoGrayFills = []string{
+	"#b4b4b4", "#2a2a2a", "#888888", "#737373", "#545454",
+	"#b0b0b0", "#969696", "#747474",
+}
 
-// TintSVG replaces the logo SVG's five grayscale fills with the colorize-ramp
-// hexes the PNG treatment produces for the same luminance values, so browser
-// tabs match the Dock. Pure string substitution on the SVG text; pure function
-// of (stock, hex) — safe to memoize.
+// TintSVG replaces every canonical logo grayscale fill with the colorize-ramp
+// hex the PNG treatment produces for the same luminance value, so browser tabs
+// match the Dock. Uses a single-pass strings.NewReplacer so a tinted output hex
+// can never be re-matched by another grayscale entry. Pure function of
+// (stock, hex) — safe to memoize.
 func TintSVG(stock []byte, hex string) ([]byte, error) {
 	accent, err := parseHex(hex)
 	if err != nil {
 		return nil, err
 	}
-	text := string(stock)
+	pairs := make([]string, 0, len(logoGrayFills)*2)
 	for _, gray := range logoGrayFills {
 		g, err := parseHex(gray)
 		if err != nil { // unreachable: logoGrayFills are literals
 			return nil, err
 		}
 		r, gg, b := tintPixel(g.r, g.g, g.b, accent)
-		text = strings.ReplaceAll(text, gray, fmt.Sprintf("#%02x%02x%02x", r, gg, b))
+		pairs = append(pairs, gray, fmt.Sprintf("#%02x%02x%02x", r, gg, b))
 	}
-	return []byte(text), nil
+	return []byte(strings.NewReplacer(pairs...).Replace(string(stock))), nil
 }

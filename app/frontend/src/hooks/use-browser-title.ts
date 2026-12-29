@@ -1,9 +1,12 @@
 import { useEffect } from "react";
+import type { BuildChannel } from "@/api/client";
+import { useBuildChannel } from "@/contexts/instance-name-context";
 
 /**
- * Sets document.title based on route params and hostname.
+ * Sets document.title based on route params, hostname, and build channel.
  *
- * Dashboard: "HexoKit — {hostname}" or "HexoKit" if hostname is empty.
+ * Dashboard: "HexoKit — {hostname}" (or "HexoKit Grid — {hostname}" on grid),
+ *            or plain product name if hostname is empty.
  * Terminal:  "{session}/{window} — {hostname}" or "{session}/{window}" if empty.
  * `override` (the popout window's tab/session/server title — popoutTitle in
  * lib/popout.ts) wins outright when present.
@@ -13,7 +16,11 @@ export function useBrowserTitle(
   windowIndex: string | undefined,
   hostname: string,
   override?: string,
+  channel?: BuildChannel,
 ): void {
+  const contextChannel = useBuildChannel();
+  const resolvedChannel = channel ?? contextChannel;
+
   useEffect(() => {
     // The popout window's title (tab name + number, session, server) wins
     // outright when present — it names the popped tab, not the route pair.
@@ -25,7 +32,8 @@ export function useBrowserTitle(
     if (sessionName && windowIndex) {
       document.title = `${sessionName}/${windowIndex}${suffix}`;
     } else {
-      document.title = `HexoKit${suffix}`;
+      const productName = resolvedChannel === "grid" ? "HexoKit Grid" : "HexoKit";
+      document.title = `${productName}${suffix}`;
     }
-  }, [sessionName, windowIndex, hostname, override]);
+  }, [sessionName, windowIndex, hostname, override, resolvedChannel]);
 }

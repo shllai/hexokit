@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/settings"
 )
 
@@ -294,5 +295,177 @@ func TestFavicon_ownedAccentTints(t *testing.T) {
 		if strings.Contains(body, gray) {
 			t.Errorf("tinted favicon still contains grayscale fill %s", gray)
 		}
+	}
+}
+
+// --- ChannelGrid PWA identity assets ---
+
+func TestManifest_gridChannelIdentityAndTint(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	isolateSettings(t)
+	pointSPAAtRealPublic(t)
+	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
+
+	t.Run("untinted serves HexoKit Grid identity", func(t *testing.T) {
+		rec := getAsset(t, router, "/manifest.json")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/manifest+json" {
+			t.Errorf("Content-Type = %q, want application/manifest+json", ct)
+		}
+		var m struct {
+			Name      string `json:"name"`
+			ShortName string `json:"short_name"`
+			Icons     []struct {
+				Src string `json:"src"`
+			} `json:"icons"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+			t.Fatalf("manifest is not valid JSON: %v", err)
+		}
+		if m.Name != "HexoKit Grid" || m.ShortName != "HexoKit Grid" {
+			t.Errorf("manifest names = (%q, %q), want (HexoKit Grid, HexoKit Grid)", m.Name, m.ShortName)
+		}
+		if len(m.Icons) != 3 {
+			t.Errorf("icon count = %d, want 3", len(m.Icons))
+		}
+	})
+
+	t.Run("owned accent preserves HexoKit Grid identity and adds cache-buster", func(t *testing.T) {
+		setInstanceColor(t, "1+3")
+		rec := getAsset(t, router, "/manifest.json")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		body := rec.Body.String()
+		for _, src := range []string{
+			`"/generated-icons/icon-192.png?c=1%2B3"`,
+			`"/generated-icons/icon-512.png?c=1%2B3"`,
+			`"/generated-icons/icon-512-maskable.png?c=1%2B3"`,
+		} {
+			if !strings.Contains(body, src) {
+				t.Errorf("grid manifest missing cache-busted src %s", src)
+			}
+		}
+		var m struct {
+			Name      string `json:"name"`
+			ShortName string `json:"short_name"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+			t.Fatalf("manifest is not valid JSON: %v", err)
+		}
+		if m.Name != "HexoKit Grid" || m.ShortName != "HexoKit Grid" {
+			t.Errorf("manifest names = (%q, %q), want (HexoKit Grid, HexoKit Grid)", m.Name, m.ShortName)
+		}
+	})
+}
+
+func TestFavicon_gridChannelServesAndTintsGridSVG(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	isolateSettings(t)
+	pointSPAAtRealPublic(t)
+	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
+
+	stockGrid := readStock(t, "generated-icons/favicon-grid.svg")
+	stockStable := readStock(t, "generated-icons/favicon.svg")
+	if bytes.Equal(stockGrid, stockStable) {
+		t.Fatal("favicon-grid.svg must differ from stock favicon.svg")
+	}
+
+	// Untinted Grid favicon serves favicon-grid.svg byte-identically.
+	rec := getAsset(t, router, "/generated-icons/favicon.svg")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), stockGrid) {
+		t.Error("untinted grid favicon is not byte-identical to favicon-grid.svg")
+	}
+
+	// Owned accent tints all 8 C3 grayscale fills.
+	setInstanceColor(t, "4")
+	tinted := getAsset(t, router, "/generated-icons/favicon.svg")
+	if tinted.Code != http.StatusOK {
+		t.Fatalf("tinted status = %d, want %d", tinted.Code, http.StatusOK)
+	}
+	body := tinted.Body.String()
+	if !strings.Contains(body, "#1289e7") {
+		t.Error("tinted grid favicon missing fixed blue-3 hex #1289e7")
+	}
+	for _, gray := range []string{"#b4b4b4", "#2a2a2a", "#888888", "#737373", "#545454", "#b0b0b0", "#969696", "#747474"} {
+		if strings.Contains(body, gray) {
+			t.Errorf("tinted grid favicon still contains grayscale fill %s", gray)
+		}
+	}
+}
+
+func TestGeneratedIcon_gridChannelServesAndTintsGridPNGs(t *testing.T) {
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+	isolateSettings(t)
+	pointSPAAtRealPublic(t)
+	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
+
+	pairs := []struct {
+		route string
+		grid  string
+	}{
+		{"icon-192.png", "generated-icons/icon-grid-192.png"},
+		{"icon-512.png", "generated-icons/icon-grid-512.png"},
+		{"icon-512-maskable.png", "generated-icons/icon-grid-512-maskable.png"},
+	}
+
+	for _, p := range pairs {
+		gridStock := readStock(t, p.grid)
+		stableStock := readStock(t, "generated-icons/"+p.route)
+		if bytes.Equal(gridStock, stableStock) {
+			t.Fatalf("%s must differ from stable %s", p.grid, p.route)
+		}
+
+		// Bare URL and invalid ?c= serve untinted Grid PNG bytes (never stable).
+		for _, q := range []string{"", "?c=zzz", "?c=7"} {
+			rec := getAsset(t, router, "/generated-icons/"+p.route+q)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s%s: status = %d, want 200", p.route, q, rec.Code)
+			}
+			if !bytes.Equal(rec.Body.Bytes(), gridStock) {
+				t.Errorf("%s%s: body is not byte-identical to %s", p.route, q, p.grid)
+			}
+		}
+
+		// Owned ?c=4 tints the Grid PNG and preserves dark background corner.
+		tintedRec := getAsset(t, router, "/generated-icons/"+p.route+"?c=4")
+		if tintedRec.Code != http.StatusOK {
+			t.Fatalf("%s?c=4: status = %d, want 200", p.route, tintedRec.Code)
+		}
+		if bytes.Equal(tintedRec.Body.Bytes(), gridStock) {
+			t.Errorf("%s?c=4: expected tinted PNG, got untinted Grid bytes", p.route)
+		}
+		img := decodePNG(t, tintedRec.Body.Bytes())
+		if got := color.NRGBAModel.Convert(img.At(0, 0)).(color.NRGBA); got != (color.NRGBA{R: 15, G: 17, B: 23, A: 255}) {
+			t.Errorf("%s?c=4: background corner = %+v, want #0f1117 unchanged", p.route, got)
+		}
+	}
+}
+
+func TestGeneratedIcon_tintCacheIsolatesChannels(t *testing.T) {
+	isolateSettings(t)
+	pointSPAAtRealPublic(t)
+	router := newTestRouter(&mockSessionFetcher{}, &mockTmuxOps{})
+
+	// Prime the Server's tint cache on stable, then switch to grid on the same
+	// Server instance: the cached bytes MUST differ because keys include the
+	// channel-specific asset name.
+	stableRec := getAsset(t, router, "/generated-icons/icon-192.png?c=4")
+	if stableRec.Code != http.StatusOK {
+		t.Fatalf("stable status = %d, want 200", stableRec.Code)
+	}
+	restore := buildid.OverrideForTest(buildid.ChannelGrid)
+	defer restore()
+	gridRec := getAsset(t, router, "/generated-icons/icon-192.png?c=4")
+	if gridRec.Code != http.StatusOK {
+		t.Fatalf("grid status = %d, want 200", gridRec.Code)
+	}
+	if bytes.Equal(stableRec.Body.Bytes(), gridRec.Body.Bytes()) {
+		t.Error("stable and grid tinted icon-192.png bytes collided in tint cache")
 	}
 }

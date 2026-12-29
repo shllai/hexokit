@@ -79,11 +79,15 @@ export interface HealthResponse {
   version?: string;
   /** Configured host color (`instance_color` setting) when set. */
   instanceColor?: string;
+  /** Build release channel reported by the daemon ("stable" or "grid"). */
+  channel?: BuildChannel;
   /** The daemon's startup-bound listen port. Always emitted by current
    *  daemons; optional here so an older/unexpected response degrades rather
    *  than throws (the native web tile derives its loopback origin from it). */
   tunnel?: number;
 }
+
+export type BuildChannel = "stable" | "grid";
 
 export async function getHealth(): Promise<HealthResponse> {
   const res = await deduplicatedFetch("/api/health");

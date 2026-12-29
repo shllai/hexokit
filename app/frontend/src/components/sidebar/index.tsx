@@ -16,7 +16,7 @@ import { pushRecentlyClosed } from "@/hooks/use-recently-closed";
 import { useOptimisticContext } from "@/contexts/optimistic-context";
 import { useToast } from "@/components/toast";
 import { TypedLabel } from "@/components/typed-label";
-import { LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
+import { GridBrandBadge, LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
 import { Tip, TipGroup } from "@/components/tip";
 import { FlairOverlay } from "@/components/flair-overlay";
 import { ExternalGlyph, ShieldGlyph } from "@/components/top-bar-icons";
@@ -2411,6 +2411,7 @@ function SidebarBrand() {
       >
         <LogoSpinner size={18} loading={false} svgRef={sweep.svgRef} />
         <span className="text-xs font-bold tracking-wide">HexoKit</span>
+        <GridBrandBadge />
       </a>
       {/* Not on the Host page: it has no sidebar drawer, and its own tile grid
           carries the create-workspace door. */}

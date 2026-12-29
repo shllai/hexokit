@@ -43,18 +43,15 @@ VERSION="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 VERSION="${VERSION#v}"
 [ -n "$VERSION" ] || VERSION="0.0.0-dev"
 
-if [ ! -f build/icon.png ]; then
-  echo "error: app/desktop/build/icon.png missing — run 'just icons' first" >&2
-  exit 1
-fi
-
 CHANNEL="${HEXOKIT_CHANNEL:-stable}"
 case "$CHANNEL" in
   stable)
+    ICON_PATH="build/icon.png"
     BUILDER_CONFIG_ARGS=()
     BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION")
     ;;
   grid)
+    ICON_PATH="build-grid/icon.png"
     BUILDER_CONFIG_ARGS=(--config electron-builder.grid.yml)
     BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION" --config.extraMetadata.hexokitChannel=grid)
     ;;
@@ -63,6 +60,11 @@ case "$CHANNEL" in
     exit 1
     ;;
 esac
+
+if [ ! -f "$ICON_PATH" ]; then
+  echo "error: app/desktop/$ICON_PATH missing — run 'just icons' first" >&2
+  exit 1
+fi
 
 pnpm install --frozen-lockfile
 pnpm run compile

@@ -3433,4 +3433,90 @@ describe("TopBar workspace mode", () => {
     document.removeEventListener("grid-tab:rename", onRename);
     res.cleanupPortals();
   });
+
+  it("renders the Grid logo variant and GRID brand badge on channel=grid while preserving HexoKit home aria-label", () => {
+    const leftDiv = document.createElement("div");
+    const toolDiv = document.createElement("div");
+    document.body.appendChild(leftDiv);
+    document.body.appendChild(toolDiv);
+
+    const gridWrapper = (ui: React.ReactElement) => (
+      <InstanceNameValueProvider
+        value={{
+          hostname: "grid-box",
+          instanceName: null,
+          displayName: "grid-box",
+          channel: "grid",
+          setInstanceName: () => {},
+        }}
+      >
+        <ToastProvider>
+          <ThemeProvider>
+            <TestSettingsDialogProvider>
+              <ChromeProvider>
+                <StandaloneSessionContextProvider value={{}}>
+                  <PaletteActionsProvider globalActions={[]}>{ui}</PaletteActionsProvider>
+                </StandaloneSessionContextProvider>
+              </ChromeProvider>
+            </TestSettingsDialogProvider>
+          </ThemeProvider>
+        </ToastProvider>
+      </InstanceNameValueProvider>
+    );
+
+    try {
+      const { unmount } = render(
+        gridWrapper(
+          <TopBar
+            mode="workspace"
+            leftSlot={leftDiv}
+            toolSlot={toolDiv}
+            sessions={[]}
+            currentSession={null}
+            currentWindow={null}
+            sessionName="Alpha"
+            windowName="Build"
+            sidebarOpen
+            server="alpha"
+            onNavigate={vi.fn()}
+            onToggleSidebar={vi.fn()}
+          />,
+        ),
+      );
+
+      const brand = screen.getByRole("link", { name: "HexoKit home" });
+      expect(within(brand).getByTestId("grid-brand-badge")).toHaveTextContent("GRID");
+      const svg = brand.querySelector("svg")!;
+      expect(svg.getAttribute("data-logo-variant")).toBe("grid");
+      expect(svg.querySelectorAll("polygon")).toHaveLength(18);
+      unmount();
+
+      // Collapsed non-host mode hides the wordmark (icon-only rung): badge hides
+      // alongside the wordmark while the Grid logo icon remains active.
+      render(
+        gridWrapper(
+          <TopBar
+            mode="workspace"
+            leftSlot={leftDiv}
+            toolSlot={toolDiv}
+            sessions={[]}
+            currentSession={null}
+            currentWindow={null}
+            sessionName="Alpha"
+            windowName="Build"
+            sidebarOpen={false}
+            server="alpha"
+            onNavigate={vi.fn()}
+            onToggleSidebar={vi.fn()}
+          />,
+        ),
+      );
+      const iconOnlyBrand = screen.getByRole("link", { name: "HexoKit home" });
+      expect(within(iconOnlyBrand).queryByTestId("grid-brand-badge")).toBeNull();
+      expect(iconOnlyBrand.querySelector("svg")?.getAttribute("data-logo-variant")).toBe("grid");
+    } finally {
+      leftDiv.remove();
+      toolDiv.remove();
+    }
+  });
 });

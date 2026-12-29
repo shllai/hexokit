@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/icontint"
 	"hexokit/internal/settings"
 )
@@ -74,12 +75,56 @@ func instanceAccent() (hex string, canonical string, ok bool) {
 	return icontint.Resolve(*c)
 }
 
-// handleManifest serves GET /manifest.json. Unset/unowned accent → the stock
-// manifest bytes verbatim; owned accent → the same JSON with each icon src
-// carrying ?c=<descriptor> (query-escaped: the blend "+" becomes %2B — Go
-// writes and parses both sides, so the encoding round-trips exactly).
-// String substitution, not a JSON round-trip, keeps everything except the
-// three srcs byte-identical.
+// gridIconAssets maps each public /generated-icons/<name> route to its Grid
+// channel counterpart under generated-icons/.
+var gridIconAssets = map[string]string{
+	"favicon.svg":           "favicon-grid.svg",
+	"icon-192.png":          "icon-grid-192.png",
+	"icon-512.png":          "icon-grid-512.png",
+	"icon-512-maskable.png": "icon-grid-512-maskable.png",
+}
+
+// channelIconAsset resolves the stock filename under generated-icons/ for the
+// active build channel. Stable keeps the route filename verbatim; Grid maps to
+// the distinct C3 chess-cube assets.
+func channelIconAsset(routeName string) string {
+	//exhaustive:enforce
+	switch buildid.Current().Channel {
+	case buildid.ChannelStable:
+		// Stable serves the stock filename unchanged.
+		return routeName
+	case buildid.ChannelGrid:
+		if mapped, ok := gridIconAssets[routeName]; ok {
+			return mapped
+		}
+		return routeName
+	}
+	return routeName
+}
+
+// applyChannelManifest rewrites manifest.json's product identity fields for
+// non-stable build channels while keeping stable byte-identical to stock.
+func applyChannelManifest(stock []byte) []byte {
+	profile := buildid.Current()
+	//exhaustive:enforce
+	switch profile.Channel {
+	case buildid.ChannelStable:
+		// Stable serves the stock manifest identity unchanged.
+		return stock
+	case buildid.ChannelGrid:
+		text := string(stock)
+		text = strings.Replace(text, `"name": "HexoKit"`, `"name": "`+profile.DesktopProductName+`"`, 1)
+		text = strings.Replace(text, `"short_name": "HexoKit"`, `"short_name": "`+profile.DesktopProductName+`"`, 1)
+		return []byte(text)
+	}
+	return stock
+}
+
+// handleManifest serves GET /manifest.json. On ChannelStable with an unset or
+// unowned accent, the stock manifest bytes are served verbatim. On ChannelGrid,
+// name and short_name resolve to "HexoKit Grid". When an owned accent is set,
+// each icon src carries ?c=<descriptor> (query-escaped so "+" becomes %2B).
+// String substitution, not a JSON round-trip, keeps everything else intact.
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	stock, err := readSPAAsset("manifest.json")
 	if err != nil {
@@ -87,16 +132,17 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/manifest+json")
+	body := applyChannelManifest(stock)
 	if _, canonical, ok := instanceAccent(); ok {
 		esc := url.QueryEscape(canonical)
-		text := string(stock)
+		text := string(body)
 		for _, src := range manifestIconSrcs {
 			text = strings.ReplaceAll(text, `"`+src+`"`, `"`+src+"?c="+esc+`"`)
 		}
 		w.Write([]byte(text))
 		return
 	}
-	w.Write(stock)
+	w.Write(body)
 }
 
 // tintableIcons is the closed set of PNG names the tinted-icon route serves.
@@ -111,15 +157,16 @@ var tintableIcons = map[string]bool{
 // handleGeneratedIcon serves GET /generated-icons/{icon-*.png}. Without ?c=
 // — or with a malformed/unowned descriptor (treated as absent, never a 400:
 // browsers and OS surfaces fetch these, and a broken query must not break the
-// install) — the stock bytes are served. With an owned ?c=<descriptor> the
-// stock PNG is colorized (icontint.TintPNG) and memoized.
+// install) — the channel's stock bytes are served. With an owned ?c=<descriptor>
+// the channel's stock PNG is colorized (icontint.TintPNG) and memoized.
 func (s *Server) handleGeneratedIcon(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/generated-icons/")
 	if !tintableIcons[name] {
 		http.NotFound(w, r)
 		return
 	}
-	stock, err := readSPAAsset("generated-icons/" + name)
+	asset := channelIconAsset(name)
+	stock, err := readSPAAsset("generated-icons/" + asset)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -136,11 +183,11 @@ func (s *Server) handleGeneratedIcon(w http.ResponseWriter, r *http.Request) {
 		w.Write(stock)
 		return
 	}
-	tinted, err := s.tintCached(name, canonical, func() ([]byte, error) {
+	tinted, err := s.tintCached(asset, canonical, func() ([]byte, error) {
 		return icontint.TintPNG(stock, hex)
 	})
 	if err != nil {
-		s.logger.Error("failed to tint icon", "icon", name, "descriptor", canonical, "error", err)
+		s.logger.Error("failed to tint icon", "icon", asset, "descriptor", canonical, "error", err)
 		w.Write(stock)
 		return
 	}
@@ -152,7 +199,8 @@ func (s *Server) handleGeneratedIcon(w http.ResponseWriter, r *http.Request) {
 // settings per request; Cache-Control: no-cache makes the browser revalidate
 // so an accent change reaches open tabs on their next load.
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
-	stock, err := readSPAAsset("generated-icons/favicon.svg")
+	asset := channelIconAsset("favicon.svg")
+	stock, err := readSPAAsset("generated-icons/" + asset)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -165,7 +213,7 @@ func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 		w.Write(stock)
 		return
 	}
-	tinted, err := s.tintCached("favicon.svg", canonical, func() ([]byte, error) {
+	tinted, err := s.tintCached(asset, canonical, func() ([]byte, error) {
 		return icontint.TintSVG(stock, hex)
 	})
 	if err != nil {

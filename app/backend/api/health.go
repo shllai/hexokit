@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"runtime"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/settings"
 )
 
@@ -39,6 +40,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		// The daemon's operating system (runtime.GOOS — derived, never
 		// configured) feeds the desktop shell's host nameplate.
 		"os": runtime.GOOS,
+		// Build release channel ("stable" or "grid") so the SPA and desktop
+		// shell adapt brand marks and titles to the running binary.
+		"channel": string(buildid.Current().Channel),
 	}
 	stored := settings.Load()
 	if stored.SSHHost != "" {

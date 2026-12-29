@@ -147,6 +147,7 @@ type RenderOpts = {
   isConnected?: boolean;
   /** Daemon version fed to the footer version readout (defaults null = hidden). */
   daemonVersion?: string | null;
+  channel?: "stable" | "grid";
   /** Pending-update payload fed to the footer status slot (defaults null = no
    *  update → the slot renders nothing). */
   updateAvailable?: UpdateAvailable | null;
@@ -189,7 +190,7 @@ function sidebarTree(opts: RenderOpts = {}) {
   const tree = (
     <ThemeProvider>
       <InstanceAccentValueProvider value={NULL_ACCENT}>
-      <InstanceNameValueProvider value={NULL_NAME}>
+      <InstanceNameValueProvider value={opts.channel ? { ...NULL_NAME, channel: opts.channel } : NULL_NAME}>
       <ToastProvider>
         <OptimisticProvider>
           <StandaloneSessionContextProvider
@@ -3199,6 +3200,17 @@ describe("Sidebar — brand row (mobile-only)", () => {
     const nav = screen.getByRole("navigation", { name: "Groups" });
     expect(within(nav).queryByRole("link", { name: "HexoKit" })).not.toBeInTheDocument();
     expect(within(nav).queryByTestId("new-split")).not.toBeInTheDocument();
+  });
+
+  it("renders the Grid logo variant and GRID badge on the mobile brand row when channel=grid", () => {
+    stubMatchMedia((q) => q.includes("max-width") || q.includes("prefers-color-scheme: dark"));
+    renderSidebar({ channel: "grid" });
+    const nav = screen.getByRole("navigation", { name: "Groups" });
+    const badge = within(nav).getByTestId("grid-brand-badge");
+    expect(badge).toHaveTextContent("GRID");
+    const svg = badge.closest("a")!.querySelector("svg")!;
+    expect(svg.getAttribute("data-logo-variant")).toBe("grid");
+    expect(svg.querySelectorAll("polygon")).toHaveLength(18);
   });
 });
 

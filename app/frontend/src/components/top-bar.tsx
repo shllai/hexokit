@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useState, useRef, useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { BreadcrumbDropdown } from "@/components/breadcrumb-dropdown";
-import { LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
+import { GridBrandBadge, LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
 import { useChromeState, useChromeDispatch, TERMINAL_FONT_BOUNDS } from "@/contexts/chrome-context";
 import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { STAGE_COLUMN_GAP_PX, STAGE_PADDING_PX } from "@/components/shell/shell";
@@ -438,6 +438,7 @@ function SidebarHead({
           >
             <LogoSpinner size={18} loading={false} svgRef={brandSweep.svgRef} />
             <span className="text-xs font-bold tracking-wide">HexoKit</span>
+            <GridBrandBadge />
           </a>
         </Tip>
         {shellHosts && servers && fold && (
@@ -480,7 +481,12 @@ function SidebarHead({
           onMouseEnter={brandSweep.onMouseEnter}
         >
           <LogoSpinner size={20} loading={false} svgRef={brandSweep.svgRef} />
-          {rung === 1 && <span className="text-xs font-bold tracking-wide">HexoKit</span>}
+          {rung === 1 && (
+            <>
+              <span className="text-xs font-bold tracking-wide">HexoKit</span>
+              <GridBrandBadge />
+            </>
+          )}
         </a>
       </Tip>
       <span ref={splitRef} className="ml-auto flex">
@@ -1640,7 +1646,12 @@ export function TopBar({
                   onMouseEnter={brandSweep.onMouseEnter}
                 >
                   <LogoSpinner size={18} loading={false} svgRef={brandSweep.svgRef} />
-                  {mode === "host" && <span className="text-xs font-bold tracking-wide">HexoKit</span>}
+                  {mode === "host" && (
+                    <>
+                      <span className="text-xs font-bold tracking-wide">HexoKit</span>
+                      <GridBrandBadge />
+                    </>
+                  )}
                 </a>
               </Tip>
             )}
@@ -1671,6 +1682,7 @@ export function TopBar({
               >
                 <LogoSpinner size={20} loading={false} svgRef={brandSweep.svgRef} />
                 <span className="text-xs [text-decoration:inherit]">HexoKit</span>
+                <GridBrandBadge />
               </a>
               </Tip>
               </span>

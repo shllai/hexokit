@@ -209,3 +209,44 @@ func TestTintSVG_badHex(t *testing.T) {
 		t.Error("TintSVG(bad hex) err = nil, want error")
 	}
 }
+
+func TestTintSVG_gridIconTintsAllEightFills(t *testing.T) {
+	svg, err := os.ReadFile("../../../frontend/public/icon-grid.svg")
+	if err != nil {
+		t.Fatalf("read icon-grid.svg: %v", err)
+	}
+	for _, hex := range []string{blueHex, "#7d8792"} { // blue-3 and slate-3
+		tinted, err := TintSVG(svg, hex)
+		if err != nil {
+			t.Fatalf("TintSVG(%s): %v", hex, err)
+		}
+		out := string(tinted)
+		accent, _ := parseHex(hex)
+		for _, gray := range logoGrayFills {
+			if strings.Contains(out, gray) {
+				t.Errorf("accent %s: tinted icon-grid.svg still contains raw grayscale fill %s", hex, gray)
+			}
+			g, _ := parseHex(gray)
+			r, gg, b := tintPixel(g.r, g.g, g.b, accent)
+			want := fmt.Sprintf("#%02x%02x%02x", r, gg, b)
+			if !strings.Contains(out, want) {
+				t.Errorf("accent %s: tinted icon-grid.svg missing expected ramp hex %s for %s", hex, want, gray)
+			}
+		}
+	}
+}
+
+func TestTintSVG_singlePassNoCascadingReReplacement(t *testing.T) {
+	// If #b4b4b4 tints to #888888 (an owned-shape gray value in logoGrayFills),
+	// single-pass replacement MUST leave it at #888888 rather than re-tinting it
+	// through the #888888 rule.
+	svg := []byte(`<svg><polygon fill="#b4b4b4"/><polygon fill="#888888"/></svg>`)
+	tinted, err := TintSVG(svg, "#888888")
+	if err != nil {
+		t.Fatalf("TintSVG: %v", err)
+	}
+	want := `<svg><polygon fill="#888888"/><polygon fill="#676767"/></svg>`
+	if string(tinted) != want {
+		t.Errorf("TintSVG single-pass = %q, want %q", string(tinted), want)
+	}
+}

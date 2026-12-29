@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import { ToastProvider } from "@/components/toast";
-import { InstanceNameProvider, useInstanceName } from "./instance-name-context";
+import { InstanceNameProvider, useBuildChannel, useInstanceName } from "./instance-name-context";
 
 // Mock the API client module so no real HTTP calls happen in tests.
 vi.mock("@/api/client", () => ({
@@ -136,5 +136,39 @@ describe("InstanceNameProvider", () => {
     } finally {
       console.error = spy;
     }
+  });
+
+  it("propagates channel=grid from /api/health and updates default document.title without clobbering route titles", async () => {
+    document.title = "HexoKit";
+    vi.mocked(getHealth).mockResolvedValue({ status: "ok", hostname: "grid-box.local", channel: "grid" });
+
+    function ChannelProbe() {
+      const channel = useBuildChannel();
+      return <span data-testid="channel">{channel}</span>;
+    }
+
+    const { unmount } = render(
+      <ToastProvider>
+        <InstanceNameProvider>
+          <ChannelProbe />
+        </InstanceNameProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("channel").textContent).toBe("grid"));
+    expect(document.title).toBe("HexoKit Grid \u2014 grid-box");
+    unmount();
+
+    // Non-default route title (e.g. terminal tab title) is left untouched.
+    document.title = "proj/0 \u2014 grid-box";
+    render(
+      <ToastProvider>
+        <InstanceNameProvider>
+          <ChannelProbe />
+        </InstanceNameProvider>
+      </ToastProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("channel").textContent).toBe("grid"));
+    expect(document.title).toBe("proj/0 \u2014 grid-box");
   });
 });

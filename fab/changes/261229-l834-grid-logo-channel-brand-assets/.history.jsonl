@@ -1,0 +1,14 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-29T09:40:57Z"}
+{"args":"SHL-126 — PG3 · Ship distinct HexoKit Grid logo, macOS app icon \u0026 channel-aware brand assets","cmd":"fab-new","event":"command","ts":"2026-12-29T09:40:57Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T09:43:40Z"}
+{"delta":"-0.1","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-29T09:44:06Z"}
+{"action":"exit","duration_s":208,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-29T09:44:25Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-29T09:48:36Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-29T09:48:45Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-29T09:51:11Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-29T09:51:44Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-29T09:53:39Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-29T09:58:55Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-29T10:04:11Z"}
+{"action":"exit","driver":"fab-fff","duration_s":927,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-29T10:04:12Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-29T10:04:12Z"}

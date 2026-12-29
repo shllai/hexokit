@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"testing"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/settings"
 	"hexokit/internal/tailnet"
@@ -471,6 +472,43 @@ func TestHealthEndpointInstanceColor(t *testing.T) {
 		}
 		if _, present := body["instanceColor"]; present {
 			t.Errorf("body.instanceColor = %v, want omitted", body["instanceColor"])
+		}
+	})
+}
+
+func TestHealthEndpointChannel(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	t.Run("stable channel by default", func(t *testing.T) {
+		isolateSettings(t)
+		router := NewTestRouter(logger, nil, nil, "test-host")
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+
+		var body map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body["channel"] != "stable" {
+			t.Errorf("body.channel = %v, want %q", body["channel"], "stable")
+		}
+	})
+
+	t.Run("grid channel when ChannelGrid active", func(t *testing.T) {
+		t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+		isolateSettings(t)
+		router := NewTestRouter(logger, nil, nil, "test-host")
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+
+		var body map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body["channel"] != "grid" {
+			t.Errorf("body.channel = %v, want %q", body["channel"], "grid")
 		}
 	})
 }

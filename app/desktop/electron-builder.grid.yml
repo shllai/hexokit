@@ -8,7 +8,7 @@
 appId: ai.shll.hexokit.grid
 productName: HexoKit Grid
 directories:
-  buildResources: build
+  buildResources: build-grid
   output: release
 files:
   - dist/**

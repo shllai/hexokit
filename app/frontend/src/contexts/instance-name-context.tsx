@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useToast } from "@/components/toast";
-import { getHealth, setInstanceName as setInstanceNameApi } from "@/api/client";
+import { getHealth, setInstanceName as setInstanceNameApi, type BuildChannel } from "@/api/client";
 import { shortHostLabel } from "@/lib/host-label";
 
 /**
@@ -28,6 +28,8 @@ export type InstanceName = {
   /** Optional canonical HTTPS URL reported by GET /api/health (tsnet ready URL
    *  or active host tailscale serve URL), or null when unavailable. */
   canonicalUrl?: string | null;
+  /** Build release channel reported by GET /api/health ("stable" or "grid"). */
+  channel?: BuildChannel;
   /** Set (non-empty string) or clear (null) the display-name override.
    *  Optimistic; POSTs to the instance host, toasting on failure. */
   setInstanceName: (name: string | null) => void;
@@ -40,6 +42,7 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
   const [hostname, setHostname] = useState("");
   const [instanceName, setInstanceNameState] = useState<string | null>(null);
   const [canonicalUrl, setCanonicalUrl] = useState<string | null>(null);
+  const [channel, setChannel] = useState<BuildChannel>("stable");
 
   // Fetch once on mount (guarded for StrictMode double-invoke, matching the
   // InstanceAccentProvider pattern). deduplicatedFetch coalesces this with any
@@ -53,6 +56,7 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
         setHostname(data.hostname ?? "");
         setInstanceNameState(data.instanceName ?? null);
         setCanonicalUrl(typeof data.canonicalUrl === "string" && data.canonicalUrl !== "" ? data.canonicalUrl : null);
+        setChannel(data.channel === "grid" ? "grid" : "stable");
       })
       .catch(() => {});
   }, []);
@@ -67,15 +71,25 @@ export function InstanceNameProvider({ children }: { children: React.ReactNode }
     [addToast],
   );
 
+  const displayName = instanceName ?? shortHostLabel(hostname);
+
+  useEffect(() => {
+    if (channel !== "grid") return;
+    if (document.title === "HexoKit" || document.title === "HexoKit Grid" || document.title.startsWith("HexoKit Grid \u2014 ")) {
+      document.title = displayName ? `HexoKit Grid \u2014 ${displayName}` : "HexoKit Grid";
+    }
+  }, [channel, displayName]);
+
   const value = useMemo<InstanceName>(
     () => ({
       hostname,
       instanceName,
-      displayName: instanceName ?? shortHostLabel(hostname),
+      displayName,
       canonicalUrl,
+      channel,
       setInstanceName,
     }),
-    [hostname, instanceName, canonicalUrl, setInstanceName],
+    [hostname, instanceName, displayName, canonicalUrl, channel, setInstanceName],
   );
 
   return <InstanceNameContext.Provider value={value}>{children}</InstanceNameContext.Provider>;
@@ -109,4 +123,10 @@ export function useHealthCanonicalUrl(): string | null {
  *  InstanceNameProvider so unit tests and chrome surfaces degrade cleanly). */
 export function useOptionalInstanceName(): InstanceName | null {
   return useContext(InstanceNameContext);
+}
+
+/** Tolerant reader for the daemon build channel (defaults to "stable" outside
+ *  InstanceNameProvider so isolated tests and older daemons stay unchanged). */
+export function useBuildChannel(): BuildChannel {
+  return useContext(InstanceNameContext)?.channel ?? "stable";
 }
