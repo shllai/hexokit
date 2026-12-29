@@ -1,21 +1,20 @@
 ---
-description: "Sidebar navigation across /, /workspace*, and /plan/$id via GridSidebar, shared leaf primitives (PlansSection, SectionRail, HostMetrics, row flyout cards, preset chooser, marker pad, anchored popovers, collapsible panels, icons, registers), Host Overview Workspaces/Plans/hop/Import-from-tmux/Health/Services zones, and Grid launcher parity."
+description: "Sidebar navigation across /, /workspace*, and /plan/$id via GridSidebar, shared leaf primitives (PlansSection, SectionRail, HostMetrics, row flyout cards, anchored popovers, collapsible panels, icons, registers), Host Overview Workspaces/Plans/hop/Import-from-tmux/Health/Services zones, and Grid launcher parity."
 type: memory
 ---
 # HexoKit UI — Sidebar
 
 ## Sidebar
 
-Workspace navigation across `/`, `/workspace*`, and `/plan/$id` mounts `<GridSidebar />` (`app/frontend/src/components/grid/grid-sidebar.tsx`; § Grid Sidebar). Shared leaf primitives in `app/frontend/src/components/sidebar/` supply reusable panels, popovers, icons, and register resolvers (`plans-section.tsx`, `section-rail.tsx`, `host-metrics.tsx`, `icons.tsx`, `registers.ts`, `row-flyout-card.tsx`, `agent-preset-card.tsx`, `agent-preset-chooser.tsx`, `marker-pad.tsx`, `anchored-popover.tsx`, `collapsible-panel.tsx`, `popup-title-bar.tsx`):
+Workspace navigation across `/`, `/workspace*`, and `/plan/$id` mounts `<GridSidebar />` (`app/frontend/src/components/grid/grid-sidebar.tsx`; § Grid Sidebar). Shared leaf primitives in `app/frontend/src/components/sidebar/` supply reusable panels, popovers, icons, and register resolvers (`plans-section.tsx`, `section-rail.tsx`, `host-metrics.tsx`, `icons.tsx`, `registers.ts`, `row-flyout-card.tsx`, `anchored-popover.tsx`, `collapsible-panel.tsx`, `popup-title-bar.tsx`):
 
-- `plans-section.tsx` — `PlansSection`; top-level collapsible `PLANS` section mounted in `<GridSidebar />` via `GridSidebarPlans` (gated by `useSidebarSectionVisible("plans")`), built on `<CollapsiblePanel>` (`storageKey="hexokit-panel-plans"`, `defaultHeight={160}`, `autoHeightWhenUnset`) to render single-row bound (`◈`) and unbound (`◇`) Linear plans with priority-ordered compact trailing indicators (plus non-fatal stale/rate-limited indicator), a fine-pointer row-hover flyout card (`useRowFlyout`, with `Open workspace (<ws>)` wired to `/workspace/$workspace`), and a hover-revealed `Bind ▾` trigger opening a portalled `useAnchoredPopoverPos` workspace picker.
+- `plans-section.tsx` — `PlansSection`; top-level collapsible `PLANS` section mounted in `<GridSidebar />` via `GridSidebarPlans` (gated by `useSidebarSectionVisible("plans")`), built on `<CollapsiblePanel>` (`storageKey="hexokit-panel-plans"`, `defaultHeight={160}`, `autoHeightWhenUnset`) to render single-row bound (`◈`) and unbound (`◇`) Linear plans with priority-ordered compact trailing indicators (plus non-fatal stale/rate-limited indicator), a fine-pointer row-hover flyout card (`useRowFlyout`, with `Open workspace (<ws>)` wired to `/workspace/$workspace`), and a hover-revealed `Bind ▾` trigger opening a portalled `useAnchoredPopoverPos` workspace picker populated from non-protected live Grid workspaces via `useOptionalGridWorkspace()` / `fetchGridHost()` (excluding `DAEMON_SERVER`, `_operator`, and `protected` workspaces, matching `PlanOperatorPane`). (`261229-ec1i-prune-tmux-ui-qualify-grid`)
 - `section-rail.tsx` — `SectionRail`; the section-visibility and settings rail (`[ ⚙ Settings ··· ◈ | ⬒ | 〽 ]`) rendered in the bottom-left `sidebarRailWidth` slot of `StatusBar` on desktop (`showSettings = true`) and at the bottom of the drawer on mobile (`showSettings = false`), gating optional sections (`Plans · Pane · Host`); see § Section-Visibility Rail
 - `collapsible-panel.tsx` — `CollapsiblePanel`; reusable collapsible container with header (title + chevron) and open/closed state persistence via `storageKey` (`useLocalStorageBoolean`, synced across desktop hosts when mapped to a `viewer.panel*Open` key), plus optional `resizable` drag-handle persistence (`defaultHeight`/`minHeight`/`maxHeight`/`autoHeightWhenUnset`). (8apx)
 - `host-metrics.tsx` — `HostMetrics({ metrics, compact = false })`; shared presentational component rendering CPU sparkline, memory gauge, disk+uptime, and load rows for a `MetricsSnapshot` via `lib/sparkline.ts` + `lib/gauge.ts`. Consumed by the `/` HOST HEALTH zone and the status-bar hover flyout. (260701-vshd)
 - `anchored-popover.tsx` — fixed-position placement (`placeAnchoredPopover` / `useAnchoredPopoverPos`) and `AnchoredSwatchPopover` portalled to `document.body`.
-- `agent-preset-card.tsx` & `agent-preset-chooser.tsx` — `AgentPresetLine`, `AgentPresetActionRow`, `AgentPresetClearRow`, `AgentPresetMarker`, `AgentPresetChooser`, and `AnchoredAgentPresetChooser`.
 
-The tree's bulk multi-select state lives in `store/selection-store.ts` with pure helpers in `lib/selection.ts` and `lib/palette/selection.ts`. (`261229-6r0k`, `261229-3qer-sync-origin-main-into-grid`)
+(`261229-6r0k`, `261229-3qer-sync-origin-main-into-grid`, `261229-ec1i-prune-tmux-ui-qualify-grid`)
 
 ### Brand row (`SidebarBrand`)
 

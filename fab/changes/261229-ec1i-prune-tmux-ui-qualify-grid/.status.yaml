@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-29T14:04:10Z", driver: fab-new, iterations: 1, completed_at: "2026-12-29T14:11:44Z", first_started_at: "2026-12-29T14:04:10Z", active_s: 144}
     apply: {started_at: "2026-12-29T14:11:44Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T16:42:22Z", first_started_at: "2026-12-29T14:11:44Z", active_s: 9038}
     review: {started_at: "2026-12-29T16:42:22Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T17:09:46Z", first_started_at: "2026-12-29T16:42:22Z", active_s: 1644}
-    hydrate: {started_at: "2026-12-29T17:09:46Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T17:09:46Z"}
+    hydrate: {started_at: "2026-12-29T17:09:46Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T17:27:10Z", first_started_at: "2026-12-29T17:09:46Z", active_s: 1044}
+    ship: {started_at: "2026-12-29T17:27:10Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T17:27:10Z"}
 prs: []
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 2506
+    deleted: 30023
+    net: -27517
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 2048
+        deleted: 30023
+        net: -27975
     tests:
-        added: 0
-        deleted: 0
-        net: 0
-    computed_at: "2026-12-29T16:42:22Z"
-    computed_at_stage: apply
+        added: 787
+        deleted: 7856
+        net: -7069
+    computed_at: "2026-12-29T17:27:11Z"
+    computed_at_stage: hydrate
+summary: Pruned 79 dead tmux UI modules and unused xterm addons/props, made xk-grid doctor and /api/health + SystemCard hexomuxd-primary, switched PlansSection Bind popover to Grid workspaces, and added pure-HexoMux web + Electron shell E2E and demo specs.
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T17:09:46Z
+last_updated: 2026-12-29T17:27:11Z
