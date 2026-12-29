@@ -149,15 +149,14 @@ test("stable and Grid run side-by-side with isolated userData, locks, and Grid b
   expect(await gridPage.title()).toBe("HexoKit Grid — Connect");
 
   const gridShellMeta = await gridPage.evaluate(() => {
-    const s = (window as unknown as { runkitShell?: Record<string, unknown> }).runkitShell;
-    return s
-      ? {
-          channel: s.channel,
-          productName: s.productName,
-          cliName: s.cliName,
-          defaultPort: s.defaultPort,
-        }
-      : null;
+    const s: unknown = Reflect.get(window, "runkitShell");
+    if (typeof s !== "object" || s === null) return null;
+    return {
+      channel: Reflect.get(s, "channel"),
+      productName: Reflect.get(s, "productName"),
+      cliName: Reflect.get(s, "cliName"),
+      defaultPort: Reflect.get(s, "defaultPort"),
+    };
   });
   expect(gridShellMeta).toEqual({
     channel: "grid",

@@ -89,33 +89,37 @@ Unit tests in `app/desktop/src/channel.test.ts`, `app/desktop/src/local-daemon.t
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `channelProfile("stable")` returns `userDataDirName: "hexokit-desktop"`, `cliDisplayName: "xk"`, `defaultPort: 6123`, and `channelProfile("grid")` returns `userDataDirName: "hexokit-grid-desktop"`, `cliDisplayName: "xk-grid"`, `defaultPort: 6133`
-- [ ] A-002 R1: `resolveUserDataIsolation` returns `{ isolate: false }` for `stable` and when `--user-data-dir`, `hasCliSwitch`, or `RK_DESKTOP_USER_DATA` is present, and returns `{ isolate: true, appName: "HexoKit Grid", userDataPath: join(appDataDir, "hexokit-grid-desktop") }` for `grid` without overrides
-- [ ] A-003 R2: `app/desktop/src/main.ts` calls `app.setName` then `app.setPath("userData", ...)` before `app.requestSingleInstanceLock()` when `resolveUserDataIsolation` indicates isolation, and skips both when an override is active
-- [ ] A-004 R3: `.github/workflows/release-grid.yml` (`desktop-macos`, `desktop-linux`, `desktop-windows`) and `scripts/build-desktop.sh` (`grid` branch) pass `--config.extraMetadata.name=hexokit-grid-desktop` alongside `--config.extraMetadata.hexokitChannel=grid`
-- [ ] A-005 R4: `preload.ts`, `menu.ts`, `local-daemon.ts`, `recover.ts`, `welcome.html`, `welcome.ts`, and `main.ts` derive user-facing product name, CLI name, and default port from `DESKTOP_PROFILE` with zero channel leakage on Grid and unchanged output on stable
+- [x] A-001 R1: `channelProfile("stable")` returns `userDataDirName: "hexokit-desktop"`, `cliDisplayName: "xk"`, `defaultPort: 6123`, and `channelProfile("grid")` returns `userDataDirName: "hexokit-grid-desktop"`, `cliDisplayName: "xk-grid"`, `defaultPort: 6133` — verified in `app/desktop/src/channel.test.ts` (`just test-desktop-unit`, 445/445 pass)
+- [x] A-002 R1: `resolveUserDataIsolation` returns `{ isolate: false }` for `stable` and when `--user-data-dir`, `hasCliSwitch`, or `RK_DESKTOP_USER_DATA` is present, and returns `{ isolate: true, appName: "HexoKit Grid", userDataPath: join(appDataDir, "hexokit-grid-desktop") }` for `grid` without overrides — verified in `app/desktop/src/channel.test.ts`
+- [x] A-003 R2: `app/desktop/src/main.ts` calls `app.setName` then `app.setPath("userData", ...)` before `app.requestSingleInstanceLock()` when `resolveUserDataIsolation` indicates isolation, and skips both when an override is active — verified in `app/desktop/src/main.ts` and `app/desktop/tests/e2e/grid-channel-isolation.spec.ts`
+- [x] A-004 R3: `.github/workflows/release-grid.yml` (`desktop-macos`, `desktop-linux`, `desktop-windows`) and `scripts/build-desktop.sh` (`grid` branch) pass `--config.extraMetadata.name=hexokit-grid-desktop` alongside `--config.extraMetadata.hexokitChannel=grid` — verified in diff and `bash -n scripts/build-desktop.sh`
+- [x] A-005 R4: `preload.ts`, `menu.ts`, `local-daemon.ts`, `recover.ts`, `welcome.html`, `welcome.ts`, and `main.ts` derive user-facing product name, CLI name, and default port from `DESKTOP_PROFILE` with zero channel leakage on Grid and unchanged output on stable — verified in `local-daemon.test.ts`, `recover.test.ts`, and `grid-channel-isolation.spec.ts`
 
 ### Behavioral Correctness
 
-- [ ] A-006 R2: Launching stable and Grid Electron instances sharing the same `XDG_CONFIG_HOME` / `appData` keeps both processes alive simultaneously with separate `userData` directories (`hexokit-desktop` vs `hexokit-grid-desktop`) and separate `SingletonLock` files
+- [x] A-006 R2: Launching stable and Grid Electron instances sharing the same `XDG_CONFIG_HOME` / `appData` keeps both processes alive simultaneously with separate `userData` directories (`hexokit-desktop` vs `hexokit-grid-desktop`) and separate `SingletonLock` files — verified in `just test-desktop-e2e grid-channel-isolation` (2/2 pass)
 
 ### Scenario Coverage
 
-- [ ] A-007 R5: `app/desktop/src/channel.test.ts`, `app/desktop/src/local-daemon.test.ts`, and `app/desktop/src/recover.test.ts` cover all R1/R4 scenarios and `just test-desktop-unit` passes completely
+- [x] A-007 R5: `app/desktop/src/channel.test.ts`, `app/desktop/src/local-daemon.test.ts`, and `app/desktop/src/recover.test.ts` cover all R1/R4 scenarios and `just test-desktop-unit` passes completely — 445/445 unit tests + 19/19 desktop e2e tests (`grid-channel-isolation`, `dead-host-recovery`, `hosts-yaml-sync`) + `just test-release` pass
 
 ### Edge Cases & Error Handling
 
-- [ ] A-008 R1: `hasExplicitUserDataOverride` handles `--user-data-dir=/path`, `--user-data-dir /path`, arguments after `--` terminator (ignored), and whitespace-only `RK_DESKTOP_USER_DATA` (ignored)
+- [x] A-008 R1: `hasExplicitUserDataOverride` handles `--user-data-dir=/path`, `--user-data-dir /path`, arguments after `--` terminator (ignored), and whitespace-only `RK_DESKTOP_USER_DATA` (ignored) — verified in `app/desktop/src/channel.test.ts`
 
 ### Code Quality
 
-- [ ] A-009 Pattern consistency: Pure channel/isolation helpers remain electron-free with zero runtime deps and follow existing `app/desktop/src/` conventions (`node:test`, strict TypeScript narrowing, no `as` casts in `welcome.ts`)
-- [ ] A-010 No unnecessary duplication: Channel identity values (`userDataDirName`, `cliDisplayName`, `defaultPort`, `productName`) are defined once in `app/desktop/src/channel.ts` and plumbed outward
+- [x] A-009 Pattern consistency: Pure channel/isolation helpers remain electron-free with zero runtime deps and follow existing `app/desktop/src/` conventions (`node:test`, strict TypeScript narrowing, no `as` casts in `welcome.ts`) — verified across diff
+- [x] A-010 No unnecessary duplication: Channel identity values (`userDataDirName`, `cliDisplayName`, `defaultPort`, `productName`) are defined once in `app/desktop/src/channel.ts` and plumbed outward — verified across diff
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+- None — this change adds channel isolation and branding parameterization without making existing code redundant.
 
 ## Assumptions
 
