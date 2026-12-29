@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+      - "!v*-grid.*"
   workflow_dispatch:
     inputs:
       bump:
@@ -43,7 +44,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           ./scripts/release.sh "${{ inputs.bump }}"
-          echo "tag=$(git tag --sort=-v:refname | head -1)" >> "$GITHUB_OUTPUT"
+          echo "tag=$(./scripts/latest-release-tag.sh)" >> "$GITHUB_OUTPUT"
 
       - name: Extract version from tag
         id: version
