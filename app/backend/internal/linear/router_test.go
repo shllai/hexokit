@@ -395,3 +395,60 @@ func TestMultiHostCache_ConcurrentAccessRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMultiHostCache_ResolveIssueAccount_PartialTeamIndexProbesUnprobedAccounts(t *testing.T) {
+	now := time.Date(2026, 12, 29, 14, 0, 0, 0, time.UTC)
+	var shllaiTeamsCalls, acmeTeamsCalls atomic.Int32
+
+	shllaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.Query, "teams(first:") {
+			shllaiTeamsCalls.Add(1)
+			_, _ = w.Write([]byte(`{"data":{"teams":{"nodes":[{"id":"t-eng-s","key":"ENG","name":"Eng"}]}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	}))
+	defer shllaiSrv.Close()
+
+	acmeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.Query, "teams(first:") {
+			acmeTeamsCalls.Add(1)
+			_, _ = w.Write([]byte(`{"data":{"teams":{"nodes":[{"id":"t-eng-a","key":"ENG","name":"Eng"}]}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	}))
+	defer acmeSrv.Close()
+
+	_, router := setupTwoOrgMockStore(t, shllaiSrv.URL, acmeSrv.URL, func() time.Time { return now })
+
+	// Simulate partial team indexing via IndexGraph on shllai only (acme is not yet team-probed).
+	router.IndexGraph("shllai", &PlanGraph{
+		Project: Project{
+			ID:     "p-shl",
+			SlugID: "573761b6c268",
+			Teams:  []TeamRef{{ID: "t-eng-s", Key: "ENG", Name: "Eng"}},
+		},
+	})
+
+	// Resolving ENG-7 must NOT short-circuit to shllai; it must probe unprobed acme and fail closed with ErrAmbiguousAccount.
+	_, err := router.ResolveIssueAccount(context.Background(), "", "ENG-7")
+	if !errors.Is(err, ErrAmbiguousAccount) {
+		t.Fatalf("expected ErrAmbiguousAccount when acme also owns ENG, got %v", err)
+	}
+	if acmeTeamsCalls.Load() != 1 || shllaiTeamsCalls.Load() != 1 {
+		t.Fatalf("expected 1 ListTeams probe per unprobed org, got shllai=%d acme=%d", shllaiTeamsCalls.Load(), acmeTeamsCalls.Load())
+	}
+
+	// Subsequent call hits the completed index with zero extra ListTeams calls.
+	_, err = router.ResolveIssueAccount(context.Background(), "", "ENG-8")
+	if !errors.Is(err, ErrAmbiguousAccount) || acmeTeamsCalls.Load() != 1 || shllaiTeamsCalls.Load() != 1 {
+		t.Fatalf("second ENG-8 resolve = %v (shllai=%d acme=%d)", err, shllaiTeamsCalls.Load(), acmeTeamsCalls.Load())
+	}
+}

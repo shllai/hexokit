@@ -98,12 +98,10 @@ type planDeps struct {
 
 	accountStoreMu          sync.Mutex
 	accountStore            *linear.AccountStore
-	accountStoreFn          func() (*linear.AccountStore, error)
 	accountRouter           *linear.MultiHostCache
 	linearEndpoint          string
 	linearOAuthAuthorizeURL string
 	linearOAuthTokenURL     string
-	linearHTTPClient        *http.Client
 	oauthClientIDFn         func() string
 
 	pendingOAuthMu sync.Mutex
@@ -135,7 +133,7 @@ func (s *Server) useMultiAccountLinear() bool {
 		return true
 	}
 	s.plans.accountStoreMu.Lock()
-	hasMulti := s.plans.accountStore != nil || s.plans.accountStoreFn != nil || s.plans.accountRouter != nil
+	hasMulti := s.plans.accountStore != nil || s.plans.accountRouter != nil
 	s.plans.accountStoreMu.Unlock()
 	return hasMulti
 }
@@ -696,6 +694,7 @@ type planBindResponse struct {
 	Previous      string `json:"previous"`
 	OwnerHost     string `json:"owner_host,omitempty"`
 	PreviousOwner string `json:"previous_owner,omitempty"`
+	accountKey    string
 }
 
 func (s *Server) selfOwnerIdentity() (string, func(string) bool) {
@@ -775,7 +774,7 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 		s.writePlanError(w, err)
 		return
 	}
-	s.invalidatePlanCache(res.OrgSlug, res.SlugID)
+	s.invalidatePlanCache(res.accountKey, res.SlugID)
 	s.wakePlanWorkspaces([]string{res.Workspace}, planBindWakeReason)
 	s.NotifyPlansChanged(res.SlugID, linear.ExtractProjectSlug(res.Previous))
 	writeJSON(w, http.StatusOK, res)
@@ -879,6 +878,7 @@ func (s *Server) bindPlanWithAccount(ctx context.Context, explicitOrg, rawSlug, 
 		Previous:      previous,
 		OwnerHost:     selfHost,
 		PreviousOwner: previousOwner,
+		accountKey:    accountKey,
 	}, nil
 }
 

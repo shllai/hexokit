@@ -101,9 +101,6 @@ func (s *Server) linearClientOpts() []linear.ClientOption {
 	if ep := s.linearEndpointURL(); ep != "" {
 		opts = append(opts, linear.WithEndpoint(ep))
 	}
-	if s.plans.linearHTTPClient != nil {
-		opts = append(opts, linear.WithHTTPClient(s.plans.linearHTTPClient))
-	}
 	if s.nowFn != nil {
 		opts = append(opts, linear.WithClientClock(s.nowFn))
 	}
@@ -121,19 +118,8 @@ func (s *Server) linearAccountStore() (*linear.AccountStore, error) {
 	if tokURL := s.plans.linearOAuthTokenURL; tokURL != "" {
 		storeOpts = append(storeOpts, linear.WithAccountTokenURL(tokURL))
 	}
-	if s.plans.linearHTTPClient != nil {
-		storeOpts = append(storeOpts, linear.WithAccountHTTPClient(s.plans.linearHTTPClient))
-	}
 	if s.nowFn != nil {
 		storeOpts = append(storeOpts, linear.WithAccountClock(s.nowFn))
-	}
-	if s.plans.accountStoreFn != nil {
-		st, err := s.plans.accountStoreFn()
-		if err != nil {
-			return nil, err
-		}
-		s.plans.accountStore = st
-		return st, nil
 	}
 	st, err := linear.NewDefaultAccountStore(storeOpts...)
 	if err != nil {
@@ -518,7 +504,7 @@ func (s *Server) completeOAuthFlow(ctx context.Context, flow pendingOAuthFlow, c
 	}
 	creds, err := linear.ExchangeOAuthCode(
 		ctx,
-		s.plans.linearHTTPClient,
+		nil,
 		s.linearOAuthTokenEndpoint(),
 		flow.ClientID,
 		code,

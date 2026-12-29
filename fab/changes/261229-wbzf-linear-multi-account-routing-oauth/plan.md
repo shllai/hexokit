@@ -140,21 +140,21 @@ Every new and modified package (`internal/apphome`, `internal/linear`, `internal
 
 ### Phase 2: Core Implementation (`internal/linear`)
 
-- [x] T004 Implement multi-account credential store in `app/backend/internal/linear/accounts.go` (`AccountAuthKind`, `ParseAccountAuthKind`, `AccountEntry`, `AccountMetadata`, `AccountStore` with mode `0600` atomic `fsatomic.WriteFile`, cross-process `filelock.Exclusive` on `linear-accounts.json.lock`, `AccountOAuthTokenSource` auto-refresh with disk re-read under lock, secret redaction, and full legacy `LINEAR_API_KEY` / `linear-oauth.json` / `linear-key` compatibility) + thorough unit & `-race` tests in `app/backend/internal/linear/accounts_test.go` <!-- R1 -->
-- [x] T005 Implement per-account partitioned `MultiHostCache` & automatic routing coordinator in `app/backend/internal/linear/router.go` (per-account `*HostCache` + `*RateLimitGovernor` isolation, concurrent `ListProjectsAll` fan-out with graceful per-account degradation, thread-safe in-memory `slugId → org_slug` & `teamKey → []org_slug` routing index, routing ladder across explicit org / URL / qualified binding / index / single cold-start parallel probe, `ErrAmbiguousAccount` on `teamKey` collision, `InvalidateAccount` & `DropAccount`) + unit & `-race` tests in `app/backend/internal/linear/router_test.go` <!-- R3 -->
+- [x] T004 Implement multi-account credential store in `app/backend/internal/linear/accounts.go` (`AccountAuthKind`, `ParseAccountAuthKind`, `AccountEntry`, `AccountMetadata`, `AccountStore` with mode `0600` atomic `fsatomic.WriteFile`, cross-process `filelock.Exclusive` on `linear-accounts.json.lock`, `AccountOAuthTokenSource` auto-refresh with disk re-read under lock, secret redaction, and full legacy `LINEAR_API_KEY` / `linear-oauth.json` / `linear-key` compatibility) + thorough unit & `-race` tests in `app/backend/internal/linear/accounts_test.go` <!-- R1 --> <!-- rework: deduplicate RunOAuthPKCELogin to call ExchangeOAuthCode in oauth.go; remove zero-call-site KeyPath/OAuthPath/WithAccountHTTPClient -->
+- [x] T005 Implement per-account partitioned `MultiHostCache` & automatic routing coordinator in `app/backend/internal/linear/router.go` (per-account `*HostCache` + `*RateLimitGovernor` isolation, concurrent `ListProjectsAll` fan-out with graceful per-account degradation, thread-safe in-memory `slugId → org_slug` & `teamKey → []org_slug` routing index, routing ladder across explicit org / URL / qualified binding / index / single cold-start parallel probe, `ErrAmbiguousAccount` on `teamKey` collision, `InvalidateAccount` & `DropAccount`) + unit & `-race` tests in `app/backend/internal/linear/router_test.go` <!-- R3 --> <!-- rework: fix ResolveIssueAccount partial teamToOrgs early return before all active accounts have teamsProbed + regression test; remove zero-call-site WithRouterAccountsOverride and NewAccountRouter; clean up minor dead branches -->
 
 ### Phase 3: Integration — Daemon HTTP Routes, Plan Join, Bindings & CLI
 
 - [x] T006 Update `app/backend/internal/gridstore/plan_links.go` (and `plan_links_test.go`) so `SetPlanProject` / `GetPlanProject` / `ListPlanBindings` validate and persist qualified `org_slug:project_slug` bindings alongside legacy bare slugs <!-- R4 -->
-- [x] T007 Implement daemon HTTP auth routes in `app/backend/api/linear_auth.go` (`GET /api/linear/auth/status`, `POST /api/linear/auth/key`, `POST /api/linear/auth/oauth/start`, `GET /api/linear/auth/oauth/callback`, `POST /api/linear/auth/oauth/complete`, `POST /api/linear/auth/remove`, origin derivation for Tailscale HTTPS & localhost, single-use TTL PKCE flow table, strict write-only secret redaction) and register them in `app/backend/api/router.go` <!-- R7 -->
-- [x] T008 Wire multi-account `MultiHostCache` / `AccountRouter` into `app/backend/api/plans.go`, `app/backend/api/plans_view.go`, `app/backend/api/plans_watch.go`, `app/backend/api/plans_artifacts.go`, and `app/backend/api/plans_chart.go` (fan-out `GET /api/plans`, `org_slug`/`org_name` on `planRow` & `planProjectView`, qualified `org_slug:project_slug` on `bindPlan`, automatic routing + `?account=` query support, per-account `ProbeBatch` in `planWatcher`, cache invalidation & SSE broadcast on auth mutations, backward compatibility with existing single-client `SetPlanLinear` test seams) <!-- R5 -->
+- [x] T007 Implement daemon HTTP auth routes in `app/backend/api/linear_auth.go` (`GET /api/linear/auth/status`, `POST /api/linear/auth/key`, `POST /api/linear/auth/oauth/start`, `GET /api/linear/auth/oauth/callback`, `POST /api/linear/auth/oauth/complete`, `POST /api/linear/auth/remove`, origin derivation for Tailscale HTTPS & localhost, single-use TTL PKCE flow table, strict write-only secret redaction) and register them in `app/backend/api/router.go` <!-- R7 --> <!-- rework: remove zero-call-site planDeps.accountStoreFn and planDeps.linearHTTPClient + dead branches in linear_auth.go -->
+- [x] T008 Wire multi-account `MultiHostCache` / `AccountRouter` into `app/backend/api/plans.go`, `app/backend/api/plans_view.go`, `app/backend/api/plans_watch.go`, `app/backend/api/plans_artifacts.go`, and `app/backend/api/plans_chart.go` (fan-out `GET /api/plans`, `org_slug`/`org_name` on `planRow` & `planProjectView`, qualified `org_slug:project_slug` on `bindPlan`, automatic routing + `?account=` query support, per-account `ProbeBatch` in `planWatcher`, cache invalidation & SSE broadcast on auth mutations, backward compatibility with existing single-client `SetPlanLinear` test seams) <!-- R5 --> <!-- rework: fix handlePlanBind cache invalidation for env/legacy partition key; fix plans_view.go mixed bare+qualified dedupe merging Workspaces when unconfigured -->
 - [x] T009 Write comprehensive HTTP handler tests in `app/backend/api/linear_auth_test.go` and extend `app/backend/api/plans_test.go` / `plans_grid_test.go` covering `/api/linear/auth/*` (status, key validation + write-only redaction, OAuth PKCE start/callback/complete with Tailscale HTTPS & localhost origins, popup vs redirect, state replay rejection, remove + partition drop), multi-org `/api/plans` fan-out, rate-limit isolation across orgs, qualified bindings, and `LINEAR_API_KEY` backward compatibility <!-- R8 -->
-- [x] T010 Update daemon wiring and CLI commands in `app/backend/cmd/xk/serve.go`, `app/backend/cmd/xk/plan.go`, `app/backend/cmd/xk/plan_tick.go`, `app/backend/cmd/xk/plan_clear*.go`, `app/backend/cmd/xk/plan_policy.go`, `app/backend/cmd/xk/plan_propose.go`, `app/backend/cmd/xk/plan_retry.go`, and `app/backend/cmd/xk/doctor.go` (`xk plan auth status/login/set/clear` with `--account <org>`, `xk plan list` fan-out with org display, `--account` flag & automatic routing ladder on plan verbs, qualified `org_slug:project_slug` binding persistence on `bind`, per-account `batchProbeBoundPlans` & `daemonAwarePlanLinearClient`, `xk doctor` multi-account summary) <!-- R9 -->
+- [x] T010 Update daemon wiring and CLI commands in `app/backend/cmd/xk/serve.go`, `app/backend/cmd/xk/plan.go`, `app/backend/cmd/xk/plan_tick.go`, `app/backend/cmd/xk/plan_clear*.go`, `app/backend/cmd/xk/plan_policy.go`, `app/backend/cmd/xk/plan_propose.go`, `app/backend/cmd/xk/plan_retry.go`, and `app/backend/cmd/xk/doctor.go` (`xk plan auth status/login/set/clear` with `--account <org>`, `xk plan list` fan-out with org display, `--account` flag & automatic routing ladder on plan verbs, qualified `org_slug:project_slug` binding persistence on `bind`, per-account `batchProbeBoundPlans` & `daemonAwarePlanLinearClient`, `xk doctor` multi-account summary) <!-- R9 --> <!-- rework: remove or wire zero-call-site planAccountsPathFn in cmd/xk/plan.go -->
 - [x] T011 Add thorough CLI unit tests in `app/backend/cmd/xk/plan_test.go`, `app/backend/cmd/xk/plan_tick_test.go`, and `app/backend/cmd/xk/doctor_test.go` covering multi-account `auth status/login/set/clear`, `plan list` fan-out, automatic routing & `teamKey` collision error, qualified workspace bindings, and backward compatibility with `LINEAR_API_KEY` / legacy files <!-- R9 -->
 
 ### Phase 4: Verification & Polish
 
-- [x] T012 Run full backend test suite (`just test-backend`), race detector (`go test -race` on all touched packages), CLI demos (`just test-demo`), and linter (`just lint`), fixing any issues until completely green <!-- R10 -->
+- [x] T012 Run full backend test suite (`just test-backend`), race detector (`go test -race` on all touched packages), CLI demos (`just test-demo`), and linter (`just lint`), fixing any issues until completely green <!-- R10 --> <!-- rework: re-verify after Cycle 1 rework fixes -->
 
 ## Execution Order
 
@@ -168,52 +168,58 @@ Every new and modified package (`internal/apphome`, `internal/linear`, `internal
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `apphome.LinearAccountsPath()` resolves `$XDG_STATE_HOME/<ActiveName()>/linear-accounts.json`, `Client.Viewer` queries `organization { id urlKey name }`, and `linear.AccountStore` persists multiple org-keyed accounts atomically at mode `0600` under cross-process `filelock.Exclusive`
-- [ ] A-002 R2: Legacy `LINEAR_API_KEY` env, `linear-oauth.json`, and `linear-key` remain fully functional across single-account helpers, daemon routes, and CLI commands
-- [ ] A-003 R3: `MultiHostCache` / `AccountRouter` partitions `HostCache` and `RateLimitGovernor` per account so rate-limiting one org never pauses or stretches another, and `DropAccount` removes the account's partition and index entries
-- [ ] A-004 R4: `ParseProjectRef` extracts `<orgSlug>` and `<slugId>` from Linear project URLs and `<org_slug>:<slug_id>` refs, `ExtractProjectSlug` stays backward-compatible, and tmux + Grid SQLite `state.db` workspace bindings persist `org_slug:project_slug` while reading legacy bare slugs seamlessly
-- [ ] A-005 R5: `GET /api/plans` and `xk plan list` fan out cached `ListProjects` across all connected accounts, attach `org_slug`/`org_name`, maintain in-memory `slugId → org_slug` and `teamKey → []org_slug` indexes, probe cold-start misses in parallel once, and return `ErrAmbiguousAccount` only when ≥2 connected orgs collide on a `teamKey`
-- [ ] A-006 R6: `planWatcher.probePlans`, `batchProbeBoundPlans`, and `daemonAwarePlanLinearClient` partition probes and cached reads per account's `HostCache` and `RateLimitGovernor`
-- [ ] A-007 R7: `GET /api/linear/auth/status`, `POST /api/linear/auth/key`, and `POST /api/linear/auth/remove` are registered on chi router using uniform `GET`/`POST`, validate keys via `viewer`, expose live per-account rate-limit state, invalidate caches on mutation, and never return raw secrets
-- [ ] A-008 R8: `POST /api/linear/auth/oauth/start`, `GET /api/linear/auth/oauth/callback`, and `POST /api/linear/auth/oauth/complete` implement PKCE (`S256`) with single-use TTL state, origin-derived callback URLs (supporting Tailscale HTTPS and localhost), redirect/popup completion, and manual-paste completion
-- [ ] A-009 R9: `xk plan auth status/login/set/clear` (`--account <org>`), `xk plan list`, `--account` routing on plan subcommands, and `xk doctor` interoperate cleanly with multi-account storage
+- [x] A-001 R1: `apphome.LinearAccountsPath()` resolves `$XDG_STATE_HOME/<ActiveName()>/linear-accounts.json`, `Client.Viewer` queries `organization { id urlKey name }`, and `linear.AccountStore` persists multiple org-keyed accounts atomically at mode `0600` under cross-process `filelock.Exclusive`
+- [x] A-002 R2: Legacy `LINEAR_API_KEY` env, `linear-oauth.json`, and `linear-key` remain fully functional across single-account helpers, daemon routes, and CLI commands
+- [x] A-003 R3: `MultiHostCache` / `AccountRouter` partitions `HostCache` and `RateLimitGovernor` per account so rate-limiting one org never pauses or stretches another, and `DropAccount` removes the account's partition and index entries
+- [x] A-004 R4: `ParseProjectRef` extracts `<orgSlug>` and `<slugId>` from Linear project URLs and `<org_slug>:<slug_id>` refs, `ExtractProjectSlug` stays backward-compatible, and tmux + Grid SQLite `state.db` workspace bindings persist `org_slug:project_slug` while reading legacy bare slugs seamlessly
+- [x] A-005 R5: `GET /api/plans` and `xk plan list` fan out cached `ListProjects` across all connected accounts, attach `org_slug`/`org_name`, maintain in-memory `slugId → org_slug` and `teamKey → []org_slug` indexes, probe cold-start misses in parallel once, and return `ErrAmbiguousAccount` only when ≥2 connected orgs collide on a `teamKey`
+- [x] A-006 R6: `planWatcher.probePlans`, `batchProbeBoundPlans`, and `daemonAwarePlanLinearClient` partition probes and cached reads per account's `HostCache` and `RateLimitGovernor`
+- [x] A-007 R7: `GET /api/linear/auth/status`, `POST /api/linear/auth/key`, and `POST /api/linear/auth/remove` are registered on chi router using uniform `GET`/`POST`, validate keys via `viewer`, expose live per-account rate-limit state, invalidate caches on mutation, and never return raw secrets
+- [x] A-008 R8: `POST /api/linear/auth/oauth/start`, `GET /api/linear/auth/oauth/callback`, and `POST /api/linear/auth/oauth/complete` implement PKCE (`S256`) with single-use TTL state, origin-derived callback URLs (supporting Tailscale HTTPS and localhost), redirect/popup completion, and manual-paste completion
+- [x] A-009 R9: `xk plan auth status/login/set/clear` (`--account <org>`), `xk plan list`, `--account` routing on plan subcommands, and `xk doctor` interoperate cleanly with multi-account storage
 
 ### Behavioral Correctness
 
-- [ ] A-010 R1: Concurrent OAuth token refresh for one account in `linear-accounts.json` re-reads disk under `filelock.Exclusive`, preserves rotated refresh tokens, and never clobbers sibling accounts
-- [ ] A-011 R5: Binding a workspace via a Linear project URL or resolved project stores `org_slug:project_slug`, and subsequent reads/ticks route straight to that org without cross-org probing
-- [ ] A-012 R7: `POST /api/linear/auth/remove` returns `409` for the read-only `LINEAR_API_KEY` env override, `404` for an unknown `org_slug`, and `200` + dropped cache partition for a stored account
+- [x] A-010 R1: Concurrent OAuth token refresh for one account in `linear-accounts.json` re-reads disk under `filelock.Exclusive`, preserves rotated refresh tokens, and never clobbers sibling accounts
+- [x] A-011 R5: Binding a workspace via a Linear project URL or resolved project stores `org_slug:project_slug`, and subsequent reads/ticks route straight to that org without cross-org probing
+- [x] A-012 R7: `POST /api/linear/auth/remove` returns `409` for the read-only `LINEAR_API_KEY` env override, `404` for an unknown `org_slug`, and `200` + dropped cache partition for a stored account
 
 ### Scenario Coverage
 
-- [ ] A-013 R3: Test proves HTTP `429` / `RATELIMITED` on account `acme` leaves account `shllai` unpaused and serving fresh queries
-- [ ] A-014 R5: Test proves cold-start bare `<slugId>` and `<TEAM-123>` resolve in one parallel probe, cache hits skip probing, and colliding `teamKey` across two orgs fails with an ambiguity error resolved by `--account <org>`
-- [ ] A-015 R8: Test proves OAuth PKCE start/callback and start/complete flows end-to-end against mock Linear OAuth + GraphQL servers (both `https://<host>.ts.net` and localhost origins, popup vs redirect, and replayed/expired state rejection)
-- [ ] A-016 R2: Test proves `LINEAR_API_KEY` env override and legacy `linear-oauth.json` / `linear-key` continue working cleanly alongside multi-account code
-- [ ] A-017 R10: `just test-backend`, `go test -race` on all touched packages, `just test-demo`, and `just lint` all pass with zero live Linear calls
+- [x] A-013 R3: Test proves HTTP `429` / `RATELIMITED` on account `acme` leaves account `shllai` unpaused and serving fresh queries
+- [x] A-014 R5: Test proves cold-start bare `<slugId>` and `<TEAM-123>` resolve in one parallel probe, cache hits skip probing, and colliding `teamKey` across two orgs fails with an ambiguity error resolved by `--account <org>`
+- [x] A-015 R8: Test proves OAuth PKCE start/callback and start/complete flows end-to-end against mock Linear OAuth + GraphQL servers (both `https://<host>.ts.net` and localhost origins, popup vs redirect, and replayed/expired state rejection)
+- [x] A-016 R2: Test proves `LINEAR_API_KEY` env override and legacy `linear-oauth.json` / `linear-key` continue working cleanly alongside multi-account code
+- [x] A-017 R10: `just test-backend`, `go test -race` on all touched packages, `just test-demo`, and `just lint` all pass with zero live Linear calls
 
 ### Edge Cases & Error Handling
 
-- [ ] A-018 R5: When one connected account fails or is rate-limited during `ListProjectsAll`, healthy accounts' projects are still returned without failing the whole list
-- [ ] A-019 R8: `GET /api/linear/auth/oauth/callback` handles Linear `?error=...` responses and missing/unknown/expired `state` safely without panicking or leaking secrets
-- [ ] A-020 R4: Invalid `org_slug` or traversal/control-char strings in `<org_slug>:<slug_id>` or `POST /api/linear/auth/remove` are rejected with `400`
+- [x] A-018 R5: When one connected account fails or is rate-limited during `ListProjectsAll`, healthy accounts' projects are still returned without failing the whole list
+- [x] A-019 R8: `GET /api/linear/auth/oauth/callback` handles Linear `?error=...` responses and missing/unknown/expired `state` safely without panicking or leaking secrets
+- [x] A-020 R4: Invalid `org_slug` or traversal/control-char strings in `<org_slug>:<slug_id>` or `POST /api/linear/auth/remove` are rejected with `400`
 
 ### Code Quality
 
-- [ ] A-021 Pattern consistency: New code follows existing Go backend naming, error-wrapping, closed-set typed enum (`Parse*` + `exhaustive` compliance), and package layout conventions
-- [ ] A-022 No unnecessary duplication: Existing `fsatomic.WriteFile`, `filelock.Exclusive`, `HostCache`, `RateLimitGovernor`, `GeneratePKCE`, `GenerateOAuthState`, `postOAuthToken`, and `redactSecrets` utilities are reused rather than duplicated
-- [ ] A-023 Disposable daemon (Constitution §II): All account credentials persist atomically to `$XDG_STATE_HOME/<app>/linear-accounts.json` before HTTP/CLI acknowledgement; all caches, governors, routing indexes, and pending PKCE flows remain strictly in memory with no database server
-- [ ] A-024 Uniform HTTP verbs (Constitution §IX): Every new endpoint under `/api/linear/auth/*` uses only `GET` or `POST`
+- [x] A-021 Pattern consistency: New code follows existing Go backend naming, error-wrapping, closed-set typed enum (`Parse*` + `exhaustive` compliance), and package layout conventions
+- [x] A-022 No unnecessary duplication: Existing `fsatomic.WriteFile`, `filelock.Exclusive`, `HostCache`, `RateLimitGovernor`, `GeneratePKCE`, `GenerateOAuthState`, `postOAuthToken`, and `redactSecrets` utilities are reused rather than duplicated
+- [x] A-023 Disposable daemon (Constitution §II): All account credentials persist atomically to `$XDG_STATE_HOME/<app>/linear-accounts.json` before HTTP/CLI acknowledgement; all caches, governors, routing indexes, and pending PKCE flows remain strictly in memory with no database server
+- [x] A-024 Uniform HTTP verbs (Constitution §IX): Every new endpoint under `/api/linear/auth/*` uses only `GET` or `POST`
 
 ### Security
 
-- [ ] A-025 R7: Automated tests assert that no raw API key, OAuth `access_token`, OAuth `refresh_token`, or PKCE `code_verifier` appears in any HTTP response, error message, or CLI stdout/stderr across `/api/linear/auth/*` and `xk plan auth`
+- [x] A-025 R7: Automated tests assert that no raw API key, OAuth `access_token`, OAuth `refresh_token`, or PKCE `code_verifier` appears in any HTTP response, error message, or CLI stdout/stderr across `/api/linear/auth/*` and `xk plan auth`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/xk/plan_tick.go:799` (`servePlanLinear`) and legacy `daemonPlanCacheFn` fallback branches — no longer wired in production `xk serve` now that `daemonPlanRouterFn = apiServer.PlanRouter` owns multi-account caching and probing; kept only for legacy single-cache test seams.
+- `app/backend/api/plans.go:129` (`Server.SetPlanLinear`, `planDeps.linear`, `planDeps.cache`, `Server.PlanCache`, `Server.PlanGovernor`) — no longer wired in production `xk serve`; retained solely for legacy single-client `api/plans*_test.go` test seams.
+- `app/backend/cmd/xk/plan_policy.go:125-131` (`writePlanPolicy`, `writePlanPolicyWithWorkspace`) — thin compatibility wrappers superseded by `writePlanPolicyWithAccount`, referenced only by existing `plan_policy_test.go`.
 
 ## Assumptions
 

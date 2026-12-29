@@ -30,7 +30,6 @@ import (
 var (
 	planKeyPathFn              = linear.DefaultKeyPath
 	planOAuthPathFn            = linear.DefaultOAuthPath
-	planAccountsPathFn         func() (string, error)
 	planEndpoint               = linear.DefaultEndpoint
 	planOAuthAuthorizeURL      = linear.DefaultOAuthAuthorizeURL
 	planOAuthTokenURL          = linear.DefaultOAuthTokenURL
@@ -72,13 +71,10 @@ func planAuthPaths() (keyPath, oauthPath string, err error) {
 }
 
 func planAccountsPath() (string, error) {
-	if planAccountsPathFn != nil {
-		return planAccountsPathFn()
-	}
-	// If planOAuthPathFn (or planKeyPathFn) was overridden (such as in unit
-	// tests), keep linear-accounts.json in the same directory so tests never
-	// touch the real $XDG_STATE_HOME. In production, oauthPath's dir IS the
-	// resolved apphome state directory.
+	// If planOAuthPathFn was overridden (such as in unit tests), keep
+	// linear-accounts.json in the same directory so tests never touch the real
+	// $XDG_STATE_HOME. In production, oauthPath's dir IS the resolved apphome
+	// state directory.
 	if oauthPath, err := planOAuthPathFn(); err == nil && oauthPath != "" {
 		return filepath.Join(filepath.Dir(oauthPath), "linear-accounts.json"), nil
 	}

@@ -490,32 +490,7 @@ func RunOAuthPKCELogin(ctx context.Context, cfg OAuthLoginConfig) (OAuthCredenti
 		return OAuthCredentials{}, cb.err
 	}
 
-	form := url.Values{
-		"grant_type":    {"authorization_code"},
-		"client_id":     {clientID},
-		"code":          {cb.code},
-		"redirect_uri":  {redirectURI},
-		"code_verifier": {verifier},
-	}
-	tokResp, err := postOAuthToken(ctx, cfg.HTTPClient, tokenURL, form, nonEmptySecrets(verifier, cb.code))
-	if err != nil {
-		return OAuthCredentials{}, fmt.Errorf("exchange linear OAuth code: %w", err)
-	}
-
-	creds := OAuthCredentials{
-		AccessToken:  tokResp.AccessToken,
-		RefreshToken: tokResp.RefreshToken,
-		TokenType:    tokResp.TokenType,
-		Scope:        tokResp.Scope,
-		ClientID:     clientID,
-	}
-	if creds.TokenType == "" {
-		creds.TokenType = "Bearer"
-	}
-	if tokResp.ExpiresIn > 0 {
-		creds.ExpiresAt = nowFn().Add(time.Duration(tokResp.ExpiresIn) * time.Second).UTC()
-	}
-	return creds, nil
+	return ExchangeOAuthCode(ctx, cfg.HTTPClient, tokenURL, clientID, cb.code, redirectURI, verifier, nowFn)
 }
 
 // BuildAuthorizeURL constructs the Linear OAuth 2.0 PKCE authorization URL.

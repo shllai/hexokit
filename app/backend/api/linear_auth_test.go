@@ -169,6 +169,18 @@ func (m *multiOrgMockLinear) ServeGraphQL(w http.ResponseWriter, r *http.Request
 			"data": map[string]any{"issues": map[string]any{"nodes": []any{}, "pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""}}},
 		})
 	case strings.Contains(req.Query, "projectUpdate("):
+		id, _ := req.Variables["id"].(string)
+		if inp, ok := req.Variables["input"].(map[string]any); ok {
+			if c, ok := inp["content"].(string); ok {
+				m.mu.Lock()
+				for _, p := range m.projects[org] {
+					if p["id"] == id {
+						p["content"] = c
+					}
+				}
+				m.mu.Unlock()
+			}
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectUpdate": map[string]any{"success": true}}})
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
@@ -751,5 +763,69 @@ func TestMultiOrgPlanWatcher_PartitionsProbesPerAccount(t *testing.T) {
 	last := frames[len(frames)-1]
 	if !slices.Contains(last.Projects, "573761b6c268") || !slices.Contains(last.Projects, "a1b2c3d4e5f6") {
 		t.Fatalf("expected both org projects in watcher plans frame, got %+v", last.Projects)
+	}
+}
+
+func TestEnvBindInvalidatesEnvPartitionCache(t *testing.T) {
+	rig := newLinearAuthTestRig(t)
+	t.Setenv(linear.EnvAPIKey, "lin_api_shllai_secret_111")
+
+	// Warm the env partition cache before binding (content is initially "").
+	preRec := httptest.NewRecorder()
+	rig.router.ServeHTTP(preRec, httptest.NewRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
+	if preRec.Code != http.StatusOK {
+		t.Fatalf("warm GET = %d: %s", preRec.Code, preRec.Body.String())
+	}
+
+	// Bind stamps owner_host onto project content; handlePlanBind must invalidate the "env" partition.
+	bindRec := httptest.NewRecorder()
+	rig.router.ServeHTTP(bindRec, httptest.NewRequest(http.MethodPost, "/api/plans/573761b6c268/bind", strings.NewReader(`{"server":"ws-a"}`)))
+	if bindRec.Code != http.StatusOK {
+		t.Fatalf("bind = %d: %s", bindRec.Code, bindRec.Body.String())
+	}
+
+	// Subsequent GET must observe the freshly stamped owner_host rather than stale pre-bind cache.
+	postRec := httptest.NewRecorder()
+	rig.router.ServeHTTP(postRec, httptest.NewRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("post-bind GET = %d: %s", postRec.Code, postRec.Body.String())
+	}
+	var detail planDetail
+	if err := json.Unmarshal(postRec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Project.Policy.OwnerHost != "test-host" {
+		t.Fatalf("expected invalidated env cache to return owner_host=test-host, got %+v", detail.Project.Policy)
+	}
+}
+
+func TestUnconfiguredPlanList_MergesMixedBareAndQualifiedWorkspaces(t *testing.T) {
+	rig := newLinearAuthTestRig(t)
+	rig.mu.Lock()
+	rig.bindings["ws-a"] = "573761b6c268"
+	rig.bindings["ws-b"] = "shllai:573761b6c268"
+	rig.mu.Unlock()
+
+	rec := httptest.NewRecorder()
+	rig.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/plans", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/plans unconfigured = %d: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Configured bool `json:"configured"`
+		Plans      []struct {
+			SlugID     string   `json:"slug_id"`
+			OrgSlug    string   `json:"org_slug"`
+			Workspaces []string `json:"workspaces"`
+		} `json:"plans"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Configured || len(list.Plans) != 1 {
+		t.Fatalf("expected 1 merged unconfigured plan row, got %+v", list)
+	}
+	if !slices.Equal(list.Plans[0].Workspaces, []string{"ws-a", "ws-b"}) || list.Plans[0].OrgSlug != "shllai" {
+		t.Fatalf("expected merged workspaces [ws-a ws-b] and org_slug=shllai, got %+v", list.Plans[0])
 	}
 }

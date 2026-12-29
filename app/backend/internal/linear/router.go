@@ -78,16 +78,6 @@ func WithRouterClientFactory(fn AccountClientFactory) MultiHostCacheOption {
 	}
 }
 
-// WithRouterAccountsOverride injects a custom account listing function
-// (defaults to AccountStore.ResolveAccounts).
-func WithRouterAccountsOverride(fn func() ([]ResolvedAccount, bool, error)) MultiHostCacheOption {
-	return func(m *MultiHostCache) {
-		if fn != nil {
-			m.resolveAccounts = fn
-		}
-	}
-}
-
 type accountPartition struct {
 	accountKey string
 	source     AccountSource
@@ -150,11 +140,6 @@ func NewMultiHostCache(store *AccountStore, opts ...MultiHostCacheOption) *Multi
 		}
 	}
 	return m
-}
-
-// NewAccountRouter constructs a MultiHostCache / AccountRouter.
-func NewAccountRouter(store *AccountStore, opts ...MultiHostCacheOption) *AccountRouter {
-	return NewMultiHostCache(store, opts...)
 }
 
 func (m *MultiHostCache) activeAccounts() ([]ResolvedAccount, error) {
@@ -322,18 +307,20 @@ func (m *MultiHostCache) InvalidateProject(explicitOrg, rawRef string) {
 	if targetOrg == "" {
 		targetOrg = ref.OrgSlug
 	}
-	if targetOrg == "" && ref.SlugID != "" {
-		m.mu.Lock()
-		targetOrg = m.slugToOrg[ref.SlugID]
-		m.mu.Unlock()
-	}
 
 	m.mu.Lock()
+	var targetPart *accountPartition
 	if targetOrg != "" {
-		if p, ok := m.partitions[targetOrg]; ok {
-			p.cache.InvalidateGraph(ref.SlugID)
-			p.cache.InvalidateProjects()
+		targetPart = m.partitions[targetOrg]
+	}
+	if targetPart == nil && ref.SlugID != "" {
+		if indexed := m.slugToOrg[ref.SlugID]; indexed != "" {
+			targetPart = m.partitions[indexed]
 		}
+	}
+	if targetPart != nil {
+		targetPart.cache.InvalidateGraph(ref.SlugID)
+		targetPart.cache.InvalidateProjects()
 		m.mu.Unlock()
 		return
 	}
@@ -434,13 +421,8 @@ func (m *MultiHostCache) ListProjectsAll(ctx context.Context) (ListProjectsAllRe
 				if a.Metadata.Source == AccountSourceAccounts {
 					projs[j].OrgSlug = a.Metadata.OrgSlug
 					projs[j].OrgName = a.Metadata.OrgName
-				} else {
-					if parsed := ParseProjectRef(projs[j].URL); parsed.OrgSlug != "" {
-						projs[j].OrgSlug = parsed.OrgSlug
-					}
-					if projs[j].OrgName == "" && a.Metadata.OrgName != "" && a.Metadata.Source == AccountSourceAccounts {
-						projs[j].OrgName = a.Metadata.OrgName
-					}
+				} else if parsed := ParseProjectRef(projs[j].URL); parsed.OrgSlug != "" {
+					projs[j].OrgSlug = parsed.OrgSlug
 				}
 				m.IndexProject(a.Metadata.OrgSlug, projs[j].SlugID, projs[j].ID)
 			}
@@ -547,7 +529,7 @@ func (m *MultiHostCache) ResolveProjectAccount(ctx context.Context, explicitOrg,
 
 	// 5. Cold-start parallel probe across connected accounts.
 	// Step 5a: fan out cached ListProjects (populating slugToOrg).
-	_, listErr := m.ListProjectsAll(ctx)
+	_, _ = m.ListProjectsAll(ctx)
 	m.mu.Lock()
 	indexedOrg = m.slugToOrg[ref.SlugID]
 	m.mu.Unlock()
@@ -598,9 +580,6 @@ func (m *MultiHostCache) ResolveProjectAccount(ctx context.Context, explicitOrg,
 	case 1:
 		return matched[0], ref, nil
 	case 0:
-		if firstNonNotFoundErr != nil && listErr != nil {
-			return "", ref, firstNonNotFoundErr
-		}
 		if firstNonNotFoundErr != nil {
 			return "", ref, firstNonNotFoundErr
 		}
@@ -651,15 +630,11 @@ func (m *MultiHostCache) ResolveIssueAccount(ctx context.Context, explicitOrg, i
 
 	teamKey := extractIssueTeamKey(issueKeyOrID)
 	if teamKey != "" {
-		if orgs := m.indexedOrgsForTeam(teamKey, byKey); len(orgs) > 0 {
-			if len(orgs) == 1 {
-				return orgs[0], nil
-			}
-			return "", &AmbiguousAccountError{Target: issueKeyOrID, Orgs: orgs}
+		if !m.allAccountsTeamProbed(accounts) {
+			// Probe any unprobed active accounts before deciding whether a
+			// partial teamToOrgs entry is unique or collides across orgs.
+			_ = m.probeUnindexedTeams(ctx, accounts)
 		}
-
-		// Cold-start parallel ListTeams probe for any account not yet probed.
-		_ = m.probeUnindexedTeams(ctx, accounts)
 		if orgs := m.indexedOrgsForTeam(teamKey, byKey); len(orgs) > 0 {
 			if len(orgs) == 1 {
 				return orgs[0], nil
@@ -745,6 +720,17 @@ func (m *MultiHostCache) indexedOrgsForTeam(teamKey string, active map[string]Re
 	}
 	sort.Strings(out)
 	return out
+}
+
+func (m *MultiHostCache) allAccountsTeamProbed(accounts []ResolvedAccount) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, acc := range accounts {
+		if !m.teamsProbed[acc.Metadata.OrgSlug] {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *MultiHostCache) probeUnindexedTeams(ctx context.Context, accounts []ResolvedAccount) error {

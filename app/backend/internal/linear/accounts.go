@@ -272,15 +272,6 @@ func WithAccountTokenURL(tokenURL string) AccountStoreOption {
 	}
 }
 
-// WithAccountHTTPClient overrides the HTTP client used for OAuth token refresh.
-func WithAccountHTTPClient(hc *http.Client) AccountStoreOption {
-	return func(s *AccountStore) {
-		if hc != nil {
-			s.httpClient = hc
-		}
-	}
-}
-
 // WithAccountClock overrides time.Now for deterministic expiry/refresh tests.
 func WithAccountClock(fn func() time.Time) AccountStoreOption {
 	return func(s *AccountStore) {
@@ -339,12 +330,6 @@ func NewDefaultAccountStore(opts ...AccountStoreOption) (*AccountStore, error) {
 
 // AccountsPath returns the path to linear-accounts.json.
 func (s *AccountStore) AccountsPath() string { return s.accountsPath }
-
-// KeyPath returns the configured legacy linear-key path.
-func (s *AccountStore) KeyPath() string { return s.keyPath }
-
-// OAuthPath returns the configured legacy linear-oauth.json path.
-func (s *AccountStore) OAuthPath() string { return s.oauthPath }
 
 // UpsertAccount validates and atomically persists entry keyed by normalized
 // org_slug under both an in-process mutex and cross-process filelock.Exclusive.

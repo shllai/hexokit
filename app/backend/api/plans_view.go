@@ -236,10 +236,21 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 		if explicitOrg != "" && row.OrgSlug != "" && row.OrgSlug != explicitOrg {
 			continue
 		}
-		// A slugId and a UUID bound by different workspaces name one plan.
-		if !slices.ContainsFunc(out.Plans, func(p planRow) bool {
+		// A slugId and a UUID bound by different workspaces (or mixed bare and
+		// qualified refs when unconfigured) name one plan.
+		if idx := slices.IndexFunc(out.Plans, func(p planRow) bool {
 			return p.SlugID == row.SlugID && (p.OrgSlug == "" || row.OrgSlug == "" || p.OrgSlug == row.OrgSlug)
-		}) {
+		}); idx >= 0 {
+			for _, ws := range row.Workspaces {
+				if !slices.Contains(out.Plans[idx].Workspaces, ws) {
+					out.Plans[idx].Workspaces = append(out.Plans[idx].Workspaces, ws)
+				}
+			}
+			slices.Sort(out.Plans[idx].Workspaces)
+			if out.Plans[idx].OrgSlug == "" && row.OrgSlug != "" {
+				out.Plans[idx].OrgSlug = row.OrgSlug
+			}
+		} else {
 			out.Plans = append(out.Plans, row)
 		}
 	}
