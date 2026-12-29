@@ -20,7 +20,7 @@ shift 2
 case "$1" in
   rev-parse) echo "$RELEASE_TEST_ROOT" ;;
   status) ;;
-  branch) echo main ;;
+  branch) printf '%s\n' "${RELEASE_TEST_BRANCH-main}" ;;
   tag)
     if [[ "$2" == "-l" ]]; then
       if [[ -n "${RELEASE_TEST_TAGS:-}" ]]; then
@@ -99,3 +99,12 @@ PATH="$test_root/without-go:$PATH" run_case minor 3.26.0 "$check_warning"
 
 # Verify v4.0.0 + v4.1.0-grid.3 computes v4.0.1 on patch (canary prerelease tags ignored).
 RELEASE_TEST_TAGS=$'v4.1.0-grid.3\nv4.0.0' run_case patch 4.0.1 ""
+
+# Verify stable release refuses to run off branch 'main' (and hints release-grid on 'grid').
+: > "$test_root/git-calls"
+grid_status=0
+grid_out="$(RELEASE_TEST_BRANCH=grid "$test_root/scripts/release.sh" patch 2>&1)" || grid_status=$?
+[[ "$grid_status" -ne 0 ]] || fail "expected release.sh on grid branch to fail"
+[[ "$grid_out" == *"just release-grid"* ]] || fail "expected release-grid hint, got: $grid_out"
+[[ ! -s "$test_root/git-calls" ]] || fail "failed release.sh on grid branch should not tag or push"
+echo "Verified stable release refusal on grid branch"

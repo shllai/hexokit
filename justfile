@@ -51,9 +51,13 @@ dev-frontend:
 build:
     scripts/build.sh
 
-# Bump version, commit, tag, and push (CI handles the rest)
+# Bump version, tag, and push a stable release from `main` (CI handles the rest)
 release bump="patch":
     scripts/release.sh {{bump}}
+
+# Create and push a Grid canary prerelease tag from `grid` (auto-bumps vX.Y.Z-grid.N)
+release-grid *args:
+    scripts/release-grid.sh {{args}}
 
 # Serve the What's new posts, drafts and templates for local review
 whats-new-preview:

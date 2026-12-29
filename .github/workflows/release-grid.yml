@@ -43,47 +43,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          explicit_tag="${{ inputs.tag }}"
-          if [ -n "$explicit_tag" ]; then
-            if [[ ! "$explicit_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-grid\.[0-9]+$ ]]; then
-              echo "Invalid explicit tag '$explicit_tag' (expected vX.Y.Z-grid.N)" >&2
-              exit 1
-            fi
-            tag="$explicit_tag"
-          else
-            base="${{ inputs.base_version }}"
-            base="${base#v}"
-            if [ -z "$base" ]; then
-              latest_stable=""
-              while IFS= read -r t; do
-                if [[ "$t" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                  latest_stable="$t"
-                  break
-                fi
-              done <<< "$(git tag -l 'v*' --sort=-v:refname)"
-              if [ -n "$latest_stable" ]; then
-                IFS='.' read -r maj min _ <<< "${latest_stable#v}"
-                base="${maj}.$((min + 1)).0"
-              else
-                base="0.1.0"
-              fi
-            fi
-            if [[ ! "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Invalid base_version '$base' (expected X.Y.Z)" >&2
-              exit 1
-            fi
-            max_n=0
-            while IFS= read -r t; do
-              suffix="${t#v${base}-grid.}"
-              if [[ "$suffix" =~ ^[0-9]+$ ]] && (( suffix > max_n )); then
-                max_n="$suffix"
-              fi
-            done <<< "$(git tag -l "v${base}-grid.*")"
-            tag="v${base}-grid.$((max_n + 1))"
+          args=(--quiet)
+          if [ -n "${{ inputs.tag }}" ]; then
+            args+=(--tag "${{ inputs.tag }}")
+          elif [ -n "${{ inputs.base_version }}" ]; then
+            args+=("${{ inputs.base_version }}")
           fi
 
-          git tag "$tag"
-          git push origin "$tag"
+          tag=$(./scripts/release-grid.sh "${args[@]}")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Extract version from tag
