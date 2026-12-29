@@ -69,6 +69,7 @@ export async function mockPlanDag(
     extraServers?: readonly string[];
     extraPlans?: readonly PlanRow[];
     duplicateArtifacts?: boolean;
+    stale?: boolean;
   },
 ): Promise<PlanDagStub> {
   let gen = 7;
@@ -83,6 +84,14 @@ export async function mockPlanDag(
   };
 
   const duplicateArtifacts = Boolean(options?.duplicateArtifacts);
+  const stale = Boolean(options?.stale);
+  const staleFields = stale
+    ? {
+        stale: true,
+        stale_reason: "Linear API rate-limited until 2026-12-29T12:05:00Z; showing cached data",
+        rate_limited_until: "2026-12-29T12:05:00Z",
+      }
+    : {};
   const shl6ResultBody = duplicateArtifacts
     ? [
         "## Result",
@@ -682,6 +691,7 @@ export async function mockPlanDag(
       hitl_quiescent: false,
       plan_complete: false,
       fetched_at: "2026-12-26T10:00:00Z",
+      ...staleFields,
     };
   };
 
@@ -703,6 +713,7 @@ export async function mockPlanDag(
         counts: buildCounts(),
         hitl_quiescent: false,
         plan_complete: false,
+        ...staleFields,
       },
       ...extraPlans,
     ];

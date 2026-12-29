@@ -2,6 +2,9 @@ package linear
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -326,5 +329,218 @@ func TestHostCache_InvalidateProjectsDropsInFlightFetch(t *testing.T) {
 	got, err = hc.ListProjects(ctx)
 	if err != nil || len(got) != 1 || got[0].Name != "v2" {
 		t.Fatalf("cached projects = %+v, %v; want v2 to survive the late fetch", got, err)
+	}
+}
+
+type batchStubFetcher struct {
+	mu           sync.Mutex
+	graphs       map[string]*PlanGraph
+	revisions    map[string]time.Time
+	graphCalls   map[string]int
+	batchCalls   int
+	batchIDs     [][]string
+	schemaCalls  int
+	rateLimitErr *RateLimitError
+}
+
+func (b *batchStubFetcher) ListProjects(context.Context) ([]ProjectSummary, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rateLimitErr != nil {
+		return nil, b.rateLimitErr
+	}
+	var out []ProjectSummary
+	for _, g := range b.graphs {
+		out = append(out, ProjectSummary{ID: g.Project.ID, SlugID: g.Project.SlugID, Name: g.Project.Name})
+	}
+	return out, nil
+}
+
+func (b *batchStubFetcher) GetProjectGraph(_ context.Context, slug string) (*PlanGraph, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rateLimitErr != nil {
+		return nil, b.rateLimitErr
+	}
+	b.graphCalls[slug]++
+	return cloneGraph(b.graphs[slug]), nil
+}
+
+func (b *batchStubFetcher) GetProjectRevision(_ context.Context, projectID string) (time.Time, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rateLimitErr != nil {
+		return time.Time{}, b.rateLimitErr
+	}
+	return b.revisions[projectID], nil
+}
+
+func (b *batchStubFetcher) GetProjectRevisions(_ context.Context, projectIDs []string) (map[string]time.Time, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.batchCalls++
+	b.batchIDs = append(b.batchIDs, append([]string(nil), projectIDs...))
+	if b.rateLimitErr != nil {
+		return nil, b.rateLimitErr
+	}
+	out := make(map[string]time.Time, len(projectIDs))
+	for _, id := range projectIDs {
+		out[id] = b.revisions[id]
+	}
+	return out, nil
+}
+
+func (b *batchStubFetcher) GetTeamSchema(_ context.Context, teamID string) (TeamSchema, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.schemaCalls++
+	if b.rateLimitErr != nil {
+		return TeamSchema{}, b.rateLimitErr
+	}
+	return TeamSchema{TeamID: teamID, TeamKey: "SHL"}, nil
+}
+
+func TestHostCache_ProbeBatchAdaptiveCadenceStretchAndStaleWhileError(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	pol := DefaultPolicy()
+	f := &batchStubFetcher{
+		graphs: map[string]*PlanGraph{
+			"plan-active": {
+				Project: Project{ID: "id-active", SlugID: "plan-active", Name: "Active", State: "started", UpdatedAt: now, Policy: pol},
+				Issues:  []Issue{{Identifier: "SHL-1", Kind: KindBuild, Actor: ActorAI, CanonicalState: StateInProgress, UpdatedAt: now}},
+			},
+			"plan-hitl": {
+				Project: Project{ID: "id-hitl", SlugID: "plan-hitl", Name: "HITL", State: "started", UpdatedAt: now, Policy: pol},
+				Issues:  []Issue{{Identifier: "SHL-2", Kind: KindDecision, Actor: ActorHuman, CanonicalState: StateNeedsInput, UpdatedAt: now}},
+			},
+			"plan-done": {
+				Project: Project{ID: "id-done", SlugID: "plan-done", Name: "Done", State: "completed", UpdatedAt: now, Policy: pol},
+				Issues:  []Issue{{Identifier: "SHL-3", Kind: KindBuild, Actor: ActorAI, CanonicalState: StateDone, UpdatedAt: now}},
+			},
+		},
+		revisions: map[string]time.Time{
+			"id-active": now,
+			"id-hitl":   now,
+			"id-done":   now,
+		},
+		graphCalls: map[string]int{},
+	}
+
+	hc := NewHostCache(f, WithClock(func() time.Time { return now }))
+	ctx := context.Background()
+	refs := []string{"plan-active", "plan-hitl", "plan-done"}
+
+	// Cold warm-up fetches each graph once.
+	out := hc.ProbeBatch(ctx, refs, ProbeBatchOptions{})
+	if len(out) != 3 || f.graphCalls["plan-active"] != 1 || f.graphCalls["plan-hitl"] != 1 || f.graphCalls["plan-done"] != 1 {
+		t.Fatalf("warm-up calls=%v out=%+v", f.graphCalls, out)
+	}
+	if out["plan-active"].Tier != PollTierActive || out["plan-hitl"].Tier != PollTierHITLQuiescent || out["plan-done"].Tier != PollTierCompleted {
+		t.Fatalf("tiers = (%s, %s, %s)", out["plan-active"].Tier, out["plan-hitl"].Tier, out["plan-done"].Tier)
+	}
+
+	// 30s later: none are due (active is 60s, HITL 4m, completed 20m) -> 0 batch calls!
+	now = now.Add(30 * time.Second)
+	out = hc.ProbeBatch(ctx, refs, ProbeBatchOptions{})
+	if f.batchCalls != 0 || !out["plan-active"].Skipped || !out["plan-hitl"].Skipped || !out["plan-done"].Skipped {
+		t.Fatalf("30s probe should skip all: batchCalls=%d out=%+v", f.batchCalls, out)
+	}
+
+	// At +60s: only plan-active is due -> 1 probe covering id-active only; unchanged -> 0 graph refetches.
+	now = now.Add(30 * time.Second)
+	out = hc.ProbeBatch(ctx, refs, ProbeBatchOptions{})
+	if f.batchCalls != 1 || len(f.batchIDs[0]) != 1 || f.batchIDs[0][0] != "id-active" {
+		t.Fatalf("60s batch = %d %v, want 1 call with [id-active]", f.batchCalls, f.batchIDs)
+	}
+	if out["plan-active"].Changed || f.graphCalls["plan-active"] != 1 {
+		t.Fatalf("unchanged active plan unexpectedly refetched")
+	}
+
+	// Force wake on HITL plan at +70s -> bypasses 4m cadence; remote changed -> refetches plan-hitl only.
+	now = now.Add(10 * time.Second)
+	f.revisions["id-hitl"] = now
+	f.graphs["plan-hitl"].Project.UpdatedAt = now
+	out = hc.ProbeBatch(ctx, refs, ProbeBatchOptions{ForceRefs: map[string]bool{"plan-hitl": true}})
+	if !out["plan-hitl"].Changed || f.graphCalls["plan-hitl"] != 2 || f.graphCalls["plan-active"] != 1 {
+		t.Fatalf("forced HITL wake: out=%+v graphCalls=%v", out["plan-hitl"], f.graphCalls)
+	}
+
+	// Low budget (< 20%) stretches active cadence 2x (60s -> 120s) until reset.
+	hLow := http.Header{}
+	hLow.Set("X-RateLimit-Requests-Limit", "2500")
+	hLow.Set("X-RateLimit-Requests-Remaining", "250")
+	hLow.Set("X-RateLimit-Requests-Reset", strconv.FormatInt(now.Add(10*time.Minute).UnixMilli(), 10))
+	hc.Governor().ObserveResponse(hLow, http.StatusOK, false, now)
+	now = now.Add(80 * time.Second) // 90s since id-active was probed (< 120s stretched)
+	prevBatches := f.batchCalls
+	out = hc.ProbeBatch(ctx, refs, ProbeBatchOptions{})
+	if f.batchCalls != prevBatches || !out["plan-active"].Skipped {
+		t.Fatalf("expected active plan stretched to 120s under low budget: batches %d -> %d", prevBatches, f.batchCalls)
+	}
+
+	// Advance past 20m -> all 3 plans due together -> ONE batched aliased call for all 3!
+	now = now.Add(25 * time.Minute)
+	out = hc.ProbeBatch(ctx, refs, ProbeBatchOptions{})
+	if f.batchCalls != prevBatches+1 || len(f.batchIDs[len(f.batchIDs)-1]) != 3 || !out["plan-done"].Probed {
+		t.Fatalf("expected 1 batched call for all 3 due plans, got %v out=%+v", f.batchIDs, out["plan-done"])
+	}
+
+	// Rate limit 429: stale-while-error returns cached graphs marked Stale=true instead of failing.
+	resetAt := now.Add(5 * time.Minute)
+	h429 := http.Header{}
+	h429.Set("X-RateLimit-Requests-Reset", strconv.FormatInt(resetAt.UnixMilli(), 10))
+	hc.Governor().ObserveResponse(h429, http.StatusTooManyRequests, false, now)
+	f.rateLimitErr = &RateLimitError{ResetAt: resetAt, Message: "quota exhausted"}
+
+	hc.InvalidateGraph("plan-active") // Even after invalidation, lastGood survives for stale-while-error!
+	gStale, err := hc.GetGraph(ctx, "plan-active")
+	if err != nil {
+		t.Fatalf("GetGraph during 429 should serve stale-while-error, got err=%v", err)
+	}
+	if !gStale.Stale || gStale.RateLimitedUntil == nil || !gStale.RateLimitedUntil.Equal(resetAt) {
+		t.Fatalf("stale graph metadata = %+v", gStale)
+	}
+
+	// Cold cache with no prior lastGood returns ErrRateLimited cleanly.
+	if _, err := hc.GetGraph(ctx, "never-seen-plan"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("cold cache GetGraph during 429 = %v, want ErrRateLimited", err)
+	}
+
+	// Background ProbeBatch while paused makes 0 HTTP calls and returns stale graphs.
+	prevBatches = f.batchCalls
+	out = hc.ProbeBatch(ctx, refs, ProbeBatchOptions{ForceRefs: map[string]bool{"plan-active": true}})
+	if f.batchCalls != prevBatches || !out["plan-active"].Skipped || !out["plan-active"].Graph.Stale {
+		t.Fatalf("paused ProbeBatch should make 0 calls and serve stale: batches=%d out=%+v", f.batchCalls, out["plan-active"])
+	}
+}
+
+func TestHostCache_Schema45mTTLAndCachedClient(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	f := &batchStubFetcher{
+		graphs: map[string]*PlanGraph{
+			"p1": {Project: Project{ID: "id-1", SlugID: "p1", Name: "P1", UpdatedAt: now}},
+		},
+		revisions:  map[string]time.Time{"id-1": now},
+		graphCalls: map[string]int{},
+	}
+	hc := NewHostCache(f, WithClock(func() time.Time { return now }))
+	cc := NewCachedClient(hc, nil)
+
+	if _, err := cc.GetTeamSchema(context.Background(), "team-1"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(40 * time.Minute) // Within 45m default TTL
+	if _, err := cc.GetTeamSchema(context.Background(), "team-1"); err != nil {
+		t.Fatal(err)
+	}
+	if f.schemaCalls != 1 {
+		t.Fatalf("schemaCalls within 45m = %d, want 1", f.schemaCalls)
+	}
+	now = now.Add(6 * time.Minute) // Past 45m TTL
+	if _, err := cc.GetTeamSchema(context.Background(), "team-1"); err != nil {
+		t.Fatal(err)
+	}
+	if f.schemaCalls != 2 {
+		t.Fatalf("schemaCalls after 45m = %d, want 2", f.schemaCalls)
 	}
 }

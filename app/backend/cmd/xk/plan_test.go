@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,7 +22,12 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	bindings = map[string]string{}
 
 	origKeyPath := planKeyPathFn
+	origOAuthPath := planOAuthPathFn
 	origEndpoint := planEndpoint
+	origAuthURL := planOAuthAuthorizeURL
+	origTokenURL := planOAuthTokenURL
+	origOpenBrowser := planOpenBrowserFn
+	origClientIDSetting := planOAuthClientIDSettingFn
 	origTMUX := planOriginalTMUXFn
 	origGet := planGetBindingFn
 	origSet := planSetBindingFn
@@ -33,7 +40,12 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	t.Cleanup(func() {
 		srv.Close()
 		planKeyPathFn = origKeyPath
+		planOAuthPathFn = origOAuthPath
 		planEndpoint = origEndpoint
+		planOAuthAuthorizeURL = origAuthURL
+		planOAuthTokenURL = origTokenURL
+		planOpenBrowserFn = origOpenBrowser
+		planOAuthClientIDSettingFn = origClientIDSetting
 		planOriginalTMUXFn = origTMUX
 		planGetBindingFn = origGet
 		planSetBindingFn = origSet
@@ -44,6 +56,9 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	})
 
 	planKeyPathFn = func() (string, error) { return keyPath, nil }
+	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
+	planOAuthClientIDSettingFn = func() string { return "" }
+	planOpenBrowserFn = func(context.Context, string) error { return nil }
 	planEndpoint = srv.URL
 	planOriginalTMUXFn = func() string { return "/tmp/tmux-501/work-ws,123,0" }
 	planLocalIdentityFn = func(context.Context) localHostIdentity {
@@ -377,5 +392,118 @@ func TestLinearDoctorCheck_AlwaysOK(t *testing.T) {
 	c = linearDoctorCheck()
 	if !c.OK || !strings.Contains(c.Note, "configured via env") {
 		t.Fatalf("unexpected env doctor row: %+v", c)
+	}
+}
+
+func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
+	var seenAuthHeader string
+	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		seenAuthHeader = r.Header.Get("Authorization")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"viewer": map[string]any{"id": "u1", "name": "Enterprise User", "email": "ent@example.com"},
+			},
+		})
+	})
+	t.Setenv(linear.EnvAPIKey, "")
+	t.Setenv(linear.EnvOAuthClientID, "")
+
+	// 1. Missing client_id returns usage error without writing files.
+	if _, err := runPlanCLI(t, "", "auth", "login", "--no-browser"); err == nil || !strings.Contains(err.Error(), "client_id") {
+		t.Fatalf("expected missing client_id error, got %v", err)
+	}
+
+	// 2. Configure linear.oauth_client_id setting + mock OAuth token server.
+	const (
+		accessSecret  = "lin_oauth_access_secret_abcdef"
+		refreshSecret = "lin_oauth_refresh_secret_zyxwvu"
+	)
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("client_id") != "org-linear-app" || r.Form.Get("code") != "code-99" || r.Form.Get("code_verifier") == "" {
+			http.Error(w, "bad token exchange", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  accessSecret,
+			"refresh_token": refreshSecret,
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+			"scope":         "read write",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	planOAuthClientIDSettingFn = func() string { return "org-linear-app" }
+	planOAuthAuthorizeURL = "https://linear.test/oauth/authorize"
+	planOAuthTokenURL = tokenSrv.URL
+	planOpenBrowserFn = func(_ context.Context, rawURL string) error {
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return err
+		}
+		cb := u.Query().Get("redirect_uri") + "?code=code-99&state=" + url.QueryEscape(u.Query().Get("state"))
+		go func() {
+			resp, err := http.Get(cb)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		return nil
+	}
+
+	loginOut, err := runPlanCLI(t, "", "auth", "login", "--json")
+	if err != nil {
+		t.Fatalf("auth login failed: %v\n%s", err, loginOut)
+	}
+	if strings.Contains(loginOut, accessSecret) || strings.Contains(loginOut, refreshSecret) {
+		t.Fatalf("auth login leaked secret: %s", loginOut)
+	}
+	if !strings.Contains(loginOut, `"source": "oauth"`) || !strings.Contains(loginOut, `"auth_kind": "bearer"`) {
+		t.Fatalf("unexpected auth login json: %s", loginOut)
+	}
+
+	oauthPath, _ := planOAuthPathFn()
+	info, err := os.Stat(oauthPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("oauth file stat = (%v, %v), want mode 0600", info, err)
+	}
+
+	// 3. `xk plan auth status --verify --json` sends Authorization: Bearer <token> and never prints secrets.
+	statusOut, err := runPlanCLI(t, "", "auth", "status", "--verify", "--json")
+	if err != nil {
+		t.Fatalf("auth status --verify failed: %v\n%s", err, statusOut)
+	}
+	if seenAuthHeader != "Bearer "+accessSecret {
+		t.Fatalf("GraphQL Authorization = %q, want Bearer token", seenAuthHeader)
+	}
+	if strings.Contains(statusOut, accessSecret) || strings.Contains(statusOut, refreshSecret) {
+		t.Fatalf("auth status leaked secret: %s", statusOut)
+	}
+	if !strings.Contains(statusOut, `"ent@example.com"`) || !strings.Contains(statusOut, `"has_refresh_token": true`) {
+		t.Fatalf("unexpected auth status json: %s", statusOut)
+	}
+
+	// Doctor recognizes OAuth credentials cleanly.
+	doc := linearDoctorCheck()
+	if !doc.OK || !strings.Contains(doc.Note, "configured via oauth") {
+		t.Fatalf("doctor row for oauth = %+v", doc)
+	}
+
+	// 4. `xk plan auth clear --json` removes both linear-oauth.json and linear-key.
+	keyPath, _ := planKeyPathFn()
+	_ = linear.WriteKey(keyPath, "lin_api_old_key_1234567890")
+	clearOut, err := runPlanCLI(t, "", "auth", "clear", "--json")
+	if err != nil {
+		t.Fatalf("auth clear failed: %v\n%s", err, clearOut)
+	}
+	if !strings.Contains(clearOut, `"configured": false`) || !strings.Contains(clearOut, `"source": "none"`) {
+		t.Fatalf("unexpected clear output: %s", clearOut)
+	}
+	if _, err := os.Stat(oauthPath); !os.IsNotExist(err) {
+		t.Errorf("oauth file still exists after clear")
+	}
+	if _, err := os.Stat(keyPath); !os.IsNotExist(err) {
+		t.Errorf("key file still exists after clear")
 	}
 }

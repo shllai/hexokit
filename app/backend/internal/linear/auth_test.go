@@ -71,3 +71,22 @@ func TestValidateKey_RejectsBadInput(t *testing.T) {
 		t.Errorf("unexpected error for valid key: %v", err)
 	}
 }
+
+func TestParseAuthSourceAndKind(t *testing.T) {
+	for _, raw := range []string{"env", "oauth", "file", "none"} {
+		if got, err := ParseAuthSource(raw); err != nil || string(got) != raw {
+			t.Errorf("ParseAuthSource(%q) = (%q, %v)", raw, got, err)
+		}
+	}
+	if _, err := ParseAuthSource("bogus"); err == nil {
+		t.Error("expected ParseAuthSource(bogus) error")
+	}
+	for _, raw := range []string{"api_key", "bearer"} {
+		if got, err := ParseAuthKind(raw); err != nil || string(got) != raw {
+			t.Errorf("ParseAuthKind(%q) = (%q, %v)", raw, got, err)
+		}
+	}
+	if _, err := ParseAuthKind("bogus"); err == nil {
+		t.Error("expected ParseAuthKind(bogus) error")
+	}
+}

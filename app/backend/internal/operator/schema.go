@@ -162,16 +162,17 @@ const FailureNotePrefix = "run failed: "
 
 // Merge modes an Attempt may carry in merge_mode.
 const (
-	MergeModeCherryPickLadder = "cherry-pick-ladder"
-	MergeModeStackedPRs       = "stacked-prs"
-	MergeModeMergeAuto        = "merge-auto"
+	MergeModeCherryPickLadder  = "cherry-pick-ladder"
+	MergeModeStackedPRs        = "stacked-prs"
+	MergeModeMergeAuto         = "merge-auto"
+	MergeModeIntegrationBranch = "integration-branch"
 )
 
 // stageNames is the valid pipeline-stage list for the pane stage flags.
 var stageNames = []string{"intake", "apply", "review", "hydrate", "ship", "review-pr"}
 
 // MergeModes lists the valid --mode values.
-var MergeModes = []string{MergeModeCherryPickLadder, MergeModeStackedPRs, MergeModeMergeAuto}
+var MergeModes = []string{MergeModeCherryPickLadder, MergeModeStackedPRs, MergeModeMergeAuto, MergeModeIntegrationBranch}
 
 // NoteAuthors lists the valid note authors.
 var NoteAuthors = []string{ByUser, ByRun, ByChat}
@@ -422,7 +423,7 @@ func (a Attempt) EffectiveStackStrategy() StackStrategy {
 		return a.StackStrategy
 	}
 	switch a.EffectiveMergeMode() {
-	case MergeModeMergeAuto:
+	case MergeModeMergeAuto, MergeModeIntegrationBranch:
 		return StackStrategyNone
 	case MergeModeStackedPRs:
 		return StackStrategyStacked

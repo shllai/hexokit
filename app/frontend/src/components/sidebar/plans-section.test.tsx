@@ -533,4 +533,43 @@ describe("PlansSection", () => {
     renderPlansSection({ plans: [], configured: true });
     expect(screen.getByTestId("sidebar-plans-empty")).toHaveTextContent("No active plans");
   });
+
+  it("renders non-fatal stale rate-limited indicator while keeping plan name, counts, and Needs You pill intact", () => {
+    vi.useFakeTimers();
+    try {
+      renderPlansSection({
+        plans: [
+          {
+            slug_id: "plan-stale",
+            name: "Rationed Plan",
+            workspaces: ["work"],
+            counts: {
+              needs_you: 2,
+              ai_ready: 1,
+              running: 0,
+              in_review: 0,
+              waiting_capacity: 0,
+              blocked: 0,
+              backlog: 0,
+              done: 3,
+            },
+            hitl_quiescent: false,
+            plan_complete: false,
+            stale: true,
+            stale_reason: "Linear API rate-limited until 2026-12-29T12:05:00Z; showing cached data",
+          },
+        ],
+      });
+
+      expect(screen.getByTestId("sidebar-plan-item-plan-stale")).toHaveTextContent("Rationed Plan");
+      expect(screen.getByTestId("sidebar-plan-needs-plan-stale")).toHaveTextContent("2");
+      expect(screen.getByTestId("sidebar-plan-stale-plan-stale")).toBeInTheDocument();
+      expect(screen.queryByTestId("sidebar-plan-error-plan-stale")).toBeNull();
+
+      hoverPlanRow("plan-stale");
+      expect(screen.getByTestId("plan-flyout-stale")).toHaveTextContent("rate-limited");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

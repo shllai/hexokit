@@ -3859,6 +3859,9 @@ export interface PlanRow {
   hitl_quiescent?: boolean;
   plan_complete?: boolean;
   fetched_at?: string;
+  stale?: boolean;
+  stale_reason?: string;
+  rate_limited_until?: string;
   error?: string;
 }
 
@@ -3970,6 +3973,9 @@ export interface PlanDetail {
   hitl_quiescent: boolean;
   plan_complete: boolean;
   fetched_at?: string;
+  stale?: boolean;
+  stale_reason?: string;
+  rate_limited_until?: string;
 }
 
 /** Who a write woke. `loop: false` means nothing will consume the wake. */

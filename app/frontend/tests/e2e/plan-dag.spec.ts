@@ -1015,6 +1015,37 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await containerHeader.click();
     await expect(inspector).toContainText("Sub-Issues (1/2 Done)");
   });
+
+  /**
+   * Proves: when Linear is rate-limited and the backend serves stale-while-error
+   * cached data (`stale: true`), the desktop sidebar keeps the plan title and
+   * Needs You pill intact with a non-fatal stale indicator (never a red `!`),
+   * and `/plan/$id` renders the full DAG alongside a non-fatal `Cached · rate-limited` badge.
+   *
+   * Steps:
+   * 1. Stub `/api/plans` and `/api/plans/573761b6c268` with `stale: true`.
+   * 2. Navigate to `/plan/573761b6c268` at `1280x800`.
+   * 3. Assert the sidebar row renders `sidebar-plan-stale-573761b6c268` and
+   *    `sidebar-plan-needs-573761b6c268` with zero `sidebar-plan-error-573761b6c268`.
+   * 4. Assert `/plan/$id` renders `plan-stale-badge` (`Cached · rate-limited`)
+   *    and keeps `dag-canvas` visible and interactive.
+   */
+  test("shows non-fatal stale indicator in sidebar and /plan/$id on rate limit without breaking DAG", async ({
+    page,
+  }) => {
+    await mockPlanDag(page, { stale: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    await expect(page.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toContainText("Plan to Plan");
+    await expect(page.getByTestId(`sidebar-plan-stale-${PLAN_ID}`)).toBeVisible();
+    await expect(page.getByTestId(`sidebar-plan-needs-${PLAN_ID}`)).toBeVisible();
+    await expect(page.getByTestId(`sidebar-plan-error-${PLAN_ID}`)).toHaveCount(0);
+
+    const badge = page.getByTestId("plan-stale-badge");
+    await expect(badge).toBeVisible();
+    await expect(badge).toContainText("Cached · rate-limited");
+    await expect(page.getByTestId("dag-canvas")).toBeVisible();
+  });
 });
 
 test.describe("Plan DAG Mobile (375x812)", () => {
@@ -1316,6 +1347,33 @@ test.describe("Plan DAG Mobile (375x812)", () => {
     const previewBtns = sheet.getByRole("button", { name: /Preview/ });
     await expect(previewBtns).toHaveCount(1);
     await expect(previewBtns.first()).toHaveText("↗ Preview Artifact");
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(false);
+  });
+
+  /**
+   * Proves: at `375x812` mobile viewport, stale-while-error responses render
+   * the non-fatal `mobile-plan-stale-badge` while keeping Frontier usable with
+   * zero horizontal overflow.
+   *
+   * Steps:
+   * 1. Stub `/api/plans` and `/api/plans/573761b6c268` with `stale: true`.
+   * 2. Navigate to `/plan/573761b6c268` at `375x812`.
+   * 3. Assert `mobile-plan-stale-badge` shows `Cached · rate-limited` and
+   *    `document.documentElement.scrollWidth <= clientWidth`.
+   */
+  test("shows non-fatal stale badge on 375px mobile with zero overflow", async ({ page }) => {
+    await mockPlanDag(page, { stale: true });
+    await page.goto(`/plan/${PLAN_ID}`);
+
+    const mobileView = page.getByTestId("mobile-plan-view");
+    await expect(mobileView).toBeVisible({ timeout: 10_000 });
+    await expect(mobileView.getByTestId("mobile-plan-stale-badge")).toContainText(
+      "Cached · rate-limited",
+    );
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

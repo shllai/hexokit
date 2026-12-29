@@ -18,9 +18,10 @@ func buildHostOperatorLoop(resolveSelf func() (string, error), snapStore *snapsh
 		return nil, false
 	}
 	deps := operatorloop.HostLoopDeps{
-		PlanTick:      runBoundWorkspacePlanTick,
-		AutopilotStep: runUnboundWorkspaceAutopilotStep,
-		SweepCronLoop: cron.SweepOperatorLoopEntries,
+		PlanBatchProbe: batchProbeBoundPlans,
+		PlanTick:       runBoundWorkspacePlanTick,
+		AutopilotStep:  runUnboundWorkspaceAutopilotStep,
+		SweepCronLoop:  cron.SweepOperatorLoopEntries,
 	}
 	if snapStore != nil {
 		deps.HasRestorableSnapshot = snapStore.HasRestorableSnapshot

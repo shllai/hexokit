@@ -176,3 +176,42 @@ func TestEnqueue_PlanEntryDoesNotLeakWorkspaceToSubsequentEntries(t *testing.T) 
 		t.Errorf("subsequent non-plan attempt workspace = %q, want %q", got, operator.DefaultServer)
 	}
 }
+
+func TestEnqueue_IntegrationBranchModeWithBase(t *testing.T) {
+	h := newHarness(t)
+	foo := newRepo(t, "foo")
+	runGit(t, foo.Dir, "push", "origin", "main:feat/integration")
+
+	m, src, err := ResolveMode(operator.MergeModeIntegrationBranch, settings.DefaultOperatorMergeMode)
+	if err != nil || m != operator.MergeModeIntegrationBranch || src != SourceFlag {
+		t.Fatalf("ResolveMode(integration-branch) = %q, %q, %v", m, src, err)
+	}
+
+	autoMerge := true
+	rec := h.queue(operator.MergeModeIntegrationBranch, Entry{
+		ID:            operator.AttemptID(h.env.Server, "SHL-42"),
+		Repo:          foo.Dir,
+		Base:          "feat/integration",
+		Task:          "build against integration branch",
+		Runner:        RunnerPlain,
+		Deliverable:   DeliverablePR,
+		StackStrategy: StackStrategyNone,
+		AutoMerge:     &autoMerge,
+	})
+	if len(rec.Items) != 1 || rec.Mode != operator.MergeModeIntegrationBranch {
+		t.Fatalf("rec = %+v", rec)
+	}
+	a := h.attempt(operator.AttemptID(h.env.Server, "SHL-42"))
+	if a.MergeMode != operator.MergeModeIntegrationBranch {
+		t.Errorf("MergeMode = %q, want integration-branch", a.MergeMode)
+	}
+	if a.Base != "feat/integration" {
+		t.Errorf("Base = %q, want feat/integration", a.Base)
+	}
+	if a.EffectiveStackStrategy() != StackStrategyNone {
+		t.Errorf("EffectiveStackStrategy = %q, want none", a.EffectiveStackStrategy())
+	}
+	if !a.EffectiveAutoMerge() {
+		t.Errorf("EffectiveAutoMerge = false, want true")
+	}
+}

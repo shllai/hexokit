@@ -442,6 +442,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 		allowBackgroundActuation := managedPollingEnabled()
 		router, apiServer := api.NewRouterAndServer(ctx, logger, cfg, allowBackgroundActuation)
+		daemonPlanCacheFn = apiServer.PlanCache
 		apiServer.SetPlanLinear(servePlanLinear)
 		planTickChangedFn = apiServer.PlanChanged
 		apiServer.SetPlanKick(ctx, kickBoundWorkspacePlanTick)
