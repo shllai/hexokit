@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-29T09:47:04Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:26:39Z", first_started_at: "2026-12-29T09:47:04Z", active_s: 5975}
     review: {started_at: "2026-12-29T11:26:39Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T11:53:49Z", first_started_at: "2026-12-29T11:26:39Z", active_s: 1630}
     hydrate: {started_at: "2026-12-29T11:53:49Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:04:13Z", first_started_at: "2026-12-29T11:53:49Z", active_s: 624}
-    ship: {started_at: "2026-12-29T12:04:13Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T12:04:13Z"}
-prs: []
+    ship: {started_at: "2026-12-29T12:04:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:09:00Z", first_started_at: "2026-12-29T12:04:13Z", active_s: 287}
+prs:
+    - https://github.com/shllai/hexokit/pull/1570
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 4979
-    deleted: 92797
-    net: -87818
+    added: 5096
+    deleted: 93198
+    net: -88102
     excluding:
         added: 4487
         deleted: 92797
@@ -50,9 +51,9 @@ true_impact:
         added: 1335
         deleted: 44369
         net: -43034
-    computed_at: "2026-12-29T12:04:14Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-29T12:09:01Z"
+    computed_at_stage: ship
 summary: Remove legacy tmux workspace UI routes (/, //), make / pure Grid-native with conditional one-way POST /api/grid/import-tmux, and cut TopBar/PlanPage/Settings/Palette over to Grid
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T12:04:14Z
+last_updated: 2026-12-29T12:09:01Z
