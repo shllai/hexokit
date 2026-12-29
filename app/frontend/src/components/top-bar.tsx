@@ -25,6 +25,7 @@ import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-co
 import { Tip, TipGroup } from "@/components/tip";
 import { OpenButton, OpenMenuRows } from "@/components/open-button";
 import { NewSplitButton } from "@/components/new-split-button";
+import { usePaletteActionsApi } from "@/contexts/palette-actions-context";
 import { newSplitPrimary, nextHeadRung, type HeadRung } from "@/lib/new-split";
 import { useOpenTargets } from "@/hooks/use-open-targets";
 import { activePaneCwd, buildOpenTargets } from "@/lib/open-in-app";
@@ -88,7 +89,7 @@ import type { ProjectSession, WindowInfo } from "@/types";
 import type { BreadcrumbDropdownItem } from "@/contexts/chrome-context";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-export type TopBarMode = "terminal" | "server" | "host" | "plan";
+export type TopBarMode = "terminal" | "server" | "host" | "plan" | "workspace";
 
 /**
  * A right-cluster control's registry entry (260715-h1ck). Order in the registry
@@ -483,7 +484,11 @@ function SidebarHead({
         </a>
       </Tip>
       <span ref={splitRef} className="ml-auto flex">
-        <NewSplitButton mode={mode} iconOnly={rung === 3} />
+        {mode === "workspace" ? (
+          <WorkspaceNewButton hasWorkspace={Boolean(targetServer)} iconOnly={rung === 3} />
+        ) : (
+          <NewSplitButton mode={mode} iconOnly={rung === 3} />
+        )}
       </span>
       <Tip label="Toggle sidebar" kbd={sidebarChord}>
         <button
@@ -923,7 +928,8 @@ export function TopBar({
   // (grid column) and mobile (overlay) collapse to the same boolean state.
   const twoRowDesktop = !isMobile && (leftSlot !== undefined || toolSlot !== undefined);
   const showAgentTab = mode === "terminal" && !!terminalToolbar && !!currentWindow && !isMobile;
-  const paneActions = showAgentTab ? terminalToolbar.paneActions : undefined;
+  const showWorkspaceTab = mode === "workspace" && !!terminalToolbar && !!windowName && !isMobile;
+  const paneActions = (showAgentTab || showWorkspaceTab) ? terminalToolbar.paneActions : undefined;
   const hamburgerOpen = sidebarOpen;
   const sidebarChord = useActionChord("sidebar-toggle");
   const sidebarHint = useModifierHint("sidebar-toggle");
@@ -1091,7 +1097,7 @@ export function TopBar({
   const rightItems: RegistryEntry[] = [
     {
       id: "plan",
-      modes: ["terminal", "server", "plan"],
+      modes: ["terminal", "server", "plan", "workspace"],
       menuGroup: "app",
       hidden: !planBound,
       dropLast: true,
@@ -1103,18 +1109,23 @@ export function TopBar({
     },
     {
       id: "new-split",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuGroup: "window",
       hidden: !twoRowDesktop,
       pinned: twoRowDesktop,
-      barRender: () => <NewSplitButton mode={mode} />,
+      barRender: () =>
+        mode === "workspace" ? (
+          <WorkspaceNewButton hasWorkspace={Boolean(server)} />
+        ) : (
+          <NewSplitButton mode={mode} />
+        ),
       menuRender: () => null,
     },
     {
       id: "quake-terminal",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuGroup: "app",
-      menuOnly: isMobile || twoRowDesktop || showAgentTab,
+      menuOnly: isMobile || twoRowDesktop || showAgentTab || showWorkspaceTab,
       dropLast: true,
       dividerAfter: true,
       barRender: (probe) => (
@@ -1247,7 +1258,7 @@ export function TopBar({
     // in/out`, `Reset app zoom` (shell with `view.change`).
     {
       id: "app-zoom",
-      modes: ["terminal"],
+      modes: ["terminal", "workspace"],
       menuOnly: true,
       menuGroup: "view",
       barRender: () => null,
@@ -1286,7 +1297,7 @@ export function TopBar({
     // 375px where no desktop SectionRail exists.
     {
       id: "update-chip",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuGroup: "app",
       hidden: !showChip && !updating,
       barRender: () => <UpdateChip />,
@@ -1296,7 +1307,7 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "server", "host", "plan"] as TopBarMode[],
+            modes: ["terminal", "server", "host", "plan", "workspace"] as TopBarMode[],
             menuGroup: "app" as const,
             barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
             menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
@@ -1310,8 +1321,8 @@ export function TopBar({
     // yields back to `menuOnly` so `SettingsGearButton` occupies the L3 slot.
     {
       id: "whats-new",
-      modes: ["terminal", "server", "host", "plan"],
-      menuOnly: showAgentTab || !headShown,
+      modes: ["terminal", "server", "host", "plan", "workspace"],
+      menuOnly: showAgentTab || showWorkspaceTab || !headShown,
       menuGroup: "app",
       barRender: (probe) => <WhatsNewButton probe={probe} />,
       menuRender: () => <WhatsNewMenuRow />,
@@ -1323,7 +1334,7 @@ export function TopBar({
     // it renders in-bar in L3.
     {
       id: "settings",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuOnly: headShown,
       menuGroup: "app",
       barRender: () => <SettingsGearButton />,
@@ -1333,7 +1344,7 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "server", "host", "plan"] as TopBarMode[],
+            modes: ["terminal", "server", "host", "plan", "workspace"] as TopBarMode[],
             menuGroup: "app" as const,
             barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
             menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
@@ -1348,7 +1359,7 @@ export function TopBar({
     // retired — the row opens the theme selector.
     {
       id: "help",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1359,7 +1370,7 @@ export function TopBar({
     },
     {
       id: "keyboard",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
@@ -1370,7 +1381,7 @@ export function TopBar({
     // (the palette gate; the backend's /api/restart 409s there).
     {
       id: "restart",
-      modes: ["terminal", "server", "host", "plan"],
+      modes: ["terminal", "server", "host", "plan", "workspace"],
       menuOnly: true,
       menuGroup: "app",
       hidden: daemonVersion === DEV_VERSION,
@@ -1498,7 +1509,7 @@ export function TopBar({
     if (pinnedRef.current) ro.observe(pinnedRef.current);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidateKey, compactDepth, mode, updateKey, showChip, updating, showAgentTab, toolSlot]);
+  }, [candidateKey, compactDepth, mode, updateKey, showChip, updating, showAgentTab, showWorkspaceTab, toolSlot]);
 
   // Keep the LAST `visibleCount` entries of the fit ORDER in-bar (the L3-end
   // suffix plus any `dropLast` entries); the rest (L1-end prefix) overflow.
@@ -1558,7 +1569,7 @@ export function TopBar({
     <>
       <header
         role={twoRowDesktop && !isShell() ? "presentation" : undefined}
-        className={`relative px-3 ${isShell() ? "" : "pt-[env(safe-area-inset-top)]"} ${showAgentTab || twoRowDesktop ? "" : "border-b-[3px] border-border"}`}
+        className={`relative px-3 ${isShell() ? "" : "pt-[env(safe-area-inset-top)]"} ${showAgentTab || showWorkspaceTab || twoRowDesktop ? "" : "border-b-[3px] border-border"}`}
         // While the head shows, shift Row 2 content right of the content
         // column's left edge (`sidebarHeadWidth`). Two-row seamless chrome uses
         // +6px to align with the tile header's px-1.5 icon axis; standalone
@@ -1600,7 +1611,7 @@ export function TopBar({
             targetServer={server}
           />
         )}
-        <div className={showAgentTab
+        <div className={showAgentTab || showWorkspaceTab
           ? "flex h-[36px] min-w-0 items-center gap-[18px] [&>div:empty]:hidden"
           : twoRowDesktop
             ? "grid h-[36px] grid-cols-[1fr_auto_1fr] items-center gap-2"
@@ -1635,11 +1646,17 @@ export function TopBar({
             )}
 
             {/* Head-less fallback for the New control (legacy single-row desktop mode only). */}
-            {fallbackSplitShown && <NewSplitButton mode={mode} iconOnly />}
+            {fallbackSplitShown && (
+              mode === "workspace" ? (
+                <WorkspaceNewButton hasWorkspace={Boolean(server)} iconOnly />
+              ) : (
+                <NewSplitButton mode={mode} iconOnly />
+              )
+            )}
 
-            {!twoRowDesktop && !showAgentTab && <HistoryNav />}
+            {!twoRowDesktop && !(showAgentTab || showWorkspaceTab) && <HistoryNav />}
 
-            {!showAgentTab && <nav
+            {!(showAgentTab || showWorkspaceTab) && <nav
               aria-label="Breadcrumb"
               className={`flex items-center gap-1.5 text-sm overflow-hidden flex-1 ${headShown ? "min-w-0" : fallbackSplitShown ? "sm:min-w-[96px]" : "sm:min-w-[150px]"}`}
             >
@@ -1855,6 +1872,14 @@ export function TopBar({
                 />
               )}
             />
+          ) : showWorkspaceTab ? (
+            <TipGroup>
+              <WorkspaceTabHeading
+                title={windowName}
+                server={server}
+                connected={terminalToolbar?.connected ?? true}
+              />
+            </TipGroup>
           ) : (
           <div className="flex items-center justify-start sm:justify-center">
             {/* Center heading cluster's warm-tip group (260722-73al): the rename
@@ -1900,6 +1925,32 @@ export function TopBar({
                 </>
               )}
 
+              {mode === "workspace" && windowName && (
+                <WorkspaceTabHeading
+                  title={windowName}
+                  server={server}
+                  connected={terminalToolbar?.connected ?? true}
+                  mobile
+                />
+              )}
+
+              {mode === "workspace" && !windowName && (
+                server ? (
+                  <PageHeadingDisplay
+                    prefix={TMUX_SERVER_PREFIX}
+                    name={sessionName || server}
+                    ariaLabel={`Workspace ${sessionName || server}`}
+                  />
+                ) : (
+                  <PageHeadingDisplay
+                    prefix=""
+                    name="Workspace"
+                    solo
+                    ariaLabel="Workspace"
+                  />
+                )
+              )}
+
               {mode === "plan" && (planName || planId) && (
                 <PageHeadingDisplay
                   prefix={PLAN_PREFIX}
@@ -1939,7 +1990,7 @@ export function TopBar({
               <LayoutChip layout={layout} onApply={applyLayoutTemplate} disabled={layoutTemplatesDisabled} />
             </div>
           )}
-          <BarControls slot={twoRowDesktop || showAgentTab ? toolSlot : undefined}>
+          <BarControls slot={twoRowDesktop || showAgentTab || showWorkspaceTab ? toolSlot : undefined}>
           <TipGroup>
           <div
             ref={rightCellRef}
@@ -2684,6 +2735,351 @@ function PageHeadingDisplay({
         <SweepCells cells={nameCells} scrambling={sweep.scrambling} />
       </span>
     </span>
+  );
+}
+
+/**
+ * Grid workspace Row 2 (desktop) and single-row (mobile) tab heading with
+ * zero-shift inline rename. Pinned status dot stays outside the button<->input
+ * swap so clicking rename never shifts horizontal layout; commits emit
+ * `grid-tab:rename` so `GridWorkspacePage` updates the tab without extending
+ * `TopBarSlot`.
+ */
+function WorkspaceTabHeading({
+  title,
+  server,
+  connected,
+  mobile = false,
+}: {
+  title: string;
+  server: string;
+  connected: boolean;
+  mobile?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const keyHandledRef = useRef(false);
+  const prevTitleRef = useRef(title);
+  const prevServerRef = useRef(server);
+
+  useEffect(() => {
+    if (title !== prevTitleRef.current || server !== prevServerRef.current) {
+      prevTitleRef.current = title;
+      prevServerRef.current = server;
+      setDraft(title);
+      if (editingRef.current) {
+        setEditing(false);
+      }
+    }
+  }, [title, server]);
+
+  const startEdit = useCallback(() => {
+    setDraft(title);
+    keyHandledRef.current = false;
+    setEditing(true);
+  }, [title]);
+
+  const cancel = useCallback(() => {
+    setEditing(false);
+    setDraft(title);
+  }, [title]);
+
+  useEffect(() => {
+    document.addEventListener("window-heading:rename", startEdit);
+    document.addEventListener("window-heading:cancel-rename", cancel);
+    return () => {
+      document.removeEventListener("window-heading:rename", startEdit);
+      document.removeEventListener("window-heading:cancel-rename", cancel);
+    };
+  }, [startEdit, cancel]);
+
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [editing]);
+
+  const commit = useCallback(() => {
+    const trimmed = draft.trim();
+    setEditing(false);
+    if (!trimmed || trimmed === title) {
+      setDraft(title);
+      return;
+    }
+    document.dispatchEvent(
+      new CustomEvent("grid-tab:rename", { detail: { title: trimmed } }),
+    );
+  }, [draft, title]);
+
+  const handleInputBlur = useCallback(() => {
+    if (keyHandledRef.current) {
+      keyHandledRef.current = false;
+      return;
+    }
+    commit();
+  }, [commit]);
+
+  const handleInputKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        keyHandledRef.current = true;
+        commit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        keyHandledRef.current = true;
+        cancel();
+      }
+    },
+    [commit, cancel],
+  );
+
+  const dot = (
+    <span
+      data-testid="workspace-tab-status-dot"
+      aria-hidden="true"
+      className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+        connected ? "bg-accent-green" : "bg-text-secondary"
+      }`}
+    />
+  );
+
+  if (mobile) {
+    return (
+      <span
+        role="group"
+        aria-label={`Tab: ${title}`}
+        data-testid="workspace-tab-heading"
+        className="inline-flex items-center gap-[7px] min-w-0"
+      >
+        {dot}
+        {editing ? (
+          <input
+            ref={inputRef}
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={handleInputBlur}
+            onKeyDown={handleInputKeyDown}
+            aria-label="Tab name"
+            style={{ width: `${Math.max(draft.length + 1, 3)}ch` }}
+            className="bg-transparent text-left text-sm font-semibold text-text-primary outline-none border-b border-accent-green min-w-0 coarse:min-h-[30px]"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={startEdit}
+            aria-label={`Rename tab ${title}`}
+            className="max-w-[16ch] sm:max-w-[28ch] text-sm font-semibold text-text-primary inline-flex items-center coarse:min-h-[30px] text-left"
+          >
+            <span className="min-w-0 truncate">{title}</span>
+          </button>
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label={`Tab: ${title}`}
+      data-testid="workspace-tab-heading"
+      className="rk-terminal-heading flex min-w-0 flex-1 items-center gap-[14px] font-mono text-[13px] leading-[18px] text-text-primary"
+    >
+      <div className="inline-flex h-[30px] min-w-0 shrink items-center gap-[7px]">
+        {dot}
+        {editing ? (
+          <input
+            ref={inputRef}
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={handleInputBlur}
+            onKeyDown={handleInputKeyDown}
+            aria-label="Tab name"
+            style={{ width: `${Math.max(draft.length + 1, 3)}ch` }}
+            className="min-w-0 border-b border-accent-green bg-transparent px-0 py-0 text-left font-mono text-[13px] font-semibold leading-[18px] text-text-primary outline-none"
+          />
+        ) : (
+          <Tip label="Click to rename">
+            <button
+              type="button"
+              onClick={startEdit}
+              aria-label={`Rename tab ${title}`}
+              className="inline-flex min-w-0 max-w-[28ch] items-center rounded-t border-b border-transparent px-0 py-0 text-left font-mono text-[13px] font-semibold leading-[18px] text-text-primary hover:bg-bg-card"
+            >
+              <span className="truncate">{title}</span>
+            </button>
+          </Tip>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Grid workspace Row 1 creation chip (`+ Tab` with dropdown for other surface
+ * tab kinds, or `+ Workspace` on bare `/workspace`), styled with the same
+ * accent-green chip tokens as `NewSplitButton`.
+ */
+function WorkspaceNewButton({
+  hasWorkspace,
+  iconOnly = false,
+}: {
+  hasWorkspace: boolean;
+  iconOnly?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const caretRef = useRef<HTMLButtonElement>(null);
+  const { getAllActions } = usePaletteActionsApi();
+  useOccludes("transient", open);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleClick(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+        caretRef.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleKey, { capture: true });
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleKey, { capture: true });
+    };
+  }, [open]);
+
+  const run = (actionId: string) => {
+    setOpen(false);
+    const action = getAllActions().find((a) => a.id === actionId);
+    if (action && !action.disabled) action.onSelect();
+  };
+
+  if (!hasWorkspace) {
+    return (
+      <Tip label="New Grid workspace">
+        <button
+          type="button"
+          data-testid="workspace-new-workspace"
+          aria-label="New workspace"
+          onClick={() => run("grid:new-workspace")}
+          className="relative rk-glint px-2 text-xs font-mono inline-flex items-center justify-center gap-1 h-[28px] coarse:h-[40px] rounded border border-accent-green bg-accent-green/10 text-accent-green transition-colors hover:bg-accent-green/15 whitespace-nowrap"
+        >
+          {iconOnly ? "+" : "+ Workspace"}
+        </button>
+      </Tip>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative inline-flex items-center shrink-0"
+      data-testid="workspace-new-split"
+    >
+      <span className="inline-flex items-stretch rounded border border-accent-green bg-accent-green/10 text-accent-green overflow-hidden h-[28px] coarse:h-[40px]">
+        <Tip label="New terminal tab" kbd="Alt+N">
+          <button
+            type="button"
+            data-testid="workspace-new-tab"
+            aria-label="New tab"
+            onClick={() => run("grid:new-tab-terminal")}
+            className={`rk-glint ${iconOnly ? "px-1.5" : "px-2"} text-xs font-mono inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors hover:bg-accent-green/15`}
+          >
+            {iconOnly ? "+" : "+ Tab"}
+          </button>
+        </Tip>
+        <Tip label={open ? undefined : "More creation options"}>
+          <button
+            ref={caretRef}
+            type="button"
+            data-testid="workspace-new-caret"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label="More new tab options"
+            onClick={() => setOpen((v) => !v)}
+            className={`rk-glint px-1 border-l border-accent-green/40 inline-flex items-center justify-center transition-colors hover:bg-accent-green/15 ${open ? "bg-accent-green/20" : ""}`}
+          >
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="2,3.5 5,6.5 8,3.5" />
+            </svg>
+          </button>
+        </Tip>
+      </span>
+      {open && (
+        <div
+          role="menu"
+          aria-label="New workspace or tab"
+          data-testid="workspace-new-menu"
+          className={`absolute top-full right-0 mt-1 min-w-[200px] ${POPOVER_SHELL}`}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run("grid:new-tab-terminal")}
+            className={controlClass({ variant: "menu-row" })}
+          >
+            <span>New Terminal Tab</span>
+            <kbd aria-hidden="true" className={MENU_ROW_KBD_CLASS}>Alt+N</kbd>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run("grid:new-tab-webview")}
+            className={controlClass({ variant: "menu-row" })}
+          >
+            <span>New Webview Tab</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run("grid:new-tab-vscode")}
+            className={controlClass({ variant: "menu-row" })}
+          >
+            <span>New VS Code Tab</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run("grid:new-tab-gui")}
+            className={controlClass({ variant: "menu-row" })}
+          >
+            <span>New GUI Tab</span>
+          </button>
+          <div aria-hidden="true" className="my-1 border-t border-border" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run("grid:new-workspace")}
+            className={controlClass({ variant: "menu-row" })}
+          >
+            <span>New Workspace…</span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

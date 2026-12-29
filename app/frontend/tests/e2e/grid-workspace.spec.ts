@@ -238,12 +238,15 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     await sashResp;
 
     // Ephemeral Maximize / Escape restore keeps rev unchanged
-    const revBeforeMax = await page.getByTestId("grid-status-bar").innerText();
+    const revBeforeRes = await request.get(`/api/grid/workspaces/${ws.id}`);
+    const revBefore = ((await revBeforeRes.json()) as { workspace: { rev: number } }).workspace.rev;
     await page.getByTestId(`grid-stack-maximize-${t1.stackId}`).click();
     await expect(page.getByTestId("grid-maximized-stage")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("grid-maximized-stage")).toHaveCount(0);
-    expect(await page.getByTestId("grid-status-bar").innerText()).toBe(revBeforeMax);
+    const revAfterRes = await request.get(`/api/grid/workspaces/${ws.id}`);
+    const revAfter = ((await revAfterRes.json()) as { workspace: { rev: number } }).workspace.rev;
+    expect(revAfter).toBe(revBefore);
 
     // Drag s5 chip from stk3 into center of stk1 -> stack merge
     const stk1Box = await page.getByTestId(`grid-stack-${t1.stackId}`).boundingBox();
@@ -272,15 +275,16 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
   });
 
   /**
-   * Proves: Moving a live Terminal surface from Tab A to Tab B via sidebar
-   * drop preserves the exact `terminal_id`, `incarnation`, and live shell
-   * `$$` PID with zero PTY restart.
+   * Proves: Moving a live Terminal surface from Tab A to Tab B via the
+   * promoted Row 2 solo actions menu preserves the exact `terminal_id`,
+   * `incarnation`, and live shell `$$` PID with zero PTY restart.
    *
    * Steps:
-   * 1. Seed a workspace with Tab A (live Terminal) and Tab B (Webview).
-   * 2. Echo `SHELL_PID=$$` and set a shell variable `MARKER=alive42` in Tab A's
+   * 1. Seed a workspace with Tab A (live solo Terminal) and Tab B (Webview).
+   * 2. Echo `BEFORE_PID=$$` and set a shell variable `MARKER=alive42` in Tab A's
    *    terminal, recording `data-terminal-id` and `data-incarnation`.
-   * 3. Drag the terminal surface chip onto Tab B's sidebar row.
+   * 3. Open the promoted Row 2 `Surface actions` menu (`grid-solo-more`) and
+   *    select `Tab B` under `Move to Tab`.
    * 4. Switch to Tab B, assert identical `terminal_id` and `incarnation`, and
    *    echo `$MARKER:$$` to prove the exact same shell process survived.
    */
@@ -321,15 +325,11 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     expect(pidMatch).toBeTruthy();
     const beforePid = pidMatch![1];
 
-    // Drag terminal chip onto Tab B row in sidebar
-    const tabBBox = await page.getByTestId(`grid-sidebar-tab-${tabB.tabId}`).boundingBox();
-    expect(tabBBox).toBeTruthy();
-    await dragChipTo(
-      page,
-      page.getByTestId(`grid-surface-chip-${tabA.surfaceId}`),
-      tabBBox!.x + tabBBox!.width / 2,
-      tabBBox!.y + tabBBox!.height / 2,
-    );
+    // Move solo terminal surface to Tab B via promoted Row 2 surface actions menu
+    await page.getByTestId("grid-solo-more").click();
+    const moreMenu = page.getByTestId("grid-solo-more-menu");
+    await expect(moreMenu).toBeVisible();
+    await moreMenu.getByRole("button", { name: "Tab B" }).click();
 
     // Navigate to Tab B and confirm terminal survived without restart
     await page.getByTestId(`grid-sidebar-tab-${tabB.tabId}`).click();

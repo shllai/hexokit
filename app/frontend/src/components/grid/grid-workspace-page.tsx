@@ -2,9 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import type { PaletteAction } from "@/components/command-palette";
 import { Control } from "@/components/control";
+import { POPOVER_SECTION_LABEL, POPOVER_SHELL } from "@/components/controls";
 import { Dialog } from "@/components/dialog";
 import { Shell } from "@/components/shell/shell";
+import { Tip, TipGroup } from "@/components/tip";
 import { useOptionalToast } from "@/components/toast";
+import {
+  CheckGlyph,
+  LinkGlyph,
+  MoreGlyph,
+  SendHomeGlyph,
+  SplitHorizontalGlyph,
+  SplitVerticalGlyph,
+  TileCloseGlyph,
+} from "@/components/top-bar-icons";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import { useRegisterPaletteActions } from "@/contexts/palette-actions-context";
 import { useRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
@@ -14,6 +25,8 @@ import {
 } from "@/contexts/grid-workspace-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
+import { useOccludes } from "@/hooks/use-occludes";
+import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { useTabLinkContext } from "@/hooks/use-tab-link-context";
 import { copyToClipboard } from "@/lib/clipboard";
 import { matchGridChord, parseGridSurfaceKindFragment } from "@/lib/grid-chords";
@@ -30,7 +43,7 @@ import {
   surfaceKindMeta,
 } from "@/lib/grid-layout";
 import { hasReclaimableMatch, shouldSuppressChord } from "@/lib/keybindings";
-import type { SurfaceKind, Tab } from "@/types/grid";
+import type { ReconciledResource, SplitDir, Surface, SurfaceKind, Tab } from "@/types/grid";
 import { GridCloseDialog, type GridCloseTarget } from "./grid-close-dialog";
 import {
   GridCorruptBanner,
@@ -45,6 +58,341 @@ import { GridSidebar } from "./grid-sidebar";
 import { GridStack } from "./grid-stack";
 import { GridStage } from "./grid-stage";
 import { GridStatusBar } from "./grid-status-bar";
+
+function SoloAddSurfaceGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      data-icon="add-surface"
+      aria-hidden="true"
+      className="shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function GridSoloPaneActions({
+  activeTab,
+  tabs,
+  stackId,
+  surface,
+  detachedResources,
+  onAddSurface,
+  onSplitSurface,
+  onAttachResource,
+  onMoveSurfaceToTab,
+  onCopySurfaceLink,
+  onSmartCloseSurface,
+  onDetachSurface,
+  onRequestTerminateSurface,
+}: {
+  activeTab: Tab;
+  tabs: Tab[];
+  stackId: string;
+  surface: Surface;
+  detachedResources: ReconciledResource[];
+  onAddSurface: (stackId: string, kind: SurfaceKind) => void;
+  onSplitSurface: (stackId: string, dir: SplitDir, after: boolean) => void;
+  onAttachResource: (stackId: string, resourceId: string) => void;
+  onMoveSurfaceToTab: (surfaceId: string, targetTabId: string) => void;
+  onCopySurfaceLink: (surfaceId: string) => void;
+  onSmartCloseSurface: (surfaceId: string) => void;
+  onDetachSurface: (surfaceId: string) => void;
+  onRequestTerminateSurface: (surfaceId: string) => void;
+}) {
+  const [addOpen, setAddOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useOccludes("transient", addOpen || moreOpen);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!addOpen && !moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setAddOpen(false);
+        setMoreOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setAddOpen(false);
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [addOpen, moreOpen]);
+
+  const meta = surfaceKindMeta(surface.kind);
+  const sfcLabel = surface.title || meta.label;
+  const showKindBadge = sfcLabel.toLowerCase() !== activeTab.title.toLowerCase();
+  const otherTabs = tabs.filter((t) => t.id !== activeTab.id);
+
+  return (
+    <TipGroup>
+      <div
+        ref={wrapRef}
+        data-testid="grid-solo-pane-actions"
+        className="relative flex items-center gap-1.5 shrink-0"
+      >
+        {showKindBadge && (
+          <span
+            data-testid="grid-solo-surface-badge"
+            className="inline-flex items-center gap-1 rounded border border-border bg-bg-card/70 px-1.5 h-[22px] text-[11px] font-mono text-text-secondary shrink-0"
+          >
+            <span aria-hidden="true" className="text-[10px] text-text-muted">
+              {meta.glyph}
+            </span>
+            <span className="max-w-[16ch] truncate">{sfcLabel}</span>
+          </span>
+        )}
+
+        <Tip label={addOpen ? undefined : "Add surface to stack"}>
+          <Control
+            variant="icon"
+            type="button"
+            aria-label="Add surface"
+            aria-expanded={addOpen}
+            data-testid="grid-solo-add-surface"
+            onClick={() => {
+              setMoreOpen(false);
+              setAddOpen((v) => !v);
+            }}
+            className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+          >
+            <SoloAddSurfaceGlyph />
+          </Control>
+        </Tip>
+
+        <Tip label={copied ? "Copied canonical link" : "Copy canonical surface link"}>
+          <Control
+            variant="icon"
+            type="button"
+            pressed={copied}
+            aria-label="Copy canonical surface link"
+            data-testid="grid-solo-copy-link"
+            onClick={() => {
+              onCopySurfaceLink(surface.id);
+              setCopied(true);
+              if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+              copyTimerRef.current = setTimeout(() => {
+                setCopied(false);
+                copyTimerRef.current = null;
+              }, 1500);
+            }}
+            className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+          >
+            {copied ? <CheckGlyph /> : <LinkGlyph />}
+          </Control>
+        </Tip>
+
+        <Tip label={moreOpen ? undefined : "Surface actions"}>
+          <Control
+            variant="icon"
+            type="button"
+            aria-label="Surface actions"
+            aria-expanded={moreOpen}
+            data-testid="grid-solo-more"
+            onClick={() => {
+              setAddOpen(false);
+              setMoreOpen((v) => !v);
+            }}
+            className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+          >
+            <MoreGlyph />
+          </Control>
+        </Tip>
+
+        <Tip label="Close view" note="⇧click: terminate">
+          <Control
+            variant="icon"
+            type="button"
+            aria-label="Close surface"
+            data-testid="grid-solo-close"
+            onClick={(e) => {
+              if (e.shiftKey) {
+                onRequestTerminateSurface(surface.id);
+              } else {
+                onSmartCloseSurface(surface.id);
+              }
+            }}
+            className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
+          >
+            <TileCloseGlyph />
+          </Control>
+        </Tip>
+
+        {addOpen && (
+          <div
+            data-testid="grid-solo-add-menu"
+            className={`absolute right-0 top-full mt-1 w-52 font-mono ${POPOVER_SHELL}`}
+          >
+            <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+              Add Surface
+            </div>
+            {(["terminal", "webview", "vscode", "gui"] as SurfaceKind[]).map((kind) => {
+              const kMeta = surfaceKindMeta(kind);
+              return (
+                <Control
+                  key={kind}
+                  variant="menu-row"
+                  type="button"
+                  data-testid={`grid-solo-add-${kind}`}
+                  onClick={() => {
+                    setAddOpen(false);
+                    onAddSurface(stackId, kind);
+                  }}
+                >
+                  <span className="text-text-muted w-5">{kMeta.glyph}</span>
+                  <span>{kMeta.label}</span>
+                </Control>
+              );
+            })}
+            {detachedResources.length > 0 && (
+              <>
+                <div className="my-1 border-t border-border" />
+                <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                  Attach Detached
+                </div>
+                {detachedResources.map((res) => (
+                  <Control
+                    key={res.id}
+                    variant="menu-row"
+                    type="button"
+                    onClick={() => {
+                      setAddOpen(false);
+                      onAttachResource(stackId, res.id);
+                    }}
+                  >
+                    <SendHomeGlyph />
+                    <span className="truncate">
+                      {res.kind} (
+                      {res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
+                    </span>
+                  </Control>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+
+        {moreOpen && (
+          <div
+            data-testid="grid-solo-more-menu"
+            className={`absolute right-0 top-full mt-1 w-56 font-mono max-h-[70vh] overflow-y-auto ${POPOVER_SHELL}`}
+          >
+            <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+              Split
+            </div>
+            <Control
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                onSplitSurface(stackId, "h", true);
+              }}
+            >
+              <SplitHorizontalGlyph />
+              <span>Split Terminal Right</span>
+            </Control>
+            <Control
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                onSplitSurface(stackId, "v", true);
+              }}
+            >
+              <SplitVerticalGlyph />
+              <span>Split Terminal Down</span>
+            </Control>
+
+            {otherTabs.length > 0 && (
+              <>
+                <div className="my-1 border-t border-border" />
+                <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                  Move to Tab
+                </div>
+                {otherTabs.map((t) => (
+                  <Control
+                    key={t.id}
+                    variant="menu-row"
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onMoveSurfaceToTab(surface.id, t.id);
+                    }}
+                  >
+                    <SendHomeGlyph />
+                    <span className="truncate">{t.title}</span>
+                  </Control>
+                ))}
+              </>
+            )}
+
+            <div className="my-1 border-t border-border" />
+            <Control
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                onCopySurfaceLink(surface.id);
+              }}
+            >
+              <LinkGlyph />
+              <span>Copy Canonical Link</span>
+            </Control>
+            <Control
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                onDetachSurface(surface.id);
+              }}
+            >
+              <SendHomeGlyph />
+              <span>Detach View (keep running)</span>
+            </Control>
+            <Control
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                setMoreOpen(false);
+                onRequestTerminateSurface(surface.id);
+              }}
+              className="text-red-400 hover:text-red-300"
+            >
+              <TileCloseGlyph />
+              <span>Terminate Resource…</span>
+            </Control>
+          </div>
+        )}
+      </div>
+    </TipGroup>
+  );
+}
 
 function defaultSurfaceSpec(kind: SurfaceKind, defaultCwd?: string) {
   switch (kind) {
@@ -236,27 +584,16 @@ function GridWorkspacePageInner({
     return workspaceData.surfaces[focusedSurface.id] ?? null;
   }, [focusedSurface, workspaceData?.surfaces]);
 
+  const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
+
+  const isSoloSurface =
+    activeTab?.layout?.type === "stack" &&
+    activeTab.layout.surface_ids.length === 1;
+
   // Register sidebar toggle in persistent RootTopBar.
   const onToggleSidebar = useCallback(() => {
     setSidebarOpen(!sidebarOpen);
   }, [setSidebarOpen, sidebarOpen]);
-
-  const topBarSlot = useMemo(
-    () => ({
-      connected: true,
-      sessions: [],
-      currentSession: null,
-      currentWindow: null,
-      sessionName: workspace?.name ?? "Grid",
-      windowName: activeTab?.title ?? "",
-      sidebarOpen,
-      server: workspace?.slug ?? "",
-      onNavigate: () => {},
-      onToggleSidebar,
-    }),
-    [activeTab?.title, onToggleSidebar, sidebarOpen, workspace?.name, workspace?.slug],
-  );
-  useRegisterTopBarSlot(topBarSlot);
 
   // Action handlers shared by UI, keyboard chords, and Command Palette.
   const handleCreateTabWithKind = useCallback(
@@ -279,6 +616,21 @@ function GridWorkspacePageInner({
         tab_id: activeTab.id,
         target_stack_id: stackId,
         surface: defaultSurfaceSpec(kind, workspace.default_cwd),
+      });
+    },
+    [activeTab, addSurface, workspace],
+  );
+
+  const handleSplitNewTerminal = useCallback(
+    async (stackId: string, dir: SplitDir, after: boolean) => {
+      if (!workspace || !activeTab) return;
+      await addSurface({
+        tab_id: activeTab.id,
+        target_stack_id: stackId,
+        split_dir: dir,
+        split_after: after,
+        split_ratio: 0.5,
+        surface: defaultSurfaceSpec("terminal", workspace.default_cwd),
       });
     },
     [activeTab, addSurface, workspace],
@@ -354,6 +706,115 @@ function GridWorkspacePageInner({
     },
     [activeTab, tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin, toast, workspace],
   );
+
+  const tabsList = useMemo(
+    () => (workspace ? workspace.tab_order.map((id) => workspace.tabs[id]).filter(Boolean) : []),
+    [workspace],
+  );
+
+  const daemonHealth = workspace && workspaceData?.daemons
+    ? workspaceData.daemons[workspace.mux_id]
+    : undefined;
+
+  // Listen for inline Row 2 / mobile tab renames from TopBar.
+  useEffect(() => {
+    function onGridTabRename(e: Event) {
+      const title = (e as CustomEvent<{ title?: unknown }>).detail?.title;
+      if (typeof title !== "string" || !activeTab) return;
+      const trimmed = title.trim();
+      if (!trimmed || trimmed === activeTab.title) return;
+      void updateTab(activeTab.id, { title: trimmed });
+    }
+    document.addEventListener("grid-tab:rename", onGridTabRename);
+    return () => document.removeEventListener("grid-tab:rename", onGridTabRename);
+  }, [activeTab, updateTab]);
+
+  // Cancel any in-progress TopBar inline tab rename when switching tabs.
+  const prevActiveTabIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextId = activeTab?.id ?? null;
+    if (prevActiveTabIdRef.current !== null && prevActiveTabIdRef.current !== nextId) {
+      document.dispatchEvent(new CustomEvent("window-heading:cancel-rename"));
+    }
+    prevActiveTabIdRef.current = nextId;
+  }, [activeTab?.id]);
+
+  const soloPaneActions = useMemo(() => {
+    if (isMobile || !isSoloSurface || !activeTab || !focusedStack || !focusedSurface) {
+      return undefined;
+    }
+    return (
+      <GridSoloPaneActions
+        activeTab={activeTab}
+        tabs={tabsList}
+        stackId={focusedStack.id}
+        surface={focusedSurface}
+        detachedResources={workspaceData?.detached_resources ?? []}
+        onAddSurface={(stackId, kind) => void handleAddSurfaceToStack(stackId, kind)}
+        onSplitSurface={(stackId, dir, after) => void handleSplitNewTerminal(stackId, dir, after)}
+        onAttachResource={(stackId, resId) =>
+          void attachResource(resId, { tab_id: activeTab.id, target_stack_id: stackId })
+        }
+        onMoveSurfaceToTab={(sfcId, tid) =>
+          void moveSurface({ surface_id: sfcId, target_tab_id: tid })
+        }
+        onCopySurfaceLink={handleCopySurfaceLink}
+        onSmartCloseSurface={handleSmartCloseSurface}
+        onDetachSurface={(sfcId) => void closeSurface(sfcId, "detach")}
+        onRequestTerminateSurface={handleRequestTerminateSurface}
+      />
+    );
+  }, [
+    activeTab,
+    attachResource,
+    closeSurface,
+    focusedStack,
+    focusedSurface,
+    handleAddSurfaceToStack,
+    handleCopySurfaceLink,
+    handleRequestTerminateSurface,
+    handleSmartCloseSurface,
+    handleSplitNewTerminal,
+    isMobile,
+    isSoloSurface,
+    moveSurface,
+    tabsList,
+    workspaceData?.detached_resources,
+  ]);
+
+  const topBarSlot = useMemo(
+    () => ({
+      connected: daemonHealth ? daemonHealth.reachable : true,
+      terminalToolbar: activeTab
+        ? {
+            connected: daemonHealth ? daemonHealth.reachable : true,
+            showTelemetry: false,
+            splitActive: !isSoloSurface,
+            paneActions: soloPaneActions,
+          }
+        : undefined,
+      sessions: [],
+      currentSession: null,
+      currentWindow: null,
+      sessionName: activeTab ? (workspace?.name ?? "") : "",
+      windowName: activeTab?.title ?? "",
+      sidebarOpen,
+      server: workspace?.slug ?? "",
+      onNavigate: () => {},
+      onToggleSidebar,
+    }),
+    [
+      activeTab,
+      daemonHealth,
+      isSoloSurface,
+      onToggleSidebar,
+      sidebarOpen,
+      soloPaneActions,
+      workspace?.name,
+      workspace?.slug,
+    ],
+  );
+  useRegisterTopBarSlot(topBarSlot);
 
   const handleSwitchTabDelta = useCallback(
     (delta: -1 | 1) => {
@@ -625,8 +1086,13 @@ function GridWorkspacePageInner({
         {
           id: "grid:rename-tab",
           label: "Grid: Rename Current Tab",
-          onSelect: () =>
-            setRenameTarget({ kind: "tab", id: activeTab.id, value: activeTab.title }),
+          onSelect: () => {
+            if (document.querySelector('[data-testid="workspace-tab-heading"]')) {
+              document.dispatchEvent(new CustomEvent("window-heading:rename"));
+            } else {
+              setRenameTarget({ kind: "tab", id: activeTab.id, value: activeTab.title });
+            }
+          },
         },
         {
           id: "grid:move-tab-up",
@@ -1057,19 +1523,11 @@ function GridWorkspacePageInner({
   ]);
   useRegisterPaletteActions(paletteActions);
 
-  const tabsList = useMemo(
-    () => (workspace ? workspace.tab_order.map((id) => workspace.tabs[id]).filter(Boolean) : []),
-    [workspace],
-  );
-
-  const daemonHealth = workspace && workspaceData?.daemons
-    ? workspaceData.daemons[workspace.mux_id]
-    : undefined;
-
   const currentHostSummary = hostData?.workspaces.find((w) => w.id === workspace?.id);
 
   // Content area branch
   let mainContent: React.ReactNode;
+  let isDesktopSplitStage = false;
   if (hostError?.corrupt) {
     mainContent = (
       <GridCorruptBanner
@@ -1158,6 +1616,8 @@ function GridWorkspacePageInner({
     // Mobile Single Active Stack projection (never mutates WorkspaceDoc.layout).
     const mobileStack =
       findGridStack(activeTab.layout, effectiveMobileStackId) ?? stacks[0] ?? null;
+    const mobileSolo =
+      stacks.length === 1 && Boolean(mobileStack && mobileStack.surface_ids.length === 1);
     mainContent = mobileStack ? (
       <div
         data-testid="grid-mobile-single-stack"
@@ -1174,6 +1634,7 @@ function GridWorkspacePageInner({
           defaultCwd={workspace.default_cwd}
           isFocused={true}
           isMaximized={false}
+          solo={mobileSolo}
           guiCapture={guiCapture}
           mutating={mutating}
           canSplitMore={false}
@@ -1204,7 +1665,54 @@ function GridWorkspacePageInner({
         />
       </div>
     ) : null;
+  } else if (isSoloSurface && activeTab.layout.type === "stack") {
+    mainContent = (
+      <div
+        data-testid="grid-stage"
+        className="h-full w-full min-h-0 min-w-0 relative overflow-hidden bg-bg-primary"
+      >
+        <GridStack
+          stack={activeTab.layout}
+          tabs={tabsList}
+          activeTabId={activeTab.id}
+          surfaces={workspace.surfaces}
+          resources={workspace.resources}
+          reconciledSurfaces={workspaceData?.surfaces}
+          detachedResources={workspaceData?.detached_resources}
+          defaultCwd={workspace.default_cwd}
+          isFocused={true}
+          isMaximized={false}
+          solo={true}
+          guiCapture={guiCapture}
+          mutating={mutating}
+          canSplitMore={false}
+          shouldReclaimChord={shouldReclaimChord}
+          onFocusStack={(stackId) => focusStack(activeTab.id, stackId)}
+          onSelectSurface={(sfcId) => selectSurface(activeTab.id, sfcId)}
+          onReorderStack={(stackId, ids) => reorderStack(activeTab.id, stackId, ids)}
+          onAddSurface={(stackId, kind) => void handleAddSurfaceToStack(stackId, kind)}
+          onAttachResource={(stackId, resId) =>
+            void attachResource(resId, { tab_id: activeTab.id, target_stack_id: stackId })
+          }
+          onSplitOutSurface={() => {}}
+          onMoveSurfaceToTab={(sfcId, tid) =>
+            void moveSurface({ surface_id: sfcId, target_tab_id: tid })
+          }
+          onSmartCloseSurface={handleSmartCloseSurface}
+          onDetachSurface={(sfcId) => void closeSurface(sfcId, "detach")}
+          onRequestTerminateSurface={handleRequestTerminateSurface}
+          onToggleMaximize={() => {}}
+          onCopySurfaceLink={handleCopySurfaceLink}
+          onRespawnResource={(resId) => void respawnResource(resId)}
+          onRetryReconcile={() => void refreshAll()}
+          onUpdateWebviewUrl={(sfcId, url) => void updateSurface(sfcId, { webview_url: url })}
+          onToggleGuiCapture={toggleGuiCapture}
+          onStartChipStageDrag={() => {}}
+        />
+      </div>
+    );
   } else {
+    isDesktopSplitStage = true;
     mainContent = (
       <GridStage
         tab={activeTab}
@@ -1338,6 +1846,9 @@ function GridWorkspacePageInner({
               focusedSurface={focusedSurface}
               focusedReconciled={focusedReconciled}
               onOpenShortcuts={() => setShortcutsOpen(true)}
+              expanded={statusBarExpanded}
+              onToggleExpanded={setStatusBarExpanded}
+              sidebarOpen={sidebarOpen}
             />
           ) : null
         }
@@ -1345,7 +1856,13 @@ function GridWorkspacePageInner({
         <div
           data-testid="grid-workspace-content"
           style={{ gridArea: "content" }}
-          className="h-full w-full min-h-0 min-w-0 overflow-hidden rounded-md rk-card-border bg-bg-primary"
+          className={`h-full w-full min-h-0 min-w-0 overflow-hidden ${
+            isMobile
+              ? "rounded-none border-0 bg-bg-primary"
+              : isDesktopSplitStage
+                ? "rounded-none border-0 bg-bg-chrome"
+                : "rounded-md rk-card-border bg-bg-primary"
+          }`}
         >
           {mainContent}
         </div>

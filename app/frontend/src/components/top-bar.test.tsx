@@ -14,6 +14,8 @@ import { ShellTitlebarStrip } from "@/components/desktop-shell/titlebar-strip";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { ToastProvider } from "@/components/toast";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
+import { PaletteActionsProvider } from "@/contexts/palette-actions-context";
+import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import * as clipboard from "@/lib/clipboard";
 import { narrowTailscaleSignal } from "@/lib/tailscale-signal";
 import type { ProjectSession, WindowInfo } from "@/types";
@@ -3180,5 +3182,255 @@ describe("TopBar two-row desktop chrome portals (R2, R3, R4, R5)", () => {
       leftDiv.remove();
       toolDiv.remove();
     }
+  });
+});
+
+describe("TopBar workspace mode", () => {
+  beforeEach(() => {
+    stubMatchMedia((q) => q.includes("min-width"));
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function renderWorkspaceTopBar(opts: {
+    server?: string;
+    sessionName?: string;
+    windowName?: string;
+    sidebarOpen?: boolean;
+    paneActions?: React.ReactNode;
+    isMobile?: boolean;
+    planBound?: boolean;
+    paletteActions?: Array<{ id: string; label: string; onSelect: () => void }>;
+  } = {}) {
+    if (opts.isMobile) {
+      stubMatchMedia((query) => query.includes("max-width") || query.includes("pointer: coarse"));
+    }
+    const leftDiv = document.createElement("div");
+    const toolDiv = document.createElement("div");
+    document.body.append(leftDiv, toolDiv);
+
+    const planValue: PlanQueueState | null = opts.planBound
+      ? ({
+          row: {
+            slug_id: "plan-1",
+            name: "Grid UI Polish",
+            workspaces: [opts.server ?? "alpha"],
+            counts: { needs_you: 2 },
+          },
+          unknownReason: null,
+          detail: null,
+          detailError: null,
+          server: opts.server ?? "alpha",
+          isOpen: false,
+          openQueue: vi.fn(),
+          closeQueue: vi.fn(),
+          sweep: {} as PlanQueueState["sweep"],
+        } as unknown as PlanQueueState)
+      : null;
+
+    const utils = render(
+      <ToastProvider>
+        <FocusedTerminalProvider>
+          <ThemeProvider>
+            <TestSettingsDialogProvider>
+              <ChromeProvider>
+                <StandaloneSessionContextProvider value={{}}>
+                  <PaletteActionsProvider globalActions={opts.paletteActions ?? []}>
+                    <PlanQueueContext.Provider value={planValue}>
+                      <TopBar
+                        mode="workspace"
+                        leftSlot={opts.isMobile ? undefined : leftDiv}
+                        toolSlot={opts.isMobile ? undefined : toolDiv}
+                        terminalToolbar={
+                          opts.windowName !== ""
+                            ? {
+                                connected: true,
+                                showTelemetry: false,
+                                paneActions: opts.paneActions,
+                              }
+                            : undefined
+                        }
+                        sessions={[]}
+                        currentSession={null}
+                        currentWindow={null}
+                        sessionName={opts.sessionName ?? "Alpha"}
+                        windowName={opts.windowName ?? "Build"}
+                        sidebarOpen={opts.sidebarOpen ?? true}
+                        server={opts.server ?? "alpha"}
+                        onNavigate={vi.fn()}
+                        onToggleSidebar={vi.fn()}
+                      />
+                    </PlanQueueContext.Provider>
+                  </PaletteActionsProvider>
+                </StandaloneSessionContextProvider>
+              </ChromeProvider>
+            </TestSettingsDialogProvider>
+          </ThemeProvider>
+        </FocusedTerminalProvider>
+      </ToastProvider>,
+    );
+
+    return {
+      ...utils,
+      leftDiv,
+      toolDiv,
+      cleanupPortals: () => {
+        utils.unmount();
+        leftDiv.remove();
+        toolDiv.remove();
+      },
+    };
+  }
+
+  it("renders two-row desktop chrome, + Tab, PlanPill, promoted paneActions, and clean overflow menu", () => {
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        if (this.getAttribute("data-testid") === "top-bar-right") return 600;
+        return origClientWidth?.get ? origClientWidth.get.call(this) : 0;
+      },
+    });
+    const newTabSpy = vi.fn();
+    const newWebviewSpy = vi.fn();
+    const newWsSpy = vi.fn();
+    const res = renderWorkspaceTopBar({
+      planBound: true,
+      paneActions: <button type="button" data-testid="promoted-solo-btn">Solo</button>,
+      paletteActions: [
+        { id: "grid:new-tab-terminal", label: "Grid: New Terminal Tab", onSelect: newTabSpy },
+        { id: "grid:new-tab-webview", label: "Grid: New Webview Tab", onSelect: newWebviewSpy },
+        { id: "grid:new-workspace", label: "Grid: New Workspace", onSelect: newWsSpy },
+      ],
+    });
+
+    try {
+      // Row 1 toolSlot: + Tab, PlanPill, Refresh, More controls
+      const plusTab = within(res.toolDiv).getByTestId("workspace-new-tab");
+      expect(plusTab).toHaveTextContent("+ Tab");
+      fireEvent.click(plusTab);
+      expect(newTabSpy).toHaveBeenCalledTimes(1);
+
+      // Caret dropdown offers other surface tab kinds and New Workspace
+      fireEvent.click(within(res.toolDiv).getByTestId("workspace-new-caret"));
+      const newMenu = screen.getByTestId("workspace-new-menu");
+      fireEvent.click(within(newMenu).getByRole("menuitem", { name: "New Webview Tab" }));
+      expect(newWebviewSpy).toHaveBeenCalledTimes(1);
+
+      expect(within(res.toolDiv).getByTestId("plan-pill")).toHaveTextContent("Plan · Needs You (2)");
+
+      // Row 2: Tab-name-first heading + promoted solo paneActions
+      expect(screen.getByTestId("workspace-tab-heading")).toBeInTheDocument();
+      expect(screen.getByTestId("promoted-solo-btn")).toBeInTheDocument();
+
+      // Overflow menu has clean App/View items and omits tmux-only pane rows
+      fireEvent.click(within(res.toolDiv).getByRole("button", { name: "More controls" }));
+      const menu = screen.getByRole("menu", { name: "More controls" });
+      expect(within(menu).getByRole("menuitem", { name: /Operator/ })).toBeInTheDocument();
+      expect(within(menu).getByRole("menuitem", { name: /Settings/ })).toBeInTheDocument();
+      expect(within(menu).getByLabelText("App zoom")).toBeInTheDocument();
+      expect(within(menu).queryByRole("menuitem", { name: /Split horizontal/ })).toBeNull();
+      expect(within(menu).queryByRole("menuitem", { name: /Close pane/ })).toBeNull();
+      expect(within(menu).queryByRole("menuitem", { name: /Copy tab link/ })).toBeNull();
+      expect(within(menu).queryByRole("menuitemcheckbox", { name: /Fixed width/ })).toBeNull();
+    } finally {
+      if (origClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", origClientWidth);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
+      }
+      res.cleanupPortals();
+    }
+  });
+
+  it("renders + Workspace and Workspace display heading on bare /workspace", () => {
+    const newWsSpy = vi.fn();
+    const res = renderWorkspaceTopBar({
+      server: "",
+      sessionName: "",
+      windowName: "",
+      paletteActions: [
+        { id: "grid:new-workspace", label: "Grid: New Workspace", onSelect: newWsSpy },
+      ],
+    });
+
+    const newWsBtn = within(res.toolDiv).getByTestId("workspace-new-workspace");
+    expect(newWsBtn).toHaveTextContent("+ Workspace");
+    fireEvent.click(newWsBtn);
+    expect(newWsSpy).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByRole("group", { name: "Workspace" })).toHaveTextContent("Workspace");
+    expect(screen.queryByRole("group", { name: "Host" })).toBeNull();
+    res.cleanupPortals();
+  });
+
+  it("supports zero-shift inline tab rename via click and window-heading:rename (Enter/blur commits, Escape/empty cancels)", () => {
+    const renameEvents: string[] = [];
+    const onRename = (e: Event) => {
+      renameEvents.push((e as CustomEvent<{ title: string }>).detail.title);
+    };
+    document.addEventListener("grid-tab:rename", onRename);
+
+    const res = renderWorkspaceTopBar({ windowName: "Build" });
+    const dotBefore = screen.getByTestId("workspace-tab-status-dot");
+
+    // 1. Click opens inline input with zero-shift pinned status dot
+    fireEvent.click(screen.getByRole("button", { name: "Rename tab Build" }));
+    const input = screen.getByRole("textbox", { name: "Tab name" });
+    expect(input).toHaveValue("Build");
+    expect(screen.getByTestId("workspace-tab-status-dot")).toBe(dotBefore);
+
+    // 2. Escape cancels without committing even when blur follows
+    fireEvent.change(input, { target: { value: "Nope" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.blur(input);
+    expect(renameEvents).toEqual([]);
+    expect(screen.getByRole("button", { name: "Rename tab Build" })).toBeInTheDocument();
+
+    // 3. window-heading:rename enters edit mode; Enter commits grid-tab:rename
+    act(() => {
+      document.dispatchEvent(new CustomEvent("window-heading:rename"));
+    });
+    const input2 = screen.getByRole("textbox", { name: "Tab name" });
+    fireEvent.change(input2, { target: { value: "  Deploy  " } });
+    fireEvent.keyDown(input2, { key: "Enter" });
+    fireEvent.blur(input2);
+    expect(renameEvents).toEqual(["Deploy"]);
+
+    // 4. Whitespace-only blur reverts without emitting
+    act(() => {
+      document.dispatchEvent(new CustomEvent("window-heading:rename"));
+    });
+    const input3 = screen.getByRole("textbox", { name: "Tab name" });
+    fireEvent.change(input3, { target: { value: "   " } });
+    fireEvent.blur(input3);
+    expect(renameEvents).toEqual(["Deploy"]);
+
+    document.removeEventListener("grid-tab:rename", onRename);
+    res.cleanupPortals();
+  });
+
+  it("supports mobile inline tab rename with coarse touch target", () => {
+    const renameEvents: string[] = [];
+    const onRename = (e: Event) => {
+      renameEvents.push((e as CustomEvent<{ title: string }>).detail.title);
+    };
+    document.addEventListener("grid-tab:rename", onRename);
+
+    const res = renderWorkspaceTopBar({ isMobile: true, windowName: "MobileTab" });
+    const btn = screen.getByRole("button", { name: "Rename tab MobileTab" });
+    expect(btn.className).toContain("coarse:min-h-[30px]");
+
+    fireEvent.click(btn);
+    const input = screen.getByRole("textbox", { name: "Tab name" });
+    fireEvent.change(input, { target: { value: "RenamedMobile" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(renameEvents).toEqual(["RenamedMobile"]);
+
+    document.removeEventListener("grid-tab:rename", onRename);
+    res.cleanupPortals();
   });
 });

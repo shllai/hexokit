@@ -595,4 +595,115 @@ describe("GridWorkspacePage", () => {
       );
     });
   });
+
+  it("promotes solo surface controls into TopBar slot, hides 30px stack header, and switches framing on split", async () => {
+    const ws = makeRichWorkspace();
+    mocks.params = { workspace: "alpha", tab: "tab_2" };
+    mocks.location = { pathname: "/workspace/alpha/tab_2", hash: "" };
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) {
+        return jsonResp(200, { entries: [] });
+      }
+      return jsonResp(200, { workspace: ws, idempotent_replay: false });
+    });
+
+    const { rerender } = render(<GridWorkspacePage />);
+
+    // Solo tab_2 (stk_3 with 1 surface sfc_code):
+    // - 0px stack header (grid-stack-header-stk_3 absent), data-solo="true"
+    // - single outer border on grid-workspace-content (rk-card-border)
+    const soloStack = await screen.findByTestId("grid-stack-stk_3");
+    expect(soloStack).toHaveAttribute("data-solo", "true");
+    expect(screen.queryByTestId("grid-stack-header-stk_3")).toBeNull();
+    const content = screen.getByTestId("grid-workspace-content");
+    expect(content.className).toContain("rk-card-border");
+    expect(content.className).toContain("rounded-md");
+
+    // TopBar slot receives terminalToolbar.paneActions for solo surface
+    const lastSlot = mocks.registerTopBar.mock.calls.at(-1)?.[0] as {
+      terminalToolbar?: { splitActive?: boolean; paneActions?: React.ReactNode };
+    };
+    expect(lastSlot.terminalToolbar?.splitActive).toBe(false);
+    expect(lastSlot.terminalToolbar?.paneActions).toBeDefined();
+
+    // Switch to split tab_1:
+    // - stack headers appear (grid-stack-header-stk_1 / stk_2)
+    // - grid-workspace-content drops rk-card-border for bg-bg-chrome stage ground
+    // - terminalToolbar.paneActions is undefined
+    mocks.params = { workspace: "alpha", tab: "tab_1" };
+    mocks.location = { pathname: "/workspace/alpha/tab_1", hash: "" };
+    rerender(<GridWorkspacePage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-stack-header-stk_1")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("grid-workspace-content").className).not.toContain("rk-card-border");
+    expect(screen.getByTestId("grid-workspace-content").className).toContain("bg-bg-chrome");
+    const splitSlot = mocks.registerTopBar.mock.calls.at(-1)?.[0] as {
+      terminalToolbar?: { splitActive?: boolean; paneActions?: React.ReactNode };
+    };
+    expect(splitSlot.terminalToolbar?.splitActive).toBe(true);
+    expect(splitSlot.terminalToolbar?.paneActions).toBeUndefined();
+  });
+
+  it("commits grid-tab:rename CustomEvent via updateTab and routes grid:rename-tab palette action", async () => {
+    const ws = makeRichWorkspace();
+    const renameBodies: Array<{ url: string; title?: string }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) {
+        return jsonResp(200, { entries: [] });
+      }
+      if (url.includes("/tabs/tab_1/update") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { title?: string };
+        renameBodies.push({ url, title: body.title });
+        return jsonResp(200, { workspace: { ...ws, rev: ws.rev + 1 }, idempotent_replay: false });
+      }
+      return jsonResp(200, { workspace: ws, idempotent_replay: false });
+    });
+
+    render(<GridWorkspacePage />);
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-stack-stk_1")).toBeInTheDocument();
+    });
+
+    // Dispatching grid-tab:rename persists via POST /tabs/tab_1/update
+    act(() => {
+      document.dispatchEvent(
+        new CustomEvent("grid-tab:rename", { detail: { title: "Renamed Tab" } }),
+      );
+    });
+    await waitFor(() => {
+      expect(renameBodies).toHaveLength(1);
+    });
+    expect(renameBodies[0].title).toBe("Renamed Tab");
+
+    // When workspace-tab-heading is mounted, grid:rename-tab dispatches window-heading:rename
+    const marker = document.createElement("div");
+    marker.setAttribute("data-testid", "workspace-tab-heading");
+    document.body.appendChild(marker);
+    let fired = false;
+    const onRenameHeading = () => {
+      fired = true;
+    };
+    document.addEventListener("window-heading:rename", onRenameHeading);
+
+    const renameAction = mocks.registeredPaletteActions.find((a) => a.id === "grid:rename-tab");
+    act(() => {
+      renameAction?.onSelect();
+    });
+    expect(fired).toBe(true);
+
+    document.removeEventListener("window-heading:rename", onRenameHeading);
+    marker.remove();
+  });
 });
