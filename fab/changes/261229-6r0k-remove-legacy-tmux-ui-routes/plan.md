@@ -160,51 +160,78 @@ PG4 MUST NOT modify PG3 (`SHL-126`) files (`logo-spinner.tsx`, `pwa.go`, `iconti
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `app/frontend/src/router.tsx` has no `/$server` or `/$server/$window` routes; `/`, `/workspace`, `/workspace/$workspace`, `/workspace/$workspace/$tab`, `/grid*` redirects, `/plan/$id`, and dev-only harnesses remain registered
-- [ ] A-002 R2: `app/frontend/src/app.tsx` has no `ServerShell`, `AppShell`, or `<ServerDialogs />`; root `TERMINAL_LINK_EVENT` and `⌘N` `WorkspaceLauncherOverlay` target Grid workspaces and `/workspace*` routes
-- [ ] A-003 R3: `/` (`HostOverviewPage`) mounts `<GridSidebar />` + `<GridStatusBar />` inside `<Shell>` and renders Grid Workspaces (list, reorder, create, open `/workspace/$slug`), Plans, `Repos (hop)` (Grid launch & clone), Host Health (`SystemCard` without dead View links + `HostMetrics`), and Services (`Open in tab` → Grid webview tab)
-- [ ] A-004 R4: `POST /api/grid/import-tmux` (`app/backend/api/grid_import.go`) validates server name, captures tmux snapshot read-only with a 10 s timeout, imports via `gridstore.ImportTmuxSnapshot` (auto-uniquing omitted slug, `409` on explicit duplicate slug), and `/` renders `Import from tmux` conditionally only when live non-infra tmux servers exist
-- [ ] A-005 R5: `TopBarMode` is `"host" | "workspace" | "plan"`, `PlanPage` mounts `<GridSidebar />` + `<GridStatusBar />` and links bound workspaces to `/workspace/$workspace`, `Settings → Shortcuts` omits the legacy tmux section, and Command Palette has zero dead `/$server` links and never lists tmux servers as primary workspaces
+- [x] A-001 R1: `app/frontend/src/router.tsx` has no `/$server` or `/$server/$window` routes; `/`, `/workspace`, `/workspace/$workspace`, `/workspace/$workspace/$tab`, `/grid*` redirects, `/plan/$id`, and dev-only harnesses remain registered
+- [x] A-002 R2: `app/frontend/src/app.tsx` has no `ServerShell`, `AppShell`, or `<ServerDialogs />`; root `TERMINAL_LINK_EVENT` and `⌘N` `WorkspaceLauncherOverlay` target Grid workspaces and `/workspace*` routes
+- [x] A-003 R3: `/` (`HostOverviewPage`) mounts `<GridSidebar />` + `<GridStatusBar />` inside `<Shell>` and renders Grid Workspaces (list, reorder, create, open `/workspace/$slug`), Plans, `Repos (hop)` (Grid launch & clone), Host Health (`SystemCard` without dead View links + `HostMetrics`), and Services (`Open in tab` → Grid webview tab)
+- [x] A-004 R4: `POST /api/grid/import-tmux` (`app/backend/api/grid_import.go`) validates server name, captures tmux snapshot read-only with a 10 s timeout, imports via `gridstore.ImportTmuxSnapshot` (auto-uniquing omitted slug, `409` on explicit duplicate slug), and `/` renders `Import from tmux` conditionally only when live non-infra tmux servers exist
+- [x] A-005 R5: `TopBarMode` is `"host" | "workspace" | "plan"`, `PlanPage` mounts `<GridSidebar />` + `<GridStatusBar />` and links bound workspaces to `/workspace/$workspace`, `Settings → Shortcuts` omits the legacy tmux section, and Command Palette has zero dead `/$server` links and never lists tmux servers as primary workspaces
 
 ### Behavioral Correctness
 
-- [ ] A-006 R1: Navigating directly to a legacy tmux URL (e.g., `/legacy-ws` or `/legacy-ws/0`) renders `NotFoundPage` inside `AppLayout` below the persistent `TopBar` with no errors or redirect loops
-- [ ] A-007 R3: Creating a workspace from `/` (`+ New workspace`), `Repos (hop)`, or `⌘N` creates a Grid workspace in `state.db` and navigates directly to `/workspace/$slug/$tab` without creating any tmux server
-- [ ] A-008 R4: Importing a tmux server from `/` → `Import from tmux` creates a Grid workspace preserving sessions/windows as tags/tabs and navigates to `/workspace/$slug` while leaving the source tmux server untouched
+- [x] A-006 R1: Navigating directly to a legacy tmux URL (e.g., `/legacy-ws` or `/legacy-ws/0`) renders `NotFoundPage` inside `AppLayout` below the persistent `TopBar` with no errors or redirect loops
+- [x] A-007 R3: Creating a workspace from `/` (`+ New workspace`), `Repos (hop)`, or `⌘N` creates a Grid workspace in `state.db` and navigates directly to `/workspace/$slug/$tab` without creating any tmux server
+- [x] A-008 R4: Importing a tmux server from `/` → `Import from tmux` creates a Grid workspace preserving sessions/windows as tags/tabs and navigates to `/workspace/$slug` while leaving the source tmux server untouched
 
 ### Removal Verification
 
-- [ ] A-009 R1: Zero occurrences of `to: "/$server"` or `to="/$server"` remain anywhere in `app/frontend/src/`
-- [ ] A-010 R6: Zero-caller legacy tmux UI route modules (`session-tiles/`, `recovery-section.tsx`, `server-dialogs.tsx`, `pinned-window-fit.tsx`, `tmux-commands-dialog.tsx`, `surface-layout.tsx`, legacy tmux `sidebar/index.tsx` & tmux-only sub-modules) are removed while shared sidebar leaf primitives and `terminal-client.tsx` / `@xterm/*` remain intact for PG5/PG6
-- [ ] A-011 R6: Diff touches zero PG3 (`logo-spinner.tsx`, `pwa.go`, `icontint.go`, `health.go`, `instance-name-context.tsx`) or PG5 backend (`plans*.go`, `riff.go`, `operator*.go`, `internal/planmachine/*`, `internal/riff/*`, `internal/operator*/*`) files
+- [x] A-009 R1: Zero occurrences of `to: "/$server"` or `to="/$server"` remain anywhere in `app/frontend/src/`
+- [x] A-010 R6: Zero-caller legacy tmux UI route modules (`session-tiles/`, `recovery-section.tsx`, `server-dialogs.tsx`, `pinned-window-fit.tsx`, `tmux-commands-dialog.tsx`, `surface-layout.tsx`, legacy tmux `sidebar/index.tsx` & tmux-only sub-modules) are removed while shared sidebar leaf primitives and `terminal-client.tsx` / `@xterm/*` remain intact for PG5/PG6
+- [x] A-011 R6: Diff touches zero PG3 (`logo-spinner.tsx`, `pwa.go`, `icontint.go`, `health.go`, `instance-name-context.tsx`) or PG5 backend (`plans*.go`, `riff.go`, `operator*.go`, `internal/planmachine/*`, `internal/riff/*`, `internal/operator*/*`) files
 
 ### Scenario Coverage
 
-- [ ] A-012 R4: `app/backend/api/grid_import_test.go` verifies `POST /api/grid/import-tmux` happy path, omitted-slug auto-uniquing, explicit duplicate slug `409`, and invalid server name `400`
-- [ ] A-013 R7: `just test-backend`, `just test-frontend`, `tsc --noEmit`, `vite build`, and `just test-e2e` (including `grid-host-overview.spec.ts`) all pass on the isolated rig
-- [ ] A-014 R7: `app/frontend/tests/demo/grid-host-overview.demo.ts` runs cleanly via `just demo grid-host-overview` at desktop (1280×800) and mobile (375×812)
+- [x] A-012 R4: `app/backend/api/grid_import_test.go` verifies `POST /api/grid/import-tmux` happy path, omitted-slug auto-uniquing, explicit duplicate slug `409`, and invalid server name `400`
+- [x] A-013 R7: `just test-backend`, `just test-frontend`, `tsc --noEmit`, `vite build`, and `just test-e2e` (including `grid-host-overview.spec.ts`) all pass on the isolated rig
+- [x] A-014 R7: `app/frontend/tests/demo/grid-host-overview.demo.ts` runs cleanly via `just demo grid-host-overview` at desktop (1280×800) and mobile (375×812)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R4: When zero non-infra tmux servers exist (or `GET /api/servers` fails), `/` omits `Import from tmux` completely with zero footprint and no error banner
-- [ ] A-016 R3: Clicking `Open in tab` on a listening Service port when zero Grid workspaces exist creates a `services` Grid workspace with the `/proxy/<port>/` webview tab and navigates to it cleanly
+- [x] A-015 R4: When zero non-infra tmux servers exist (or `GET /api/servers` fails), `/` omits `Import from tmux` completely with zero footprint and no error banner
+- [x] A-016 R3: Clicking `Open in tab` on a listening Service port when zero Grid workspaces exist creates a `services` Grid workspace with the `/proxy/<port>/` webview tab and navigates to it cleanly
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New Go and TypeScript code follows existing `api/grid_store.go`, `api/grid-client.ts`, and `components/grid/*` naming, error-handling, and control-primitive patterns
-- [ ] A-018 No unnecessary duplication: `grid_import.go` wraps existing `snapshot.CaptureServer` and `gridstore.ImportTmuxSnapshot` (Constitution III); frontend reuses `<GridSidebar />`, `<GridStatusBar />`, and `api/grid-client.ts`
-- [ ] A-019 Uniform HTTP verb & subprocess safety: `POST /api/grid/import-tmux` uses `POST` (Constitution IX) and `context.WithTimeout` (Constitution I), with no `as` type-assertion workarounds in frontend code (`code-quality.md`)
-- [ ] A-020 Test intent comments: Every new or modified Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` carries a JSDoc `Proves:` + `Steps:` header block per Constitution § Test Intent Comments
+- [x] A-017 Pattern consistency: New Go and TypeScript code follows existing `api/grid_store.go`, `api/grid-client.ts`, and `components/grid/*` naming, error-handling, and control-primitive patterns
+- [x] A-018 No unnecessary duplication: `grid_import.go` wraps existing `snapshot.CaptureServer` and `gridstore.ImportTmuxSnapshot` (Constitution III); frontend reuses `<GridSidebar />`, `<GridStatusBar />`, and `api/grid-client.ts`
+- [x] A-019 Uniform HTTP verb & subprocess safety: `POST /api/grid/import-tmux` uses `POST` (Constitution IX) and `context.WithTimeout` (Constitution I), with no `as` type-assertion workarounds in frontend code (`code-quality.md`)
+- [x] A-020 Test intent comments: Every new or modified Playwright `test()` in `app/frontend/tests/e2e/*.spec.ts` carries a JSDoc `Proves:` + `Steps:` header block per Constitution § Test Intent Comments
 
 ### Security
 
-- [ ] A-021 R4: `POST /api/grid/import-tmux` validates `server` via `validate.ValidateServerName` and `slug` via `gridstore.ValidateWorkspaceSlug` before invoking any tmux capture subprocess (Constitution I)
+- [x] A-021 R4: `POST /api/grid/import-tmux` validates `server` via `validate.ValidateServerName` and `slug` via `gridstore.ValidateWorkspaceSlug` before invoking any tmux capture subprocess (Constitution I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/lib/initial-landing.ts` — Legacy `/` → `/home/@N` auto-redirect flag; zero non-test callers after pure Grid Host Overview cutover (PG6 `SHL-129` cleanup candidate).
+- `app/frontend/src/lib/palette/recovery.ts` — Legacy tmux recovery palette action builder; zero non-test callers after `RecoverySection` deletion.
+- `app/frontend/src/lib/crumb-collapse.ts` — Legacy terminal/server top-bar breadcrumb collapse calculator; zero non-test callers after `TopBarMode` narrowed to `host | plan | workspace`.
+- `app/frontend/src/lib/switch-overlay.ts` — Legacy tmux window-switch URL overlay state machine; zero non-test callers after `AppShell` removal.
+- `app/frontend/src/lib/window-cycle.ts` — Legacy tmux window/session arrow-cycle resolver; zero non-test callers after `AppShell` removal.
+- `app/frontend/src/lib/tile-chord.ts` — Legacy tmux surface-tile chord state machine; zero non-test callers after `AppShell` removal.
+- `app/frontend/src/lib/zen-mode.ts` — Legacy tmux terminal zen-mode helper; zero non-test callers after `AppShell` removal.
+- `app/frontend/src/lib/navigation.ts` — Legacy tmux kill-redirect / tab navigation helper (`computeKillRedirect`); zero non-test callers after `AppShell` removal.
+- `app/frontend/src/components/bottom-bar.tsx` — Legacy tmux mobile bottom bar; zero non-test callers after `AppShell` removal.
+- `app/frontend/src/components/breadcrumb-dropdown.tsx` — Legacy top-bar window/crumb dropdown; zero non-test callers after `TopBar` cutover.
+- `app/frontend/src/components/open-button.tsx` — Legacy tmux terminal top-bar Open-in-App split button; zero non-test callers after `TopBar` cutover.
+- `app/frontend/src/components/layout-chip.tsx` — Legacy tmux terminal top-bar ▦ layout template chip; zero non-test callers after `TopBar` cutover.
+- `app/frontend/src/components/iframe-window.tsx` — Legacy tmux web-tile iframe wrapper; zero non-test callers after `SurfaceLayout` deletion.
+- `app/frontend/src/contexts/server-dialogs-context.tsx` — Context for deleted `ServerDialogs`; zero non-test callers.
+- `app/frontend/src/hooks/use-dialog-state.ts` — Legacy `AppShell` dialog/kill state hook; zero non-test callers.
+- `app/frontend/src/hooks/use-server-reorder.ts` — Legacy tmux server drag-reorder hook; zero non-test callers after `HostOverviewPage` and `WorkFilterBar` cutover.
+- `app/frontend/src/hooks/use-workspace-filter.ts` and `sessionsScopeToggleEntry` in `app/frontend/src/hooks/use-global-palette-actions.ts:857-884` — Legacy tmux `WorkFilterBar` filter state; no mounted Grid component reads it.
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/app.tsx:404` — `gridSessionsRecord` uses `ws.default_cwd || ws.path`, but `ReconciledHostWorkspace.path` is only set for `store_state === "corrupt"` (the corrupt file path); narrow to `ws.default_cwd`.
+- should-fix — `app/frontend/src/hooks/use-global-palette-actions.ts:857-884` — `sessionsScopeToggleEntry` (`Work: Show current workspace only` / `Work: Show all workspaces`) still mutates legacy `useWorkspaceFilter` localStorage over `SessionContext.servers` even though `WorkFilterBar` and legacy `Sidebar` were removed.
+- should-fix — `app/frontend/src/components/host-overview-page.tsx:406-470` — Host-level `GridSidebar` workspace CRUD handlers (`handleSidebarSelectWorkspace`, `handleSidebarCreateWorkspace`, `handleSidebarRenameWorkspace`, `handleSidebarDeleteWorkspace`) are duplicated verbatim in `app/frontend/src/components/plan/plan-page.tsx:463-529`; extract a shared `useGridSidebarHost` hook.
+- should-fix — `app/frontend/src/components/plan-clear-queue/drawer.tsx:362-377` — The `resolveGridTarget(...).then(navigate /workspace/$workspace/$tab).catch(navigate /workspace/$workspace)` helper is repeated across 6 sites (`drawer.tsx`, `use-sweep.ts`, `issue-inspector.tsx`, `mobile-plan-view.tsx`, `compose-strip.tsx`, `use-agent-link-notice.ts`); extract a shared navigation helper.
 
 ## Assumptions
 
