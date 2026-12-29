@@ -1,0 +1,23 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-29T14:02:16Z"}
+{"args":"SHL-132: Multi-account Linear store, automatic org routing \u0026 daemon OAuth/key routes","cmd":"fab-new","event":"command","ts":"2026-12-29T14:02:16Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-29T14:05:11Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-29T14:05:39Z"}
+{"action":"exit","duration_s":212,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-29T14:05:48Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-29T14:10:11Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-29T14:10:18Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"4afca5f2","rung":"pane","stage":"apply","ts":"2026-12-29T14:13:08Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-29T14:14:58Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-29T14:14:58Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-29T14:14:58Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-29T14:17:07Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-29T14:18:50Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-29T14:20:44Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-29T14:27:32Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-29T14:27:32Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-29T14:32:05Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-29T14:36:48Z"}
+{"action":"done","event":"task","task":"T011","ts":"2026-12-29T14:39:41Z"}
+{"action":"done","event":"task","task":"T012","ts":"2026-12-29T14:58:26Z"}
+{"action":"end","cli":"pi","duration_s":2728,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"4afca5f2","rung":"pane","stage":"apply","state":"done","ts":"2026-12-29T14:58:36Z"}
+{"action":"exit","driver":"fab-fff","duration_s":2914,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-29T14:58:52Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-29T14:58:52Z"}

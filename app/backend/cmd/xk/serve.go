@@ -439,8 +439,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 		allowBackgroundActuation := managedPollingEnabled()
 		router, apiServer := api.NewRouterAndServer(ctx, logger, cfg, allowBackgroundActuation)
+		daemonPlanRouterFn = apiServer.PlanRouter
 		daemonPlanCacheFn = apiServer.PlanCache
-		apiServer.SetPlanLinear(servePlanLinear)
 		planTickChangedFn = apiServer.PlanChanged
 		apiServer.SetPlanKick(ctx, kickBoundWorkspacePlanTick)
 		// Settings > Agents > Refresh models also reloads the agent-CLI facts.

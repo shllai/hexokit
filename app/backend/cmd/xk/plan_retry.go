@@ -70,11 +70,11 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, project, h
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, flags.account, slug)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
-	g, err := client.GetProjectGraph(ctx, slug)
+	g, err := client.GetProjectGraph(ctx, ref.SlugID)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}
@@ -99,7 +99,7 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, project, h
 		hintCommentID = cm.ID
 	}
 
-	receipt, err := movePlanIssueState(ctx, g.Project.SlugID, key, linear.StateReady)
+	receipt, err := movePlanIssueStateWithAccount(ctx, flags.account, g.Project.SlugID, key, linear.StateReady)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}

@@ -518,6 +518,52 @@ func RunOAuthPKCELogin(ctx context.Context, cfg OAuthLoginConfig) (OAuthCredenti
 	return creds, nil
 }
 
+// BuildAuthorizeURL constructs the Linear OAuth 2.0 PKCE authorization URL.
+func BuildAuthorizeURL(base, clientID, redirectURI, scope, state, challenge string) (string, error) {
+	return buildAuthorizeURL(base, clientID, redirectURI, scope, state, challenge)
+}
+
+// ExchangeOAuthCode exchanges an authorization code + PKCE verifier at
+// tokenURL for OAuthCredentials.
+func ExchangeOAuthCode(ctx context.Context, hc *http.Client, tokenURL, clientID, code, redirectURI, verifier string, nowFn func() time.Time) (OAuthCredentials, error) {
+	if strings.TrimSpace(tokenURL) == "" {
+		tokenURL = DefaultOAuthTokenURL
+	}
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {clientID},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"code_verifier": {verifier},
+	}
+	tokResp, err := postOAuthToken(ctx, hc, tokenURL, form, nonEmptySecrets(verifier, code))
+	if err != nil {
+		return OAuthCredentials{}, fmt.Errorf("exchange linear OAuth code: %w", err)
+	}
+	creds := OAuthCredentials{
+		AccessToken:  tokResp.AccessToken,
+		RefreshToken: tokResp.RefreshToken,
+		TokenType:    tokResp.TokenType,
+		Scope:        tokResp.Scope,
+		ClientID:     clientID,
+	}
+	if creds.TokenType == "" {
+		creds.TokenType = "Bearer"
+	}
+	if tokResp.ExpiresIn > 0 {
+		creds.ExpiresAt = nowFn().Add(time.Duration(tokResp.ExpiresIn) * time.Second).UTC()
+	}
+	return creds, nil
+}
+
+// RedactSecrets scrubs every non-empty secret substring from s.
+func RedactSecrets(s string, secrets ...string) string {
+	return redactSecrets(s, secrets)
+}
+
 func buildAuthorizeURL(base, clientID, redirectURI, scope, state, challenge string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil {

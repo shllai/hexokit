@@ -20,6 +20,7 @@ import (
 	"hexokit/internal/linear"
 	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
+	"hexokit/internal/validate"
 
 	"github.com/spf13/cobra"
 )
@@ -29,6 +30,7 @@ import (
 var (
 	planKeyPathFn              = linear.DefaultKeyPath
 	planOAuthPathFn            = linear.DefaultOAuthPath
+	planAccountsPathFn         func() (string, error)
 	planEndpoint               = linear.DefaultEndpoint
 	planOAuthAuthorizeURL      = linear.DefaultOAuthAuthorizeURL
 	planOAuthTokenURL          = linear.DefaultOAuthTokenURL
@@ -67,6 +69,112 @@ func planAuthPaths() (keyPath, oauthPath string, err error) {
 		return "", "", fmt.Errorf("resolve linear oauth path: %w", err)
 	}
 	return keyPath, oauthPath, nil
+}
+
+func planAccountsPath() (string, error) {
+	if planAccountsPathFn != nil {
+		return planAccountsPathFn()
+	}
+	// If planOAuthPathFn (or planKeyPathFn) was overridden (such as in unit
+	// tests), keep linear-accounts.json in the same directory so tests never
+	// touch the real $XDG_STATE_HOME. In production, oauthPath's dir IS the
+	// resolved apphome state directory.
+	if oauthPath, err := planOAuthPathFn(); err == nil && oauthPath != "" {
+		return filepath.Join(filepath.Dir(oauthPath), "linear-accounts.json"), nil
+	}
+	return linear.DefaultAccountsPath()
+}
+
+func planAccountStore() (*linear.AccountStore, error) {
+	keyPath, oauthPath, err := planAuthPaths()
+	if err != nil {
+		return nil, err
+	}
+	accountsPath, err := planAccountsPath()
+	if err != nil {
+		return nil, fmt.Errorf("resolve linear accounts path: %w", err)
+	}
+	return linear.NewAccountStore(
+		accountsPath,
+		linear.WithLegacyPaths(keyPath, oauthPath),
+		linear.WithAccountTokenURL(planOAuthTokenURL),
+	), nil
+}
+
+func planAccountRouter() (*linear.MultiHostCache, error) {
+	store, err := planAccountStore()
+	if err != nil {
+		return nil, err
+	}
+	return linear.NewMultiHostCache(
+		store,
+		linear.WithRouterClientOptions(linear.WithEndpoint(planEndpoint)),
+	), nil
+}
+
+func validateAccountFlag(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return "", nil
+	}
+	if msg := validate.ValidateOrgSlug(trimmed); msg != "" {
+		return "", usageError(errors.New(msg))
+	}
+	return trimmed, nil
+}
+
+func planClientForProject(ctx context.Context, accountFlag, rawRef string) (string, linear.ProjectRef, linear.RouterClient, error) {
+	acct, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return "", linear.ProjectRef{}, nil, err
+	}
+	router, err := planAccountRouter()
+	if err != nil {
+		return "", linear.ProjectRef{}, nil, err
+	}
+	return router.ResolveProjectClient(ctx, acct, rawRef)
+}
+
+func planClientForIssue(ctx context.Context, accountFlag, issueKeyOrID string) (string, linear.RouterClient, error) {
+	acct, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return "", nil, err
+	}
+	router, err := planAccountRouter()
+	if err != nil {
+		return "", nil, err
+	}
+	return router.ResolveIssueClient(ctx, acct, issueKeyOrID)
+}
+
+func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
+	acct, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return nil, err
+	}
+	store, err := planAccountStore()
+	if err != nil {
+		return nil, err
+	}
+	if acct != "" {
+		return store.ClientFor(acct, linear.WithEndpoint(planEndpoint))
+	}
+	accounts, _, err := store.ResolveAccounts()
+	if err != nil {
+		return nil, err
+	}
+	switch len(accounts) {
+	case 0:
+		return nil, linear.ErrNoAPIKey
+	case 1:
+		return accounts[0].NewClient(linear.WithEndpoint(planEndpoint))
+	default:
+		orgs := make([]string, 0, len(accounts))
+		for _, a := range accounts {
+			orgs = append(orgs, a.Metadata.OrgSlug)
+		}
+		return nil, &linear.AmbiguousAccountError{Target: "account", Orgs: orgs}
+	}
 }
 
 func resolveLinearOAuthClientID(flagVal string) string {
@@ -221,10 +329,6 @@ func planServer(flagVal string) string {
 	return filepath.Base(socket)
 }
 
-func planClient() (*linear.Client, error) {
-	return planClientWithOptions()
-}
-
 func planClientWithOptions(extraOpts ...linear.ClientOption) (*linear.Client, error) {
 	keyPath, oauthPath, err := planAuthPaths()
 	if err != nil {
@@ -236,6 +340,11 @@ func planClientWithOptions(extraOpts ...linear.ClientOption) (*linear.Client, er
 	}
 	opts := append([]linear.ClientOption{linear.WithEndpoint(planEndpoint)}, extraOpts...)
 	if cred.Source == linear.AuthSourceOAuth {
+		if cred.AccountsPath != "" && cred.OrgSlug != "" {
+			store := linear.NewAccountStore(cred.AccountsPath, linear.WithLegacyPaths(keyPath, oauthPath), linear.WithAccountTokenURL(planOAuthTokenURL))
+			src := store.NewAccountOAuthTokenSource(cred.OrgSlug)
+			return linear.NewClientWithTokenProvider(src, opts...)
+		}
 		src := linear.NewOAuthTokenSource(oauthPath, linear.WithOAuthTokenURL(planOAuthTokenURL))
 		return linear.NewClientWithTokenProvider(src, opts...)
 	}
@@ -243,15 +352,16 @@ func planClientWithOptions(extraOpts ...linear.ClientOption) (*linear.Client, er
 }
 
 func resolvePlanTarget(ctx context.Context, argRef, serverFlag, workspaceFlag string) (string, string, bool, error) {
-	if slug := linear.ExtractProjectSlug(argRef); slug != "" {
+	if parsed := linear.ParseProjectRef(argRef); parsed.SlugID != "" {
+		qualified := linear.FormatBindingRef(parsed.OrgSlug, parsed.SlugID)
 		target, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
 		if err != nil {
 			if strings.TrimSpace(workspaceFlag) != "" || strings.TrimSpace(serverFlag) != "" {
 				return "", "", gridMode, err
 			}
-			return slug, "", gridMode, nil
+			return qualified, "", gridMode, nil
 		}
-		return slug, target, gridMode, nil
+		return qualified, target, gridMode, nil
 	}
 	target, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
 	if err != nil {
@@ -310,25 +420,28 @@ func newPlanCmd() *cobra.Command {
 func newPlanAuthCmd() *cobra.Command {
 	var asJSON bool
 	var verify bool
+	var accountFlag string
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "Inspect or manage Linear credentials (OAuth 2.0 PKCE, env, or 0600 key file)",
+		Short: "Inspect or manage Linear credentials (multi-account OAuth 2.0 PKCE, env, or 0600 key file)",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runPlanAuthStatus(cmd, verify, asJSON)
+			return runPlanAuthStatus(cmd, accountFlag, verify, asJSON)
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Filter to a connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	cmd.Flags().BoolVar(&verify, "verify", false, "Verify reachability against Linear viewer API")
 
 	statusCmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show active Linear auth source and metadata without printing secrets",
+		Short: "Show connected Linear accounts and metadata without printing secrets",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runPlanAuthStatus(cmd, verify, asJSON)
+			return runPlanAuthStatus(cmd, accountFlag, verify, asJSON)
 		},
 	}
+	statusCmd.Flags().StringVar(&accountFlag, "account", "", "Filter to a connected Linear org slug")
 	statusCmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	statusCmd.Flags().BoolVar(&verify, "verify", false, "Verify reachability against Linear viewer API")
 
@@ -345,7 +458,7 @@ func newPlanAuthCmd() *cobra.Command {
 		Short: "Authenticate with Linear via OAuth 2.0 PKCE loopback browser flow",
 		Long: `Authenticate HexoKit with Linear using OAuth 2.0 Authorization Code + PKCE
 (S256) over a local loopback callback server and save the resulting Bearer
-tokens with mode 0600 in $XDG_STATE_HOME/hexokit/linear-oauth.json.
+tokens with mode 0600 in linear-accounts.json (preserving other connected orgs).
 
 Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client_id setting.`,
 		Args: usageArgs(cobra.NoArgs),
@@ -358,6 +471,10 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 				)))
 			}
 			keyPath, oauthPath, err := planAuthPaths()
+			if err != nil {
+				return finishPlanResult(sink, loginJSON, nil, err)
+			}
+			store, err := planAccountStore()
 			if err != nil {
 				return finishPlanResult(sink, loginJSON, nil, err)
 			}
@@ -385,14 +502,54 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			if err != nil {
 				return finishPlanResult(sink, loginJSON, nil, err)
 			}
-			if err := linear.WriteOAuthCredentials(oauthPath, creds); err != nil {
-				return finishPlanResult(sink, loginJSON, nil, err)
+
+			// Discover viewer + organization metadata to store keyed by org_slug.
+			var savedAccount *linear.AccountMetadata
+			if client, cerr := linear.NewClientWithCredential(linear.Credential{
+				Token:  creds.AccessToken,
+				Kind:   linear.AuthKindBearer,
+				Source: linear.AuthSourceOAuth,
+				OAuth:  &creds,
+			}, linear.WithEndpoint(planEndpoint)); cerr == nil {
+				if v, verr := client.Viewer(loginCtx); verr == nil && v.Organization != nil && strings.TrimSpace(v.Organization.URLKey) != "" {
+					meta, uerr := store.UpsertAccount(linear.AccountEntry{
+						OrgID:       v.Organization.ID,
+						OrgSlug:     v.Organization.URLKey,
+						OrgName:     v.Organization.Name,
+						ViewerID:    v.ID,
+						ViewerName:  v.Name,
+						ViewerEmail: v.Email,
+						AuthKind:    linear.AccountAuthKindOAuth,
+						OAuth:       &creds,
+					})
+					if uerr != nil {
+						return finishPlanResult(sink, loginJSON, nil, errors.New(linear.RedactSecrets(uerr.Error(), creds.AccessToken, creds.RefreshToken)))
+					}
+					savedAccount = &meta
+				}
 			}
+			if savedAccount == nil {
+				if err := linear.WriteOAuthCredentials(oauthPath, creds); err != nil {
+					return finishPlanResult(sink, loginJSON, nil, err)
+				}
+			}
+
+			accounts, envOverride, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
-			if loginJSON {
-				return sink.Envelope(st, nil)
+			res := planAuthStatusResult{
+				AuthStatus:  st,
+				EnvOverride: envOverride,
+				Accounts:    accounts,
+				Account:     savedAccount,
 			}
-			sink.Dataf("saved linear OAuth credentials to %s (active source: %s, kind: %s)\n", oauthPath, st.Source, st.AuthKind)
+			if loginJSON {
+				return sink.Envelope(res, nil)
+			}
+			if savedAccount != nil {
+				sink.Dataf("saved linear OAuth credentials for %s (%s) to %s\n", savedAccount.OrgSlug, savedAccount.OrgName, store.AccountsPath())
+			} else {
+				sink.Dataf("saved linear OAuth credentials to %s (active source: %s, kind: %s)\n", oauthPath, st.Source, st.AuthKind)
+			}
 			return nil
 		},
 	}
@@ -404,9 +561,11 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 	loginCmd.Flags().BoolVar(&loginJSON, "json", false, "Emit JSON envelope")
 
 	var setJSON bool
+	var setVerify bool
+	var setAccount string
 	setCmd := &cobra.Command{
 		Use:   "set <api-key | ->",
-		Short: "Write Linear Personal API key to the 0600 state-home fallback file",
+		Short: "Save a Linear Personal API key (to linear-accounts.json with --verify/--account, or 0600 linear-key offline)",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -414,27 +573,93 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			if err != nil {
 				return finishPlanResult(sink, setJSON, nil, err)
 			}
+			store, err := planAccountStore()
+			if err != nil {
+				return finishPlanResult(sink, setJSON, nil, err)
+			}
+			acct, err := validateAccountFlag(setAccount)
+			if err != nil {
+				return finishPlanResult(sink, setJSON, nil, err)
+			}
 			val, err := readTextOrStdin(cmd, args[0])
 			if err != nil {
 				return finishPlanResult(sink, setJSON, nil, err)
 			}
-			if err := linear.WriteKey(keyPath, val); err != nil {
+			if err := linear.ValidateKey(val); err != nil {
 				return finishPlanResult(sink, setJSON, nil, usageError(err))
 			}
-			st := linear.CheckAuthAll(keyPath, oauthPath)
-			if setJSON {
-				return sink.Envelope(st, nil)
+
+			var savedAccount *linear.AccountMetadata
+			if setVerify || acct != "" {
+				entry := linear.AccountEntry{
+					OrgSlug:  acct,
+					AuthKind: linear.AccountAuthKindAPIKey,
+					APIKey:   val,
+				}
+				if setVerify {
+					c, cerr := linear.NewClient(val, linear.WithEndpoint(planEndpoint))
+					if cerr != nil {
+						return finishPlanResult(sink, setJSON, nil, errors.New(linear.RedactSecrets(cerr.Error(), val)))
+					}
+					v, verr := c.Viewer(cmd.Context())
+					if verr != nil {
+						return finishPlanResult(sink, setJSON, nil, errors.New(linear.RedactSecrets(verr.Error(), val)))
+					}
+					entry.ViewerID = v.ID
+					entry.ViewerName = v.Name
+					entry.ViewerEmail = v.Email
+					if v.Organization != nil && strings.TrimSpace(v.Organization.URLKey) != "" {
+						discovered := strings.ToLower(strings.TrimSpace(v.Organization.URLKey))
+						if acct != "" && acct != discovered {
+							return finishPlanResult(sink, setJSON, nil, usageError(fmt.Errorf("API key belongs to Linear org %q, not --account %q", discovered, acct)))
+						}
+						entry.OrgID = v.Organization.ID
+						entry.OrgSlug = discovered
+						entry.OrgName = v.Organization.Name
+					}
+					if entry.OrgSlug == "" {
+						return finishPlanResult(sink, setJSON, nil, errors.New("Linear viewer response missing organization urlKey; pass --account <org>"))
+					}
+				}
+				meta, uerr := store.UpsertAccount(entry)
+				if uerr != nil {
+					return finishPlanResult(sink, setJSON, nil, errors.New(linear.RedactSecrets(uerr.Error(), val)))
+				}
+				savedAccount = &meta
+			} else {
+				if err := linear.WriteKey(keyPath, val); err != nil {
+					return finishPlanResult(sink, setJSON, nil, usageError(err))
+				}
 			}
-			sink.Dataf("saved linear key to %s (active source: %s)\n", keyPath, st.Source)
+
+			accounts, envOverride, _ := store.ListAccounts()
+			st := linear.CheckAuthAll(keyPath, oauthPath)
+			res := planAuthStatusResult{
+				AuthStatus:  st,
+				EnvOverride: envOverride,
+				Accounts:    accounts,
+				Account:     savedAccount,
+			}
+			if setJSON {
+				return sink.Envelope(res, nil)
+			}
+			if savedAccount != nil {
+				sink.Dataf("saved linear API key for %s to %s\n", savedAccount.OrgSlug, store.AccountsPath())
+			} else {
+				sink.Dataf("saved linear key to %s (active source: %s)\n", keyPath, st.Source)
+			}
 			return nil
 		},
 	}
+	setCmd.Flags().StringVar(&setAccount, "account", "", "Organization slug key for linear-accounts.json")
+	setCmd.Flags().BoolVar(&setVerify, "verify", false, "Verify key against Linear viewer API and auto-discover org_slug")
 	setCmd.Flags().BoolVar(&setJSON, "json", false, "Emit JSON envelope")
 
 	var clearJSON bool
+	var clearAccount string
 	clearCmd := &cobra.Command{
 		Use:   "clear",
-		Short: "Remove stored Linear OAuth and Personal API key files from state home",
+		Short: "Remove stored Linear credentials (one org with --account, or all stored credentials)",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
@@ -442,59 +667,172 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			if err != nil {
 				return finishPlanResult(sink, clearJSON, nil, err)
 			}
-			if err := linear.ClearOAuthCredentials(oauthPath); err != nil {
+			store, err := planAccountStore()
+			if err != nil {
 				return finishPlanResult(sink, clearJSON, nil, err)
 			}
-			if err := linear.ClearKey(keyPath); err != nil {
+			acct, err := validateAccountFlag(clearAccount)
+			if err != nil {
 				return finishPlanResult(sink, clearJSON, nil, err)
 			}
+			if acct != "" {
+				if err := store.RemoveAccount(acct); err != nil {
+					return finishPlanResult(sink, clearJSON, nil, err)
+				}
+			} else {
+				if err := store.ClearAll(); err != nil {
+					return finishPlanResult(sink, clearJSON, nil, err)
+				}
+			}
+			accounts, envOverride, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
-			if clearJSON {
-				return sink.Envelope(st, nil)
+			res := planAuthStatusResult{
+				AuthStatus:  st,
+				EnvOverride: envOverride,
+				Accounts:    accounts,
 			}
-			sink.Dataf("cleared %s and %s (active source: %s)\n", oauthPath, keyPath, st.Source)
+			if clearJSON {
+				return sink.Envelope(res, nil)
+			}
+			if acct != "" {
+				sink.Dataf("removed linear account %s\n", acct)
+			} else {
+				sink.Dataf("cleared %s, %s, and %s (active source: %s)\n", store.AccountsPath(), oauthPath, keyPath, st.Source)
+			}
 			return nil
 		},
 	}
+	clearCmd.Flags().StringVar(&clearAccount, "account", "", "Remove only the named Linear org slug from linear-accounts.json")
 	clearCmd.Flags().BoolVar(&clearJSON, "json", false, "Emit JSON envelope")
 
 	cmd.AddCommand(statusCmd, loginCmd, setCmd, clearCmd)
 	return cmd
 }
 
-type planAuthStatusResult struct {
-	linear.AuthStatus
+type planAuthAccountStatus struct {
+	linear.AccountMetadata
 	Viewer *linear.Viewer `json:"viewer,omitempty"`
 }
 
-func runPlanAuthStatus(cmd *cobra.Command, verify, asJSON bool) error {
+type planAuthStatusResult struct {
+	linear.AuthStatus
+	EnvOverride bool                     `json:"env_override,omitempty"`
+	Accounts    []linear.AccountMetadata `json:"accounts,omitempty"`
+	Account     *linear.AccountMetadata  `json:"account,omitempty"`
+	Verified    []planAuthAccountStatus  `json:"verified_accounts,omitempty"`
+	Viewer      *linear.Viewer           `json:"viewer,omitempty"`
+}
+
+func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bool) error {
 	sink := newSink(cmd)
+	acctFilter, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return finishPlanResult(sink, asJSON, nil, err)
+	}
 	keyPath, oauthPath, err := planAuthPaths()
 	if err != nil {
 		return finishPlanResult(sink, asJSON, nil, err)
 	}
-	res := planAuthStatusResult{AuthStatus: linear.CheckAuthAll(keyPath, oauthPath)}
+	store, err := planAccountStore()
+	if err != nil {
+		return finishPlanResult(sink, asJSON, nil, err)
+	}
+
+	accounts, envOverride, err := store.ListAccounts()
+	if err != nil {
+		return finishPlanResult(sink, asJSON, nil, err)
+	}
+	if acctFilter != "" {
+		var filtered []linear.AccountMetadata
+		for _, a := range accounts {
+			if a.OrgSlug == acctFilter {
+				filtered = append(filtered, a)
+			}
+		}
+		if len(filtered) == 0 {
+			return finishPlanResult(sink, asJSON, nil, fmt.Errorf("%w: %s", linear.ErrAccountNotFound, acctFilter))
+		}
+		accounts = filtered
+	}
+
+	res := planAuthStatusResult{
+		AuthStatus:  linear.CheckAuthAll(keyPath, oauthPath),
+		EnvOverride: envOverride,
+		Accounts:    accounts,
+	}
+	if len(accounts) > 0 {
+		res.Configured = true
+	}
+
 	if verify {
-		if !res.Configured {
+		if len(accounts) == 0 {
 			return finishPlanResult(sink, asJSON, res, linear.ErrNoAPIKey)
 		}
-		client, err := planClient()
-		if err != nil {
-			return finishPlanResult(sink, asJSON, res, err)
+		verified := make([]planAuthAccountStatus, 0, len(accounts))
+		for _, acc := range accounts {
+			c, cerr := store.ClientFor(acc.OrgSlug, linear.WithEndpoint(planEndpoint))
+			if cerr != nil {
+				return finishPlanResult(sink, asJSON, res, cerr)
+			}
+			v, verr := c.Viewer(cmd.Context())
+			if verr != nil {
+				return finishPlanResult(sink, asJSON, res, errors.New(linear.RedactSecrets(verr.Error(), store.AuthSecrets()...)))
+			}
+			verified = append(verified, planAuthAccountStatus{AccountMetadata: acc, Viewer: &v})
 		}
-		v, err := client.Viewer(cmd.Context())
-		if err != nil {
-			return finishPlanResult(sink, asJSON, res, err)
+		// Refresh metadata in case Viewer triggered an automatic OAuth refresh.
+		refreshed, refreshedEnv, rerr := store.ListAccounts()
+		if rerr == nil {
+			if acctFilter != "" {
+				var filt []linear.AccountMetadata
+				for _, a := range refreshed {
+					if a.OrgSlug == acctFilter {
+						filt = append(filt, a)
+					}
+				}
+				res.Accounts = filt
+			} else {
+				res.Accounts = refreshed
+			}
+			res.EnvOverride = refreshedEnv
 		}
-		res.Viewer = &v
-		// Re-read status in case Viewer triggered an automatic OAuth refresh.
 		res.AuthStatus = linear.CheckAuthAll(keyPath, oauthPath)
+		res.Verified = verified
+		if len(verified) == 1 {
+			res.Viewer = verified[0].Viewer
+		}
 	}
+
 	if asJSON {
 		return sink.Envelope(res, nil)
 	}
-	if !res.Configured {
+	if len(res.Accounts) == 0 && !res.Configured {
 		sink.Dataf("linear auth: not configured (export %s, run `xk plan auth login`, or run `xk plan auth set -`)\n", linear.EnvAPIKey)
+		return nil
+	}
+	if len(res.Accounts) > 1 || (len(res.Accounts) == 1 && res.Accounts[0].Source == linear.AccountSourceAccounts) {
+		for idx, acc := range res.Accounts {
+			line := fmt.Sprintf("%s (%s, source: %s", acc.OrgSlug, acc.AuthKind, acc.Source)
+			if acc.ViewerEmail != "" {
+				line += ", " + acc.ViewerEmail
+			}
+			if acc.ExpiresAt != nil {
+				if acc.Expired {
+					line += ", expired " + acc.ExpiresAt.Format(time.RFC3339)
+				} else {
+					line += ", expires " + acc.ExpiresAt.Format(time.RFC3339)
+				}
+			}
+			if acc.HasRefreshToken {
+				line += ", auto-refresh"
+			}
+			line += ")"
+			if idx < len(res.Verified) && res.Verified[idx].Viewer != nil {
+				v := res.Verified[idx].Viewer
+				line += fmt.Sprintf(" [verified: %s <%s>]", v.Name, v.Email)
+			}
+			sink.Dataf("linear account: %s\n", line)
+		}
 		return nil
 	}
 	detail := string(res.Source)
@@ -524,6 +862,7 @@ func runPlanAuthStatus(cmd *cobra.Command, verify, asJSON bool) error {
 
 func newPlanInitCmd() *cobra.Command {
 	var teamKey string
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -531,7 +870,7 @@ func newPlanInitCmd() *cobra.Command {
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
-			client, err := planClient()
+			client, err := planClientForAccount(accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -578,6 +917,7 @@ func newPlanInitCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&teamKey, "team", "", "Linear team key (e.g. SHL); auto-selected when only one team exists")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -590,24 +930,60 @@ type planListRow struct {
 }
 
 func newPlanListCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List accessible Linear projects and their bound HexoKit workspaces",
+		Short: "List accessible Linear projects across connected orgs and their bound HexoKit workspaces",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
-			client, err := planClient()
+			acct, err := validateAccountFlag(accountFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			projects, err := client.ListProjects(cmd.Context())
+			router, err := planAccountRouter()
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			var projects []linear.ProjectSummary
+			if acct != "" {
+				c, cerr := router.ClientForAccount(acct)
+				if cerr != nil {
+					return finishPlanResult(sink, asJSON, nil, cerr)
+				}
+				projects, err = c.ListProjects(cmd.Context())
+				if err != nil {
+					return finishPlanResult(sink, asJSON, nil, err)
+				}
+				store, serr := planAccountStore()
+				if serr == nil {
+					if acc, rerr := store.ResolveAccount(acct); rerr == nil && acc.Metadata.Source == linear.AccountSourceAccounts {
+						for i := range projects {
+							projects[i].OrgSlug = acc.Metadata.OrgSlug
+							projects[i].OrgName = acc.Metadata.OrgName
+						}
+					}
+				}
+			} else {
+				res, lerr := router.ListProjectsAll(cmd.Context())
+				for aKey, aErr := range res.Errors {
+					if !asJSON {
+						sink.Notef("warning: account %s failed: %v\n", aKey, aErr)
+					}
+				}
+				if lerr != nil {
+					return finishPlanResult(sink, asJSON, nil, lerr)
+				}
+				projects = res.Projects
 			}
 			bindings := collectWorkspaceBindings(cmd.Context())
 			rows := make([]planListRow, 0, len(projects))
+			hasOrgCol := false
 			for _, p := range projects {
+				if p.OrgSlug != "" {
+					hasOrgCol = true
+				}
 				rows = append(rows, planListRow{
 					ProjectSummary:  p,
 					BoundWorkspaces: bindings[p.SlugID],
@@ -621,18 +997,31 @@ func newPlanListCmd() *cobra.Command {
 				return nil
 			}
 			tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
-			fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
+			if hasOrgCol {
+				fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tWORKSPACE\tNAME")
+			} else {
+				fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
+			}
 			for _, r := range rows {
 				ws := "-"
 				if len(r.BoundWorkspaces) > 0 {
 					ws = strings.Join(r.BoundWorkspaces, ",")
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
+				if hasOrgCol {
+					org := r.OrgSlug
+					if org == "" {
+						org = "-"
+					}
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, ws, r.Name)
+				} else {
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
+				}
 			}
 			_ = tw.Flush()
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Filter to a connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -649,8 +1038,11 @@ func collectWorkspaceBindings(ctx context.Context) map[string][]string {
 		if err != nil {
 			return out
 		}
-		for wsSlug, projSlug := range bindings {
-			out[projSlug] = append(out[projSlug], wsSlug)
+		for wsSlug, raw := range bindings {
+			slug := linear.ExtractProjectSlug(raw)
+			if slug != "" {
+				out[slug] = append(out[slug], wsSlug)
+			}
 		}
 		for k := range out {
 			sort.Strings(out[k])
@@ -662,8 +1054,10 @@ func collectWorkspaceBindings(ctx context.Context) map[string][]string {
 		return out
 	}
 	for _, s := range servers {
-		if slug, err := planGetBindingFn(ctx, s); err == nil && slug != "" {
-			out[slug] = append(out[slug], s)
+		if raw, err := planGetBindingFn(ctx, s); err == nil && raw != "" {
+			if slug := linear.ExtractProjectSlug(raw); slug != "" {
+				out[slug] = append(out[slug], s)
+			}
 		}
 	}
 	return out
@@ -674,10 +1068,10 @@ func collectWorkspaceBindings(ctx context.Context) map[string][]string {
 // stampPlanOwnerHost updates Linear ## Policy owner_host via the daemon when
 // available (sharing its per-project content lock and cache invalidation),
 // falling back to a direct Linear write when no daemon can take the write.
-func stampPlanOwnerHost(ctx context.Context, client *linear.Client, proj linear.Project, ownerHost string) error {
+func stampPlanOwnerHost(ctx context.Context, client linear.RouterClient, proj linear.Project, ownerHost, accountKey string) error {
 	patch := linear.PolicyPatch{OwnerHost: &ownerHost}
 	var rec planPolicyCLIReceipt
-	err := postPlanDaemon(ctx, "/api/plans/"+url.PathEscape(proj.SlugID)+"/policy", patch, &rec)
+	err := postPlanDaemon(ctx, planDaemonPath("/api/plans/"+url.PathEscape(proj.SlugID)+"/policy", accountKey), patch, &rec)
 	if !errors.Is(err, errNoPlanDaemon) {
 		return err
 	}
@@ -688,6 +1082,7 @@ func stampPlanOwnerHost(ctx context.Context, client *linear.Client, proj linear.
 func newPlanBindCmd() *cobra.Command {
 	var serverFlag string
 	var workspaceFlag string
+	var accountFlag string
 	var takeover bool
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -696,7 +1091,8 @@ func newPlanBindCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			slug := linear.ExtractProjectSlug(args[0])
+			parsed := linear.ParseProjectRef(args[0])
+			slug := parsed.SlugID
 			if slug == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("project id or URL must not be empty")))
 			}
@@ -722,54 +1118,74 @@ func newPlanBindCmd() *cobra.Command {
 			ownerHost := ""
 			previousOwner := ""
 			transferred := false
-			if client, err := planClient(); err == nil {
-				p, err := client.GetProject(cmd.Context(), slug)
+			bindTarget := linear.FormatBindingRef(parsed.OrgSlug, slug)
+			var orgSlug string
+
+			router, rErr := planAccountRouter()
+			if rErr == nil {
+				acct, err := validateAccountFlag(accountFlag)
 				if err != nil {
 					return finishPlanResult(sink, asJSON, nil, err)
 				}
-				if p.SlugID != "" {
-					slug = p.SlugID
-				}
-				projectName = p.Name
-
-				selfID := planLocalIdentityFn(cmd.Context())
-				selfHost := selfID.ownerHostName()
-				currentOwner := strings.TrimSpace(p.Policy.OwnerHost)
-				if currentOwner != "" && !selfID.matchesOwnerHost(currentOwner) {
-					if !takeover {
-						return finishPlanResult(sink, asJSON, nil, fmt.Errorf(
-							"plan %s is owned by host %q (this host: %q); pass --takeover to transfer ownership",
-							slug, currentOwner, selfHost,
-						))
+				accountKey, ref, client, err := router.ResolveProjectClient(cmd.Context(), acct, args[0])
+				if err == nil {
+					p, perr := client.GetProject(cmd.Context(), ref.SlugID)
+					if perr != nil {
+						return finishPlanResult(sink, asJSON, nil, perr)
 					}
-					if selfHost != "" {
-						if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost); err != nil {
-							return finishPlanResult(sink, asJSON, nil, err)
+					if p.SlugID != "" {
+						slug = p.SlugID
+					}
+					projectName = p.Name
+					bindTarget = router.BindingTargetForAccount(accountKey, slug)
+					if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+						orgSlug = accountKey
+					}
+
+					selfID := planLocalIdentityFn(cmd.Context())
+					selfHost := selfID.ownerHostName()
+					currentOwner := strings.TrimSpace(p.Policy.OwnerHost)
+					if currentOwner != "" && !selfID.matchesOwnerHost(currentOwner) {
+						if !takeover {
+							return finishPlanResult(sink, asJSON, nil, fmt.Errorf(
+								"plan %s is owned by host %q (this host: %q); pass --takeover to transfer ownership",
+								slug, currentOwner, selfHost,
+							))
+						}
+						if selfHost != "" {
+							if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost, accountKey); err != nil {
+								return finishPlanResult(sink, asJSON, nil, err)
+							}
+							ownerHost = selfHost
+							previousOwner = currentOwner
+							transferred = true
+						}
+					} else if selfHost != "" {
+						if currentOwner == "" || !strings.EqualFold(currentOwner, selfHost) {
+							if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost, accountKey); err != nil {
+								return finishPlanResult(sink, asJSON, nil, err)
+							}
 						}
 						ownerHost = selfHost
-						previousOwner = currentOwner
-						transferred = true
 					}
-				} else if selfHost != "" {
-					if currentOwner == "" || !strings.EqualFold(currentOwner, selfHost) {
-						if err := stampPlanOwnerHost(cmd.Context(), client, p, selfHost); err != nil {
-							return finishPlanResult(sink, asJSON, nil, err)
-						}
-					}
-					ownerHost = selfHost
+				} else if errors.Is(err, linear.ErrNoAPIKey) {
+					sink.Notef("note: Linear auth not configured — bound locally without stamping owner_host\n")
+				} else {
+					return finishPlanResult(sink, asJSON, nil, err)
 				}
-			} else if errors.Is(err, linear.ErrNoAPIKey) {
-				sink.Notef("note: Linear auth not configured — bound locally without stamping owner_host\n")
 			} else {
-				return finishPlanResult(sink, asJSON, nil, err)
+				return finishPlanResult(sink, asJSON, nil, rErr)
 			}
-			if err := planWriteBinding(cmd.Context(), server, slug, gridMode); err != nil {
+			if err := planWriteBinding(cmd.Context(), server, bindTarget, gridMode); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			receipt := map[string]any{
 				"workspace":    server,
 				"project_slug": slug,
 				"project_name": projectName,
+			}
+			if orgSlug != "" {
+				receipt["org_slug"] = orgSlug
 			}
 			if gridMode {
 				receipt["store"] = "grid_sqlite"
@@ -795,15 +1211,16 @@ func newPlanBindCmd() *cobra.Command {
 				ownerNote = fmt.Sprintf(" [owner_host=%s]", ownerHost)
 			}
 			if projectName != "" {
-				sink.Dataf("bound workspace %s -> %s (%s)%s\n", server, slug, projectName, ownerNote)
+				sink.Dataf("bound workspace %s -> %s (%s)%s\n", server, bindTarget, projectName, ownerNote)
 			} else {
-				sink.Dataf("bound workspace %s -> %s%s\n", server, slug, ownerNote)
+				sink.Dataf("bound workspace %s -> %s%s\n", server, bindTarget, ownerNote)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&takeover, "takeover", false, "Transfer Linear ## Policy owner_host from another host to this host")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
@@ -845,16 +1262,17 @@ func newPlanUnbindCmd() *cobra.Command {
 			ownerCleared := false
 			warnMsg := ""
 			if prevSlug != "" {
+				barePrev := linear.ExtractProjectSlug(prevSlug)
 				bindings := collectWorkspaceBindings(cmd.Context())
-				if !hasOtherBoundWorkspace(bindings, server, prevSlug) {
-					if client, err := planClient(); err == nil {
-						proj, gErr := client.GetProject(cmd.Context(), prevSlug)
+				if !hasOtherBoundWorkspace(bindings, server, barePrev) {
+					if accountKey, ref, client, err := planClientForProject(cmd.Context(), "", prevSlug); err == nil {
+						proj, gErr := client.GetProject(cmd.Context(), ref.SlugID)
 						if gErr != nil {
 							warnMsg = fmt.Sprintf("could not check owner_host in Linear: %v", gErr)
 						} else if !hasOtherBoundWorkspace(bindings, server, proj.SlugID, proj.ID) {
 							selfID := planLocalIdentityFn(cmd.Context())
 							if proj.Policy.OwnerHost != "" && selfID.matchesOwnerHost(proj.Policy.OwnerHost) {
-								if sErr := stampPlanOwnerHost(cmd.Context(), client, proj, ""); sErr != nil {
+								if sErr := stampPlanOwnerHost(cmd.Context(), client, proj, "", accountKey); sErr != nil {
 									warnMsg = fmt.Sprintf("could not clear owner_host in Linear: %v", sErr)
 								} else {
 									ownerCleared = true
@@ -906,6 +1324,7 @@ type planShowResult struct {
 func newPlanShowCmd() *cobra.Command {
 	var serverFlag string
 	var workspaceFlag string
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "show [<project-id-or-url>]",
@@ -921,11 +1340,11 @@ func newPlanShowCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			client, err := planClient()
+			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			g, err := client.GetProjectGraph(cmd.Context(), slug)
+			g, err := client.GetProjectGraph(cmd.Context(), ref.SlugID)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -940,6 +1359,7 @@ func newPlanShowCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -1013,6 +1433,7 @@ type planFrontierResult struct {
 func newPlanFrontierCmd() *cobra.Command {
 	var serverFlag string
 	var workspaceFlag string
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "frontier [<project-id-or-url>]",
@@ -1028,11 +1449,11 @@ func newPlanFrontierCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			client, err := planClient()
+			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			g, err := client.GetProjectGraph(cmd.Context(), slug)
+			g, err := client.GetProjectGraph(cmd.Context(), ref.SlugID)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1061,6 +1482,7 @@ func newPlanFrontierCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -1068,6 +1490,7 @@ func newPlanFrontierCmd() *cobra.Command {
 // --- xk plan result ---
 
 func newPlanResultCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "result <issue-key> <summary | ->",
@@ -1082,7 +1505,7 @@ func newPlanResultCmd() *cobra.Command {
 			if strings.TrimSpace(text) == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("result summary must not be empty")))
 			}
-			client, err := planClient()
+			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1113,6 +1536,7 @@ func newPlanResultCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -1134,6 +1558,7 @@ func newPlanIssueCmd() *cobra.Command {
 }
 
 func newPlanIssueShowCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "show <issue-key>",
@@ -1141,7 +1566,7 @@ func newPlanIssueShowCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := planClient()
+			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1169,12 +1594,13 @@ func newPlanIssueShowCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newPlanIssueCreateCmd() *cobra.Command {
-	var title, kind, repo, state, parentKey, desc, serverFlag, workspaceFlag string
+	var title, kind, repo, state, parentKey, desc, serverFlag, workspaceFlag, accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "create [<project-id-or-url>]",
@@ -1193,11 +1619,11 @@ func newPlanIssueCreateCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			client, err := planClient()
+			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			proj, err := client.GetProject(cmd.Context(), slug)
+			proj, err := client.GetProject(cmd.Context(), ref.SlugID)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1265,11 +1691,13 @@ func newPlanIssueCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&desc, "desc", "", "Issue Markdown description")
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newPlanIssueStateCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "state <issue-key> <state-name>",
@@ -1277,7 +1705,7 @@ func newPlanIssueStateCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := planClient()
+			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1304,11 +1732,13 @@ func newPlanIssueStateCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newPlanIssueCommentCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "comment <issue-key> <text | ->",
@@ -1323,7 +1753,7 @@ func newPlanIssueCommentCmd() *cobra.Command {
 			if strings.TrimSpace(text) == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("comment text must not be empty")))
 			}
-			client, err := planClient()
+			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1345,11 +1775,13 @@ func newPlanIssueCommentCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newPlanIssueBlockCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "block <blocker-key> <blocked-key>",
@@ -1357,7 +1789,7 @@ func newPlanIssueBlockCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := planClient()
+			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1384,11 +1816,13 @@ func newPlanIssueBlockCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
 func newPlanIssueUnblockCmd() *cobra.Command {
+	var accountFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "unblock <blocker-key> <blocked-key>",
@@ -1396,7 +1830,7 @@ func newPlanIssueUnblockCmd() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			client, err := planClient()
+			_, client, err := planClientForIssue(cmd.Context(), accountFlag, args[0])
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1430,6 +1864,7 @@ func newPlanIssueUnblockCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -1441,7 +1876,7 @@ func newPlanMapCmd() *cobra.Command {
 		Use:   "map",
 		Short: "Maintain the Linear Project Overview Map (Project.content)",
 	}
-	var decisionKey, gist, serverFlag, workspaceFlag string
+	var decisionKey, gist, serverFlag, workspaceFlag, accountFlag string
 	var asJSON bool
 	updateCmd := &cobra.Command{
 		Use:   "update [<project-id-or-url>]",
@@ -1460,11 +1895,11 @@ func newPlanMapCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			client, err := planClient()
+			_, ref, client, err := planClientForProject(cmd.Context(), accountFlag, slug)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			proj, err := client.GetProject(cmd.Context(), slug)
+			proj, err := client.GetProject(cmd.Context(), ref.SlugID)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1491,6 +1926,7 @@ func newPlanMapCmd() *cobra.Command {
 	updateCmd.Flags().StringVar(&gist, "gist", "", "One-line summary of the locked decision")
 	updateCmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
 	updateCmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	updateCmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	updateCmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 
 	cmd.AddCommand(updateCmd)

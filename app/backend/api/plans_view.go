@@ -6,7 +6,6 @@ package api
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -48,6 +47,8 @@ type planRowSummary struct {
 
 type planRow struct {
 	SlugID     string   `json:"slug_id"`
+	OrgSlug    string   `json:"org_slug,omitempty"`
+	OrgName    string   `json:"org_name,omitempty"`
 	Workspaces []string `json:"workspaces"`
 	Name       string   `json:"name,omitempty"`
 	URL        string   `json:"url,omitempty"`
@@ -62,6 +63,8 @@ type planList struct {
 
 type planProjectView struct {
 	SlugID  string               `json:"slug_id"`
+	OrgSlug string               `json:"org_slug,omitempty"`
+	OrgName string               `json:"org_name,omitempty"`
 	Name    string               `json:"name"`
 	URL     string               `json:"url"`
 	Content string               `json:"content"`
@@ -185,6 +188,10 @@ func (b planBoard) counts() planCounts {
 func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 	inc := strings.TrimSpace(r.URL.Query().Get("include_unbound"))
 	includeUnbound := inc == "1" || strings.EqualFold(inc, "true")
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
@@ -197,8 +204,8 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 	for server, ref := range bindings {
 		byRef[ref] = append(byRef[ref], server)
 	}
-	_, keyErr := s.planClient()
-	out := planList{Configured: !errors.Is(keyErr, linear.ErrNoAPIKey), Plans: []planRow{}}
+	configured := s.planConfigured()
+	out := planList{Configured: configured, Plans: []planRow{}}
 	refs := make([]string, 0, len(byRef))
 	for ref := range byRef {
 		refs = append(refs, ref)
@@ -206,22 +213,38 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(refs)
 	seenBound := make(map[string]bool, len(refs)*2)
 	for _, ref := range refs {
+		parsed := linear.ParseProjectRef(ref)
+		if explicitOrg != "" && parsed.OrgSlug != "" && parsed.OrgSlug != explicitOrg {
+			continue
+		}
 		seenBound[ref] = true
-		row := planRow{SlugID: ref, Workspaces: byRef[ref]}
+		if parsed.SlugID != "" {
+			seenBound[parsed.SlugID] = true
+		}
+		row := planRow{
+			SlugID:     cmp.Or(parsed.SlugID, ref),
+			OrgSlug:    parsed.OrgSlug,
+			Workspaces: byRef[ref],
+		}
 		slices.Sort(row.Workspaces)
 		if out.Configured {
-			if projID := s.fillPlanRow(ctx, &row, bindings); projID != "" {
+			if projID := s.fillPlanRow(ctx, &row, ref, bindings); projID != "" {
 				seenBound[projID] = true
 			}
 			seenBound[row.SlugID] = true
 		}
+		if explicitOrg != "" && row.OrgSlug != "" && row.OrgSlug != explicitOrg {
+			continue
+		}
 		// A slugId and a UUID bound by different workspaces name one plan.
-		if !slices.ContainsFunc(out.Plans, func(p planRow) bool { return p.SlugID == row.SlugID }) {
+		if !slices.ContainsFunc(out.Plans, func(p planRow) bool {
+			return p.SlugID == row.SlugID && (p.OrgSlug == "" || row.OrgSlug == "" || p.OrgSlug == row.OrgSlug)
+		}) {
 			out.Plans = append(out.Plans, row)
 		}
 	}
 	if includeUnbound && out.Configured {
-		s.appendUnboundPlanRows(ctx, &out, seenBound)
+		s.appendUnboundPlanRows(ctx, &out, seenBound, explicitOrg)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -235,14 +258,36 @@ func isTerminalProjectState(state string) bool {
 	}
 }
 
-func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool) {
-	projects, err := s.planCache().ListProjects(ctx)
-	if err != nil {
-		s.logger.Warn("unbound plans unavailable", "err", err)
-		return
+func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool, explicitOrg string) {
+	var projects []linear.ProjectSummary
+	if s.useMultiAccountLinear() {
+		router, err := s.linearRouter()
+		if err != nil {
+			s.logger.Warn("unbound plans unavailable", "err", err)
+			return
+		}
+		res, err := router.ListProjectsAll(ctx)
+		for acct, aerr := range res.Errors {
+			s.logger.Warn("unbound plans account failed", "account", acct, "err", aerr)
+		}
+		if err != nil {
+			s.logger.Warn("unbound plans unavailable", "err", err)
+			return
+		}
+		projects = res.Projects
+	} else {
+		var err error
+		projects, err = s.planCache().ListProjects(ctx)
+		if err != nil {
+			s.logger.Warn("unbound plans unavailable", "err", err)
+			return
+		}
 	}
 	var candidates []linear.ProjectSummary
 	for _, p := range projects {
+		if explicitOrg != "" && p.OrgSlug != "" && p.OrgSlug != explicitOrg {
+			continue
+		}
 		if seenBound[p.SlugID] || seenBound[p.ID] || isTerminalProjectState(p.State) {
 			continue
 		}
@@ -273,7 +318,9 @@ func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenB
 	}
 	wg.Wait()
 	for _, row := range unboundRows {
-		if !slices.ContainsFunc(out.Plans, func(p planRow) bool { return p.SlugID == row.SlugID }) {
+		if !slices.ContainsFunc(out.Plans, func(p planRow) bool {
+			return p.SlugID == row.SlugID && (p.OrgSlug == "" || row.OrgSlug == "" || p.OrgSlug == row.OrgSlug)
+		}) {
 			out.Plans = append(out.Plans, row)
 		}
 	}
@@ -283,11 +330,13 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 	slug := cmp.Or(proj.SlugID, proj.ID)
 	row := planRow{
 		SlugID:     slug,
+		OrgSlug:    proj.OrgSlug,
+		OrgName:    proj.OrgName,
 		Workspaces: []string{},
 		Name:       cmp.Or(proj.Name, slug),
 		URL:        proj.URL,
 	}
-	_, g, err := s.loadPlan(ctx, slug)
+	accountKey, _, g, err := s.loadPlanAccount(ctx, proj.OrgSlug, slug)
 	if err != nil {
 		s.logger.Warn("unbound plan unavailable", "project", slug, "err", err)
 		_, row.Error = planErrorStatus(err)
@@ -297,6 +346,15 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 	row.SlugID = cmp.Or(g.Project.SlugID, slug)
 	row.Name = cmp.Or(g.Project.Name, row.Name)
 	row.URL = cmp.Or(g.Project.URL, row.URL)
+	if row.OrgSlug == "" || row.OrgName == "" {
+		oSlug, oName := s.planOrgInfo(accountKey, g.Project.URL)
+		if row.OrgSlug == "" {
+			row.OrgSlug = oSlug
+		}
+		if row.OrgName == "" {
+			row.OrgName = oName
+		}
+	}
 	row.planRowSummary = &planRowSummary{
 		Counts:           board.counts(),
 		HITLQuiescent:    board.frontier.HITLQuiescent,
@@ -309,15 +367,16 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 	return row
 }
 
-func (s *Server) fillPlanRow(ctx context.Context, row *planRow, bindings map[string]string) string {
-	_, g, err := s.loadPlan(ctx, row.SlugID)
+func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, bindings map[string]string) string {
+	accountKey, _, g, err := s.loadPlanAccount(ctx, row.OrgSlug, rawRef)
 	if err != nil {
-		s.logger.Warn("plan unavailable", "project", row.SlugID, "err", err)
+		s.logger.Warn("plan unavailable", "project", rawRef, "err", err)
 		_, row.Error = planErrorStatus(err)
 		return ""
 	}
 	board := classifyPlan(g)
 	row.SlugID = g.Project.SlugID
+	row.OrgSlug, row.OrgName = s.planOrgInfo(accountKey, g.Project.URL)
 	row.Workspaces = planWorkspaces(bindings, g.Project)
 	row.Name = g.Project.Name
 	row.URL = g.Project.URL
@@ -339,14 +398,18 @@ func (s *Server) handlePlanGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
-	_, g, err := s.loadPlan(ctx, slug)
+	accountKey, _, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
-	detail, err := s.planDetail(ctx, g)
+	detail, err := s.planDetailWithAccount(ctx, accountKey, g)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -354,7 +417,7 @@ func (s *Server) handlePlanGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
-func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetail, error) {
+func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g *linear.PlanGraph) (planDetail, error) {
 	workspaces, _, err := s.boundWorkspaces(ctx, g.Project)
 	if err != nil {
 		return planDetail{}, planErrorf(http.StatusInternalServerError, "%v", err)
@@ -367,8 +430,9 @@ func (s *Server) planDetail(ctx context.Context, g *linear.PlanGraph) (planDetai
 	}
 	board := classifyPlan(g)
 	p := g.Project
+	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
 	detail := planDetail{
-		Project:          planProjectView{SlugID: p.SlugID, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
+		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
 		Workspaces:       workspaces,
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
 		HumanQueue:       []string{},

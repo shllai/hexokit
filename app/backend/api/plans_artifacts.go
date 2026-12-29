@@ -194,6 +194,10 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	repoParam := r.URL.Query().Get("repo")
 	if msg := validatePlanArtifactRepo(repoParam); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
@@ -212,7 +216,7 @@ func (s *Server) handlePlanArtifact(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := planContext(r, planReadTimeout)
 	defer cancel()
-	_, g, err := s.loadPlan(ctx, slug)
+	_, _, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
 		s.writePlanError(w, err)
 		return

@@ -1398,6 +1398,15 @@ func (s *Server) buildRouter() chi.Router {
 	r.Post("/api/plans/{id}/issues/{key}/reject", s.handlePlanReject)
 	r.Post("/api/plans/{id}/issues/{key}/state", s.handlePlanState)
 	r.Post("/api/plans/{id}/issues/{key}/chart", s.handlePlanChart)
+
+	// Linear multi-account authentication & OAuth 2.0 PKCE (uniform GET/POST,
+	// write-only secrets). See api/linear_auth.go.
+	r.Get("/api/linear/auth/status", s.handleLinearAuthStatus)
+	r.Post("/api/linear/auth/key", s.handleLinearAuthKey)
+	r.Post("/api/linear/auth/oauth/start", s.handleLinearOAuthStart)
+	r.Get("/api/linear/auth/oauth/callback", s.handleLinearOAuthCallback)
+	r.Post("/api/linear/auth/oauth/complete", s.handleLinearOAuthComplete)
+	r.Post("/api/linear/auth/remove", s.handleLinearAuthRemove)
 	r.Post("/api/update", s.handleUpdate)
 	r.Post("/api/updates/check", s.handleUpdatesCheck)
 	r.Post("/api/announcements/{id}/shown", s.handleAnnouncementShown)

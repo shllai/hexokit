@@ -284,13 +284,38 @@ func (c *Client) doOnce(ctx context.Context, payload []byte, out any, refreshed 
 	return nil
 }
 
-// Viewer verifies the API key and returns the authenticated Linear user.
+// Viewer verifies the API key and returns the authenticated Linear user and
+// their organization metadata.
 func (c *Client) Viewer(ctx context.Context) (Viewer, error) {
 	var data struct {
-		Viewer Viewer `json:"viewer"`
+		Viewer struct {
+			ID           string `json:"id"`
+			Name         string `json:"name"`
+			Email        string `json:"email"`
+			Organization *struct {
+				ID     string `json:"id"`
+				URLKey string `json:"urlKey"`
+				Name   string `json:"name"`
+			} `json:"organization"`
+		} `json:"viewer"`
 	}
-	err := c.do(ctx, `query { viewer { id name email } }`, nil, &data)
-	return data.Viewer, err
+	const q = `query { viewer { id name email organization { id urlKey name } } }`
+	if err := c.do(ctx, q, nil, &data); err != nil {
+		return Viewer{}, err
+	}
+	v := Viewer{
+		ID:    data.Viewer.ID,
+		Name:  data.Viewer.Name,
+		Email: data.Viewer.Email,
+	}
+	if data.Viewer.Organization != nil {
+		v.Organization = &Organization{
+			ID:     data.Viewer.Organization.ID,
+			URLKey: strings.ToLower(strings.TrimSpace(data.Viewer.Organization.URLKey)),
+			Name:   data.Viewer.Organization.Name,
+		}
+	}
+	return v, nil
 }
 
 // ListProjects returns up to 50 accessible Linear projects.
