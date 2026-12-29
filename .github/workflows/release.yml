@@ -231,7 +231,8 @@ jobs:
 
   desktop-macos:
     needs: prepare
-    runs-on: macos-latest
+    # Dedicated ARM64 Parallels runner; see .github/SELF_HOSTED_MACOS.md.
+    runs-on: [self-hosted, parallels-macos]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
