@@ -158,13 +158,13 @@ All changed behaviors SHALL be verified with colocated Vitest unit tests, Playwr
 
 - [x] T002 [P] Update `app/frontend/src/hooks/use-top-bar-mode.ts` to derive `mode: "workspace"`, `workspaceParam`, `tabParam`, and `serverParam` fallback from `/workspace` routes while preserving `notFound`/`board` precedence, and add unit tests in `app/frontend/src/hooks/use-top-bar-mode.test.tsx` <!-- R1 -->
 - [x] T003 Implement `"workspace"` mode in `app/frontend/src/components/top-bar.tsx`: extend `TopBarMode`, enable two-row desktop chrome (`32px + 36px`), add workspace `+ Tab` / `+ Workspace` creation trigger, enable `PlanPill` and clean `⋮` menu entries, and implement `WorkspaceTabHeading` with tab-name-first zero-shift inline rename (`grid-tab:rename` + `window-heading:rename`) for desktop Row 2 and mobile, plus promoted `paneActions` slot <!-- R2 -->
-- [x] T004 [P] Update `app/frontend/src/components/grid/grid-stack.tsx` to support `solo?: boolean` (omitting the 30 px folder header and border when solo), replace all raw Unicode glyphs (`+`, `⤢`, `⤡`, `⋯`, `×`) with shared SVG glyphs from `top-bar-icons.tsx` + `Control`/`Tip`/`POPOVER_SHELL` tokens, and use single `rounded-md` border framing when non-solo <!-- R4 -->
-- [x] T005 [P] Replace debug-ID `app/frontend/src/components/grid/grid-status-bar.tsx` with `main`'s expandable `StatusBar` wrapper (`[⚙ Settings]`, `◷` cron chip, measured fold, `‹`/`›` collapse/expand, `⌘J` `QuakeLauncher`) and on-demand Grid Diagnostics popover (`mux`, `rev`, `sfc_*`, `res_*`, `? shortcuts`) <!-- R7 -->
+- [x] T004 [P] Update `app/frontend/src/components/grid/grid-stack.tsx` to support `solo?: boolean` (omitting the 30 px folder header and border when solo), replace all raw Unicode glyphs (`+`, `⤢`, `⤡`, `⋯`, `×`) with shared SVG glyphs from `top-bar-icons.tsx` + `Control`/`Tip`/`POPOVER_SHELL` tokens, and use single `rounded-md` border framing when non-solo <!-- R4 --> <!-- rework: export AddSurfaceGlyph and shared Add Surface / Surface Actions menu-section helpers so GridSoloPaneActions reuses them without duplicated logic -->
+- [x] T005 [P] Replace debug-ID `app/frontend/src/components/grid/grid-status-bar.tsx` with `main`'s expandable `StatusBar` wrapper (`[⚙ Settings]`, `◷` cron chip, measured fold, `‹`/`›` collapse/expand, `⌘J` `QuakeLauncher`) and on-demand Grid Diagnostics popover (`mux`, `rev`, `sfc_*`, `res_*`, `? shortcuts`) <!-- R7 --> <!-- rework: reuse useQuakeLauncher from @/components/quake-launcher instead of duplicating SessionContext/resolveHostOperatorTarget/chordHintFor -->
 
 ### Phase 3: Integration & Edge Cases
 
-- [x] T006 Wire `app/frontend/src/components/grid/grid-workspace-page.tsx`: compute `isSoloSurface`, render borderless `<GridStack solo />` inside `data-testid="grid-stage"` for solo desktop/mobile tabs while delegating splits/multi-surface stacks to `<GridStage />`, fix single-border outer card framing (`grid-workspace-content`), promote solo-surface controls into `topBarSlot.terminalToolbar.paneActions` using shared SVG icons, listen to `grid-tab:rename` + wire `grid:rename-tab` palette action to `window-heading:rename`, and wire `useStatusBarExpanded()` + `sidebarOpen` into `<GridStatusBar>` <!-- R3 -->
-- [x] T007 Add and update unit tests across `app/frontend/src/components/top-bar.test.tsx`, `app/frontend/src/components/grid/grid-stack.test.tsx`, `app/frontend/src/components/grid/grid-status-bar.test.tsx`, and `app/frontend/src/components/grid/grid-workspace-page.test.tsx` covering all R1–R8 requirements and edge cases, and run `just test-frontend` + TypeScript build <!-- R9 -->
+- [x] T006 Wire `app/frontend/src/components/grid/grid-workspace-page.tsx`: compute `isSoloSurface`, render borderless `<GridStack solo />` inside `data-testid="grid-stage"` for solo desktop/mobile tabs while delegating splits/multi-surface stacks to `<GridStage />`, fix single-border outer card framing (`grid-workspace-content`), promote solo-surface controls into `topBarSlot.terminalToolbar.paneActions` using shared SVG icons, listen to `grid-tab:rename` + wire `grid:rename-tab` palette action to `window-heading:rename`, and wire `useStatusBarExpanded()` + `sidebarOpen` into `<GridStatusBar>` <!-- R3 --> <!-- rework: remove duplicated SoloAddSurfaceGlyph & menu JSX by importing shared exports from grid-stack.tsx; pass server: workspace?.slug ?? workspaceParam ?? "" and sessionName: workspace?.name ?? "" in topBarSlot; use capture-phase Escape + stopPropagation + trigger focus return in GridSoloPaneActions -->
+- [x] T007 Add and update unit tests across `app/frontend/src/components/top-bar.test.tsx`, `app/frontend/src/components/grid/grid-stack.test.tsx`, `app/frontend/src/components/grid/grid-status-bar.test.tsx`, and `app/frontend/src/components/grid/grid-workspace-page.test.tsx` covering all R1–R8 requirements and edge cases, and run `just test-frontend` + TypeScript build <!-- R9 --> <!-- rework: re-run unit tests, tsc/vite build, and affected Playwright E2E specs after deduplication & should-fix cleanup -->
 
 ### Phase 4: E2E & Demo Verification
 
@@ -183,42 +183,46 @@ All changed behaviors SHALL be verified with colocated Vitest unit tests, Playwr
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `useTopBarMode()` returns `mode: "workspace"`, `workspaceParam`, `tabParam`, and `serverParam` fallback for `/workspace`, `/workspace/$workspace`, and `/workspace/$workspace/$tab` while preserving `notFound` / `"board"` → `"host"` precedence
-- [ ] A-002 R2: Desktop `/workspace/...` renders two-row chrome (`32px + 36px`), workspace `+ Tab` (or `+ Workspace` on bare `/workspace`), `PlanPill` when bound, and a clean `/workspace` `⋮` menu without tmux-only pane rows
-- [ ] A-003 R3: Clicking the Row 2 (or mobile) tab title opens a zero-shift inline `<input aria-label="Tab name">` that commits via `grid-tab:rename` → `updateTab` on Enter/blur and cancels cleanly on Escape or tab switch
-- [ ] A-004 R4: Single solo surface tabs render with `0 px` stack header height and promoted solo-surface controls in desktop Row 2; split and multi-surface stacks retain their 30 px compact folder strip and drop promoted Row 2 actions
-- [ ] A-005 R5: All action buttons in `GridStack` and promoted Row 2 controls use shared SVG glyphs (`top-bar-icons.tsx` + SVG plus) inside `Control` buttons with `Tip` tooltips and zero raw Unicode `+`/`⤢`/`⤡`/`⋯`/`×` glyphs
-- [ ] A-006 R6: Solo desktop tabs render a single outer `rounded-md rk-card-border` with borderless `GridStack`; split/multi-surface desktop tabs render individual single-border `rounded-md` `GridStack` cards directly on `bg-bg-chrome` with zero `rounded-sm`-inside-`rounded-md` double borders
-- [ ] A-007 R7: `GridStatusBar` uses `useStatusBarExpanded()` to toggle between a compact collapsed rail (`[⚙ Settings]`, `[›]` expand, `⌘J` `QuakeLauncher`, diagnostics trigger) and `main`'s full `<StatusBar>` (`[⚙ Settings]`, `◷` cron chip, measured fold, `[‹]` collapse, `⌘J` `QuakeLauncher`, diagnostics trigger), with `⌘J` opening `QuakeTerminal`
-- [ ] A-008 R8: Raw debug strings (`mux:`, `rev `, `sfc_*`, `res_*`) do not appear inline on the resting status bar and are displayed inside the on-demand `grid-diagnostics-popover` alongside `? shortcuts`
+- [x] A-001 R1: `useTopBarMode()` returns `mode: "workspace"`, `workspaceParam`, `tabParam`, and `serverParam` fallback for `/workspace`, `/workspace/$workspace`, and `/workspace/$workspace/$tab` while preserving `notFound` / `"board"` → `"host"` precedence
+- [x] A-002 R2: Desktop `/workspace/...` renders two-row chrome (`32px + 36px`), workspace `+ Tab` (or `+ Workspace` on bare `/workspace`), `PlanPill` when bound, and a clean `/workspace` `⋮` menu without tmux-only pane rows
+- [x] A-003 R3: Clicking the Row 2 (or mobile) tab title opens a zero-shift inline `<input aria-label="Tab name">` that commits via `grid-tab:rename` → `updateTab` on Enter/blur and cancels cleanly on Escape or tab switch
+- [x] A-004 R4: Single solo surface tabs render with `0 px` stack header height and promoted solo-surface controls in desktop Row 2; split and multi-surface stacks retain their 30 px compact folder strip and drop promoted Row 2 actions
+- [x] A-005 R5: All action buttons in `GridStack` and promoted Row 2 controls use shared SVG glyphs (`top-bar-icons.tsx` + SVG plus) inside `Control` buttons with `Tip` tooltips and zero raw Unicode `+`/`⤢`/`⤡`/`⋯`/`×` glyphs
+- [x] A-006 R6: Solo desktop tabs render a single outer `rounded-md rk-card-border` with borderless `GridStack`; split/multi-surface desktop tabs render individual single-border `rounded-md` `GridStack` cards directly on `bg-bg-chrome` with zero `rounded-sm`-inside-`rounded-md` double borders
+- [x] A-007 R7: `GridStatusBar` uses `useStatusBarExpanded()` to toggle between a compact collapsed rail (`[⚙ Settings]`, `[›]` expand, `⌘J` `QuakeLauncher`, diagnostics trigger) and `main`'s full `<StatusBar>` (`[⚙ Settings]`, `◷` cron chip, measured fold, `[‹]` collapse, `⌘J` `QuakeLauncher`, diagnostics trigger), with `⌘J` opening `QuakeTerminal`
+- [x] A-008 R8: Raw debug strings (`mux:`, `rev `, `sfc_*`, `res_*`) do not appear inline on the resting status bar and are displayed inside the on-demand `grid-diagnostics-popover` alongside `? shortcuts`
 
 ### Behavioral Correctness
 
-- [ ] A-009 R1: `PlanProvider` resolves bound Linear plans on `/workspace/$workspace[/$tab]` via `useTopBarMode().serverParam` without editing `plan-context.tsx`
-- [ ] A-010 R3: Command Palette `Grid: Rename Current Tab` activates inline Row 2 rename via `window-heading:rename` when mounted and falls back gracefully when absent
-- [ ] A-011 R4: Adding a second surface to a solo tab or splitting a solo tab transitions seamlessly from promoted Row 2 controls (`0 px` stack header) to per-stack 30 px folder headers, and closing back to 1 surface re-promotes to solo
+- [x] A-009 R1: `PlanProvider` resolves bound Linear plans on `/workspace/$workspace[/$tab]` via `useTopBarMode().serverParam` without editing `plan-context.tsx`
+- [x] A-010 R3: Command Palette `Grid: Rename Current Tab` activates inline Row 2 rename via `window-heading:rename` when mounted and falls back gracefully when absent
+- [x] A-011 R4: Adding a second surface to a solo tab or splitting a solo tab transitions seamlessly from promoted Row 2 controls (`0 px` stack header) to per-stack 30 px folder headers, and closing back to 1 surface re-promotes to solo
 
 ### Scenario Coverage
 
-- [ ] A-012 R9: Unit tests pass via `just test-frontend` covering `use-top-bar-mode`, `top-bar` workspace mode, `grid-stack`, `grid-status-bar`, and `grid-workspace-page`
-- [ ] A-013 R9: Playwright E2E tests (`grid-chrome-parity.spec.ts` and updated `grid-workspace.spec.ts`) carry Constitution § Test Intent Comments and pass via `just test-e2e`
-- [ ] A-014 R9: Demo spec `app/frontend/tests/demo/grid-topbar-statusbar.demo.ts` runs cleanly on desktop (`1280×800`) and mobile (`375×812`) via `just demo`
+- [x] A-012 R9: Unit tests pass via `just test-frontend` covering `use-top-bar-mode`, `top-bar` workspace mode, `grid-stack`, `grid-status-bar`, and `grid-workspace-page`
+- [x] A-013 R9: Playwright E2E tests (`grid-chrome-parity.spec.ts` and updated `grid-workspace.spec.ts`) carry Constitution § Test Intent Comments and pass via `just test-e2e`
+- [x] A-014 R9: Demo spec `app/frontend/tests/demo/grid-topbar-statusbar.demo.ts` runs cleanly on desktop (`1280×800`) and mobile (`375×812`) via `just demo`
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R3: Empty or whitespace-only inline tab rename reverts to the original tab title without calling `updateTab`; switching tabs mid-edit cancels the stale edit
-- [ ] A-016 R8: Diagnostics popover handles `workspace === null`, stopped/lazy mux daemon (`daemonHealth === undefined`), unavailable mux daemon, and non-terminal focused surfaces without crashing, and dismisses on `Escape` or outside click
+- [x] A-015 R3: Empty or whitespace-only inline tab rename reverts to the original tab title without calling `updateTab`; switching tabs mid-edit cancels the stale edit
+- [x] A-016 R8: Diagnostics popover handles `workspace === null`, stopped/lazy mux daemon (`daemonHealth === undefined`), unavailable mux daemon, and non-terminal focused surfaces without crashing, and dismisses on `Escape` or outside click
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: Production code edits stay strictly inside the five SHL-113 owned files (`use-top-bar-mode.ts`, `top-bar.tsx`, `grid-workspace-page.tsx`, `grid-stack.tsx`, `grid-status-bar.tsx`), reuse `Control`, `Tip`, `top-bar-icons.tsx`, `StatusBar`, and `QuakeLauncher` without duplication, use type narrowing over `as` casts, and follow Constitution & `code-quality.md` rules (no comment narration, no client polling)
-- [ ] A-018 Typecheck & build: Frontend compiles cleanly with zero TypeScript or Vite build errors (`pnpm --dir app/frontend exec tsc --noEmit && pnpm --dir app/frontend run build`)
+- [x] A-017 Pattern consistency: Production code edits stay strictly inside the five SHL-113 owned files (`use-top-bar-mode.ts`, `top-bar.tsx`, `grid-workspace-page.tsx`, `grid-stack.tsx`, `grid-status-bar.tsx`), reuse `Control`, `Tip`, `top-bar-icons.tsx`, `StatusBar`, and `QuakeLauncher` without duplication, use type narrowing over `as` casts, and follow Constitution & `code-quality.md` rules (no comment narration, no client polling)
+- [x] A-018 Typecheck & build: Frontend compiles cleanly with zero TypeScript or Vite build errors (`pnpm --dir app/frontend exec tsc --noEmit && pnpm --dir app/frontend run build`)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality and converges `/workspace` chrome on existing `main` primitives without making pre-existing code redundant.
 
 ## Assumptions
 

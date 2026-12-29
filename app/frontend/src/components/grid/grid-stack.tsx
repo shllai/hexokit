@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Control } from "@/components/control";
 import { POPOVER_SECTION_LABEL, POPOVER_SHELL } from "@/components/controls";
@@ -28,7 +29,7 @@ import type {
 } from "@/types/grid";
 import { GridSurfaceView } from "./surfaces/grid-surface-view";
 
-function AddSurfaceGlyph() {
+export function AddSurfaceGlyph() {
   return (
     <svg
       width="14"
@@ -46,6 +47,165 @@ function AddSurfaceGlyph() {
       <path d="M12 5v14" />
       <path d="M5 12h14" />
     </svg>
+  );
+}
+
+const SURFACE_KINDS: SurfaceKind[] = ["terminal", "webview", "vscode", "gui"];
+
+export function GridAddSurfaceMenuItems({
+  stackId,
+  detachedResources = [],
+  getKindTestId,
+  onAddSurface,
+  onAttachResource,
+  onCloseMenu,
+}: {
+  stackId: string;
+  detachedResources?: ReconciledResource[];
+  getKindTestId?: (kind: SurfaceKind) => string;
+  onAddSurface: (stackId: string, kind: SurfaceKind) => void;
+  onAttachResource: (stackId: string, resourceId: string) => void;
+  onCloseMenu: () => void;
+}) {
+  return (
+    <>
+      <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+        Add Surface
+      </div>
+      {SURFACE_KINDS.map((kind) => {
+        const meta = surfaceKindMeta(kind);
+        return (
+          <Control
+            key={kind}
+            variant="menu-row"
+            type="button"
+            data-testid={getKindTestId?.(kind)}
+            onClick={() => {
+              onCloseMenu();
+              onAddSurface(stackId, kind);
+            }}
+          >
+            <span className="text-text-muted w-5">{meta.glyph}</span>
+            <span>{meta.label}</span>
+          </Control>
+        );
+      })}
+
+      {detachedResources.length > 0 && (
+        <>
+          <div className="my-1 border-t border-border" />
+          <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+            Attach Detached
+          </div>
+          {detachedResources.map((res) => (
+            <Control
+              key={res.id}
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onAttachResource(stackId, res.id);
+              }}
+            >
+              <span className="text-accent">
+                <SendHomeGlyph />
+              </span>
+              <span className="truncate">
+                {res.kind} (
+                {res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
+              </span>
+            </Control>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
+export function GridSurfaceActionsMenuItems({
+  surfaceId,
+  otherTabs,
+  leadingContent,
+  onMoveSurfaceToTab,
+  onCopySurfaceLink,
+  onDetachSurface,
+  onRequestTerminateSurface,
+  onCloseMenu,
+}: {
+  surfaceId: string;
+  otherTabs: Tab[];
+  leadingContent?: ReactNode;
+  onMoveSurfaceToTab: (surfaceId: string, targetTabId: string) => void;
+  onCopySurfaceLink: (surfaceId: string) => void;
+  onDetachSurface: (surfaceId: string) => void;
+  onRequestTerminateSurface: (surfaceId: string) => void;
+  onCloseMenu: () => void;
+}) {
+  return (
+    <>
+      {leadingContent}
+
+      {otherTabs.length > 0 && (
+        <>
+          {leadingContent && <div className="my-1 border-t border-border" />}
+          <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+            Move to Tab
+          </div>
+          {otherTabs.map((t) => (
+            <Control
+              key={t.id}
+              variant="menu-row"
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onMoveSurfaceToTab(surfaceId, t.id);
+              }}
+            >
+              <SendHomeGlyph />
+              <span className="truncate">{t.title}</span>
+            </Control>
+          ))}
+        </>
+      )}
+
+      {(leadingContent || otherTabs.length > 0) && (
+        <div className="my-1 border-t border-border" />
+      )}
+      <Control
+        variant="menu-row"
+        type="button"
+        onClick={() => {
+          onCloseMenu();
+          onCopySurfaceLink(surfaceId);
+        }}
+      >
+        <LinkGlyph />
+        <span>Copy Canonical Link</span>
+      </Control>
+      <Control
+        variant="menu-row"
+        type="button"
+        onClick={() => {
+          onCloseMenu();
+          onDetachSurface(surfaceId);
+        }}
+      >
+        <SendHomeGlyph />
+        <span>Detach View (keep running)</span>
+      </Control>
+      <Control
+        variant="menu-row"
+        type="button"
+        onClick={() => {
+          onCloseMenu();
+          onRequestTerminateSurface(surfaceId);
+        }}
+        className="text-red-400 hover:text-red-300"
+      >
+        <TileCloseGlyph />
+        <span>Terminate Resource…</span>
+      </Control>
+    </>
   );
 }
 
@@ -429,54 +589,14 @@ export function GridStack({
               data-testid={`grid-stack-add-menu-${stack.id}`}
               className={`absolute right-0 top-full mt-1 w-52 font-mono ${POPOVER_SHELL}`}
             >
-              <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                Add Surface
-              </div>
-              {(["terminal", "webview", "vscode", "gui"] as SurfaceKind[]).map((kind) => {
-                const meta = surfaceKindMeta(kind);
-                return (
-                  <Control
-                    key={kind}
-                    variant="menu-row"
-                    type="button"
-                    data-testid={`grid-add-surface-${kind}-${stack.id}`}
-                    onClick={() => {
-                      setAddMenuOpen(false);
-                      onAddSurface(stack.id, kind);
-                    }}
-                  >
-                    <span className="text-text-muted w-5">{meta.glyph}</span>
-                    <span>{meta.label}</span>
-                  </Control>
-                );
-              })}
-
-              {detachedResources.length > 0 && (
-                <>
-                  <div className="my-1 border-t border-border" />
-                  <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                    Attach Detached
-                  </div>
-                  {detachedResources.map((res) => (
-                    <Control
-                      key={res.id}
-                      variant="menu-row"
-                      type="button"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onAttachResource(stack.id, res.id);
-                      }}
-                    >
-                      <span className="text-accent">
-                        <SendHomeGlyph />
-                      </span>
-                      <span className="truncate">
-                        {res.kind} ({res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
-                      </span>
-                    </Control>
-                  ))}
-                </>
-              )}
+              <GridAddSurfaceMenuItems
+                stackId={stack.id}
+                detachedResources={detachedResources}
+                getKindTestId={(kind) => `grid-add-surface-${kind}-${stack.id}`}
+                onAddSurface={onAddSurface}
+                onAttachResource={onAttachResource}
+                onCloseMenu={() => setAddMenuOpen(false)}
+              />
             </div>
           )}
 
@@ -485,126 +605,78 @@ export function GridStack({
               data-testid={`grid-stack-overflow-menu-${stack.id}`}
               className={`absolute right-0 top-full mt-1 w-56 font-mono max-h-[70vh] overflow-y-auto ${POPOVER_SHELL}`}
             >
-              {stack.surface_ids.length > 1 && (
-                <>
-                  <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                    Split Out Active
-                  </div>
-                  {(
-                    [
-                      ["Split Right", "h", true],
-                      ["Split Left", "h", false],
-                      ["Split Down", "v", true],
-                      ["Split Up", "v", false],
-                    ] as Array<[string, SplitDir, boolean]>
-                  ).map(([lbl, dir, after]) => (
-                    <Control
-                      key={lbl}
-                      variant="menu-row"
-                      type="button"
-                      disabled={!canSplitMore}
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onSplitOutSurface(activeSurface.id, stack.id, dir, after);
-                      }}
-                    >
-                      {dir === "h" ? <SplitHorizontalGlyph /> : <SplitVerticalGlyph />}
-                      <span>{lbl}</span>
-                    </Control>
-                  ))}
+              <GridSurfaceActionsMenuItems
+                surfaceId={activeSurface.id}
+                otherTabs={otherTabs}
+                onMoveSurfaceToTab={onMoveSurfaceToTab}
+                onCopySurfaceLink={onCopySurfaceLink}
+                onDetachSurface={onDetachSurface}
+                onRequestTerminateSurface={onRequestTerminateSurface}
+                onCloseMenu={() => setOverflowOpen(false)}
+                leadingContent={
+                  stack.surface_ids.length > 1 ? (
+                    <>
+                      <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                        Split Out Active
+                      </div>
+                      {(
+                        [
+                          ["Split Right", "h", true],
+                          ["Split Left", "h", false],
+                          ["Split Down", "v", true],
+                          ["Split Up", "v", false],
+                        ] as Array<[string, SplitDir, boolean]>
+                      ).map(([lbl, dir, after]) => (
+                        <Control
+                          key={lbl}
+                          variant="menu-row"
+                          type="button"
+                          disabled={!canSplitMore}
+                          onClick={() => {
+                            setOverflowOpen(false);
+                            onSplitOutSurface(activeSurface.id, stack.id, dir, after);
+                          }}
+                        >
+                          {dir === "h" ? <SplitHorizontalGlyph /> : <SplitVerticalGlyph />}
+                          <span>{lbl}</span>
+                        </Control>
+                      ))}
 
-                  <div className="my-1 border-t border-border" />
-                  <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                    Reorder in Stack
-                  </div>
-                  <Control
-                    variant="menu-row"
-                    type="button"
-                    disabled={stack.surface_ids.indexOf(activeSurface.id) <= 0}
-                    onClick={() => {
-                      const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, -1);
-                      setOverflowOpen(false);
-                      if (next) onReorderStack(stack.id, next);
-                    }}
-                  >
-                    <span>Move Chip Left</span>
-                  </Control>
-                  <Control
-                    variant="menu-row"
-                    type="button"
-                    disabled={
-                      stack.surface_ids.indexOf(activeSurface.id) >=
-                      stack.surface_ids.length - 1
-                    }
-                    onClick={() => {
-                      const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, 1);
-                      setOverflowOpen(false);
-                      if (next) onReorderStack(stack.id, next);
-                    }}
-                  >
-                    <span>Move Chip Right</span>
-                  </Control>
-                </>
-              )}
-
-              {otherTabs.length > 0 && (
-                <>
-                  <div className="my-1 border-t border-border" />
-                  <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                    Move to Tab
-                  </div>
-                  {otherTabs.map((t) => (
-                    <Control
-                      key={t.id}
-                      variant="menu-row"
-                      type="button"
-                      onClick={() => {
-                        setOverflowOpen(false);
-                        onMoveSurfaceToTab(activeSurface.id, t.id);
-                      }}
-                    >
-                      <SendHomeGlyph />
-                      <span className="truncate">{t.title}</span>
-                    </Control>
-                  ))}
-                </>
-              )}
-
-              <div className="my-1 border-t border-border" />
-              <Control
-                variant="menu-row"
-                type="button"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  onCopySurfaceLink(activeSurface.id);
-                }}
-              >
-                <LinkGlyph />
-                <span>Copy Canonical Link</span>
-              </Control>
-              <Control
-                variant="menu-row"
-                type="button"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  onDetachSurface(activeSurface.id);
-                }}
-              >
-                <SendHomeGlyph />
-                <span>Detach View (keep running)</span>
-              </Control>
-              <Control
-                variant="menu-row"
-                type="button"
-                onClick={() => {
-                  setOverflowOpen(false);
-                  onRequestTerminateSurface(activeSurface.id);
-                }}
-                className="text-red-400 hover:text-red-300"
-              >
-                <TileCloseGlyph />
-                <span>Terminate Resource…</span>
-              </Control>
+                      <div className="my-1 border-t border-border" />
+                      <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                        Reorder in Stack
+                      </div>
+                      <Control
+                        variant="menu-row"
+                        type="button"
+                        disabled={stack.surface_ids.indexOf(activeSurface.id) <= 0}
+                        onClick={() => {
+                          const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, -1);
+                          setOverflowOpen(false);
+                          if (next) onReorderStack(stack.id, next);
+                        }}
+                      >
+                        <span>Move Chip Left</span>
+                      </Control>
+                      <Control
+                        variant="menu-row"
+                        type="button"
+                        disabled={
+                          stack.surface_ids.indexOf(activeSurface.id) >=
+                          stack.surface_ids.length - 1
+                        }
+                        onClick={() => {
+                          const next = reorderSurfaceInArray(stack.surface_ids, activeSurface.id, 1);
+                          setOverflowOpen(false);
+                          if (next) onReorderStack(stack.id, next);
+                        }}
+                      >
+                        <span>Move Chip Right</span>
+                      </Control>
+                    </>
+                  ) : undefined
+                }
+              />
             </div>
           )}
         </div>

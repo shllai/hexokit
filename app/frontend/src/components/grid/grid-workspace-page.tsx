@@ -11,7 +11,6 @@ import {
   CheckGlyph,
   LinkGlyph,
   MoreGlyph,
-  SendHomeGlyph,
   SplitHorizontalGlyph,
   SplitVerticalGlyph,
   TileCloseGlyph,
@@ -55,30 +54,14 @@ import {
 import { GridMobileStackBar } from "./grid-mobile-stack-bar";
 import { GridShortcutsDialog } from "./grid-shortcuts-dialog";
 import { GridSidebar } from "./grid-sidebar";
-import { GridStack } from "./grid-stack";
+import {
+  AddSurfaceGlyph,
+  GridAddSurfaceMenuItems,
+  GridStack,
+  GridSurfaceActionsMenuItems,
+} from "./grid-stack";
 import { GridStage } from "./grid-stage";
 import { GridStatusBar } from "./grid-status-bar";
-
-function SoloAddSurfaceGlyph() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      data-icon="add-surface"
-      aria-hidden="true"
-      className="shrink-0"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M12 5v14" />
-      <path d="M5 12h14" />
-    </svg>
-  );
-}
 
 function GridSoloPaneActions({
   activeTab,
@@ -113,6 +96,8 @@ function GridSoloPaneActions({
   const [moreOpen, setMoreOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const addTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useOccludes("transient", addOpen || moreOpen);
@@ -133,15 +118,20 @@ function GridSoloPaneActions({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.stopPropagation();
+        const wasAdd = addOpen;
+        const wasMore = moreOpen;
         setAddOpen(false);
         setMoreOpen(false);
+        if (wasAdd) addTriggerRef.current?.focus();
+        else if (wasMore) moreTriggerRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, { capture: true });
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, { capture: true });
     };
   }, [addOpen, moreOpen]);
 
@@ -171,6 +161,7 @@ function GridSoloPaneActions({
 
         <Tip label={addOpen ? undefined : "Add surface to stack"}>
           <Control
+            ref={addTriggerRef}
             variant="icon"
             type="button"
             aria-label="Add surface"
@@ -182,7 +173,7 @@ function GridSoloPaneActions({
             }}
             className="h-[24px] w-[24px] coarse:h-[30px] coarse:w-[30px]"
           >
-            <SoloAddSurfaceGlyph />
+            <AddSurfaceGlyph />
           </Control>
         </Tip>
 
@@ -210,6 +201,7 @@ function GridSoloPaneActions({
 
         <Tip label={moreOpen ? undefined : "Surface actions"}>
           <Control
+            ref={moreTriggerRef}
             variant="icon"
             type="button"
             aria-label="Surface actions"
@@ -249,52 +241,14 @@ function GridSoloPaneActions({
             data-testid="grid-solo-add-menu"
             className={`absolute right-0 top-full mt-1 w-52 font-mono ${POPOVER_SHELL}`}
           >
-            <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-              Add Surface
-            </div>
-            {(["terminal", "webview", "vscode", "gui"] as SurfaceKind[]).map((kind) => {
-              const kMeta = surfaceKindMeta(kind);
-              return (
-                <Control
-                  key={kind}
-                  variant="menu-row"
-                  type="button"
-                  data-testid={`grid-solo-add-${kind}`}
-                  onClick={() => {
-                    setAddOpen(false);
-                    onAddSurface(stackId, kind);
-                  }}
-                >
-                  <span className="text-text-muted w-5">{kMeta.glyph}</span>
-                  <span>{kMeta.label}</span>
-                </Control>
-              );
-            })}
-            {detachedResources.length > 0 && (
-              <>
-                <div className="my-1 border-t border-border" />
-                <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                  Attach Detached
-                </div>
-                {detachedResources.map((res) => (
-                  <Control
-                    key={res.id}
-                    variant="menu-row"
-                    type="button"
-                    onClick={() => {
-                      setAddOpen(false);
-                      onAttachResource(stackId, res.id);
-                    }}
-                  >
-                    <SendHomeGlyph />
-                    <span className="truncate">
-                      {res.kind} (
-                      {res.terminal?.terminal_id ? `#${res.terminal.terminal_id}` : res.id})
-                    </span>
-                  </Control>
-                ))}
-              </>
-            )}
+            <GridAddSurfaceMenuItems
+              stackId={stackId}
+              detachedResources={detachedResources}
+              getKindTestId={(kind) => `grid-solo-add-${kind}`}
+              onAddSurface={onAddSurface}
+              onAttachResource={onAttachResource}
+              onCloseMenu={() => setAddOpen(false)}
+            />
           </div>
         )}
 
@@ -303,90 +257,44 @@ function GridSoloPaneActions({
             data-testid="grid-solo-more-menu"
             className={`absolute right-0 top-full mt-1 w-56 font-mono max-h-[70vh] overflow-y-auto ${POPOVER_SHELL}`}
           >
-            <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-              Split
-            </div>
-            <Control
-              variant="menu-row"
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                onSplitSurface(stackId, "h", true);
-              }}
-            >
-              <SplitHorizontalGlyph />
-              <span>Split Terminal Right</span>
-            </Control>
-            <Control
-              variant="menu-row"
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                onSplitSurface(stackId, "v", true);
-              }}
-            >
-              <SplitVerticalGlyph />
-              <span>Split Terminal Down</span>
-            </Control>
-
-            {otherTabs.length > 0 && (
-              <>
-                <div className="my-1 border-t border-border" />
-                <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
-                  Move to Tab
-                </div>
-                {otherTabs.map((t) => (
+            <GridSurfaceActionsMenuItems
+              surfaceId={surface.id}
+              otherTabs={otherTabs}
+              onMoveSurfaceToTab={onMoveSurfaceToTab}
+              onCopySurfaceLink={onCopySurfaceLink}
+              onDetachSurface={onDetachSurface}
+              onRequestTerminateSurface={onRequestTerminateSurface}
+              onCloseMenu={() => setMoreOpen(false)}
+              leadingContent={
+                <>
+                  <div aria-hidden="true" className={POPOVER_SECTION_LABEL}>
+                    Split
+                  </div>
                   <Control
-                    key={t.id}
                     variant="menu-row"
                     type="button"
                     onClick={() => {
                       setMoreOpen(false);
-                      onMoveSurfaceToTab(surface.id, t.id);
+                      onSplitSurface(stackId, "h", true);
                     }}
                   >
-                    <SendHomeGlyph />
-                    <span className="truncate">{t.title}</span>
+                    <SplitHorizontalGlyph />
+                    <span>Split Terminal Right</span>
                   </Control>
-                ))}
-              </>
-            )}
-
-            <div className="my-1 border-t border-border" />
-            <Control
-              variant="menu-row"
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                onCopySurfaceLink(surface.id);
-              }}
-            >
-              <LinkGlyph />
-              <span>Copy Canonical Link</span>
-            </Control>
-            <Control
-              variant="menu-row"
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                onDetachSurface(surface.id);
-              }}
-            >
-              <SendHomeGlyph />
-              <span>Detach View (keep running)</span>
-            </Control>
-            <Control
-              variant="menu-row"
-              type="button"
-              onClick={() => {
-                setMoreOpen(false);
-                onRequestTerminateSurface(surface.id);
-              }}
-              className="text-red-400 hover:text-red-300"
-            >
-              <TileCloseGlyph />
-              <span>Terminate Resource…</span>
-            </Control>
+                  <Control
+                    variant="menu-row"
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onSplitSurface(stackId, "v", true);
+                    }}
+                  >
+                    <SplitVerticalGlyph />
+                    <span>Split Terminal Down</span>
+                  </Control>
+                </>
+              }
+            />
           </div>
         )}
       </div>
@@ -796,10 +704,10 @@ function GridWorkspacePageInner({
       sessions: [],
       currentSession: null,
       currentWindow: null,
-      sessionName: activeTab ? (workspace?.name ?? "") : "",
+      sessionName: workspace?.name ?? "",
       windowName: activeTab?.title ?? "",
       sidebarOpen,
-      server: workspace?.slug ?? "",
+      server: workspace?.slug ?? workspaceParam ?? "",
       onNavigate: () => {},
       onToggleSidebar,
     }),
@@ -812,6 +720,7 @@ function GridWorkspacePageInner({
       soloPaneActions,
       workspace?.name,
       workspace?.slug,
+      workspaceParam,
     ],
   );
   useRegisterTopBarSlot(topBarSlot);

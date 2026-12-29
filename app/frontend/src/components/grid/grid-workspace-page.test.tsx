@@ -706,4 +706,83 @@ describe("GridWorkspacePage", () => {
     document.removeEventListener("window-heading:rename", onRenameHeading);
     marker.remove();
   });
+
+  it("preserves workspaceParam server fallback while loading, keeps sessionName on empty workspace, and returns focus on Escape in solo pane actions", async () => {
+    const emptyWs: WorkspaceDoc = {
+      ...makeRichWorkspace(),
+      tab_order: [],
+      tabs: {},
+      surfaces: {},
+      resources: {},
+    };
+
+    let resolveWorkspace!: (res: Response) => void;
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url === "/api/grid/host") return Promise.resolve(jsonResp(200, makeRichHost(0, false)));
+      if (url.startsWith("/api/grid/workspaces/alpha")) {
+        return new Promise<Response>((res) => {
+          resolveWorkspace = res;
+        });
+      }
+      return Promise.resolve(jsonResp(200, { entries: [] }));
+    });
+
+    render(<GridWorkspacePage />);
+
+    // Before workspace finishes loading, topBarSlot still carries server: "alpha" from URL param
+    const loadingSlot = mocks.registerTopBar.mock.calls.at(-1)?.[0] as {
+      server?: string;
+      sessionName?: string;
+    };
+    expect(loadingSlot.server).toBe("alpha");
+
+    await waitFor(() => {
+      expect(typeof resolveWorkspace).toBe("function");
+    });
+
+    await act(async () => {
+      resolveWorkspace(jsonResp(200, { store_state: "ok", workspace: emptyWs, surfaces: {}, daemons: {} }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-empty-workspace")).toBeInTheDocument();
+    });
+    const emptySlot = mocks.registerTopBar.mock.calls.at(-1)?.[0] as {
+      server?: string;
+      sessionName?: string;
+    };
+    expect(emptySlot.server).toBe("alpha");
+    expect(emptySlot.sessionName).toBe("Alpha");
+
+    // Verify Escape focus return inside promoted solo paneActions
+    cleanup();
+    mocks.params = { workspace: "alpha", tab: "tab_2" };
+    mocks.location = { pathname: "/workspace/alpha/tab_2", hash: "" };
+    const ws = makeRichWorkspace();
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url === "/api/grid/host") return jsonResp(200, makeRichHost());
+      if (url.startsWith("/api/grid/workspaces/alpha") || url === `/api/grid/workspaces/${ws.id}`) {
+        return jsonResp(200, makeRichReconciled(ws));
+      }
+      if (url === `/api/grid/workspaces/${ws.id}/closed`) {
+        return jsonResp(200, { entries: [] });
+      }
+      return jsonResp(200, { workspace: ws, idempotent_replay: false });
+    });
+
+    render(<GridWorkspacePage />);
+    await waitFor(() => {
+      expect(screen.getByTestId("grid-stack-stk_3")).toBeInTheDocument();
+    });
+    const slotWithActions = mocks.registerTopBar.mock.calls.at(-1)?.[0] as {
+      terminalToolbar?: { paneActions?: React.ReactNode };
+    };
+    render(<>{slotWithActions.terminalToolbar?.paneActions}</>);
+    const addBtn = screen.getByTestId("grid-solo-add-surface");
+    fireEvent.click(addBtn);
+    expect(screen.getByTestId("grid-solo-add-menu")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("grid-solo-add-menu")).toBeNull();
+    expect(document.activeElement).toBe(addBtn);
+  });
 });

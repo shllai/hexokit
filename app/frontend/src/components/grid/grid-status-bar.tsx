@@ -1,11 +1,11 @@
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Control, controlClass } from "@/components/control";
 import { POPOVER_SECTION_LABEL, POPOVER_SHELL } from "@/components/controls";
 import { OperatorStateGlyph } from "@/components/operator-state-glyph";
+import { useQuakeLauncher } from "@/components/quake-launcher";
 import { GearIcon } from "@/components/sidebar/icons";
 import { StatusBar } from "@/components/status-bar";
 import { Tip } from "@/components/tip";
-import { SessionContext } from "@/contexts/session-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useOccludes } from "@/hooks/use-occludes";
@@ -13,7 +13,6 @@ import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { chordHintFor } from "@/lib/keybindings";
 import {
   requestQuakeTerminal,
-  resolveHostOperatorTarget,
   useQuakeComposeEngaged,
   useQuakeMachineState,
 } from "@/lib/quake-terminal";
@@ -52,13 +51,16 @@ export function GridStatusBar({
   const { isOpen: settingsOpen, openSettings, closeSettings } = useSettingsDialog();
   const { bindings, host } = useKeybindings();
   const settingsChord = chordHintFor("settings-open", bindings, host.platform);
-  const quakeChord = chordHintFor("quake-terminal", bindings, host.platform);
 
-  const sessionCtx = useContext(SessionContext);
-  const { target: operatorTarget } = useMemo(
-    () => resolveHostOperatorTarget(sessionCtx?.sessionsByServer),
-    [sessionCtx?.sessionsByServer],
-  );
+  const {
+    agentState,
+    noOperator,
+    hasDraft,
+    chord: quakeChord,
+  } = useQuakeLauncher({
+    routeServer: workspace?.slug ?? null,
+    routeWindow: null,
+  });
   const quakeMachine = useQuakeMachineState();
   const quakeEngaged = useQuakeComposeEngaged();
   const quakeOpen = quakeMachine === "open";
@@ -110,8 +112,10 @@ export function GridStatusBar({
 
   const term = focusedReconciled?.terminal;
 
+  const quakeTip = `${noOperator ? "Start the operator" : "Toggle Quake Terminal"}${hasDraft ? " · unsent draft" : ""}`;
+
   const quakeButton = (
-    <Tip label="Toggle Quake Terminal" kbd={quakeChord ?? "⌘J"} placement="top">
+    <Tip label={quakeTip} kbd={quakeChord ?? "⌘J"} placement="top">
       <button
         type="button"
         data-quake-terminal=""
@@ -127,7 +131,7 @@ export function GridStatusBar({
           className: quakeOpen && quakeEngaged ? "border-accent-green!" : undefined,
         })}
       >
-        <OperatorStateGlyph agentState={operatorTarget?.window.agentState} />
+        <OperatorStateGlyph agentState={agentState} />
         <span>Quake</span>
         <kbd
           aria-hidden="true"
@@ -135,6 +139,13 @@ export function GridStatusBar({
         >
           {quakeChord ?? "⌘J"}
         </kbd>
+        {hasDraft && (
+          <span
+            aria-hidden="true"
+            data-testid="quake-launcher-draft"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-text-primary"
+          />
+        )}
       </button>
     </Tip>
   );
