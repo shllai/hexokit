@@ -10,29 +10,36 @@ import {
   type PlanIssue,
   type PlanMergeMode,
 } from "@/api/client";
+import {
+  createGridWorkspace,
+  deleteGridWorkspace,
+  fetchGridHost,
+  fetchGridWorkspace,
+  updateGridWorkspace,
+} from "@/api/grid-client";
 import { controlClass } from "@/components/control";
+import { GridSidebar } from "@/components/grid/grid-sidebar";
+import { GridStatusBar } from "@/components/grid/grid-status-bar";
+import { slugifyWorkspaceName } from "@/components/grid/grid-empty-states";
 import { LogoSpinner } from "@/components/logo-spinner";
 import { OperatorStateGlyph } from "@/components/operator-state-glyph";
 import { Shell } from "@/components/shell/shell";
-import { Sidebar } from "@/components/sidebar";
 import { HeadsetIcon } from "@/components/sidebar/icons";
-import { StatusBar } from "@/components/status-bar";
 import { useToast } from "@/components/toast";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import { useRegisterPaletteActions } from "@/contexts/palette-actions-context";
 import { usePlanQueue } from "@/contexts/plan-context";
-import { useServerDialogs } from "@/contexts/server-dialogs-context";
 import { useSessionContext } from "@/contexts/session-context";
+import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { useRegisterTopBarSlot, useSignalTopBarNotFound } from "@/contexts/top-bar-slot-context";
-import { useCreateGroup } from "@/hooks/use-create-group";
-import { useCreateTab } from "@/hooks/use-create-tab";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { usePlanDetail } from "@/hooks/use-plan";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
+import { SETTINGS_PLACES } from "@/lib/settings-address";
+import type { ReconciledHost } from "@/types/grid";
 import { setComposeText } from "@/lib/compose-draft-store";
 import { buildPlanPageActions } from "@/lib/palette/plan";
-import { resolvePlanTabNavigation } from "@/lib/plan-address";
 import {
   buildDiscussPrompt,
   extractIssueArtifacts,
@@ -106,16 +113,31 @@ export function PlanPage() {
   return <PlanPageContent key={params.id} planId={params.id} />;
 }
 
+const noop = () => {};
+
 function PlanPageContent({ planId }: { planId: string }) {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { addToast } = useToast();
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
+  const { openSettings } = useSettingsDialog();
   const { servers, sessionsByServer, isConnectedByServer } = useSessionContext();
-  const { requestKillServer } = useServerDialogs();
-  const { createGroup } = useCreateGroup();
-  const createTab = useCreateTab();
+  const [gridHost, setGridHost] = useState<ReconciledHost | null>(null);
+  const [sidebarMutating, setSidebarMutating] = useState(false);
+
+  const loadGridHost = useCallback(async () => {
+    try {
+      const next = await fetchGridHost();
+      setGridHost(next);
+    } catch {
+      // Keep existing host snapshot when offline.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGridHost();
+  }, [loadGridHost]);
 
   // Reuse PlanProvider's shared detail when mounted inside AppLayout; fall back
   // to an isolated usePlanDetail when rendered standalone in unit tests.
@@ -437,48 +459,100 @@ function PlanPageContent({ planId }: { planId: string }) {
     [detail?.issues],
   );
 
-  // Sidebar integration (matches HostOverviewPage & BoardPage)
-  const handleSelectWindow = useCallback(
-    (srv: string, _sess: string, windowId: string) => {
-      void navigate(resolvePlanTabNavigation({ server: srv, window_id: windowId }));
+  // GridSidebar integration (matches HostOverviewPage & GridWorkspacePage)
+  const handleSidebarSelectWorkspace = useCallback(
+    (slugOrId: string) => {
+      void navigate({
+        to: "/workspace/$workspace",
+        params: { workspace: slugOrId },
+      });
       if (isMobile) dismissSidebar();
     },
     [navigate, isMobile, dismissSidebar],
   );
-  const handleCreateWindow = useCallback(
-    (srv: string, sess: string) => {
-      createTab(srv, sess, undefined);
+
+  const handleSidebarCreateWorkspace = useCallback(
+    async (slug: string, name: string) => {
+      if (sidebarMutating) return;
+      setSidebarMutating(true);
+      try {
+        const current = gridHost ?? (await fetchGridHost());
+        const normalizedSlug = slugifyWorkspaceName(slug || name);
+        const created = await createGridWorkspace({
+          expected_rev: current.host.rev,
+          slug: normalizedSlug,
+          name: name.trim() || normalizedSlug,
+        });
+        await loadGridHost();
+        void navigate({
+          to: "/workspace/$workspace",
+          params: { workspace: created.workspace.slug },
+        });
+        if (isMobile) dismissSidebar();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to create workspace", "error");
+      } finally {
+        setSidebarMutating(false);
+      }
     },
-    [createTab],
+    [sidebarMutating, gridHost, loadGridHost, navigate, isMobile, dismissSidebar, addToast],
   );
-  const handleCreateSession = useCallback(
-    (srv: string) => {
-      const existing = (sessionsByServer.get(srv) ?? []).map((s) => s.name);
-      let idx = 1;
-      while (existing.includes(`group-${idx}`)) idx++;
-      createGroup(srv, `group-${idx}`, undefined);
+
+  const handleSidebarRenameWorkspace = useCallback(
+    async (wsId: string, name: string) => {
+      try {
+        const reconciled = await fetchGridWorkspace(wsId);
+        if (!reconciled.workspace) return;
+        await updateGridWorkspace(wsId, {
+          expected_rev: reconciled.workspace.rev,
+          name,
+        });
+        await loadGridHost();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to rename workspace", "error");
+      }
     },
-    [sessionsByServer, createGroup],
+    [loadGridHost, addToast],
+  );
+
+  const handleSidebarDeleteWorkspace = useCallback(
+    async (wsId: string) => {
+      try {
+        const current = gridHost ?? (await fetchGridHost());
+        await deleteGridWorkspace(wsId, { expected_rev: current.host.rev });
+        await loadGridHost();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to delete workspace", "error");
+      }
+    },
+    [gridHost, loadGridHost, addToast],
   );
 
   const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
-  const { isDragging: sidebarResizing, handleCornerResizeStart, sidebarResizeHandle } =
+  const { isDragging: sidebarResizing, sidebarResizeHandle } =
     useSidebarResize();
 
   const sidebarElement = (
-    <Sidebar
-      showSectionRail={!statusBarExpanded}
-      statusBarExpanded={statusBarExpanded}
-      onToggleStatusBar={() => setStatusBarExpanded(!statusBarExpanded)}
-      currentServer={null}
-      currentSession={null}
-      currentWindowId={null}
-      isConnected={hostConnected}
-      onSelectWindow={handleSelectWindow}
-      onCreateWindow={handleCreateWindow}
-      onCreateSession={handleCreateSession}
-      onKillServer={requestKillServer}
-      onSidebarResizeStart={isMobile ? undefined : handleCornerResizeStart}
+    <GridSidebar
+      hostData={gridHost}
+      workspaceData={null}
+      activeTabId={null}
+      hoveredDropTabId={null}
+      mutating={sidebarMutating}
+      onSelectWorkspace={handleSidebarSelectWorkspace}
+      onCreateWorkspace={(slug, name) => void handleSidebarCreateWorkspace(slug, name)}
+      onRenameWorkspace={(wsId, name) => void handleSidebarRenameWorkspace(wsId, name)}
+      onDeleteWorkspace={(wsId) => void handleSidebarDeleteWorkspace(wsId)}
+      onSelectTab={noop}
+      onCreateTab={noop}
+      onReorderTabs={noop}
+      onRenameTab={noop}
+      onRequestCloseTab={noop}
+      onAttachDetached={noop}
+      onAdoptUnattached={noop}
+      onTerminateDetached={noop}
+      closedEntries={[]}
+      onReopenClosed={noop}
     />
   );
 
@@ -496,13 +570,13 @@ function PlanPageContent({ planId }: { planId: string }) {
         sidebarResizing={sidebarResizing}
         sidebarResizeHandle={sidebarResizeHandle}
         statusBarChildren={
-          statusBarExpanded ? (
-            <StatusBar
-              window={null}
-              server={null}
-              isConnected={hostConnected}
-              showSidebarRail={sidebarOpen}
-              onCollapseStatusBar={() => setStatusBarExpanded(false)}
+          !isMobile ? (
+            <GridStatusBar
+              workspace={null}
+              onOpenShortcuts={() => openSettings(SETTINGS_PLACES.shortcuts)}
+              expanded={statusBarExpanded}
+              onToggleExpanded={setStatusBarExpanded}
+              sidebarOpen={sidebarOpen}
             />
           ) : null
         }
@@ -636,10 +710,10 @@ function PlanPageContent({ planId }: { planId: string }) {
                     detail.workspaces.map((ws) => (
                       <Link
                         key={ws}
-                        to="/$server"
-                        params={{ server: ws }}
+                        to="/workspace/$workspace"
+                        params={{ workspace: ws }}
                         data-testid={`plan-workspace-chip-${ws}`}
-                        title={`Bound workspace ${ws} (@rk_srv_plan_project)`}
+                        title={`Bound workspace ${ws}`}
                         className="inline-flex items-center gap-1 rounded-full border border-accent-green/55 bg-accent-green/10 px-2 py-0.5 text-[10.5px] font-semibold text-accent-green hover:border-accent-green"
                       >
                         <span aria-hidden="true">⊞</span>

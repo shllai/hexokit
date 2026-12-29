@@ -321,17 +321,11 @@ describe("useUpdateCheck — major-update confirm intercept on toast Update Now"
     expect(watchMsg).toContain("rk-jobs:update");
     expect(watchAction.label).toBe("Watch");
     watchAction.onSelect();
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
 
     mockNavigate.mockReset();
     act(() => action.onSelect());
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 });

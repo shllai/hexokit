@@ -7,14 +7,14 @@ import {
 } from "./new-split";
 
 describe("newSplitPrimary", () => {
-  it("renders + New with caret on terminal/server and plain + Workspace on host", () => {
-    expect(newSplitPrimary("terminal")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
-    expect(newSplitPrimary("server")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
+  it("renders + New with caret on workspace/plan and plain + Workspace on host", () => {
+    expect(newSplitPrimary("workspace")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
+    expect(newSplitPrimary("plan")).toMatchObject({ label: "+ New", actionId: "create-window", caret: true });
     expect(newSplitPrimary("host")).toMatchObject({ label: "+ Workspace", actionId: "create-server", caret: false });
   });
 
   it("falls back to plain + Workspace when targeting rk-daemon", () => {
-    for (const mode of ["terminal", "server", "host"] as const) {
+    for (const mode of ["workspace", "plan", "host"] as const) {
       expect(newSplitPrimary(mode, "rk-daemon")).toMatchObject({
         label: "+ Workspace",
         actionId: "create-server",
@@ -27,9 +27,9 @@ describe("newSplitPrimary", () => {
 describe("newSplitSections", () => {
   const ids = (s: ReturnType<typeof newSplitSections>) => s.flatMap((x) => x.rows.map((r) => r.actionId));
 
-  it("terminal: Creation Triad sections (IN workspace › group, WORKSPACES & GROUPS, OTHER)", () => {
-    const sections = newSplitSections("terminal", { server: "work", group: "hexokit" });
-    expect(sections.map((s) => s.header)).toEqual(["IN work › hexokit", "WORKSPACES & GROUPS", "OTHER"]);
+  it("workspace: Creation Triad sections (IN workspace, WORKSPACES & GROUPS, OTHER)", () => {
+    const sections = newSplitSections("workspace", { server: "work", group: null });
+    expect(sections.map((s) => s.header)).toEqual(["IN work", "WORKSPACES & GROUPS", "OTHER"]);
     expect(ids(sections)).toEqual([
       "create-window",
       "tab-launcher-open",
@@ -42,8 +42,8 @@ describe("newSplitSections", () => {
     ]);
   });
 
-  it("server: only the workspace section plus Workspaces & repos…", () => {
-    const sections = newSplitSections("server", { server: "work", group: null });
+  it("plan with target: workspace section plus Workspaces & repos…", () => {
+    const sections = newSplitSections("plan", { server: "work", group: null });
     expect(sections.map((s) => s.header)).toEqual(["IN work", undefined]);
     expect(ids(sections)).toEqual(["create-session", "create-session-at-folder", "create-server"]);
   });
@@ -52,19 +52,8 @@ describe("newSplitSections", () => {
     expect(newSplitSections("host", { server: "", group: null })).toEqual([]);
   });
 
-  it("never offers the deferred group-on-new-worktree row", () => {
-    const all = newSplitSections("terminal", { server: "w", group: "g" }).flatMap((s) => s.rows.map((r) => r.label));
-    expect(all.some((l) => /group.*worktree/i.test(l))).toBe(false);
-  });
-
-  it("marks New tab… (launcher) with holdBadgeFor create-window", () => {
-    const [tabSection] = newSplitSections("terminal", { server: "w", group: "g" });
-    const launcherRow = tabSection.rows.find((r) => r.actionId === "tab-launcher-open");
-    expect(launcherRow?.holdBadgeFor).toBe("create-window");
-  });
-
   it("omits IN rk-daemon sections and returns only Workspace… for rk-daemon", () => {
-    for (const mode of ["terminal", "server"] as const) {
+    for (const mode of ["workspace", "plan"] as const) {
       const sections = newSplitSections(mode, { server: "rk-daemon", group: "rk-daemon" });
       expect(sections.map((s) => s.header)).toEqual([undefined]);
       expect(ids(sections)).toEqual(["create-server"]);

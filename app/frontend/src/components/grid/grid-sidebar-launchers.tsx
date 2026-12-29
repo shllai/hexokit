@@ -126,7 +126,7 @@ export function GridTabNewButton({
       </Control>
     );
   }
-  return <NewSplitButton mode="terminal" align="end" />;
+  return <NewSplitButton mode="workspace" align="end" />;
 }
 
 export interface GridSidebarLauncherOverlaysProps {
@@ -136,6 +136,7 @@ export interface GridSidebarLauncherOverlaysProps {
   servers: readonly string[];
   sessionsByServer: Record<string, ProjectSession[] | undefined>;
   machinePresetInfo?: MachineAgentPresetInfo;
+  renderWorkspaceLauncher?: boolean;
   onOpenNewSheet: () => void;
   onCreateWorkspace: (name: string, path: string | undefined) => void;
   onJumpWorkspace: (slug: string) => void;
@@ -151,6 +152,7 @@ export function GridSidebarLauncherOverlays({
   servers,
   sessionsByServer,
   machinePresetInfo,
+  renderWorkspaceLauncher = true,
   onOpenNewSheet,
   onCreateWorkspace,
   onJumpWorkspace,
@@ -172,22 +174,24 @@ export function GridSidebarLauncherOverlays({
 
   const overlays = (
     <>
-      <WorkspaceLauncherOverlay
-        controllerRef={workspaceLauncherRef}
-        activeServer={workspace?.slug ?? ""}
-        currentPath={workspace?.default_cwd}
-        sidebarOpen={true}
-        hasActiveWorkspace={Boolean(workspace)}
-        servers={servers}
-        sessionsByServer={sessionsByServer}
-        canNewAppWindow={false}
-        onOpenNewSheet={onOpenNewSheet}
-        onNewGroup={() => {}}
-        onNewAppWindow={() => {}}
-        onCreateWorkspace={(name, path) => onCreateWorkspace(name, path)}
-        onJumpWorkspace={onJumpWorkspace}
-        onPhaseChange={onWorkspacePhaseChange}
-      />
+      {renderWorkspaceLauncher && (
+        <WorkspaceLauncherOverlay
+          controllerRef={workspaceLauncherRef}
+          activeServer={workspace?.slug ?? ""}
+          currentPath={workspace?.default_cwd}
+          sidebarOpen={true}
+          hasActiveWorkspace={Boolean(workspace)}
+          servers={servers}
+          sessionsByServer={sessionsByServer}
+          canNewAppWindow={false}
+          onOpenNewSheet={onOpenNewSheet}
+          onNewGroup={() => {}}
+          onNewAppWindow={() => {}}
+          onCreateWorkspace={(name, path) => onCreateWorkspace(name, path)}
+          onJumpWorkspace={onJumpWorkspace}
+          onPhaseChange={onWorkspacePhaseChange}
+        />
+      )}
 
       {workspace && (
         <div className="fixed inset-0 z-50 pointer-events-none">

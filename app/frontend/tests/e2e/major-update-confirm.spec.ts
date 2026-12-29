@@ -235,7 +235,7 @@ test.describe("Major-version update confirmation dialog", () => {
    * opens `MajorUpdateConfirmDialog` before sending `{ allowMajor: true }`.
    *
    * Steps:
-   * 1. Set viewport to 375×812, install the major-update mock, and navigate to `/test/1`.
+   * 1. Set viewport to 280×812, install the major-update mock, and navigate to `/`.
    * 2. Assert the `overflow-attention` badge is visible with `bg-signal-yellow`.
    * 3. Open `More controls`, assert the amber `HexoKit v3.44.0 → v4.0.0 (major) ⬆`
    *    menuitem is visible, and click it.
@@ -245,9 +245,9 @@ test.describe("Major-version update confirmation dialog", () => {
   test("mobile overflow-menu major row renders amber and confirms before allowMajor", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
+    await page.setViewportSize({ width: 280, height: 812 });
     const mock = await setupMajorUpdateMock(page);
-    await page.goto("/test/1");
+    await page.goto("/");
 
     const badge = page.getByTestId("overflow-attention");
     await expect(badge).toBeVisible();

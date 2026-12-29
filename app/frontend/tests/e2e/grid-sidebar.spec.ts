@@ -541,9 +541,11 @@ test.describe("Grid Sidebar Chrome & Launcher Parity", () => {
     await wsLauncher.getByTestId("rail-__containers").click();
     await wsLauncher.getByText("New Workspace at folder…").click();
 
-    await expect(page.getByTestId("grid-sidebar-new-workspace-form")).toBeVisible();
-    await page.getByTestId("grid-new-ws-name-input").fill("Delta WS");
-    await page.getByTestId("grid-new-ws-submit").click();
+    const newDialog = page.getByRole("dialog", { name: "New" });
+    await expect(newDialog).toBeVisible();
+    await newDialog.getByRole("button", { name: /Name it/ }).click();
+    await newDialog.getByRole("textbox", { name: "Workspace name" }).fill("delta-ws");
+    await newDialog.getByRole("button", { name: /Create workspace/ }).click();
     await expect(page).toHaveURL(/\/workspace\/delta-ws/);
 
     // Switch back to launch-ws for tab launcher tests

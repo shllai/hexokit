@@ -5,6 +5,7 @@ import type {
   WorkspaceLauncherController,
   WorkspaceLauncherPhase,
 } from "@/components/workspace-launcher-overlay";
+import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useMachineAgentPresetInfo } from "@/hooks/use-machine-agent-preset-info";
@@ -15,6 +16,7 @@ import {
 import { findMatches, shouldSuppressChord } from "@/lib/keybindings";
 import { isModalOpen } from "@/lib/overlay-presence";
 import type { TabLauncherPhase } from "@/lib/tab-launcher";
+import { requestWorkspaceLauncher } from "@/lib/workspace-launcher";
 import type {
   ClosedEntry,
   ReconciledHost,
@@ -47,6 +49,7 @@ export function useGridSidebarLaunchers({
   const isMobile = useIsMobile();
   const { bindings, host } = useKeybindings();
   const machinePresetInfo = useMachineAgentPresetInfo();
+  const hasAppWorkspaceLauncher = useOptionalNewSheet() !== null;
 
   const workspaceLauncherRef = useRef<WorkspaceLauncherController | null>(null);
   const tabLauncherRef = useRef<TabLauncherController | null>(null);
@@ -65,8 +68,14 @@ export function useGridSidebarLaunchers({
   workspaceRef.current = workspace;
   const onCreateTabRef = useRef(onCreateTab);
   onCreateTabRef.current = onCreateTab;
+  const hasAppWorkspaceLauncherRef = useRef(hasAppWorkspaceLauncher);
+  hasAppWorkspaceLauncherRef.current = hasAppWorkspaceLauncher;
 
   const openWorkspaceLauncher = useCallback(() => {
+    if (hasAppWorkspaceLauncherRef.current) {
+      requestWorkspaceLauncher();
+      return;
+    }
     if (isMobileRef.current) {
       setCustomWsOpen((v) => !v);
       return;
@@ -114,6 +123,7 @@ export function useGridSidebarLaunchers({
         if (!binding.ignoreInputs && shouldSuppressChord(e.target)) continue;
 
         if (actionId === "create-server") {
+          if (hasAppWorkspaceLauncherRef.current) continue;
           e.preventDefault();
           e.stopPropagation();
           if (e.repeat) return;
@@ -239,6 +249,7 @@ export function useGridSidebarLaunchers({
     tabLauncherRef,
     customWsOpen,
     setCustomWsOpen,
+    hasAppWorkspaceLauncher,
     gridLauncherActions,
     openWorkspaceLauncher,
     openTabLauncher,

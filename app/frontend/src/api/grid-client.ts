@@ -279,6 +279,17 @@ export interface ResolveGridTargetParams {
   fragment?: string;
 }
 
+export interface ImportTmuxRequest {
+  server: string;
+  slug?: string;
+  name?: string;
+}
+
+export interface ImportTmuxResponse {
+  workspace: WorkspaceDoc;
+  host: HostDoc;
+}
+
 export function fetchGridHost(): Promise<ReconciledHost> {
   return gridGet<ReconciledHost>("/api/grid/host");
 }
@@ -488,4 +499,14 @@ export function resolveGridTarget(params: ResolveGridTargetParams): Promise<Reso
   if (params.tab) q.set("tab", params.tab);
   if (params.fragment) q.set("fragment", params.fragment);
   return gridGet<ResolvedTarget>(`/api/grid/resolve?${q.toString()}`);
+}
+
+export async function importTmuxToGrid(req: ImportTmuxRequest): Promise<ImportTmuxResponse> {
+  const res = await fetch("/api/grid/import-tmux", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) await parseErrorAndThrow(res);
+  return res.json() as Promise<ImportTmuxResponse>;
 }

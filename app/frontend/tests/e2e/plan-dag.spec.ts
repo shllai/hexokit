@@ -472,31 +472,20 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
   });
 
   /**
-   * Proves: Host Overview and the top-level collapsible `PLANS` sidebar section
-   * discover both bound and unbound plans with strict `Needs You > 0` yellow
-   * pills (zero `(0)` pills), inline `Bind / Create ▾` binds an existing
-   * workspace, `SectionRail` toggles `PLANS`, and `WORK` headers show only a
-   * subtle clickable sibling `◈` badge with boxed `sidebar-plan-row-*` gone.
+   * Proves: Host Overview `Plans` lists bound & unbound plans, `GridSidebar`
+   * on `/workspace/$slug` renders `PLANS` above `Workspaces` with live badges
+   * and inline `Bind / Create ▾`, and clicking a bound plan row navigates to
+   * `/plan/$id`.
    *
    * Steps:
-   * 1. Mock two workspaces (`default`, `sandbox`), one bound plan with
-   *    `needs_you: 3`, one bound zero-waiting plan (`needs_you: 0`), and one
-   *    unbound plan (`needs_you: 1`), with `ALL` workspace scope enabled.
-   * 2. Open `/` (Host Overview) and assert `host-plans-section` lists all 3
-   *    plans, showing dashed `Unbound` + `Needs You: 1` on the unbound tile
-   *    and omitting `Needs You: 0` on the zero-waiting bound tile.
-   * 3. Click into `/${PLAN_SERVER}` and verify `PLANS` renders in the sidebar,
-   *    `sidebar-plans-total-needs` reads `4`, `Quiet Plan` renders no `Needs
-   *    You` pill, and `Multi-Host Sync` shows dashed `Unbound` + `Bind / Create ▾`.
-   * 4. Assert `sidebar-plan-row-${PLAN_SERVER}` is absent, click
-   *    `workspace-plan-badge-${PLAN_SERVER}` to navigate to `/plan/${PLAN_ID}`,
-   *    and verify `sandbox` has no badge before binding.
-   * 5. Open `Bind / Create ▾` on `Multi-Host Sync`, verify `+ Create workspace`
-   *    is present, click `Bind existing: sandbox`, and assert `POST /bind` +
-   *    live update to bound (`→ sandbox`) + `workspace-plan-badge-sandbox`.
-   * 6. Toggle `Toggle Plans section` in `SectionRail` off and back on.
+   * 1. Mock two workspaces (`default`, `sandbox`), two bound plans, and one
+   *    unbound plan (`Multi-Host Sync`).
+   * 2. Open `/` and assert `host-plans-section` lists all 3 plans.
+   * 3. Navigate to `/workspace/${PLAN_SERVER}` and verify `PLANS` renders in
+   *    `GridSidebar` above `Workspaces`, then bind `sandbox` via `Bind / Create ▾`,
+   *    and click `Plan to Plan` to navigate to `/plan/${PLAN_ID}`.
    */
-  test("discovers bound and unbound plans in PLANS sidebar & Host Overview, binds via inline popover, and uses WORK header ◈ badge", async ({
+  test("discovers bound and unbound plans in PLANS sidebar & Host Overview and binds via inline popover", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -555,8 +544,8 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
       "Needs You:",
     );
 
-    await page.goto(`/${PLAN_SERVER}`);
-    const sidebar = page.locator("nav[aria-label='Groups']");
+    await page.goto(`/workspace/${PLAN_SERVER}`);
+    const sidebar = page.getByTestId("grid-sidebar");
     await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible({
       timeout: 10_000,
     });
@@ -565,21 +554,14 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(sidebar.getByText("Needs You (0)")).toHaveCount(0);
     await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveText("Unbound");
 
-    // PLANS appears above WORK in DOM order.
-    const plansBeforeWork = await sidebar.evaluate((nav) => {
-      const p = nav.querySelector(`[data-testid="sidebar-plan-item-${"573761b6c268"}"]`);
-      const w = nav.querySelector('[data-testid="work-filter-toggle"]');
+    // PLANS appears above Workspaces in DOM order.
+    const plansBeforeWork = await sidebar.evaluate((el) => {
+      const p = el.querySelector(`[data-testid="sidebar-plan-item-573761b6c268"]`);
+      const w = el.querySelector(`[data-testid="grid-workspace-item-default"]`);
       if (!p || !w) return false;
       return Boolean(p.compareDocumentPosition(w) & Node.DOCUMENT_POSITION_FOLLOWING);
     });
     expect(plansBeforeWork).toBe(true);
-
-    // Boxed card removed; subtle sibling ◈ badge navigates to bound plan.
-    await expect(sidebar.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`)).toHaveCount(0);
-    const headerBadge = sidebar.getByTestId(`workspace-plan-badge-${PLAN_SERVER}`);
-    await expect(headerBadge).toBeVisible();
-    await headerBadge.click();
-    await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
 
     // Inline Bind / Create popover on unbound plan binds existing workspace.
     await sidebar.getByTestId("sidebar-plan-bind-9a4f12e01234").click();
@@ -592,14 +574,9 @@ test.describe("Plan DAG Desktop (1280x800)", () => {
     await expect(pop).toBeHidden();
     await expect(sidebar.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toHaveCount(0);
 
-    // SectionRail toggle unmounts and remounts PLANS cleanly.
-    const plansToggle = page.getByRole("button", { name: "Toggle Plans section" });
-    await plansToggle.click();
-    await expect(plansToggle).toHaveAttribute("aria-pressed", "false");
-    await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toHaveCount(0);
-    await plansToggle.click();
-    await expect(plansToggle).toHaveAttribute("aria-pressed", "true");
-    await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible();
+    // Clicking the bound plan link navigates to /plan/$id.
+    await sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link", { name: /Plan to Plan/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
   });
 
   /**
@@ -860,30 +837,22 @@ test.describe("Plan DAG Mobile (375x812)", () => {
 
     /**
      * Proves: on 375px coarse-pointer viewports, the mobile drawer renders
-     * the top-level `PLANS` section (bound + unbound, strict `Needs You > 0`),
-     * opens the inline `Bind / Create ▾` disclosure without clipping or
-     * horizontal overflow, and places the `WORK` header `◈` badge clear of the
-     * 56px `status-rail`.
+     * the top-level `PLANS` section (bound + unbound) and opens the inline
+     * `Bind / Create ▾` disclosure without clipping or horizontal overflow.
      *
      * Steps:
-     * 1. Enable `ALL` scope and mock two workspaces (`default`, `sandbox`), one
-     *    bound plan (`PLAN_ID`, `needs_you: 3`), and one unbound plan
-     *    (`9a4f12e01234`, `needs_you: 1`).
-     * 2. Open `/${PLAN_SERVER}` at `375x812` with touch enabled and open the
-     *    navigation drawer.
-     * 3. Assert `sidebar-plan-item-${PLAN_ID}`, `sidebar-plan-unbound-9a4f12e01234`,
-     *    and `workspace-plan-badge-${PLAN_SERVER}` are visible, while
-     *    `sidebar-plan-row-${PLAN_SERVER}` is absent.
-     * 4. Verify `workspace-plan-badge-${PLAN_SERVER}` sits to the left of the
-     *    56px `status-rail` without overlap, tap `Bind / Create ▾`, and verify
-     *    the inline popover is visible with zero horizontal page overflow.
+     * 1. Mock two workspaces (`default`, `sandbox`), one bound plan (`PLAN_ID`),
+     *    and one unbound plan (`9a4f12e01234`).
+     * 2. Open `/workspace/${PLAN_SERVER}` at `375x812` with touch enabled and
+     *    open the navigation drawer.
+     * 3. Assert `sidebar-plan-item-${PLAN_ID}` and
+     *    `sidebar-plan-unbound-9a4f12e01234` are visible inside `grid-sidebar`.
+     * 4. Tap `Bind / Create ▾` and verify the inline popover is visible with
+     *    zero horizontal page overflow.
      */
-    test("renders PLANS, inline Bind/Create popover, and WORK header ◈ badge cleanly in 375px drawer", async ({
+    test("renders PLANS and inline Bind/Create popover cleanly in 375px drawer", async ({
       page,
     }) => {
-      await page.addInitScript(() => {
-        window.localStorage.setItem("hexokit-panel-sessions-scope", "all");
-      });
       await mockPlanDag(page, {
         extraServers: ["sandbox"],
         extraPlans: [
@@ -907,24 +876,14 @@ test.describe("Plan DAG Mobile (375x812)", () => {
         ],
       });
 
-      await page.goto(`/${PLAN_SERVER}`);
+      await page.goto(`/workspace/${PLAN_SERVER}`);
+      await expect(page.getByTestId("grid-workspace-content")).toBeVisible({ timeout: 10_000 });
       await page.getByRole("button", { name: "Toggle navigation" }).click();
-      const drawer = page.getByRole("dialog");
+      const drawer = page.getByTestId("grid-sidebar");
       await expect(drawer).toBeVisible({ timeout: 10_000 });
 
       await expect(drawer.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible();
       await expect(drawer.getByTestId("sidebar-plan-unbound-9a4f12e01234")).toBeVisible();
-      await expect(drawer.getByTestId(`sidebar-plan-row-${PLAN_SERVER}`)).toHaveCount(0);
-
-      const badge = drawer.getByTestId(`workspace-plan-badge-${PLAN_SERVER}`);
-      await expect(badge).toBeVisible();
-      const badgeBox = await badge.boundingBox();
-      const railBox = await drawer
-        .locator(`[data-server="${PLAN_SERVER}"] [data-testid="status-rail"]`)
-        .boundingBox();
-      expect(badgeBox).not.toBeNull();
-      expect(railBox).not.toBeNull();
-      expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(railBox!.x + 1);
 
       await drawer.getByTestId("sidebar-plan-bind-9a4f12e01234").click();
       await expect(drawer.getByTestId("sidebar-plan-bind-popover-9a4f12e01234")).toBeVisible();

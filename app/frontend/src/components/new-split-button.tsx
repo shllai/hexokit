@@ -33,11 +33,11 @@ export function useNewSplitServer(_mode: TopBarMode): string {
 }
 
 /** Where the menu's results land: the route's workspace and group. */
-function useNewSplitTarget(mode: TopBarMode): NewSplitTarget {
+function useNewSplitTarget(_mode: TopBarMode): NewSplitTarget {
   const slot = useTopBarSlot();
   const routeServer = useCurrentServerFromRoute();
   const server = routeServer ?? slot?.server ?? "";
-  return { server, group: mode === "terminal" ? slot?.sessionName || null : null };
+  return { server, group: null };
 }
 
 const PLUS_GLYPH = (
@@ -127,7 +127,7 @@ export function NewSplitButton({
   // Build compact triad completion hint for `+ New ▾` when its modifier tier is held.
   const triadHint = useMemo(() => {
     if (!heldTier) return null;
-    const ids = mode === "server" ? ["create-server"] : ["create-window", "split-new-tab", "create-server"];
+    const ids = mode === "host" ? ["create-server"] : ["create-window", "split-new-tab", "create-server"];
     const keys: string[] = [];
     for (const id of ids) {
       const k = modifierHintForBinding(byAction.get(id), heldTier);

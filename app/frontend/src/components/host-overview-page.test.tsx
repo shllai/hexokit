@@ -1,19 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createContext } from "react";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import type { Service, ProjectSession, MetricsSnapshot } from "@/types";
 import type { ServerInfo } from "@/api/client";
+import type { ReconciledHost } from "@/types/grid";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { TopBarSlotProvider } from "@/contexts/top-bar-slot-context";
 import { PaletteActionsProvider } from "@/contexts/palette-actions-context";
 import { OptimisticProvider } from "@/contexts/optimistic-context";
-import { ServerDialogsProvider } from "@/contexts/server-dialogs-context";
 import { NewSheetProvider } from "@/contexts/new-sheet-context";
 import { FocusedPaneProvider } from "@/contexts/focused-pane-context";
 import { STATUS_BAR_EXPANDED_STORAGE_KEY } from "@/hooks/use-status-bar-expanded";
+import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
 import { stubMatchMedia } from "@/test-utils/match-media";
 
-// --- Router mock: capture navigate calls. ---
 const navigateMock = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
@@ -21,96 +22,117 @@ vi.mock("@tanstack/react-router", () => ({
     select({ location: { pathname: "/" } }),
 }));
 
-// --- API client mock. Partial (importActual) so the real theme-preference
-// helpers used by the shared TopBar's ThemeProvider stay available; only the
-// server/session/window create + fetch calls this page drives are stubbed. ---
 vi.mock("@/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/api/client")>("@/api/client");
   return {
     ...actual,
-    createServer: vi.fn().mockResolvedValue({ ok: true, group: "0", windowId: "@0" }),
-    createSession: vi.fn().mockResolvedValue({ ok: true }),
-    createWindow: vi.fn().mockResolvedValue({ ok: true }),
-    getSessions: vi.fn().mockResolvedValue([]),
-    splitWindow: vi.fn().mockResolvedValue({ ok: true }),
-    closePane: vi.fn().mockResolvedValue({ ok: true }),
-    getAllServerColors: vi.fn().mockResolvedValue({}),
-    getAllServerFlairs: vi.fn().mockResolvedValue({}),
-    // The RECOVERY zone mounts with the page; empty offers → zero footprint.
-    getRecoveryOffers: vi.fn().mockResolvedValue([]),
-    // The system card's autostart row fetches on mount; a rejection hides it.
+    listServers: vi.fn().mockResolvedValue([]),
     getDaemonAutostart: vi.fn().mockRejectedValue(new Error("not stubbed")),
     getHopRepos: vi.fn().mockResolvedValue({ status: "missing", repos: [] }),
     scanHopRepos: vi.fn().mockResolvedValue({ status: "ready", repos: [] }),
-    cloneHopRepo: vi.fn(),
-    cloneHopWorkspace: vi.fn().mockResolvedValue({ ok: true, group: "planner", windowId: "@0" }),
     listPlans: vi.fn().mockResolvedValue({ configured: true, plans: [] }),
   };
 });
 
-// --- Toast mock. ---
+vi.mock("@/api/grid-client", async () => {
+  const actual = await vi.importActual<typeof import("@/api/grid-client")>("@/api/grid-client");
+  return {
+    ...actual,
+    fetchGridHost: vi.fn(),
+    fetchGridWorkspace: vi.fn(),
+    createGridWorkspace: vi.fn(),
+    createGridTab: vi.fn(),
+    reorderGridWorkspaces: vi.fn(),
+    updateGridWorkspace: vi.fn(),
+    deleteGridWorkspace: vi.fn(),
+    importTmuxToGrid: vi.fn(),
+  };
+});
+
 const addToastMock = vi.fn();
 vi.mock("@/components/toast", () => ({
   useToast: () => ({ addToast: addToastMock }),
   useOptionalToast: () => ({ addToast: addToastMock }),
 }));
 
-// --- Context hooks mock: drive host services + the server list + session map
-// directly. Since 260701-f4e5, HostOverviewPage reads `servers`/`serversLoaded`
-// from SessionContext (not its own listServers() fetch), so the servers are
-// supplied here rather than via an API mock. ---
 let mockServices: Service[] = [];
 let mockServers: ServerInfo[] = [];
-let mockServersLoaded = true;
 let mockSessionsByServer: Map<string, ProjectSession[]> = new Map();
-// Full snapshot shape (the status bar's compact metrics segment reads
-// cpu/memory/load, not just the hostname).
 let mockHostMetrics: MetricsSnapshot | null = null;
-const refreshServersMock = vi.fn();
-const markServerPendingMock = vi.fn();
 const attachServerMock = vi.fn();
 const restartNowMock = vi.fn().mockResolvedValue({ status: "ok" });
+
 vi.mock("@/contexts/session-context", () => ({
+  SessionContext: createContext(null),
   useHostMetrics: () => mockHostMetrics,
   useHostServices: () => mockServices,
   useTailscale: () => null,
   usePlansGen: () => 0,
-  // The status bar (260814-ldbs) leaf-subscribes to these at the page bottom.
   useMetrics: () => null,
   useUpdateNotification: () => ({ daemonVersion: null }),
   useSessionContext: () => ({
     servers: mockServers,
-    serversLoaded: mockServersLoaded,
-    refreshServers: refreshServersMock,
-    markServerPending: markServerPendingMock,
+    serversLoaded: true,
+    refreshServers: vi.fn(),
+    markServerPending: vi.fn(),
     sessionsByServer: mockSessionsByServer,
     sessionOrderByServer: new Map<string, string[]>(),
-    isConnectedByServer: new Map(mockServers.map((s) => [s.name, false])),
+    isConnectedByServer: new Map(mockServers.map((s) => [s.name, true])),
     attachServer: attachServerMock,
     subscribeStatusRefresh: () => () => {},
     subscribeNotify: () => () => {},
     subscribeOpenURL: () => () => {},
-    daemonVersion: null,
+    daemonVersion: "4.0.0",
     daemonStarted: null,
     daemonPort: null,
     restartNow: restartNowMock,
   }),
 }));
 
-// HostMetrics is rendered only when hostMetrics is non-null (it is null here),
-// but import it lazily-safe by stubbing.
 vi.mock("@/components/host-metrics", () => ({
   HostMetrics: () => null,
+  formatUptime: (s: number) => `${Math.floor(s / 60)}m`,
 }));
 
 import { HostOverviewPage } from "./host-overview-page";
-import { cloneHopWorkspace, createServer, createSession, createWindow, getHopRepos, getRecoveryOffers, getSessions, scanHopRepos } from "@/api/client";
-import { SettingsDialogContext, useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { resetInitialLandingForTest } from "@/lib/initial-landing";
+import { getHopRepos, listPlans, listServers, scanHopRepos } from "@/api/client";
 import {
-  InstanceNameValueProvider,
-  type InstanceName,
-} from "@/contexts/instance-name-context";
+  createGridTab,
+  createGridWorkspace,
+  fetchGridHost,
+  fetchGridWorkspace,
+  importTmuxToGrid,
+  reorderGridWorkspaces,
+} from "@/api/grid-client";
+import { InstanceNameValueProvider, type InstanceName } from "@/contexts/instance-name-context";
+
+function emptyGridHost(): ReconciledHost {
+  return {
+    store_state: "ok",
+    host: {
+      schema_version: 1,
+      rev: 1,
+      updated_at: "2026-12-29T00:00:00Z",
+      workspace_order: [],
+      workspaces: {},
+    },
+    workspaces: [],
+  };
+}
+
+function makeWorkspaceSummary(overrides: Partial<ReconciledHost["workspaces"][number]> = {}) {
+  const id = overrides.id ?? "ws_1";
+  return {
+    id,
+    slug: overrides.slug ?? "alpha",
+    name: overrides.name ?? "Alpha",
+    mux_id: id,
+    store_state: "ok" as const,
+    tab_count: overrides.tab_count ?? 1,
+    mux_running: overrides.mux_running ?? false,
+    ...overrides,
+  };
+}
 
 function nameValue(overrides: Partial<InstanceName> = {}): InstanceName {
   return {
@@ -122,836 +144,423 @@ function nameValue(overrides: Partial<InstanceName> = {}): InstanceName {
   };
 }
 
-/**
- * Render the page inside the providers the shared host-mode TopBar depends on
- * (Theme + Chrome). Toast + router are module-mocked above.
- */
 function renderPage(instanceNameValue: InstanceName = nameValue()) {
   return render(
     <ThemeProvider>
-      <ChromeProvider>
-        <FocusedPaneProvider>
-          <OptimisticProvider>
-            <ServerDialogsProvider>
+      <TestSettingsDialogProvider>
+        <ChromeProvider>
+          <FocusedPaneProvider>
+            <OptimisticProvider>
               <NewSheetProvider>
                 <InstanceNameValueProvider value={instanceNameValue}>
                   <TopBarSlotProvider>
-                    {/* The page registers its recovery palette verbs into the slot
-                        (Constitution V); an empty-globals provider suffices here. */}
                     <PaletteActionsProvider globalActions={[]}>
                       <HostOverviewPage />
                     </PaletteActionsProvider>
                   </TopBarSlotProvider>
                 </InstanceNameValueProvider>
               </NewSheetProvider>
-            </ServerDialogsProvider>
-          </OptimisticProvider>
-        </FocusedPaneProvider>
-      </ChromeProvider>
+            </OptimisticProvider>
+          </FocusedPaneProvider>
+        </ChromeProvider>
+      </TestSettingsDialogProvider>
     </ThemeProvider>,
   );
 }
 
 beforeEach(() => {
-    localStorage.clear();
-    vi.clearAllMocks();
-    resetInitialLandingForTest();
-    vi.mocked(createServer).mockResolvedValue({ ok: true, group: "0", windowId: "@0" });
-    vi.mocked(getRecoveryOffers).mockResolvedValue([]);
+  localStorage.clear();
+  vi.clearAllMocks();
   mockServices = [];
   mockServers = [];
-  mockServersLoaded = true;
   mockSessionsByServer = new Map();
   mockHostMetrics = null;
-  // ThemeProvider reads matchMedia on mount. Query-sensitive on the coarse
-  // pointer: everything matches EXCEPT the coarse-pointer queries (both
-  // `(pointer: coarse)` and `(any-pointer: coarse)` are false), or every Tip
-  // would self-suppress (fine-pointer is the test default; tip.test.tsx covers
-  // coarse).
+  vi.mocked(listServers).mockResolvedValue([]);
+  vi.mocked(getHopRepos).mockResolvedValue({ status: "missing", repos: [] });
+  vi.mocked(listPlans).mockResolvedValue({ configured: true, plans: [] });
+  vi.mocked(fetchGridHost).mockResolvedValue(emptyGridHost());
+  vi.mocked(createGridWorkspace).mockResolvedValue({
+    host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_new"], workspaces: {} },
+    workspace: {
+      schema_version: 1,
+      rev: 1,
+      updated_at: "",
+      id: "ws_new",
+      slug: "new-ws",
+      name: "New WS",
+      mux_id: "ws_new",
+      tab_order: [],
+      tabs: {},
+      surfaces: {},
+      resources: {},
+    },
+    idempotent_replay: false,
+  });
+  vi.mocked(createGridTab).mockResolvedValue({
+    workspace: {
+      schema_version: 1,
+      rev: 2,
+      updated_at: "",
+      id: "ws_new",
+      slug: "new-ws",
+      name: "New WS",
+      mux_id: "ws_new",
+      tab_order: ["tab_1"],
+      tabs: {},
+      surfaces: {},
+      resources: {},
+    },
+    tab: { id: "tab_1", title: "Terminal", layout: null },
+    idempotent_replay: false,
+  });
   stubMatchMedia((query) => !query.includes("pointer: coarse"));
 });
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
 });
 
-describe("HostOverviewPage — system card (HOST HEALTH zone)", () => {
-  it("renders the HexoKit system card inside the Host health zone even with no metrics", () => {
-    mockHostMetrics = null;
-    renderPage();
-
-    const zone = screen.getByRole("region", { name: "Host health" });
-    // The card renders independently of the metrics stream (the daemon serving
-    // the page is up by definition) — with the context's null fields it
-    // degrades to the version placeholder and not-running rows.
-    expect(zone.querySelector('[aria-label="HexoKit system"]')).not.toBeNull();
-    expect(within(zone).getByText("HexoKit")).toBeInTheDocument();
-  });
-
-  it("attaches the rk-daemon server so the service rows are live", () => {
-    renderPage();
-    expect(attachServerMock).toHaveBeenCalledWith("rk-daemon");
-  });
-
-  it("shows live service rows derived from the rk-daemon server's sessions", () => {
-    mockSessionsByServer = new Map([
-      [
-        "rk-daemon",
-        [
-          {
-            name: "rk-jobs",
-            windows: [
-              {
-                windowId: "@7",
-                index: 0,
-                name: "job-a",
-                worktreePath: "/tmp",
-                activity: "idle" as const,
-                isActiveWindow: true,
-                activityTimestamp: 0,
-              },
-            ],
-          },
-        ],
+describe("HostOverviewPage — pure Grid Workspaces zone", () => {
+  it("renders Grid workspaces from fetchGridHost() in workspace_order and navigates to /workspace/$slug", async () => {
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: {
+        schema_version: 1,
+        rev: 3,
+        updated_at: "",
+        workspace_order: ["ws_2", "ws_1"],
+        workspaces: {},
+      },
+      workspaces: [
+        makeWorkspaceSummary({
+          id: "ws_1",
+          slug: "alpha",
+          name: "Alpha",
+          tab_count: 2,
+          mux_running: true,
+          protected: true,
+          default_cwd: "/home/u/code/alpha",
+        }),
+        makeWorkspaceSummary({
+          id: "ws_2",
+          slug: "scratch",
+          name: "Scratch",
+          tab_count: 1,
+          mux_running: false,
+          ephemeral: true,
+        }),
       ],
-    ]);
+    });
+    // Live tmux server must NEVER appear in primary Workspaces grid.
+    vi.mocked(listServers).mockResolvedValue([{ name: "tmux-only", sessionCount: 1 }]);
+
     renderPage();
 
-    const card = screen.getByLabelText("HexoKit system");
-    expect(within(card).getByText("1 job")).toBeInTheDocument();
-    expect(within(card).getAllByText("not running")).toHaveLength(1);
-    expect(within(card).getByRole("button", { name: "View" })).toBeInTheDocument();
+    const wsSection = screen.getByRole("region", { name: "Workspaces" });
+    await waitFor(() => expect(within(wsSection).getByTestId("grid-workspace-card-alpha")).toBeInTheDocument());
+
+    expect(within(wsSection).queryByText("tmux-only")).not.toBeInTheDocument();
+    expect(within(wsSection).getByTestId("shield-alpha")).toBeInTheDocument();
+    expect(within(wsSection).getByText("scratch")).toBeInTheDocument();
+    expect(within(wsSection).getByText("2 tabs")).toBeInTheDocument();
+    expect(within(wsSection).getByTestId("grid-workspace-mux-alpha").className).toContain("bg-accent-green");
+
+    const cards = within(wsSection).getAllByTestId(/^grid-workspace-card-/);
+    expect(cards.map((c) => c.getAttribute("data-testid"))).toEqual([
+      "grid-workspace-card-scratch",
+      "grid-workspace-card-alpha",
+    ]);
+
+    fireEvent.click(within(wsSection).getByTestId("grid-workspace-card-alpha"));
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/workspace/$workspace",
+      params: { workspace: "alpha" },
+    });
   });
 
-  it("Restart routes through the context's restartNow", () => {
+  it("reorders Grid workspaces on drag-and-drop via reorderGridWorkspaces", async () => {
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: {
+        schema_version: 1,
+        rev: 5,
+        updated_at: "",
+        workspace_order: ["ws_1", "ws_2"],
+        workspaces: {},
+      },
+      workspaces: [
+        makeWorkspaceSummary({ id: "ws_1", slug: "alpha", name: "Alpha" }),
+        makeWorkspaceSummary({ id: "ws_2", slug: "beta", name: "Beta" }),
+      ],
+    });
+    vi.mocked(reorderGridWorkspaces).mockResolvedValue({
+      host: {
+        schema_version: 1,
+        rev: 6,
+        updated_at: "",
+        workspace_order: ["ws_2", "ws_1"],
+        workspaces: {},
+      },
+      idempotent_replay: false,
+    });
+
     renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Restart" }));
-    expect(restartNowMock).toHaveBeenCalledTimes(1);
+    const alphaCard = await screen.findByTestId("grid-workspace-card-alpha");
+    const betaCard = await screen.findByTestId("grid-workspace-card-beta");
+
+    const dt = {
+      effectAllowed: "",
+      dropEffect: "",
+      setData: vi.fn(),
+    };
+    fireEvent.dragStart(alphaCard, { dataTransfer: dt });
+    fireEvent.dragOver(betaCard, { dataTransfer: dt });
+    fireEvent.drop(betaCard, { dataTransfer: dt });
+
+    await waitFor(() =>
+      expect(reorderGridWorkspaces).toHaveBeenCalledWith({
+        expected_rev: 5,
+        workspace_order: ["ws_2", "ws_1"],
+      }),
+    );
+  });
+
+  it("creates a Grid workspace + terminal tab from + New workspace and navigates to /workspace/$slug/$tab", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "+ New workspace" }));
+
+    fireEvent.change(screen.getByPlaceholderText("~/code/..."), {
+      target: { value: "~/code/my-api" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() =>
+      expect(createGridWorkspace).toHaveBeenCalledWith({
+        expected_rev: 1,
+        slug: "my_api",
+        name: "my_api",
+        default_cwd: "~/code/my-api",
+      }),
+    );
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: "/workspace/$workspace/$tab",
+        params: { workspace: "new-ws", tab: "tab_1" },
+      }),
+    );
   });
 });
 
-describe("HostOverviewPage — protected-server shield glyph (WORKSPACES tiles)", () => {
-  it("renders the shield glyph for @rk_srv_protected servers and the rk-daemon server, absent otherwise", () => {
-    mockServers = [
-      { name: "runkit", sessionCount: 1 },
-      { name: "guarded", sessionCount: 0, protected: true },
+describe("HostOverviewPage — Import from tmux (conditional bridge)", () => {
+  it("omits Import from tmux completely when zero non-infra tmux servers exist", async () => {
+    vi.mocked(listServers).mockResolvedValue([{ name: "rk-daemon", sessionCount: 2 }]);
+    renderPage();
+
+    await waitFor(() => expect(listServers).toHaveBeenCalled());
+    expect(screen.queryByTestId("host-import-tmux-section")).not.toBeInTheDocument();
+  });
+
+  it("renders Import from tmux for non-infra tmux servers and navigates to imported Grid workspace", async () => {
+    vi.mocked(listServers).mockResolvedValue([
       { name: "rk-daemon", sessionCount: 2 },
-    ];
-    renderPage();
-
-    expect(screen.getByTestId("shield-guarded")).toBeInTheDocument();
-    expect(screen.getByTestId("shield-rk-daemon")).toBeInTheDocument();
-    expect(screen.queryByTestId("shield-runkit")).not.toBeInTheDocument();
-  });
-
-  it("rk-daemon keeps its dim (grey-name) treatment with the glyph additive", () => {
-    mockServers = [{ name: "rk-daemon", sessionCount: 2 }];
-    renderPage();
-
-    const shield = screen.getByTestId("shield-rk-daemon");
-    // The name container keeps the infra grey (text-text-secondary).
-    const nameDiv = shield.closest("div.font-medium");
-    expect(nameDiv).toHaveClass("text-text-secondary");
-    expect(nameDiv).toHaveTextContent("rk-daemon");
-  });
-
-  it("no server carries a glyph when nothing is protected (zero drift)", () => {
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    renderPage();
-
-    expect(screen.queryByTestId(/^shield-/)).not.toBeInTheDocument();
-    expect(document.querySelectorAll('[data-icon="shield"]')).toHaveLength(0);
-  });
-});
-
-describe("HostOverviewPage — external-server glyph (WORKSPACES tiles)", () => {
-  it("renders ↗ + grey name for managed === false only; managed true and absent field render no treatment", () => {
-    mockServers = [
-      { name: "ext", sessionCount: 1, managed: false },
-      { name: "own", sessionCount: 1, managed: true },
-      { name: "old", sessionCount: 1 }, // old backend: no `managed`
-    ];
-    renderPage();
-
-    expect(screen.getByTestId("external-ext")).toBeInTheDocument();
-    const extName = screen.getByTestId("external-ext").closest("div.font-medium")!;
-    expect(extName).toHaveClass("text-text-secondary");
-
-    for (const name of ["own", "old"]) {
-      expect(screen.queryByTestId(`external-${name}`)).not.toBeInTheDocument();
-      const nameDiv = screen.getByText(name, { selector: "div.font-medium" });
-      expect(nameDiv).toHaveClass("text-text-primary");
-      expect(nameDiv).not.toHaveClass("text-text-secondary");
-    }
-  });
-
-  it("renders ↗ before the name, after the shield when both classes apply", () => {
-    mockServers = [{ name: "ext", sessionCount: 1, managed: false, protected: true }];
-    renderPage();
-
-    const nameDiv = screen.getByTestId("external-ext").closest("div.font-medium")!;
-    const glyphs = nameDiv.querySelectorAll("[data-testid^='shield-'], [data-testid^='external-']");
-    expect([...glyphs].map((g) => g.getAttribute("data-testid"))).toEqual([
-      "shield-ext",
-      "external-ext",
+      { name: "legacy-dev", sessionCount: 2, windowCount: 4 },
     ]);
-    expect(nameDiv).toHaveTextContent("ext");
+    vi.mocked(importTmuxToGrid).mockResolvedValue({
+      host: {
+        schema_version: 1,
+        rev: 2,
+        updated_at: "",
+        workspace_order: ["ws_imp"],
+        workspaces: {},
+      },
+      workspace: {
+        schema_version: 1,
+        rev: 1,
+        updated_at: "",
+        id: "ws_imp",
+        slug: "legacy-dev",
+        name: "legacy-dev",
+        mux_id: "ws_imp",
+        tab_order: ["t1", "t2"],
+        tabs: {},
+        surfaces: {},
+        resources: {},
+      },
+    });
+
+    renderPage();
+
+    const section = await screen.findByTestId("host-import-tmux-section");
+    expect(within(section).getByText("legacy-dev")).toBeInTheDocument();
+    expect(within(section).getByText("2 groups · 4 tabs")).toBeInTheDocument();
+
+    fireEvent.click(within(section).getByTestId("import-tmux-btn-legacy-dev"));
+
+    await waitFor(() => expect(importTmuxToGrid).toHaveBeenCalledWith({ server: "legacy-dev" }));
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: "/workspace/$workspace",
+        params: { workspace: "legacy-dev" },
+      }),
+    );
   });
 });
 
 describe("HostOverviewPage — Services zone", () => {
-  it("renders a 'No services' fallback when the services list is empty", async () => {
-    mockServices = [];
+  it("renders a 'No services' fallback when the services list is empty", () => {
     renderPage();
-    expect(
-      screen.getByText(/^No services/),
-    ).toBeTruthy();
+    expect(screen.getByText(/No services/i)).toBeInTheDocument();
   });
 
-  it("renders a tile per service with port primary and process secondary", async () => {
-    mockServices = [{ port: 5173 }, { port: 8080, process: "api" }];
+  it("adds a /proxy/<port>/ webview tab to the first non-protected Grid workspace", async () => {
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_p", "ws_1"], workspaces: {} },
+      workspaces: [
+        makeWorkspaceSummary({ id: "ws_p", slug: "daemon", name: "Daemon", protected: true }),
+        makeWorkspaceSummary({ id: "ws_1", slug: "app", name: "App", protected: false }),
+      ],
+    });
+    vi.mocked(fetchGridWorkspace).mockResolvedValue({
+      store_state: "ok",
+      workspace: {
+        schema_version: 1,
+        rev: 4,
+        updated_at: "",
+        id: "ws_1",
+        slug: "app",
+        name: "App",
+        mux_id: "ws_1",
+        tab_order: [],
+        tabs: {},
+        surfaces: {},
+        resources: {},
+      },
+    });
+    mockServices = [{ port: 8080, process: "node" }];
+
     renderPage();
+    await screen.findByTestId("grid-workspace-card-app");
+    fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
 
-    expect(screen.getByText(":5173")).toBeTruthy();
-    expect(screen.getByText(":8080")).toBeTruthy();
-    expect(screen.getByText("api")).toBeTruthy();
-  });
-
-  it("creates a workspace at the chosen folder, with the name following it", async () => {
-    mockServers = [];
-    renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "+ New workspace" }));
-
-    const nameInput = screen.getByLabelText("Workspace name") as HTMLInputElement;
-    const folderInput = screen.getByLabelText("Workspace folder") as HTMLInputElement;
-    expect(folderInput.value).toBe("");
-
-    fireEvent.change(folderInput, { target: { value: "~/code/hexokit" } });
-    expect(nameInput.value).toBe("hexokit");
-
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(createServer).toHaveBeenCalledWith("hexokit", "~/code/hexokit"));
     await waitFor(() =>
-      expect(navigateMock).toHaveBeenCalledWith({
-        to: "/$server/$window",
-        params: { server: "hexokit", window: "@0" },
-        search: {},
+      expect(createGridTab).toHaveBeenCalledWith("ws_1", {
+        expected_rev: 4,
+        title: "port-8080",
+        surface: {
+          kind: "webview",
+          title: "port-8080",
+          webview: { url: "/proxy/8080/" },
+        },
       }),
     );
-    expect(markServerPendingMock).toHaveBeenCalledWith("hexokit");
-  });
-
-  it("blocks creating a workspace whose name already exists", async () => {
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "+ New workspace" }));
-    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "runkit" } });
-    expect(screen.getByText("A workspace named runkit already exists")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("creates a workspace without cwd when the folder is left blank", async () => {
-    mockServers = [];
-    renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "+ New workspace" }));
-    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "scratch" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(createServer).toHaveBeenCalledWith("scratch", undefined));
-  });
-
-  it("disables 'Open in tab' with a hint when zero servers exist", async () => {
-    mockServices = [{ port: 5173 }];
-    mockServers = [];
-    renderPage();
-    expect(screen.getByText(":5173")).toBeTruthy();
-
-    const btn = screen.getByRole("button", { name: "Open in tab" }) as HTMLButtonElement;
-    expect(btn.disabled).toBe(true);
-    // The "why disabled" hint is a styled Tip now (260722-73al) — no native
-    // title attribute on the button in either state.
-    expect(btn.title).toBe("");
-    fireEvent.focus(btn);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Create a workspace first");
-  });
-
-  it("creates an instant session + iframe window and navigates when a server genuinely has no sessions", async () => {
-    mockServices = [{ port: 5173 }];
-    mockServers = [{ name: "runkit", sessionCount: 0 }];
-    // SSE cache empty AND the authoritative fetch confirms no sessions.
-    vi.mocked(getSessions).mockResolvedValue([]);
-    renderPage();
-    expect(screen.getByText(":5173")).toBeTruthy();
-
-    const btn = screen.getByRole("button", { name: "Open in tab" }) as HTMLButtonElement;
-    expect(btn.disabled).toBe(false);
-
-    fireEvent.click(btn);
-
-    await waitFor(() => expect(vi.mocked(createWindow)).toHaveBeenCalled());
-    // The authoritative fetch was consulted before creating anything.
-    expect(vi.mocked(getSessions)).toHaveBeenCalledWith("runkit");
-    // Then a session was created (server had none, confirmed by the fetch).
-    expect(vi.mocked(createSession)).toHaveBeenCalledWith("runkit", "services");
-    // The iframe window points at the proxy for that port.
-    expect(vi.mocked(createWindow)).toHaveBeenCalledWith(
-      "runkit",
-      "services",
-      "port-5173",
-      undefined,
-      "/proxy/5173/",
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: "/workspace/$workspace/$tab",
+        params: { workspace: "app", tab: "tab_1" },
+      }),
     );
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/$server", params: { server: "runkit" } });
   });
 
-  it("fetches an existing session (no createSession) when the SSE cache is empty on a fresh load", async () => {
-    // The bug: on a fresh `/` load no per-server stream is attached, so
-    // `sessionsByServer` is empty even though the server HAS a session. The old
-    // code would then createSession("services"), which 500s if it already
-    // exists. The fix falls back to an authoritative getSessions() fetch.
-    mockServices = [{ port: 3000 }];
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    mockSessionsByServer = new Map(); // SSE cache not yet populated
-    vi.mocked(getSessions).mockResolvedValue([{ name: "existing", windows: [] }]);
+  it("creates a services Grid workspace when zero non-protected workspaces exist", async () => {
+    mockServices = [{ port: 5173, process: "vite" }];
     renderPage();
-    expect(screen.getByText(":3000")).toBeTruthy();
 
+    await waitFor(() => expect(fetchGridHost).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
 
-    await waitFor(() => expect(vi.mocked(createWindow)).toHaveBeenCalled());
-    expect(vi.mocked(getSessions)).toHaveBeenCalledWith("runkit");
-    // No session created — the fetch surfaced the existing one.
-    expect(vi.mocked(createSession)).not.toHaveBeenCalled();
-    expect(vi.mocked(createWindow)).toHaveBeenCalledWith(
-      "runkit",
-      "existing",
-      "port-3000",
-      undefined,
-      "/proxy/3000/",
+    await waitFor(() =>
+      expect(createGridWorkspace).toHaveBeenCalledWith({
+        expected_rev: 1,
+        slug: "services",
+        name: "Services",
+      }),
+    );
+    await waitFor(() =>
+      expect(createGridTab).toHaveBeenCalledWith("ws_new", {
+        expected_rev: 1,
+        title: "port-5173",
+        surface: {
+          kind: "webview",
+          title: "port-5173",
+          webview: { url: "/proxy/5173/" },
+        },
+      }),
     );
   });
 
-  it("reuses the SSE-cached session (no fetch, no createSession) when the target server has one", async () => {
-    mockServices = [{ port: 8080 }];
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["runkit", [{ name: "main", windows: [] }]]]);
-    renderPage();
-    expect(screen.getByText(":8080")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
-
-    await waitFor(() => expect(vi.mocked(createWindow)).toHaveBeenCalled());
-    // Cache hit short-circuits the fallback fetch entirely.
-    expect(vi.mocked(getSessions)).not.toHaveBeenCalled();
-    expect(vi.mocked(createSession)).not.toHaveBeenCalled();
-    expect(vi.mocked(createWindow)).toHaveBeenCalledWith(
-      "runkit",
-      "main",
-      "port-8080",
-      undefined,
-      "/proxy/8080/",
-    );
-  });
-
-  it("enables 'Open in tab' for ANY listed port when a server exists (all listening ports broadcast — no denylist; the iframe load is the on-demand probe)", async () => {
-    // 5432 (PostgreSQL) was formerly on the NON_HTTP_PORTS denylist. The backend
-    // now passively enumerates and broadcasts ALL listening ports (no HTTP probe,
-    // no filter) — a tile is not guaranteed to speak HTTP. Opening a non-HTTP port
-    // is harmless: the iframe load IS the on-demand probe (user-initiated, visible),
-    // so the only gate is server existence. No denylist remains anywhere (neither
-    // the client NON_HTTP_PORTS list nor its "Not a web service" gate).
-    mockServices = [{ port: 5432 }, { port: 6379 }];
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["runkit", [{ name: "main", windows: [] }]]]);
-    renderPage();
-    expect(screen.getByText(":5432")).toBeTruthy();
-    expect(screen.getByText(":6379")).toBeTruthy();
-
-    const buttons = screen.getAllByRole("button", { name: "Open in tab" }) as HTMLButtonElement[];
-    for (const btn of buttons) {
-      expect(btn.disabled).toBe(false);
-      // No "Not a web service" hint remains — the only gate is server existence.
-      expect(btn.title).toBe("");
-    }
-  });
-
-  it("de-emphasizes well-known ports (< 1024): grey text + sorted last as a class (260715-vfcz)", async () => {
-    // ALL listening ports are now shown (no HTTP filter). System listeners
-    // (sshd:22, smtp:25) are de-emphasized like infra servers: grey port text
-    // and sorted AFTER regular ports, which keep their port-ascending order.
+  it("de-emphasizes well-known ports (< 1024) and sorts them last", () => {
     mockServices = [
       { port: 22, process: "sshd" },
-      { port: 8080 },
-      { port: 25, process: "smtp" },
-      { port: 3000, process: "node" },
-    ];
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    renderPage();
-
-    // Regular ports first (3000, 8080 ascending), then well-known (22, 25).
-    const portSpans = screen
-      .getAllByText(/^:\d+$/)
-      .map((el) => el.textContent);
-    expect(portSpans).toEqual([":3000", ":8080", ":22", ":25"]);
-
-    // Well-known port text is grey (text-text-secondary); regular is primary.
-    expect(screen.getByText(":22").className).toContain("text-text-secondary");
-    expect(screen.getByText(":25").className).toContain("text-text-secondary");
-    expect(screen.getByText(":3000").className).toContain("text-text-primary");
-    expect(screen.getByText(":8080").className).toContain("text-text-primary");
-
-    // Every tile — well-known included — still has an enabled "Open in tab".
-    const buttons = screen.getAllByRole("button", {
-      name: "Open in tab",
-    }) as HTMLButtonElement[];
-    expect(buttons).toHaveLength(4);
-    for (const btn of buttons) expect(btn.disabled).toBe(false);
-  });
-
-  it("names the iframe window without colons or periods (tmux ValidateName rejects them)", async () => {
-    // Regression: the window name was `:${port}`, which tmux rejects ("Window
-    // name cannot contain colons or periods"). It must be a valid tmux name.
-    mockServices = [{ port: 5173 }];
-    mockServers = [{ name: "runkit", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["runkit", [{ name: "main", windows: [] }]]]);
-    renderPage();
-    expect(screen.getByText(":5173")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
-
-    await waitFor(() => expect(vi.mocked(createWindow)).toHaveBeenCalled());
-    const windowName = vi.mocked(createWindow).mock.calls[0][2];
-    expect(windowName).toBe("port-5173");
-    expect(windowName).not.toContain(":");
-    expect(windowName).not.toContain(".");
-  });
-
-  it("disables 'Open in tab' when only rk-daemon exists and skips rk-daemon when a regular workspace exists", async () => {
-    mockServices = [{ port: 5173 }];
-    mockServers = [{ name: "rk-daemon", sessionCount: 2, protected: true }];
-    const view = renderPage();
-
-    const disabledBtn = screen.getByRole("button", { name: "Open in tab" }) as HTMLButtonElement;
-    expect(disabledBtn.disabled).toBe(true);
-    fireEvent.focus(disabledBtn);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("Create a workspace first");
-
-    view.unmount();
-    mockServers = [
-      { name: "rk-daemon", sessionCount: 2, protected: true },
-      { name: "work", sessionCount: 1 },
-    ];
-    mockSessionsByServer = new Map([["work", [{ name: "main", windows: [] }]]]);
-    renderPage();
-
-    const enabledBtn = screen.getByRole("button", { name: "Open in tab" }) as HTMLButtonElement;
-    expect(enabledBtn.disabled).toBe(false);
-    fireEvent.click(enabledBtn);
-    await waitFor(() => expect(vi.mocked(createWindow)).toHaveBeenCalledWith("work", "main", "port-5173", undefined, "/proxy/5173/"));
-  });
-});
-
-describe("HostOverviewPage — TopBar mount moved to root (260707-4vq2)", () => {
-  // The host-mode TopBar mount was lifted to the persistent root layout
-  // (`RootTopBar` in app.tsx). `HostOverviewPage` no longer renders a TopBar of
-  // its own and (since 260724-6j1v) publishes nothing into the slot context —
-  // the connection dot it used to feed moved to the sidebar footer, and `/`
-  // has no sidebar.
-  // The TopBar's own rendering (brand crumb, controls, `Host` heading,
-  // no-hamburger) is now covered by top-bar.test.tsx (which renders TopBar in
-  // host mode directly) and the top-bar-persistence e2e; asserting those
-  // internals on this component — which no longer mounts them — would be a
-  // false test (Test Integrity: tests conform to the current structure).
-
-  it("renders NO TopBar of its own — the brand crumb / controls / heading are not this component's DOM", () => {
-    renderPage();
-    // None of the shared TopBar's landmarks render from HostOverviewPage now.
-    expect(screen.queryByLabelText("HexoKit home")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Refresh page")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Host")).not.toBeInTheDocument();
-  });
-
-  it("still renders no in-page PageHeading <h1> row — page identity lives in the root top-bar center heading (260704-pr0p)", () => {
-    renderPage();
-    // The old `[ host ]` <h1> PageHeading row remains gone; the page body
-    // carries no level-1 heading of its own (page identity rides the root bar).
-    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
-  });
-
-  it("renders the in-page `Host Overview` section heading above the zones (260715-zs1y)", () => {
-    renderPage();
-    // The page-level long-form name is an <h2> SectionHeading (bracket +
-    // typed-sweep idiom), rendered above the HOST HEALTH zone.
-    const overview = screen.getByRole("heading", { level: 2, name: "Host Overview" });
-    expect(overview).toBeInTheDocument();
-    // It is the FIRST level-2 heading (sits above Host Health).
-    const h2s = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(h2s[0]).toBe("Host Overview");
-  });
-});
-
-describe("HostOverviewPage — page root ground", () => {
-  it("paints the page root on the chrome ground shared with every Shell route", () => {
-    const { container } = renderPage();
-    // The host page sits on the same flush stage ground as every other route
-    // (the chrome itself, under the chrome top bar); the retired inset token
-    // must not return.
-    const root = container.firstElementChild as HTMLElement;
-    expect(root.className).toContain("bg-bg-chrome");
-    expect(root.className).not.toContain("bg-bg-chrome-raised");
-    expect(root.className).not.toContain("bg-bg-inset");
-  });
-});
-
-describe("HostOverviewPage — zone ordering", () => {
-  it("renders Workspaces above Host Health and Services", () => {
-    renderPage();
-
-    // Heading order: the "Host Overview" page heading, then primary navigation
-    // (Workspaces) ahead of diagnostics (Host Health → Services).
-    const headings = screen
-      .getAllByRole("heading", { level: 2 })
-      .map((h) => h.textContent);
-    expect(headings).toEqual([
-      "Host Overview",
-      "Workspaces",
-      "Host Health",
-      "Services",
-    ]);
-    expect(screen.queryByRole("region", { name: "Boards" })).not.toBeInTheDocument();
-  });
-
-  it("mounts the persistent sidebar on desktop Host Overview", () => {
-    stubMatchMedia(() => false);
-    mockServers = [{ name: "work", sessionCount: 2, windowCount: 4, defaultWindowId: "@2", path: "/home/u/code/work" }];
-    const { container } = renderPage();
-    expect(container.querySelector("aside")).not.toBeNull();
-    const workspacesZone = screen.getByRole("region", { name: "Workspaces" });
-    expect(within(workspacesZone).getByText("2 groups · 4 tabs")).toBeInTheDocument();
-    expect(within(workspacesZone).getByTestId("workspace-path-work")).toBeInTheDocument();
-
-    fireEvent.click(within(workspacesZone).getByText("work").closest("button")!);
-    expect(navigateMock).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "work", window: "@2" },
-      search: {},
-    });
-  });
-});
-
-describe("HostOverviewPage — WORKSPACES scratch badge (@rk_srv_ephemeral)", () => {
-  it("renders the scratch chip + greyed name on a marked tile; unmarked tiles render unchanged", () => {
-    mockServers = [
-      { name: "alpha", sessionCount: 1 },
-      { name: "scratch-box", sessionCount: 1, ephemeral: true },
+      { port: 5173, process: "vite" },
     ];
     renderPage();
 
-    const zone = screen.getByRole("region", { name: "Workspaces" });
-    const chip = within(zone).getByText("scratch");
-    expect(chip).toBeInTheDocument();
-
-    // The marked tile's name is greyed via the shared de-emphasis treatment.
-    const markedName = within(zone).getByText("scratch-box");
-    expect(markedName).toHaveClass("text-text-secondary");
-
-    // The unmarked tile keeps the normal emphasis and gets no chip.
-    const plainName = within(zone).getByText("alpha");
-    expect(plainName).toHaveClass("text-text-primary");
-    expect(plainName.querySelector("span")).toBeNull();
-  });
-
-  it("keeps a marked tile clickable — clicking still switches to the server", () => {
-    mockServers = [{ name: "scratch-box", sessionCount: 1, ephemeral: true }];
-    renderPage();
-
-    const zone = screen.getByRole("region", { name: "Workspaces" });
-    fireEvent.click(within(zone).getByText("scratch-box").closest("button")!);
-    // No session data (empty SSE cache + no session order + no defaultWindowId) → bare `/$server`.
-    expect(navigateMock).toHaveBeenCalledWith({ to: "/$server", params: { server: "scratch-box" } });
+    const regular = screen.getByText(":5173");
+    const wellKnown = screen.getByText(":22");
+    expect(regular.className).toContain("text-text-primary");
+    expect(wellKnown.className).toContain("text-text-secondary");
+    expect(regular.compareDocumentPosition(wellKnown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
-describe("status bar gate (260814-ldbs; rework cycle 1)", () => {
-  // The page's own beforeEach stubs matchMedia as "everything matches except
-  // the coarse-pointer queries" — i.e. NARROW (mobile). These tests re-stub
-  // per case.
-
-  it("renders the expanded status bar on a desktop (fine pointer, wide) host page when expanded", () => {
-    localStorage.setItem(STATUS_BAR_EXPANDED_STORAGE_KEY, "true");
-    stubMatchMedia(() => false);
-    renderPage();
-    expect(screen.getByTestId("status-bar")).toBeInTheDocument();
-  });
-
-  it("renders NO status bar for a coarse pointer at desktop width — coarse is the mobile experience everywhere", () => {
-    localStorage.setItem(STATUS_BAR_EXPANDED_STORAGE_KEY, "true");
-    stubMatchMedia((query) => query.includes("pointer: coarse"));
-    renderPage();
-    expect(screen.queryByTestId("status-bar")).not.toBeInTheDocument();
-  });
-
-  it("renders no status bar on a narrow viewport either", () => {
-    localStorage.setItem(STATUS_BAR_EXPANDED_STORAGE_KEY, "true");
-    stubMatchMedia((query) => query.includes("max-width"));
-    renderPage();
-    expect(screen.queryByTestId("status-bar")).not.toBeInTheDocument();
-  });
-});
-
-describe("HOST HEALTH hostname line — instance display name (260723-o7q8)", () => {
-  // Full MetricsSnapshot — the status bar (260814-ldbs) reads cpu/mem/ld too.
-  function hostSnapshot(hostname: string): MetricsSnapshot {
-    return {
-      hostname,
-      cpu: { samples: [10], current: 10, cores: 4 },
-      memory: { used: 1024 ** 3, total: 8 * 1024 ** 3 },
-      load: { avg1: 0.1, avg5: 0.1, avg15: 0.1, cpus: 4 },
-      disk: { used: 10 * 1024 ** 3, total: 100 * 1024 ** 3 },
-      uptime: 60,
-    };
-  }
-
-  it("prefers the instance-name override over the metrics hostname", () => {
-    mockHostMetrics = hostSnapshot("mac-mini");
-    renderPage(nameValue({ hostname: "mac-mini", instanceName: "my-box", displayName: "my-box" }));
-    // Both the HOST HEALTH zone line and the status bar's host segment show
-    // the override (the status bar follows the HOST panel's display rule).
-    expect(screen.getAllByText("my-box").length).toBeGreaterThan(0);
-    expect(screen.queryByText("mac-mini")).not.toBeInTheDocument();
-  });
-
-  it("falls back to the metrics hostname when no override is set", () => {
-    mockHostMetrics = hostSnapshot("mac-mini");
-    renderPage();
-    expect(screen.getAllByText("mac-mini").length).toBeGreaterThan(0);
-  });
-});
-
-describe("HostOverviewPage — snappy first-open landing redirect", () => {
-  function homeSession(): ProjectSession {
-    return {
-      name: "home",
-      color: "",
-      windows: [
-        {
-          windowId: "@0",
-          index: 0,
-          name: "home",
-          isActiveWindow: true,
-          activity: "idle",
-          panes: [],
-        } as unknown as ProjectSession["windows"][number],
-      ],
-    } as unknown as ProjectSession;
-  }
-
-  function renderWithSettingsOpen(isOpen: boolean) {
-    function SettingsWrapper({ children }: { children: React.ReactNode }) {
-      const base = useSettingsDialog();
-      return (
-        <SettingsDialogContext.Provider value={{ ...base, isOpen }}>
-          {children}
-        </SettingsDialogContext.Provider>
-      );
-    }
-    return render(
-      <ThemeProvider>
-        <ChromeProvider>
-          <FocusedPaneProvider>
-            <OptimisticProvider>
-              <ServerDialogsProvider>
-                <NewSheetProvider>
-                  <InstanceNameValueProvider value={nameValue()}>
-                    <TopBarSlotProvider>
-                      <PaletteActionsProvider globalActions={[]}>
-                        <SettingsWrapper>
-                          <HostOverviewPage />
-                        </SettingsWrapper>
-                      </PaletteActionsProvider>
-                    </TopBarSlotProvider>
-                  </InstanceNameValueProvider>
-                </NewSheetProvider>
-              </ServerDialogsProvider>
-            </OptimisticProvider>
-          </FocusedPaneProvider>
-        </ChromeProvider>
-      </ThemeProvider>,
-    );
-  }
-
-  it("attaches home and redirects with replace: true when home is the sole non-infra workspace", async () => {
-    mockServers = [
-      { name: "home", sessionCount: 1 },
-      { name: "rk-daemon", sessionCount: 1 },
-    ];
-    mockSessionsByServer = new Map([["home", [homeSession()]]]);
-
-    renderPage();
-
-    await waitFor(() => {
-      expect(navigateMock).toHaveBeenCalledWith({
-        to: "/$server/$window",
-        params: { server: "home", window: "@0" },
-        search: {},
-        replace: true,
-      });
-    });
-    expect(attachServerMock).toHaveBeenCalledWith("home");
-  });
-
-  it("does not re-redirect on a subsequent render of HostOverviewPage in the same page load", async () => {
-    mockServers = [{ name: "home", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["home", [homeSession()]]]);
-
-    const first = renderPage();
-    await waitFor(() => {
-      expect(navigateMock).toHaveBeenCalledTimes(1);
-    });
-    first.unmount();
-
-    navigateMock.mockClear();
-    renderPage();
-    // Flush microtasks for getRecoveryOffers resolution.
-    await waitFor(() => {
-      expect(vi.mocked(getRecoveryOffers)).toHaveBeenCalledTimes(2);
-    });
-    expect(navigateMock).not.toHaveBeenCalled();
-  });
-
-  it("does not redirect when ?settings= overlay is open", async () => {
-    mockServers = [{ name: "home", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["home", [homeSession()]]]);
-
-    renderWithSettingsOpen(true);
-    await waitFor(() => {
-      expect(vi.mocked(getRecoveryOffers)).toHaveBeenCalledTimes(1);
-    });
-    expect(navigateMock).not.toHaveBeenCalled();
-  });
-
-  it("waits for recovery offers to load and stays on Host Overview when offers exist", async () => {
-    let resolveOffers!: (offers: Awaited<ReturnType<typeof getRecoveryOffers>>) => void;
-    vi.mocked(getRecoveryOffers).mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveOffers = resolve;
-      }),
-    );
-    mockServers = [{ name: "home", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["home", [homeSession()]]]);
-
-    renderPage();
-    // While recovery fetch is still pending, no redirect fires.
-    expect(navigateMock).not.toHaveBeenCalled();
-
-    resolveOffers([
+describe("HostOverviewPage — system card, chrome, Plans & Repos (hop)", () => {
+  it("renders SystemCard without View buttons and attaches rk-daemon", () => {
+    const sessions: ProjectSession[] = [
       {
-        server: "work",
-        takenAt: new Date().toISOString(),
-        shutdownAt: new Date().toISOString(),
-        sessionCount: 1,
-        windowCount: 1,
-        resumableCount: 0,
-        sessions: [],
+        name: "rk-jobs",
+        windows: [{ windowId: "@7", index: 0, name: "job-a", worktreePath: "/tmp", activity: "idle", isActiveWindow: true, activityTimestamp: 0 }],
       },
-    ]);
-
-    await waitFor(() => {
-      expect(screen.getByText("work")).toBeInTheDocument();
-    });
-    expect(navigateMock).not.toHaveBeenCalled();
-  });
-
-  it("consumes the redirect without navigating when multiple or non-home workspaces exist", async () => {
-    mockServers = [
-      { name: "home", sessionCount: 1 },
-      { name: "work", sessionCount: 1 },
     ];
-    mockSessionsByServer = new Map([["home", [homeSession()]]]);
-
-    const first = renderPage();
-    await waitFor(() => {
-      expect(vi.mocked(getRecoveryOffers)).toHaveBeenCalledTimes(1);
-    });
-    expect(navigateMock).not.toHaveBeenCalled();
-    first.unmount();
-
-    // Even if `work` is later killed leaving only `home`, the consumed flag
-    // prevents unexpectedly bouncing the user off Host Overview.
-    mockServers = [{ name: "home", sessionCount: 1 }];
+    mockSessionsByServer = new Map([["rk-daemon", sessions]]);
     renderPage();
-    await waitFor(() => {
-      expect(vi.mocked(getRecoveryOffers)).toHaveBeenCalledTimes(2);
-    });
-    expect(navigateMock).not.toHaveBeenCalled();
+
+    expect(attachServerMock).toHaveBeenCalledWith("rk-daemon");
+    const card = screen.getByLabelText("HexoKit system");
+    expect(within(card).getByText("1 job")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "View" })).not.toBeInTheDocument();
   });
 
-  it("does not redirect when the page originally loaded on a non-/ route (e.g. /home/0)", async () => {
-    resetInitialLandingForTest("/home/0");
-    mockServers = [{ name: "home", sessionCount: 1 }];
-    mockSessionsByServer = new Map([["home", [homeSession()]]]);
-
+  it("mounts GridSidebar on desktop and gates GridStatusBar on coarse/narrow viewports", () => {
+    localStorage.setItem(STATUS_BAR_EXPANDED_STORAGE_KEY, "true");
+    stubMatchMedia((q) => !q.includes("max-width") && !q.includes("pointer: coarse"));
     renderPage();
-    await waitFor(() => {
-      expect(vi.mocked(getRecoveryOffers)).toHaveBeenCalledTimes(1);
-    });
-    expect(navigateMock).not.toHaveBeenCalled();
-  });
-});
+    expect(screen.getByTestId("grid-sidebar")).toBeInTheDocument();
+    expect(screen.getByTestId("status-bar")).toBeInTheDocument();
 
-describe("HostOverviewPage — REPOS (HOP) section", () => {
-  beforeEach(() => {
-    stubMatchMedia(() => false);
-    vi.mocked(getHopRepos).mockReset().mockResolvedValue({ status: "missing", repos: [] });
-    vi.mocked(scanHopRepos).mockReset();
-    vi.mocked(cloneHopWorkspace).mockReset();
-  });
-
-  it("omits REPOS (HOP) completely when hop is missing", async () => {
+    cleanup();
+    stubMatchMedia((q) => q.includes("pointer: coarse"));
     renderPage();
-    await waitFor(() => expect(getHopRepos).toHaveBeenCalled());
-    expect(screen.queryByTestId("host-hop-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("status-bar")).not.toBeInTheDocument();
   });
 
-  it("renders 1-click scan onboarding card when unconfigured and transitions live to ready", async () => {
-    vi.mocked(getHopRepos).mockResolvedValue({ status: "unconfigured", repos: [] });
-    vi.mocked(scanHopRepos).mockResolvedValue({
-      status: "ready",
-      repos: [{ name: "hexokit", path: "/home/u/code/hexokit", url: "", group: "sahil87", cloned: true }],
-    });
-    renderPage();
-    const section = await screen.findByTestId("host-hop-section");
-    expect(within(section).getByText("Scan repos with hop")).toBeInTheDocument();
-    fireEvent.click(within(section).getByRole("button", { name: "Scan with hop" }));
-    await waitFor(() => expect(scanHopRepos).toHaveBeenCalledWith("~/code", undefined));
-    await waitFor(() =>
-      expect(within(screen.getByTestId("host-hop-section")).getByText("hexokit")).toBeInTheDocument(),
-    );
+  it("prefers instanceName over metrics hostname in HOST HEALTH", () => {
+    mockHostMetrics = {
+      hostname: "dev-box.local",
+      cpu: { samples: [10], current: 10, cores: 4 },
+      memory: { used: 1, total: 2 },
+      load: { avg1: 0.2, avg5: 0.2, avg15: 0.2, cpus: 4 },
+      disk: { used: 1, total: 2 },
+      uptime: 100,
+    };
+    renderPage(nameValue({ instanceName: "loom", displayName: "loom" }));
+    expect(screen.getByText("loom")).toBeInTheDocument();
+    expect(screen.queryByText("dev-box.local")).not.toBeInTheDocument();
   });
 
-  it("renders repos with N open badge, always-on Scan toggle, and launches auto-uniqued or C1 clone workspaces", async () => {
-    mockServers = [{ name: "hexokit", sessionCount: 1 } as ServerInfo];
-    mockSessionsByServer = new Map([
-      [
-        "hexokit",
-        [
-          {
-            name: "dev",
-            windows: [
-              {
-                windowId: "@1",
-                index: 0,
-                name: "main",
-                worktreePath: "/home/u/code/hexokit",
-                activity: "active",
-                isActiveWindow: true,
-                activityTimestamp: 0,
-              },
-            ],
-          } as ProjectSession,
-        ],
+  it("renders repos with N open matched against Grid default_cwd and launches Grid workspaces", async () => {
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_hk"], workspaces: {} },
+      workspaces: [
+        makeWorkspaceSummary({
+          id: "ws_hk",
+          slug: "hexokit",
+          name: "HexoKit",
+          default_cwd: "/home/u/code/hexokit",
+        }),
       ],
-    ]);
+    });
     vi.mocked(getHopRepos).mockResolvedValue({
       status: "ready",
       repos: [
@@ -959,111 +568,88 @@ describe("HostOverviewPage — REPOS (HOP) section", () => {
         { name: "planner", path: "/home/u/code/planner", url: "", group: "sahil87", cloned: false },
       ],
     });
-    vi.mocked(cloneHopWorkspace).mockResolvedValue({
-      ok: true,
-      group: "planner",
-      windowId: "@0",
+
+    renderPage();
+    const hop = await screen.findByTestId("host-hop-section");
+    expect(within(hop).getByText("1 open")).toBeInTheDocument();
+    expect(within(hop).getByText("not cloned")).toBeInTheDocument();
+
+    fireEvent.click(within(hop).getByRole("button", { name: "+ New" }));
+    await waitFor(() =>
+      expect(createGridWorkspace).toHaveBeenCalledWith({
+        expected_rev: 1,
+        slug: "hexokit-2",
+        name: "hexokit-2",
+        default_cwd: "/home/u/code/hexokit",
+      }),
+    );
+
+    fireEvent.click(within(hop).getByRole("button", { name: "Clone & new" }));
+    await waitFor(() =>
+      expect(createGridTab).toHaveBeenCalledWith(
+        "ws_new",
+        expect.objectContaining({
+          title: "planner",
+          surface: expect.objectContaining({
+            kind: "terminal",
+            terminal: { argv: ["sh", "-lc", "hop clone 'planner'; exec \"${SHELL:-sh}\""] },
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("renders Scan onboarding when hop is unconfigured and transitions to ready", async () => {
+    vi.mocked(getHopRepos).mockResolvedValue({ status: "unconfigured", repos: [] });
+    vi.mocked(scanHopRepos).mockResolvedValue({
+      status: "ready",
+      configPath: "/home/u/.config/hop/hop.yaml",
+      repos: [{ name: "alpha", path: "/home/u/code/alpha", url: "", group: "me", cloned: true }],
     });
 
     renderPage();
-    const section = await screen.findByTestId("host-hop-section");
-    expect(within(section).getByText("1 open")).toBeInTheDocument();
+    const hop = await screen.findByTestId("host-hop-section");
+    fireEvent.click(within(hop).getByRole("button", { name: "Scan with hop" }));
 
-    // Always-on Scan bar in ready state
-    fireEvent.click(within(section).getByTestId("host-hop-scan-toggle"));
-    const scanBar = within(section).getByTestId("host-hop-scan-bar");
-    vi.mocked(scanHopRepos).mockResolvedValueOnce({
-      status: "ready",
-      repos: [],
-      output: "+ would add demo",
-      dryRun: true,
-    });
-    fireEvent.click(within(scanBar).getByRole("button", { name: "Preview (-p)" }));
     await waitFor(() =>
-      expect(scanHopRepos).toHaveBeenCalledWith("~/code", { dryRun: true }),
-    );
-    expect(within(scanBar).getByText("+ would add demo")).toBeInTheDocument();
-
-    fireEvent.click(within(section).getByRole("button", { name: "+ New" }));
-    await waitFor(() =>
-      expect(createServer).toHaveBeenCalledWith("hexokit-2", "/home/u/code/hexokit"),
-    );
-
-    fireEvent.click(within(section).getByRole("button", { name: "Clone & new" }));
-    await waitFor(() =>
-      expect(cloneHopWorkspace).toHaveBeenCalledWith({ server: "planner", name: "planner" }),
+      expect(within(screen.getByTestId("host-hop-section")).getByText("alpha")).toBeInTheDocument(),
     );
   });
-});
 
-describe("HostOverviewPage — Plans section", () => {
-  it("omits the Plans section when zero plans exist and renders bound + unbound tiles with strict Needs You > 0", async () => {
-    const { listPlans } = await import("@/api/client");
-    vi.mocked(listPlans).mockResolvedValueOnce({ configured: true, plans: [] });
-    const first = renderPage();
-    await waitFor(() => expect(listPlans).toHaveBeenCalledWith({ includeUnbound: true }));
-    expect(screen.queryByTestId("host-plans-section")).toBeNull();
-    first.unmount();
-
-    vi.mocked(listPlans).mockResolvedValueOnce({
+  it("renders bound and unbound plan cards linking to /plan/$id", async () => {
+    vi.mocked(listPlans).mockResolvedValue({
       configured: true,
       plans: [
         {
           slug_id: "573761b6c268",
-          name: "Plan to Plan",
-          workspaces: ["plan-to-plan"],
+          name: "HexoKit Plan",
+          workspaces: ["alpha"],
           counts: {
-            needs_you: 0,
-            ai_ready: 2,
+            needs_you: 2,
             running: 1,
-            in_review: 2,
-            waiting_capacity: 1,
-            blocked: 2,
-            backlog: 1,
-            done: 4,
+            in_review: 1,
+            waiting_capacity: 0,
+            blocked: 0,
+            ai_ready: 0,
+            backlog: 0,
+            done: 3,
           },
-          hitl_quiescent: true,
-          plan_complete: false,
         },
         {
-          slug_id: "9a4f12e01234",
-          name: "Multi-Host Sync",
+          slug_id: "999988887777",
+          name: "Unbound Plan",
           workspaces: [],
-          counts: {
-            needs_you: 3,
-            ai_ready: 0,
-            running: 0,
-            in_review: 0,
-            waiting_capacity: 0,
-            blocked: 1,
-            backlog: 0,
-            done: 0,
-          },
-          hitl_quiescent: false,
-          plan_complete: false,
         },
       ],
     });
+
     renderPage();
-    const section = await screen.findByTestId("host-plans-section");
-    expect(within(section).getByText("2 plans (1 bound, 1 unbound)")).toBeInTheDocument();
-
-    const boundTile = within(section).getByTestId("host-plan-tile-573761b6c268");
-    expect(within(boundTile).getByText("◈ Plan to Plan")).toBeInTheDocument();
-    expect(within(boundTile).queryByText(/Needs You:/)).toBeNull();
-    expect(within(boundTile).getByText("Waiting Cap: 1")).toBeInTheDocument();
-
-    const unboundTile = within(section).getByTestId("host-plan-tile-9a4f12e01234");
-    expect(within(unboundTile).getByText("◇ Multi-Host Sync")).toBeInTheDocument();
-    expect(within(unboundTile).getByTestId("host-plan-unbound-9a4f12e01234")).toHaveTextContent(
-      "Unbound",
-    );
-    expect(within(unboundTile).getByText("Needs You: 3")).toBeInTheDocument();
-
-    fireEvent.click(unboundTile);
+    const plansSection = await screen.findByTestId("host-plans-section");
+    expect(within(plansSection).getByTestId("host-plan-unbound-999988887777")).toBeInTheDocument();
+    fireEvent.click(within(plansSection).getByTestId("host-plan-tile-573761b6c268"));
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/plan/$id",
-      params: { id: "9a4f12e01234" },
+      params: { id: "573761b6c268" },
     });
   });
 });

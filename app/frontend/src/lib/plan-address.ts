@@ -23,8 +23,8 @@ export type PlanTabNavigationTarget =
       search: Record<string, never>;
     }
   | {
-      to: "/$server/$window";
-      params: { server: string; window: string };
+      to: "/workspace/$workspace";
+      params: { workspace: string };
       search: Record<string, never>;
     };
 
@@ -33,8 +33,8 @@ export function isGridPlanTab(tab: PlanTabAddressInput): boolean {
 }
 
 export function resolvePlanTabNavigation(tab: PlanTabAddressInput): PlanTabNavigationTarget {
+  const workspace = tab.workspace && tab.workspace.length > 0 ? tab.workspace : tab.server;
   if (isGridPlanTab(tab)) {
-    const workspace = tab.workspace && tab.workspace.length > 0 ? tab.workspace : tab.server;
     const tabId = tab.tab_id && tab.tab_id.length > 0 ? tab.tab_id : tab.window_id;
     const nav: PlanTabNavigationTarget = {
       to: "/workspace/$workspace/$tab",
@@ -47,8 +47,8 @@ export function resolvePlanTabNavigation(tab: PlanTabAddressInput): PlanTabNavig
     return nav;
   }
   return {
-    to: "/$server/$window",
-    params: { server: tab.server, window: tab.window_id },
+    to: "/workspace/$workspace",
+    params: { workspace },
     search: {},
   };
 }

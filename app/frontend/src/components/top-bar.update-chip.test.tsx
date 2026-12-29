@@ -5,6 +5,7 @@ import { ChromeProvider } from "@/contexts/chrome-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { ToastProvider } from "@/components/toast";
 import { MajorUpdateConfirmProvider } from "@/contexts/major-update-context";
+import { PaletteActionsProvider } from "@/contexts/palette-actions-context";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import type { SessionContextType, UpdateAvailable, UpdateTool } from "@/contexts/session-context";
 
@@ -58,20 +59,22 @@ function renderChip(sessionValue: Partial<SessionContextType>) {
         <ChromeProvider>
           {/* The top bar's Settings gear (260812-d1at) consumes this context. */}
           <MajorUpdateConfirmProvider>
-            <StandaloneSessionContextProvider value={sessionValue}>
-            <TopBar
-              mode="server"
-              sessions={[]}
-              currentSession={null}
-              currentWindow={null}
-              sessionName=""
-              windowName=""
-              sidebarOpen={false}
-              server="runkit"
-              onNavigate={vi.fn()}
-              onToggleSidebar={vi.fn()}
-            />
-            </StandaloneSessionContextProvider>
+            <PaletteActionsProvider globalActions={[]}>
+              <StandaloneSessionContextProvider value={sessionValue}>
+              <TopBar
+                mode="workspace"
+                sessions={[]}
+                currentSession={null}
+                currentWindow={null}
+                sessionName="Alpha"
+                windowName=""
+                sidebarOpen={false}
+                server="alpha"
+                onNavigate={vi.fn()}
+                onToggleSidebar={vi.fn()}
+              />
+              </StandaloneSessionContextProvider>
+            </PaletteActionsProvider>
           </MajorUpdateConfirmProvider>
         </ChromeProvider>
       </ThemeProvider>
@@ -303,20 +306,22 @@ describe("UpdateChip", () => {
       <ToastProvider>
         <ThemeProvider>
           <ChromeProvider>
-            <StandaloneSessionContextProvider value={{ daemonVersion: "3.9.0", updateAvailable: null }}>
-              <TopBar
-                mode="server"
-                sessions={[]}
-                currentSession={null}
-                currentWindow={null}
-                sessionName=""
-                windowName=""
-                sidebarOpen={false}
-                server="runkit"
-                onNavigate={vi.fn()}
-                onToggleSidebar={vi.fn()}
-              />
-            </StandaloneSessionContextProvider>
+            <PaletteActionsProvider globalActions={[]}>
+              <StandaloneSessionContextProvider value={{ daemonVersion: "3.9.0", updateAvailable: null }}>
+                <TopBar
+                  mode="workspace"
+                  sessions={[]}
+                  currentSession={null}
+                  currentWindow={null}
+                  sessionName="Alpha"
+                  windowName=""
+                  sidebarOpen={false}
+                  server="alpha"
+                  onNavigate={vi.fn()}
+                  onToggleSidebar={vi.fn()}
+                />
+              </StandaloneSessionContextProvider>
+            </PaletteActionsProvider>
           </ChromeProvider>
         </ThemeProvider>
       </ToastProvider>,
@@ -345,20 +350,22 @@ describe("UpdateChip", () => {
       <ToastProvider>
         <ThemeProvider>
           <ChromeProvider>
-            <StandaloneSessionContextProvider value={{ daemonVersion: "3.9.0", updateAvailable: after, updateNow }}>
-              <TopBar
-                mode="server"
-                sessions={[]}
-                currentSession={null}
-                currentWindow={null}
-                sessionName=""
-                windowName=""
-                sidebarOpen={false}
-                server="runkit"
-                onNavigate={vi.fn()}
-                onToggleSidebar={vi.fn()}
-              />
-            </StandaloneSessionContextProvider>
+            <PaletteActionsProvider globalActions={[]}>
+              <StandaloneSessionContextProvider value={{ daemonVersion: "3.9.0", updateAvailable: after, updateNow }}>
+                <TopBar
+                  mode="workspace"
+                  sessions={[]}
+                  currentSession={null}
+                  currentWindow={null}
+                  sessionName="Alpha"
+                  windowName=""
+                  sidebarOpen={false}
+                  server="alpha"
+                  onNavigate={vi.fn()}
+                  onToggleSidebar={vi.fn()}
+                />
+              </StandaloneSessionContextProvider>
+            </PaletteActionsProvider>
           </ChromeProvider>
         </ThemeProvider>
       </ToastProvider>,
@@ -699,10 +706,7 @@ describe("UpdateChip — clickable watch link while updating", () => {
 
     fireEvent.click(watchChip);
     expect(updateNow).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 
   it("renders the clickable updating… chip from shared context state even when no ambient tools exist (palette force-update)", () => {
@@ -718,9 +722,6 @@ describe("UpdateChip — clickable watch link while updating", () => {
     expect(screen.getByText("updating…")).toBeInTheDocument();
 
     fireEvent.click(watchChip);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 });

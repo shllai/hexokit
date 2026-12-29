@@ -57,14 +57,49 @@ async function mockBackend(
     /* accept and hold the socket open; send nothing */
   });
 
+  await page.route("**/api/grid/host", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        store_state: "ok",
+        host: {
+          schema_version: 1,
+          rev: 2,
+          updated_at: "2026-12-29T00:00:00Z",
+          workspace_order: ["ws_1", "ws_2"],
+          workspaces: {},
+        },
+        workspaces: [
+          {
+            id: "ws_1",
+            slug: "regular",
+            name: "regular",
+            mux_id: "ws_1",
+            store_state: "ok",
+            tab_count: 1,
+            mux_running: false,
+          },
+          {
+            id: "ws_2",
+            slug: "guarded",
+            name: "guarded",
+            mux_id: "ws_2",
+            protected: true,
+            store_state: "ok",
+            tab_count: 1,
+            mux_running: true,
+          },
+        ],
+      }),
+    }),
+  );
+
   await page.route("**/api/servers", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify([
-        { name: "regular", sessionCount: 1 },
-        { name: "rk-daemon", sessionCount: 2 },
-      ]),
+      body: JSON.stringify([{ name: "rk-daemon", sessionCount: 2 }]),
     }),
   );
 
@@ -81,29 +116,26 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
   /**
    * Proves: the system card renders inside the Host health zone with the
    * version/uptime/port daemon line and a Restart control; the service rows
-   * derive live status from the rk-daemon server's sessions (jobs running
-   * with a View link, code-server not running without one); and the shield
-   * glyph marks the rk-daemon tile (derived protection) while the unprotected
-   * `regular` tile stays unmarked.
+   * derive live status from the rk-daemon server's sessions (jobs running,
+   * code-server not running) with zero dead tmux View buttons; and the shield
+   * glyph marks protected Grid workspaces while unprotected ones stay unmarked.
    *
    * Steps:
    * 1. Install the mocked backend, navigate to `/`.
    * 2. Assert the `HexoKit system` card is visible inside the `Host health` region.
    * 3. Assert the daemon line shows `v3.9.1`, an `up 1h…` uptime, and `:3000`.
    * 4. Assert the Restart button is visible.
-   * 5. Assert the service rows: `1 job` visible, one `not running` row
-   *    (code-server), no `remotes` row, and exactly one View button.
-   * 6. Assert the `shield-rk-daemon` glyph is visible on the WORKSPACES tile
-   *    grid and no `shield-regular` glyph exists.
+   * 5. Assert the service rows: `1 job` visible, one `not running` row, no
+   *    `remotes` row, and zero `View` buttons.
+   * 6. Assert `shield-guarded` is visible on the Workspaces grid and
+   *    `shield-regular` is absent.
    */
-  test("renders the daemon line, service rows, and the rk-daemon shield glyph on the tile grid", async ({
+  test("renders the daemon line, service rows without dead View links, and protected Grid workspace shield", async ({
     page,
   }) => {
     await mockBackend(page);
     await page.goto("/");
 
-    // The card renders inside the Host health zone (no metrics slot was
-    // mocked — the card is independent of the metrics stream).
     const zone = page.getByRole("region", { name: "Host health" });
     const card = zone.getByLabel("HexoKit system");
     await expect(card).toBeVisible({ timeout: 10_000 });
@@ -112,46 +144,14 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
     await expect(card).toContainText(":3000");
     await expect(card.getByRole("button", { name: "Restart" })).toBeVisible();
 
-    // Service rows: jobs running with View link, code-server not running with none.
     await expect(card.getByText("1 job")).toBeVisible();
     await expect(card.getByText("remotes")).toHaveCount(0);
     await expect(card.getByText("not running")).toBeVisible();
-    await expect(card.getByRole("button", { name: "View" })).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "View" })).toHaveCount(0);
 
-    // The shield glyph marks the rk-daemon tile (derived) in the Workspaces
-    // region and leaves the unprotected regular tile unmarked.
     const workspaces = page.getByRole("region", { name: "Workspaces" });
-    await expect(workspaces.getByTestId("shield-rk-daemon")).toBeVisible();
+    await expect(workspaces.getByTestId("shield-guarded")).toBeVisible();
     await expect(workspaces.getByTestId("shield-regular")).toHaveCount(0);
-  });
-
-  /**
-   * Proves: a service row's View action navigates to the ordinary
-   * `/$server/$window` terminal route for that sibling session's active
-   * window on the rk-daemon server — the reframe loses no terminal access.
-   *
-   * Steps:
-   * 1. Install the mocked backend, navigate to `/` and wait for the card.
-   * 2. Click the first View button (the jobs row — `rk-jobs`' active window `@7`).
-   * 3. Assert the URL is `/rk-daemon/7` (the window id's numeric URL segment).
-   * 4. Assert the terminal route renders the window name `update-check` (the
-   *    center page heading) — the window is reachable, not hidden.
-   */
-  test("a service row's View deep-link lands on the daemon window's terminal route", async ({
-    page,
-  }) => {
-    await mockBackend(page);
-    await page.goto("/");
-
-    const card = page.getByLabel("HexoKit system");
-    await expect(card).toBeVisible({ timeout: 10_000 });
-
-    // The jobs row's View targets rk-jobs' active window @7 → /rk-daemon/7.
-    await card.getByRole("button", { name: "View" }).first().click();
-    await expect(page).toHaveURL(/\/rk-daemon\/7$/);
-
-    // The terminal route renders the window's heading — terminal access kept.
-    await expect(page.getByText("update-check").first()).toBeVisible({ timeout: 10_000 });
   });
 
   /**

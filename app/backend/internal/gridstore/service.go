@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +14,18 @@ import (
 	"hexokit/internal/hexomux"
 	"hexokit/internal/validate"
 )
+
+func expandSpawnCwd(raw string) string {
+	if raw == "~" || strings.HasPrefix(raw, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if raw == "~" {
+				return home
+			}
+			return filepath.Join(home, raw[2:])
+		}
+	}
+	return raw
+}
 
 const (
 	defaultTermCols uint16 = 120
@@ -1148,7 +1162,8 @@ func (sv *Service) RespawnResource(ctx context.Context, wsIDOrSlug, resID string
 		}
 		var cwdPtr *string
 		if cwd != "" {
-			cwdPtr = &cwd
+			expanded := expandSpawnCwd(cwd)
+			cwdPtr = &expanded
 		}
 		info, err = client.CreateTerminal(tctx, hexomux.TerminalCreateMsg{
 			Cols: cols,
@@ -1591,7 +1606,8 @@ func (sv *Service) prepareSurfaceResourceWithID(ctx context.Context, ws Workspac
 
 		var cwdPtr *string
 		if spawnSpec.Cwd != "" {
-			cwdPtr = &spawnSpec.Cwd
+			expanded := expandSpawnCwd(spawnSpec.Cwd)
+			cwdPtr = &expanded
 		}
 		info, err := client.CreateTerminal(tctx, hexomux.TerminalCreateMsg{
 			Cols: spawnSpec.Cols,

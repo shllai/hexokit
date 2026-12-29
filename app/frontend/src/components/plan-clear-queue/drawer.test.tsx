@@ -175,17 +175,19 @@ describe("ClearQueueDrawer", () => {
     expect(screen.getByText("2 running · 3 blocked")).toBeTruthy();
   });
 
-  it("charts in the current session and follows the new tab", async () => {
+  it("charts in the current session and follows the new Grid workspace", async () => {
     vi.mocked(chartPlanIssue).mockResolvedValue({ server: "p2p", session: "work", window_id: "@7", created: true });
     mount(card("X-1"));
     await ready();
     await act(async () => void press("c"));
     expect(chartPlanIssue).toHaveBeenCalledWith("abc", "X-1", { server: "p2p", session: "work" });
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "p2p", window: "@7" },
-      search: {},
-    });
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: "/workspace/$workspace",
+        params: { workspace: "p2p" },
+        search: {},
+      }),
+    );
   });
 
   it("says once that a woken workspace has no loop", async () => {

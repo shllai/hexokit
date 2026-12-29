@@ -352,10 +352,7 @@ describe("TopBarOverflowMenu — clickable updating… watch row", () => {
     expect(row).toHaveTextContent("updating…");
 
     fireEvent.click(row);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
     expect(screen.queryByRole("menu", { name: "More controls" })).not.toBeInTheDocument();
   });
 
@@ -377,10 +374,7 @@ describe("TopBarOverflowMenu — clickable updating… watch row", () => {
     });
     expect(row).not.toBeDisabled();
     fireEvent.click(row);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 
   it("keeps the updating… version row disabled when watchTarget is null (old daemon / POST pending)", () => {

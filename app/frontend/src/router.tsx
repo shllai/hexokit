@@ -5,7 +5,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { lazy } from "react";
-import { RootWrapper, AppLayout, ServerShell } from "@/app";
+import { RootWrapper, AppLayout } from "@/app";
 import { HostOverviewPage } from "@/components/host-overview-page";
 import { NotFoundPage } from "@/components/not-found-page";
 
@@ -37,18 +37,9 @@ const GridTerminalHarnessPage = import.meta.env.DEV
     )
   : null;
 
-// The window-id ↔ URL-segment mapping and the `?view=` search validation are
-// pure functions in `@/lib/router-url` (a leaf module, so their unit tests
-// don't import this file's full route tree — and with it xterm's import-time
-// addon init). Re-exported here so the route-owned API surface is unchanged.
-import {
-  urlSegmentToWindowId,
-  validateTerminalSearch,
-  windowIdToUrlSegment,
-} from "@/lib/router-url";
 import { validateAppLayoutSearch } from "@/lib/settings-address";
 
-export { NotFoundPage, urlSegmentToWindowId, validateTerminalSearch, windowIdToUrlSegment };
+export { NotFoundPage };
 
 const rootRoute = createRootRoute({
   component: RootWrapper,
@@ -78,38 +69,6 @@ const indexRoute = createRoute({
   getParentRoute: () => appLayoutRoute,
   path: "/",
   component: HostOverviewPage,
-});
-
-const serverLayoutRoute = createRoute({
-  getParentRoute: () => appLayoutRoute,
-  path: "/$server",
-  component: ServerShell,
-});
-
-const serverIndexRoute = createRoute({
-  getParentRoute: () => serverLayoutRoute,
-  path: "/",
-});
-
-const terminalRoute = createRoute({
-  getParentRoute: () => serverLayoutRoute,
-  // Route is /$server/$window — the window id (@N) is the only window identity.
-  // The URL segment carries the numeric part only (`@N` sans `@`, e.g. `/srv/0`);
-  // parse restores the `@N` form, which remains the identity everywhere in code.
-  // The owning session is derived from the SSE snapshot, not the URL. Old
-  // 3-segment /$server/$session/$window URLs are a hard break (no redirect shim),
-  // but old bookmarked /$server/%40N deep links still resolve via the idempotent
-  // parse (segment decodes to @N → parse leaves it @N, never @@N).
-  path: "/$window",
-  validateSearch: validateTerminalSearch,
-  params: {
-    parse: (params) => ({
-      window: urlSegmentToWindowId(params.window),
-    }),
-    stringify: (params) => ({
-      window: windowIdToUrlSegment(params.window),
-    }),
-  },
 });
 
 const planRoute = createRoute({
@@ -200,20 +159,25 @@ const gridTerminalHarnessRoute = GridTerminalHarnessPage
     })
   : null;
 
-// Canonical page names (spoken/doc vocabulary — see docs/memory/hexokit/ui-patterns.md):
-//   /                           → Host         (HostOverviewPage — global home / server list)
+// Catch-all splat route inside `appLayoutRoute` so unmatched URLs (including
+// retired `/<server>` and `/<server>/<window>` paths) render `NotFoundPage`
+// inside `AppLayout` below the persistent `TopBar`, rather than falling back to
+// TanStack Router's bare `__root__` not-found screen.
+const notFoundSplatRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: "/$",
+  component: NotFoundPage,
+});
+
+// Canonical page names (spoken/doc vocabulary — see docs/memory/hexokit/ui/routes-and-shell.md):
+//   /                           → Host         (HostOverviewPage — pure Grid-native host home)
 //   /workspace                  → Grid         (GridWorkspacePage — mixed-surface Grid home)
 //   /workspace/$workspace       → Grid         (GridWorkspacePage — single Grid workspace)
 //   /workspace/$workspace/$tab  → Grid         (GridWorkspacePage — specific Grid tab;
 //                                               /grid* routes redirect here with replace)
-//   /$server                    → tmux Server  (ServerShell — a single legacy tmux server)
-//   /$server/$window            → Terminal     (inherited layout — a specific tmux window;
-//                                               URL segment is the window id's numeric
-//                                               part, @N sans @; parse restores @N)
 //   /plan/$id                   → Plan         (PlanPage — Linear Project DAG & policy)
-//   not-found fallback          → Not Found    (NotFoundPage — app-layout route's
-//                                               notFoundComponent, rendered below the
-//                                               persistent TopBar; see appLayoutRoute)
+//   not-found fallback          → Not Found    (NotFoundPage — rendered below the
+//                                               persistent TopBar via notFoundSplatRoute / appLayoutRoute)
 const routeTree = rootRoute.addChildren([
   appLayoutRoute.addChildren([
     indexRoute,
@@ -226,7 +190,7 @@ const routeTree = rootRoute.addChildren([
     gridTabRoute,
     ...(controlGalleryRoute ? [controlGalleryRoute] : []),
     ...(gridTerminalHarnessRoute ? [gridTerminalHarnessRoute] : []),
-    serverLayoutRoute.addChildren([serverIndexRoute, terminalRoute]),
+    notFoundSplatRoute,
   ]),
 ]);
 

@@ -57,7 +57,7 @@ describe("resolvePlanTabNavigation", () => {
     });
   });
 
-  it("preserves legacy /$server/$window routing for tmux tabs", () => {
+  it("falls back to /workspace/$workspace when no Grid tab_id is present", () => {
     expect(
       isGridPlanTab({
         server: "work",
@@ -70,8 +70,8 @@ describe("resolvePlanTabNavigation", () => {
         window_id: "@8",
       }),
     ).toEqual({
-      to: "/$server/$window",
-      params: { server: "work", window: "@8" },
+      to: "/workspace/$workspace",
+      params: { workspace: "work" },
       search: {},
     });
   });

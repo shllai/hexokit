@@ -473,8 +473,9 @@ type Server struct {
 	hexomuxSchedCfg    HexomuxSchedConfig
 
 	// Grid plain-file workspace/tab/layout store (/api/grid/*).
-	gridServiceMu sync.Mutex
-	gridService   *gridstore.Service
+	gridServiceMu       sync.Mutex
+	gridService         *gridstore.Service
+	gridImportCaptureFn func(ctx context.Context, server string) (*snapshot.Snapshot, error)
 }
 
 type tailnetController interface {
@@ -1550,6 +1551,7 @@ func (s *Server) buildRouter() chi.Router {
 	// Grid plain-file workspace/tab/layout store API (uniform GET/POST per Constitution §IX).
 	r.Get("/api/grid/host", s.handleGridHost)
 	r.Get("/api/grid/resolve", s.handleGridResolve)
+	r.Post("/api/grid/import-tmux", s.handleGridImportTmux)
 	r.Post("/api/grid/workspaces", s.handleGridWorkspaceCreate)
 	r.Post("/api/grid/workspaces/order", s.handleGridWorkspacesOrder)
 	r.Get("/api/grid/workspaces/{wsId}", s.handleGridWorkspaceGet)

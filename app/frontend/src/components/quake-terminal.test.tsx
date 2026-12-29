@@ -2029,9 +2029,8 @@ describe("QuakeTerminal (tasks segment)", () => {
     fireEvent.click(screen.getByTestId("watched-row-navigate"));
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "srv1", window: "@2" },
-      search: {},
+      to: "/workspace/$workspace",
+      params: { workspace: "srv1" },
     });
     expect(getQuakeMachineState()).toBe("rest");
     await waitFor(() => expect(screen.queryByTestId("quake-terminal")).toBeNull());
@@ -2067,9 +2066,8 @@ describe("QuakeTerminal (mobile navigation)", () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: {},
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
     expect(getQuakeMachineState()).toBe("rest");
@@ -2085,11 +2083,11 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledTimes(2);
     for (const call of mockNavigate.mock.calls) {
-      expect(call[0]).toMatchObject({ params: { server: "rk-daemon", window: "@9" }, search: {} });
+      expect(call[0]).toMatchObject({ to: "/workspace/$workspace", params: { workspace: "rk-daemon" } });
     }
   });
 
-  it("navigating from a terminal route carries the origin server/window as ?from=", () => {
+  it("navigating from a terminal route targets the workspace route", () => {
     mockMatches = [{ params: { server: "srv1", window: "@1" } }];
     renderQuake();
     act(() => {
@@ -2097,9 +2095,8 @@ describe("QuakeTerminal (mobile navigation)", () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: { from: "srv1/@1" },
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
   });
 
@@ -2131,9 +2128,8 @@ describe("QuakeTerminal (mobile navigation)", () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: { from: "srv1/@1" },
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
     expect(getComposeDraft("rk-daemon:@9").text).toBe("find the stuck deploy");
     await new Promise((r) => setTimeout(r, 20));
@@ -2141,7 +2137,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
     expect(mockOperatorRequest).not.toHaveBeenCalled();
   });
 
-  it("a segment: cron request navigates with search.tab = cron, merged with the ?from= origin", () => {
+  it("a segment: cron request navigates to the operator workspace route", () => {
     mockMatches = [{ params: { server: "srv1", window: "@1" } }];
     renderQuake();
     act(() => {
@@ -2149,9 +2145,8 @@ describe("QuakeTerminal (mobile navigation)", () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: { from: "srv1/@1", tab: "cron" },
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
   });
@@ -2176,7 +2171,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
     expect(call.search({ from: "srv1/@1" })).toEqual({ from: "srv1/@1", tab: "cron" });
   });
 
-  it("a segment: tasks request navigates with search.tab = tasks, merged with the ?from= origin", () => {
+  it("a segment: tasks request navigates to the operator workspace route", () => {
     mockMatches = [{ params: { server: "srv1", window: "@1" } }];
     renderQuake();
     act(() => {
@@ -2184,9 +2179,8 @@ describe("QuakeTerminal (mobile navigation)", () => {
     });
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: { from: "srv1/@1", tab: "tasks" },
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
   });
@@ -2243,7 +2237,7 @@ describe("QuakeTerminal (mobile navigation)", () => {
 
     expect(mockNavigate).toHaveBeenCalledTimes(1);
     for (const call of mockNavigate.mock.calls) {
-      expect(call[0]).toEqual({ to: "/$server", params: { server: "srv1" }, hash: "cron" });
+      expect(call[0]).toEqual({ to: "/workspace/$workspace", params: { workspace: "srv1" }, hash: "cron" });
     }
     expect(screen.queryByText("no host operator running — run xk operator")).toBeNull();
   });
@@ -2348,9 +2342,8 @@ describe("QuakeTerminalTongue", () => {
     fireEvent.click(screen.getByTestId("quake-terminal-tongue"));
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: {},
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
     expect(screen.queryByTestId("quake-terminal")).toBeNull();
   });
@@ -2380,9 +2373,8 @@ describe("QuakeTerminalTongue", () => {
     fireEvent.click(screen.getByTestId("quake-terminal-tongue"));
 
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "srv1", window: "@1" },
-      search: {},
+      to: "/workspace/$workspace",
+      params: { workspace: "srv1" },
     });
     expect(mockHistoryBack).not.toHaveBeenCalled();
   });
@@ -2409,7 +2401,7 @@ describe("QuakeTerminalTongue", () => {
     fireEvent.click(screen.getByTestId("quake-terminal-tongue"));
 
     expect(mockHistoryBack).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/$server", params: { server: "rk-daemon" } });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace/$workspace", params: { workspace: "rk-daemon" } });
   });
 
   it("hides when no operator window resolves on rk-daemon", () => {
@@ -2695,9 +2687,8 @@ describe("QuakeTerminal (activity segment)", () => {
       requestQuakeTerminal({ action: "open", draft: "Discuss SHL-18 on mobile" });
     });
     expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-      search: {},
+      to: "/workspace/$workspace",
+      params: { workspace: "rk-daemon" },
     });
     expect(getComposeDraft(entryKey("rk-daemon", "@9"))?.text).toBe("Discuss SHL-18 on mobile");
     expect(mockSend).not.toHaveBeenCalled();

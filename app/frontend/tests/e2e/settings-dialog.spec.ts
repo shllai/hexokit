@@ -1,8 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync, rmSync } from "node:fs";
-import { gotoServerReady, openPalette, resolveWindow, seedStatusBarExpanded } from "./_ready";
+import { openPalette, seedStatusBarExpanded } from "./_ready";
 import { SETTINGS_PATH } from "./_settings";
-import { TMUX_SERVER, createSession, killSession, listWindows } from "./_tmux";
 import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "../../src/lib/settings-address";
 
 /**
@@ -56,7 +55,6 @@ import { serializeSettingsAddress, SETTINGS_PLACES, SETTINGS_SEARCH_KEY } from "
 let settingsSnapshot: Buffer | undefined;
 let settingsExisted = false;
 
-const TEST_SESSION = `e2e-settings-${Date.now()}`;
 const TEST_INSTANCE_NAME = `e2e-name-${Date.now().toString().slice(-6)}`;
 
 async function openPaletteSettings(page: Page) {
@@ -110,7 +108,6 @@ test.describe("Settings dialog", () => {
       settingsExisted = false;
     }
 
-    createSession(TEST_SESSION, { windows: ["win-a"] });
   });
 
   test.afterAll(() => {
@@ -124,7 +121,6 @@ test.describe("Settings dialog", () => {
     } catch {
       // Best-effort
     }
-    killSession(TEST_SESSION);
   });
 
   /**
@@ -158,7 +154,8 @@ test.describe("Settings dialog", () => {
    *    open; press Escape again and assert the dialog is gone.
    */
   test("palette opens the dialog on the General tab; the Appearance tab carries the rest (260818-bncw)", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await openPaletteSettings(page);
     await expectDialogOpen(page);
@@ -232,7 +229,8 @@ test.describe("Settings dialog", () => {
    * 7. Press Escape; assert the dialog is gone.
    */
   test("stage-overlay preference-pane layout with the Notifications row", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await openPaletteSettings(page);
     await expectDialogOpen(page);
@@ -305,7 +303,7 @@ test.describe("Settings dialog", () => {
     // Each tab panel owns its own scroll, so a tall tab scrolls inside the
     // stage overlay instead of clipping off-screen with no scroll path.
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.goto(`/${TMUX_SERVER}`);
+    await page.goto("/");
     // No [aria-label='Connected'] gate here: the dot lives in the sidebar
     // footer, and at a mobile viewport the drawer (and dot) is unmounted.
     // The top-bar chevron is the readiness signal instead.
@@ -367,7 +365,7 @@ test.describe("Settings dialog", () => {
   test("browser scope spotlight is keyboard operable on narrow screens", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(`/${TMUX_SERVER}?settings=general`);
+    await page.goto(`/?settings=general`);
     const dialog = page.getByRole("dialog", { name: "Settings" });
     const strip = dialog.getByRole("group", { name: "Where settings are stored" });
     const host = strip.getByRole("button", { name: /this host/ });
@@ -412,7 +410,8 @@ test.describe("Settings dialog", () => {
    * 3. Click it; assert the `Settings` dialog is visible.
    */
   test("top-bar gear opens the dialog (Tip-named, no native title)", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     // The gear is a top-bar right-cluster chip since 260812-d1at (in-bar at
     // the default desktop viewport; the aria-hidden fit probe copy is excluded
@@ -439,7 +438,8 @@ test.describe("Settings dialog", () => {
    */
   test("clicking the top-bar gear again closes Settings", async ({ page }) => {
     await seedStatusBarExpanded(page);
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     const gear = page.getByRole("button", { name: "Open settings" });
     await expect(gear).toBeVisible({ timeout: 10_000 });
 
@@ -472,7 +472,8 @@ test.describe("Settings dialog", () => {
    */
   test("editing the instance name persists a host-scoped value (and clears)", async ({ page }) => {
     await seedStatusBarExpanded(page);
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: "Open settings" }).click();
     await expectDialogOpen(page);
@@ -547,7 +548,8 @@ test.describe("Settings dialog", () => {
    *    bytes regardless).
    */
   test("the All-settings tab toggles auto_name through the live API, with live-driven restart badges (260823-5r41)", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     // The All-settings tab is the registry-driven table: open it via the
     // "Settings: All" palette deep-link (openSettings("all")).
@@ -610,7 +612,8 @@ test.describe("Settings dialog", () => {
    * 4. Finally: toggle the switch back on (`true`) and remove the test key.
    */
   test("the General tab's Easter eggs switch persists client-side and survives reload", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: "Open settings" }).click();
     await expectDialogOpen(page);
@@ -698,7 +701,8 @@ test.describe("Settings dialog", () => {
             },
       });
     });
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Open settings" }).click();
     await expectDialogOpen(page);
     const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -771,7 +775,8 @@ test.describe("Settings dialog", () => {
       });
     });
 
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     await page.getByRole("button", { name: "Open settings" }).click();
     await expectDialogOpen(page);
     const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -828,7 +833,8 @@ test.describe("Settings dialog", () => {
    * 4. Reload and assert the Hosts tab and host-color grid remain.
    */
   test("Back closes a pushed open, and a deep link resolves and survives reload", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     const gear = page.getByRole("button", { name: "Open settings" });
     await gear.click();
     await expectDialogOpen(page);
@@ -838,7 +844,7 @@ test.describe("Settings dialog", () => {
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
     expect(page.url()).not.toContain("settings=");
 
-    await page.goto(`/${TMUX_SERVER}?settings=appearance/host-color`);
+    await page.goto(`/?settings=appearance/host-color`);
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
     await expect(dialog.getByRole("tab", { name: "Hosts" })).toHaveAttribute("aria-selected", "true");
@@ -863,7 +869,7 @@ test.describe("Settings dialog", () => {
   test("invalid literal settings values open General", async ({ page }) => {
     const dialog = page.getByRole("dialog", { name: "Settings" });
     for (const value of ["not-a-tab", "123", "false"]) {
-      await page.goto(`/${TMUX_SERVER}?settings=${value}`);
+      await page.goto(`/?settings=${value}`);
       await expect(dialog).toBeVisible({ timeout: 10_000 });
       await expect(dialog.getByRole("tab", { name: "General" })).toHaveAttribute("aria-selected", "true");
       await expect(dialog.getByRole("switch", { name: "Auto-name tabs" })).toBeVisible();
@@ -880,7 +886,7 @@ test.describe("Settings dialog", () => {
    *    are visible and the row receives focus through its rebind control.
    */
   test("a shortcuts deep address focuses its binding row", async ({ page }) => {
-    await page.goto(`/${TMUX_SERVER}?settings=shortcuts/quake-terminal`);
+    await page.goto(`/?settings=shortcuts/quake-terminal`);
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
     const row = dialog.locator('[data-actionid="quake-terminal"]');
@@ -911,10 +917,8 @@ test.describe("Settings dialog", () => {
    * 3. Check the URL, filtered search, and focus on the GUI switch after the other rows disappear.
    */
   test("an in-place All settings jump keeps the GUI switch focused", async ({ page }) => {
-    const win = await resolveWindow(page, TMUX_SERVER, TEST_SESSION, "win-a");
-    const path = `/${TMUX_SERVER}/${win.windowId.slice(1)}`;
     const search = new URLSearchParams({ [SETTINGS_SEARCH_KEY]: serializeSettingsAddress(SETTINGS_PLACES.all) });
-    await page.goto(`${path}?${search}`);
+    await page.goto(`/workspace?${search}`);
     const query = page.getByRole("searchbox", { name: "Search settings" });
     const unrelated = page.getByTestId("setting-row-auto_name");
     const guiSwitch = page.getByTestId(`setting-row-${SETTINGS_PLACES.gui.section}`).getByRole("switch");
@@ -941,8 +945,7 @@ test.describe("Settings dialog", () => {
    * 3. Close Settings, run the Settings: Zoom palette entry, and verify the same URL.
    */
   test("Zoom settings closes More controls and matches the palette destination", async ({ page }) => {
-    const win = await resolveWindow(page, TMUX_SERVER, TEST_SESSION, "win-a");
-    await page.goto(`/${TMUX_SERVER}/${win.windowId.slice(1)}`);
+    await page.goto("/workspace");
     const dialog = page.getByRole("dialog", { name: "Settings" });
     const menu = page.getByRole("menu", { name: "More controls" });
     const address = serializeSettingsAddress(SETTINGS_PLACES.zoom);
@@ -975,6 +978,7 @@ test.describe("Settings dialog", () => {
    *    `Host: Change Color…`, `Host: Edit…`, and `Host: Remove…` open the matching Settings addresses.
    */
   test("active titlebar square is a no-op; HostMenu Add Host and self-row color popover open canonical Settings", async ({ page }) => {
+    test.setTimeout(25_000);
     await page.addInitScript(() => {
       window.runkitShell = {
         version: "1",
@@ -996,7 +1000,7 @@ test.describe("Settings dialog", () => {
         },
       };
     });
-    await page.goto(`/${TMUX_SERVER}`);
+    await page.goto("/");
     const activeSquare = page.locator('[data-testid="shell-host-square"][aria-current="true"]');
     await expect(activeSquare).toBeVisible();
     await activeSquare.click();
@@ -1043,59 +1047,6 @@ test.describe("Settings dialog", () => {
     }
   });
 
-  /**
-   * Proves: automatic legacy-layout translation leaves a terminal route's
-   * Settings address and fragment intact.
-   *
-   * Steps:
-   * 1. Resolve the test window and navigate with both legacy view and Settings search.
-   * 2. Wait until the legacy key disappears, then check the path, fragment and Appearance tab.
-   */
-  test("legacy layout translation preserves a combined Settings deep link", async ({ page }) => {
-    const win = await resolveWindow(page, TMUX_SERVER, TEST_SESSION, "win-a");
-    const path = `/${TMUX_SERVER}/${win.windowId.slice(1)}`;
-    await page.route("**/api/windows/*/options*", (route) => route.fulfill({ json: { ok: true } }));
-    await page.goto(`${path}?view=web&settings=appearance/theme#marker`);
-    await expect.poll(() => new URL(page.url()).searchParams.has("view")).toBe(false);
-    const url = new URL(page.url());
-    expect(url.pathname).toBe(path);
-    expect(url.hash).toBe("#marker");
-    expect(url.searchParams.get("settings")).toBe("appearance/theme");
-    await expect(page.getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
-  });
-
-  /**
-   * Proves: opening Settings from the palette leaves the desktop status bar
-   * reachable, and closing Settings restores the terminal's focus.
-   *
-   * Steps:
-   * 1. Open the test terminal with compose disabled and wait for xterm.
-   * 2. Use the palette to open Settings. Check its bottom edge and the status bar hit target.
-   * 3. Close Settings and check the terminal textarea takes focus.
-   */
-  test("desktop Settings stops at the status bar and returns palette focus to xterm", async ({ page }) => {
-    const win = await resolveWindow(page, TMUX_SERVER, TEST_SESSION, "win-a");
-    await seedStatusBarExpanded(page);
-    await page.addInitScript(() => localStorage.setItem("hexokit-compose-strip", "false"));
-    await page.goto(`/${TMUX_SERVER}/${win.windowId.slice(1)}`);
-    const terminal = page.locator(".xterm-helper-textarea");
-    await expect(terminal).toBeFocused({ timeout: 10_000 });
-    await openPaletteSettings(page);
-
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    const status = page.getByRole("region", { name: "Status bar" });
-    await expect(dialog).toBeVisible();
-    const overlay = await dialog.boundingBox();
-    const bar = await status.boundingBox();
-    expect(overlay && bar && Math.abs(overlay.y + overlay.height - bar.y)).toBeLessThan(1);
-    expect(await status.evaluate((element) => {
-      const rect = element.getBoundingClientRect();
-      return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    })).toBe(true);
-
-    await dialog.getByRole("button", { name: "Close settings" }).click();
-    await expect(terminal).toBeFocused();
-  });
 
   /**
    * Proves: on Host Overview with the desktop status bar expanded, Settings

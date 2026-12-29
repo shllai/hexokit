@@ -866,6 +866,7 @@ export function GridSidebar({
           servers={launchers.serverSlugs}
           sessionsByServer={launchers.launcherSessionsByServer}
           machinePresetInfo={launchers.machinePresetInfo}
+          renderWorkspaceLauncher={!launchers.hasAppWorkspaceLauncher}
           onOpenNewSheet={launchers.handleOpenNewSheet}
           onCreateWorkspace={launchers.handleWorkspaceLaunchCreate}
           onJumpWorkspace={launchers.handleWorkspaceJump}

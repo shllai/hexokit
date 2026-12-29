@@ -1,71 +1,72 @@
-import { test, expect } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { test, expect, type APIRequestContext } from "@playwright/test";
 import { mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { READY_TIMEOUT } from "./_ready";
-import { TMUX_FAMILY, killServer } from "./_tmux";
 
 /**
- * Behavioural contract for creating a workspace at a folder: the "New
- * workspace" dialog's optional folder field makes the workspace's first group
- * start in that folder and take its name — a workspace created without a
- * folder keeps the legacy "0" group, and an already-live name is refused.
+ * Pure Grid behavioral contract for creating a workspace at a folder from `/`:
+ * the "New workspace" dialog's optional folder field persists `default_cwd` on
+ * the created Grid workspace in `state.db`, spawns its initial terminal tab,
+ * and navigates directly to `/workspace/$slug/$tab`.
  *
- * Shared setup: a real folder under $HOME (the backend only accepts paths
- * under home) is made in `beforeAll` and removed in `afterAll`, along with the
- * two workspaces the tests create. Workspace names live in this worktree's
- * `TMUX_FAMILY` so the family-anchored teardown reaps them even if `afterAll`
- * is missed. Desktop viewport (1024×768).
+ * Shared setup: creates a temporary folder under `$HOME/.cache` in `beforeAll`
+ * and cleans up both that folder and all created Grid workspaces in `afterAll`.
  */
 
-const SUFFIX = `${process.pid}-${Date.now().toString().slice(-6)}`;
-// The folder basename contains "-" and "." so the derived group name proves
-// the unsafe-char conversion end to end.
-const FOLDER_BASENAME = `qm52-folder.${process.pid}`;
-const FOLDER_GROUP = `qm52_folder_${process.pid}`;
+const FOLDER_BASENAME = `qm52-grid-${process.pid}`;
+const FOLDER_GROUP = `qm52_grid_${process.pid}`;
 const FOLDER_ABS = join(homedir(), ".cache", "rk-e2e-qm52", FOLDER_BASENAME);
 const FOLDER_TILDE = `~/.cache/rk-e2e-qm52/${FOLDER_BASENAME}`;
-const WS_AT_FOLDER = `${TMUX_FAMILY}qmf-${SUFFIX}`;
-const WS_LEGACY = `${TMUX_FAMILY}qml-${SUFFIX}`;
+const WS_AT_FOLDER = `qmf_${process.pid}_${Date.now().toString().slice(-4)}`;
+const WS_BLANK = `qmb_${process.pid}_${Date.now().toString().slice(-4)}`;
 
-function tmuxSessions(server: string): { name: string; path: string }[] {
-  const out = execFileSync("tmux", ["-L", server, "list-sessions", "-F", "#{session_name}\t#{session_path}"], {
-    encoding: "utf8",
-  });
-  return out
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [name, path] = line.split("\t");
-      return { name, path };
+async function cleanGridWorkspaces(request: APIRequestContext): Promise<void> {
+  const hostRes = await request.get("/api/grid/host");
+  if (!hostRes.ok()) return;
+  const hostBody = (await hostRes.json()) as {
+    host?: { rev: number; workspace_order?: string[] };
+  };
+  let rev = hostBody.host?.rev ?? 0;
+  for (const wsId of hostBody.host?.workspace_order ?? []) {
+    const delRes = await request.post(`/api/grid/workspaces/${wsId}/delete`, {
+      data: { expected_rev: rev, force: true },
     });
+    if (delRes.ok()) {
+      const delBody = (await delRes.json()) as { host?: { rev: number } };
+      rev = delBody.host?.rev ?? rev + 1;
+    }
+  }
 }
 
-test.describe("Create workspace at a folder", () => {
+test.describe("Create Grid workspace at a folder", () => {
   test.beforeAll(() => {
     mkdirSync(FOLDER_ABS, { recursive: true });
   });
 
-  test.afterAll(() => {
-    killServer(WS_AT_FOLDER);
-    killServer(WS_LEGACY);
+  test.beforeEach(async ({ request }) => {
+    await cleanGridWorkspaces(request);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await cleanGridWorkspaces(request);
     rmSync(join(homedir(), ".cache", "rk-e2e-qm52"), { recursive: true, force: true });
   });
 
   /**
-   * Proves: picking a folder in the New workspace dialog names the first
-   * group after the folder (unsafe chars → "_") and starts it there, with the
-   * workspace name following the folder until edited — and no "0" group.
+   * Proves: entering a folder in `+ New workspace` derives the workspace name
+   * from the folder, persists `default_cwd`, creates an initial terminal tab,
+   * and navigates directly to `/workspace/<slug>/<tab>`.
    *
    * Steps:
-   * 1. Open the host page and click `+ New workspace`.
-   * 2. Type the folder into the `Workspace folder` field.
-   * 3. Overwrite the name with the test workspace name; click `Create`.
-   * 4. Assert the URL lands on the new workspace and the sidebar lists a group
-   *    named after the folder, and tmux has exactly that session at the folder.
+   * 1. Open `/` and click `+ New workspace`.
+   * 2. Fill `Workspace folder` with `FOLDER_TILDE`; verify `Workspace name`
+   *    auto-fills to `FOLDER_GROUP`, then overwrite with `WS_AT_FOLDER`.
+   * 3. Click `Create`; assert URL matches `/workspace/${WS_AT_FOLDER}/tab_...`.
+   * 4. Query `GET /api/grid/host` and assert the workspace carries
+   *    `default_cwd === FOLDER_TILDE` and `tab_count === 1`.
    */
-  test("the first group is named after the folder, not 0", async ({ page }) => {
+  test("creates a Grid workspace rooted at the chosen folder", async ({ page, request }) => {
     test.setTimeout(45_000);
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto("/");
@@ -76,37 +77,36 @@ test.describe("Create workspace at a folder", () => {
     await expect(nameInput).toBeVisible({ timeout: READY_TIMEOUT });
 
     await folderInput.fill(FOLDER_TILDE);
-    // The name followed the folder; overwrite it with the family-anchored name.
     await expect(nameInput).toHaveValue(FOLDER_GROUP);
     await nameInput.fill(WS_AT_FOLDER);
     await page.getByRole("button", { name: "Create", exact: true }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/${WS_AT_FOLDER}/\\d+(?:$|[/?#])`), {
-      timeout: READY_TIMEOUT,
-    });
-    const nav = page.locator("nav[aria-label='Groups']");
-    await expect(nav.getByRole("button", { name: `Navigate to ${FOLDER_GROUP}`, exact: true })).toBeVisible({
+    await expect(page).toHaveURL(new RegExp(`/workspace/${WS_AT_FOLDER}/tab_[A-Za-z0-9]+$`), {
       timeout: READY_TIMEOUT,
     });
 
-    const sessions = tmuxSessions(WS_AT_FOLDER);
-    expect(sessions.map((s) => s.name)).toEqual([FOLDER_GROUP]);
-    expect(sessions[0].path).toBe(FOLDER_ABS);
+    const hostRes = await request.get("/api/grid/host");
+    const hostBody = (await hostRes.json()) as {
+      workspaces: Array<{ slug: string; default_cwd?: string; tab_count: number }>;
+    };
+    const ws = hostBody.workspaces.find((w) => w.slug === WS_AT_FOLDER);
+    expect(ws).toBeTruthy();
+    expect(ws?.default_cwd).toBe(FOLDER_TILDE);
+    expect(ws?.tab_count).toBe(1);
   });
 
   /**
-   * Proves: a blank folder keeps the legacy behavior — the first group is "0",
-   * creation lands directly in its initial tab, and the dialog then refuses to
-   * create a workspace whose name is already live.
+   * Proves: creating a Grid workspace without a folder lands directly in its
+   * initial tab on `/workspace/<slug>/<tab>` and the dialog blocks creating a
+   * duplicate workspace name.
    *
    * Steps:
-   * 1. Open the host page, click `+ New workspace`, fill only the name.
-   * 2. Click `Create`; assert the URL lands on `/{ws}/{windowId}` and tmux has
-   *    a single session named "0".
-   * 3. Reopen the dialog with the now-live name; assert the already-exists
-   *    hint shows and `Create` is disabled.
+   * 1. Open `/`, click `+ New workspace`, fill only `WS_BLANK`, click `Create`.
+   * 2. Assert URL lands on `/workspace/${WS_BLANK}/tab_...`.
+   * 3. Return to `/`, reopen `+ New workspace`, type `WS_BLANK`, and assert
+   *    the already-exists hint shows and `Create` is disabled.
    */
-  test("a blank folder keeps the legacy '0' group", async ({ page }) => {
+  test("blank folder creates workspace and duplicate name is blocked", async ({ page }) => {
     test.setTimeout(45_000);
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto("/");
@@ -114,23 +114,17 @@ test.describe("Create workspace at a folder", () => {
     await page.getByRole("button", { name: "+ New workspace" }).click();
     const nameInput = page.getByRole("textbox", { name: "Workspace name" });
     await expect(nameInput).toBeVisible({ timeout: READY_TIMEOUT });
-    await nameInput.fill(WS_LEGACY);
+    await nameInput.fill(WS_BLANK);
     await page.getByRole("button", { name: "Create", exact: true }).click();
 
-    await expect(page).toHaveURL(new RegExp(`/${WS_LEGACY}/\\d+(?:$|[/?#])`), {
+    await expect(page).toHaveURL(new RegExp(`/workspace/${WS_BLANK}/tab_[A-Za-z0-9]+$`), {
       timeout: READY_TIMEOUT,
     });
-    const nav = page.locator("nav[aria-label='Groups']");
-    await expect(nav.getByRole("button", { name: "Navigate to 0", exact: true })).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
-    expect(tmuxSessions(WS_LEGACY).map((s) => s.name)).toEqual(["0"]);
 
-    // The workspace is now live: the dialog refuses to create it again.
     await page.goto("/");
     await page.getByRole("button", { name: "+ New workspace" }).click();
-    await page.getByRole("textbox", { name: "Workspace name" }).fill(WS_LEGACY);
-    await expect(page.getByText(`A workspace named ${WS_LEGACY} already exists`)).toBeVisible({
+    await page.getByRole("textbox", { name: "Workspace name" }).fill(WS_BLANK);
+    await expect(page.getByText(`A workspace named ${WS_BLANK} already exists`)).toBeVisible({
       timeout: READY_TIMEOUT,
     });
     await expect(page.getByRole("button", { name: "Create", exact: true })).toBeDisabled();

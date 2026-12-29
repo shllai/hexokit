@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useEffect, useRef, StrictMode } from "react";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
 import { ComposeStrip } from "./compose-strip";
 import {
   FocusedTerminalProvider,
@@ -2753,17 +2753,18 @@ describe("ComposeStrip operator chat lane", () => {
     expect(operatorRequestMock).not.toHaveBeenCalled();
   });
 
-  it("the chip label navigates back to the origin window without dismissing the chip", () => {
+  it("the chip label navigates back to the origin workspace without dismissing the chip", async () => {
     mountOperatorRoute();
     navigateMock.mockReset();
 
     fireEvent.click(screen.getByRole("button", { name: 'Back to srv/@5 "origin"' }));
 
-    expect(navigateMock).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "srv", window: "@5" },
-      search: {},
-    });
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: "/workspace/$workspace",
+        params: { workspace: "srv" },
+      }),
+    );
     expect(screen.getByTestId("quake-terminal-context")).toBeInTheDocument();
   });
 

@@ -1,12 +1,16 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { ToastProvider } from "@/components/toast";
 import { StandaloneSessionContextProvider, type OpenURLNotice } from "@/contexts/session-context";
 import type { TopBarSlot } from "@/contexts/top-bar-slot-context";
 import { useAgentLinkNotice } from "./use-agent-link-notice";
 
-const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }));
+const { navigate, resolveGridTarget } = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  resolveGridTarget: vi.fn(),
+}));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
+vi.mock("@/api/grid-client", () => ({ resolveGridTarget }));
 
 const link: OpenURLNotice = {
   server: "work",
@@ -23,35 +27,66 @@ function mount(currentWindow: string, slot?: TopBarSlot) {
     return action && <button onClick={action.onSelect}>{action.label}</button>;
   }
   const view = render(
-    <StandaloneSessionContextProvider value={{
-      subscribeOpenURL: (handler) => {
-        receive = handler;
-        return unsubscribe;
-      },
-    }}>
-      <ToastProvider><Probe /></ToastProvider>
+    <StandaloneSessionContextProvider
+      value={{
+        subscribeOpenURL: (handler) => {
+          receive = handler;
+          return unsubscribe;
+        },
+      }}
+    >
+      <ToastProvider>
+        <Probe />
+      </ToastProvider>
     </StandaloneSessionContextProvider>,
   );
   return { emit: (notice: OpenURLNotice) => act(() => receive?.(notice)), unsubscribe, ...view };
 }
 
+beforeEach(() => {
+  navigate.mockClear();
+  resolveGridTarget.mockReset().mockResolvedValue({
+    workspace_id: "ws_1",
+    workspace_slug: "work",
+    tab_id: "tab_12",
+    surface_id: "sfc_web",
+    canonical_path: "/workspace/work/tab_12#sfc_web",
+  });
+});
+
 describe("agent link notice", () => {
-  it("shares a destination between the Show toast button and palette action", () => {
-    navigate.mockClear();
+  it("shares a Grid destination between the Show toast button and palette action", async () => {
     const view = mount("@8");
     expect(screen.queryByText("Link: Show last agent link")).toBeNull();
     view.emit(link);
     expect(screen.getByText("Agent opened example.test in Agent workspace")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: /^Show$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Link: Show last agent link" }));
-    const destination = { to: "/$server/$window", params: { server: "work", window: "@12" }, search: {} };
-    expect(navigate.mock.calls).toEqual([[destination], [destination]]);
+    const destination = {
+      to: "/workspace/$workspace/$tab",
+      params: { workspace: "work", tab: "tab_12" },
+      hash: "sfc_web",
+    };
+    await waitFor(() => expect(navigate.mock.calls).toEqual([[destination], [destination]]));
     view.unmount();
     expect(view.unsubscribe).toHaveBeenCalledOnce();
   });
 
+  it("falls back to /workspace/$workspace when Grid target resolution fails", async () => {
+    resolveGridTarget.mockRejectedValueOnce(new Error("not found"));
+    const view = mount("@8");
+    view.emit(link);
+    fireEvent.click(screen.getByRole("button", { name: /^Show$/ }));
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/workspace/$workspace",
+        params: { workspace: "work" },
+      }),
+    );
+    view.unmount();
+  });
+
   it("uses the existing tab switcher to follow a same-server link", () => {
-    navigate.mockClear();
     const onNavigate = vi.fn();
     const view = mount("@8", {
       server: "work",

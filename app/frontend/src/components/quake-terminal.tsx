@@ -27,6 +27,7 @@ import { Tip, TipGroup } from "@/components/tip";
 import { Control, controlClass } from "@/components/control";
 import { formatDuration } from "@/lib/format";
 import { useMatches, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { validateTerminalSearch } from "@/lib/router-url";
 import { prefersReducedMotion } from "@/lib/motion";
 import { resolveFocusedWindow } from "@/lib/focused-pane-window";
 import { useOptionalToast } from "@/components/toast";
@@ -320,7 +321,7 @@ export function QuakeTerminal() {
       onPlanRoute = true;
     }
   }
-  const search = useSearch({ strict: false });
+  const search = validateTerminalSearch(useSearch({ strict: false }));
 
   // Singleton Host Operator target always lives on DAEMON_SERVER (rk-daemon).
   const server = DAEMON_SERVER;
@@ -474,7 +475,7 @@ export function QuakeTerminal() {
     const { server: daemonSrv, target: tgt } = resolveHostOperatorTarget(sessionsByServer);
     const loaded = routeServer ? isConnectedByServer.get(routeServer) === true : false;
     if (routeServer && loaded && !tgt && detail.segment === "cron") {
-      void navigate({ to: "/$server", params: { server: routeServer }, hash: CRON_ZONE_HASH });
+      void navigate({ to: "/workspace/$workspace", params: { workspace: routeServer }, hash: CRON_ZONE_HASH });
       return;
     }
     if (!tgt) {
@@ -495,11 +496,8 @@ export function QuakeTerminal() {
     const from =
       routeServer && routeWindow !== null ? `${routeServer}/${routeWindow}` : undefined;
     void navigate({
-      to: "/$server/$window",
-      params: { server: daemonSrv, window: tgt.window.windowId },
-      search: requestedTab !== undefined
-        ? (from ? { from, tab: requestedTab } : { tab: requestedTab })
-        : (from ? { from } : {}),
+      to: "/workspace/$workspace",
+      params: { workspace: daemonSrv },
     });
     if (detail.send !== undefined) {
       setComposeText(entryKey(daemonSrv, tgt.window.windowId), detail.send);
@@ -1129,12 +1127,11 @@ export function QuakeTerminal() {
             sessions={scopeServer === "all" ? [] : (sessionsByServer.get(scopeServer) ?? [])}
             sessionsByServer={sessionsByServer}
             hasHostOperator={target !== undefined}
-            onNavigate={(windowId, rowServer) => {
+            onNavigate={(_windowId, rowServer) => {
               const destServer = rowServer ?? scopeWorkspace ?? DAEMON_SERVER;
               void navigate({
-                to: "/$server/$window",
-                params: { server: destServer, window: windowId },
-                search: {},
+                to: "/workspace/$workspace",
+                params: { workspace: destServer },
               });
               setQuakeMachineState("rest");
             }}
@@ -1650,7 +1647,7 @@ export function QuakeTerminalTongue() {
   const routeServer = useCurrentServerFromRoute();
   const navigate = useNavigate();
   const router = useRouter();
-  const search = useSearch({ strict: false });
+  const search = validateTerminalSearch(useSearch({ strict: false }));
   const matches = useMatches();
   let routeWindow: string | null = null;
   let onPlanRoute = false;
@@ -1679,9 +1676,8 @@ export function QuakeTerminalTongue() {
         );
         if (origin) {
           void navigate({
-            to: "/$server/$window",
-            params: { server: origin.server, window: origin.window.windowId },
-            search: {},
+            to: "/workspace/$workspace",
+            params: { workspace: origin.server },
           });
           return;
         }
@@ -1692,7 +1688,7 @@ export function QuakeTerminalTongue() {
         router.history.back();
         return;
       }
-      if (server) void navigate({ to: "/$server", params: { server } });
+      if (server) void navigate({ to: "/workspace/$workspace", params: { workspace: server } });
     };
     return (
       <button

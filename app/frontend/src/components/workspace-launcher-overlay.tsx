@@ -113,7 +113,9 @@ function measureSpatialZone(
   if (mode === "app-window" || !sidebarOpen) {
     return null;
   }
-  const aside = document.querySelector<HTMLElement>('aside[aria-label="Sidebar"]');
+  const aside = document.querySelector<HTMLElement>(
+    'aside[aria-label="Grid navigation"], aside[aria-label="Sidebar"]',
+  );
   if (!aside) return null;
 
   if (mode === "group" && activeServer) {

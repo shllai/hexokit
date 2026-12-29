@@ -3,9 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readFileSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { gotoServerReady, openPalette } from "./_ready";
+import { openPalette } from "./_ready";
 import { SETTINGS_PATH } from "./_settings";
-import { TMUX_SERVER } from "./_tmux";
 
 /**
  * ChatGPT connector: the Settings → Hosts → Connections section that runs
@@ -158,7 +157,8 @@ test.describe("ChatGPT connector", () => {
    * 6. Assert the `Create a tunnel` link points at the Platform tunnels page.
    */
   test("turning the connector on unconfigured shows Needs setup", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     const dialog = await openRemoteSettings(page);
 
     const disclosure = dialog.getByTestId("settings-openai-mcp-disclosure");
@@ -205,7 +205,8 @@ test.describe("ChatGPT connector", () => {
    */
   test("tunnel ID validates inline and the key is write-only", async ({ page }) => {
     await page.request.post("/api/settings", { data: { "openai_mcp.enabled": true } });
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
     const dialog = await openRemoteSettings(page);
 
     const tunnel = dialog.getByLabel("Tunnel ID");
@@ -255,7 +256,8 @@ test.describe("ChatGPT connector", () => {
    *    openai_mcp.enabled is false.
    */
   test("palette turns the connector on and off", async ({ page }) => {
-    await gotoServerReady(page, TMUX_SERVER);
+    await page.goto("/");
+    await expect(page.getByLabel("Host", { exact: true })).toBeVisible({ timeout: 10_000 });
 
     await runPaletteAction(page, "ChatGPT connector: Turn on");
     await expect.poll(() => pollSetting(page, "openai_mcp.enabled")).toBe(true);

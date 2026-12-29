@@ -25,13 +25,15 @@ import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { buildStatusBarToggleAction } from "@/lib/palette/view";
 import { useToast } from "@/components/toast";
 import { DAEMON_SERVER, deleteCron, getCron, getHopRepos, getSettingsEntries, muteCron, postSettings, restartOpenAIMCP, type CronEntry, type HopReposResponse } from "@/api/client";
+import { fetchGridHost } from "@/api/grid-client";
+import type { ReconciledHostWorkspace } from "@/types/grid";
 import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
 import type { PaletteAction } from "@/components/command-palette";
 import { HELP_URL } from "@/components/global-chrome";
 import { HELP_TOPICS, helpTopicActionId, helpTopicPaletteLabel, openHelpTopic } from "@/lib/help-topics";
 import { withShortcutHints } from "@/lib/keybindings";
 import { canChangeShellZoom, canCloseShellWindow, canNewShellWindow, canUseShellPrefs, changeShellZoom, closeShellWindow, isShell, listShellServers, newShellWindow, switchShellServer } from "@/lib/shell";
-import { focusSidebarCurrentRow, toggleSidebarServerSection, useSidebarHostAvailable } from "@/lib/sidebar-events";
+import { focusSidebarCurrentRow } from "@/lib/sidebar-events";
 import { adjacentShellServer, HOST_MENU_OPEN_EVENT, HOST_STRIP_FOCUS_EVENT } from "@/lib/shell-strip";
 import { buildNavActions, type NavMode } from "@/lib/palette/nav";
 import { buildShellHostCycleActions } from "@/lib/palette/shell";
@@ -109,9 +111,9 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   } = useSettingsDialog();
   const { addToast } = useToast();
   const { openNewSheet } = useNewSheet();
-  const { servers: sessionServers } = useSessionContext();
   const { byAction: bindingByAction, host: bindingHost } = useKeybindings();
   const [hopData, setHopData] = useState<HopReposResponse>({ status: "missing", repos: [] });
+  const [gridWorkspaces, setGridWorkspaces] = useState<ReconciledHostWorkspace[]>([]);
 
   useEffect(() => {
     if (typeof getHopRepos !== "function") return;
@@ -126,37 +128,62 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     };
   }, [paletteOpen]);
 
-  // Walk matches deepest-first for route params — the same walk
-  // `useTopBarMode` does (param names are unique across the route tree, so
-  // their presence determines the mode). Kept separate because the nav arms
-  // differ: no not-found override, and the host route (no params) resolves to
-  // the `"server"` arm (history pair + `Go: Host` only).
-  let serverParam: string | undefined;
-  let windowParam: string | undefined;
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const p = (matches[i]?.params ?? {}) as {
-      server?: string;
-      window?: string;
+  useEffect(() => {
+    if (typeof fetchGridHost !== "function") return;
+    let cancelled = false;
+    void fetchGridHost()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.workspaces)) {
+          setGridWorkspaces(res.workspaces);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
     };
-    if (serverParam === undefined && typeof p.server === "string") serverParam = p.server;
-    if (windowParam === undefined && typeof p.window === "string") windowParam = p.window;
+  }, [paletteOpen]);
+
+  let workspaceParam: string | undefined;
+  let planParam: string | undefined;
+  let isWorkspaceRoute = false;
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const m = matches[i] as
+      | { params?: Record<string, unknown>; pathname?: string }
+      | undefined;
+    const p = (m?.params ?? {}) as {
+      workspace?: string;
+      id?: string;
+    };
+    if (workspaceParam === undefined && typeof p.workspace === "string") workspaceParam = p.workspace;
+    if (planParam === undefined && typeof p.id === "string") planParam = p.id;
+    const pathname = m?.pathname;
+    if (
+      pathname === "/workspace" ||
+      pathname === "/workspace/" ||
+      (typeof pathname === "string" && pathname.startsWith("/workspace/"))
+    ) {
+      isWorkspaceRoute = true;
+    }
   }
-  const navMode: NavMode = windowParam !== undefined ? "terminal" : "server";
-  const navServer = navMode === "terminal" ? (serverParam ?? "") : "";
-  const agentLinkEntry = useAgentLinkNotice(serverParam, windowParam, slot);
+  const navMode: NavMode =
+    planParam !== undefined
+      ? "plan"
+      : workspaceParam !== undefined || isWorkspaceRoute
+        ? "workspace"
+        : "host";
+  const agentLinkEntry = useAgentLinkNotice(workspaceParam, undefined, slot);
 
   // Navigation actions (260714-uco1) — palette parity (Constitution V) for the
-  // top-bar history arrows + hierarchy dropdown, from the pure
-  // `buildNavActions` (lib/palette/nav.ts).
+  // top-bar history arrows + global Grid navigation.
   const navActions: PaletteAction[] = useMemo(
     () =>
-      buildNavActions(navMode, navServer, {
+      buildNavActions(navMode, workspaceParam ?? "", {
         onBack: () => router.history.back(),
         onForward: () => router.history.forward(),
-        onTmuxServer: () => navigate({ to: "/$server", params: { server: navServer } }),
+        onWorkspaces: () => navigate({ to: "/workspace" }),
         onHost: () => navigate({ to: "/" }),
       }),
-    [navMode, navServer, router, navigate],
+    [navMode, workspaceParam, router, navigate],
   );
 
   // Terminal font-size actions. The chord hint (⌥⌘= / ⌥⌘− / ⌥⌘0 on mac) comes
@@ -308,6 +335,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       { id: "settings-terminal-font", label: "Settings: Terminal font", address: SETTINGS_PLACES.terminalFont },
       { id: "settings-autostart", label: "Settings: Daemon autostart", address: SETTINGS_PLACES.autostart },
       { id: "settings-ssh-host", label: "Settings: SSH host", address: SETTINGS_PLACES.sshHost },
+      { id: "gui-settings", label: "GUI: Settings", address: SETTINGS_PLACES.gui },
     ];
     if (stripSettingsAvailable) {
       entries.push({ id: "settings-strip", label: "Settings: Strip appearance", address: SETTINGS_PLACES.strip });
@@ -516,22 +544,18 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     () =>
       !quakeCtx.target
         ? buildOperatorStartAction(
-            serverParam ?? DAEMON_SERVER,
-            windowParam,
-            (result) =>
-              void navigate({
-                to: "/$server/$window",
-                params: { server: result.server, window: result.windowId },
-              }),
+            workspaceParam ?? DAEMON_SERVER,
+            undefined,
+            () => requestQuakeTerminal({ action: "open" }),
             (message) => addToast(message, "error"),
           )
         : null,
-    [quakeCtx.target, serverParam, windowParam, navigate, addToast],
+    [quakeCtx.target, workspaceParam, addToast],
   );
 
   // Check now — the Activity header button's palette twin, waking the current
   // workspace when on one or host-wide ("") on Host/daemon/Plan routes.
-  const wakeServer = serverParam && serverParam !== DAEMON_SERVER ? serverParam : "";
+  const wakeServer = workspaceParam && workspaceParam !== DAEMON_SERVER ? workspaceParam : "";
   const operatorCheckNowEntry: PaletteAction = useMemo(
     () =>
       buildOperatorCheckNowAction(
@@ -833,14 +857,12 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const { servers: workspaceServers } = useSessionContext();
   const {
     isAll: isAllWorkspaces,
-    showWorkspaceHeaders,
     selectAll: selectAllWorkspaces,
     selectCurrentOnly: selectCurrentWorkspaceOnly,
   } = useWorkspaceFilter({
     servers: workspaceServers,
     currentServer: routeServer,
   });
-  const sidebarCanMount = useSidebarHostAvailable();
   const isMobile = useIsMobile();
   const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
   const statusBarToggleEntry: PaletteAction | null = useMemo(
@@ -860,36 +882,18 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     }),
     [isAllWorkspaces, selectAllWorkspaces, selectCurrentWorkspaceOnly],
   );
-  const workspaceHeaderActions: PaletteAction[] = useMemo(() => {
-    const foldable = sidebarCanMount && showWorkspaceHeaders;
-    return workspaceServers.flatMap(({ name }) => [
-      {
-        id: `overview-server-${name}`,
-        label: `Workspace: Overview ${name}`,
+  const workspaceHeaderActions: PaletteAction[] = useMemo(
+    () =>
+      gridWorkspaces.map((ws) => ({
+        id: `switch-workspace-${ws.slug}`,
+        label: `Workspace: Switch to ${ws.name}`,
         onSelect: () => {
-          if (name !== serverParam || windowParam !== undefined) {
-            navigate({ to: "/$server", params: { server: name } });
-          }
-          // The drawer covers the page on mobile; the overview is the point.
+          void navigate({ to: "/workspace/$workspace", params: { workspace: ws.slug } });
           if (isMobile) setSidebarOpen(false);
         },
-      },
-      ...(foldable
-        ? [
-            {
-              id: `fold-server-${name}`,
-              label: `Workspace: Fold/Unfold ${name} groups`,
-              onSelect: () => {
-                if (toggleSidebarServerSection(name)) return;
-                // Sidebar hidden: show it, then toggle once it has mounted.
-                setSidebarOpen(true);
-                requestAnimationFrame(() => toggleSidebarServerSection(name));
-              },
-            },
-          ]
-        : []),
-    ]);
-  }, [workspaceServers, showWorkspaceHeaders, sidebarCanMount, isMobile, serverParam, windowParam, navigate, setSidebarOpen]);
+      })),
+    [gridWorkspaces, isMobile, navigate, setSidebarOpen],
+  );
 
   // `Workspace: Create` is global, not route-scoped: the Host page and the
   // board have no AppShell to register it, and `+ New ▾`'s `Workspaces & repos…`
@@ -923,7 +927,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const hopActions: PaletteAction[] = useMemo(() => {
     if (hopData.status === "missing") return [];
     const actions: PaletteAction[] = [];
-    const existingServerNames = sessionServers.map((s) => s.name);
+    const existingWorkspaceSlugs = gridWorkspaces.map((w) => w.slug);
 
     if (hopData.status === "ready") {
       actions.push({
@@ -938,7 +942,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
               label: repo.name,
               description: `${repo.group}${repo.cloned ? "" : " · not cloned"}`,
               onSelect: () => {
-                const targetName = nextWorkspaceNameForRepo(repo, existingServerNames);
+                const targetName = nextWorkspaceNameForRepo(repo, existingWorkspaceSlugs);
                 if (!repo.cloned) {
                   cloneHopWorkspace({ server: targetName, name: repo.name });
                   return;
@@ -966,7 +970,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     });
 
     return actions;
-  }, [hopData, sessionServers, createWorkspace, cloneHopWorkspace]);
+  }, [hopData, gridWorkspaces, createWorkspace, cloneHopWorkspace]);
 
   const planQueue = usePlanQueue();
   const planBound =

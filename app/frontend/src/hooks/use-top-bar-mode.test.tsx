@@ -35,10 +35,8 @@ function read(matches: MockMatch[], notFound = false) {
 afterEach(cleanup);
 
 describe("useTopBarMode", () => {
-  it("derives the mode from the deepest-first param walk", () => {
+  it("derives host and plan modes from route matches", () => {
     expect(read([{ params: {} }]).mode).toBe("host");
-    expect(read([{ params: { server: "a" } }])).toMatchObject({ mode: "server", serverParam: "a" });
-    expect(read([{ params: { server: "a" } }, { params: { server: "a", window: "@1" } }]).mode).toBe("terminal");
     expect(read([{ params: { id: "573761b6c268" } }])).toMatchObject({
       mode: "plan",
       planId: "573761b6c268",
@@ -100,14 +98,5 @@ describe("useTopBarMode", () => {
     expect(workspaceOut.serverParam).toBeUndefined();
     expect(workspaceOut.workspaceParam).toBeUndefined();
     expect(workspaceOut.tabParam).toBeUndefined();
-
-    const boardOut = read([{ params: { server: "board" } }, { params: { server: "board", window: "x" } }], true);
-    expect(boardOut.mode).toBe("host");
-    expect(boardOut.serverParam).toBeUndefined();
-
-    // Even before NotFoundPage's effect sets notFound=true, reserved "board" never drives server/terminal mode.
-    const boardImmediateOut = read([{ params: { server: "board" } }, { params: { server: "board", window: "work" } }], false);
-    expect(boardImmediateOut.mode).toBe("host");
-    expect(boardImmediateOut.serverParam).toBeUndefined();
   });
 });

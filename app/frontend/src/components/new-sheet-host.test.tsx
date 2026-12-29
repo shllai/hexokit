@@ -33,6 +33,52 @@ vi.mock("@/api/client", async (importOriginal) => {
   };
 });
 
+vi.mock("@/api/grid-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/grid-client")>();
+  return {
+    ...actual,
+    fetchGridHost: vi.fn().mockResolvedValue({
+      store_state: "ok",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+      workspaces: [],
+    }),
+    createGridWorkspace: vi.fn().mockImplementation(async (req: { slug: string; name: string }) => ({
+      host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_1"], workspaces: {} },
+      workspace: {
+        schema_version: 1,
+        rev: 1,
+        updated_at: "",
+        id: "ws_1",
+        slug: req.slug,
+        name: req.name,
+        mux_id: "ws_1",
+        tab_order: [],
+        tabs: {},
+        surfaces: {},
+        resources: {},
+      },
+      idempotent_replay: false,
+    })),
+    createGridTab: vi.fn().mockResolvedValue({
+      workspace: {
+        schema_version: 1,
+        rev: 2,
+        updated_at: "",
+        id: "ws_1",
+        slug: "billing",
+        name: "billing",
+        mux_id: "ws_1",
+        tab_order: ["tab_1"],
+        tabs: {},
+        surfaces: {},
+        resources: {},
+      },
+      tab: { id: "tab_1", title: "Terminal", layout: null },
+      idempotent_replay: false,
+    }),
+  };
+});
+import { createGridWorkspace, createGridTab } from "@/api/grid-client";
 const bindPlan = client.bindPlan as unknown as ReturnType<typeof vi.fn>;
 const createServer = client.createServer as unknown as ReturnType<typeof vi.fn>;
 const createSession = client.createSession as unknown as ReturnType<typeof vi.fn>;
@@ -172,23 +218,34 @@ describe("NewSheetHost", () => {
     await waitFor(() => expect(createSession).toHaveBeenCalledWith("rk-dev", "hexokit-3", "~/code/hexokit"));
   });
 
-  it("Workspace level: createServer(name, cwd), marks pending and navigates directly to /$server/$window", async () => {
-    const markServerPending = vi.fn();
+  it("Workspace level: creates Grid workspace + terminal tab and navigates directly to /workspace/$workspace/$tab", async () => {
     mockMatches = [{ params: { window: "@1" } }];
-    renderHost({ level: "workspace" }, { markServerPending });
+    renderHost({ level: "workspace" });
     const folder = await folderField();
     fireEvent.change(folder, { target: { value: "~/code/billing" } });
     fireEvent.keyDown(folder, { key: "Enter" });
 
-    await waitFor(() => expect(createServer).toHaveBeenCalledWith("billing", "~/code/billing"));
     await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith({
-        to: "/$server/$window",
-        params: { server: "billing", window: "@0" },
-        search: {},
+      expect(createGridWorkspace).toHaveBeenCalledWith({
+        expected_rev: 1,
+        slug: "billing",
+        name: "billing",
+        default_cwd: "~/code/billing",
       }),
     );
-    expect(markServerPending).toHaveBeenCalledWith("billing");
+    await waitFor(() =>
+      expect(createGridTab).toHaveBeenCalledWith("ws_1", {
+        expected_rev: 1,
+        title: "Terminal",
+        surface: { kind: "terminal", title: "Terminal", terminal: { cwd: "~/code/billing" } },
+      }),
+    );
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith({
+        to: "/workspace/$workspace/$tab",
+        params: { workspace: "billing", tab: "tab_1" },
+      }),
+    );
   });
 
   it("a refused group submit (another create in flight) keeps the sheet open", async () => {
@@ -276,7 +333,14 @@ describe("NewSheetHost", () => {
     fireEvent.click(screen.getByRole("button", { name: /Create workspace/ }));
 
     await waitFor(() => expect(cloneHopRepo).toHaveBeenCalledWith("planner"));
-    await waitFor(() => expect(createServer).toHaveBeenCalledWith("planner", "~/code/planner"));
+    await waitFor(() =>
+      expect(createGridWorkspace).toHaveBeenCalledWith({
+        expected_rev: 1,
+        slug: "planner",
+        name: "planner",
+        default_cwd: "~/code/planner",
+      }),
+    );
   });
 
   it("Workspace level with bindPlanSlug: auto-binds newly created workspace to the plan", async () => {
@@ -285,7 +349,15 @@ describe("NewSheetHost", () => {
     fireEvent.change(folder, { target: { value: "~/code/billing" } });
     fireEvent.keyDown(folder, { key: "Enter" });
 
-    await waitFor(() => expect(createServer).toHaveBeenCalledWith("billing", "~/code/billing"));
+    await waitFor(() =>
+      expect(createGridWorkspace).toHaveBeenCalledWith({
+        expected_rev: 1,
+        slug: "billing",
+        name: "billing",
+        default_cwd: "~/code/billing",
+        plan_project: "9a4f12e01234",
+      }),
+    );
     await waitFor(() => expect(bindPlan).toHaveBeenCalledWith("9a4f12e01234", "billing"));
   });
 });

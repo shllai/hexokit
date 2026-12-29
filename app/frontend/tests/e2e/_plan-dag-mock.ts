@@ -668,7 +668,78 @@ export async function mockPlanDag(
   };
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
+  await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
   await page.route("**/api/windows/*/select*", (route) => route.fulfill({ json: { ok: true } }));
+  const gridSlugs = Array.from(new Set([PLAN_SERVER, ...(options?.extraServers ?? [])]));
+  await page.route("**/api/grid/host", (route) =>
+    route.fulfill({
+      json: {
+        store_state: "ok",
+        host: {
+          schema_version: 1,
+          rev: gridSlugs.length,
+          updated_at: "2026-12-29T00:00:00Z",
+          workspace_order: gridSlugs.map((s) => `ws_${s}`),
+          workspaces: {},
+        },
+        workspaces: gridSlugs.map((s) => ({
+          id: `ws_${s}`,
+          slug: s,
+          name: s,
+          mux_id: `ws_${s}`,
+          store_state: "ok",
+          tab_count: 1,
+          mux_running: false,
+        })),
+      },
+    }),
+  );
+  await page.route("**/api/grid/workspaces/*/closed", (route) =>
+    route.fulfill({ json: { entries: [] } }),
+  );
+  await page.route("**/api/grid/workspaces/*", (route) => {
+    const seg = new URL(route.request().url()).pathname.split("/").pop() ?? PLAN_SERVER;
+    const slug = seg.startsWith("ws_") ? seg.slice(3) : seg;
+    const wsId = `ws_${slug}`;
+    return route.fulfill({
+      json: {
+        store_state: "ok",
+        workspace: {
+          schema_version: 1,
+          rev: 1,
+          updated_at: "2026-12-29T00:00:00Z",
+          id: wsId,
+          slug,
+          name: slug,
+          mux_id: wsId,
+          tab_order: ["tab_1"],
+          tabs: {
+            tab_1: {
+              id: "tab_1",
+              title: "home-win",
+              focused_stack_id: "stk_1",
+              layout: {
+                type: "stack",
+                id: "stk_1",
+                active_surface_id: "sfc_1",
+                surface_ids: ["sfc_1"],
+              },
+            },
+          },
+          surfaces: {
+            sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: "home-win" },
+          },
+          resources: {
+            res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } },
+          },
+        },
+        surfaces: {
+          sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" },
+        },
+        daemons: { [wsId]: { mux_id: wsId, reachable: false } },
+      },
+    });
+  });
   await page.route("**/api/servers", (route) =>
     route.fulfill({ json: serverNames.map((name) => ({ name, sessionCount: 1 })) }),
   );

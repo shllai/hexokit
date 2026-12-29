@@ -1,34 +1,23 @@
 import type { TerminalToolbar } from "@/contexts/top-bar-slot-context";
-import { TerminalHeading, type TerminalHeadingRename } from "./minimal-terminal";
 import { createPortal } from "react-dom";
 import { useCallback, useState, useRef, useEffect, useLayoutEffect, type ReactNode, type RefObject } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
-import { BreadcrumbDropdown } from "@/components/breadcrumb-dropdown";
+import { useRouter } from "@tanstack/react-router";
 import { GridBrandBadge, LogoSpinner, useBrandLogoSweep } from "@/components/logo-spinner";
 import { useChromeState, useChromeDispatch, TERMINAL_FONT_BOUNDS } from "@/contexts/chrome-context";
 import { useOptionalInstanceAccent } from "@/contexts/instance-accent-context";
 import { STAGE_COLUMN_GAP_PX, STAGE_PADDING_PX } from "@/components/shell/shell";
-import { useOptimisticAction } from "@/hooks/use-optimistic-action";
-import { useSplitPane } from "@/hooks/use-split-pane";
-import { useToast } from "@/components/toast";
 import { useUpdateClick, updateWatchAriaLabel, updateWatchTipLabel } from "@/hooks/use-update-click";
 import { useUpdateNotification } from "@/contexts/session-context";
 import { updateChipToolSummary } from "@/lib/palette/update";
-import { closePane } from "@/api/client";
-import { useWindowRename } from "@/hooks/use-window-rename";
-import { finalizeSafeName, toSafeWindowName } from "@/lib/names";
 import { prefersReducedMotion } from "@/lib/motion";
 import { isShell } from "@/lib/shell";
 import { computeVisibleHostSquares, isSelfHost } from "@/lib/shell-strip";
 import { HostSquares } from "@/components/desktop-shell/host-squares";
 import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { Tip, TipGroup } from "@/components/tip";
-import { OpenButton, OpenMenuRows } from "@/components/open-button";
 import { NewSplitButton } from "@/components/new-split-button";
 import { usePaletteActionsApi } from "@/contexts/palette-actions-context";
 import { newSplitPrimary, nextHeadRung, type HeadRung } from "@/lib/new-split";
-import { useOpenTargets } from "@/hooks/use-open-targets";
-import { activePaneCwd, buildOpenTargets } from "@/lib/open-in-app";
 import {
   TopBarOverflowMenu,
   HelpMenuRow,
@@ -40,56 +29,35 @@ import {
   type MenuGroup,
 } from "@/components/top-bar-overflow-menu";
 import { controlClass } from "@/components/control";
-import { VERB_BUTTON_CLASS } from "@/components/pane-segment";
 import { RestartDialog } from "@/components/restart-dialog";
 import {
-  MENU_ROW_CHECK_MARK,
   MENU_ROW_KBD_CLASS,
   POPOVER_SHELL,
 } from "@/components/controls";
-import { GearIcon, HeadsetIcon } from "@/components/sidebar/icons";
+import { GearIcon } from "@/components/sidebar/icons";
 import { useAnnouncements } from "@/contexts/announcements-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import {
-  SplitVerticalGlyph,
-  SplitHorizontalGlyph,
-  ClosePaneGlyph,
   RefreshGlyph,
-  FixedWidthGlyph,
   TerminalFontGlyph,
   MagnifierPlusGlyph,
   SparklesGlyph,
-  LinkGlyph,
-  CheckGlyph,
 } from "@/components/top-bar-icons";
-import { useTabLinkContext } from "@/hooks/use-tab-link-context";
-import { buildCanonicalTabUrl } from "@/lib/tab-ref";
-import { copyToClipboard } from "@/lib/clipboard";
-import { LayoutChip, LayoutMenuRows } from "@/components/layout-chip";
 import { PlanMenuRow, PlanPill } from "@/components/plan-clear-queue/plan-pill";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { QuakeLauncher, QuakeLauncherFocusCapture } from "@/components/quake-launcher";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { computeFit, orderForFit, type FitItem } from "@/lib/top-bar-overflow";
-import type { GuiPaletteAction } from "@/lib/palette/gui";
-import type { GuiQuality } from "@/lib/gui-posture";
-import { GuiToolbarMobileOverflow } from "@/components/gui-toolbar";
-import { deriveCrumbsCollapsed } from "@/lib/crumb-collapse";
 import { ModifierHintBadge } from "@/components/modifier-hint-badge";
-import { useKeybindings } from "@/hooks/use-keybindings";
 import { useAppZoom } from "@/hooks/use-app-zoom";
 import { useActionChord } from "@/hooks/use-action-chord";
 import { useModifierHint } from "@/hooks/use-modifier-hints";
 import { useOccludes } from "@/hooks/use-occludes";
-import { formatCombo } from "@/lib/keybindings";
-import type { Layout, SurfaceKind, TemplateName } from "@/lib/surface-layout";
-import { applyTemplate, SURFACE_GLYPH, SURFACE_LABEL } from "@/lib/surface-layout";
 import type { ProjectSession, WindowInfo } from "@/types";
-import type { BreadcrumbDropdownItem } from "@/contexts/chrome-context";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
-export type TopBarMode = "terminal" | "server" | "host" | "plan" | "workspace";
+export type TopBarMode = "host" | "plan" | "workspace";
 
 /**
  * A right-cluster control's registry entry (260715-h1ck). Order in the registry
@@ -159,25 +127,10 @@ type TopBarProps = {
   toolSlot?: HTMLDivElement | null;
   /**
    * Mode controls the breadcrumb / informational region and the center page
-   * heading. The center cell carries a universal `PageType: name` heading in
-   * EVERY mode (260704-pr0p); the left breadcrumb always ends at the PARENT
-   * (move-don't-copy — the leaf is the centered heading, never duplicated):
-   * - `terminal` (default, `/$server/$window`) — left: brand + hamburger +
-   *   server link + session dropdown (ends at session). Center: `Terminal:
-   *   <window>` editable heading + ▾ window switcher.
-   * - `server` (`/$server` with no window, the tmux Server) — left: brand +
-   *   hamburger (ends at the parent = home). Center: `tmux Server: <server>`
-   *   display heading (the server leaf moved here from the left breadcrumb).
-   * - `host` (`/`, the Server List home) — brand crumb ONLY (left). Center:
-   *   the solo `Host` word. No hamburger
-   *   (the Host page has no sidebar), no terminal-font control, no split/close
-   *   buttons, no fixed-width button (terminal-only since 260704-9o7k). The L3
-   *   always-block (Refresh · Settings gear, plus UpdateChip when qualifying)
-   *   still renders; the connection dot left the bar for the sidebar footer in
-   *   260724-6j1v (the Host page, having no sidebar, shows no dot).
-   *   Session/server-dependent props are passed
-   *   empty (`sessions=[]`, `currentSession=null`, `currentWindow=null`,
-   *   `sessionName=""`, `server=""`, no-op callbacks).
+   * heading:
+   * - `host` (`/` and Not Found) — left: brand crumb. Center: solo `Host`.
+   * - `workspace` (`/workspace*`) — left: brand crumb. Center: `Workspace: <name>` or active tab heading.
+   * - `plan` (`/plan/$id`) — left: brand crumb. Center: `Plan: <name>`.
    */
   mode?: TopBarMode;
   sessions: ProjectSession[];
@@ -189,75 +142,10 @@ type TopBarProps = {
   server: string;
   onNavigate: (windowId: string) => void;
   onToggleSidebar: () => void;
-  /** Terminal-mode surface-toggle group: the tile surfaces the current window
-   *  offers (`tty` first) plus a mode discriminant — TOGGLE (desktop: the OPEN
-   *  tiles + the shared toggle mutation — rendered as a bordered sub-group at
-   *  the right cluster's L1 head, the retired right rail's toggles relocated)
-   *  or SWITCH (mobile: the VISIBLE tile + the switch-to-tile verb — radio
-   *  semantics, pinned in-bar, no overflow-menu rows). Absent → no group
-   *  rendered. */
-  surfaceToggles?:
-    | {
-        mode: "toggle";
-        available: SurfaceKind[];
-        open: SurfaceKind[];
-        onToggle: (surface: SurfaceKind) => void;
-        /** The size-floor add gate (replaces the retired 3-tile count cap):
-         *  false ⇒ no further split fits the floor and the unlit buttons
-         *  render disabled instead of no-oping silently. */
-        canAdd: boolean;
-        /** Per-surface "away" predicate: the surface's slot is live in
-         *  another tab (the route window's `awayIn`) — the button carries an
-         *  away marker. Absent → no markers (legacy). */
-        away?: (surface: SurfaceKind) => boolean;
-        /** Per-surface "popped" predicate: the surface's close-target leaf is
-         *  popped out for this viewer — the button carries a popped marker
-         *  (`surface-popped-<surface>`) and the `<Label> — popped out`
-         *  tooltip. Absent → no markers (legacy). */
-        popped?: (surface: SurfaceKind) => boolean;
-        /** Per-surface corner-dot predicate (260821-zqlq): the dot means
-         *  "has content" for web (`hasWebUrl`); every other surface stays
-         *  always-on. Absent → the dot renders unconditionally (legacy). */
-        showDot?: (surface: SurfaceKind) => boolean;
-      }
-    | {
-        mode: "switch";
-        available: SurfaceKind[];
-        active: SurfaceKind;
-        onSwitch: (surface: SurfaceKind) => void;
-        /** Per-surface disabled predicate (switch mode): a not-open surface
-         *  whose growth breaks the size floor renders disabled instead of
-         *  no-oping silently — the toggle mode's canAdd affordance. */
-        disabled?: (surface: SurfaceKind) => boolean;
-        /** Same contract as the toggle-mode `showDot`. */
-        showDot?: (surface: SurfaceKind) => boolean;
-      };
-  /** The gui header fold's mobile bottom rung: the `⚙` panel block pinned
-   *  beside the mobile switch group, rendered only when switch mode shows the
-   *  gui surface (the gate is at the render site). Carries the palette list
-   *  the panel mirrors by row id and the `rk-gui-toolbar` open state. */
-  guiToolbar?: {
-    actions: GuiPaletteAction[];
-    quality: GuiQuality;
-    visible: boolean;
-    onVisibleChange: (visible: boolean) => void;
-  };
   /** Plan-mode metadata. Required when `mode === "plan"`. */
   planId?: string;
   planName?: string;
   onRefreshPlan?: () => void;
-  /** Surface-layout machinery (260812-ab5v R9), registered by AppShell on the
-   *  terminal route via the slot context: the RESOLVED layout + the shared
-   *  user-mutation path (`applyLayout`). Feed the L1 ▦ Layout chip (template
-   *  popover, current template marked, direct jump). Absent → no chip, no menu
-   *  rows. */
-  layout?: Layout;
-  onApplyLayout?: (next: Layout) => void;
-  /** While true (this viewer has a tile popped out) the ▦ template cycle
-   *  renders disabled — chip, chord, and menu rows (spec surface-layout.md §
-   *  Verbs → Pop out: a template resolved on the reduced render would drop
-   *  the popped leaf from the shared layout). */
-  layoutTemplatesDisabled?: boolean;
 };
 
 function HamburgerIcon({ isOpen }: { isOpen: boolean }) {
@@ -512,22 +400,7 @@ function SidebarHead({
 }
 
 /**
- * Breadcrumb separator `›` (U+203A) — the established palette-label convention
- * (`<session> › <name>`), replacing the old `/` separator. Decorative, so it is
- * `aria-hidden`; the crumb hierarchy is conveyed by position and each crumb's
- * own role/`aria-current`.
- */
-function BreadcrumbSeparator() {
-  return (
-    <span className="text-text-secondary select-none shrink-0" aria-hidden="true">
-      {"›"}
-    </span>
-  );
-}
-
-/**
- * Crumb box — the bordered-chip styling shared by every breadcrumb crumb
- * (brand, server, session). The box is crumb STYLING, not a clickability cue:
+ * Crumb box — the bordered-chip styling shared by the brand crumb.
  * the interactive link crumbs (brand, server) add hover treatment on top
  * (LINK_CRUMB_CLASS), while the session crumb (260813-kvk7) is a static chip —
  * a session has no route of its own, so it carries the box with NO hover
@@ -630,262 +503,25 @@ function HistoryNav({ alwaysShow = false }: { alwaysShow?: boolean }) {
   );
 }
 
-type SurfaceToggles = NonNullable<TopBarProps["surfaceToggles"]>;
-/** The desktop toggle-mode arm — the menu rows exist only in that mode. */
-type SurfaceTogglesToggle = Extract<SurfaceToggles, { mode: "toggle" }>;
-
-/**
- * Surface-toggle group — the retired right rail's open-tile toggles relocated
- * into the right cluster as ONE bordered sub-group (with a trailing divider),
- * terminal route only. Two modes share the button grammar — one Tip-wrapped
- * button per available surface, in `availableTiles`' shortcut order (⌘1 tty /
- * ⌘2 code / ⌘3 web),
- * glyphs from `SURFACE_GLYPH`, LIT (`aria-pressed`, accent-green text on a
- * green wash), the corner dot driven by the
- * caller's per-surface `showDot` predicate (web = has-content; others
- * always-on), and the live-elsewhere markers: an away marker (amber ↩,
- * top-left) when the caller's `away` predicate says the surface's slot is
- * live in another tab, a popped marker (amber ↗, bottom-left) when the
- * caller's `popped` predicate says the surface's close-target leaf is popped
- * out for this viewer:
- *
- * - TOGGLE (desktop): lit = an open tile; while the caller's floor-derived
- *   `canAdd` is false the unlit buttons render DISABLED with a "No room for
- *   another tile" tooltip — except a POPPED surface, whose toggle reveals or
- *   hides the placeholder (never an add) and so stays actionable at the floor
- *   (Tip wraps a span so the disabled button still
- *   tips — disabled controls swallow pointer events). Clicking routes through
- *   the caller's shared `togglePanel` mutation semantics (unlit →
- *   `addSurface`, lit → `closeSurface`, closing the last tile is a null no-op
- *   there).
- * - SWITCH (mobile): RADIO semantics — lit = the VISIBLE tile (exactly one);
- *   tapping an unlit button runs the caller's switch-to-tile verb, tapping the
- *   lit one is a no-op. The floor-disabled state rides the caller's
- *   per-surface `disabled` predicate.
- *
- * Buttons are flush segments inside the group's neutral border. Non-first
- * segments carry a neutral divider, only the outer corners round, and the
- * wash-only latch changes no border geometry when state flips.
- */
-function SurfaceToggleGroup({ toggles }: { toggles: SurfaceToggles }) {
-  // The add gate is the per-viewport size floor (the caller's `canAdd`), no
-  // longer a tile count. Toggle mode reads the shared flag; switch mode asks
-  // the caller's per-surface predicate.
-  const full = toggles.mode === "toggle" && !toggles.canAdd;
-  const shown = toggles.available;
-  const surfaceChords: Record<SurfaceKind, string | undefined> = {
-    tty: useActionChord("tty-toggle"),
-    code: useActionChord("code-toggle"),
-    web: useActionChord("web-toggle"),
-    gui: useActionChord("gui-toggle"),
-  };
-  const surfaceHints: Record<SurfaceKind, string | null> = {
-    tty: useModifierHint("tty-toggle"),
-    code: useModifierHint("code-toggle"),
-    web: useModifierHint("web-toggle"),
-    gui: useModifierHint("gui-toggle"),
-  };
-  return (
-    <span data-testid="surface-toggles" className="flex items-center gap-1.5">
-      <span
-        className={`flex items-center rounded border border-border ${controlClass({ variant: "icon", box: "height", glint: false })}`}
-      >
-        {shown.map((surface, index) => {
-          const pressed =
-            toggles.mode === "toggle"
-              ? toggles.open.includes(surface)
-              : toggles.active === surface;
-          const away =
-            toggles.mode === "toggle" && (toggles.away?.(surface) ?? false);
-          const popped =
-            toggles.mode === "toggle" && (toggles.popped?.(surface) ?? false);
-          // The floor gate exempts a popped surface: its toggle reveals/hides
-          // the placeholder — it never adds a tile or writes the layout.
-          const disabled =
-            !pressed &&
-            !popped &&
-            (toggles.mode === "toggle"
-              ? full
-              : (toggles.disabled?.(surface) ?? false));
-          const label = SURFACE_LABEL[surface];
-          return (
-            <Tip
-              key={surface}
-              label={
-                disabled
-                  ? "No room for another tile"
-                  : popped
-                    ? `${label} — popped out`
-                    : away
-                      ? `${label} — in another tab`
-                      : label
-              }
-              kbd={disabled ? undefined : surfaceChords[surface]}
-            >
-              {/* The span wrapper keeps the tooltip alive on the DISABLED button
-                  (disabled controls swallow the pointer events Tip listens for). */}
-              <span className="inline-flex">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (toggles.mode === "toggle") {
-                      toggles.onToggle(surface);
-                    } else if (!pressed) {
-                      toggles.onSwitch(surface);
-                    }
-                  }}
-                  disabled={disabled}
-                  aria-pressed={pressed}
-                  aria-label={`${label} tile`}
-                  className={`rk-glint relative w-[26px] flex items-center justify-center text-[11px] font-mono transition-colors focus-visible:outline-2 focus-visible:outline-accent-green disabled:opacity-40 disabled:cursor-not-allowed ${index > 0 ? "border-l border-border" : ""} ${index === 0 ? "rounded-l-[3px]" : ""} ${index === shown.length - 1 ? "rounded-r-[3px]" : ""} ${controlClass({ variant: "segment", flush: true, pressed, rest: "text-text-secondary hover:text-text-primary" })}`}
-                >
-                  <span aria-hidden="true">{SURFACE_GLYPH[surface]}</span>
-                  {!disabled && <ModifierHintBadge label={surfaceHints[surface]} />}
-                  {/* Away marker: the surface's slot is live in another tab.
-                      The corner dot's top-right stays the content channel. */}
-                  {away && (
-                    <span
-                      aria-hidden="true"
-                      data-testid={`surface-away-${surface}`}
-                      className="absolute top-0 left-0.5 text-[9px] leading-none text-signal-yellow"
-                    >
-                      ↩
-                    </span>
-                  )}
-                  {/* Popped marker: the surface's close-target leaf is popped
-                      out for this viewer (the away marker's bottom-left
-                      sibling corner). */}
-                  {popped && (
-                    <span
-                      aria-hidden="true"
-                      data-testid={`surface-popped-${surface}`}
-                      className="absolute bottom-0 left-0.5 text-[9px] leading-none text-signal-yellow"
-                    >
-                      ↗
-                    </span>
-                  )}
-                  {/* Availability/content dot — a collapsed tile may hide
-                      content, never state that wants a human. The caller's
-                      per-surface predicate decides (web = hasWebUrl, others
-                      always-on); absent, the dot renders unconditionally. */}
-                  {(toggles.showDot?.(surface) ?? true) && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-0.5 right-0.5 w-1 h-1 rounded-full bg-accent-green"
-                    />
-                  )}
-                </button>
-              </span>
-            </Tip>
-          );
-        })}
-      </span>
-      <span aria-hidden="true" className="w-px h-4 bg-border" />
-    </span>
-  );
-}
-
 /** Sentinel running version for local builds — hides the Restart HexoKit… row
  *  (same local-const pattern as lib/palette/update.ts). */
 const DEV_VERSION = "dev";
-
-/**
- * The group's overflow-menu form (Tiles section): one `menuitemcheckbox` row
- * per shown surface — checked = tile open (the one checked treatment: primary
- * ink + trailing green ✓ on `aria-checked`), leading `SURFACE_GLYPH` glyph (the
- * leading-glyph parity rule), a muted "away"/"popped" suffix when the caller
- * marks the surface away/popped, floor-disabled like the bar buttons (with
- * the same popped-surface exemption). Clicking
- * a row runs the same shared toggle mutation as the bar group.
- */
-function SurfaceToggleMenuRows({ toggles }: { toggles: SurfaceTogglesToggle }) {
-  const full = !toggles.canAdd;
-  const shown = toggles.available;
-  return (
-    <>
-      {shown.map((surface) => {
-        const isOpen = toggles.open.includes(surface);
-        const away = toggles.away?.(surface) ?? false;
-        const popped = toggles.popped?.(surface) ?? false;
-        // The floor gate exempts a popped surface — its toggle reveals/hides
-        // the placeholder, never an add.
-        const disabled = !isOpen && full && !popped;
-        return (
-          <button
-            key={surface}
-            type="button"
-            role="menuitemcheckbox"
-            tabIndex={-1}
-            aria-checked={isOpen}
-            disabled={disabled}
-            aria-label={`${SURFACE_LABEL[surface]} tile`}
-            onClick={() => toggles.onToggle(surface)}
-            className={controlClass({ variant: "menu-row", pressed: isOpen })}
-          >
-            <span aria-hidden="true" className="font-mono text-[11px]">
-              {SURFACE_GLYPH[surface]}
-            </span>
-            <span className="flex-1">{`${SURFACE_LABEL[surface]} tile`}</span>
-            {away && (
-              <span
-                data-testid={`surface-away-${surface}`}
-                className="text-[10px] text-signal-yellow"
-              >
-                away
-              </span>
-            )}
-            {popped && (
-              <span
-                data-testid={`surface-popped-${surface}`}
-                className="text-[10px] text-signal-yellow"
-              >
-                popped
-              </span>
-            )}
-            {isOpen && (
-              <span aria-hidden="true" className={MENU_ROW_CHECK_MARK}>
-                ✓
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </>
-  );
-}
 
 export function TopBar({
   terminalToolbar,
   leftSlot,
   toolSlot,
-  mode = "terminal",
-  currentSession,
+  mode = "host",
   currentWindow,
   sessionName,
   windowName,
   sidebarOpen,
   server,
-  onNavigate,
   onToggleSidebar,
-  surfaceToggles,
-  guiToolbar,
   planId,
   planName,
   onRefreshPlan,
-  layout,
-  onApplyLayout,
-  layoutTemplatesDisabled = false,
 }: TopBarProps) {
-  // The ▦ chip emits a template NAME; the jump rebuilds the template's tree
-  // from the current slot order and rides the one mutation path (R16/R3).
-  const applyLayoutTemplate = useCallback(
-    (name: TemplateName) => {
-      if (!layout || !onApplyLayout) return;
-      const next = applyTemplate(layout, name);
-      if (next) onApplyLayout(next);
-    },
-    [layout, onApplyLayout],
-  );
   // `showChip` tells us whether the UpdateChip WOULD render in the bar (a
   // qualifying, undismissed, non-dev update). When it does but the chip's
   // registry entry is overflowed into the menu, the version row becomes the
@@ -903,45 +539,17 @@ export function TopBar({
   // anchor so hovering the wordmark also plays it, like the glitch.
   const brandSweep = useBrandLogoSweep();
 
-  // Breadcrumb hrefs use the 2-segment route shape /$server/$window — the
-  // window id (@N) is the only identity in the URL. Selecting a window jumps
-  // to it directly; the owning session is derived from the snapshot.
-  const windowItems: BreadcrumbDropdownItem[] = (currentSession?.windows ?? []).map(
-    (w) => ({
-      label: w.name,
-      href: `/${encodeURIComponent(server)}/${encodeURIComponent(w.windowId)}`,
-      current: currentWindow ? w.windowId === currentWindow.windowId : false,
-      ...(w.role === "operator" ? { icon: <HeadsetIcon /> } : {}),
-    }),
-  );
-
-  const handleDropdownNavigate = useCallback(
-    (href: string) => {
-      // Parse href "/server/windowId" — the window segment is the tmux window
-      // ID (@N), a string (no numeric coercion). Identity is window-id only.
-      const parts = href.replace(/^\//, "").split("/");
-      if (parts.length >= 2) {
-        const windowId = decodeURIComponent(parts[1]);
-        if (windowId) {
-          onNavigate(windowId);
-        }
-      }
-    },
-    [onNavigate],
-  );
-
   // Hamburger animation is driven by `sidebarOpen` alone — both desktop
   // (grid column) and mobile (overlay) collapse to the same boolean state.
   const twoRowDesktop = !isMobile && (leftSlot !== undefined || toolSlot !== undefined);
-  const showAgentTab = mode === "terminal" && !!terminalToolbar && !!currentWindow && !isMobile;
   const showWorkspaceTab = mode === "workspace" && !!terminalToolbar && !!windowName && !isMobile;
-  const paneActions = (showAgentTab || showWorkspaceTab) ? terminalToolbar.paneActions : undefined;
+  const paneActions = showWorkspaceTab ? terminalToolbar.paneActions : undefined;
   const hamburgerOpen = sidebarOpen;
   const sidebarChord = useActionChord("sidebar-toggle");
   const sidebarHint = useModifierHint("sidebar-toggle");
 
-  // Every mode (host / server / terminal / board) mounts inside Shell with a
-  // sidebar, so the toggle stays continuous across all routes.
+  // Every mode (host / workspace / plan) mounts inside Shell with a sidebar,
+  // so the toggle stays continuous across all routes.
   const hasSidebar = true;
   const { sidebarWidth } = useChromeState();
   const headTrack = sidebarWidth + STAGE_PADDING_PX + STAGE_COLUMN_GAP_PX;
@@ -973,137 +581,11 @@ export function TopBar({
     (target === "head" ? headToggleRef : clusterToggleRef).current?.focus();
   }, [headShown, twoRowDesktop]);
 
-  // Move-don't-copy (260704-pr0p): the left breadcrumb always ends at the
-  // PARENT; the current-page leaf is the centered heading. So the server crumb
-  // renders in the left nav ONLY as a link back to the tmux Server on the
-  // terminal route (parent = the tmux Server) — on the server route the server name is
-  // the leaf and moves to the center heading, leaving the left breadcrumb at
-  // brand + hamburger. The Host page and board have no left server crumb.
-  const showServerCrumb = mode === "terminal" && !!server;
-  // The `›` before the first crumb belongs to the brand root crumb; with the
-  // brand in the sidebar head the nav's first crumb has nothing to its left.
-  const rootSeparator = !headShown;
-  // The session crumb follows the server crumb when there is one, else it is
-  // the nav's first crumb.
-  const sessionSeparator = showServerCrumb || rootSeparator;
-  const serverHref = `/${encodeURIComponent(server)}`;
-  const navigate = useNavigate();
-
-  // Crumb collapse rung — the degradation-ladder step BETWEEN truncation and
-  // the breakpoint hides: when the server+session crumbs would truncate below
-  // their minimum useful width (6ch of content, lib/crumb-collapse.ts), both
-  // collapse into a single `… ▾` crumb (one BreadcrumbDropdown carrying both
-  // levels). The measurement mirrors the right cell's fit machinery: a
-  // ResizeObserver + a hidden probe row rendering the crumbs' min-useful form
-  // (real text at `max-w-[6ch]`), so the threshold is measured from the real
-  // names, never hardcoded. The crumbs' section wrapper is `flex-1 min-w-0`
-  // (below) so its clientWidth IS the available space in BOTH states — a
-  // content-sized wrapper would shrink to the tiny collapsed trigger and lose
-  // the expand-back signal. deriveCrumbsCollapsed owns the decision, incl. the
-  // expand-edge hysteresis that stops boundary flapping.
-  const crumbSectionRef = useRef<HTMLDivElement>(null);
-  const crumbProbeRef = useRef<HTMLDivElement>(null);
-  const [crumbsCollapsed, setCrumbsCollapsed] = useState(false);
-  const hasCollapsibleCrumbs = showServerCrumb || !!sessionName;
-
-  useLayoutEffect(() => {
-    const section = crumbSectionRef.current;
-    const probe = crumbProbeRef.current;
-    if (!section || !probe) return;
-    const measure = () => {
-      setCrumbsCollapsed((prev) =>
-        deriveCrumbsCollapsed(section.clientWidth, probe.scrollWidth, prev),
-      );
-    };
-    measure();
-    // Observe BOTH: the section tracks the available space (grid-driven), the
-    // probe tracks the threshold (name-length-driven) — a rename can change
-    // the required width without resizing the section.
-    const ro = new ResizeObserver(measure);
-    ro.observe(section);
-    ro.observe(probe);
-    return () => ro.disconnect();
-  }, [hasCollapsibleCrumbs, mode, server, sessionName, showAgentTab]);
-
-  // The collapsed crumb's two levels: the server (link crumb, → its tmux
-  // Server route) and the session (a static chip when expanded — it has no
-  // route of its own — so in the menu it points at the current window's
-  // route, marked current). No `+ New Session` action: session creation
-  // lives in the palette (`Session: Create`) and the sidebar server-header
-  // `+`, not the top bar.
-  const collapsedCrumbItems: BreadcrumbDropdownItem[] = [];
-  if (hasCollapsibleCrumbs) {
-    if (showServerCrumb) {
-      collapsedCrumbItems.push({ label: server, href: serverHref });
-    }
-    if (sessionName) {
-      collapsedCrumbItems.push({
-        label: sessionName,
-        href: currentWindow
-          ? `/${encodeURIComponent(server)}/${encodeURIComponent(currentWindow.windowId)}`
-          : serverHref,
-        current: true,
-      });
-    }
-  }
-
-  // Collapsed-menu navigation: 2-segment hrefs are window routes and ride the
-  // existing same-session seam; the 1-segment server href navigates SPA-side.
-  const handleCollapsedNavigate = useCallback(
-    (href: string) => {
-      const parts = href.replace(/^\//, "").split("/");
-      if (parts.length >= 2 && parts[1]) {
-        handleDropdownNavigate(href);
-        return;
-      }
-      navigate({ to: "/$server", params: { server: decodeURIComponent(parts[0]) } });
-    },
-    [handleDropdownNavigate, navigate],
-  );
-
-  // Open-in-App data (260722-6d0f): sshHost/sshUser + host-app registry,
-  // fetched once per page load via the module-cached hook (enabled only where
-  // the control can render — the Terminal route). The target list composes
-  // the local/remote branch + deeplink-host resolution chain (the ssh_host
-  // setting verbatim, else derived `user@location.hostname` when remote — 260722-fc3b)
-  // + section-visibility rules in `lib/open-in-app.ts`; the folder is the
-  // current window's active-pane cwd. Zero targets (local + empty registry,
-  // or a pathless window) hides the entry entirely.
-  const openCtx = useOpenTargets(mode === "terminal");
-  const openPath = mode === "terminal" ? activePaneCwd(currentWindow) : "";
-  const openTargets =
-    mode === "terminal"
-      ? buildOpenTargets({
-          hostname: window.location.hostname,
-          sshHost: openCtx.sshHost,
-          sshUser: openCtx.sshUser,
-          hostApps: openCtx.hostApps,
-          path: openPath,
-        })
-      : [];
-
   // ── Right-cluster overflow registry (260715-h1ck) ──────────────────────────
-  //
-  // The ordered registry replaces the hardcoded right-cluster JSX. It is the
-  // SINGLE source that drives both the bar (first N candidates render as icon
-  // buttons) and the overflow menu (the rest render as rows) — so bar↔menu can
-  // never drift. Order encodes drop priority: L1 first, then L2, then L3, and
-  // within a tier leftmost drops first (overflow consumes FROM THE FRONT). Only
-  // the trailing chevron and `pinned` entries are EXEMPT (never overflow) and
-  // render outside the fit candidate list. As of 260731-oiho THREE entries are `menuOnly` (the n2n4
-  // mechanism — never in-bar, rows always in the menu): the demoted
-  // fixed-width, terminal-font (Aa), and
-  // close-pane/Kill (sticky per-device preferences + the destructive ✕ that
-  // sat one slot from Refresh). The terminal-mode bar end state is
-  // surface toggles · Open · ▦ Layout · Refresh · Gear · chevron (+ UpdateChip when a qualifying
-  // update exists) — the split chip demoted to `menuOnly` in terminal mode in
-  // 260813-w1lf (pane verbs moved to the tty tile header). Each entry gates on `modes` (the current mode must be listed) and
-  // an optional `hidden` predicate (renders nowhere); `menuGroup` names its
-  // chevron-menu section (Tiles / View / Window / App).
   const rightItems: RegistryEntry[] = [
     {
       id: "plan",
-      modes: ["terminal", "server", "plan", "workspace"],
+      modes: ["plan", "workspace"],
       menuGroup: "app",
       hidden: !planBound,
       dropLast: true,
@@ -1115,7 +597,7 @@ export function TopBar({
     },
     {
       id: "new-split",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuGroup: "window",
       hidden: !twoRowDesktop,
       pinned: twoRowDesktop,
@@ -1129,9 +611,9 @@ export function TopBar({
     },
     {
       id: "quake-terminal",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuGroup: "app",
-      menuOnly: isMobile || twoRowDesktop || showAgentTab || showWorkspaceTab,
+      menuOnly: isMobile || twoRowDesktop || showWorkspaceTab,
       dropLast: true,
       dividerAfter: true,
       barRender: (probe) => (
@@ -1144,166 +626,25 @@ export function TopBar({
         <QuakeTerminalMenuRow routeServer={server || null} routeWindow={currentWindow?.windowId ?? null} />
       ),
     },
-    // Surface-toggle group — terminal-only, right after the operator
-    // launcher (leftmost in the bar after it) and `dropLast`: it is the cluster's most
-    // important control, so it overflows only after every other fit
-    // candidate has. The retired right rail's open-tile toggles relocated as
-    // ONE bordered sub-group. One entry (not
-    // three) so the probe measures the whole group once and the bar/menu
-    // renderings share one slot-data source. Overflowed, it renders one
-    // checkbox row per shown surface under the Tiles menu section. Hidden
-    // until AppShell registers the slot (or off the window route).
-    //
-    // Mobile (switch mode) inverts both rules: the group is the primary
-    // mobile tile-switch affordance, so it is PINNED in-bar (exempt from the
-    // fit pipeline — other chips drop first) and registers NO menu rows (the
-    // add-a-tile checkbox path never exists on mobile — switch mode's
-    // SurfaceToggleMenuRows absence is deliberate, not an omission).
-    {
-      id: "surface-toggles",
-      modes: ["terminal"],
-      menuGroup: "tiles",
-      hidden: !(mode === "terminal" && currentWindow && surfaceToggles),
-      pinned: surfaceToggles?.mode === "switch",
-      dropLast: true,
-      barRender: () =>
-        surfaceToggles ? <SurfaceToggleGroup toggles={surfaceToggles} /> : null,
-      menuRender: () =>
-        surfaceToggles?.mode === "toggle" ? (
-          <SurfaceToggleMenuRows toggles={surfaceToggles} />
-        ) : null,
-    },
-    // Open-in-App split-button (260722-6d0f) — terminal-only, immediately
-    // after the surface-toggles head so it yields to overflow BEFORE any other
-    // L1 (keeping the documented L1→L2→L3 pyramid sweep intact). Hidden
-    // when the window is absent or zero targets are available (no sshHost +
-    // empty host registry — the common default deployment). When overflowed it
-    // renders per-target `Open: …` rows (OpenMenuRows).
-    {
-      id: "open",
-      modes: ["terminal"],
-      menuGroup: "window",
-      hidden: !(mode === "terminal" && currentWindow && openTargets.length > 0),
-      barRender: () => <OpenButton targets={openTargets} server={server} path={openPath} sshHost={openCtx.sshHost} />,
-      menuRender: () => <OpenMenuRows targets={openTargets} server={server} path={openPath} sshHost={openCtx.sshHost} />,
-    },
-    // L1 — the ONE merged split control (260731-oiho): the two
-    // per-direction SplitButtons collapsed into a single split-button chip —
-    // primary click = split horizontal (side-by-side, the default), a small ▾
-    // affordance opens the direction menu (the OpenButton pattern). The
-    // overflow menu keeps BOTH directions as one-action-per-row rows,
-    // default (horizontal) first.
-    // Terminal mode demotes it to `menuOnly` (260813-w1lf): pane verbs moved
-    // to the tty tile header's pane segment, so the split chip no longer
-    // renders in the bar in terminal mode — the menu rows stay as the mobile
-    // path + fallback.
-    {
-      id: "split",
-      modes: ["terminal"],
-      menuGroup: "window",
-      hidden: showAgentTab || !currentWindow,
-      menuOnly: true,
-      barRender: () =>
-        currentWindow ? (
-          <SplitControl server={server} windowId={currentWindow.windowId} cwd={currentWindow.worktreePath} />
-        ) : null,
-      menuRender: () =>
-        currentWindow ? (
-          <>
-            <SplitMenuRow horizontal server={server} windowId={currentWindow.windowId} cwd={currentWindow.worktreePath} />
-            <SplitMenuRow server={server} windowId={currentWindow.windowId} cwd={currentWindow.worktreePath} />
-          </>
-        ) : null,
-    },
-    // ▦ Layout chip — terminal-only, L1 tier. Hidden on desktop terminal
-    // (`showAgentTab`), where solo Layout: Single is redundant and split mode
-    // surfaces LayoutChip directly in Row 2.
-    {
-      id: "layout",
-      modes: ["terminal"],
-      menuGroup: "view",
-      hidden: showAgentTab || !(mode === "terminal" && currentWindow && layout && onApplyLayout),
-      barRender: () =>
-        layout && onApplyLayout ? (
-          <LayoutChip layout={layout} onApply={applyLayoutTemplate} disabled={layoutTemplatesDisabled} />
-        ) : null,
-      menuRender: () =>
-        layout && onApplyLayout ? (
-          <LayoutMenuRows layout={layout} onApply={applyLayoutTemplate} disabled={layoutTemplatesDisabled} />
-        ) : null,
-    },
-    // Fixed-width toggle — MENU-ONLY as of 260731-oiho: a sticky per-device
-    // preference doesn't earn a permanent bar slot. The in-bar toggle form was
-    // deleted (260814-6b0j); the menu row is the only rendering. Palette
-    // parity: `View: Fixed Width (900px)` / `View: Full Width`.
-    {
-      id: "fixed-width",
-      modes: ["terminal"],
-      menuOnly: true,
-      menuGroup: "view",
-      hidden: !currentWindow,
-      barRender: () => null,
-      menuRender: () => <FixedWidthMenuRow />,
-    },
-    // Terminal-font — MENU-ONLY as of 260731-oiho (sticky per-device
-    // preference; also lives in the settings dialog and the palette's
-    // `Increase/Decrease/Reset terminal font`). The in-bar Aa popover form —
-    // the reset stepper's last chrome home — was deleted (260814-6b0j); reset
-    // stays reachable via the palette and the settings dialog.
     {
       id: "terminal-font",
-      modes: ["terminal"],
+      modes: ["workspace"],
       menuOnly: true,
       menuGroup: "view",
       barRender: () => null,
       menuRender: () => <TerminalFontMenuRow />,
     },
-    // App zoom — MENU-ONLY, directly under Terminal: the desktop shell's
-    // whole-window zoom as a live stepper, or a read-only chord hint where the
-    // page cannot set it (browser, older shell). Palette parity: `App zoom
-    // in/out`, `Reset app zoom` (shell with `view.change`).
     {
       id: "app-zoom",
-      modes: ["terminal", "workspace"],
+      modes: ["workspace"],
       menuOnly: true,
       menuGroup: "view",
       barRender: () => null,
       menuRender: () => <AppZoomMenuRow />,
     },
     {
-      id: "copy-link",
-      modes: ["terminal"],
-      menuGroup: "window",
-      hidden: showAgentTab || !(mode === "terminal" && currentWindow && server),
-      barRender: (probe) =>
-        currentWindow && server ? (
-          <CopyLinkButton server={server} windowId={currentWindow.windowId} probe={probe} />
-        ) : null,
-      menuRender: () =>
-        currentWindow && server ? (
-          <CopyLinkMenuRow server={server} windowId={currentWindow.windowId} />
-        ) : null,
-    },
-    {
-      id: "close-pane",
-      modes: ["terminal"],
-      menuOnly: true,
-      menuGroup: "window",
-      hidden: showAgentTab || !currentWindow,
-      barRender: () => null,
-      menuRender: () =>
-        currentWindow ? (
-          <ClosePaneMenuRow server={server} windowId={currentWindow.windowId} />
-        ) : null,
-    },
-    // L3 — always: update chip · what's new / settings gear ·
-    // refresh. On desktop (`!isMobile`), refresh sits last (immediately left of
-    // `⋮` in all states: `[⟳] [⋮]` open, `[⚙] [⟳] [⋮]` collapsed). On mobile
-    // (`isMobile`), settings stays last so `Open settings` survives in-bar at
-    // 375px where no desktop SectionRail exists.
-    {
       id: "update-chip",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuGroup: "app",
       hidden: !showChip && !updating,
       barRender: () => <UpdateChip />,
@@ -1313,34 +654,24 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "server", "host", "plan", "workspace"] as TopBarMode[],
+            modes: ["host", "plan", "workspace"] as TopBarMode[],
             menuGroup: "app" as const,
             barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
             menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
           },
         ]
       : []),
-    // What's new — replaces the Settings gear's in-bar L3 slot while the
-    // desktop sidebar head is shown (`headShown`: the Settings button is
-    // visible in the bottom-left `SectionRail` then); when the head is not
-    // shown (sidebar collapsed, Host route `/`, mobile, or narrow window) it
-    // yields back to `menuOnly` so `SettingsGearButton` occupies the L3 slot.
     {
       id: "whats-new",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
-      menuOnly: showAgentTab || showWorkspaceTab || !headShown,
+      modes: ["host", "plan", "workspace"],
+      menuOnly: showWorkspaceTab || !headShown,
       menuGroup: "app",
       barRender: (probe) => <WhatsNewButton probe={probe} />,
       menuRender: () => <WhatsNewMenuRow />,
     },
-    // Settings gear — when `headShown` is true, `[ ⚙ Settings ]` is visible in
-    // the bottom-left `SectionRail`, so the top-bar gear yields to `menuOnly`
-    // (its `Settings` row stays in the `▾` menu); when `headShown` is false
-    // (sidebar collapsed via `⌘\`, Host route `/`, mobile, or narrow window)
-    // it renders in-bar in L3.
     {
       id: "settings",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuOnly: headShown,
       menuGroup: "app",
       barRender: () => <SettingsGearButton />,
@@ -1350,44 +681,32 @@ export function TopBar({
       ? [
           {
             id: "refresh",
-            modes: ["terminal", "server", "host", "plan", "workspace"] as TopBarMode[],
+            modes: ["host", "plan", "workspace"] as TopBarMode[],
             menuGroup: "app" as const,
             barRender: () => <RefreshButton onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
             menuRender: () => <RefreshMenuRow onRefresh={mode === "plan" ? onRefreshPlan : undefined} />,
           },
         ]
       : []),
-    // Help / Keyboard / Theme (260812-d1at) — the sidebar footer's other three
-    // actions, relocated to the chevron menu's App section. MENU-ONLY: they
-    // never render in-bar (not in the visible row, not in the probe, zero fit
-    // pixels); their rows ALWAYS render in the menu, above the fixed version
-    // row (which rides the App section's tail). Theme click-cycling is
-    // retired — the row opens the theme selector.
     {
       id: "help",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
-      // The docs link plus the curated topics, expanded inline. `external` is
-      // true off the terminal route: no window owns a web tile there, so a
-      // topic opens a browser tab and its row shows ↗.
-      menuRender: () => <HelpMenuRow external={mode !== "terminal"} />,
+      menuRender: () => <HelpMenuRow external />,
     },
     {
       id: "keyboard",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuOnly: true,
       menuGroup: "app",
       barRender: () => null,
       menuRender: () => <KeyboardMenuRow />,
     },
-    // Restart HexoKit… — the App section's last row, just above the version
-    // row: a maintenance action kept away from Help. Hidden on dev builds
-    // (the palette gate; the backend's /api/restart 409s there).
     {
       id: "restart",
-      modes: ["terminal", "server", "host", "plan", "workspace"],
+      modes: ["host", "plan", "workspace"],
       menuOnly: true,
       menuGroup: "app",
       hidden: daemonVersion === DEV_VERSION,
@@ -1515,7 +834,7 @@ export function TopBar({
     if (pinnedRef.current) ro.observe(pinnedRef.current);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidateKey, compactDepth, mode, updateKey, showChip, updating, showAgentTab, showWorkspaceTab, toolSlot]);
+  }, [candidateKey, compactDepth, mode, updateKey, showChip, updating, showWorkspaceTab, toolSlot]);
 
   // Keep the LAST `visibleCount` entries of the fit ORDER in-bar (the L3-end
   // suffix plus any `dropLast` entries); the rest (L1-end prefix) overflow.
@@ -1575,7 +894,7 @@ export function TopBar({
     <>
       <header
         role={twoRowDesktop && !isShell() ? "presentation" : undefined}
-        className={`relative px-3 ${isShell() ? "" : "pt-[env(safe-area-inset-top)]"} ${showAgentTab || showWorkspaceTab || twoRowDesktop ? "" : "border-b-[3px] border-border"}`}
+        className={`relative px-3 ${isShell() ? "" : "pt-[env(safe-area-inset-top)]"} ${showWorkspaceTab || twoRowDesktop ? "" : "border-b-[3px] border-border"}`}
         // While the head shows, shift Row 2 content right of the content
         // column's left edge (`sidebarHeadWidth`). Two-row seamless chrome uses
         // +6px to align with the tile header's px-1.5 icon axis; standalone
@@ -1617,7 +936,7 @@ export function TopBar({
             targetServer={server}
           />
         )}
-        <div className={showAgentTab || showWorkspaceTab
+        <div className={showWorkspaceTab
           ? "flex h-[36px] min-w-0 items-center gap-[18px] [&>div:empty]:hidden"
           : twoRowDesktop
             ? "grid h-[36px] grid-cols-[1fr_auto_1fr] items-center gap-2"
@@ -1665,9 +984,9 @@ export function TopBar({
               )
             )}
 
-            {!twoRowDesktop && !(showAgentTab || showWorkspaceTab) && <HistoryNav />}
+            {!twoRowDesktop && !showWorkspaceTab && <HistoryNav />}
 
-            {!(showAgentTab || showWorkspaceTab) && <nav
+            {!showWorkspaceTab && <nav
               aria-label="Breadcrumb"
               className={`flex items-center gap-1.5 text-sm overflow-hidden flex-1 ${headShown ? "min-w-0" : fallbackSplitShown ? "sm:min-w-[96px]" : "sm:min-w-[150px]"}`}
             >
@@ -1687,204 +1006,11 @@ export function TopBar({
               </Tip>
               </span>
               )}
-
-              {hasCollapsibleCrumbs ? (
-                // The collapsible crumb section: `flex-1 min-w-0` so its
-                // clientWidth IS the space the crumbs may occupy (see the
-                // collapse-rung comment above); `overflow-hidden` clips the
-                // floored crumbs for the single frame before the collapse
-                // re-render lands (the layout-effect measurement runs pre-paint,
-                // so this is a backstop, not a rendered state).
-                <div ref={crumbSectionRef} className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden">
-                  {crumbsCollapsed ? (
-                    // `hidden sm:contents`: the collapse rung never renders
-                    // below `sm`. Every crumb is breakpoint-hidden there, so the
-                    // probe measures 0 and the derivation holds its PREVIOUS
-                    // state — a collapse engaged at sm+ would otherwise persist
-                    // into mobile widths on resize, rendering a crumb a cold
-                    // mobile load never renders. The CSS gate keeps the
-                    // breakpoint hides as the unconditional outer rungs.
-                    <span className="hidden sm:contents">
-                      {rootSeparator && <BreadcrumbSeparator />}
-                      {/* The collapse rung's rendering: ONE crumb-styled trigger
-                          whose menu carries both levels (server → its route;
-                          session → the current window's route, current) so each
-                          destination stays one tap away. */}
-                      <BreadcrumbDropdown
-                        items={collapsedCrumbItems}
-                        label="location"
-                        title="Navigation"
-                        onNavigate={handleCollapsedNavigate}
-                        triggerContent={
-                          <span className="min-w-0 truncate px-0.5">{"… ▾"}</span>
-                        }
-                        triggerClassName={LINK_CRUMB_CLASS}
-                      />
-                    </span>
-                  ) : (
-                    <>
-                  {/* Server LINK crumb — terminal route only (parent = the tmux
-                      Server). On the server route the server name is the leaf and lives
-                      in the center heading, so no left server crumb there. Hidden
-                      below `md` (260715-q8ey — demoted from `sm`): it is the
-                      redundant first-to-give crumb, giving way before the session
-                      crumb in the cramped `sm`..`md` band. (260813-kvk7: the
-                      hierarchy ▾ that originally covered this navigation is gone —
-                      below `md` the ancestor paths are the palette's
-                      `Go: tmux Server` / `Go: Host` + browser back; the ladder
-                      itself is unchanged.) `min-w-0` unblocks the inner
-                      `truncate max-w-[16ch]`, while the box's
-                      `min-w-[calc(6ch+0.875rem)]` floor (6ch of content + the
-                      box's horizontal padding/border chrome) guarantees the
-                      ellipsis reserve — a crumb can never render as a sub-6ch
-                      fragment or hard-clip without its `…`. */}
-                  {showServerCrumb && (
-                    <span className="hidden md:flex items-center gap-1.5 min-w-0">
-                      {rootSeparator && <BreadcrumbSeparator />}
-                      <Tip label="Workspace">
-                        <a
-                          href={serverHref}
-                          className={`rk-glint ${LINK_CRUMB_CLASS} min-w-[calc(6ch+0.875rem)]`}
-                        >
-                          <span className="truncate max-w-[16ch] [text-decoration:inherit]">
-                            {server}
-                          </span>
-                        </a>
-                      </Tip>
-                    </span>
-                  )}
-
-                  {sessionName && (
-                    // The breadcrumb ends at the SESSION crumb — window identity
-                    // moved to the centered heading (below), so the window name is
-                    // never duplicated. Session crumb hidden below `sm`.
-                    // 260813-kvk7: the session dropdown (switcher + "+ New Session")
-                    // is gone — session switching lives in the sidebar rows and the
-                    // palette's `Tab: Switch to …`, creation in the palette's
-                    // `Session: Create` and the sidebar server-header `+`. The
-                    // crumb is now a NON-interactive
-                    // static chip: a session has no route of its own, so it carries
-                    // the siblings' box styling with no hover affordance or caret.
-                    // Same 6ch ellipsis-reserve floor as the server crumb.
-                    <span className="hidden sm:flex items-center gap-1.5 min-w-0">
-                      {/* The `›` ties the session crumb to the crumb on its
-                          LEFT. With the head up (`!rootSeparator`) that left
-                          crumb is the server crumb, which is itself hidden
-                          below `md` — gate the separator on the same
-                          breakpoint or the session crumb opens with an orphan
-                          `›` in the sm–md band. With the brand in the nav
-                          (`rootSeparator`) a left crumb always exists at
-                          `sm+`, so no gate. */}
-                      {sessionSeparator &&
-                        (showServerCrumb && !rootSeparator ? (
-                          <span className="hidden md:contents">
-                            <BreadcrumbSeparator />
-                          </span>
-                        ) : (
-                          <BreadcrumbSeparator />
-                        ))}
-                      <span className={`${CRUMB_BOX_CLASS} min-w-[calc(6ch+0.875rem)]`}>
-                        <span className="truncate max-w-[16ch]">{sessionName}</span>
-                      </span>
-                    </span>
-                  )}
-                    </>
-                  )}
-
-                  {/* Collapse-threshold probe (hidden, inert, off-screen — the
-                      right cell's probe pattern): the crumbs rendered at their
-                      min-useful form — real text, `max-w-[6ch]` truncation — so
-                      `scrollWidth` is exactly the smallest width at which every
-                      crumb still shows ≥6ch of content. The breakpoint-hide
-                      classes mirror the real crumbs so a hidden crumb drops out
-                      of the threshold. The `6ch` literal couples to
-                      CRUMB_MIN_USEFUL_CH (lib/crumb-collapse.ts) — Tailwind
-                      arbitrary values must stay literal for the compiler. */}
-                  <div
-                    ref={crumbProbeRef}
-                    aria-hidden="true"
-                    inert
-                    data-testid="crumb-collapse-probe"
-                    className="absolute -left-[9999px] top-0 flex items-center gap-1.5 text-sm pointer-events-none w-max"
-                  >
-                    {showServerCrumb && (
-                      <span className="hidden md:flex items-center gap-1.5">
-                        {rootSeparator && <BreadcrumbSeparator />}
-                        <span className={CRUMB_BOX_CLASS}>
-                          <span className="truncate max-w-[6ch]">{server}</span>
-                        </span>
-                      </span>
-                    )}
-                    {sessionName && (
-                      <span className="hidden sm:flex items-center gap-1.5">
-                        {sessionSeparator &&
-                          (showServerCrumb && !rootSeparator ? (
-                            <span className="hidden md:contents">
-                              <BreadcrumbSeparator />
-                            </span>
-                          ) : (
-                            <BreadcrumbSeparator />
-                          ))}
-                        <span className={CRUMB_BOX_CLASS}>
-                          <span className="truncate max-w-[6ch]">{sessionName}</span>
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : null}
             </nav>}
           </div>
           </TipGroup>
 
-          {/* Center cell — the universal `PageType: name` page heading, filled on
-              EVERY mode (260704-pr0p): terminal = editable window heading + ▾
-              window switcher; board = display board heading + ▾ board switcher
-              (both moved here from the left breadcrumb); root = display server
-              heading; host = solo `Host`. At ≥ sm it stays centered under the
-              `auto` middle grid column regardless of left/right widths; BELOW
-              `sm` it is the visible leaf (intermediate crumbs hide there) and
-              LEFT-ALIGNS beside the hamburger — its column is content-sized and
-              the leftover width goes to the button-heavy right cluster (see the
-              grid comment above). At ≥ lg the heading compacts (the prefix span
-              hides). */}
-          {/* No flex `gap` here: the single separator between the page-type prefix
-              and the instance name is the boot sweep's own `sp` space cell (the
-              cursor visibly crosses it) — a `gap-1` on top of it double-spaced
-              them (260704-pr0p rework N4). The ▾ switchers carry their own `ml-1`
-              so only the switcher gets separated from the name. */}
-          {/* The OUTER cell centers at ≥ sm and left-aligns below it (the mobile
-              grid content-sizes this column — see the grid comment); the INNER
-              container (260714-uco1) carries a `sm:`-gated min-width with
-              left-aligned content so the heading's LEFT EDGE stops drifting as the
-              instance name length changes. Below `sm` the min-width is absent
-              (space is scarce at 375px).
-              260715-q8ey: the OUTER cell deliberately has NO `min-w-0` — that let
-              the `auto` column compress below the heading's content floor and
-              produced center-side overlap. The floor is already bounded (name
-              spans `max-w-[16ch] sm:max-w-[28ch] truncate` + fixed-width
-              `shrink-0` controls + the inner `sm:min-w-[28ch]` anchor), so
-              dropping `min-w-0` protects the center without a magic pixel min. Do
-              NOT re-add `min-w-0` here. */}
-          {showAgentTab ? (
-            <WindowHeading
-              server={server}
-              windowId={currentWindow.windowId}
-              sessionName={sessionName}
-              name={windowName}
-              prefix={WINDOW_PREFIX}
-              operator={currentWindow.role === "operator"}
-              renderDisplay={(rename) => (
-                <TerminalHeading
-                  win={currentWindow}
-                  server={server}
-                  rename={rename}
-                  showTelemetry={terminalToolbar.showTelemetry ?? true}
-                  hasRightActions={Boolean(paneActions)}
-                />
-              )}
-            />
-          ) : showWorkspaceTab ? (
+          {showWorkspaceTab ? (
             <TipGroup>
               <WorkspaceTabHeading
                 title={windowName}
@@ -1894,49 +1020,10 @@ export function TopBar({
             </TipGroup>
           ) : (
           <div className="flex items-center justify-start sm:justify-center">
-            {/* Center heading cluster's warm-tip group (260722-73al): the rename
-                heading + window switcher sweep as one cluster (the history arrows
-                ride the left cluster's group now, 260731-oiho). */}
             <TipGroup>
             <div
               className="flex items-center justify-start min-w-0 sm:min-w-[28ch]"
             >
-              {/* The history ◀ ▶ arrows moved to the LEFT cluster (260731-oiho) —
-                  the anchored box now carries only the heading furniture
-                  (prefix + name + switcher), so the old
-                  arrow width-compensation hack is gone with them. */}
-
-              {mode === "terminal" && currentWindow && (
-                <>
-                  {/* No `key` on the route identity: the instance persists across
-                      window switches so the boot sweep replays on navigation and
-                      an in-progress edit survives long enough to be intentionally
-                      cancelled (see WindowHeading's identity-change guard) rather
-                      than silently destroyed by a remount. The prefix is a
-                      STATIC `Tab:` in every lens — the lens is
-                      shown by the tile content itself, not the heading. The
-                      prefix carries NO caret (260813-kvk7): the heading reads
-                      `Tab: <name>` with the single ▾ owned by the tab
-                      switcher; ancestor navigation lives in the palette
-                      (`Go: tmux Server` / `Go: Host`, lib/palette/nav.ts). */}
-                  <WindowHeading
-                    server={server}
-                    windowId={currentWindow.windowId}
-                    sessionName={sessionName}
-                    name={windowName}
-                    prefix={WINDOW_PREFIX}
-                    operator={currentWindow.role === "operator"}
-                  />
-                  <BreadcrumbDropdown
-                    items={windowItems}
-                    label="tab"
-                    title="Tabs"
-                    onNavigate={handleDropdownNavigate}
-                    triggerClassName="ml-1 text-text-secondary hover:text-text-primary transition-colors shrink-0"
-                  />
-                </>
-              )}
-
               {mode === "workspace" && windowName && (
                 <WorkspaceTabHeading
                   title={windowName}
@@ -1949,7 +1036,7 @@ export function TopBar({
               {mode === "workspace" && !windowName && (
                 server ? (
                   <PageHeadingDisplay
-                    prefix={TMUX_SERVER_PREFIX}
+                    prefix={WORKSPACE_PREFIX}
                     name={sessionName || server}
                     ariaLabel={`Workspace ${sessionName || server}`}
                   />
@@ -1971,19 +1058,7 @@ export function TopBar({
                 />
               )}
 
-              {mode === "server" && server && (
-                // No prefix caret (260813-kvk7) — the heading reads
-                // `tmux Server: <name>`; ancestors are reachable via the palette.
-                <PageHeadingDisplay
-                  prefix={TMUX_SERVER_PREFIX}
-                  name={server}
-                  ariaLabel={`Workspace ${server}`}
-                />
-              )}
-
               {mode === "host" && (
-                // Solo `Host` — the root of the hierarchy, so NO prefix caret
-                // (it has no ancestors). The history arrows still render (above).
                 <PageHeadingDisplay
                   prefix=""
                   name={HOST_SOLO}
@@ -1997,29 +1072,13 @@ export function TopBar({
           )}
 
           {paneActions && <div className="flex shrink-0 items-center gap-2.5">{paneActions}</div>}
-          {!paneActions && showAgentTab && terminalToolbar.splitActive && layout && onApplyLayout && (
-            <div className="flex shrink-0 items-center gap-2.5" data-testid="row2-split-layout-chip">
-              <LayoutChip layout={layout} onApply={applyLayoutTemplate} disabled={layoutTemplatesDisabled} />
-            </div>
-          )}
-          <BarControls slot={twoRowDesktop || showAgentTab || showWorkspaceTab ? toolSlot : undefined}>
+          <BarControls slot={twoRowDesktop || showWorkspaceTab ? toolSlot : undefined}>
           <TipGroup>
           <div
             ref={rightCellRef}
             data-testid="top-bar-right"
             className="flex w-full items-center justify-end gap-3 text-xs text-text-secondary min-w-0"
           >
-            {/* The window-view lens switcher never renders here (260722-n2n4):
-                its registry entry is `menuOnly`, so its ONLY rendering is the
-                per-view `View: …` rows inside the chevron menu — the pill is
-                excluded from the visible row, the probe, and the fit budget. */}
-
-            {/* Pinned entries — always in-bar, never overflowed, never probed
-                (the mobile surface-switch group; its measured width is reserved
-                from the fit budget). Rendered at the head: the only pinned entry
-                is the mobile surface-switch group, and on mobile the launcher
-                entry is menuOnly, so the pinned group is the first in-bar
-                entry and registry order is preserved. */}
             {pinnedItems.length > 0 && (
               <div ref={pinnedRef} className="flex items-center gap-3 shrink-0">
                 {pinnedItems.map((e) => (
@@ -2027,20 +1086,6 @@ export function TopBar({
                     {e.barRender()}
                   </span>
                 ))}
-                {/* The gui fold's mobile bottom rung: with the gui surface
-                    visible, the `⚙` panel block pins beside the switch group
-                    (mobile has no tile header). Inside the pinned container its
-                    width is reserved from the fit budget like the group's. */}
-                {guiToolbar &&
-                surfaceToggles?.mode === "switch" &&
-                surfaceToggles.active === "gui" ? (
-                  <GuiToolbarMobileOverflow
-                    actions={guiToolbar.actions}
-                    quality={guiToolbar.quality}
-                    visible={guiToolbar.visible}
-                    onVisibleChange={guiToolbar.onVisibleChange}
-                  />
-                ) : null}
               </div>
             )}
 
@@ -2305,9 +1350,8 @@ function SweepCells({
 // lenses"). This also fixes the anchor jumping on lens switches — the prefix
 // width no longer changes with the lens. The retired lens-following
 // `terminalHeadingPrefix()` + `WEB_PREFIX`/`CHAT_PREFIX` were removed with it.
-const WINDOW_PREFIX = "Tab:";
 const PLAN_PREFIX = "Plan:";
-const TMUX_SERVER_PREFIX = "Workspace:";
+const WORKSPACE_PREFIX = "Workspace:";
 const HOST_SOLO = "Host";
 
 /**
@@ -2356,308 +1400,6 @@ function HeadingPrefix({
   );
 }
 
-/**
- * Centered, highlighted, editable window heading (change 260703-5ilm; boot
- * sweep 260704-pr0p) — the single most important identity on the terminal
- * route (the tmux window name), now prefixed `Terminal:`.
- *
- * Three states:
- *  - display: a static `Terminal:` prefix sibling + weight-600 primary-color
- *    name; hover runs the "boot sweep" (typed cursor over the prefix flowing
- *    into a decode scramble over the name).
- *  - decode/sweep: one inverse-video cursor sweeps prefix → name at 28ms/cell
- *    (JS timer — CSS can't randomize glyphs or key on the name state).
- *  - edit: an identically-styled inline input (ch-sized, grows as you type).
- *    Enter/blur commit, Escape/empty-trim cancel, wired to renameWindow() via
- *    the optimistic window-store pattern (same as the sidebar inline rename).
- *
- * Guards (intake A5): (a) 140ms hover-intent delay before the sweep; (b) edit
- * start cancels the sweep and the input binds to the real name state, never
- * scrambled DOM text; (c) the sweep replays once whenever the DISPLAYED name
- * changes — which covers a committed rename (confirmation animation), an
- * SSE-delivered external rename, and navigating to a different window, all with
- * one name-change-keyed mechanism. All animation is skipped under
- * prefers-reduced-motion.
- *
- * The component is deliberately NOT remounted per window (no `key` on the route
- * identity) so this instance persists across window switches: that is what lets
- * guard (c)'s name-change effect actually fire on navigation (a fresh mount
- * would re-seed `prevNameRef` and never replay), and it keeps an in-progress
- * inline edit from being destroyed by an external window switch. Instead, an
- * external identity change (windowId/server) while editing CANCELS the stale
- * edit — the edit belonged to the previous window, so committing the typed name
- * onto the newly-navigated window would be wrong (the modal this replaced was
- * likewise pinned to the window it opened on).
- */
-function WindowHeading({
-  display,
-  renderDisplay,
-  server,
-  windowId,
-  sessionName,
-  name,
-  prefix,
-  operator,
-}: {
-  /** Keep palette rename available when the agent tab replaces the heading. */
-  display?: ReactNode;
-  renderDisplay?: (rename: TerminalHeadingRename) => ReactNode;
-  server: string;
-  windowId: string;
-  sessionName: string;
-  name: string;
-  /** Page-type prefix — the static `Tab:` constant (`WINDOW_PREFIX`) in every
-   *  lens; the lens-following `Terminal:`/`Web:`/`Chat:` prefix was retired by
-   *  260714-uco1. The boot sweep renders over `prefix + " " + name`. */
-  prefix: string;
-  operator: boolean;
-}) {
-  // Shared with the sidebar inline rename (change 5ilm) so both surfaces rename
-  // identically (optimistic store rename, rollback + toast, clear on settle).
-  const { execute: executeRename } = useWindowRename();
-
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name);
-  // The boot sweep drives the animated name display; `sweep.cells` carries the
-  // whole `Tab: name` string so ONE cursor crosses the prefix into the
-  // name. `scrambling` is passed to `SweepCells`, which turns ONLY the per-cell
-  // churn glyphs and the single cursor cell accent-green (the vocabulary-wide
-  // "animated element turns green" cue) — resolved cells settle to their REST
-  // color as the cursor passes, so the container itself never flips green
-  // (260704-pr0p rework M2).
-  const sweep = useBootSweep(prefix, name, false);
-  const { prefix: prefixCells, name: nameCells } = splitSweepCells(sweep.cells);
-
-  const inputRef = useRef<HTMLInputElement>(null);
-  // Seeded with `null` (never a real name) so the name-effect below fires ONCE
-  // on mount — that is the mount/navigation replay leg (change 260704-pr0p
-  // rework M1). A fresh mount plays once, then `prevNameRef` holds the real
-  // name so only a GENUINE later name change replays. Seeding it with `name`
-  // (as before) suppressed the initial/route-transition play entirely, since
-  // WindowHeading mounts only after `currentWindow` resolves and the headings
-  // remount across page types. Using the existing name-effect as the single
-  // play path (rather than a separate mount effect) is what keeps mount from
-  // double-playing over a name change.
-  const prevNameRef = useRef<string | null>(null);
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
-  // Set true by a key-driven commit/cancel (Enter/Escape) so the onBlur that
-  // fires as the focused <input> tears down is ignored — otherwise Escape could
-  // be followed by a stray blur COMMIT (renaming despite the cancel), or Enter
-  // by a redundant second commit. Mirrors the sidebar inline editor's
-  // `cancelledRef` blur guard (sidebar/index.tsx). Consumed (reset) by the blur
-  // handler; re-cleared on each fresh edit entry.
-  const keyHandledRef = useRef(false);
-  // Track the window identity so an EXTERNAL switch (another client / tmux
-  // changing the route) mid-edit can cancel the stale edit rather than retarget
-  // it onto the newly-navigated window.
-  const prevIdentityRef = useRef(`${server}:${windowId}`);
-
-  // External window switch (another client / tmux changing the route) while
-  // an inline edit is in progress: CANCEL the stale edit. The edit targeted
-  // the previous window, so committing the typed name onto the newly-navigated
-  // window would rename the wrong window. The retired rename modal was pinned
-  // to the window it opened on for the same reason; this is its equivalent now
-  // that the heading persists across window switches (no remount `key`).
-  useEffect(() => {
-    const identity = `${server}:${windowId}`;
-    if (identity !== prevIdentityRef.current) {
-      prevIdentityRef.current = identity;
-      if (editingRef.current) {
-        sweep.resolve();
-        setEditing(false);
-        setDraft(name);
-      }
-    }
-  }, [server, windowId, name, sweep]);
-
-  // Plays the boot sweep once on MOUNT and once on every later DISPLAYED-name
-  // change (rename confirmation / external rename / route to a different
-  // window — one name-keyed mechanism, plus the mount leg via the `null` seed
-  // above). Because the instance is NOT remounted per window, the name change
-  // also fires on navigation, so the sweep genuinely replays when routing to a
-  // different window (guard c). The mount fire and a name change can never
-  // double-play: mount sets `prevNameRef` to the real name, so the effect only
-  // re-runs `play()` for a name that is actually different. While editing, do
-  // not animate (bind to the real name).
-  useEffect(() => {
-    if (name !== prevNameRef.current) {
-      prevNameRef.current = name;
-      setDraft(name);
-      if (!editingRef.current) sweep.play();
-      else sweep.resolve();
-    }
-  }, [name, sweep]);
-
-  const renameChord = useActionChord("rename-window");
-
-  const startEdit = useCallback(() => {
-    sweep.resolve();
-    setDraft(name);
-    keyHandledRef.current = false;
-    setEditing(true);
-  }, [name, sweep]);
-
-  // Command-palette "Tab: Rename" enters inline edit via a CustomEvent,
-  // mirroring the `theme-selector:open` pattern (Constitution V keyboard path).
-  useEffect(() => {
-    function onRename() {
-      startEdit();
-    }
-    document.addEventListener("window-heading:rename", onRename);
-    return () => document.removeEventListener("window-heading:rename", onRename);
-  }, [startEdit]);
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
-
-  const commit = useCallback(() => {
-    // The edit input applies the live window transform; commit trims the
-    // trailing separator the live transform keeps visible while typing.
-    const trimmed = finalizeSafeName(draft.trim());
-    setEditing(false);
-    // Empty-after-conversion commit = cancel (matches the dialog's trim guard).
-    if (!trimmed || trimmed === name) {
-      sweep.resolve();
-      setDraft(name);
-      return;
-    }
-    executeRename(server, sessionName, windowId, trimmed);
-    // The name-change effect replays the boot sweep when the store-driven
-    // `name` prop settles to the committed value.
-  }, [draft, name, server, sessionName, windowId, executeRename, sweep]);
-
-  const cancel = useCallback(() => {
-    setEditing(false);
-    sweep.resolve();
-    setDraft(name);
-  }, [name, sweep]);
-
-  const handleInputBlur = useCallback(() => {
-    if (keyHandledRef.current) {
-      keyHandledRef.current = false;
-      return;
-    }
-    commit();
-  }, [commit]);
-
-  const handleInputKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      keyHandledRef.current = true;
-      commit();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      keyHandledRef.current = true;
-      cancel();
-    }
-  }, [commit, cancel]);
-
-  if (renderDisplay) {
-    return (
-      <>
-        {renderDisplay({
-          editing,
-          draft,
-          inputRef,
-          startEdit,
-          onChange: (e) => setDraft(toSafeWindowName(e.target.value)),
-          onBlur: handleInputBlur,
-          onKeyDown: handleInputKeyDown,
-        })}
-      </>
-    );
-  }
-
-  const operatorIcon = operator ? (
-    // mr-1 only (no left margin): HeadingPrefix's -mr-1 deliberately tightens
-    // the sweep's `sp` cell against whatever follows — a left margin here would
-    // cancel that pull-back and widen the prefix gap.
-    <span className="mr-1 shrink-0 text-text-secondary transition-colors hover:text-text-primary group-hover/operator-heading:text-text-primary">
-      <HeadsetIcon size={14} />
-    </span>
-  ) : null;
-
-  if (editing) {
-    return (
-      <>
-        <HeadingPrefix cells={prefixCells} scrambling={false} />
-        {operatorIcon}
-        <input
-          ref={inputRef}
-          type="text"
-          value={draft}
-          // Live safe-name conversion (window kind — hyphens kept): a typed
-          // space appears as "_" so the committed name is the displayed name.
-          onChange={(e) => setDraft(toSafeWindowName(e.target.value))}
-          onBlur={handleInputBlur}
-          onKeyDown={handleInputKeyDown}
-          aria-label="Tab name"
-          // Identically-styled to the display heading: monospace, LEFT-aligned
-          // (260714-uco1 — dropped `text-center` so the name doesn't jump
-          // horizontally when entering edit mode, now that the heading is
-          // left-anchored), weight-600 primary color, sized in ch and growing
-          // with content.
-          style={{ width: `${Math.max(draft.length + 1, 3)}ch` }}
-          className="bg-transparent text-left text-sm font-semibold text-text-primary outline-none border-b border-accent-green min-w-0"
-        />
-      </>
-    );
-  }
-
-  if (display) return display;
-
-  return (
-    // ONE hover owner for the whole heading: enter/leave live on this wrapper
-    // (mirroring PageHeadingDisplay's outer span), NEVER on the prefix and the
-    // button individually — per-sibling handlers fire resolve() + playDeferred()
-    // when the pointer crosses the prefix↔name boundary, restarting the sweep
-    // mid-flight. Enter/leave don't refire while the pointer moves between
-    // children, so the sweep plays once per whole-heading hover.
-    <span
-      className={`${operator ? "group/operator-heading " : ""}inline-flex items-center min-w-0`}
-      onMouseEnter={sweep.playDeferred}
-      onMouseLeave={sweep.resolve}
-    >
-      {/* Static `Tab:` prefix — a sibling OUTSIDE the button so clicking
-          it never starts an edit; hidden below `sm` (mobile keeps just the
-          name). Its content rides the same sweep so the one cursor crosses it,
-          but it is NOT a click target — only the button below enters edit. */}
-      <HeadingPrefix cells={prefixCells} scrambling={sweep.scrambling} />
-      {operatorIcon}
-      <Tip label="Click to rename" kbd={renameChord}>
-      <button
-        type="button"
-        onClick={startEdit}
-        aria-label={`Rename tab ${name}`}
-        // The heading is the mobile leaf and the primary rename affordance
-        // there, so give it a touch-sized tap target on coarse pointers
-        // (matches the top-bar control convention `coarse:min-h-[30px]`);
-        // inline-flex centers the truncated name vertically within the taller
-        // target. The container keeps its REST color throughout the sweep — the
-        // green lives ONLY on the per-cell churn/cursor spans (SweepCells), so
-        // resolved cells settle to `text-text-primary` as the cursor passes
-        // rather than the whole name flashing accent-green (260704-pr0p rework).
-        className="max-w-[16ch] sm:max-w-[28ch] text-sm font-semibold text-text-primary inline-flex items-center coarse:min-h-[30px]"
-      >
-        {/* Truncation lives on an inner span, NOT the button: text-overflow is
-            inert on a flex container, and the flex centering clipped long names
-            on BOTH ends (riff-blustery-whale → "iff-blustery-whal", no
-            ellipsis). The span is left-anchored, so a long name keeps its head
-            and cuts at the tail with an ellipsis; the button (and heading)
-            itself stays centered in the bar's grid cell. */}
-        <span className="min-w-0 truncate">
-          <SweepCells cells={nameCells} scrambling={sweep.scrambling} />
-        </span>
-      </button>
-      </Tip>
-    </span>
-  );
-}
 
 /**
  * Display-only universal center heading for board / server / host (change
@@ -3102,181 +1844,6 @@ function WorkspaceNewButton({
 // App-section rows. The shared definitions (HELP_URL, NOTIFICATIONS_HELP_URL,
 // the theme/help SVGs) live in `components/global-chrome.tsx`.
 
-/**
- * SplitControl — the ONE merged split control (260731-oiho), replacing the two
- * per-direction SplitButtons. A split-button chip (the in-bar `OpenButton`
- * precedent — primary + ▾ share one bordered chip so the pair reads as ONE
- * control at cluster scale):
- *
- *  - PRIMARY segment: split HORIZONTAL (side-by-side, the default) — the
- *    square-split-horizontal glyph, optimistic `splitWindow` call, spinner
- *    while pending.
- *  - ▾ segment: `aria-haspopup="menu"`/`aria-expanded`, opens a small direction
- *    menu listing BOTH `Split horizontal` and `Split vertical` (the complete
- *    option set, split-button convention, default first). Outside `mousedown`
- *    and Escape close; Escape refocuses the ▾.
- *
- * Segments use the segment height (2px shorter than the squares,
- * compensating the bordered wrapper) via the Control primitive's `segment`
- * variant so the chip's TOTAL box matches
- * the square token buttons exactly. Terminal and board modes pass the same
- * `{server, windowId, cwd}` the old per-direction buttons received, so board
- * parity (focusedPane) holds unchanged. The board keybindings that call
- * `executeSplit` directly are independent of this control.
- */
-function SplitControl({
-  server,
-  windowId,
-  cwd,
-}: {
-  server: string;
-  windowId: string;
-  cwd?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const chevronRef = useRef<HTMLButtonElement>(null);
-
-  // Menus register `transient` (overlay-presence): while open, a native guest
-  // composited above the DOM hides so the menu never paints underneath it.
-  useOccludes("transient", open);
-
-  const { split, isPending } = useSplitPane();
-
-  // Outside-click + Escape close (the OpenButton popover pattern).
-  useEffect(() => {
-    if (!open) return;
-    function handleClick(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-        chevronRef.current?.focus();
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey, { capture: true });
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey, { capture: true });
-    };
-  }, [open]);
-
-  const run = (horizontal: boolean) => {
-    setOpen(false);
-    split(server, windowId, horizontal, cwd);
-  };
-
-  // Host-effective split chords for the primary tip's kbd slot and the
-  // direction-menu rows' trailing keycaps (260811-0f3d — the OpenButton
-  // primary-tip pattern, 260811-ke2s): registry-derived, reflecting rebinds,
-  // omitted when unbound/disabled (a keycap advertising a dead chord would
-  // lie). The chevron tip stays keycap-free — it opens a menu, no chord.
-  const { byAction: keybindingsByAction, host: keybindingHost } = useKeybindings();
-  const splitChordFor = (actionId: string) => {
-    const binding = keybindingsByAction.get(actionId);
-    return binding?.enabled
-      ? formatCombo({ code: binding.code, tier: binding.tier }, keybindingHost.platform)
-      : undefined;
-  };
-  const splitHorizontalChord = splitChordFor("split-horizontal");
-  const splitVerticalChord = splitChordFor("split-vertical");
-
-  const segmentClass = `rk-glint px-1.5 flex items-center justify-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${controlClass({ variant: "segment", rest: "text-text-secondary hover:text-text-primary" })}`;
-
-  return (
-    <div ref={containerRef} className="relative inline-flex items-center">
-      <span className="inline-flex items-stretch rounded border border-border overflow-hidden">
-        <Tip label="Split horizontally" kbd={splitHorizontalChord}>
-          <button
-            type="button"
-            onClick={() => run(true)}
-            disabled={isPending}
-            aria-label="Split horizontally"
-            className={segmentClass}
-          >
-            {isPending ? <LogoSpinner size={14} /> : <SplitHorizontalGlyph />}
-          </button>
-        </Tip>
-        {/* Tip suppressed while the menu is open (trigger convention). */}
-        <Tip label={open ? undefined : "Split… (choose direction)"}>
-          <button
-            ref={chevronRef}
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            disabled={isPending}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-label="Split… (choose direction)"
-            className={`rk-glint px-1 border-l flex items-center justify-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${controlClass({ variant: "segment", open })}`}
-          >
-            <svg
-              width="10"
-              height="10"
-              viewBox="0 0 10 10"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="2,3.5 5,6.5 8,3.5" />
-            </svg>
-          </button>
-        </Tip>
-      </span>
-      {open && (
-        <div
-          role="menu"
-          aria-label="Split direction"
-          // 170px floor + `w-max` (260811-0f3d): the absolutely-positioned menu
-          // shrink-wraps against the tiny chip container, so the min-width was
-          // the effective width — with the trailing keycaps the rows' content
-          // varies per platform (⇧⌘D on mac, Shift+Ctrl+\ elsewhere), so the
-          // menu now sizes to its content and the floor only guards the
-          // unbound case. Rows never wrap.
-          className={`absolute top-full right-0 mt-1 w-max min-w-[170px] ${POPOVER_SHELL}`}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => run(true)}
-            disabled={isPending}
-            className={controlClass({ variant: "menu-row" })}
-          >
-            <SplitHorizontalGlyph />
-            Split horizontal
-            {splitHorizontalChord && (
-              <kbd aria-hidden="true" className={MENU_ROW_KBD_CLASS}>
-                {splitHorizontalChord}
-              </kbd>
-            )}
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => run(false)}
-            disabled={isPending}
-            className={controlClass({ variant: "menu-row" })}
-          >
-            <SplitVerticalGlyph />
-            Split vertical
-            {splitVerticalChord && (
-              <kbd aria-hidden="true" className={MENU_ROW_KBD_CLASS}>
-                {splitVerticalChord}
-              </kbd>
-            )}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /**
  * Best-effort hard reload, Chrome Shift+reload style: a `cache: "reload"`
@@ -3304,107 +1871,7 @@ export function forceReload() {
   });
 }
 
-/**
- * Full-page refresh button — a plain `window.location.reload()` recovery
- * affordance in the top-bar cluster. Shift+click
- * force-reloads (bypasses the HTTP cache via `forceReload`), mirroring
- * Chrome's Shift+reload. Unlike Split / Close there is NO async action to
- * await (the page unloads synchronously), so it deliberately carries no
- * `useOptimisticAction`/`isPending`/`LogoSpinner` and no `disabled` state — a
- * spinner would never meaningfully render. The reload is non-destructive by
- * design (constitution II/VI: state re-derives on load; tmux is unaffected),
- * so no confirmation dialog either. The same action is also reachable from
- * the command palette as "View: Refresh Page" — in AppShell's palette
- * (app.tsx `viewActions`) and, duplicated, in the board route's own palette
- * (board-page.tsx `refreshEntry`); the Host `/` mounts no palette — a
- * pre-existing, out-of-scope limitation (mounting one to add this entry would
- * grow UI surface against constitution IV, Minimal Surface Area).
- */
-export function CopyLinkButton({
-  server,
-  windowId,
-  probe = false,
-  variant = "icon",
-}: {
-  server: string;
-  windowId: string;
-  probe?: boolean;
-  variant?: "icon" | "verb";
-}) {
-  const { canonicalUrl, windowOrigin } = useTabLinkContext();
-  const { addToast } = useToast();
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const url = buildCanonicalTabUrl({ canonicalUrl, windowOrigin, server, windowId });
-
-  const handleCopy = () => {
-    if (!url) return;
-    void copyToClipboard(url).then((ok) => {
-      if (ok) {
-        setCopied(true);
-        if (timerRef.current !== null) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => {
-          setCopied(false);
-          timerRef.current = null;
-        }, 1500);
-        addToast(`Copied ${url}`, "info");
-      } else {
-        addToast("Copy failed", "error");
-      }
-    });
-  };
-
-  const tipLabel = copied && url ? `Copied ${url}` : url ? `Copy tab link (${url})` : "Copy tab link";
-  const buttonClass =
-    variant === "verb"
-      ? `${VERB_BUTTON_CLASS} ${copied ? "text-accent-green" : "hover:text-text-primary"}`
-      : controlClass({ variant: "icon", pressed: copied });
-  return (
-    <Tip label={tipLabel}>
-      <button
-        type="button"
-        onClick={handleCopy}
-        disabled={!url}
-        aria-label="Copy tab link"
-        data-testid={probe ? undefined : "top-bar-copy-link"}
-        className={buttonClass}
-      >
-        {copied ? <CheckGlyph /> : <LinkGlyph />}
-      </button>
-    </Tip>
-  );
-}
-
-function CopyLinkMenuRow({ server, windowId }: { server: string; windowId: string }) {
-  const { canonicalUrl, windowOrigin } = useTabLinkContext();
-  const { addToast } = useToast();
-  const url = buildCanonicalTabUrl({ canonicalUrl, windowOrigin, server, windowId });
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      disabled={!url}
-      onClick={() => {
-        if (!url) return;
-        void copyToClipboard(url).then((ok) => {
-          addToast(ok ? `Copied ${url}` : "Copy failed", ok ? "info" : "error");
-        });
-      }}
-      className={controlClass({ variant: "menu-row" })}
-    >
-      <LinkGlyph />
-      <span>Copy tab link</span>
-    </button>
-  );
-}
 
 function RefreshButton({ onRefresh }: { onRefresh?: () => void }) {
   const label = onRefresh ? "Refresh plan" : "Refresh page";
@@ -3524,66 +1991,7 @@ function UpdateChip() {
   );
 }
 
-/** Split vertical / horizontal menu row — same optimistic split action as the
- *  in-bar SplitControl (the merged entry's menuRender emits one row per
- *  direction; menu rows stay one-action-per-row, 260731-oiho). */
-function SplitMenuRow({
-  horizontal,
-  server,
-  windowId,
-  cwd,
-}: {
-  horizontal?: boolean;
-  server: string;
-  windowId: string;
-  cwd?: string;
-}) {
-  const label = horizontal ? "Split horizontal" : "Split vertical";
-  const { split, isPending } = useSplitPane();
-  // Trailing keycap (260811-0f3d): the effective chord for this direction,
-  // registry-derived and omitted when unbound — the SplitControl popover-row
-  // treatment applied to the overflow menu's split rows.
-  const { byAction: keybindingsByAction, host: keybindingHost } = useKeybindings();
-  const binding = keybindingsByAction.get(horizontal ? "split-horizontal" : "split-vertical");
-  const chord = binding?.enabled
-    ? formatCombo({ code: binding.code, tier: binding.tier }, keybindingHost.platform)
-    : undefined;
-  return (
-    <button type="button" role="menuitem" tabIndex={-1} disabled={isPending} onClick={() => split(server, windowId, !!horizontal, cwd)} className={controlClass({ variant: "menu-row" })}>
-      {horizontal ? <SplitHorizontalGlyph /> : <SplitVerticalGlyph />}
-      {label}
-      {chord && (
-        <kbd aria-hidden="true" className={MENU_ROW_KBD_CLASS}>
-          {chord}
-        </kbd>
-      )}
-    </button>
-  );
-}
 
-/** Fixed-width checkbox row — reflects/toggles the ChromeContext `fixedWidth`
- *  state (`role="menuitemcheckbox"`); the control's only rendering since the
- *  in-bar toggle form was deleted (260814-6b0j). */
-function FixedWidthMenuRow() {
-  const { fixedWidth } = useChromeState();
-  const { toggleFixedWidth } = useChromeDispatch();
-  return (
-    <button
-      type="button"
-      role="menuitemcheckbox"
-      aria-checked={fixedWidth}
-      tabIndex={-1}
-      onClick={toggleFixedWidth}
-      className={controlClass({ variant: "menu-row", pressed: fixedWidth })}
-    >
-      {/* Static identity variant — state is carried solely by the trailing ✓
-          (leading icon = identity, trailing ✓ = state). */}
-      <FixedWidthGlyph />
-      <span className="flex-1">Fixed width</span>
-      {fixedWidth && <span aria-hidden="true" className={MENU_ROW_CHECK_MARK}>✓</span>}
-    </button>
-  );
-}
 
 /** Shared geometry of the menu's two zoom rows: glyph · one-line label ·
  *  trailing controls. The label never wraps (`whitespace-nowrap`) and the gap
@@ -3701,34 +2109,6 @@ function AppZoomMenuRow() {
   );
 }
 
-/** Close-pane row — the control's only rendering since the in-bar ✕ form was
- *  deleted (260814-6b0j). */
-function ClosePaneMenuRow({
-  server,
-  windowId,
-}: {
-  server: string;
-  windowId: string;
-}) {
-  const { addToast } = useToast();
-  const { execute, isPending } = useOptimisticAction<[]>({
-    action: () => closePane(server, windowId),
-    onError: (err) => addToast(err.message || "Failed to close pane"),
-  });
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      disabled={isPending}
-      onClick={() => execute()}
-      className={controlClass({ variant: "menu-row" })}
-    >
-      <ClosePaneGlyph />
-      Close pane
-    </button>
-  );
-}
 
 /** Refresh-page row — plain click reloads, Shift+click force-reloads (same as
  *  the in-bar RefreshButton). Labeled "Refresh page" to disambiguate from the

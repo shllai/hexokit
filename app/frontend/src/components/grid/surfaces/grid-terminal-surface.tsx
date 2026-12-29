@@ -21,7 +21,6 @@ import {
   type StreamPriority,
 } from "@/lib/hexomux/types";
 import { findMatches } from "@/lib/keybindings";
-import { windowIdToUrlSegment } from "@/lib/router-url";
 import { tabRefFragment } from "@/lib/tab-ref";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import {
@@ -356,17 +355,6 @@ export function GridTerminalSurface({
                 params: {
                   workspace: classification.server,
                   tab: classification.tabId,
-                },
-                hash: frag || undefined,
-              });
-              return;
-            }
-            if (classification.windowId) {
-              void navigate({
-                to: "/$server/$window",
-                params: {
-                  server: classification.server,
-                  window: windowIdToUrlSegment(classification.windowId),
                 },
                 hash: frag || undefined,
               });

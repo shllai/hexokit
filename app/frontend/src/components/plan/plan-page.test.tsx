@@ -107,8 +107,8 @@ vi.mock("@/contexts/session-context", async (importOriginal) => ({
   usePlansGen: () => mocks.plansGen,
 }));
 
-vi.mock("@/contexts/server-dialogs-context", () => ({
-  useServerDialogs: () => ({ requestKillServer: vi.fn() }),
+vi.mock("@/contexts/settings-dialog-context", () => ({
+  useSettingsDialog: () => ({ openSettings: vi.fn() }),
 }));
 
 vi.mock("@/contexts/palette-actions-context", () => ({
@@ -139,12 +139,12 @@ vi.mock("@/components/shell/shell", () => ({
   Shell: ({ children }: { children: ReactNode }) => <div data-testid="shell">{children}</div>,
 }));
 
-vi.mock("@/components/sidebar", () => ({
-  Sidebar: () => <div data-testid="sidebar" />,
+vi.mock("@/components/grid/grid-sidebar", () => ({
+  GridSidebar: () => <div data-testid="grid-sidebar" />,
 }));
 
-vi.mock("@/components/status-bar", () => ({
-  StatusBar: () => <div data-testid="status-bar" />,
+vi.mock("@/components/grid/grid-status-bar", () => ({
+  GridStatusBar: () => <div data-testid="status-bar" />,
 }));
 
 function makeIssue(identifier: string, over: Partial<PlanIssue> = {}): PlanIssue {
@@ -379,7 +379,8 @@ describe("PlanPage", () => {
 
     const wsChip = within(header).getByTestId("plan-workspace-chip-plan-to-plan");
     expect(wsChip).toHaveTextContent("plan-to-plan");
-    expect(wsChip).toHaveAttribute("title", "Bound workspace plan-to-plan (@rk_srv_plan_project)");
+    expect(wsChip).toHaveAttribute("title", "Bound workspace plan-to-plan");
+    expect(wsChip).toHaveAttribute("href", "/workspace/$workspace");
 
     expect(screen.getByTestId("plan-authority-badge")).toHaveTextContent("authority: build");
     expect(screen.getByTestId("plan-header-needs-you")).toHaveClass("text-signal-yellow");

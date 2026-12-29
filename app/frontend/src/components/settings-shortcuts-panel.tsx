@@ -9,8 +9,6 @@ import {
 } from "@/components/settings-controls";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { useMacros } from "@/hooks/use-macros";
-import { useSessionContext } from "@/contexts/session-context";
-import { getKeybindings, type Keybinding } from "@/api/client";
 import {
   captureFromEvent,
   claimedKeys,
@@ -85,8 +83,8 @@ const GROUPS: { name: string; scope: BindingScope }[] = [
  *  the hover-carrying rest classes, never stacks on them. */
 const SELECTED_FILL = "bg-accent-green/15 text-accent-green";
 
-/** Jump-nav section ids, in document order (260801-sm6g). */
-type JumpSectionId = "map" | "global" | "terminal" | "custom" | "tmux";
+/** Jump-nav section ids, in document order. */
+type JumpSectionId = "map" | "global" | "terminal" | "custom";
 
 /** Session-scoped view prefs — a folded map, a chosen modifier layer, and the
  *  platform display toggle are reading preferences, not transient
@@ -211,43 +209,6 @@ function SubHead({ children }: { children: React.ReactNode }) {
   );
 }
 
-// ── tmux keybinding shaping (absorbed from the retired keyboard-shortcuts.tsx
-//    dialog, 260801-sm6g) ─────────────────────────────────────────────────────
-
-/** Format a tmux key name for display (e.g., "S-F3" → "Shift+F3"). */
-function formatTmuxKey(key: string): string {
-  return key.replace(/^S-/, "Shift+").replace(/^C-/, "Ctrl+");
-}
-
-type TmuxRow = { label: string; keys: string[] };
-
-/** Group one tmux key table's bindings by label, merge keys, sort. */
-function groupTmuxRows(bindings: Keybinding[], table: string): TmuxRow[] {
-  const map = new Map<string, string[]>();
-  for (const b of bindings) {
-    if (b.table !== table) continue;
-    const display = formatTmuxKey(b.key);
-    const existing = map.get(b.label);
-    if (existing) {
-      if (!existing.includes(display)) existing.push(display);
-    } else {
-      map.set(b.label, [display]);
-    }
-  }
-  return Array.from(map, ([label, keys]) => ({ label, keys: keys.sort() })).sort(
-    (a, b) => a.label.localeCompare(b.label),
-  );
-}
-
-/** Keycap parts for a formatted tmux key ("Shift+F3" → ["⇧","F3"] on the mac
- *  display, ["Shift","F3"] otherwise). Free-form caps — tmux keys are pressed
- *  inside the pane and don't ride the app's tier model. */
-function tmuxKeyCaps(key: string, displayPlatform: BindingPlatform): string[] {
-  return key
-    .split("+")
-    .map((part) => (displayPlatform === "mac" && part === "Shift" ? "⇧" : part));
-}
-
 /** A palette action offered as a macro target in the add flow. */
 export type MacroPaletteTarget = { id: string; label: string };
 
@@ -301,32 +262,6 @@ export function SettingsShortcutsPanel({
   const sectionRefs = useRef<Partial<Record<JumpSectionId, HTMLElement | null>>>({});
   const jumpTo = (id: JumpSectionId) =>
     sectionRefs.current[id]?.scrollIntoView({ behavior: "smooth", block: "start" });
-
-  // ── tmux bindings (260801-sm6g — the merged read-only section) ───────────
-  // Fetched while the panel is mounted (= the visible Shortcuts tab) for the
-  // CURRENT server (route-derived; null on board/host routes). `null` =
-  // loading; `[]` = no server / empty / failed fetch → the "No tmux server
-  // running" empty state. Unmount cancels via the flag.
-  const { currentServer } = useSessionContext();
-  const [tmuxBindings, setTmuxBindings] = useState<Keybinding[] | null>(null);
-  useEffect(() => {
-    if (!currentServer) {
-      setTmuxBindings([]);
-      return;
-    }
-    let cancelled = false;
-    setTmuxBindings(null);
-    getKeybindings(currentServer)
-      .then((data) => {
-        if (!cancelled) setTmuxBindings(data);
-      })
-      .catch(() => {
-        if (!cancelled) setTmuxBindings([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentServer]);
 
   // Rebind capture: a capture-phase window listener while a combo is armed.
   // stopPropagation keeps the chord away from the dialog's focus trap, the
@@ -460,24 +395,6 @@ export function SettingsShortcutsPanel({
     return rows.filter((r) => !filtering || r.label.toLowerCase().includes(trimmedQuery));
   }, [displayPlatform, filtering, trimmedQuery]);
 
-  // Grouped tmux rows + the query filter (label match, like shellRows).
-  const tmuxRoot = useMemo(
-    () =>
-      groupTmuxRows(tmuxBindings ?? [], "root").filter(
-        (r) => !filtering || r.label.toLowerCase().includes(trimmedQuery),
-      ),
-    [tmuxBindings, filtering, trimmedQuery],
-  );
-  const tmuxPrefix = useMemo(
-    () =>
-      groupTmuxRows(tmuxBindings ?? [], "prefix").filter(
-        (r) => !filtering || r.label.toLowerCase().includes(trimmedQuery),
-      ),
-    [tmuxBindings, filtering, trimmedQuery],
-  );
-  const tmuxEmpty = tmuxBindings !== null && tmuxBindings.length === 0;
-  const tmuxLoading = tmuxBindings === null;
-
   // Add-flow target candidates: riff presets (when known) + the mount's
   // palette actions, macros excluded (no macro→macro chains).
   const macroTargetOptions = useMemo(() => {
@@ -548,7 +465,6 @@ export function SettingsShortcutsPanel({
     terminal: rowsForScope("terminal").length,
   };
   const customSectionPresent = macros.length > 0 || canAddMacro;
-  const tmuxCount = tmuxRoot.length + tmuxPrefix.length;
   const jumpChips: { id: JumpSectionId; label: string; count: number | null }[] = [
     { id: "map", label: "key map", count: null },
     { id: "global", label: "global", count: groupCounts.global },
@@ -556,10 +472,9 @@ export function SettingsShortcutsPanel({
     ...(customSectionPresent
       ? [{ id: "custom" as const, label: "custom", count: visibleMacros.length }]
       : []),
-    { id: "tmux", label: "tmux", count: tmuxCount },
   ];
   const totalHits =
-    groupCounts.global + groupCounts.terminal + visibleMacros.length + tmuxCount;
+    groupCounts.global + groupCounts.terminal + visibleMacros.length;
 
   const keyCell = (
     states: Map<string, { cls: "bound" | "custom" | "claimed"; label: string }>,
@@ -720,7 +635,7 @@ export function SettingsShortcutsPanel({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="filter all shortcuts — app, custom & tmux…"
+          placeholder="filter all shortcuts — app & custom…"
           aria-label="Filter shortcuts"
           className={`flex-1 min-w-[120px] ${SETTINGS_CONTROL_H} text-xs bg-bg-inset border border-border rounded px-2.5 ${INPUT_FOCUS} text-text-primary placeholder:text-text-secondary`}
         />
@@ -1050,78 +965,10 @@ export function SettingsShortcutsPanel({
           </section>
         )}
 
-        {/* TMUX (260801-sm6g) — read-only locked rows from the current
-            server's curated `GET /api/keybindings` whitelist. tmux keys are
-            pressed inside the pane; run-kit only documents them, so the
-            rows take the same locked idiom as the shell subgroup. Hidden
-            while filtering with zero hits (like every other section). */}
-        {!(filtering && tmuxCount === 0) && (
-          <section
-            className="mt-4 scroll-mt-12"
-            data-testid="tmux-section"
-            ref={(el) => {
-              sectionRefs.current.tmux = el;
-            }}
-          >
-            <SectionHead
-              name="TMUX"
-              note={
-                currentServer && !tmuxEmpty ? (
-                  <>
-                    read-only — from workspace{" "}
-                    <b className="text-amber-600 font-normal">{currentServer}</b> · pressed
-                    inside the pane
-                  </>
-                ) : undefined
-              }
-            />
-            {tmuxLoading ? (
-              <div className="px-2 py-1.5 text-[11px] text-text-secondary">Loading…</div>
-            ) : tmuxEmpty ? (
-              <div className="px-2 py-1.5 text-[11px] italic text-text-secondary">
-                No workspace running
-              </div>
-            ) : (
-              <>
-                {tmuxRoot.length > 0 && !filtering && <SubHead>Direct</SubHead>}
-                {tmuxRoot.map((row) => (
-                  <LockedRow
-                    key={`root-${row.label}`}
-                    label={row.label}
-                    seq={row.keys.map((k) => tmuxKeyCaps(k, displayPlatform))}
-                    hostBinding
-                    lockAria="Locked — a tmux binding, pressed inside the pane"
-                    lockTitle="tmux binding — pressed inside the pane"
-                  />
-                ))}
-                {tmuxPrefix.length > 0 && !filtering && (
-                  <SubHead>
-                    Prefix — <span className="normal-case">Ctrl+S, then key</span>
-                  </SubHead>
-                )}
-                {tmuxPrefix.map((row) => (
-                  <LockedRow
-                    key={`prefix-${row.label}`}
-                    label={row.label}
-                    seq={[
-                      ["Ctrl", "S"],
-                      "then",
-                      ...row.keys.map((k) => tmuxKeyCaps(k, displayPlatform)),
-                    ]}
-                    hostBinding
-                    lockAria="Locked — a tmux binding, pressed inside the pane"
-                    lockTitle="tmux binding — pressed inside the pane"
-                  />
-                ))}
-              </>
-            )}
-          </section>
-        )}
-
         {/* No hits across every section (mock `#no-hits`). */}
         {filtering && totalHits === 0 && (
           <div className="text-center py-5 text-[11px] italic text-text-secondary">
-            no shortcuts match — try a shorter term · the filter spans app, custom &amp; tmux keys
+            no shortcuts match — try a shorter term · the filter spans app &amp; custom keys
           </div>
         )}
       </div>

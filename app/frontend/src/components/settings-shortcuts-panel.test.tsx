@@ -1,35 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, within, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import {
   SettingsShortcutsPanel,
   resetShortcutsPanelViewPrefs,
 } from "./settings-shortcuts-panel";
 import { KEYBINDINGS_STORAGE_KEY } from "@/lib/keybindings";
-import type { Keybinding } from "@/api/client";
-
-// The panel reads the current server from the session context and fetches
-// the tmux bindings itself (260801-sm6g) — mock both seams so unit tests stay
-// light (no SessionProvider sockets, no network). Default: NO current server
-// (the effect resolves `[]` synchronously → the empty state, no async state
-// updates outside act).
-let mockCurrentServer: string | null = null;
-vi.mock("@/contexts/session-context", () => ({
-  useSessionContext: () => ({ currentServer: mockCurrentServer }),
-}));
-
-const getKeybindingsMock = vi.fn<(server: string) => Promise<Keybinding[]>>();
-vi.mock("@/api/client", async (orig) => {
-  const actual = await orig<typeof import("@/api/client")>();
-  return {
-    ...actual,
-    getKeybindings: (server: string) => getKeybindingsMock(server),
-  };
-});
 
 beforeEach(() => {
-  mockCurrentServer = null;
-  getKeybindingsMock.mockReset();
-  getKeybindingsMock.mockResolvedValue([]);
   resetShortcutsPanelViewPrefs();
 });
 
@@ -43,13 +20,12 @@ function renderPanel() {
 }
 
 describe("SettingsShortcutsPanel", () => {
-  it("renders grouped rows, scope badges, and locked shell rows", () => {
+  it("renders grouped rows, scope badges, and locked shell rows without a tmux section", () => {
     renderPanel();
-    // Group headings (SHELL is no longer a top-level section — 260801-sm6g;
-    // TMUX joined as the merged read-only section)
     expect(screen.getByText("GLOBAL")).toBeInTheDocument();
     expect(screen.getByText("TERMINAL")).toBeInTheDocument();
-    expect(screen.getByText("TMUX")).toBeInTheDocument();
+    expect(screen.queryByText("TMUX")).toBeNull();
+    expect(screen.queryByTestId("tmux-section")).toBeNull();
     expect(screen.queryByText("BOARD")).toBeNull();
     expect(screen.queryByText("SHELL — DESKTOP APP")).toBeNull();
     // Starter rows
@@ -278,18 +254,13 @@ describe("SettingsShortcutsPanel", () => {
 });
 
 describe("SettingsShortcutsPanel merged view (260801-sm6g)", () => {
-  const TMUX_BINDINGS: Keybinding[] = [
-    { key: "F3", table: "root", command: "previous-window", label: "Previous window (tmux)" },
-    { key: "S-F3", table: "root", command: "select-pane -t :.-", label: "Previous pane" },
-    { key: "\\", table: "prefix", command: "split-window -h", label: "Split horizontally" },
-  ];
-
-  it("renders the sticky jump-nav chips for every section", () => {
+  it("renders the sticky jump-nav chips for app sections without tmux", () => {
     renderPanel();
     const nav = screen.getByTestId("shortcuts-jump-nav");
-    for (const label of ["key map", "global", "terminal", "tmux"]) {
+    for (const label of ["key map", "global", "terminal"]) {
       expect(within(nav).getByText(label)).toBeInTheDocument();
     }
+    expect(within(nav).queryByText("tmux")).toBeNull();
     expect(within(nav).queryByText("board")).toBeNull();
     // No custom section on the bare mount (no macros, no paletteTargets).
     expect(within(nav).queryByText("custom")).toBeNull();
@@ -336,60 +307,6 @@ describe("SettingsShortcutsPanel merged view (260801-sm6g)", () => {
     const globalSection = screen.getByText("GLOBAL").closest("section")!;
     expect(within(globalSection).getByText("Switch to host 1–9")).toBeInTheDocument();
     expect(within(globalSection).getByText("Force reload")).toBeInTheDocument();
-  });
-
-  it("tmux section renders Direct + Prefix locked rows from getKeybindings", async () => {
-    mockCurrentServer = "rk";
-    getKeybindingsMock.mockResolvedValue(TMUX_BINDINGS);
-    renderPanel();
-    const tmux = screen.getByTestId("tmux-section");
-    await waitFor(() => expect(within(tmux).getByText("Previous pane")).toBeInTheDocument());
-    expect(getKeybindingsMock).toHaveBeenCalledWith("rk");
-    // Subheads: root table under Direct, prefix table under the sequence hint.
-    expect(within(tmux).getByText("Direct")).toBeInTheDocument();
-    expect(within(tmux).getByText(/Prefix —/)).toBeInTheDocument();
-    // The section header names the source server.
-    expect(within(tmux).getByText("rk")).toBeInTheDocument();
-    // Prefix rows render as a sequence: Ctrl S then \.
-    expect(within(tmux).getByText("Split horizontally")).toBeInTheDocument();
-    expect(within(tmux).getByText("then")).toBeInTheDocument();
-    expect(within(tmux).getAllByRole("img", { name: "Stored on this host (this host)" })).toHaveLength(3);
-    // Every tmux row is locked (read-only — pressed inside the pane).
-    expect(
-      within(tmux).getAllByLabelText("Locked — a tmux binding, pressed inside the pane"),
-    ).toHaveLength(3);
-  });
-
-  it("shows the tmux empty state when no current server exists (board/host routes)", () => {
-    renderPanel(); // mockCurrentServer = null
-    expect(screen.getByText("No workspace running")).toBeInTheDocument();
-    expect(getKeybindingsMock).not.toHaveBeenCalled();
-  });
-
-  it("shows the tmux empty state when the fetch fails", async () => {
-    mockCurrentServer = "rk";
-    getKeybindingsMock.mockRejectedValue(new Error("boom"));
-    renderPanel();
-    await waitFor(() =>
-      expect(screen.getByText("No workspace running")).toBeInTheDocument(),
-    );
-  });
-
-  it("one filter spans app + tmux rows and the tmux chip counts them", async () => {
-    mockCurrentServer = "rk";
-    getKeybindingsMock.mockResolvedValue(TMUX_BINDINGS);
-    renderPanel();
-    const tmux = screen.getByTestId("tmux-section");
-    await waitFor(() => expect(within(tmux).getByText("Split horizontally")).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText("Filter shortcuts"), {
-      target: { value: "split" },
-    });
-    // The tmux hit stays visible; app sections with no hits disappear.
-    expect(within(tmux).getByText("Split horizontally")).toBeInTheDocument();
-    expect(screen.queryByText("GLOBAL")).toBeNull();
-    const nav = screen.getByTestId("shortcuts-jump-nav");
-    expect(within(nav).getByText("tmux").closest("button")!.textContent).toBe("tmux1");
-    expect(within(nav).getByText("global").closest("button")!.textContent).toBe("global0");
   });
 });
 

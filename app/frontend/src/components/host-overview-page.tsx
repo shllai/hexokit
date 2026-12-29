@@ -1,104 +1,126 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  createSession,
-  createWindow,
   getHopRepos,
-  getSessions,
-  isExternalServer,
   isInfraServer,
+  listServers,
   scanHopRepos,
   DAEMON_SERVER,
   type HopRepo,
   type HopReposResponse,
+  type ServerInfo,
 } from "@/api/client";
+import {
+  createGridTab,
+  createGridWorkspace,
+  deleteGridWorkspace,
+  fetchGridHost,
+  fetchGridWorkspace,
+  importTmuxToGrid,
+  reorderGridWorkspaces,
+  updateGridWorkspace,
+} from "@/api/grid-client";
 import { CreateWorkspaceDialog } from "@/components/create-workspace-dialog";
-import { projectRoots } from "@/components/folder-path-input";
 import { controlClass } from "@/components/control";
-import { useCreateGroup } from "@/hooks/use-create-group";
-import { useCreateTab } from "@/hooks/use-create-tab";
-import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
-import { useWorkspaceColors } from "@/hooks/use-workspace-colors";
-import { useToast } from "@/components/toast";
-import { useHostMetrics, useHostServices, useSessionContext } from "@/contexts/session-context";
-import { useInstanceName } from "@/contexts/instance-name-context";
-import { shortHostLabel } from "@/lib/host-label";
-import { useChromeState, useChromeDispatch } from "@/contexts/chrome-context";
-import { useServerDialogs } from "@/contexts/server-dialogs-context";
-import { useTheme } from "@/contexts/theme-context";
-import { useRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
-import { WaitingBadge } from "@/components/waiting-badge";
-import { countWaitingInSessions } from "@/lib/waiting";
+import { GridSidebar } from "@/components/grid/grid-sidebar";
+import { GridStatusBar } from "@/components/grid/grid-status-bar";
+import { slugifyWorkspaceName } from "@/components/grid/grid-empty-states";
 import { HostMetrics } from "@/components/host-metrics";
-import { SystemCard } from "@/components/system-card";
-import { ExternalGlyph, ShieldGlyph } from "@/components/top-bar-icons";
-import { usePlanQueue } from "@/contexts/plan-context";
-import { usePlanList } from "@/hooks/use-plan";
-import { useServerReorder } from "@/hooks/use-server-reorder";
-import { useSidebarResize } from "@/hooks/use-sidebar-resize";
-import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
-import { useIsMobile } from "@/hooks/use-is-mobile";
 import { SectionHeading } from "@/components/section-heading";
 import { Shell } from "@/components/shell/shell";
-import { Sidebar } from "@/components/sidebar";
-import { StatusBar } from "@/components/status-bar";
-import { RecoverySection, useRecoveryOffers } from "@/components/recovery-section";
-import { buildRecoveryActions } from "@/lib/palette/recovery";
-import { useRegisterPaletteActions } from "@/contexts/palette-actions-context";
+import { SystemCard } from "@/components/system-card";
 import { Tip } from "@/components/tip";
-import { displayVersion } from "@/lib/palette/version";
-import { deriveEffectiveSessionOrder } from "@/lib/palette/move";
-import { readLastWindow, resolveServerLandingWindow } from "@/lib/last-window-per-server";
+import { useToast } from "@/components/toast";
+import { ShieldGlyph } from "@/components/top-bar-icons";
+import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
+import { useInstanceName } from "@/contexts/instance-name-context";
+import { usePlanQueue } from "@/contexts/plan-context";
+import { useHostMetrics, useHostServices, useSessionContext } from "@/contexts/session-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
-import { colorValueToHex } from "@/themes";
-import {
-  DEFAULT_HOME_SERVER,
-  consumeInitialHomeRedirect,
-  isInitialHomeRedirectConsumed,
-  isSoleHomeWorkspace,
-} from "@/lib/initial-landing";
+import { useRegisterTopBarSlot } from "@/contexts/top-bar-slot-context";
+import { useCloneHopWorkspace, useCreateWorkspace } from "@/hooks/use-create-workspace";
+import { useIsMobile } from "@/hooks/use-is-mobile";
+import { usePlanList } from "@/hooks/use-plan";
+import { useSidebarResize } from "@/hooks/use-sidebar-resize";
+import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { abbreviateHomePath } from "@/lib/format";
+import { shortHostLabel } from "@/lib/host-label";
+import { displayVersion } from "@/lib/palette/version";
+import { SETTINGS_PLACES } from "@/lib/settings-address";
 import {
   getOpenWorkspacesForRepo,
   nextWorkspaceNameForRepo,
   openWorkspacesByPath,
 } from "@/lib/workspace-launcher";
 import type { ProjectSession } from "@/types";
+import type { ReconciledHost } from "@/types/grid";
 
-/** Well-known / system ports (< 1024, the reserved range) — sshd:22, smtp:25,
- *  etc. De-emphasized like infra servers: grey text, sorted last as a class. */
+/** Well-known / system ports (< 1024, the reserved range) — de-emphasized and sorted last. */
 function isWellKnownPort(port: number): boolean {
   return port < 1024;
 }
 
+const GRID_WS_DRAG_MIME = "application/x-grid-ws-reorder";
+const noop = () => {};
+
 export function HostOverviewPage() {
   const {
-    servers,
-    serversLoaded,
-    sessionsByServer,
-    sessionOrderByServer,
+    servers: daemonServers,
     daemonVersion,
     isConnectedByServer,
     attachServer,
   } = useSessionContext();
   const { sidebarOpen } = useChromeState();
   const { setSidebarOpen, dismissSidebar } = useChromeDispatch();
-  const { requestKillServer } = useServerDialogs();
-  const { theme } = useTheme();
-  const serverColors = useWorkspaceColors();
+  const { openSettings } = useSettingsDialog();
   const createWorkspace = useCreateWorkspace();
   const cloneHopWorkspace = useCloneHopWorkspace();
-  const { createGroup } = useCreateGroup();
-  const createTab = useCreateTab();
 
-  // The system card's service rows read the rk-daemon server's sessions —
-  // attach it through the existing lazy-attach seam so the rows are live.
+  // Keep rk-daemon attached so SystemCard's jobs / code-server rows stay live.
   useEffect(() => {
     attachServer(DAEMON_SERVER);
   }, [attachServer]);
 
+  const daemonConnected = isConnectedByServer.get(DAEMON_SERVER) ?? true;
   const hostConnected =
-    servers.length > 0 && servers.every((s) => isConnectedByServer.get(s.name));
+    daemonServers.length === 0 || daemonConnected;
+
+  const [hostData, setHostData] = useState<ReconciledHost | null>(null);
+  const [hostLoaded, setHostLoaded] = useState(false);
+  const [mutating, setMutating] = useState(false);
+
+  const loadHost = useCallback(async () => {
+    try {
+      const next = await fetchGridHost();
+      setHostData(next);
+    } catch {
+      // Keep previous snapshot or empty state when daemon is unreachable.
+    } finally {
+      setHostLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHost();
+  }, [loadHost]);
+
+  const [tmuxServers, setTmuxServers] = useState<ServerInfo[]>([]);
+  const [importingServer, setImportingServer] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listServers()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list)) return;
+        setTmuxServers(list.filter((s) => !isInfraServer(s.name)));
+      })
+      .catch(() => {
+        if (!cancelled) setTmuxServers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [hopData, setHopData] = useState<HopReposResponse>({ status: "missing", repos: [] });
@@ -119,114 +141,47 @@ export function HostOverviewPage() {
     };
   }, []);
 
-  const quickPicks = useMemo(
-    () => projectRoots([...sessionsByServer.values()].flat()),
-    [sessionsByServer],
-  );
+  const gridWorkspaces = useMemo(() => {
+    const list = hostData?.workspaces ?? [];
+    const order = hostData?.host.workspace_order ?? [];
+    if (order.length === 0) return list;
+    const byId = new Map(list.map((w) => [w.id, w]));
+    const ordered = order
+      .map((id) => byId.get(id))
+      .filter((w): w is NonNullable<typeof w> => Boolean(w));
+    const seen = new Set(ordered.map((w) => w.id));
+    for (const w of list) {
+      if (!seen.has(w.id)) ordered.push(w);
+    }
+    return ordered;
+  }, [hostData]);
+
+  const quickPicks = useMemo(() => {
+    const seen = new Set<string>();
+    const roots: string[] = [];
+    for (const ws of gridWorkspaces) {
+      if (ws.default_cwd && !seen.has(ws.default_cwd)) {
+        seen.add(ws.default_cwd);
+        roots.push(ws.default_cwd);
+      }
+    }
+    for (const repo of hopData.repos) {
+      if (repo.cloned && repo.path && !seen.has(repo.path)) {
+        seen.add(repo.path);
+        roots.push(repo.path);
+      }
+    }
+    return roots;
+  }, [gridWorkspaces, hopData.repos]);
+
   const navigate = useNavigate();
   const { addToast } = useToast();
-
-  // Server-tile switch — resolves a landing window for the target server
-  // (remembered → live snapshot → defaultWindowId from GET /api/servers),
-  // falling back to bare `/$server` only when no window is known.
-  const handleSwitchServer = useCallback(
-    (name: string) => {
-      const targetSessions = sessionsByServer.get(name) ?? [];
-      const targetInfo = servers.find((s) => s.name === name);
-      const windowId = resolveServerLandingWindow({
-        sessions: targetSessions,
-        sessionOrder: deriveEffectiveSessionOrder(
-          targetSessions.map((s) => s.name),
-          sessionOrderByServer.get(name) ?? [],
-        ),
-        remembered: readLastWindow(name),
-        defaultWindowId: targetInfo?.defaultWindowId,
-      });
-      if (windowId) {
-        navigate({
-          to: "/$server/$window",
-          params: { server: name, window: windowId },
-          search: {},
-        });
-      } else {
-        navigate({ to: "/$server", params: { server: name } });
-      }
-    },
-    [navigate, servers, sessionsByServer, sessionOrderByServer],
-  );
 
   const hostMetrics = useHostMetrics();
   const isMobile = useIsMobile();
   const { instanceName } = useInstanceName();
   const hostServices = useHostServices();
-  const recovery = useRecoveryOffers();
-  const { isOpen: settingsOpen } = useSettingsDialog();
-  const homeAttachRequestedRef = useRef(false);
 
-  // One-shot per-page-load landing redirect: when opening `/` on a fresh box
-  // whose sole non-infra workspace is `home` (with no ?settings= overlay and
-  // no recovery offers), jump straight into `/home/<window>`. Subsequent
-  // explicit visits to `/` stay on Host Overview.
-  useEffect(() => {
-    if (isInitialHomeRedirectConsumed()) return;
-    if (!serversLoaded || !recovery.loaded) return;
-    if (settingsOpen || recovery.offers.length > 0 || !isSoleHomeWorkspace(servers)) {
-      consumeInitialHomeRedirect();
-      return;
-    }
-    if (!homeAttachRequestedRef.current) {
-      homeAttachRequestedRef.current = true;
-      attachServer(DEFAULT_HOME_SERVER);
-    }
-    const homeSessions = sessionsByServer.get(DEFAULT_HOME_SERVER) ?? [];
-    if (homeSessions.length === 0) return;
-    const homeInfo = servers.find((s) => s.name === DEFAULT_HOME_SERVER);
-    const windowId = resolveServerLandingWindow({
-      sessions: homeSessions,
-      sessionOrder: deriveEffectiveSessionOrder(
-        homeSessions.map((s) => s.name),
-        sessionOrderByServer.get(DEFAULT_HOME_SERVER) ?? [],
-      ),
-      remembered: readLastWindow(DEFAULT_HOME_SERVER),
-      defaultWindowId: homeInfo?.defaultWindowId,
-    });
-    if (!windowId) return;
-    consumeInitialHomeRedirect();
-    navigate({
-      to: "/$server/$window",
-      params: { server: DEFAULT_HOME_SERVER, window: windowId },
-      search: {},
-      replace: true,
-    });
-  }, [
-    attachServer,
-    navigate,
-    recovery.loaded,
-    recovery.offers.length,
-    servers,
-    serversLoaded,
-    sessionOrderByServer,
-    sessionsByServer,
-    settingsOpen,
-  ]);
-
-  const recoveryPaletteActions = useMemo(
-    () =>
-      buildRecoveryActions(recovery.offers, {
-        onRestore: (server) => void recovery.restore(server),
-        onRestoreAll: () => void recovery.restoreAll(),
-        onRestoreAllShellsOnly: () => void recovery.restoreAll({ resumeAgents: false }),
-        onToggleResumeAgents: () => recovery.setResumeAgents(!recovery.resumeAgents),
-        resumeAgents: recovery.resumeAgents,
-        onDismiss: (server) => void recovery.dismiss(server),
-        onDismissAll: () => void recovery.dismissAll(),
-      }),
-    [recovery],
-  );
-  useRegisterPaletteActions(recoveryPaletteActions);
-
-  // Publish sidebar toggle + connection state into the persistent RootTopBar
-  // slot (mirrors BoardPage so Row 1 + SidebarHead stay continuous on `/`).
   const onToggleSidebar = useCallback(
     () => setSidebarOpen(!sidebarOpen),
     [setSidebarOpen, sidebarOpen],
@@ -241,7 +196,7 @@ export function HostOverviewPage() {
       windowName: "",
       sidebarOpen,
       server: "",
-      onNavigate: () => {},
+      onNavigate: noop,
       onToggleSidebar,
     }),
     [sidebarOpen, onToggleSidebar, hostConnected],
@@ -262,16 +217,18 @@ export function HostOverviewPage() {
   const boundPlanCount = plans.filter((p) => p.workspaces.length > 0).length;
   const unboundPlanCount = plans.length - boundPlanCount;
   const openingRef = useRef(false);
-  const { orderedServers, getTileProps, isDragging, draggingName } = useServerReorder(servers, addToast);
 
-  const serverNames = useMemo(() => servers.map((s) => s.name), [servers]);
+  const workspaceSlugs = useMemo(() => gridWorkspaces.map((w) => w.slug), [gridWorkspaces]);
   const hopOpenMap = useMemo(() => {
     const rec: Record<string, ProjectSession[] | undefined> = {};
-    for (const [srv, list] of sessionsByServer.entries()) {
-      rec[srv] = list;
+    for (const ws of gridWorkspaces) {
+      rec[ws.slug] = ws.default_cwd
+        ? [{ name: ws.name, sessionPath: ws.default_cwd, windows: [] }]
+        : [];
     }
-    return openWorkspacesByPath(rec, serverNames);
-  }, [sessionsByServer, serverNames]);
+    return openWorkspacesByPath(rec, workspaceSlugs);
+  }, [gridWorkspaces, workspaceSlugs]);
+
   const filteredHopRepos = useMemo(() => {
     const q = hopFilter.trim().toLowerCase();
     if (!q) return hopData.repos;
@@ -283,6 +240,37 @@ export function HostOverviewPage() {
     );
   }, [hopData.repos, hopFilter]);
 
+  // Drag-to-reorder Grid workspace cards
+  const dragSourceIdRef = useRef<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  const handleReorderDrop = useCallback(
+    async (targetId: string) => {
+      const sourceId = dragSourceIdRef.current;
+      dragSourceIdRef.current = null;
+      setDraggingId(null);
+      if (!sourceId || sourceId === targetId || !hostData) return;
+      const currentOrder = gridWorkspaces.map((w) => w.id);
+      const fromIdx = currentOrder.indexOf(sourceId);
+      const toIdx = currentOrder.indexOf(targetId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+      const nextOrder = [...currentOrder];
+      const [moved] = nextOrder.splice(fromIdx, 1);
+      nextOrder.splice(toIdx, 0, moved);
+      try {
+        const res = await reorderGridWorkspaces({
+          expected_rev: hostData.host.rev,
+          workspace_order: nextOrder,
+        });
+        setHostData((prev) => (prev ? { ...prev, host: res.host } : prev));
+        void loadHost();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to reorder workspaces", "error");
+      }
+    },
+    [gridWorkspaces, hostData, loadHost, addToast],
+  );
+
   const handleCreate = useCallback(
     (name: string, cwd: string | undefined) => {
       createWorkspace(name, cwd);
@@ -293,14 +281,14 @@ export function HostOverviewPage() {
 
   const handleHopLaunch = useCallback(
     (repo: HopRepo) => {
-      const targetName = nextWorkspaceNameForRepo(repo, serverNames);
+      const targetName = nextWorkspaceNameForRepo(repo, workspaceSlugs);
       if (!repo.cloned) {
         cloneHopWorkspace({ server: targetName, name: repo.name });
         return;
       }
       createWorkspace(targetName, repo.path);
     },
-    [serverNames, cloneHopWorkspace, createWorkspace],
+    [workspaceSlugs, cloneHopWorkspace, createWorkspace],
   );
 
   const handleHopScan = useCallback(
@@ -333,92 +321,183 @@ export function HostOverviewPage() {
     [hopScanning, hopScanDir, addToast],
   );
 
-  const canOpenInTab = useMemo(
-    () => servers.some((s) => s.name !== DAEMON_SERVER),
-    [servers],
+  const handleImportTmux = useCallback(
+    async (serverName: string) => {
+      if (importingServer) return;
+      setImportingServer(serverName);
+      try {
+        const res = await importTmuxToGrid({ server: serverName });
+        addToast(
+          `Imported ${res.workspace.name} (${res.workspace.tab_order.length} tab${res.workspace.tab_order.length === 1 ? "" : "s"})`,
+          "info",
+        );
+        await loadHost();
+        void navigate({
+          to: "/workspace/$workspace",
+          params: { workspace: res.workspace.slug },
+        });
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : `Failed to import ${serverName}`, "error");
+      } finally {
+        setImportingServer(null);
+      }
+    },
+    [importingServer, addToast, loadHost, navigate],
   );
 
-  const handleOpenInWindow = useCallback(
+  const handleOpenServiceInTab = useCallback(
     async (port: number) => {
       if (openingRef.current) return;
-      const target = servers.find((s) => s.name !== DAEMON_SERVER);
-      if (!target) return;
       openingRef.current = true;
       try {
-        const server = target.name;
-        let session = (sessionsByServer.get(server) ?? [])[0]?.name;
-        if (!session) {
-          const fetched = await getSessions(server).catch(() => []);
-          session = fetched[0]?.name;
+        const currentHost = hostData ?? (await fetchGridHost());
+        const targetSummary = currentHost.workspaces.find((ws) => !ws.protected);
+        let wsId: string;
+        let wsSlug: string;
+        let wsRev: number;
+        if (targetSummary) {
+          const reconciled = await fetchGridWorkspace(targetSummary.id);
+          if (!reconciled.workspace) {
+            throw new Error(`Workspace ${targetSummary.slug} is unavailable`);
+          }
+          wsId = reconciled.workspace.id;
+          wsSlug = reconciled.workspace.slug;
+          wsRev = reconciled.workspace.rev;
+        } else {
+          const existingSlugs = new Set(currentHost.workspaces.map((w) => w.slug));
+          let slug = "services";
+          for (let idx = 2; existingSlugs.has(slug); idx++) {
+            slug = `services-${idx}`;
+          }
+          const created = await createGridWorkspace({
+            expected_rev: currentHost.host.rev,
+            slug,
+            name: "Services",
+          });
+          wsId = created.workspace.id;
+          wsSlug = created.workspace.slug;
+          wsRev = created.workspace.rev;
         }
-        if (!session) {
-          session = "services";
-          await createSession(server, session);
-        }
-        await createWindow(
-          server,
-          session,
-          `port-${port}`,
-          undefined,
-          `/proxy/${port}/`,
-        );
-        navigate({ to: "/$server", params: { server } });
+        const tabRes = await createGridTab(wsId, {
+          expected_rev: wsRev,
+          title: `port-${port}`,
+          surface: {
+            kind: "webview",
+            title: `port-${port}`,
+            webview: { url: `/proxy/${port}/` },
+          },
+        });
+        void loadHost();
+        void navigate({
+          to: "/workspace/$workspace/$tab",
+          params: { workspace: wsSlug, tab: tabRes.tab.id },
+        });
       } catch (err) {
-        addToast(
-          err instanceof Error ? err.message : "Failed to open service in tab",
-        );
+        addToast(err instanceof Error ? err.message : "Failed to open service in tab", "error");
       } finally {
         openingRef.current = false;
       }
     },
-    [servers, sessionsByServer, navigate, addToast],
+    [hostData, loadHost, navigate, addToast],
   );
 
-  // Sidebar callbacks — match BoardPage's stable wiring so `Sidebar` works
-  // identically on `/` (desktop grid + mobile drawer).
-  const handleSelectWindow = useCallback(
-    (srv: string, _sess: string, windowId: string) => {
-      navigate({
-        to: "/$server/$window",
-        params: { server: srv, window: windowId },
+  // GridSidebar handlers
+  const handleSidebarSelectWorkspace = useCallback(
+    (slugOrId: string) => {
+      void navigate({
+        to: "/workspace/$workspace",
+        params: { workspace: slugOrId },
       });
       if (isMobile) dismissSidebar();
     },
     [navigate, isMobile, dismissSidebar],
   );
-  const handleCreateWindow = useCallback(
-    (srv: string, sess: string) => {
-      createTab(srv, sess, undefined);
+
+  const handleSidebarCreateWorkspace = useCallback(
+    async (slug: string, name: string) => {
+      if (mutating) return;
+      setMutating(true);
+      try {
+        const current = hostData ?? (await fetchGridHost());
+        const normalizedSlug = slugifyWorkspaceName(slug || name);
+        const created = await createGridWorkspace({
+          expected_rev: current.host.rev,
+          slug: normalizedSlug,
+          name: name.trim() || normalizedSlug,
+        });
+        await loadHost();
+        void navigate({
+          to: "/workspace/$workspace",
+          params: { workspace: created.workspace.slug },
+        });
+        if (isMobile) dismissSidebar();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to create workspace", "error");
+      } finally {
+        setMutating(false);
+      }
     },
-    [createTab],
+    [mutating, hostData, loadHost, navigate, isMobile, dismissSidebar, addToast],
   );
-  const handleCreateSession = useCallback(
-    (srv: string) => {
-      const existing = (sessionsByServer.get(srv) ?? []).map((s) => s.name);
-      let idx = 1;
-      while (existing.includes(`group-${idx}`)) idx++;
-      createGroup(srv, `group-${idx}`, undefined);
+
+  const handleSidebarRenameWorkspace = useCallback(
+    async (wsId: string, name: string) => {
+      try {
+        const reconciled = await fetchGridWorkspace(wsId);
+        if (!reconciled.workspace) return;
+        await updateGridWorkspace(wsId, {
+          expected_rev: reconciled.workspace.rev,
+          name,
+        });
+        await loadHost();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to rename workspace", "error");
+      }
     },
-    [sessionsByServer, createGroup],
+    [loadHost, addToast],
+  );
+
+  const handleSidebarDeleteWorkspace = useCallback(
+    async (wsId: string) => {
+      try {
+        const current = hostData ?? (await fetchGridHost());
+        await deleteGridWorkspace(wsId, { expected_rev: current.host.rev });
+        await loadHost();
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : "Failed to delete workspace", "error");
+      }
+    },
+    [hostData, loadHost, addToast],
   );
 
   const [statusBarExpanded, setStatusBarExpanded] = useStatusBarExpanded();
-  const { isDragging: sidebarResizing, handleCornerResizeStart, sidebarResizeHandle } = useSidebarResize();
+  const {
+    isDragging: sidebarResizing,
+    handleCornerResizeStart,
+    sidebarResizeHandle,
+  } = useSidebarResize();
 
   const sidebarElement = (
-    <Sidebar
-      showSectionRail={!statusBarExpanded}
-      statusBarExpanded={statusBarExpanded}
-      onToggleStatusBar={() => setStatusBarExpanded(!statusBarExpanded)}
-      currentServer={null}
-      currentSession={null}
-      currentWindowId={null}
-      isConnected={hostConnected}
-      onSelectWindow={handleSelectWindow}
-      onCreateWindow={handleCreateWindow}
-      onCreateSession={handleCreateSession}
-      onKillServer={requestKillServer}
-      onSidebarResizeStart={isMobile ? undefined : handleCornerResizeStart}
+    <GridSidebar
+      hostData={hostData}
+      workspaceData={null}
+      activeTabId={null}
+      hoveredDropTabId={null}
+      mutating={mutating}
+      onSelectWorkspace={handleSidebarSelectWorkspace}
+      onCreateWorkspace={(slug, name) => void handleSidebarCreateWorkspace(slug, name)}
+      onRenameWorkspace={(wsId, name) => void handleSidebarRenameWorkspace(wsId, name)}
+      onDeleteWorkspace={(wsId) => void handleSidebarDeleteWorkspace(wsId)}
+      onSelectTab={noop}
+      onCreateTab={noop}
+      onReorderTabs={noop}
+      onRenameTab={noop}
+      onRequestCloseTab={noop}
+      onAttachDetached={noop}
+      onAdoptUnattached={noop}
+      onTerminateDetached={noop}
+      closedEntries={[]}
+      onReopenClosed={noop}
     />
   );
 
@@ -429,18 +508,19 @@ export function HostOverviewPage() {
         sidebarResizing={sidebarResizing}
         sidebarResizeHandle={sidebarResizeHandle}
         statusBarChildren={
-          statusBarExpanded ? (
-            <StatusBar
-              window={null}
-              server={null}
-              isConnected={hostConnected}
-              showSidebarRail={sidebarOpen}
-              onCollapseStatusBar={() => setStatusBarExpanded(false)}
+          !isMobile ? (
+            <GridStatusBar
+              workspace={null}
+              onOpenShortcuts={() => openSettings(SETTINGS_PLACES.shortcuts)}
+              expanded={statusBarExpanded}
+              onToggleExpanded={setStatusBarExpanded}
+              sidebarOpen={sidebarOpen}
             />
           ) : null
         }
       >
         <div
+          style={{ gridArea: "content" }}
           className={`flex flex-col h-full min-h-0 ${
             !isMobile
               ? "rounded-md rk-card-border bg-bg-primary overflow-hidden"
@@ -450,116 +530,108 @@ export function HostOverviewPage() {
           <div className="flex-1 min-h-0 overflow-y-auto pt-6 px-4 sm:px-6 pb-6">
             <SectionHeading label="Host Overview" className="mb-4" />
 
-            {/* RECOVERY zone (conditional — highest priority when pre-shutdown offers exist) */}
-            <RecoverySection recovery={recovery} />
-
-            {/* WORKSPACES zone — primary navigation destination at the top of `/` */}
+            {/* 1. WORKSPACES (Grid-native) */}
             <section aria-label="Workspaces" className="mb-6">
               <SectionHeading label="Workspaces" className="mb-2" />
               <div className="text-xs text-text-secondary font-mono mb-2">
-                {!serversLoaded
+                {!hostLoaded
                   ? "loading…"
-                  : `${servers.length} workspace${servers.length !== 1 ? "s" : ""}`}
+                  : `${gridWorkspaces.length} workspace${gridWorkspaces.length !== 1 ? "s" : ""}`}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {orderedServers.map((info) => {
-                  const {
-                    name,
-                    sessionCount,
-                    windowCount,
-                    path,
-                    ephemeral,
-                    protected: protected_,
-                  } = info;
-                  const drag = getTileProps(name);
-                  const isDragSource = isDragging && draggingName === name;
-                  const isProtected = name === DAEMON_SERVER || protected_ === true;
-                  const isExternal = isExternalServer(info);
-                  const rawColor = serverColors[name];
-                  const accentHex = rawColor
-                    ? colorValueToHex(rawColor, theme.palette)
-                    : null;
-                  const tabCount = windowCount;
-                  const countsLabel =
-                    tabCount != null
-                      ? `${sessionCount} group${sessionCount !== 1 ? "s" : ""} · ${tabCount} tab${tabCount !== 1 ? "s" : ""}`
-                      : `${sessionCount} group${sessionCount !== 1 ? "s" : ""}`;
+                {gridWorkspaces.map((ws) => {
+                  const canDrag = gridWorkspaces.length >= 2;
+                  const isDragSource = draggingId === ws.id;
                   return (
                     <button
-                      key={name}
-                      draggable={drag.draggable}
-                      onDragStart={drag.onDragStart}
-                      onDragOver={drag.onDragOver}
-                      onDragEnd={drag.onDragEnd}
-                      onDrop={drag.onDrop}
-                      onClick={() => handleSwitchServer(name)}
-                      className={`relative bg-bg-card border border-border rounded p-4 text-left hover:border-text-secondary transition-colors min-h-[60px] overflow-hidden${isDragSource ? " opacity-50" : ""}`}
+                      key={ws.id}
+                      type="button"
+                      data-testid={`grid-workspace-card-${ws.slug}`}
+                      draggable={canDrag}
+                      onDragStart={(e) => {
+                        if (!canDrag) {
+                          e.preventDefault();
+                          return;
+                        }
+                        dragSourceIdRef.current = ws.id;
+                        setDraggingId(ws.id);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData(GRID_WS_DRAG_MIME, ws.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!dragSourceIdRef.current) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        void handleReorderDrop(ws.id);
+                      }}
+                      onDragEnd={() => {
+                        dragSourceIdRef.current = null;
+                        setDraggingId(null);
+                      }}
+                      onClick={() =>
+                        void navigate({
+                          to: "/workspace/$workspace",
+                          params: { workspace: ws.slug },
+                        })
+                      }
+                      className={`relative bg-bg-card border border-border rounded p-4 text-left hover:border-text-secondary transition-colors min-h-[60px] overflow-hidden${
+                        isDragSource ? " opacity-50" : ""
+                      }`}
                     >
-                      {accentHex && (
-                        <span
-                          aria-hidden="true"
-                          data-testid={`workspace-color-${name}`}
-                          className="absolute inset-y-0 left-0 w-[3px]"
-                          style={{ backgroundColor: accentHex }}
-                        />
-                      )}
-                      <span className="absolute right-2 top-2">
-                        <WaitingBadge count={countWaitingInSessions(sessionsByServer.get(name) ?? [])} />
-                      </span>
                       <div
                         className={`${
-                          isInfraServer(name) || ephemeral || isExternal
-                            ? "text-text-secondary"
-                            : "text-text-primary"
+                          ws.ephemeral ? "text-text-secondary" : "text-text-primary"
                         } font-medium text-sm truncate pr-6`}
                       >
-                        {isProtected && (
-                          <Tip label="Protected workspace — kill requires typing the name">
+                        {ws.protected && (
+                          <Tip label="Protected workspace">
                             <span
                               role="img"
-                              aria-label={`${name} is protected`}
+                              aria-label={`${ws.name} is protected`}
                               className="inline-flex align-[-2px] mr-1"
-                              data-testid={`shield-${name}`}
+                              data-testid={`shield-${ws.slug}`}
                             >
                               <ShieldGlyph />
                             </span>
                           </Tip>
                         )}
-                        {isExternal && (
-                          <span
-                            role="img"
-                            aria-label={`${name} is external`}
-                            className="inline-flex align-[-2px] mr-1"
-                            data-testid={`external-${name}`}
-                          >
-                            <ExternalGlyph />
-                          </span>
-                        )}
-                        {name}
-                        {ephemeral && (
+                        {ws.name}
+                        {ws.ephemeral && (
                           <span className="ml-1.5 border border-border rounded px-1 text-text-secondary text-xs">
                             scratch
                           </span>
                         )}
                       </div>
-                      <div className="text-text-secondary text-xs mt-1 font-mono">
-                        {countsLabel}
+                      <div className="text-text-secondary text-xs mt-1 font-mono flex items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          data-testid={`grid-workspace-mux-${ws.slug}`}
+                          className={`inline-block w-1.5 h-1.5 rounded-full ${
+                            ws.mux_running ? "bg-accent-green" : "bg-text-muted/40"
+                          }`}
+                        />
+                        <span>
+                          {ws.tab_count} tab{ws.tab_count !== 1 ? "s" : ""}
+                        </span>
                       </div>
-                      {path && (
+                      {ws.default_cwd && (
                         <div
-                          data-testid={`workspace-path-${name}`}
+                          data-testid={`workspace-path-${ws.slug}`}
                           className="text-text-secondary text-[11px] mt-0.5 font-mono truncate opacity-80"
                         >
-                          {abbreviateHomePath(path)}
+                          {abbreviateHomePath(ws.default_cwd)}
                         </div>
                       )}
                     </button>
                   );
                 })}
 
-                {/* New Workspace button */}
                 <button
+                  type="button"
                   onClick={() => setShowCreateDialog(true)}
                   className="border border-dashed border-border rounded p-4 text-sm text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors min-h-[60px] flex items-center justify-center"
                 >
@@ -568,7 +640,7 @@ export function HostOverviewPage() {
               </div>
             </section>
 
-            {/* PLANS zone — conditional, omitted when zero plans exist */}
+            {/* 2. PLANS zone */}
             {plans.length > 0 && (
               <section aria-label="Plans" data-testid="host-plans-section" className="mb-6">
                 <SectionHeading label="Plans" className="mb-2" />
@@ -661,7 +733,7 @@ export function HostOverviewPage() {
               </section>
             )}
 
-            {/* REPOS (HOP) zone — shown when `hop` is installed (`ready` or `unconfigured`). */}
+            {/* 3. REPOS (HOP) zone */}
             {hopData.status === "unconfigured" && (
               <section aria-label="Repos (hop)" data-testid="host-hop-section" className="mb-6 max-w-xl">
                 <SectionHeading label="Repos (hop)" className="mb-2" />
@@ -830,7 +902,50 @@ export function HostOverviewPage() {
               </section>
             )}
 
-            {/* HOST HEALTH zone — diagnostics placed after primary navigation */}
+            {/* 4. IMPORT FROM TMUX (conditional — zero footprint when no live non-infra tmux servers exist) */}
+            {tmuxServers.length > 0 && (
+              <section
+                aria-label="Import from tmux"
+                data-testid="host-import-tmux-section"
+                className="mb-6 max-w-xl"
+              >
+                <SectionHeading label="Import from tmux" className="mb-2" />
+                <p className="mb-2 font-mono text-xs text-text-secondary">
+                  One-way read-only snapshot into a Grid workspace — source tmux servers are never modified.
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  {tmuxServers.map((srv) => {
+                    const tabCount = srv.windowCount ?? 0;
+                    const busy = importingServer === srv.name;
+                    return (
+                      <div
+                        key={srv.name}
+                        data-testid={`import-tmux-row-${srv.name}`}
+                        className="flex items-center justify-between gap-3 rounded border border-border bg-bg-card px-3 py-2"
+                      >
+                        <div className="min-w-0 font-mono">
+                          <div className="truncate text-sm text-text-primary">{srv.name}</div>
+                          <div className="text-[11px] text-text-secondary">
+                            {srv.sessionCount} group{srv.sessionCount !== 1 ? "s" : ""} · {tabCount} tab{tabCount !== 1 ? "s" : ""}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={importingServer !== null}
+                          data-testid={`import-tmux-btn-${srv.name}`}
+                          onClick={() => void handleImportTmux(srv.name)}
+                          className="shrink-0 rounded border border-border bg-bg-inset px-2.5 py-1 font-mono text-xs text-text-secondary hover:border-accent-green hover:text-text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {busy ? "Importing…" : "Import"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 5. HOST HEALTH zone */}
             <section aria-label="Host health" className="mb-6 max-w-md">
               <SectionHeading label="Host Health" className="mb-2" />
               <SystemCard />
@@ -842,15 +957,19 @@ export function HostOverviewPage() {
               {hostMetrics ? (
                 <HostMetrics metrics={hostMetrics} />
               ) : (
-                <div className="text-xs text-text-secondary">No metrics — waiting for the host&apos;s first report</div>
+                <div className="text-xs text-text-secondary">
+                  No metrics — waiting for the host&apos;s first report
+                </div>
               )}
             </section>
 
-            {/* SERVICES zone — host listening TCP ports */}
+            {/* 6. SERVICES zone */}
             <section aria-label="Services" className="mb-6 max-w-md">
               <SectionHeading label="Services" className="mb-2" />
               {orderedServices.length === 0 ? (
-                <div className="text-xs text-text-secondary">No services — listening TCP ports appear here automatically</div>
+                <div className="text-xs text-text-secondary">
+                  No services — listening TCP ports appear here automatically
+                </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
                   {orderedServices.map((svc) => (
@@ -874,15 +993,13 @@ export function HostOverviewPage() {
                           </span>
                         )}
                       </div>
-                      <Tip label={!canOpenInTab ? "Create a workspace first" : undefined}>
-                        <button
-                          onClick={() => handleOpenInWindow(svc.port)}
-                          disabled={!canOpenInTab}
-                          className="shrink-0 text-xs px-2 py-1 border border-border rounded text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-text-secondary disabled:hover:border-border"
-                        >
-                          Open in tab
-                        </button>
-                      </Tip>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenServiceInTab(svc.port)}
+                        className="shrink-0 text-xs px-2 py-1 border border-border rounded text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors"
+                      >
+                        Open in tab
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -900,7 +1017,7 @@ export function HostOverviewPage() {
 
       {showCreateDialog && (
         <CreateWorkspaceDialog
-          existingNames={servers.map((s) => s.name)}
+          existingNames={workspaceSlugs}
           quickPicks={quickPicks}
           onSubmit={handleCreate}
           onClose={() => setShowCreateDialog(false)}

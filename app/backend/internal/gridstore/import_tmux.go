@@ -29,6 +29,7 @@ func ImportTmuxSnapshot(store *Store, snap *snapshot.Snapshot, opts ImportTmuxOp
 		return WorkspaceDoc{}, fmt.Errorf("%w: nil snapshot", ErrValidation)
 	}
 
+	explicitSlug := strings.TrimSpace(opts.Slug) != ""
 	rawSlug := strings.TrimSpace(opts.Slug)
 	if rawSlug == "" {
 		rawSlug = normalizeImportedSlug(snap.Server)
@@ -273,20 +274,23 @@ func ImportTmuxSnapshot(store *Store, snap *snapshot.Snapshot, opts ImportTmuxOp
 	if err != nil {
 		return WorkspaceDoc{}, err
 	}
-	// Ensure unique slug on host if imported multiple times.
-	baseSlug := doc.Slug
-	for idx := 2; ; idx++ {
-		dup := false
-		for _, ws := range host.Workspaces {
-			if ws.Slug == doc.Slug {
-				dup = true
+	// Ensure unique slug on host when slug was omitted and imported multiple times;
+	// explicit slug collisions are rejected by CreateWorkspace with ErrDuplicateSlug.
+	if !explicitSlug {
+		baseSlug := doc.Slug
+		for idx := 2; ; idx++ {
+			dup := false
+			for _, ws := range host.Workspaces {
+				if ws.Slug == doc.Slug {
+					dup = true
+					break
+				}
+			}
+			if !dup {
 				break
 			}
+			doc.Slug = fmt.Sprintf("%s-%d", baseSlug, idx)
 		}
-		if !dup {
-			break
-		}
-		doc.Slug = fmt.Sprintf("%s-%d", baseSlug, idx)
 	}
 
 	_, created, _, err := store.CreateWorkspace(doc, host.Rev, OpSpec{})

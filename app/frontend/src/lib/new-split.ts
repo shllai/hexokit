@@ -76,9 +76,9 @@ export function newSplitSections(mode: TopBarMode, target: NewSplitTarget): NewS
   if (server === DAEMON_SERVER) {
     return [{ rows: [WORKSPACE_ROW] }];
   }
-  if (mode === "terminal" && server && group) {
+  if (mode === "workspace" && server) {
     sections.push({
-      header: `IN ${server} › ${group}`,
+      header: group ? `IN ${server} › ${group}` : `IN ${server}`,
       rows: [
         { actionId: "create-window", label: "New tab", glyph: "＋" },
         {

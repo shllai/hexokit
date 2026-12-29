@@ -11,6 +11,7 @@ import {
   fetchGridClosed,
   fetchGridHost,
   fetchGridWorkspace,
+  importTmuxToGrid,
   moveGridSurface,
   reorderGridTabs,
   reorderGridWorkspaces,
@@ -174,6 +175,7 @@ describe("grid-client", () => {
     await fetchGridClosed("ws_1");
     await reopenGridClosed("ws_1", "123", { expected_rev: 6 });
     await resolveGridTarget({ ref: "/alpha/tab_1#sfc_1" });
+    await importTmuxToGrid({ server: "legacy-dev", slug: "legacy-dev" });
 
     expect(calls).toEqual([
       { url: "/api/grid/host", method: "GET" },
@@ -193,6 +195,44 @@ describe("grid-client", () => {
       { url: "/api/grid/workspaces/ws_1/closed", method: "GET" },
       { url: "/api/grid/workspaces/ws_1/closed/123/reopen", method: "POST" },
       { url: "/api/grid/resolve?ref=%2Falpha%2Ftab_1%23sfc_1", method: "GET" },
+      { url: "/api/grid/import-tmux", method: "POST" },
     ]);
+  });
+
+  it("importTmuxToGrid posts server/slug/name and surfaces 409 duplicate_slug", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_1"], workspaces: {} },
+          workspace: {
+            schema_version: 1,
+            rev: 1,
+            updated_at: "",
+            id: "ws_1",
+            slug: "legacy",
+            name: "Legacy",
+            mux_id: "ws_1",
+            tab_order: [],
+            tabs: {},
+            surfaces: {},
+            resources: {},
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse(409, {
+          error: "duplicate workspace slug",
+          code: "duplicate_slug",
+        }),
+      );
+
+    const ok = await importTmuxToGrid({ server: "legacy", slug: "legacy", name: "Legacy" });
+    expect(ok.workspace.slug).toBe("legacy");
+
+    await expect(importTmuxToGrid({ server: "legacy", slug: "legacy" })).rejects.toMatchObject({
+      status: 409,
+      code: "duplicate_slug",
+    });
   });
 });

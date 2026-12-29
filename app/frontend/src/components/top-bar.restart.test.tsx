@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { TopBar } from "./top-bar";
 import { ChromeProvider } from "@/contexts/chrome-context";
+import { PaletteActionsProvider } from "@/contexts/palette-actions-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { ToastProvider } from "@/components/toast";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
@@ -31,20 +32,22 @@ function renderBar(sessionValue: Partial<SessionContextType>) {
     <ToastProvider>
       <ThemeProvider>
         <ChromeProvider>
-          <StandaloneSessionContextProvider value={sessionValue}>
-            <TopBar
-              mode="server"
-              sessions={[]}
-              currentSession={null}
-              currentWindow={null}
-              sessionName=""
-              windowName=""
-              sidebarOpen={false}
-              server="runkit"
-              onNavigate={vi.fn()}
-              onToggleSidebar={vi.fn()}
-            />
-          </StandaloneSessionContextProvider>
+          <PaletteActionsProvider globalActions={[]}>
+            <StandaloneSessionContextProvider value={sessionValue}>
+              <TopBar
+                mode="workspace"
+                sessions={[]}
+                currentSession={null}
+                currentWindow={null}
+                sessionName="Alpha"
+                windowName=""
+                sidebarOpen={false}
+                server="alpha"
+                onNavigate={vi.fn()}
+                onToggleSidebar={vi.fn()}
+              />
+            </StandaloneSessionContextProvider>
+          </PaletteActionsProvider>
         </ChromeProvider>
       </ThemeProvider>
     </ToastProvider>,

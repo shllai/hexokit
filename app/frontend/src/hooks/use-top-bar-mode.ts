@@ -5,11 +5,10 @@ import { useTopBarNotFound } from "@/contexts/top-bar-slot-context";
 /**
  * The route-derived inputs of the top bar: its `mode` plus the route params
  * the bar renders synchronously from the URL (before any page registers into
- * the slot). Param NAMES are unique across the route tree (`window` only on
- * the terminal route, `server` on the server layout, `id` on the plan route,
- * `workspace`/`tab` on the Grid workspace routes), so their presence (and
- * `/workspace` index match) determines the mode. The host (`/`) carries no
- * params and resolves to `host`.
+ * the slot). Param NAMES are unique across the route tree (`id` on the plan
+ * route, `workspace`/`tab` on the Grid workspace routes), so their presence
+ * (and `/workspace` index match) determines the mode. The host (`/`) carries
+ * no params and resolves to `host`.
  *
  * The not-found page signals its render via context and MUST win over the
  * param walk: TanStack Router's fuzzy not-found handling RETAINS the
@@ -28,8 +27,6 @@ export function useTopBarMode(): {
 } {
   const matches = useMatches();
   const notFound = useTopBarNotFound();
-  let serverParam: string | undefined;
-  let windowParam: string | undefined;
   let planParam: string | undefined;
   let workspaceParam: string | undefined;
   let tabParam: string | undefined;
@@ -45,14 +42,10 @@ export function useTopBarMode(): {
         }
       | undefined;
     const p = (m?.params ?? {}) as {
-      server?: string;
-      window?: string;
       id?: string;
       workspace?: string;
       tab?: string;
     };
-    if (serverParam === undefined && typeof p.server === "string") serverParam = p.server;
-    if (windowParam === undefined && typeof p.window === "string") windowParam = p.window;
     if (planParam === undefined && typeof p.id === "string") planParam = p.id;
     if (workspaceParam === undefined && typeof p.workspace === "string") workspaceParam = p.workspace;
     if (tabParam === undefined && typeof p.tab === "string") tabParam = p.tab;
@@ -72,22 +65,17 @@ export function useTopBarMode(): {
     }
   }
 
-  const effectiveNotFound = notFound || serverParam === "board";
   let mode: TopBarMode;
-  if (effectiveNotFound) mode = "host";
+  if (notFound) mode = "host";
   else if (planParam !== undefined) mode = "plan";
   else if (workspaceParam !== undefined || isWorkspaceRoute) mode = "workspace";
-  else if (windowParam !== undefined) mode = "terminal";
-  else if (serverParam !== undefined) mode = "server";
   else mode = "host";
-
-  const resolvedServerParam = serverParam ?? workspaceParam;
 
   return {
     mode,
-    serverParam: effectiveNotFound ? undefined : resolvedServerParam,
-    planId: effectiveNotFound ? undefined : planParam,
-    workspaceParam: effectiveNotFound ? undefined : workspaceParam,
-    tabParam: effectiveNotFound ? undefined : tabParam,
+    serverParam: notFound ? undefined : workspaceParam,
+    planId: notFound ? undefined : planParam,
+    workspaceParam: notFound ? undefined : workspaceParam,
+    tabParam: notFound ? undefined : tabParam,
   };
 }

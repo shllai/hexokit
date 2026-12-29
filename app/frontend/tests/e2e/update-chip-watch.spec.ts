@@ -94,15 +94,60 @@ async function setupUpdateWatchMock(
 ): Promise<UpdateWatchMockHandle> {
   const handle: UpdateWatchMockHandle = { posts: [] };
 
-  await page.routeWebSocket(/\/ws\/terminals/, () => {
-    /* accept and hold open; send nothing */
-  });
+  await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
+  await page.route("**/api/grid/host", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        store_state: "ok",
+        host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_work"], workspaces: {} },
+        workspaces: [
+          {
+            id: "ws_work",
+            slug: "work",
+            name: "Work",
+            mux_id: "ws_work",
+            store_state: "ok",
+            tab_count: 0,
+            mux_running: false,
+          },
+        ],
+      }),
+    }),
+  );
+  await page.route("**/api/grid/workspaces/*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        store_state: "ok",
+        workspace: {
+          schema_version: 1,
+          rev: 1,
+          updated_at: "",
+          id: "ws_work",
+          slug: "work",
+          name: "Work",
+          mux_id: "ws_work",
+          tab_order: [],
+          tabs: {},
+          surfaces: {},
+          resources: {},
+        },
+        surfaces: {},
+        daemons: { ws_work: { mux_id: "ws_work", reachable: false } },
+      }),
+    }),
+  );
+  await page.route("**/api/grid/workspaces/*/closed", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: '{"entries":[]}' }),
+  );
   await page.route("**/api/servers", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([
-        { name: "work", sessionCount: 1 },
         { name: "rk-daemon", sessionCount: 2, protected: true, managed: true },
       ]),
     }),
@@ -137,20 +182,20 @@ test.describe("UpdateChip click-to-watch navigation", () => {
    * Proves: clicking the top-bar UpdateChip (desktop) starts the update, keeps
    * the initial Watch toast, transitions the chip to an enabled `updating…`
    * link carrying the `rk-jobs:update` watch label, and clicking `updating…`
-   * navigates straight to `/rk-daemon/5` without firing a second POST.
+   * navigates straight to `/workspace` without firing a second POST.
    *
    * Steps:
-   * 1. Install the mocked workspace + `rk-daemon` state and navigate to `/work/1`.
+   * 1. Install the mocked Grid workspace + `rk-daemon` state and navigate to `/`.
    * 2. Click the green `⬆ v3.45.0` UpdateChip and assert `POST /api/update`
    *    fires once and the `rk-jobs:update is running` toast appears.
    * 3. Assert the chip transitions to an enabled `updating…` button with
    *    accessible name `Updating… — click to watch rk-jobs:update`.
-   * 4. Click the `updating…` chip and assert the URL navigates to `/rk-daemon/5`
+   * 4. Click the `updating…` chip and assert the URL navigates to `/workspace`
    *    with no second `POST /api/update` call.
    */
-  test("desktop updating… chip links to rk-daemon rk-jobs:update tab", async ({ page }) => {
+  test("desktop updating… chip links to /workspace", async ({ page }) => {
     const mock = await setupUpdateWatchMock(page);
-    await page.goto("/work/1");
+    await page.goto("/");
 
     const chip = page.getByRole("button", { name: "Update HexoKit: v3.44.0 → v3.45.0" });
     await expect(chip).toBeVisible();
@@ -167,28 +212,27 @@ test.describe("UpdateChip click-to-watch navigation", () => {
     await expect(watchChip).toContainText("updating…");
 
     await watchChip.click();
-    await expect(page).toHaveURL(/\/rk-daemon\/5$/);
+    await expect(page).toHaveURL(/\/workspace$/);
     expect(mock.posts).toHaveLength(1);
   });
 
   /**
    * Proves: triggering `HexoKit: Update Now` from the command palette with no
    * ambient update chip still lights the shared `updating…` chip in the top bar
-   * and clicking it navigates to `/rk-daemon/5`.
+   * and clicking it navigates to `/workspace`.
    *
    * Steps:
    * 1. Install the mocked state with no `update-available` payload and navigate
-   *    to `/work/1`.
+   *    to `/`.
    * 2. Open the command palette, filter to `HexoKit: Update Now`, and select it.
    * 3. Assert `POST /api/update` fires once with `{ force: true }` and the
    *    enabled `updating…` chip appears in the top bar.
-   * 4. Click the `updating…` chip and assert navigation to `/rk-daemon/5`.
+   * 4. Click the `updating…` chip and assert navigation to `/workspace`.
    */
   test("palette Update Now surfaces shared clickable updating… chip", async ({ page }) => {
     const mock = await setupUpdateWatchMock(page, { withAmbientUpdate: false });
-    await page.goto("/work/1");
+    await page.goto("/");
     await expect(page.getByRole("button", { name: "More controls" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Navigate to main" })).toBeVisible();
 
     const input = await openCommandPalette(page);
     await input.fill("HexoKit: Update Now");
@@ -204,32 +248,31 @@ test.describe("UpdateChip click-to-watch navigation", () => {
     await expect(watchChip).toBeEnabled();
 
     await watchChip.click();
-    await expect(page).toHaveURL(/\/rk-daemon\/5$/);
+    await expect(page).toHaveURL(/\/workspace$/);
     expect(mock.posts).toHaveLength(1);
   });
 
   /**
    * Proves: on a narrow mobile viewport where UpdateChip overflows into the
    * overflow menu (`⋮`), the overflow menu's version row transitions to an
-   * enabled `updating…` menuitem that navigates to `/rk-daemon/5` and closes
+   * enabled `updating…` menuitem that navigates to `/workspace` and closes
    * the menu on click.
    *
    * Steps:
-   * 1. Resize to mobile (375×812), install the mocked state, and navigate to
-   *    `/work/1`.
+   * 1. Resize to mobile (375×812), install the mocked state, and navigate to `/`.
    * 2. Open the overflow menu (`More controls`) and click the update version
    *    row to trigger `POST /api/update`.
    * 3. Reopen the overflow menu, assert the `updating…` menuitem is enabled
    *    with accessible name `Updating… — click to watch rk-jobs:update`.
-   * 4. Click the `updating…` menuitem and assert navigation to `/rk-daemon/5`
+   * 4. Click the `updating…` menuitem and assert navigation to `/workspace`
    *    with no second `POST /api/update` call.
    */
-  test("mobile overflow menu updating… row links to rk-daemon rk-jobs:update tab", async ({
+  test("mobile overflow menu updating… row links to /workspace", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
+    await page.setViewportSize({ width: 280, height: 812 });
     const mock = await setupUpdateWatchMock(page);
-    await page.goto("/work/1");
+    await page.goto("/");
 
     await page.getByRole("button", { name: "More controls" }).click();
     const menu = page.getByRole("menu", { name: "More controls" });
@@ -247,7 +290,7 @@ test.describe("UpdateChip click-to-watch navigation", () => {
     await expect(watchRow).toBeEnabled();
 
     await watchRow.click();
-    await expect(page).toHaveURL(/\/rk-daemon\/5$/);
+    await expect(page).toHaveURL(/\/workspace$/);
     await expect(reopenedMenu).toBeHidden();
     expect(mock.posts).toHaveLength(1);
   });

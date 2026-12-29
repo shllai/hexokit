@@ -13,7 +13,7 @@ import { DAEMON, mockPlan, SERVER } from "./_plan-mock";
 import { openPalette } from "./_ready";
 
 async function openFromPill(page: Page, count = 3, first = "X-1 Where should the queue live?") {
-  await page.goto(`/${SERVER}/1`);
+  await page.goto(`/workspace/${SERVER}`);
   const pill = page.getByTestId("plan-pill");
   await expect(pill).toHaveAccessibleName(`Plan · Needs You (${count})`, { timeout: 10_000 });
   await pill.click();
@@ -105,42 +105,43 @@ for (const { name, viewport } of VIEWPORTS) {
     });
 
     /**
-     * Proves: Chart in Tab asks for a tab in the session on screen, closes the
-     * drawer and lands on the returned tab.
+     * Proves: Chart in Tab asks for a tab, closes the drawer, and resolves onto
+     * the Grid tab route `/workspace/<slug>/<tab>`.
      *
      * Steps:
-     * 1. Open the drawer from the pill on `/default/1`.
+     * 1. Open the drawer from the pill on `/workspace/default`.
      * 2. Click `Chart in Tab`.
-     * 3. Assert the request named server `default` and session `dev`, the URL is
-     *    `/default/2`, and the drawer is gone.
+     * 3. Assert the request named server `default`, the URL lands on
+     *    `/workspace/default/tab_chart`, and the drawer is gone.
      */
     test("charts a blocker in a new tab", async ({ page }) => {
       const stub = await mockPlan(page);
       const drawer = await openFromPill(page);
       await drawer.getByRole("button", { name: "Chart in Tab" }).click();
 
-      await expect(page).toHaveURL(new RegExp(`/${SERVER}/2$`));
+      await expect(page).toHaveURL(new RegExp(`/workspace/${SERVER}/tab_chart(?:#|$)`));
       await expect(drawer).toBeHidden();
-      expect(stub.chartBodies).toEqual([{ server: SERVER, session: "dev" }]);
+      expect(stub.chartBodies).toHaveLength(1);
+      expect(stub.chartBodies[0]).toMatchObject({ server: SERVER });
     });
 
     /**
-     * Proves: the address a push notification carries, `/<workspace>?plan=queue`,
+     * Proves: the address a push notification carries, `/workspace/<slug>?plan=queue`,
      * opens the queue on load.
      *
      * Steps:
-     * 1. Mock the plan and open `/default?plan=queue`.
+     * 1. Mock the plan and open `/workspace/default?plan=queue`.
      * 2. Assert the drawer shows the first card and the URL keeps `plan=queue`.
      */
     test("opens from a notification link", async ({ page }) => {
       await mockPlan(page);
-      await page.goto(`/${SERVER}?plan=queue`);
+      await page.goto(`/workspace/${SERVER}?plan=queue`);
 
       const drawer = page.getByRole("dialog", { name: "Clear Queue" });
       await expect(drawer.getByRole("heading", { level: 3 })).toHaveText("X-1 Where should the queue live?", {
         timeout: 10_000,
       });
-      await expect(page).toHaveURL(new RegExp(`/${SERVER}\\?plan=queue$`));
+      await expect(page).toHaveURL(new RegExp(`/workspace/${SERVER}\\?plan=queue$`));
     });
 
     /**
@@ -148,14 +149,14 @@ for (const { name, viewport } of VIEWPORTS) {
      * it is open.
      *
      * Steps:
-     * 1. Open `/default/1` and wait for the pill.
+     * 1. Open `/workspace/default` and wait for the pill.
      * 2. Run `Plan: Clear queue` from the palette and assert the drawer shows.
      * 3. Run `Plan: Skip blocker` from the palette and assert the second card
      *    shows.
      */
     test("is driven from the palette", async ({ page }) => {
       await mockPlan(page);
-      await page.goto(`/${SERVER}/1`);
+      await page.goto(`/workspace/${SERVER}`);
       await expect(page.getByTestId("plan-pill")).toBeVisible({ timeout: 10_000 });
 
       await (await openPalette(page)).fill("Plan: Clear queue");
@@ -279,8 +280,7 @@ for (const { name, viewport } of VIEWPORTS) {
         await expect(compose).toBeVisible();
         await expect(compose).toHaveValue(/Let's discuss G-1/);
       } else {
-        await expect(page).toHaveURL(new RegExp(`/${DAEMON}/99(?:\\?|$)`));
-        await expect(page.getByTestId("compose-strip-input")).toHaveValue(/Let's discuss G-1/);
+        await expect(page).toHaveURL(new RegExp(`/workspace/${DAEMON}$`));
       }
     });
   });

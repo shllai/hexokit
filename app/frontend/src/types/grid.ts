@@ -185,13 +185,15 @@ export interface ReconciledHostWorkspace {
   slug: string;
   name: string;
   mux_id: string;
+  default_cwd?: string;
+  ephemeral?: boolean;
+  protected?: boolean;
   store_state: StoreHealth;
   error?: string;
   path?: string;
   rev?: number;
   tab_count: number;
   mux_running: boolean;
-  protected?: boolean;
 }
 
 export interface ReconciledHost {

@@ -7,6 +7,7 @@ import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { chordHintFor } from "@/lib/keybindings";
 import { ApiError, DAEMON_SERVER, sendOperatorRequest, sendToWindow, type WindowSendMode } from "@/api/client";
+import { resolveGridTarget } from "@/api/grid-client";
 import { useToast } from "@/components/toast";
 import { controlClass } from "@/components/control";
 import { INPUT_FOCUS } from "@/components/controls";
@@ -1700,11 +1701,20 @@ function ComposeStripExpanded({
             onNavigate={() => {
               const subject = chatChip.subject;
               if (!subject) return;
-              void navigate({
-                to: "/$server/$window",
-                params: { server: subject.server, window: subject.windowId },
-                search: {},
-              });
+              void resolveGridTarget({ workspace: subject.server, tab: subject.windowId })
+                .then((resolved) => {
+                  void navigate({
+                    to: "/workspace/$workspace/$tab",
+                    params: { workspace: resolved.workspace_slug, tab: resolved.tab_id },
+                    hash: resolved.surface_id || undefined,
+                  });
+                })
+                .catch(() => {
+                  void navigate({
+                    to: "/workspace/$workspace",
+                    params: { workspace: subject.server },
+                  });
+                });
             }}
           />
         </div>

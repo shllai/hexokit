@@ -143,15 +143,12 @@ describe("useUpdateClick — failure + completion (unchanged shape)", () => {
 });
 
 describe("useUpdateClick — watch-target affordance (260812-z1ya)", () => {
-  it("navigates straight to the job window on already-running", async () => {
+  it("navigates straight to /workspace on already-running", async () => {
     updateNow.mockResolvedValue({ status: "already-running", watch: WATCH });
     const { result } = renderHook(() => useUpdateClick());
     act(() => result.current.triggerUpdate());
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
     // Navigation, not a toast action.
     expect(addToast).not.toHaveBeenCalled();
   });
@@ -169,12 +166,9 @@ describe("useUpdateClick — watch-target affordance (260812-z1ya)", () => {
     expect(variant).toBe("info");
     expect(message).toContain("rk-jobs:update");
     expect(action.label).toBe("Watch");
-    // The action navigates to the job window's terminal route.
+    // The action navigates to /workspace.
     action.onSelect();
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 
   it("old daemon (no watch) — no toast action, no navigation, watchTarget stays null", async () => {
@@ -201,10 +195,7 @@ describe("useUpdateClick — watch-target affordance (260812-z1ya)", () => {
 
     act(() => result.current.triggerUpdate());
     expect(updateNow).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 
   it("clears both updating and watchTarget when the effective key changes (R13)", async () => {
@@ -232,10 +223,7 @@ describe("useUpdateClick — watch-target affordance (260812-z1ya)", () => {
     act(() => result.current.triggerUpdate());
     expect(updateNow).not.toHaveBeenCalled();
     expect(forceUpdateNow).not.toHaveBeenCalled();
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@5" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
   });
 });
 
@@ -243,10 +231,7 @@ describe("consumeUpdateWatchTarget (shared helper)", () => {
   it("restart result navigates on already-running, same as update", () => {
     const restartWatch = { ...WATCH, window: "restart", window_id: "@9" };
     consumeUpdateWatchTarget({ status: "already-running", watch: restartWatch }, mockNavigate, addToast);
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/$server/$window",
-      params: { server: "rk-daemon", window: "@9" },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: "/workspace" });
     expect(addToast).not.toHaveBeenCalled();
   });
 });

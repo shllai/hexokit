@@ -1,5 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { controlClass } from "@/components/control";
+import { validateTerminalSearch } from "@/lib/router-url";
 
 // The strip renders the label set `Terminal · Tasks · Activity · Cron` in that
 // fixed order. Content-sized, non-wrapping
@@ -81,7 +82,7 @@ export function QuakeSegments({
  */
 export function TerminalActivityTabs({ clearTongue }: { clearTongue?: boolean }) {
   const navigate = useNavigate();
-  const search = useSearch({ strict: false });
+  const search = validateTerminalSearch(useSearch({ strict: false }));
   const active: QuakeSegment =
     search.tab === "tasks" ||
     search.tab === "activity" ||

@@ -56,6 +56,50 @@ vi.mock("@/api/client", async (importActual) => ({
   getAllServerColors: vi.fn().mockResolvedValue({}),
   setServerColor: vi.fn(),
 }));
+vi.mock("@/api/grid-client", async (importActual) => ({
+  ...(await importActual<typeof import("@/api/grid-client")>()),
+  fetchGridHost: vi.fn().mockResolvedValue({
+    store_state: "ok",
+    host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+    workspaces: [],
+  }),
+  createGridWorkspace: vi.fn().mockResolvedValue({
+    host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_1"], workspaces: {} },
+    workspace: {
+      schema_version: 1,
+      rev: 1,
+      updated_at: "",
+      id: "ws_1",
+      slug: "hexokit-2",
+      name: "hexokit-2",
+      mux_id: "ws_1",
+      tab_order: [],
+      tabs: {},
+      surfaces: {},
+      resources: {},
+    },
+    idempotent_replay: false,
+  }),
+  createGridTab: vi.fn().mockResolvedValue({
+    workspace: {
+      schema_version: 1,
+      rev: 2,
+      updated_at: "",
+      id: "ws_1",
+      slug: "hexokit-2",
+      name: "hexokit-2",
+      mux_id: "ws_1",
+      tab_order: ["tab_1"],
+      tabs: {},
+      surfaces: {},
+      resources: {},
+    },
+    tab: { id: "tab_1", title: "Terminal", layout: null },
+    idempotent_replay: false,
+  }),
+  resolveGridTarget: vi.fn().mockRejectedValue(new Error("not found")),
+}));
+import { fetchGridHost, createGridWorkspace, createGridTab } from "@/api/grid-client";
 import { getCron, muteCron, deleteCron, startOperator, postSettings, restartOpenAIMCP, getGigPresets, getHopRepos, scanHopRepos, cloneHopWorkspace, createServer } from "@/api/client";
 import { subscribeWorkspaceLauncher } from "@/lib/workspace-launcher";
 import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
@@ -197,6 +241,7 @@ describe("useGlobalPaletteActions", () => {
     const expectInOrder = [
       "go-back",
       "go-forward",
+      "go-workspaces",
       "go-host",
       "terminal-font-increase",
       "terminal-font-decrease",
@@ -230,15 +275,16 @@ describe("useGlobalPaletteActions", () => {
     expect(order.slice(0, expectInOrder.length)).toEqual(expectInOrder);
   });
 
-  it("offers Go: Workspace only on a terminal route (window param present)", () => {
-    mockMatches = [{ params: { server: "alpha" } }, { params: { server: "alpha", window: "@1" } }];
+  it("offers Go: Workspaces on host/plan routes and omits it on workspace routes", () => {
+    mockMatches = [{ params: {} }];
     renderHook();
-    expect(ids()).toContain("go-tmux-server");
+    expect(ids()).toContain("go-workspaces");
+    expect(ids()).toContain("go-host");
 
     cleanup();
-    mockMatches = [{ params: { name: "main" } }];
+    mockMatches = [{ params: { workspace: "alpha" } }];
     renderHook();
-    expect(ids()).not.toContain("go-tmux-server");
+    expect(ids()).not.toContain("go-workspaces");
     expect(ids()).toContain("go-host");
   });
 
@@ -955,175 +1001,87 @@ describe("useGlobalPaletteActions — operator page entries", () => {
     expect(ids()).not.toContain("operator-start");
   });
 
-  it("Start operator onSelect posts and navigates to the new operator window's route", async () => {
+  it("Start operator onSelect posts and does not navigate to legacy tmux routes", async () => {
     mockStartOperator.mockResolvedValue({ windowId: "@7", server: "rk-daemon" });
     renderWithSessions(new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]));
 
     act(() => captured.find((a) => a.id === "operator-start")?.onSelect());
 
-    await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith({
-        to: "/$server/$window",
-        params: { server: "rk-daemon", window: "@7" },
-      }),
-    );
-    expect(mockStartOperator).toHaveBeenCalledWith("srv1", undefined);
+    await waitFor(() => expect(mockStartOperator).toHaveBeenCalledWith("rk-daemon", undefined));
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  it("Start operator on a terminal route posts the viewed window", async () => {
+  it("Start operator on a workspace route posts the workspace slug", async () => {
     mockStartOperator.mockResolvedValue({ windowId: "@7", server: "rk-daemon" });
     renderWithSessions(
       new Map([["srv1", NO_OPERATOR], ["rk-daemon", []]]),
-      [{ params: { server: "srv1", window: "@1" } }],
+      [{ params: { workspace: "alpha" } }],
     );
 
     act(() => captured.find((a) => a.id === "operator-start")?.onSelect());
 
-    await waitFor(() => expect(mockStartOperator).toHaveBeenCalledWith("srv1", "@1"));
+    await waitFor(() => expect(mockStartOperator).toHaveBeenCalledWith("alpha", undefined));
   });
 
 });
 
-describe("useGlobalPaletteActions — workspace header entries", () => {
-  const SERVERS = [
-    { name: "alpha", sessionCount: 1 },
-    { name: "beta", sessionCount: 1 },
-  ];
-
-  // The mounted Shell publishes whether the page can host a sidebar; these
-  // tests stand in for it.
+describe("useGlobalPaletteActions — Grid workspace switch entries", () => {
   beforeEach(() => {
     mockNavigate.mockClear();
-    localStorage.setItem("hexokit-panel-sessions-scope", "all");
-    setSidebarHostAvailable(true);
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: {
+        schema_version: 1,
+        rev: 2,
+        updated_at: "",
+        workspace_order: ["ws_1", "ws_2"],
+        workspaces: {},
+      },
+      workspaces: [
+        { id: "ws_1", slug: "alpha", name: "Alpha", mux_id: "ws_1", store_state: "ok", tab_count: 1, mux_running: true },
+        { id: "ws_2", slug: "beta", name: "Beta", mux_id: "ws_2", store_state: "ok", tab_count: 2, mux_running: false },
+      ],
+    });
   });
 
   afterEach(() => {
     cleanup();
     localStorage.clear();
-    setSidebarHostAvailable(false);
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+      workspaces: [],
+    });
   });
 
-  it("lists Workspace: Overview for every workspace and navigates to its overview", () => {
-    mockMatches = [{ params: { server: "alpha" } }, { params: { server: "alpha", window: "@1" } }];
-    renderHook(undefined, SERVERS);
+  it("lists Workspace: Switch to <name> for every Grid workspace and navigates to /workspace/$workspace", async () => {
+    mockMatches = [{ params: { workspace: "alpha" } }];
+    renderHook();
 
-    const beta = captured.find((a) => a.id === "overview-server-beta");
-    expect(beta?.label).toBe("Workspace: Overview beta");
+    await waitFor(() => expect(ids()).toContain("switch-workspace-beta"));
+    const beta = captured.find((a) => a.id === "switch-workspace-beta");
+    expect(beta?.label).toBe("Workspace: Switch to Beta");
     act(() => beta?.onSelect());
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/$server", params: { server: "beta" } });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/workspace/$workspace",
+      params: { workspace: "beta" },
+    });
   });
 
-  it("is a no-op when already on that workspace's overview", () => {
-    mockMatches = [{ params: { server: "alpha" } }];
-    renderHook(undefined, SERVERS);
-
-    act(() => captured.find((a) => a.id === "overview-server-alpha")?.onSelect());
-    expect(mockNavigate).not.toHaveBeenCalled();
-  });
-
-  it("is offered on the board route too", () => {
-    mockMatches = [{ params: { name: "main" } }];
-    renderHook(undefined, SERVERS);
-
-    expect(ids()).toEqual(expect.arrayContaining(["overview-server-alpha", "overview-server-beta"]));
-  });
-
-  it("closes the mobile drawer when opening an overview", () => {
+  it("closes the mobile drawer when switching workspaces", async () => {
     stubMatchMedia((q) => q.includes("max-width") || q.includes("pointer: coarse"));
     localStorage.setItem("hexokit-sidebar-open", "true");
-    mockMatches = [{ params: { server: "alpha" } }, { params: { server: "alpha", window: "@1" } }];
-    renderHook(undefined, SERVERS);
+    mockMatches = [{ params: { workspace: "alpha" } }];
+    renderHook();
 
-    act(() => captured.find((a) => a.id === "overview-server-beta")?.onSelect());
-    expect(mockNavigate).toHaveBeenCalledWith({ to: "/$server", params: { server: "beta" } });
+    await waitFor(() => expect(ids()).toContain("switch-workspace-beta"));
+    act(() => captured.find((a) => a.id === "switch-workspace-beta")?.onSelect());
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/workspace/$workspace",
+      params: { workspace: "beta" },
+    });
     expect(localStorage.getItem("hexokit-sidebar-open")).toBe("false");
     stubMatchMedia(() => false);
-  });
-
-  it("lists Fold/Unfold for every workspace in ALL scope and toggles through the sidebar registry", () => {
-    mockMatches = [{ params: { server: "alpha" } }, { params: { server: "alpha", window: "@1" } }];
-    const toggle = vi.fn();
-    const unregister = registerServerSectionToggler(toggle);
-    renderHook(undefined, SERVERS);
-
-    const fold = captured.find((a) => a.id === "fold-server-beta");
-    expect(fold?.label).toBe("Workspace: Fold/Unfold beta groups");
-    act(() => fold?.onSelect());
-    expect(toggle).toHaveBeenCalledWith("beta");
-    unregister();
-  });
-
-  it("lists no Fold/Unfold on CUR scope, where the single group is force-open (workspace and board routes alike)", () => {
-    localStorage.setItem("hexokit-panel-sessions-scope", "current");
-    mockMatches = [{ params: { server: "alpha" } }, { params: { server: "alpha", window: "@1" } }];
-    renderHook(undefined, SERVERS);
-
-    expect(ids().filter((id) => id.startsWith("fold-server-"))).toEqual([]);
-    expect(ids()).toContain("overview-server-alpha");
-
-    cleanup();
-    mockMatches = [{ params: { name: "main" } }];
-    renderHook(undefined, SERVERS);
-
-    expect(ids().filter((id) => id.startsWith("fold-server-"))).toEqual([]);
-    expect(ids()).toContain("overview-server-alpha");
-  });
-
-  it("registers the Work: Show current/all workspaces toggle globally (including board routes)", () => {
-    mockMatches = [{ params: { name: "main" } }];
-    renderHook(undefined, SERVERS);
-
-    const toggle = captured.find((a) => a.id === "sessions-scope-toggle");
-    expect(toggle?.label).toBe("Work: Show current workspace only");
-    act(() => toggle?.onSelect());
-    expect(localStorage.getItem("hexokit-panel-sessions-scope")).toBe("current");
-    expect(captured.find((a) => a.id === "sessions-scope-toggle")?.label).toBe(
-      "Work: Show all workspaces",
-    );
-  });
-
-  it("lists no Fold/Unfold when the page cannot host a sidebar (Host, not-found, zen), even with a route param", () => {
-    setSidebarHostAvailable(false);
-    mockMatches = [{ params: { server: "alpha" } }];
-    renderHook(undefined, SERVERS);
-
-    expect(ids().filter((id) => id.startsWith("fold-server-"))).toEqual([]);
-    expect(ids()).toContain("overview-server-alpha");
-  });
-
-  it("adds and removes Fold/Unfold as the Shell's sidebar availability changes", () => {
-    setSidebarHostAvailable(false);
-    mockMatches = [{ params: { server: "alpha" } }];
-    renderHook(undefined, SERVERS);
-    expect(ids()).not.toContain("fold-server-beta");
-
-    act(() => setSidebarHostAvailable(true));
-    expect(ids()).toContain("fold-server-beta");
-
-    act(() => setSidebarHostAvailable(false));
-    expect(ids()).not.toContain("fold-server-beta");
-  });
-
-  it("opens a hidden sidebar on the board route, then toggles once it has mounted", () => {
-    mockMatches = [{ params: { name: "main" } }];
-    localStorage.setItem("hexokit-sidebar-open", "false");
-    const rafs: FrameRequestCallback[] = [];
-    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafs.push(cb);
-      return rafs.length;
-    });
-    renderHook(undefined, SERVERS);
-
-    act(() => captured.find((a) => a.id === "fold-server-beta")?.onSelect());
-    expect(localStorage.getItem("hexokit-sidebar-open")).toBe("true");
-
-    const toggle = vi.fn();
-    const unregister = registerServerSectionToggler(toggle);
-    rafs.forEach((cb) => cb(0));
-    expect(toggle).toHaveBeenCalledWith("beta");
-    unregister();
-    raf.mockRestore();
   });
 });
 
@@ -1311,7 +1269,7 @@ describe("useGlobalPaletteActions — Workspace launcher & hop actions", () => {
     }
   });
 
-  it("registers Hop: Open Repo… and Hop: Scan Repos… when hop is ready, and launches C1 clone-workspace for uncloned repos", async () => {
+  it("registers Hop: Open Repo… and Hop: Scan Repos… when hop is ready, and creates Grid workspaces", async () => {
     const readyPayload = {
       status: "ready" as const,
       repos: [
@@ -1320,16 +1278,18 @@ describe("useGlobalPaletteActions — Workspace launcher & hop actions", () => {
       ],
     };
     vi.mocked(getHopRepos).mockResolvedValue(readyPayload);
-    vi.mocked(cloneHopWorkspace).mockResolvedValue({
-      ok: true,
-      group: "planner",
-      windowId: "@0",
+    vi.mocked(fetchGridHost).mockResolvedValue({
+      store_state: "ok",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_existing"], workspaces: {} },
+      workspaces: [
+        { id: "ws_existing", slug: "hexokit", name: "hexokit", mux_id: "ws_existing", store_state: "ok", tab_count: 1, mux_running: false },
+      ],
     });
 
     const opened: unknown[] = [];
     const unsub = subscribeWorkspaceLauncher((opts) => opened.push(opts));
     try {
-      renderHook(undefined, [{ name: "hexokit", sessionCount: 1 }]);
+      renderHook();
       await waitFor(() => expect(ids()).toContain("hop-open-repo"));
       expect(ids()).toContain("hop-scan-repos");
 
@@ -1339,12 +1299,28 @@ describe("useGlobalPaletteActions — Workspace launcher & hop actions", () => {
 
       act(() => rows[0].onSelect());
       await waitFor(() =>
-        expect(createServer).toHaveBeenCalledWith("hexokit-2", "/home/u/code/hexokit"),
+        expect(createGridWorkspace).toHaveBeenCalledWith({
+          expected_rev: 1,
+          slug: "hexokit-2",
+          name: "hexokit-2",
+          default_cwd: "/home/u/code/hexokit",
+        }),
       );
 
       act(() => rows[1].onSelect());
       await waitFor(() =>
-        expect(cloneHopWorkspace).toHaveBeenCalledWith({ server: "planner", name: "planner" }),
+        expect(createGridTab).toHaveBeenCalledWith(
+          "ws_1",
+          expect.objectContaining({
+            title: "planner",
+            surface: expect.objectContaining({
+              kind: "terminal",
+              terminal: {
+                argv: ["sh", "-lc", "hop clone 'planner'; exec \"${SHELL:-sh}\""],
+              },
+            }),
+          }),
+        ),
       );
 
       act(() => captured.find((a) => a.id === "hop-scan-repos")!.onSelect());

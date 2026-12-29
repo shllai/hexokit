@@ -66,6 +66,9 @@ type ReconciledHostWorkspace struct {
 	Slug       string      `json:"slug"`
 	Name       string      `json:"name"`
 	MuxID      string      `json:"mux_id"`
+	DefaultCwd string      `json:"default_cwd,omitempty"`
+	Ephemeral  bool        `json:"ephemeral,omitempty"`
+	Protected  bool        `json:"protected,omitempty"`
 	StoreState StoreHealth `json:"store_state"`
 	Error      string      `json:"error,omitempty"`
 	Path       string      `json:"path,omitempty"`
@@ -195,6 +198,8 @@ func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 		} else {
 			entry.Rev = wsDoc.Rev
 			entry.TabCount = len(wsDoc.TabOrder)
+			entry.DefaultCwd = wsDoc.DefaultCwd
+			entry.Ephemeral = wsDoc.Ephemeral
 			entry.Protected = wsDoc.Protected
 		}
 		out.Workspaces = append(out.Workspaces, entry)

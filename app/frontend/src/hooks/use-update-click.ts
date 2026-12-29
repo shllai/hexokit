@@ -23,10 +23,7 @@ export function updateWatchTipLabel(watchTarget: UpdateWatchTarget | null): stri
 
 /** The narrow navigate signature the watch affordance needs — structural, so
  *  TanStack's `useNavigate()` result (and any test stub) satisfies it. */
-type WatchNavigate = (opts: {
-  to: "/$server/$window";
-  params: { server: string; window: string };
-}) => void;
+type WatchNavigate = (opts: { to: "/workspace" }) => void;
 
 type WatchToast = (
   message: string,
@@ -56,8 +53,7 @@ export function consumeUpdateWatchTarget(
 ): void {
   const watch = result.watch;
   if (!watch) return;
-  const jump = () =>
-    navigate({ to: "/$server/$window", params: { server: watch.server, window: watch.window_id } });
+  const jump = () => navigate({ to: "/workspace" });
   if (result.status === "already-running") {
     jump();
     return;
@@ -132,10 +128,7 @@ export function useUpdateClick(): {
   const triggerUpdate = useCallback(() => {
     if (updating) {
       if (watchTarget) {
-        navigate({
-          to: "/$server/$window",
-          params: { server: watchTarget.server, window: watchTarget.window_id },
-        });
+        navigate({ to: "/workspace" });
       }
       return;
     }

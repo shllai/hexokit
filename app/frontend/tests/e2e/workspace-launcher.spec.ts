@@ -97,11 +97,136 @@ async function mockBackend(
   let hopStatus = initialHopStatus;
   let repos = initialHopStatus === "ready" ? [...SAMPLE_REPOS] : [];
   const createdServers: Array<{ name: string; cwd?: string }> = [];
+  const createdGridTabs: Array<{ wsId: string; title: string; argv?: string[] }> = [];
   const scanBodies: Array<Record<string, unknown>> = [];
   const rmBodies: Array<Record<string, unknown>> = [];
   const cloneWorkspaceBodies: Array<Record<string, unknown>> = [];
 
   await page.routeWebSocket(/\/ws\/terminals/, () => {});
+  await page.routeWebSocket(/\/ws\/grid\/terminals/, () => {});
+  await page.route("**/api/grid/host", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        store_state: "ok",
+        host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: ["ws_hexokit"], workspaces: {} },
+        workspaces: [
+          {
+            id: "ws_hexokit",
+            slug: SERVER,
+            name: SERVER,
+            mux_id: "ws_hexokit",
+            default_cwd: "/home/u/code/sahil87/hexokit",
+            store_state: "ok",
+            tab_count: 1,
+            mux_running: false,
+          },
+        ],
+      }),
+    }),
+  );
+  await page.route("**/api/grid/workspaces", async (route) => {
+    const body = JSON.parse(route.request().postData() ?? "{}") as {
+      slug: string;
+      name: string;
+      default_cwd?: string;
+    };
+    createdServers.push({ name: body.name, cwd: body.default_cwd });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        host: { schema_version: 1, rev: 2, updated_at: "", workspace_order: ["ws_hexokit", "ws_new"], workspaces: {} },
+        workspace: {
+          schema_version: 1,
+          rev: 1,
+          updated_at: "",
+          id: "ws_new",
+          slug: body.slug,
+          name: body.name,
+          mux_id: "ws_new",
+          default_cwd: body.default_cwd,
+          tab_order: [],
+          tabs: {},
+          surfaces: {},
+          resources: {},
+        },
+        idempotent_replay: false,
+      }),
+    });
+  });
+  await page.route("**/api/grid/workspaces/*/tabs", async (route) => {
+    const wsId = new URL(route.request().url()).pathname.split("/").at(-2) ?? "ws_new";
+    const body = JSON.parse(route.request().postData() ?? "{}") as {
+      title: string;
+      surface?: { terminal?: { argv?: string[] } };
+    };
+    createdGridTabs.push({ wsId, title: body.title, argv: body.surface?.terminal?.argv });
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        workspace: {
+          schema_version: 1,
+          rev: 2,
+          updated_at: "",
+          id: wsId,
+          slug: body.title.toLowerCase(),
+          name: body.title,
+          mux_id: wsId,
+          tab_order: ["tab_new"],
+          tabs: {
+            tab_new: {
+              id: "tab_new",
+              title: body.title,
+              focused_stack_id: "stk_1",
+              layout: { type: "stack", id: "stk_1", active_surface_id: "sfc_1", surface_ids: ["sfc_1"] },
+            },
+          },
+          surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: body.title } },
+          resources: { res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } } },
+        },
+        tab: { id: "tab_new", title: body.title, layout: null },
+        idempotent_replay: false,
+      }),
+    });
+  });
+  await page.route("**/api/grid/workspaces/*/closed", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: '{"entries":[]}' }),
+  );
+  await page.route("**/api/grid/workspaces/*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        store_state: "ok",
+        workspace: {
+          schema_version: 1,
+          rev: 1,
+          updated_at: "",
+          id: "ws_hexokit",
+          slug: SERVER,
+          name: SERVER,
+          mux_id: "ws_hexokit",
+          default_cwd: "/home/u/code/sahil87/hexokit",
+          tab_order: ["tab_1"],
+          tabs: {
+            tab_1: {
+              id: "tab_1",
+              title: "sunny-merlin",
+              focused_stack_id: "stk_1",
+              layout: { type: "stack", id: "stk_1", active_surface_id: "sfc_1", surface_ids: ["sfc_1"] },
+            },
+          },
+          surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", title: "sunny-merlin" } },
+          resources: { res_1: { id: "res_1", kind: "webview", webview: { url: "about:blank" } } },
+        },
+        surfaces: { sfc_1: { id: "sfc_1", kind: "webview", resource_id: "res_1", state: "ready" } },
+        daemons: { ws_hexokit: { mux_id: "ws_hexokit", reachable: false } },
+      }),
+    }),
+  );
   await page.route("**/api/windows/*/select*", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }),
   );
@@ -211,7 +336,7 @@ async function mockBackend(
   );
 
   await mockStateSocket(page, { sessions: sessionsPayload() });
-  return { createdServers, scanBodies, rmBodies, cloneWorkspaceBodies };
+  return { createdServers, createdGridTabs, scanBodies, rmBodies };
 }
 
 test.beforeEach(async ({ page }) => {
@@ -236,8 +361,8 @@ test.describe("workspace & hop launcher v2", () => {
   test("H2 tap-vs-hold: tap opens NewSheet, hold shows live-measured sidebar dial and blooms at 700ms", async ({ page }) => {
     await spoofMacShell(page);
     await mockBackend(page, "ready");
-    await page.goto(`/${SERVER}/1`);
-    await expect(page.getByText("sunny-merlin").first()).toBeVisible();
+    await page.goto(`/workspace/${SERVER}/tab_1`);
+    await expect(page.getByTestId("workspace-tab-heading")).toBeVisible();
 
     // Quick tap (< 180ms) -> NewSheet
     await page.keyboard.press("Meta+KeyN");
@@ -252,7 +377,7 @@ test.describe("workspace & hop launcher v2", () => {
     const overlay = page.getByTestId("workspace-launcher-overlay");
     await expect(overlay).toHaveAttribute("data-phase", "holding", { timeout: 1_500 });
 
-    const asideBox = await page.locator('aside[aria-label="Sidebar"]').boundingBox();
+    const asideBox = await page.getByTestId("grid-sidebar").boundingBox();
     const zoneBox = await page.getByTestId("workspace-launcher-target-zone").boundingBox();
     expect(asideBox).not.toBeNull();
     expect(zoneBox).not.toBeNull();
@@ -289,9 +414,9 @@ test.describe("workspace & hop launcher v2", () => {
    */
   test("auto-focused filter input, retired 1-9, Shell/Agent toggle, single-Esc dismiss, and Smart Filter C1 URL clone", async ({ page }) => {
     await spoofMacShell(page);
-    const { createdServers, cloneWorkspaceBodies } = await mockBackend(page, "ready");
-    await page.goto(`/${SERVER}/1`);
-    await expect(page.getByText("sunny-merlin").first()).toBeVisible();
+    const { createdServers, createdGridTabs } = await mockBackend(page, "ready");
+    await page.goto(`/workspace/${SERVER}/tab_1`);
+    await expect(page.getByTestId("workspace-tab-heading")).toBeVisible();
 
     await page.keyboard.down("Meta");
     await page.keyboard.down("KeyN");
@@ -355,12 +480,12 @@ test.describe("workspace & hop launcher v2", () => {
     await expect(dialog.getByTestId("launcher-smart-url-action")).toBeVisible();
     await page.keyboard.press("Enter");
 
-    await expect.poll(() => cloneWorkspaceBodies.length).toBe(1);
-    expect(cloneWorkspaceBodies[0]).toMatchObject({
-      server: "rocket",
-      url: "git@github.com:acme/rocket.git",
-      group: "sahil87",
-    });
+    await expect.poll(() => createdGridTabs.length).toBe(2);
+    expect(createdGridTabs[1].argv).toEqual([
+      "sh",
+      "-lc",
+      "hop clone --group 'sahil87' 'git@github.com:acme/rocket.git'; exec \"${SHELL:-sh}\"",
+    ]);
   });
 
   /**
