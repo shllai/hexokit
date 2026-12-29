@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-29T09:40:57Z", driver: fab-new, iterations: 1, completed_at: "2026-12-29T09:48:45Z", first_started_at: "2026-12-29T09:40:57Z", active_s: 208}
     apply: {started_at: "2026-12-29T09:48:45Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:04:12Z", first_started_at: "2026-12-29T09:48:45Z", active_s: 927}
     review: {started_at: "2026-12-29T10:04:12Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:11:33Z", first_started_at: "2026-12-29T10:04:12Z", active_s: 441}
-    hydrate: {started_at: "2026-12-29T10:11:33Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T10:11:33Z"}
+    hydrate: {started_at: "2026-12-29T10:11:33Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T10:13:06Z", first_started_at: "2026-12-29T10:11:33Z", active_s: 93}
+    ship: {started_at: "2026-12-29T10:13:06Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T10:13:06Z"}
 prs: []
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 0
-    deleted: 0
-    net: 0
+    added: 1333
+    deleted: 91
+    net: 1242
     excluding:
-        added: 0
-        deleted: 0
-        net: 0
+        added: 930
+        deleted: 91
+        net: 839
     tests:
-        added: 0
+        added: 280
         deleted: 0
-        net: 0
-    computed_at: "2026-12-29T10:04:12Z"
-    computed_at_stage: apply
+        net: 280
+    computed_at: "2026-12-29T10:13:06Z"
+    computed_at_stage: hydrate
+summary: Shipped C3 Stock-Floor Bright HexoKit Grid logo, build-grid desktop icon packaging, single-pass 8-fill icontint SVG tinting, channel-aware PWA/health endpoints, and frontend Grid brand mark/badge/title
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T10:11:33Z
+last_updated: 2026-12-29T10:13:06Z
