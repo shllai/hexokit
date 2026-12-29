@@ -1,5 +1,5 @@
 ---
-description: "Sidebar navigation, row anatomy, marker and flair, flyout cards and preset management links, coarse status rail, tree ARIA and performance, multi-select, set drag, broadcast, collapsible panels, section rail, top-level Plans section and workspace header badge, host zones and system card, server controls, scroll fade, viewer chips and footer."
+description: "Sidebar navigation, row anatomy, marker and flair, flyout cards and preset management links, coarse status rail, tree ARIA and performance, multi-select, set drag, broadcast, collapsible panels, section rail, top-level Plans section and workspace header badge, host zones and system card, server controls, scroll fade, viewer chips and footer, and Grid sidebar chrome/launcher parity."
 type: memory
 ---
 # HexoKit UI — Sidebar
@@ -527,6 +527,15 @@ The kill-server and adopt-server confirm dialogs render **exactly once**, mounte
 - **Create**: `toSafeServerName` applies live on input change and `finalizeSafeName` on submit (§ Live Safe-Name Conversion); on submit the flow runs `markServerPending(name)` and navigates to `/$server`, with `refreshServers()` on settle so the waiting state swaps to the view.
 - **Kill**: the `DAEMON_SERVER` warning renders on every route when the target is the daemon server (§ Kill guard for `rk-daemon`). After a confirmed kill the app navigates to `/` **only when the killed server is `SessionContext`'s `currentServer`** (the deepest-first route-param walk) — `null` on Host `/` / Plan routes.
 
+### Grid Sidebar (`grid-sidebar.tsx`)
+
+`GridSidebar` (`app/frontend/src/components/grid/grid-sidebar.tsx`) renders inside `<Shell>` on `/workspace/*` as a flat `bg-bg-chrome` `<aside data-testid="grid-sidebar">` with zero right border (`borderRightWidth === "0px"`), `border-t-[3px] border-border` / `border-b border-border` dividers, `TypedLabel` uppercase section headers (`Workspaces`, `Tabs (N)`), zero outer horizontal list padding, and conditional Detached & Unattached (`grid-detached-tray`) and Recently Closed (`grid-closed-tray`) trays. (`261229-ue08-grid-sidebar-chrome-launcher-parity`)
+
+- **Full-bleed compact rows & inline tags**: `GridWorkspaceRow` (`data-testid="grid-workspace-item-{slug}"`) and `GridTabRow` (`data-testid="grid-sidebar-tab-{id}"`, `data-grid-tab-drop={id}`, `data-drop-hover`) render full-bleed edge-to-edge `<button>` hit-areas (`min-h-[24px] coarse:min-h-[36px] py-px`, desktop `<= 32 px`). `GridTabRow` renders up to 2 compact inline tags inside the `<button>` plus a `+N` overflow badge (`grid-tab-tags-overflow`) honoring `workspace.tag_styles`, and a surface count badge when `> 1` surface exists; `GridWorkspaceRow` renders `{tab_count}t` and a `6px` live/idle dot hidden on hover/focus (`group-hover:hidden`).
+- **`StatusDot` & R1 unread parity (`lib/grid-sidebar-adapter.ts`)**: `gridTabToWindowInfo` projects Grid `Tab` + `ReconciledSurface` records onto `WindowInfo` with precedence `waiting` > `failed` > `working` > `unknown` > `idle`, CLI icon derivation, and `agentSessionRef`/`agentResultId`. Terminal-backed tabs render `<StatusDot>` (with `statusPaneId` omitted on plain shells so `resolveWindowCli` resolves `"terminal"`), non-terminal/empty tabs render an aligned `15×15 px` `grid-tab-surface-glyph`, and unread tabs render the R1 rightmost `12 px` unread rail (`row-unread-slot` / `row-unread-dot`) + bold title, cleared via `markWindowRead(workspace.slug, tab.id)` on selection.
+- **Hover-reveal actions, zero-shift inline rename & HTML5 drag-to-reorder**: trailing overlays follow the One Hover-Reveal Contract using `NotePencilIcon` and `CloseIcon` (`sidebar/icons.tsx`), omitting delete on protected workspaces and preserving `Shift+Click` force-confirm close. Inline rename (button or double-click) swaps only the title span for a zero-shift `h-[18px]` `<input>`, committing trimmed non-empty edits on `Enter`/`blur`, canceling on `Escape`, and disabling row drag while editing. Tab rows reorder via native HTML5 DnD (`application/x-grid-tab-reorder`) directly on the row root with self-target `preventDefault()`, orthogonal to `GridStage`'s pointer-based surface-chip drops onto `[data-grid-tab-drop]` (`GridStage` holds `onMoveSurface` and `onHoverSidebarTabDrop` in `dragCallbacksRef` so hover-target state updates never tear down the active drag or reset `latestHoverTabId` mid-drag).
+- **Plans & launcher integration (`grid-sidebar-plans.tsx`, `grid-sidebar-launchers.tsx`, `use-grid-sidebar-launchers.ts`)**: `GridSidebarPlans` mounts `PlansSection` at the top gated by `useSidebarSectionVisible("plans")` (returning `null` outside `SessionContext`), wired to `/plan/$id` and `/plan/$id?plan=queue`. `GridSidebarLauncherProvider` wraps `NewSplitButton` (`mode="host"` for `+ Workspace`, `mode="terminal"` `align="end"` for `+ New ▾`) in a Grid-scoped `PaletteActionsProvider` (with a local `TopBarSlotProvider` fallback) paired with `WorkspaceLauncherOverlay`, `TabLauncherOverlay`, a custom empty-workspace form fallback (`grid-sidebar-new-workspace-form`), and capture-phase `create-server` (`⌘N`) / `create-window` (`⌘T`) chord handling.
+
 ## Design Decisions
 
 ### The workspace header's name opens the overview; the chevron folds
@@ -906,3 +915,15 @@ rule and teaching discovery through the palette entry alone, which abandons the 
 **Why**: Avoids narrow-sidebar portal clipping, maintains identical desktop and 375px touch ergonomics without viewport-placement math, and reuses the existing `NewSheet` + `useCreateWorkspace` lifecycle cleanly.
 **Rejected**: A separate bind modal dialog (unnecessary chrome for a 1-click workspace pick) or a portalled popover wider than the 160px minimum sidebar.
 *Introduced by*: 261226-a36s-plans-sidebar-unbound-discovery
+
+### Scoped `PaletteActionsProvider` Adapter for Grid `NewSplitButton`
+**Decision**: Wrap `NewSplitButton` inside a local `PaletteActionsProvider` (with a local `TopBarSlotProvider` fallback) in `grid-sidebar-launchers.tsx`, paired with capture-phase `create-server`/`create-window` chord interception in `use-grid-sidebar-launchers.ts`.
+**Why**: `NewSplitButton` filters its Creation Triad rows against its enclosing `PaletteActionsProvider`, while `GridWorkspacePage` owns the route-level `useRegisterPaletteActions` slot and `app.tsx` owns the layout-level tmux `⌘N` handler. A scoped adapter mounts the real `NewSplitButton`, `WorkspaceLauncherOverlay`, and `TabLauncherOverlay` without cross-build edits to `app.tsx`, `new-split-button.tsx`, or `grid-workspace-page.tsx`.
+**Rejected**: Forking `NewSplitButton` into a Grid-specific button component (duplicates Creation Triad UI and chord badge logic) or editing `app.tsx` / `grid-workspace-page.tsx`.
+*Introduced by*: 261229-ue08-grid-sidebar-chrome-launcher-parity
+
+### Pure `WindowInfo` Projection Adapter for Grid `StatusDot` and Unread State
+**Decision**: Project Grid `Tab` + `ReconciledSurface` records onto `WindowInfo` in `app/frontend/src/lib/grid-sidebar-adapter.ts` and render `StatusDot` and `@/lib/tab-unread` directly in `GridSidebar`.
+**Why**: Shares the two-tier Execution + Attention status contract (CLI icon + Execution badge + R1 aligned green unread dot + bold title) so appearance preferences (`hex`/`matrix4`/`matrix3`) and unread clearing behave identically on tmux and Grid workspaces.
+**Rejected**: Building a bespoke Grid status dot component (drifts from Settings → Appearance badge styles and `StatusDot` accessibility labels).
+*Introduced by*: 261229-ue08-grid-sidebar-chrome-launcher-parity
