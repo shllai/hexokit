@@ -102,6 +102,8 @@ export function GridStage({
   const [activeDrag, setActiveDrag] = useState<GridStackChipDragStart | null>(null);
   const [dropTarget, setDropTarget] = useState<GridDropTarget | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null);
+  const dragCallbacksRef = useRef({ onMoveSurface, onHoverSidebarTabDrop });
+  dragCallbacksRef.current = { onMoveSurface, onHoverSidebarTabDrop };
 
   useEffect(() => {
     setPreviewWeightsMap({});
@@ -152,7 +154,7 @@ export function GridStage({
 
       if (foundTabId !== latestHoverTabId) {
         latestHoverTabId = foundTabId;
-        onHoverSidebarTabDrop?.(foundTabId);
+        dragCallbacksRef.current.onHoverSidebarTabDrop?.(foundTabId);
       }
 
       if (foundTabId) {
@@ -193,22 +195,22 @@ export function GridStage({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
-      onHoverSidebarTabDrop?.(null);
+      dragCallbacksRef.current.onHoverSidebarTabDrop?.(null);
 
       if (latestHoverTabId) {
-        onMoveSurface({
+        dragCallbacksRef.current.onMoveSurface({
           surface_id: activeDrag.surfaceId,
           target_tab_id: latestHoverTabId,
         });
       } else if (latestTarget && latestTarget.valid) {
         if (latestTarget.kind === "stack" && latestTarget.targetStackId) {
-          onMoveSurface({
+          dragCallbacksRef.current.onMoveSurface({
             surface_id: activeDrag.surfaceId,
             target_tab_id: tab.id,
             target_stack_id: latestTarget.targetStackId,
           });
         } else if (latestTarget.kind === "split" && latestTarget.splitDir) {
-          onMoveSurface({
+          dragCallbacksRef.current.onMoveSurface({
             surface_id: activeDrag.surfaceId,
             target_tab_id: tab.id,
             target_stack_id: latestTarget.targetStackId,
@@ -217,7 +219,7 @@ export function GridStage({
             split_ratio: 0.5,
           });
         } else if (latestTarget.kind === "root-split" && latestTarget.splitDir) {
-          onMoveSurface({
+          dragCallbacksRef.current.onMoveSurface({
             surface_id: activeDrag.surfaceId,
             target_tab_id: tab.id,
             split_dir: latestTarget.splitDir,
@@ -241,7 +243,7 @@ export function GridStage({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
     };
-  }, [activeDrag, onHoverSidebarTabDrop, onMoveSurface, tab.id, tab.layout]);
+  }, [activeDrag, tab.id, tab.layout]);
 
   const maximizedStack = useMemo(() => {
     if (!maximizedStackId || !tab.layout) return null;
