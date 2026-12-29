@@ -293,6 +293,47 @@ function getShellPlatform(): string | null {
   return typeof shell.platform === "string" ? shell.platform : null;
 }
 
+interface ShellBrand {
+  productName: string;
+  cliName: string;
+  defaultPort: number;
+}
+
+/** Narrow optional channel identity fields on `window.runkitShell` (with stable defaults). */
+function getShellBrand(): ShellBrand {
+  const shell: unknown = Reflect.get(window, "runkitShell");
+  let productName = "HexoKit";
+  let cliName = "xk";
+  let defaultPort = 6123;
+  if (typeof shell === "object" && shell !== null) {
+    if ("productName" in shell && typeof shell.productName === "string" && shell.productName.trim() !== "") {
+      productName = shell.productName;
+    }
+    if ("cliName" in shell && typeof shell.cliName === "string" && shell.cliName.trim() !== "") {
+      cliName = shell.cliName;
+    }
+    if (
+      "defaultPort" in shell &&
+      typeof shell.defaultPort === "number" &&
+      Number.isInteger(shell.defaultPort) &&
+      shell.defaultPort > 0 &&
+      shell.defaultPort <= 65535
+    ) {
+      defaultPort = shell.defaultPort;
+    }
+  }
+  return { productName, cliName, defaultPort };
+}
+
+function applyShellBrand(els: WelcomeElements, brand: ShellBrand): void {
+  document.title = `${brand.productName} — Connect`;
+  const titleEl = document.getElementById("welcome-title");
+  if (titleEl) titleEl.textContent = brand.productName;
+  const taglineProductEl = document.getElementById("tagline-product");
+  if (taglineProductEl) taglineProductEl.textContent = brand.productName;
+  els.urlInput.placeholder = `http://100.101.2.3:${brand.defaultPort}`;
+}
+
 function getRecoverElements(): RecoverElements | null {
   const html = (id: string): HTMLElement | null => document.getElementById(id);
   const input = (id: string): HTMLInputElement | null => {
@@ -812,7 +853,12 @@ function wireHostsSection(
  * dies with the page); a start/stop flow in flight suspends repainting so
  * the transient starting… state is never clobbered by a poll.
  */
-function wireLocalSection(els: WelcomeElements, daemon: DaemonBridge, heading: string): void {
+function wireLocalSection(
+  els: WelcomeElements,
+  daemon: DaemonBridge,
+  heading: string,
+  brand: ShellBrand,
+): void {
   els.localHeading.textContent = heading;
   els.localSection.hidden = false;
 
@@ -855,14 +901,15 @@ function wireLocalSection(els: WelcomeElements, daemon: DaemonBridge, heading: s
     } else if (status.state === "wedged") {
       els.localDot.className = "dot wedged";
       els.localStatus.textContent = `not responding${versionSuffix}`;
-      els.localDetail.textContent = `The HexoKit daemon is running but isn't answering on ${status.origin}`;
+      els.localDetail.textContent = `The ${brand.productName} daemon is running but isn't answering on ${status.origin}`;
       els.localConnect.textContent = "Restart the daemon";
       els.localStop.hidden = true;
     } else {
       els.localDot.className = "dot";
       els.localStatus.textContent = "stopped";
-      const installedAs = status.version !== null ? `HexoKit v${status.version}` : "HexoKit";
-      els.localDetail.textContent = `${installedAs} installed · runs \`xk daemon start\``;
+      const installedAs =
+        status.version !== null ? `${brand.productName} v${status.version}` : brand.productName;
+      els.localDetail.textContent = `${installedAs} installed · runs \`${brand.cliName} daemon start\``;
       els.localConnect.textContent = "Start the daemon";
       els.localStop.hidden = true;
     }
@@ -960,7 +1007,7 @@ function wireLocalSection(els: WelcomeElements, daemon: DaemonBridge, heading: s
   }, LOCAL_STATUS_POLL_MS);
 }
 
-function wireWelcomePage(els: WelcomeElements, bridge: WelcomeBridge): void {
+function wireWelcomePage(els: WelcomeElements, bridge: WelcomeBridge, brand: ShellBrand): void {
   const params = new URLSearchParams(location.search);
   const mode = params.get("mode");
 
@@ -995,7 +1042,7 @@ function wireWelcomePage(els: WelcomeElements, bridge: WelcomeBridge): void {
       parsed = null;
     }
     if (parsed === null || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
-      showError("Enter a full http(s) URL, e.g. http://host:6123");
+      showError(`Enter a full http(s) URL, e.g. http://host:${brand.defaultPort}`);
       return;
     }
 
@@ -1045,6 +1092,7 @@ function wireRecoverPage(
   bridge: RecoverBridge,
   daemon: DaemonBridge | null,
   state: RecoverState,
+  brand: ShellBrand,
 ): void {
   document.body.classList.add("recover");
   recover.other.append(els.form);
@@ -1078,7 +1126,7 @@ function wireRecoverPage(
   recover.editToggle.hidden = false;
   recover.editUrl.value = state.host.origin;
   recover.removeToggle.textContent = `Remove ${state.host.name}`;
-  recover.removeQuestion.textContent = `Remove ${state.host.name}? This removes its saved address from HexoKit.`;
+  recover.removeQuestion.textContent = `Remove ${state.host.name}? This removes its saved address from ${brand.productName}.`;
 
   let busy = false;
   const showError = (message: string): void => {
@@ -1218,15 +1266,17 @@ function wireRecoverHealth(recover: RecoverElements, health: Record<string, bool
 (() => {
   const els = getWelcomeElements();
   if (!els) return;
+  const brand = getShellBrand();
+  applyShellBrand(els, brand);
   const bridge = getWelcomeBridge();
   if (!bridge) {
     els.errorEl.textContent =
-      "Shell bridge unavailable — this page only works inside the HexoKit desktop app";
+      `Shell bridge unavailable — this page only works inside the ${brand.productName} desktop app`;
     els.errorEl.hidden = false;
     els.connectButton.disabled = true;
     return;
   }
-  wireWelcomePage(els, bridge);
+  wireWelcomePage(els, bridge, brand);
 
   const platform = getShellPlatform() ?? "";
   const recovering = new URLSearchParams(location.search).get("recover") === "1";
@@ -1237,7 +1287,7 @@ function wireRecoverHealth(recover: RecoverElements, health: Record<string, bool
       void recoverBridge.state().then((result) => {
         const state = recoverStateOf(result);
         if (!state || !els.recover) return;
-        wireRecoverPage(els, els.recover, recoverBridge, getDaemonBridge(), state);
+        wireRecoverPage(els, els.recover, recoverBridge, getDaemonBridge(), state, brand);
         let lastHealth: Record<string, boolean> | null = null;
         wireHostsSection(els, getServersBridge(), platform, {
           list: els.recover.otherList,
@@ -1276,7 +1326,7 @@ function wireRecoverHealth(recover: RecoverElements, health: Record<string, bool
       platform === "darwin" ? "This Mac" : platform === "linux" ? "This Machine" : null;
     const daemonBridge = getDaemonBridge();
     if (heading !== null && daemonBridge !== null) {
-      wireLocalSection(els, daemonBridge, heading);
+      wireLocalSection(els, daemonBridge, heading, brand);
       els.localUrlDivider.hidden = false;
     }
   }

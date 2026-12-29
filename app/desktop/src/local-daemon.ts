@@ -299,9 +299,9 @@ function helpAdvertisesFlag(helpText: string, flag: string): boolean {
   return new RegExp(`(^|[^A-Za-z0-9-])${flag}(?![A-Za-z0-9-])`).test(helpText);
 }
 
-function userFacingRkCommand(args: string[]): string {
+function userFacingRkCommand(args: string[], cliName: string = "xk"): string {
   const visibleArgs = args.filter((arg) => arg !== "--full" && arg !== VIA_LAUNCHD_FLAG);
-  return visibleArgs.length === 0 ? "xk" : `xk ${visibleArgs.join(" ")}`;
+  return visibleArgs.length === 0 ? cliName : `${cliName} ${visibleArgs.join(" ")}`;
 }
 
 function reportsUnsupportedFullFlag(message: string): boolean {
@@ -313,9 +313,9 @@ function reportsUnsupportedFullFlag(message: string): boolean {
   );
 }
 
-function sanitizeRkFailureText(message: string, binary: string): string {
+function sanitizeRkFailureText(message: string, binary: string, cliName: string = "xk"): string {
   let safe = message.trim();
-  if (binary !== "xk") safe = safe.split(binary).join("xk");
+  if (binary !== cliName) safe = safe.split(binary).join(cliName);
   safe = safe.replace(/(^|[^A-Za-z0-9_-])--full(?=$|[^A-Za-z0-9_-])/g, "$1");
   if (safe.includes("--full")) return "";
   return safe
@@ -326,8 +326,12 @@ function sanitizeRkFailureText(message: string, binary: string): string {
 }
 
 /** The user-facing timeout message — public command label, never private flags or paths. */
-export function rkTimeoutMessage(args: string[], timeoutMs: number): string {
-  return `\`${userFacingRkCommand(args)}\` timed out after ${Math.round(timeoutMs / 1000)}s`;
+export function rkTimeoutMessage(
+  args: string[],
+  timeoutMs: number,
+  cliName: string = "xk",
+): string {
+  return `\`${userFacingRkCommand(args, cliName)}\` timed out after ${Math.round(timeoutMs / 1000)}s`;
 }
 
 /** Convert an execFile failure into text that is safe for dialogs and renderer error rows. */
@@ -337,8 +341,10 @@ export function rkInvocationErrorMessage(
   timeoutMs: number,
   binary: string,
   callbackStderr?: string,
+  cliName: string = "xk",
+  productName: string = "HexoKit",
 ): string {
-  if (isExecTimeout(err)) return rkTimeoutMessage(args, timeoutMs);
+  if (isExecTimeout(err)) return rkTimeoutMessage(args, timeoutMs, cliName);
   let stderr = callbackStderr?.trim() ?? "";
   if (
     stderr === "" &&
@@ -351,10 +357,10 @@ export function rkInvocationErrorMessage(
   }
   if (stderr !== "") {
     if (args.includes("--full") && reportsUnsupportedFullFlag(stderr)) {
-      return `\`${userFacingRkCommand(args)}\` requires a newer HexoKit version; update HexoKit and try again`;
+      return `\`${userFacingRkCommand(args, cliName)}\` requires a newer ${productName} version; update ${productName} and try again`;
     }
-    const sanitized = sanitizeRkFailureText(stderr, binary);
+    const sanitized = sanitizeRkFailureText(stderr, binary, cliName);
     if (sanitized !== "") return sanitized;
   }
-  return `\`${userFacingRkCommand(args)}\` failed`;
+  return `\`${userFacingRkCommand(args, cliName)}\` failed`;
 }

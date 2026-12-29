@@ -53,7 +53,7 @@ case "$CHANNEL" in
   grid)
     ICON_PATH="build-grid/icon.png"
     BUILDER_CONFIG_ARGS=(--config electron-builder.grid.yml)
-    BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION" --config.extraMetadata.hexokitChannel=grid)
+    BUILDER_META_ARGS=(--config.extraMetadata.version="$VERSION" --config.extraMetadata.name=hexokit-grid-desktop --config.extraMetadata.hexokitChannel=grid)
     ;;
   *)
     echo "error: invalid HEXOKIT_CHANNEL='$CHANNEL' (want 'stable' or 'grid')" >&2

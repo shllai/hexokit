@@ -152,3 +152,26 @@ test("isSameLoopbackPort matches loopback aliases on the same effective port onl
   assert.equal(isSameLoopbackPort("https://hk-mac.tail1234.ts.net", "https://hk-mac.tail1234.ts.net"), false);
   assert.equal(isSameLoopbackPort("not a url", "http://127.0.0.1:6123"), false);
 });
+
+test("recoverCopy uses channel productName when supplied", () => {
+  const host = { name: "This Mac", url: "http://127.0.0.1:6133" };
+  const gridStopped = { installed: true as const, state: "stopped" as const, version: "4.1.0-grid.2", origin: "http://127.0.0.1:6133" };
+  const gridWedged = { installed: true as const, state: "wedged" as const, version: "4.1.0-grid.2", origin: "http://127.0.0.1:6133" };
+  assert.equal(
+    recoverCopy(host, recoverFacts(host, "darwin", gridStopped.origin, gridStopped), "HexoKit Grid").headline,
+    "The HexoKit Grid daemon isn't running on this Mac",
+  );
+  assert.equal(
+    recoverCopy(host, recoverFacts(host, "linux", gridWedged.origin, gridWedged), "HexoKit Grid").headline,
+    "The HexoKit Grid daemon on this machine isn't responding",
+  );
+  assert.equal(
+    recoverCopy(host, recoverFacts(host, "darwin", null, { installed: false }), "HexoKit Grid").headline,
+    "The HexoKit Grid daemon isn't installed on this Mac",
+  );
+  const staleHost = { name: "This Mac", url: "http://127.0.0.1:3000" };
+  assert.match(
+    recoverCopy(staleHost, recoverFacts(staleHost, "darwin", gridStopped.origin, gridStopped), "HexoKit Grid").detail,
+    /^The HexoKit Grid daemon on this Mac is set up for 127\.0\.0\.1:6133/,
+  );
+});

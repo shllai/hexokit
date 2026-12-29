@@ -88,10 +88,19 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 const VERSION_ARG_PREFIX = "--runkit-shell-version=";
+const CHANNEL_ARG_PREFIX = "--runkit-shell-channel=";
+const PRODUCT_ARG_PREFIX = "--runkit-shell-product=";
+const CLI_ARG_PREFIX = "--runkit-shell-cli=";
+const PORT_ARG_PREFIX = "--runkit-shell-port=";
 
-function shellVersion(): string {
-  const arg = process.argv.find((a) => a.startsWith(VERSION_ARG_PREFIX));
-  return arg ? arg.slice(VERSION_ARG_PREFIX.length) : "0.0.0";
+function shellArg(prefix: string, fallback: string): string {
+  const arg = process.argv.find((a) => a.startsWith(prefix));
+  return arg ? arg.slice(prefix.length) : fallback;
+}
+
+function shellDefaultPort(): number {
+  const parsed = Number(shellArg(PORT_ARG_PREFIX, "6123"));
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 6123;
 }
 
 // Buffer the latest main-initiated `hosts:navigate` payload if it arrives
@@ -111,8 +120,12 @@ ipcRenderer.on("hosts:navigate", (_event: unknown, payload: unknown): void => {
 });
 
 contextBridge.exposeInMainWorld("runkitShell", {
-  version: shellVersion(),
+  version: shellArg(VERSION_ARG_PREFIX, "0.0.0"),
   platform: process.platform,
+  channel: shellArg(CHANNEL_ARG_PREFIX, "stable"),
+  productName: shellArg(PRODUCT_ARG_PREFIX, "HexoKit"),
+  cliName: shellArg(CLI_ARG_PREFIX, "xk"),
+  defaultPort: shellDefaultPort(),
   servers: {
     list: (): Promise<unknown> => ipcRenderer.invoke("servers:list"),
     switch: (id: string): Promise<unknown> => ipcRenderer.invoke("servers:switch", id),

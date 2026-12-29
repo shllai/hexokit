@@ -526,3 +526,42 @@ test("rkCandidatePaths and resolveRkBinary support grid binary names", () => {
   );
   assert.equal(resolveRkBinary(candidates, () => false, "xk-grid"), "xk-grid");
 });
+
+test("rkInvocationErrorMessage uses channel-specific CLI and product names when provided", () => {
+  assert.equal(
+    rkInvocationErrorMessage(
+      { signal: "SIGTERM", code: null },
+      ["daemon", "start"],
+      30_000,
+      "/usr/local/bin/xk-grid",
+      undefined,
+      "xk-grid",
+      "HexoKit Grid",
+    ),
+    "`xk-grid daemon start` timed out after 30s",
+  );
+  assert.equal(
+    rkInvocationErrorMessage(
+      { stderr: "unknown flag: --full" },
+      ["daemon", "restart", "--full"],
+      60_000,
+      "/usr/local/bin/xk-grid",
+      undefined,
+      "xk-grid",
+      "HexoKit Grid",
+    ),
+    "`xk-grid daemon restart` requires a newer HexoKit Grid version; update HexoKit Grid and try again",
+  );
+  assert.equal(
+    rkInvocationErrorMessage(
+      { stderr: "/opt/homebrew/bin/hexokit-grid: port busy" },
+      ["daemon", "start"],
+      30_000,
+      "/opt/homebrew/bin/hexokit-grid",
+      undefined,
+      "xk-grid",
+      "HexoKit Grid",
+    ),
+    "xk-grid: port busy",
+  );
+});

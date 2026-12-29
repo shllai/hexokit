@@ -234,6 +234,7 @@ jobs:
           cd app/desktop
           pnpm exec electron-builder --config electron-builder.grid.yml --mac --publish never \
             --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
+            --config.extraMetadata.name=hexokit-grid-desktop \
             --config.extraMetadata.hexokitChannel=grid
 
       - name: Verify ad-hoc signature
@@ -275,6 +276,7 @@ jobs:
           cd app/desktop
           pnpm exec electron-builder --config electron-builder.grid.yml --linux --publish never \
             --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
+            --config.extraMetadata.name=hexokit-grid-desktop \
             --config.extraMetadata.hexokitChannel=grid
 
       - name: Attach Linux packages to prerelease
@@ -314,6 +316,7 @@ jobs:
           cd app/desktop
           pnpm exec electron-builder --config electron-builder.grid.yml --win --publish never \
             --config.extraMetadata.version="${{ needs.prepare.outputs.version }}" \
+            --config.extraMetadata.name=hexokit-grid-desktop \
             --config.extraMetadata.hexokitChannel=grid
 
       - name: Attach Windows installer to prerelease

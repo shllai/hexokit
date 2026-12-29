@@ -166,7 +166,7 @@ import {
   resolveHostsYamlPath as resolveSharedHostsYamlPath,
   shortHostLabel,
 } from "./hosts-yaml";
-import { channelProfile, readPackageChannel } from "./channel";
+import { channelProfile, readPackageChannel, resolveUserDataIsolation } from "./channel";
 import {
   parseExpectRenameOrigin,
   parseHostIdentityPayload,
@@ -457,6 +457,22 @@ const resolveHostsYamlPath = (): string =>
   });
 
 const userDataDir = (): string => app.getPath("userData");
+
+// Isolate userData (and therefore Chromium's SingletonLock) for non-stable
+// channels BEFORE requesting the single-instance lock, unless an explicit
+// --user-data-dir / RK_DESKTOP_USER_DATA override is already active (e.g. e2e).
+// setName runs before setPath so Electron never overwrites userData to productName.
+const userDataIsolation = resolveUserDataIsolation(
+  DESKTOP_PROFILE,
+  app.getPath("appData"),
+  process.argv,
+  process.env,
+  app.commandLine.hasSwitch("user-data-dir"),
+);
+if (userDataIsolation.isolate) {
+  app.setName(userDataIsolation.appName);
+  app.setPath("userData", userDataIsolation.userDataPath);
+}
 
 // ─── Single-instance lock ────────────────────────────────────────────────────
 //
@@ -807,8 +823,14 @@ function hostWebPreferences(): Electron.WebPreferences {
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
-    // Sandboxed preloads read process.argv — this carries app.getVersion().
-    additionalArguments: [`--runkit-shell-version=${app.getVersion()}`],
+    // Sandboxed preloads read process.argv — this carries version + channel identity.
+    additionalArguments: [
+      `--runkit-shell-version=${app.getVersion()}`,
+      `--runkit-shell-channel=${DESKTOP_PROFILE.channel}`,
+      `--runkit-shell-product=${DESKTOP_PROFILE.productName}`,
+      `--runkit-shell-cli=${DESKTOP_PROFILE.cliDisplayName}`,
+      `--runkit-shell-port=${DESKTOP_PROFILE.defaultPort}`,
+    ],
   };
 }
 
@@ -2423,7 +2445,15 @@ function rebuildMenu(): void {
     },
   };
   Menu.setApplicationMenu(
-    buildMenu(list.hosts, focusedHostId, windowEntries, callbacks, daemonMenuInfo, updateMenuInfo),
+    buildMenu(
+      list.hosts,
+      focusedHostId,
+      windowEntries,
+      callbacks,
+      daemonMenuInfo,
+      updateMenuInfo,
+      PRODUCT_NAME,
+    ),
   );
 }
 
@@ -2529,11 +2559,11 @@ async function pingServer(
   try {
     body = await res.json();
   } catch {
-    return { ok: false, error: "Health response was not JSON — is this a HexoKit server?" };
+    return { ok: false, error: `Health response was not JSON — is this a ${PRODUCT_NAME} server?` };
   }
   const health = parseHealthBody(body);
   if (!health) {
-    return { ok: false, error: 'Health response missing status "ok" — is this a HexoKit server?' };
+    return { ok: false, error: `Health response missing status "ok" — is this a ${PRODUCT_NAME} server?` };
   }
   return {
     ok: true,
@@ -2599,7 +2629,15 @@ async function runRk(args: string[], timeout: number): Promise<RkRunResult> {
   } catch (err) {
     return {
       ok: false,
-      error: rkInvocationErrorMessage(err, args, timeout, binary),
+      error: rkInvocationErrorMessage(
+        err,
+        args,
+        timeout,
+        binary,
+        undefined,
+        DESKTOP_PROFILE.cliDisplayName,
+        PRODUCT_NAME,
+      ),
       notInstalled: isEnoent(err),
     };
   }
@@ -2653,7 +2691,10 @@ async function probeDaemonStatusUncached(): Promise<DaemonStatusResult> {
   if (!urlRun.ok) return { ok: false, error: urlRun.error };
   const normalized = normalizeOrigin(urlRun.stdout.trim());
   if (!normalized.ok) {
-    return { ok: false, error: `xk url printed "${urlRun.stdout.trim()}" — not a valid URL` };
+    return {
+      ok: false,
+      error: `${DESKTOP_PROFILE.cliDisplayName} url printed "${urlRun.stdout.trim()}" — not a valid URL`,
+    };
   }
   const origin = normalized.origin;
   const ping = await pingServer(origin);
@@ -2741,7 +2782,7 @@ async function showWedgedDaemonDialog(
     buttons: ["Restart Daemon", "Cancel"],
     defaultId: 1,
     cancelId: 1,
-    message: `The HexoKit daemon reports running but isn't answering on ${origin}`,
+    message: `The ${PRODUCT_NAME} daemon reports running but isn't answering on ${origin}`,
     detail: "Restarting briefly interrupts local SSH tunnels; they reconnect automatically.",
   });
   if (response !== 0) return { ok: true, outcome: "declined" };
@@ -2787,7 +2828,7 @@ async function startAndConnectLocal(
     const probe = await probeDaemonStatus();
     if (!probe.ok) return probe;
     const status = probe.status;
-    if (!status.installed) return { ok: false, error: "The HexoKit daemon is not installed" };
+    if (!status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
     if (status.state === "wedged") return showWedgedDaemonDialog(win, status.origin);
     let hostname: string;
     let canonicalUrl: string | undefined;
@@ -2832,7 +2873,7 @@ async function restartAndConnectLocal(
   return runDaemonAction(full ? "restart-full" : "restart", async () => {
     const probe = await probeDaemonStatus();
     if (!probe.ok) return probe;
-    if (!probe.status.installed) return { ok: false, error: "The HexoKit daemon is not installed" };
+    if (!probe.status.installed) return { ok: false, error: `The ${PRODUCT_NAME} daemon is not installed` };
     const restarted = await runRk(
       await daemonActionRkArgs(full ? "restart-full" : "restart"),
       RK_DAEMON_RESTART_TIMEOUT_MS,
@@ -2866,7 +2907,7 @@ async function confirmAndStopDaemon(
     buttons: ["Stop Daemon", "Cancel"],
     defaultId: 1,
     cancelId: 1,
-    message: "Stop the local HexoKit daemon?",
+    message: `Stop the local ${PRODUCT_NAME} daemon?`,
     detail:
       "Only the web server stops — tmux sessions and running agents survive and reattach when the daemon starts again.",
   });
@@ -3400,7 +3441,7 @@ function registerIpcHandlers(): void {
         },
         variant: facts.variant,
         kind: facts.kind,
-        copy: recoverCopy(host, facts),
+        copy: recoverCopy(host, facts, PRODUCT_NAME),
         cycleHint: recoverCycleHint(process.platform),
         canAutostart: canAutostartAtBoot(process.platform),
       },

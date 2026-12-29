@@ -200,9 +200,10 @@ function renderUpdateItems(
 function macAppMenu(
   update: UpdateMenuInfo | null,
   callbacks: MenuCallbacks,
+  productName: string,
 ): MenuItemConstructorOptions {
   return {
-    label: app.name,
+    label: productName,
     submenu: [
       { role: "about" },
       { type: "separator" },
@@ -485,9 +486,10 @@ export function buildMenu(
   callbacks: MenuCallbacks,
   daemon: DaemonMenuInfo | null,
   update: UpdateMenuInfo | null,
+  productName: string = app.name,
 ): Menu {
   const template: MenuItemConstructorOptions[] = [
-    isMac ? macAppMenu(update, callbacks) : fileMenu(update, callbacks),
+    isMac ? macAppMenu(update, callbacks, productName) : fileMenu(update, callbacks),
     ...(isMac ? [macEditMenu()] : []),
     viewMenu(callbacks),
     hostsMenu(hosts, focusedHostId, callbacks),

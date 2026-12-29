@@ -115,13 +115,17 @@ export function recoverCycleHint(platform: string): string {
   return `${items.map((item) => display(item.accelerator)).join(" ")} also switch hosts`;
 }
 
-export function recoverCopy(host: RecoverHost, facts: RecoverFacts): RecoverCopy {
+export function recoverCopy(
+  host: RecoverHost,
+  facts: RecoverFacts,
+  productName: string = "HexoKit",
+): RecoverCopy {
   const saved = shortOrigin(host.url);
   const configured = facts.localOrigin === null ? null : shortOrigin(facts.localOrigin);
   switch (facts.variant) {
     case "stopped":
       return {
-        headline: `The HexoKit daemon isn't running on ${facts.machineName}`,
+        headline: `The ${productName} daemon isn't running on ${facts.machineName}`,
         detail: `${host.name} · ${saved}`,
         primary: "Start the daemon",
         secondary: null,
@@ -134,7 +138,7 @@ export function recoverCopy(host: RecoverHost, facts: RecoverFacts): RecoverCopy
       const portLabel = port === undefined ? configured : `:${port}`;
       return {
         headline: `Nothing answers at ${saved}`,
-        detail: `The HexoKit daemon on ${facts.machineName} is set up for ${configured} and is ${facts.daemonRunning ? "running" : "stopped"}. This host still points at the old address.`,
+        detail: `The ${productName} daemon on ${facts.machineName} is set up for ${configured} and is ${facts.daemonRunning ? "running" : "stopped"}. This host still points at the old address.`,
         primary: facts.daemonRunning ? `Use ${portLabel}` : `Start the daemon on ${portLabel} and use it`,
         secondary: `Keep ${saved.match(/:(\d+)$/)?.[0] ?? saved} and retry`,
         installCommand: null,
@@ -144,7 +148,7 @@ export function recoverCopy(host: RecoverHost, facts: RecoverFacts): RecoverCopy
     }
     case "wedged":
       return {
-        headline: `The HexoKit daemon on ${facts.machineName} isn't responding`,
+        headline: `The ${productName} daemon on ${facts.machineName} isn't responding`,
         detail: "The daemon is running but doesn't answer. Restarting it keeps your tmux sessions.",
         primary: "Restart the daemon",
         secondary: null,
@@ -154,7 +158,7 @@ export function recoverCopy(host: RecoverHost, facts: RecoverFacts): RecoverCopy
       };
     case "not-installed":
       return {
-        headline: `The HexoKit daemon isn't installed on ${facts.machineName}`,
+        headline: `The ${productName} daemon isn't installed on ${facts.machineName}`,
         detail: "Install it in a terminal. This page picks it up on its own.",
         primary: "Copy command",
         secondary: null,

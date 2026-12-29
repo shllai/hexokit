@@ -1,10 +1,12 @@
 # Canary Grid packaging config for the desktop viewer shell (channel=grid).
-# Version and hexokitChannel are injected at build time:
+# Version, package name, and hexokitChannel are injected at build time:
 #   electron-builder --config electron-builder.grid.yml \
 #     --config.extraMetadata.version=$VERSION \
+#     --config.extraMetadata.name=hexokit-grid-desktop \
 #     --config.extraMetadata.hexokitChannel=grid
-# Distinct appId and productName let HexoKit Grid.app install and run side
-# by side with stable HexoKit.app with an isolated Electron userData directory.
+# Distinct appId, productName, and extraMetadata.name let HexoKit Grid.app
+# install and run side by side with stable HexoKit.app with an isolated
+# Electron userData directory and SingletonLock.
 appId: ai.shll.hexokit.grid
 productName: HexoKit Grid
 directories:
