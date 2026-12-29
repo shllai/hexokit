@@ -73,7 +73,14 @@ fi
 
 branch=$(git -C "$repo_root" branch --show-current)
 if [ -z "$branch" ]; then
-  echo "ERROR: Not on a branch (detached HEAD). Check out a branch before releasing." >&2
+  echo "ERROR: Not on a branch (detached HEAD). Check out branch 'main' before releasing." >&2
+  exit 1
+fi
+if [ "$branch" != "main" ]; then
+  echo "ERROR: Stable releases must run from branch 'main' (currently on '$branch')." >&2
+  if [ "$branch" = "grid" ]; then
+    echo "Hint: run 'just release-grid' for a Grid canary release." >&2
+  fi
   exit 1
 fi
 
