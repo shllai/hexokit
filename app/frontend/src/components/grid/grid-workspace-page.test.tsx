@@ -89,11 +89,16 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
   ),
 }));
 
-vi.mock("@/components/web-frame-iframe", () => ({
-  WebFrameIframe: ({ url }: { url: string }) => (
-    <div data-testid="mock-webframe" data-url={url} />
-  ),
-}));
+vi.mock("@/components/web-frame-iframe", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/components/web-frame-iframe")>();
+  return {
+    ...actual,
+    WebFrameIframe: ({ url }: { url: string }) => (
+      <div data-testid="mock-webframe" data-url={url} />
+    ),
+  };
+});
 
 vi.mock("@/components/code-surface", () => ({
   codeServerSrc: (f: string) => `/code/?folder=${encodeURIComponent(f)}`,

@@ -9,8 +9,14 @@ import {
   WebBackGlyph,
   WebForwardGlyph,
 } from "@/components/top-bar-icons";
-import { WebFrameIframe } from "@/components/web-frame-iframe";
-import { WebFrameNative } from "@/components/web-frame-native";
+import {
+  WEB_FRAME_IFRAME_DEFAULT_CAPABILITIES,
+  WebFrameIframe,
+} from "@/components/web-frame-iframe";
+import {
+  WEB_FRAME_NATIVE_DEFAULT_CAPABILITIES,
+  WebFrameNative,
+} from "@/components/web-frame-native";
 import { WebOverflowMenu } from "@/components/web-overflow-menu";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useKeybindings } from "@/hooks/use-keybindings";
@@ -70,20 +76,8 @@ export interface GridWebviewSurfaceProps {
 const ZOOM_PERSIST_DEBOUNCE_MS = 250;
 
 const DEFAULT_ENGINE_CAPABILITIES: Record<"iframe" | "native", WebFrameCapabilities> = {
-  iframe: {
-    history: true,
-    find: true,
-    meta: true,
-    zoomGestures: true,
-    devtools: false,
-  },
-  native: {
-    history: true,
-    find: true,
-    meta: true,
-    zoomGestures: true,
-    devtools: true,
-  },
+  iframe: WEB_FRAME_IFRAME_DEFAULT_CAPABILITIES,
+  native: WEB_FRAME_NATIVE_DEFAULT_CAPABILITIES,
 };
 
 export function GridWebviewSurface({
@@ -130,6 +124,7 @@ export function GridWebviewSurface({
     setAddressDraft(storedUrl);
     setAddressError(null);
     setEditing(false);
+    setFrameState(null);
   }, [storedUrl]);
 
   useEffect(() => {
@@ -411,12 +406,13 @@ export function GridWebviewSurface({
     onUpdateUrl(candidate);
   };
 
-  // Check !isEmptyUrl BEFORE reconciled?.state === "unreachable" so blank URLs
-  // land on the clean address prompt rather than a red error overlay.
+  const isBlocked = Boolean(
+    (storedValidation && !storedValidation.allowed) ||
+      reconciled?.state === "blocked",
+  );
   const overlayState = useMemo(() => {
     if (isEmptyUrl) return null;
-    if (storedValidation && !storedValidation.allowed) return "blocked" as const;
-    if (reconciled?.state === "blocked") return "blocked" as const;
+    if (isBlocked) return "blocked" as const;
     if (reconciled?.state === "unreachable") return "unreachable" as const;
     if (frameState?.tileError) {
       return frameState.tileError.kind === "refused"
@@ -424,7 +420,7 @@ export function GridWebviewSurface({
         : ("unreachable" as const);
     }
     return null;
-  }, [isEmptyUrl, frameState?.tileError, reconciled?.state, storedValidation]);
+  }, [isEmptyUrl, isBlocked, frameState?.tileError, reconciled?.state]);
 
   const supports =
     frameState?.supports ?? DEFAULT_ENGINE_CAPABILITIES[engineKind];
@@ -705,42 +701,52 @@ export function GridWebviewSurface({
               Focus address bar
             </button>
           </div>
-        ) : overlayState ? (
-          <GridSurfaceStateOverlay
-            state={overlayState}
-            surfaceTitle={surface.title || "Webview"}
-            url={storedUrl}
-            reason={
-              (storedValidation && !storedValidation.allowed
-                ? storedValidation.reason
-                : undefined) ||
-              reconciled?.reason ||
-              (frameState?.tileError && "reason" in frameState.tileError
-                ? frameState.tileError.reason
-                : undefined)
-            }
-            onRetry={() => {
-              handleRef.current?.retry();
-              onRetry();
-            }}
-          />
         ) : (
-          <Engine
-            key={`${engineKind}:${storedUrl}`}
-            url={storedUrl}
-            active={activeInStack}
-            zoom={zoom}
-            wireGestureListeners={wireGestureListeners}
-            onState={handleState}
-            onLoad={handleLoad}
-            registerHandle={registerHandle}
-            unregisterHandle={unregisterHandle}
-            interactRef={interactRef}
-            reclaimRef={reclaimRef}
-            onZoomStep={applyZoom}
-            chordTable={chordTable}
-            retentionScope={{ server: "grid", windowId: surface.id }}
-          />
+          <>
+            {!isBlocked && (
+              <Engine
+                key={`${engineKind}:${storedUrl}`}
+                url={storedUrl}
+                active={activeInStack}
+                zoom={zoom}
+                wireGestureListeners={wireGestureListeners}
+                onState={handleState}
+                onLoad={handleLoad}
+                registerHandle={registerHandle}
+                unregisterHandle={unregisterHandle}
+                interactRef={interactRef}
+                reclaimRef={reclaimRef}
+                onZoomStep={applyZoom}
+                chordTable={chordTable}
+                retentionScope={{ server: "grid", windowId: surface.id }}
+              />
+            )}
+            {overlayState && (
+              <div className="absolute inset-0 z-10">
+                <GridSurfaceStateOverlay
+                  state={overlayState}
+                  surfaceTitle={surface.title || "Webview"}
+                  url={storedUrl}
+                  reason={
+                    (storedValidation && !storedValidation.allowed
+                      ? storedValidation.reason
+                      : undefined) ||
+                    reconciled?.reason ||
+                    (frameState?.tileError && "reason" in frameState.tileError
+                      ? frameState.tileError.reason
+                      : undefined)
+                  }
+                  onRetry={() => {
+                    setFrameState((prev) =>
+                      prev ? { ...prev, tileError: null, loading: true } : null,
+                    );
+                    handleRef.current?.retry();
+                    onRetry();
+                  }}
+                />
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

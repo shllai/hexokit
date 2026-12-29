@@ -329,7 +329,3 @@ export function useChromeDispatch(): ChromeDispatch {
   if (!dispatch) throw new Error("useChromeDispatch must be used within ChromeProvider");
   return dispatch;
 }
-
-export function useOptionalChromeDispatch(): ChromeDispatch | null {
-  return useContext(ChromeDispatchContext);
-}

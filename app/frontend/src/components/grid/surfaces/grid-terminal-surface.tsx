@@ -57,111 +57,85 @@ export interface GridTerminalSurfaceProps {
   onTerminate: () => void;
 }
 
-function parseAgentContextUsage(
-  raw: string | undefined,
+function positiveNum(val: unknown): number | undefined {
+  const n = typeof val === "number" ? val : typeof val === "string" && val !== "" ? Number(val) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function nonNegNum(val: unknown): number | undefined {
+  const n = typeof val === "number" ? val : typeof val === "string" && val !== "" ? Number(val) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+function parseJsonContextUsage(
+  raw: string,
   fallbackSession?: string,
 ): PaneContextUsage | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith("{")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed && typeof parsed === "object") {
-        const obj = parsed as Record<string, unknown>;
-        const usedTokens =
-          typeof obj.usedTokens === "number"
-            ? obj.usedTokens
-            : typeof obj.used_tokens === "number"
-              ? obj.used_tokens
-              : 0;
-        if (usedTokens > 0) {
-          return {
-            usedTokens,
-            capacityTokens:
-              typeof obj.capacityTokens === "number"
-                ? obj.capacityTokens
-                : typeof obj.capacity_tokens === "number"
-                  ? obj.capacity_tokens
-                  : undefined,
-            percent: typeof obj.percent === "number" ? obj.percent : undefined,
-            tps: typeof obj.tps === "number" ? obj.tps : undefined,
-            model: typeof obj.model === "string" ? obj.model : undefined,
-            effort: typeof obj.effort === "string" ? obj.effort : undefined,
-            observedAt:
-              typeof obj.observedAt === "string"
-                ? obj.observedAt
-                : new Date().toISOString(),
-            agentSession:
-              typeof obj.agentSession === "string"
-                ? obj.agentSession
-                : fallbackSession ?? "",
-          };
-        }
-      }
-    } catch {
-      return undefined;
-    }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
     return undefined;
   }
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const obj = parsed as Record<string, unknown>;
+  const usedTokens = positiveNum(obj.usedTokens ?? obj.used_tokens);
+  if (!usedTokens) return undefined;
+  return {
+    usedTokens,
+    capacityTokens: positiveNum(obj.capacityTokens ?? obj.capacity_tokens),
+    percent: typeof obj.percent === "number" ? obj.percent : undefined,
+    tps: positiveNum(obj.tps),
+    model: typeof obj.model === "string" ? obj.model : undefined,
+    effort: typeof obj.effort === "string" ? obj.effort : undefined,
+    observedAt: typeof obj.observedAt === "string" ? obj.observedAt : new Date().toISOString(),
+    agentSession: typeof obj.agentSession === "string" ? obj.agentSession : fallbackSession ?? "",
+  };
+}
 
-  const parts = trimmed.split("|");
+function parsePipeContextUsage(
+  raw: string,
+  fallbackSession?: string,
+): PaneContextUsage | undefined {
+  const parts = raw.split("|");
   if (parts.length < 7) return undefined;
-  const usedTokens = Number(parts[0]);
-  if (!Number.isFinite(usedTokens) || usedTokens <= 0) return undefined;
+  const usedTokens = positiveNum(parts[0]);
+  if (!usedTokens) return undefined;
 
-  const capRaw = Number(parts[1]);
-  const capacityTokens =
-    Number.isFinite(capRaw) && capRaw > 0 ? capRaw : undefined;
-  const tpsRaw = Number(parts[2]);
-  const tps = Number.isFinite(tpsRaw) && tpsRaw > 0 ? tpsRaw : undefined;
-  const observedSec = Number(parts[3]);
-  const observedAt =
-    Number.isFinite(observedSec) && observedSec > 0
-      ? new Date(observedSec * 1000).toISOString()
-      : new Date().toISOString();
-  const agentSession = parts[5] || fallbackSession || "";
-  const model = parts[6] || undefined;
-  const outputRaw = parts[7] ? Number(parts[7]) : NaN;
-  const outputTokens =
-    Number.isFinite(outputRaw) && outputRaw > 0 ? outputRaw : undefined;
-  const effort = parts[8] || undefined;
-  const turnsRaw = parts[9] ? Number(parts[9]) : NaN;
-  const turns = Number.isFinite(turnsRaw) && turnsRaw > 0 ? turnsRaw : undefined;
-  const sessInRaw = parts[10] ? Number(parts[10]) : NaN;
-  const sessionInputTokens =
-    Number.isFinite(sessInRaw) && sessInRaw > 0 ? sessInRaw : undefined;
-  const sessOutRaw = parts[11] ? Number(parts[11]) : NaN;
-  const sessionOutputTokens =
-    Number.isFinite(sessOutRaw) && sessOutRaw > 0 ? sessOutRaw : undefined;
-  const costRaw = parts[12] ? Number(parts[12]) : NaN;
-  const estimatedCostUSD =
-    Number.isFinite(costRaw) && costRaw >= 0 ? costRaw : undefined;
-  const durRaw = parts[13] ? Number(parts[13]) : NaN;
-  const sessionDurationMs =
-    Number.isFinite(durRaw) && durRaw > 0 ? durRaw : undefined;
-  const costSource = parts[14] || undefined;
-  const percent = capacityTokens
-    ? Math.round((usedTokens * 100) / capacityTokens)
-    : undefined;
+  const capacityTokens = positiveNum(parts[1]);
+  const observedSec = positiveNum(parts[3]);
+  const observedAt = observedSec
+    ? new Date(observedSec * 1000).toISOString()
+    : new Date().toISOString();
 
   return {
     usedTokens,
     capacityTokens,
-    percent,
-    outputTokens,
-    tps,
-    model,
-    effort,
+    percent: capacityTokens ? Math.round((usedTokens * 100) / capacityTokens) : undefined,
+    tps: positiveNum(parts[2]),
     observedAt,
-    agentSession,
-    turns,
-    sessionInputTokens,
-    sessionOutputTokens,
-    estimatedCostUSD,
-    sessionDurationMs,
-    costSource,
+    agentSession: parts[5] || fallbackSession || "",
+    model: parts[6] || undefined,
+    outputTokens: positiveNum(parts[7]),
+    effort: parts[8] || undefined,
+    turns: positiveNum(parts[9]),
+    sessionInputTokens: positiveNum(parts[10]),
+    sessionOutputTokens: positiveNum(parts[11]),
+    estimatedCostUSD: nonNegNum(parts[12]),
+    sessionDurationMs: positiveNum(parts[13]),
+    costSource: parts[14] || undefined,
   };
+}
+
+function parseAgentContextUsage(
+  raw: string | undefined,
+  fallbackSession?: string,
+): PaneContextUsage | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.startsWith("{")
+    ? parseJsonContextUsage(trimmed, fallbackSession)
+    : parsePipeContextUsage(trimmed, fallbackSession);
 }
 
 function projectTerminalToWindowInfo(
@@ -264,10 +238,6 @@ export function GridTerminalSurface({
           ): GridStreamHandle => {
             const handle = target.subscribe(opts, {
               ...callbacks,
-              onSubscribed(msg) {
-                streamRef.current = handle;
-                callbacks.onSubscribed?.(msg);
-              },
               onUnsubscribed(msg) {
                 if (streamRef.current === handle) streamRef.current = null;
                 callbacks.onUnsubscribed?.(msg);
@@ -303,13 +273,16 @@ export function GridTerminalSurface({
   }, []);
 
   // Register live focused stream sender in module store for ComposeStrip & mobile bar.
+  const termMuxId = term?.mux_id;
+  const termId = term?.terminal_id;
+  const termTitle = term?.title;
   useEffect(() => {
-    if (!activeFocused || !term) return;
+    if (!activeFocused || !termMuxId || termId === undefined) return;
     return registerActiveGridTerminal({
       surfaceId: surface.id,
-      muxId: term.mux_id,
-      terminalId: term.terminal_id,
-      title: surface.title || term.title || `Terminal #${term.terminal_id}`,
+      muxId: termMuxId,
+      terminalId: termId,
+      title: surface.title || termTitle || `Terminal #${termId}`,
       canWrite: () => {
         const h = streamRef.current;
         return Boolean(h && h.isOwner && !h.readOnly && h.incarnation > 0);
@@ -323,7 +296,7 @@ export function GridTerminalSurface({
         streamRef.current?.inputRaw(dataBase64) ?? false,
       focusTerminal,
     });
-  }, [activeFocused, focusTerminal, surface.id, surface.title, term]);
+  }, [activeFocused, focusTerminal, surface.id, surface.title, termId, termMuxId, termTitle]);
 
   // Wire TERMINAL_FIND_OPEN_EVENT and terminal-find keybinding when focused & active.
   useEffect(() => {

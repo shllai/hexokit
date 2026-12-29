@@ -138,44 +138,52 @@ The change SHALL include runnable `just demo` specs at `app/frontend/tests/demo/
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `GridTerminalSurface` renders docked `<ComposeStrip>` wired to the live owner `GridStreamHandle` via `terminalAdapter` and supports `submit`, `insert` (`Alt+Enter`), and empty `enter` without editing `grid-terminal.tsx` or `grid-mux.ts`
-- [ ] A-002 R2: `GridTerminalSurface` controls `<GridTerminal>` `FindBar` via `findOpen` + `TERMINAL_FIND_OPEN_EVENT` and mounts `<TtyOverflowMenu>` and `<TtyUsagePopover>` (when agent context usage is present)
-- [ ] A-003 R3: `GridTerminalSurface` preserves clamped `<TerminalLinkCard>` hover cards and handles `TERMINAL_LINK_EVENT` with `e.preventDefault()` so plain clicks route internally once and `Cmd/Ctrl+click` opens externally once
-- [ ] A-004 R4: `GridWebviewSurface` selects `<WebFrameNative>` when `canShellWeb() && nativeEnabled` and falls back to `<WebFrameIframe>` in browsers, wiring `chordTable`, `retentionScope`, zoom buckets, and `destroy()` on URL slot replacement
-- [ ] A-005 R5: `GridWebviewSurface` renders `main`'s 33px `bg-bg-card` URL bar with SVG register glyphs, `webKindChip`, `displayForm`, zoom chip, `<WebOverflowMenu>`, `<FindBar>`, `<Tip placement="top">`, and clean empty-URL onboarding prompt (`[data-testid="grid-webview-empty"]`), and `defaultSurfaceSpec("webview")` no longer seeds `"https://example.com"`
-- [ ] A-006 R6: Six `terminal`-scoped Grid actions are registered in `DEFAULT_BINDINGS` in `lib/keybindings.ts`, visible in `Settings → Shortcuts`, and pass `findConflicts` with zero conflicts across all 4 host matrices
-- [ ] A-007 R7: `matchGridChord` in `lib/grid-chords.ts` resolves chords through `lib/keybindings.ts`, honors `localStorage["hexokit-keybindings"]` overrides (including during GUI capture), and contains no hardcoded `Alt+*` branches
-- [ ] A-008 R8: `GridMobileStackBar` preserves `GridMobileStackBarProps`, aligns with `main`'s `BottomBar` frame/touch targets, provides `a▏` compose toggle + `Tab`/`Ctrl`/`Fn▴` terminal keys + compose-focus hide on coarse pointers, and fits a 375px single row with zero horizontal overflow
+- [x] A-001 R1: `GridTerminalSurface` renders docked `<ComposeStrip>` wired to the live owner `GridStreamHandle` via `terminalAdapter` and supports `submit`, `insert` (`Alt+Enter`), and empty `enter` without editing `grid-terminal.tsx` or `grid-mux.ts`
+- [x] A-002 R2: `GridTerminalSurface` controls `<GridTerminal>` `FindBar` via `findOpen` + `TERMINAL_FIND_OPEN_EVENT` and mounts `<TtyOverflowMenu>` and `<TtyUsagePopover>` (when agent context usage is present)
+- [x] A-003 R3: `GridTerminalSurface` preserves clamped `<TerminalLinkCard>` hover cards and handles `TERMINAL_LINK_EVENT` with `e.preventDefault()` so plain clicks route internally once and `Cmd/Ctrl+click` opens externally once
+- [x] A-004 R4: `GridWebviewSurface` selects `<WebFrameNative>` when `canShellWeb() && nativeEnabled` and falls back to `<WebFrameIframe>` in browsers, wiring `chordTable`, `retentionScope`, zoom buckets, and `destroy()` on URL slot replacement
+- [x] A-005 R5: `GridWebviewSurface` renders `main`'s 33px `bg-bg-card` URL bar with SVG register glyphs, `webKindChip`, `displayForm`, zoom chip, `<WebOverflowMenu>`, `<FindBar>`, `<Tip placement="top">`, and clean empty-URL onboarding prompt (`[data-testid="grid-webview-empty"]`), and `defaultSurfaceSpec("webview")` no longer seeds `"https://example.com"`
+- [x] A-006 R6: Six `terminal`-scoped Grid actions are registered in `DEFAULT_BINDINGS` in `lib/keybindings.ts`, visible in `Settings → Shortcuts`, and pass `findConflicts` with zero conflicts across all 4 host matrices
+- [x] A-007 R7: `matchGridChord` in `lib/grid-chords.ts` resolves chords through `lib/keybindings.ts`, honors `localStorage["hexokit-keybindings"]` overrides (including during GUI capture), and contains no hardcoded `Alt+*` branches
+- [x] A-008 R8: `GridMobileStackBar` preserves `GridMobileStackBarProps`, aligns with `main`'s `BottomBar` frame/touch targets, provides `a▏` compose toggle + `Tab`/`Ctrl`/`Fn▴` terminal keys + compose-focus hide on coarse pointers, and fits a 375px single row with zero horizontal overflow
 
 ### Behavioral Correctness
 
-- [ ] A-009 R1: Sending compose text to a read-only or non-owner Grid terminal stream rejects cleanly and preserves the unsent draft
-- [ ] A-010 R5: A blank-URL webview renders `[data-testid="grid-webview-empty"]` even when backend reconciliation reports `state: "unreachable"` with `"empty webview url"`
-- [ ] A-011 R7: Legacy ad-hoc `Alt+*` chords (such as `Alt+M` or `Alt+ArrowLeft`) no longer trigger Grid actions when not bound in the registry
+- [x] A-009 R1: Sending compose text to a read-only or non-owner Grid terminal stream rejects cleanly and preserves the unsent draft
+- [x] A-010 R5: A blank-URL webview renders `[data-testid="grid-webview-empty"]` even when backend reconciliation reports `state: "unreachable"` with `"empty webview url"`
+- [x] A-011 R7: Legacy ad-hoc `Alt+*` chords (such as `Alt+M` or `Alt+ArrowLeft`) no longer trigger Grid actions when not bound in the registry
 
 ### Scenario Coverage
 
-- [ ] A-012 R9: Colocated unit tests (`compose-strip.test.tsx`, `keybindings.test.ts`, `grid-chords.test.ts`, `grid-surface-view.test.tsx`, `grid-mobile-stack-bar.test.tsx`) pass via `just test-frontend`
-- [ ] A-013 R9: Playwright E2E spec `app/frontend/tests/e2e/grid-surface-polish.spec.ts` passes via `just test-e2e "grid-surface-polish"` and every `test()` carries a Constitution-compliant JSDoc **Proves:** + **Steps:** comment block
-- [ ] A-014 R10: Web (`app/frontend/tests/demo/grid-surface-polish.demo.ts`) and Electron shell (`app/desktop/tests/demo/grid-surface-polish.demo.ts`) demo specs exist and run cleanly via `just demo`
+- [x] A-012 R9: Colocated unit tests (`compose-strip.test.tsx`, `keybindings.test.ts`, `grid-chords.test.ts`, `grid-surface-view.test.tsx`, `grid-mobile-stack-bar.test.tsx`) pass via `just test-frontend`
+- [x] A-013 R9: Playwright E2E spec `app/frontend/tests/e2e/grid-surface-polish.spec.ts` passes via `just test-e2e "grid-surface-polish"` and every `test()` carries a Constitution-compliant JSDoc **Proves:** + **Steps:** comment block
+- [x] A-014 R10: Web (`app/frontend/tests/demo/grid-surface-polish.demo.ts`) and Electron shell (`app/desktop/tests/demo/grid-surface-polish.demo.ts`) demo specs exist and run cleanly via `just demo` *(web desktop + mobile recordings verified in `.demo/`; shell lane fails fast on this host only due to missing `ffmpeg`, while `just test-desktop-unit` passes 441/441)*
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R3: Unsafe OSC 8 URLs (`javascript:`, `data:`, etc.) remain fail-closed blocked and never dispatch to internal webview or external `window.open`
-- [ ] A-016 R4: Replacing a webview URL destroys the prior native guest handle before remounting and validates the candidate URL through `validateGridWebviewUrl` (self-embed guard preserved)
-- [ ] A-017 R8: Armed mobile modifiers (`Ctrl`/`Alt`) detach their capture-phase keydown listener whenever compose textarea has focus on a coarse pointer so typing in compose is never intercepted
+- [x] A-015 R3: Unsafe OSC 8 URLs (`javascript:`, `data:`, etc.) remain fail-closed blocked and never dispatch to internal webview or external `window.open`
+- [x] A-016 R4: Replacing a webview URL destroys the prior native guest handle before remounting and validates the candidate URL through `validateGridWebviewUrl` (self-embed guard preserved)
+- [x] A-017 R8: Armed mobile modifiers (`Ctrl`/`Alt`) detach their capture-phase keydown listener whenever compose textarea has focus on a coarse pointer so typing in compose is never intercepted
 
 ### Code Quality
 
-- [ ] A-018 Pattern consistency: New code follows existing frontend TypeScript/React patterns (type narrowing over `as` assertions, `controlClass` / `Control` primitives, `Tip` with `placement="top"` over native guests, zero comment narration)
-- [ ] A-019 No unnecessary duplication: Reuses `ComposeStrip`, `TerminalLinkCard`, `FindBar`, `TtyOverflowMenu`, `TtyUsagePopover`, `WebFrameNative`, `WebFrameIframe`, `WebOverflowMenu`, `top-bar-icons.tsx`, `lib/web-url.ts`, `lib/web-zoom.ts`, `lib/web-chord-table.ts`, and `lib/keybindings.ts` directly
-- [ ] A-020 Typecheck & build hygiene: Frontend TypeScript check and production Vite build pass cleanly with zero new warnings or errors
+- [x] A-018 Pattern consistency: New code follows existing frontend TypeScript/React patterns (type narrowing over `as` assertions, `controlClass` / `Control` primitives, `Tip` with `placement="top"` over native guests, zero comment narration)
+- [x] A-019 No unnecessary duplication: Reuses `ComposeStrip`, `TerminalLinkCard`, `FindBar`, `TtyOverflowMenu`, `TtyUsagePopover`, `WebFrameNative`, `WebFrameIframe`, `WebOverflowMenu`, `top-bar-icons.tsx`, `lib/web-url.ts`, `lib/web-zoom.ts`, `lib/web-chord-table.ts`, and `lib/keybindings.ts` directly
+- [x] A-020 Typecheck & build hygiene: Frontend TypeScript check and production Vite build pass cleanly with zero new warnings or errors
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/frontend/src/components/grid/grid-shortcuts-dialog.tsx` — Hardcoded `Alt+*` Grid shortcuts dialog (outside this PR's File Ownership, still opened from `GridWorkspacePage`/`GridStatusBar`), superseded by registering Grid actions in `DEFAULT_BINDINGS` (`Settings → Shortcuts`).
+
+## Deferred Findings
+
+- scope — `app/frontend/src/components/grid/grid-workspace-page.tsx:584,612,618,694,700,718,727,733,926,932,954`, `app/frontend/src/components/grid/grid-stack.tsx:336`, `app/frontend/src/components/grid/grid-shortcuts-dialog.tsx:6-15` — Files outside this PR's disjoint File Ownership still display hardcoded legacy `Alt+*` shortcut strings in Command Palette entries, maximize button tooltip, and `GridShortcutsDialog`; follow up with sibling GP3/GP4 PRs to derive hints from `useKeybindings()`/`withShortcutHints` and retire `GridShortcutsDialog`.
 
 ## Assumptions
 

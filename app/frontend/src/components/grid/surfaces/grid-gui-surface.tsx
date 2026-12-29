@@ -60,10 +60,10 @@ export function GridGUISurface({
   const [connected, setConnected] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
-  const releaseHint = useMemo(() => {
-    const nativeHint = chordHintFor("gui-capture-toggle", bindings, host.platform);
-    return nativeHint ? `Shift+Alt+G / ${nativeHint}` : "Shift+Alt+G";
-  }, [bindings, host.platform]);
+  const releaseHint = useMemo(
+    () => chordHintFor("gui-capture-toggle", bindings, host.platform),
+    [bindings, host.platform],
+  );
 
   const effectiveGui = useMemo<GuiSignal | null>(() => {
     if (guiSignal && guiSignal.enabled && guiSignal.reachable) {
@@ -122,7 +122,9 @@ export function GridGUISurface({
               data-testid="grid-gui-capture-banner"
               className="px-1.5 py-0.5 rounded bg-accent/15 text-accent border border-accent/40"
             >
-              Keyboard captured — press {releaseHint} to release
+              {releaseHint
+                ? `Keyboard captured — press ${releaseHint} to release`
+                : "Keyboard captured — click Release Keys to release"}
             </span>
           )}
         </div>
@@ -132,7 +134,11 @@ export function GridGUISurface({
           pressed={capture}
           onClick={onToggleCapture}
           data-testid="grid-gui-capture-toggle"
-          title={`Toggle Keyboard Capture (${releaseHint})`}
+          title={
+            releaseHint
+              ? `Toggle Keyboard Capture (${releaseHint})`
+              : "Toggle Keyboard Capture"
+          }
         >
           {capture ? "Release Keys" : "Capture Keys"}
         </Control>

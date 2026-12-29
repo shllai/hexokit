@@ -5,12 +5,12 @@ import { ToastProvider } from "@/components/toast";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { FocusedTerminalProvider } from "@/contexts/focused-terminal-context";
 import { hydrateComposeDrafts, hydrateComposeSentHistory } from "@/lib/compose-draft-store";
-import type { GridStreamHandle, GridTerminalMux } from "@/lib/hexomux/grid-mux";
+import type { GridTerminalMux } from "@/lib/hexomux/grid-mux";
 import { openSafeTerminalUrl } from "@/lib/hexomux/safe-url";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import { Opcode } from "@/lib/hexomux/types";
 import { validateGridWebviewUrl } from "@/lib/web-url";
-import type { WebFrameEngineHandle } from "@/lib/web-frame-engine";
+import type { FrameChromeState, WebFrameEngineHandle } from "@/lib/web-frame-engine";
 import { WEB_NATIVE_ENGINE_PREF_KEY } from "@/lib/web-engine-pref";
 import type { ReconciledSurface, Resource, Surface } from "@/types/grid";
 import { getActiveGridTerminal } from "./grid-active-terminal";
@@ -35,6 +35,7 @@ const streamMocks = vi.hoisted(() => ({
   inputRaw: vi.fn(() => true),
   focus: vi.fn(),
   unsubscribe: vi.fn(),
+  retryIframe: vi.fn(),
   destroyNative: vi.fn(),
   destroyIframe: vi.fn(),
 }));
@@ -52,6 +53,7 @@ beforeEach(() => {
   streamMocks.inputRaw.mockClear().mockReturnValue(true);
   streamMocks.focus.mockClear();
   streamMocks.unsubscribe.mockClear();
+  streamMocks.retryIframe.mockClear();
   streamMocks.destroyNative.mockClear();
   streamMocks.destroyIframe.mockClear();
   routerMock.navigate.mockClear();
@@ -87,48 +89,7 @@ vi.mock("@/components/grid-terminal/grid-terminal", () => ({
   }) => {
     useEffect(() => {
       if (!mux) return;
-      const fakeHandle: GridStreamHandle = {
-        id: 1,
-        muxId,
-        terminalId,
-        get incarnation() {
-          return streamMocks.incarnation;
-        },
-        get readOnly() {
-          return streamMocks.readOnly;
-        },
-        get isOwner() {
-          return streamMocks.isOwner;
-        },
-        setCallbacks: () => {},
-        focus: streamMocks.focus,
-        resync: () => {},
-        setPriority: () => {},
-        setOffscreenPaused: () => {},
-        inputText: streamMocks.inputText,
-        inputKey: streamMocks.inputKey,
-        inputPaste: streamMocks.inputPaste,
-        inputRaw: streamMocks.inputRaw,
-        inputMouse: () => true,
-        inputFocus: () => true,
-        resize: () => true,
-        scrollbackGet: async () => ({
-          opcode: Opcode.ScrollbackPage,
-          ref: { muxId, terminalId: BigInt(terminalId), incarnation: BigInt(incarnation ?? 0) },
-          totalLines: 0,
-          offsetFromBottom: 0,
-          historyEpoch: 0n,
-          earliestLineId: 0n,
-          firstLineId: 0n,
-          truncatedLines: 0n,
-          flags: 0,
-          cols: 80,
-          rows: [],
-        }),
-        unsubscribe: streamMocks.unsubscribe,
-      };
       const sub = mux.subscribe({ muxId, terminalId, incarnation }, {});
-      void fakeHandle;
       return () => sub.unsubscribe();
     }, [mux, muxId, terminalId, incarnation]);
 
@@ -209,78 +170,107 @@ vi.mock("@/lib/hexomux/grid-mux", async (importOriginal) => {
   };
 });
 
-vi.mock("@/components/web-frame-iframe", () => ({
-  WebFrameIframe: ({
-    url,
-    zoom,
-    registerHandle,
-    unregisterHandle,
-  }: {
-    url: string;
-    zoom?: number;
-    registerHandle?: (u: string, h: WebFrameEngineHandle) => void;
-    unregisterHandle?: (u: string) => void;
-  }) => {
-    useEffect(() => {
-      registerHandle?.(url, {
-        kind: "iframe",
-        reload: () => {},
-        retry: () => {},
-        back: () => {},
-        forward: () => {},
-        find: () => {},
-        stopFind: () => {},
-        destroy: () => streamMocks.destroyIframe(url),
-      });
-      return () => unregisterHandle?.(url);
-    }, [url, registerHandle, unregisterHandle]);
-    return (
-      <div data-testid="mock-webframe" data-url={url} data-zoom={String(zoom ?? 1)}>
-        Mock WebFrameIframe
-      </div>
-    );
-  },
-}));
+vi.mock("@/components/web-frame-iframe", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/web-frame-iframe")>();
+  return {
+    ...actual,
+    WebFrameIframe: ({
+      url,
+      zoom,
+      onState,
+      registerHandle,
+      unregisterHandle,
+    }: {
+      url: string;
+      zoom?: number;
+      onState?: (u: string, next: FrameChromeState) => void;
+      registerHandle?: (u: string, h: WebFrameEngineHandle) => void;
+      unregisterHandle?: (u: string) => void;
+    }) => {
+      useEffect(() => {
+        registerHandle?.(url, {
+          kind: "iframe",
+          reload: () => {},
+          retry: () => streamMocks.retryIframe(url),
+          back: () => {},
+          forward: () => {},
+          find: () => {},
+          stopFind: () => {},
+          destroy: () => streamMocks.destroyIframe(url),
+        });
+        return () => unregisterHandle?.(url);
+      }, [url, registerHandle, unregisterHandle]);
+      return (
+        <div data-testid="mock-webframe" data-url={url} data-zoom={String(zoom ?? 1)}>
+          Mock WebFrameIframe
+          <button
+            type="button"
+            data-testid="mock-trigger-tile-error"
+            onClick={() =>
+              onState?.(url, {
+                loading: false,
+                supports: actual.WEB_FRAME_IFRAME_DEFAULT_CAPABILITIES,
+                trackedLocation: url,
+                title: null,
+                favicon: null,
+                tileError: { kind: "unreachable", host: "localhost", reason: "connection refused" },
+                canGoBack: false,
+                canGoForward: false,
+                find: null,
+              })
+            }
+          >
+            Trigger Error
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
-vi.mock("@/components/web-frame-native", () => ({
-  WebFrameNative: ({
-    url,
-    zoom,
-    retentionScope,
-    registerHandle,
-    unregisterHandle,
-  }: {
-    url: string;
-    zoom?: number;
-    retentionScope?: { server: string; windowId: string };
-    registerHandle?: (u: string, h: WebFrameEngineHandle) => void;
-    unregisterHandle?: (u: string) => void;
-  }) => {
-    useEffect(() => {
-      registerHandle?.(url, {
-        kind: "native",
-        reload: () => {},
-        retry: () => {},
-        back: () => {},
-        forward: () => {},
-        find: () => {},
-        stopFind: () => {},
-        destroy: () => streamMocks.destroyNative(url),
-      });
-      return () => unregisterHandle?.(url);
-    }, [url, registerHandle, unregisterHandle]);
-    return (
-      <div
-        data-testid="mock-webframe-native"
-        data-url={url}
-        data-zoom={String(zoom ?? 1)}
-        data-retention={retentionScope ? `${retentionScope.server}:${retentionScope.windowId}` : ""}
-      >
-        Mock WebFrameNative
-      </div>
-    );
-  },
-}));
+vi.mock("@/components/web-frame-native", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/web-frame-native")>();
+  return {
+    ...actual,
+    WebFrameNative: ({
+      url,
+      zoom,
+      retentionScope,
+      registerHandle,
+      unregisterHandle,
+    }: {
+      url: string;
+      zoom?: number;
+      retentionScope?: { server: string; windowId: string };
+      registerHandle?: (u: string, h: WebFrameEngineHandle) => void;
+      unregisterHandle?: (u: string) => void;
+    }) => {
+      useEffect(() => {
+        registerHandle?.(url, {
+          kind: "native",
+          reload: () => {},
+          retry: () => {},
+          back: () => {},
+          forward: () => {},
+          find: () => {},
+          stopFind: () => {},
+          destroy: () => streamMocks.destroyNative(url),
+        });
+        return () => unregisterHandle?.(url);
+      }, [url, registerHandle, unregisterHandle]);
+      return (
+        <div
+          data-testid="mock-webframe-native"
+          data-url={url}
+          data-zoom={String(zoom ?? 1)}
+          data-retention={retentionScope ? `${retentionScope.server}:${retentionScope.windowId}` : ""}
+        >
+          Mock WebFrameNative
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("@/components/code-surface", () => ({
   codeServerSrc: (folder: string) => `/code/?folder=${encodeURIComponent(folder)}`,
@@ -896,5 +886,62 @@ describe("GridSurfaceView", () => {
       window.dispatchEvent(new StorageEvent("storage", { key: WEB_NATIVE_ENGINE_PREF_KEY, newValue: "false" }));
     });
     expect(screen.getByTestId("mock-webframe")).toBeInTheDocument();
+  });
+
+  it("recovers cleanly from frameState.tileError on Retry and on subsequent storedUrl navigation", () => {
+    const sfc: Surface = { id: "sfc_err", kind: "webview", resource_id: "res_err", title: "Preview" };
+    const onRetry = vi.fn();
+
+    const { rerender } = renderSurface(
+      sfc,
+      { id: "res_err", kind: "webview", webview: { url: "/proxy/3000/" } },
+      { ...sfc, state: "ready" },
+      { onRetry },
+    );
+
+    // 1. Engine reports tileError -> overlay renders over mounted engine
+    fireEvent.click(screen.getByTestId("mock-trigger-tile-error"));
+    expect(screen.getByTestId("grid-surface-overlay")).toHaveAttribute("data-state", "unreachable");
+
+    // Clicking Retry invokes handle.retry() + onRetry() and clears the wedged error overlay
+    fireEvent.click(screen.getByTestId("grid-overlay-retry-btn"));
+    expect(streamMocks.retryIframe).toHaveBeenCalledWith("/proxy/3000/");
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("grid-surface-overlay")).toBeNull();
+    expect(screen.getByTestId("mock-webframe")).toBeInTheDocument();
+
+    // 2. Subsequent storedUrl change after a tileError also clears the error overlay
+    fireEvent.click(screen.getByTestId("mock-trigger-tile-error"));
+    expect(screen.getByTestId("grid-surface-overlay")).toHaveAttribute("data-state", "unreachable");
+
+    rerender(
+      <GridSurfaceView
+        surface={sfc}
+        resource={{ id: "res_err", kind: "webview", webview: { url: "/present/@0/fresh.html" } }}
+        reconciled={{ ...sfc, state: "ready" }}
+        activeInStack={true}
+        focused={true}
+        guiCapture={false}
+        onFocusRequest={noop}
+        onRespawn={noop}
+        onRetry={onRetry}
+        onDetach={noop}
+        onCloseView={noop}
+        onTerminate={noop}
+        onUpdateWebviewUrl={noop}
+        onToggleGuiCapture={noop}
+      />,
+    );
+    expect(screen.queryByTestId("grid-surface-overlay")).toBeNull();
+    expect(screen.getByTestId("mock-webframe")).toHaveAttribute("data-url", "/present/@0/fresh.html");
+  });
+
+  it("uses registry chord hint (without retired Shift+Alt+G) in GridGUISurface capture banner", async () => {
+    const sfcGui: Surface = { id: "sfc_g2", kind: "gui", resource_id: "res_g2", title: "GUI" };
+    const resGui: Resource = { id: "res_g2", kind: "gui", gui: { target: "host" } };
+    renderSurface(sfcGui, resGui, { ...sfcGui, state: "ready" }, { guiCapture: true });
+    const banner = await screen.findByTestId("grid-gui-capture-banner");
+    expect(banner.textContent).not.toContain("Shift+Alt+G");
+    expect(banner.textContent).toContain("Shift+Ctrl+G");
   });
 });
