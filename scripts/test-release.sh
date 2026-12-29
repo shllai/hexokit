@@ -23,11 +23,16 @@ case "$1" in
   branch) echo main ;;
   tag)
     if [[ "$2" == "-l" ]]; then
-      echo v3.25.4
-      # Emit enough tags to exceed the pipe buffer and catch SIGPIPE (exit 141).
-      for ((i = 1000; i >= 1; i--)); do
-        echo "v0.0.$i"
-      done
+      if [[ -n "${RELEASE_TEST_TAGS:-}" ]]; then
+        printf '%s\n' "$RELEASE_TEST_TAGS"
+      else
+        echo v4.1.0-grid.3
+        echo v3.25.4
+        # Emit enough tags to exceed the pipe buffer and catch SIGPIPE (exit 141).
+        for ((i = 1000; i >= 1; i--)); do
+          echo "v0.0.$i"
+        done
+      fi
     else
       echo "$*" >> "$RELEASE_TEST_ROOT/git-calls"
     fi
@@ -91,3 +96,6 @@ PATH="$test_root/without-go:$PATH" run_case patch 3.25.5 ""
 [[ ! -e "$test_root/go-calls" ]] || fail "patch release called the post checker"
 PATH="$test_root/without-go:$PATH" run_case minor 3.26.0 "$check_warning"
 [[ -s "$test_root/go-calls" ]] || fail "minor release did not exercise the unavailable checker"
+
+# Verify v4.0.0 + v4.1.0-grid.3 computes v4.0.1 on patch (canary prerelease tags ignored).
+RELEASE_TEST_TAGS=$'v4.1.0-grid.3\nv4.0.0' run_case patch 4.0.1 ""

@@ -80,7 +80,13 @@ fi
 # ── Compute current and next version ─────────────────────────────────
 
 tags=$(git -C "$repo_root" tag -l 'v*' --sort=-v:refname)
-current="${tags%%$'\n'*}"
+current=""
+while IFS= read -r tag; do
+  if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    current="$tag"
+    break
+  fi
+done <<< "$tags"
 current=${current:-v0.0.0}
 
 current_stripped="${current#v}"
