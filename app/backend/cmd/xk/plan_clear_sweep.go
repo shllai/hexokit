@@ -41,6 +41,7 @@ var sweepOrder = []sweepOutcome{sweepAnswered, sweepRejected, sweepRetried, swee
 type sweep struct {
 	slug     string
 	server   string
+	account  string
 	gridMode bool
 	in       *bufio.Reader
 	out      outputSink
@@ -52,6 +53,7 @@ var errSweepQuit = errors.New("quit")
 func newPlanClearCmd() *cobra.Command {
 	var serverFlag string
 	var workspaceFlag string
+	var accountFlag string
 	cmd := &cobra.Command{
 		Use:     "clear [<project>]",
 		Short:   "Step through what the plan is waiting on you for, one card at a time",
@@ -70,12 +72,14 @@ func newPlanClearCmd() *cobra.Command {
 				return err
 			}
 			s := newSweep(slug, server, cmd.InOrStdin(), newSink(cmd))
+			s.account = accountFlag
 			s.gridMode = gridMode
 			return s.run(cmd.Context())
 		},
 	}
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
 	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	return cmd
 }
 
@@ -87,7 +91,7 @@ func newSweep(slug, server string, in io.Reader, out outputSink) *sweep {
 // out and a new one joins.
 func (s *sweep) run(ctx context.Context) error {
 	for {
-		_, cards, err := planQueue(ctx, s.slug)
+		_, cards, err := planQueueWithAccount(ctx, s.account, s.slug)
 		if err != nil {
 			s.summary()
 			return err
@@ -219,7 +223,7 @@ func (s *sweep) apply(ctx context.Context, c planmachine.BlockerCard, choice str
 		return s.chart(ctx, c), nil
 	case choice == "r" && c.Allows(planmachine.BlockerRetry):
 		s.write(c.Key, sweepRetried, func() (planReceipt, error) {
-			return movePlanIssueState(ctx, s.slug, c.Key, linear.StateReady)
+			return movePlanIssueStateWithAccount(ctx, s.account, s.slug, c.Key, linear.StateReady)
 		})
 		return true, nil
 	case choice == "d" && c.Allows(planmachine.BlockerReject):
@@ -256,7 +260,7 @@ func (s *sweep) answer(ctx context.Context, c planmachine.BlockerCard, choice st
 		answer = optionAnswer(option, "")
 	}
 	s.write(c.Key, sweepAnswered, func() (planReceipt, error) {
-		return answerPlanIssue(ctx, s.slug, c.Key, answer)
+		return answerPlanIssueWithAccount(ctx, s.account, s.slug, c.Key, answer)
 	})
 	return true, nil
 }
@@ -270,7 +274,7 @@ func (s *sweep) reject(ctx context.Context, c planmachine.BlockerCard) (bool, er
 		return false, nil
 	}
 	s.write(c.Key, sweepRejected, func() (planReceipt, error) {
-		return rejectPlanIssue(ctx, s.slug, c.Key, reason)
+		return rejectPlanIssueWithAccount(ctx, s.account, s.slug, c.Key, reason)
 	})
 	return true, nil
 }
@@ -281,7 +285,7 @@ func (s *sweep) cancel(ctx context.Context, c planmachine.BlockerCard) (bool, er
 		return false, err
 	}
 	s.write(c.Key, sweepCancelled, func() (planReceipt, error) {
-		return movePlanIssueState(ctx, s.slug, c.Key, linear.StateCanceled)
+		return movePlanIssueStateWithAccount(ctx, s.account, s.slug, c.Key, linear.StateCanceled)
 	})
 	return true, nil
 }
@@ -300,7 +304,7 @@ func (s *sweep) write(key string, outcome sweepOutcome, do func() (planReceipt, 
 
 // chart opens the issue's tab. A failure asks again: nothing was written.
 func (s *sweep) chart(ctx context.Context, c planmachine.BlockerCard) bool {
-	tab, err := chartPlanTab(ctx, s.slug, c.Key, s.server, s.gridMode)
+	tab, err := chartPlanTabWithAccount(ctx, s.account, s.slug, c.Key, s.server, s.gridMode)
 	if err != nil {
 		s.out.Dataf("✗ %s\n", oneLine(err.Error()))
 		return false

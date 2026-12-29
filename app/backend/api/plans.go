@@ -96,6 +96,17 @@ type planDeps struct {
 	cache     *linear.HostCache
 	locks     keyedLocks
 
+	accountStoreMu          sync.Mutex
+	accountStore            *linear.AccountStore
+	accountRouter           *linear.MultiHostCache
+	linearEndpoint          string
+	linearOAuthAuthorizeURL string
+	linearOAuthTokenURL     string
+	oauthClientIDFn         func() string
+
+	pendingOAuthMu sync.Mutex
+	pendingOAuth   map[string]pendingOAuthFlow
+
 	// artifactFetchAt throttles miss-only git fetches per resolved repo root.
 	artifactFetchMu sync.Mutex
 	artifactFetchAt map[string]time.Time
@@ -115,6 +126,16 @@ func (k *keyedLocks) lock(key string) (unlock func()) {
 // SetPlanLinear wires the Linear client the plan routes use.
 func (s *Server) SetPlanLinear(client func() (PlanLinear, error)) {
 	s.plans.linear = client
+}
+
+func (s *Server) useMultiAccountLinear() bool {
+	if s.plans.linear == nil {
+		return true
+	}
+	s.plans.accountStoreMu.Lock()
+	hasMulti := s.plans.accountStore != nil || s.plans.accountRouter != nil
+	s.plans.accountStoreMu.Unlock()
+	return hasMulti
 }
 
 func (s *Server) planClient() (PlanLinear, error) {
@@ -201,9 +222,27 @@ func (s *Server) PlanGovernor() *linear.RateLimitGovernor {
 // PlanChanged drops the cached graph and project list for a plan and tells
 // clients to refetch it. The daemon's own tick calls it after writing to Linear.
 func (s *Server) PlanChanged(slug string) {
+	if s.useMultiAccountLinear() {
+		if router, err := s.linearRouter(); err == nil && router != nil {
+			router.InvalidateProject("", slug)
+		}
+		s.NotifyPlansChanged(linear.ExtractProjectSlug(slug))
+		return
+	}
 	s.planCache().InvalidateGraph(slug)
 	s.planCache().InvalidateProjects()
 	s.NotifyPlansChanged(slug)
+}
+
+func (s *Server) invalidatePlanCache(accountKey, slug string) {
+	if s.useMultiAccountLinear() {
+		if router, err := s.linearRouter(); err == nil && router != nil {
+			router.InvalidateProject(accountKey, slug)
+		}
+		return
+	}
+	s.planCache().InvalidateGraph(slug)
+	s.planCache().InvalidateProjects()
 }
 
 func (s *Server) useGridPlans() bool {
@@ -313,8 +352,8 @@ func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, 
 		}
 		bindings = make(map[string]string, len(raw))
 		for wsSlug, bound := range raw {
-			if ref := linear.ExtractProjectSlug(bound); ref != "" {
-				bindings[wsSlug] = ref
+			if norm := normalizeStoredPlanBinding(bound); norm != "" {
+				bindings[wsSlug] = norm
 			}
 		}
 		return bindings, nil, nil
@@ -335,11 +374,19 @@ func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, 
 			failed = append(failed, server)
 			continue
 		}
-		if ref := linear.ExtractProjectSlug(bound[i]); ref != "" {
-			bindings[server] = ref
+		if norm := normalizeStoredPlanBinding(bound[i]); norm != "" {
+			bindings[server] = norm
 		}
 	}
 	return bindings, failed, nil
+}
+
+func normalizeStoredPlanBinding(raw string) string {
+	parsed := linear.ParseProjectRef(raw)
+	if parsed.SlugID == "" {
+		return ""
+	}
+	return linear.FormatBindingRef(parsed.OrgSlug, parsed.SlugID)
 }
 
 // eachWorkspace calls read for every workspace, at most planWorkspaceReads at a
@@ -367,7 +414,8 @@ func (s *Server) eachWorkspace(ctx context.Context, workspaces []string, read fu
 // planWorkspaces lists the workspaces bound to the project, sorted.
 func planWorkspaces(bindings map[string]string, p linear.Project) []string {
 	out := []string{}
-	for server, ref := range bindings {
+	for server, raw := range bindings {
+		ref := linear.ExtractProjectSlug(raw)
 		if ref == p.SlugID || ref == p.ID {
 			out = append(out, server)
 		}
@@ -414,6 +462,10 @@ func planErrorStatus(err error) (int, string) {
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, linear.ErrNoAPIKey):
 		return http.StatusServiceUnavailable, linear.ErrNoAPIKey.Error()
+	case errors.Is(err, linear.ErrAmbiguousAccount):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, linear.ErrAccountNotFound):
+		return http.StatusBadRequest, err.Error()
 	case errors.Is(err, linear.ErrProjectNotFound):
 		return http.StatusNotFound, "unknown plan"
 	case errors.As(err, &rlErr):
@@ -443,14 +495,28 @@ func planContext(r *http.Request, timeout time.Duration) (context.Context, conte
 	return context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
 }
 
-// planIDParam reads and validates the {id} path segment.
+// planIDParam reads and validates the {id} path segment, preserving any
+// `<org_slug>:` qualifier for multi-account routing.
 func planIDParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id := chi.URLParam(r, "id")
 	if msg := validate.ValidatePlanID(id); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return "", false
 	}
-	return linear.ExtractProjectSlug(id), true
+	return strings.TrimSpace(id), true
+}
+
+// planAccountParam reads and validates the optional ?account=<org> query param.
+func planAccountParam(w http.ResponseWriter, r *http.Request) (string, bool) {
+	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("account")))
+	if raw == "" {
+		return "", true
+	}
+	if msg := validate.ValidateOrgSlug(raw); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return "", false
+	}
+	return raw, true
 }
 
 func planIssueParams(w http.ResponseWriter, r *http.Request) (slug, key string, ok bool) {
@@ -494,18 +560,73 @@ func decodePlanBodyStrict(w http.ResponseWriter, r *http.Request, dst any) bool 
 	return true
 }
 
-// loadPlan returns a client and the cached graph. The client is checked first
-// so a removed key is not masked by cached data.
-func (s *Server) loadPlan(ctx context.Context, slug string) (PlanLinear, *linear.PlanGraph, error) {
-	client, err := s.planClient()
-	if err != nil {
-		return nil, nil, err
+func (s *Server) loadPlanAccount(ctx context.Context, explicitOrg, rawRef string) (string, PlanLinear, *linear.PlanGraph, error) {
+	if !s.useMultiAccountLinear() {
+		client, err := s.planClient()
+		if err != nil {
+			return "", nil, nil, err
+		}
+		g, err := s.planCache().GetGraph(ctx, rawRef)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		return "", client, g, nil
 	}
-	g, err := s.planCache().GetGraph(ctx, slug)
+	router, err := s.linearRouter()
 	if err != nil {
-		return nil, nil, err
+		return "", nil, nil, err
 	}
-	return client, g, nil
+	accountKey, ref, rc, err := router.ResolveProjectClient(ctx, explicitOrg, rawRef)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	g, err := rc.GetProjectGraph(ctx, ref.SlugID)
+	if err != nil {
+		return accountKey, nil, nil, err
+	}
+	return accountKey, rc, g, nil
+}
+
+func (s *Server) resolvePlanClient(ctx context.Context, explicitOrg, rawRef string) (string, linear.ProjectRef, PlanLinear, error) {
+	if !s.useMultiAccountLinear() {
+		c, err := s.planClient()
+		return "", linear.ParseProjectRef(rawRef), c, err
+	}
+	router, err := s.linearRouter()
+	if err != nil {
+		return "", linear.ProjectRef{}, nil, err
+	}
+	return router.ResolveProjectClient(ctx, explicitOrg, rawRef)
+}
+
+func (s *Server) planConfigured() bool {
+	if !s.useMultiAccountLinear() {
+		_, err := s.planClient()
+		return !errors.Is(err, linear.ErrNoAPIKey)
+	}
+	store, err := s.linearAccountStore()
+	if err != nil {
+		return false
+	}
+	accs, _, err := store.ListAccounts()
+	return err == nil && len(accs) > 0
+}
+
+func (s *Server) planOrgInfo(accountKey, projectURL string) (orgSlug, orgName string) {
+	if !s.useMultiAccountLinear() {
+		return "", ""
+	}
+	if accountKey != "" {
+		if store, err := s.linearAccountStore(); err == nil {
+			if acc, rerr := store.ResolveAccount(accountKey); rerr == nil && acc.Metadata.Source == linear.AccountSourceAccounts {
+				return acc.Metadata.OrgSlug, acc.Metadata.OrgName
+			}
+		}
+	}
+	if parsed := linear.ParseProjectRef(projectURL); parsed.OrgSlug != "" {
+		return parsed.OrgSlug, ""
+	}
+	return "", ""
 }
 
 func findPlanIssue(g *linear.PlanGraph, key string) (linear.Issue, error) {
@@ -568,10 +689,12 @@ type planBindBody struct {
 type planBindResponse struct {
 	Workspace     string `json:"workspace"`
 	SlugID        string `json:"slug_id"`
+	OrgSlug       string `json:"org_slug,omitempty"`
 	Name          string `json:"name"`
 	Previous      string `json:"previous"`
 	OwnerHost     string `json:"owner_host,omitempty"`
 	PreviousOwner string `json:"previous_owner,omitempty"`
+	accountKey    string
 }
 
 func (s *Server) selfOwnerIdentity() (string, func(string) bool) {
@@ -622,6 +745,10 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	var body planBindBody
 	if !decodePlanBody(w, r, &body, false) {
 		return
@@ -642,19 +769,19 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	res, err := s.bindPlan(ctx, slug, body.Server, body.Takeover)
+	res, err := s.bindPlanWithAccount(ctx, explicitOrg, slug, body.Server, body.Takeover)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
-	s.planCache().InvalidateProjects()
+	s.invalidatePlanCache(res.accountKey, res.SlugID)
 	s.wakePlanWorkspaces([]string{res.Workspace}, planBindWakeReason)
-	s.NotifyPlansChanged(res.SlugID, res.Previous)
+	s.NotifyPlansChanged(res.SlugID, linear.ExtractProjectSlug(res.Previous))
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover bool) (planBindResponse, error) {
-	client, err := s.planClient()
+func (s *Server) bindPlanWithAccount(ctx context.Context, explicitOrg, rawSlug, server string, takeover bool) (planBindResponse, error) {
+	accountKey, ref, client, err := s.resolvePlanClient(ctx, explicitOrg, rawSlug)
 	if err != nil {
 		return planBindResponse{}, err
 	}
@@ -691,7 +818,7 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover boo
 			return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
 		}
 	}
-	project, err := client.GetProject(ctx, slug)
+	project, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
 		return planBindResponse{}, err
 	}
@@ -720,29 +847,38 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover boo
 	if selfHost != "" && (currentOwner == "" || !strings.EqualFold(currentOwner, selfHost)) {
 		updated := linear.UpdateProjectPolicy(project.Content, linear.PolicyPatch{OwnerHost: &selfHost})
 		if err := client.UpdateProjectContent(ctx, project.ID, updated); err != nil {
-			s.planCache().InvalidateGraph(project.SlugID)
+			s.invalidatePlanCache(accountKey, project.SlugID)
 			return planBindResponse{}, err
 		}
-		s.planCache().InvalidateGraph(project.SlugID)
+		s.invalidatePlanCache(accountKey, project.SlugID)
 	}
 
 	previous, err := s.planBoundProject(ctx, server)
 	if err != nil {
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", err)
 	}
-	if err := s.planBindProject(ctx, server, project.SlugID); err != nil {
+	bindTarget := project.SlugID
+	if s.useMultiAccountLinear() {
+		if router, rerr := s.linearRouter(); rerr == nil && router != nil {
+			bindTarget = router.BindingTargetForAccount(accountKey, project.SlugID)
+		}
+	}
+	if err := s.planBindProject(ctx, server, bindTarget); err != nil {
 		if errors.Is(err, gridstore.ErrProtected) {
 			return planBindResponse{}, planErrorf(http.StatusForbidden, "workspace %q is protected and cannot be bound to a plan", server)
 		}
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
 	}
+	orgSlug, _ := s.planOrgInfo(accountKey, project.URL)
 	return planBindResponse{
 		Workspace:     server,
 		SlugID:        project.SlugID,
+		OrgSlug:       orgSlug,
 		Name:          project.Name,
 		Previous:      previous,
 		OwnerHost:     selfHost,
 		PreviousOwner: previousOwner,
+		accountKey:    accountKey,
 	}, nil
 }
 
@@ -752,20 +888,49 @@ func (s *Server) handlePlanRefresh(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := planContext(r, planReadTimeout)
-	defer cancel()
-	if _, err := s.planClient(); err != nil {
-		s.writePlanError(w, err)
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
 		return
 	}
-	s.planCache().InvalidateProjects()
-	g, err := s.planCache().RefreshGraph(ctx, slug)
+	ctx, cancel := planContext(r, planReadTimeout)
+	defer cancel()
+	var (
+		accountKey string
+		g          *linear.PlanGraph
+		err        error
+	)
+	if !s.useMultiAccountLinear() {
+		if _, err := s.planClient(); err != nil {
+			s.writePlanError(w, err)
+			return
+		}
+		s.planCache().InvalidateProjects()
+		g, err = s.planCache().RefreshGraph(ctx, slug)
+	} else {
+		var router *linear.MultiHostCache
+		router, err = s.linearRouter()
+		if err == nil {
+			var ref linear.ProjectRef
+			accountKey, ref, err = router.ResolveProjectAccount(ctx, explicitOrg, slug)
+			if err == nil {
+				var hc *linear.HostCache
+				hc, err = router.CacheFor(accountKey)
+				if err == nil {
+					hc.InvalidateProjects()
+					g, err = hc.RefreshGraph(ctx, ref.SlugID)
+					if err == nil && g != nil {
+						router.IndexGraph(accountKey, g)
+					}
+				}
+			}
+		}
+	}
 	if err != nil {
 		s.writePlanError(w, err)
 		return
 	}
 	s.kickStatusRefresh()
-	detail, err := s.planDetail(ctx, g)
+	detail, err := s.planDetailWithAccount(ctx, accountKey, g)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -792,6 +957,10 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	var body planAnswerBody
 	if !decodePlanBody(w, r, &body, false) {
 		return
@@ -803,7 +972,7 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	client, g, err := s.loadPlan(ctx, slug)
+	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err == nil {
 		_, err = findPlanIssue(g, key)
 	}
@@ -817,7 +986,7 @@ func (s *Server) handlePlanAnswer(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 	record, err := planmachine.RecordAnswer(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, answer)
 	// Dropped on failure too: earlier steps may already be written.
-	s.planCache().InvalidateGraph(g.Project.SlugID)
+	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -837,6 +1006,10 @@ func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	var body planRejectBody
 	if !decodePlanBody(w, r, &body, false) {
 		return
@@ -847,7 +1020,7 @@ func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	client, g, err := s.loadPlan(ctx, slug)
+	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err == nil {
 		_, err = findPlanIssue(g, key)
 	}
@@ -859,7 +1032,7 @@ func (s *Server) handlePlanReject(w http.ResponseWriter, r *http.Request) {
 	unlock := s.plans.locks.lock("content:" + g.Project.SlugID)
 	defer unlock()
 	record, err := planmachine.RecordReject(ctx, planAnswerClient{client, s}, g.Project.SlugID, key, body.Reason)
-	s.planCache().InvalidateGraph(g.Project.SlugID)
+	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -888,6 +1061,9 @@ type planAnswerClient struct {
 }
 
 func (c planAnswerClient) GetTeamSchema(ctx context.Context, teamID string) (linear.TeamSchema, error) {
+	if c.s != nil && c.s.useMultiAccountLinear() && c.PlanLinear != nil {
+		return c.PlanLinear.GetTeamSchema(ctx, teamID)
+	}
 	return c.s.planCache().GetTeamSchema(ctx, teamID)
 }
 
@@ -936,6 +1112,10 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	var body planStateBody
 	if !decodePlanBody(w, r, &body, false) {
 		return
@@ -947,7 +1127,7 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	client, g, err := s.loadPlan(ctx, slug)
+	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -958,7 +1138,7 @@ func (s *Server) handlePlanState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = planmachine.MoveIssue(ctx, planAnswerClient{client, s}, issue, string(target))
-	s.planCache().InvalidateGraph(g.Project.SlugID)
+	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -980,6 +1160,10 @@ func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	var patch linear.PolicyPatch
 	if !decodePlanBodyStrict(w, r, &patch) {
 		return
@@ -990,7 +1174,7 @@ func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
-	client, g, err := s.loadPlan(ctx, slug)
+	accountKey, client, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -1002,13 +1186,13 @@ func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
 
 	proj, err := client.GetProject(ctx, g.Project.SlugID)
 	if err != nil {
-		s.planCache().InvalidateGraph(g.Project.SlugID)
+		s.invalidatePlanCache(accountKey, g.Project.SlugID)
 		s.writePlanError(w, err)
 		return
 	}
 	updated := linear.UpdateProjectPolicy(proj.Content, patch)
 	err = client.UpdateProjectContent(ctx, proj.ID, updated)
-	s.planCache().InvalidateGraph(g.Project.SlugID)
+	s.invalidatePlanCache(accountKey, g.Project.SlugID)
 	if err != nil {
 		s.writePlanError(w, err)
 		return

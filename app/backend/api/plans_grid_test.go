@@ -598,3 +598,52 @@ func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
 		t.Fatalf("expected non-worktree checkout tab SHL-3 to have nil PR, got %+v", shl3PR)
 	}
 }
+
+func TestGridPlanMultiAccountQualifiedBinding(t *testing.T) {
+	rig := newGridPlanRig(t)
+	mock := newMultiOrgMockLinear()
+	gqlSrv := httptest.NewServer(http.HandlerFunc(mock.ServeGraphQL))
+	t.Cleanup(gqlSrv.Close)
+
+	accStore := linear.NewAccountStore(filepath.Join(t.TempDir(), "linear-accounts.json"))
+	if _, err := accStore.UpsertAccount(linear.AccountEntry{
+		OrgID:    "org-acm-1",
+		OrgSlug:  "acme",
+		OrgName:  "Acme Corp",
+		AuthKind: linear.AccountAuthKindAPIKey,
+		APIKey:   "lin_api_acme_secret_222",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rig.srv.SetLinearAccountStore(accStore)
+	rig.srv.SetLinearEndpoints(gqlSrv.URL, "", "")
+
+	bindRec := doPlanReq(t, rig.router, http.MethodPost, "/api/plans/acme:a1b2c3d4e5f6/bind", `{"server":"`+rig.wsSlug+`"}`)
+	if bindRec.Code != http.StatusOK {
+		t.Fatalf("grid bind status = %d: %s", bindRec.Code, bindRec.Body.String())
+	}
+	bound, err := rig.store.GetPlanProject(rig.wsSlug)
+	if err != nil || bound != "acme:a1b2c3d4e5f6" {
+		t.Fatalf("expected qualified binding acme:a1b2c3d4e5f6 in state.db, got (%q, %v)", bound, err)
+	}
+
+	listRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans", "")
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("grid GET /api/plans = %d: %s", listRec.Code, listRec.Body.String())
+	}
+	var list struct {
+		Configured bool `json:"configured"`
+		Plans      []struct {
+			SlugID     string   `json:"slug_id"`
+			OrgSlug    string   `json:"org_slug"`
+			OrgName    string   `json:"org_name"`
+			Workspaces []string `json:"workspaces"`
+		} `json:"plans"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if !list.Configured || len(list.Plans) != 1 || list.Plans[0].SlugID != "a1b2c3d4e5f6" || list.Plans[0].OrgSlug != "acme" || list.Plans[0].OrgName != "Acme Corp" {
+		t.Fatalf("unexpected grid multi-account plan list: %+v", list)
+	}
+}

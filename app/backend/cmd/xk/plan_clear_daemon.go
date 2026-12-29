@@ -72,6 +72,14 @@ func planIssuePath(slug, key, verb string) string {
 	return "/api/plans/" + url.PathEscape(slug) + "/issues/" + url.PathEscape(key) + "/" + verb
 }
 
+func planDaemonPath(basePath, accountKey string) string {
+	acct := strings.ToLower(strings.TrimSpace(accountKey))
+	if acct != "" && validate.ValidateOrgSlug(acct) == "" {
+		return basePath + "?account=" + url.QueryEscape(acct)
+	}
+	return basePath
+}
+
 // postPlanDaemon POSTs body to the daemon and decodes its answer into out.
 func postPlanDaemon(ctx context.Context, path string, body, out any) error {
 	payload, err := json.Marshal(body)
@@ -126,56 +134,56 @@ func planDaemonError(status int, raw []byte, origin string) error {
 	}
 }
 
-func answerPlanIssue(ctx context.Context, slug, key string, answer planmachine.Answer) (planReceipt, error) {
+func answerPlanIssueWithAccount(ctx context.Context, accountFlag, slug, key string, answer planmachine.Answer) (planReceipt, error) {
 	var receipt planReceipt
-	err := postPlanDaemon(ctx, planIssuePath(slug, key, "answer"),
+	err := postPlanDaemon(ctx, planDaemonPath(planIssuePath(slug, key, "answer"), accountFlag),
 		map[string]string{"result": answer.Result, "gist": answer.Gist}, &receipt)
 	if !errors.Is(err, errNoPlanDaemon) {
 		return receipt, err
 	}
-	return writePlanDirect(ctx, slug, key, linear.StateDone, "plan-answer:"+key,
-		func(client *linear.Client, g *linear.PlanGraph, _ linear.Issue) error {
+	return writePlanDirectWithAccount(ctx, accountFlag, slug, key, linear.StateDone, "plan-answer:"+key,
+		func(client linear.RouterClient, g *linear.PlanGraph, _ linear.Issue) error {
 			_, err := planmachine.RecordAnswer(ctx, client, g.Project.SlugID, key, answer)
 			return err
 		})
 }
 
-func rejectPlanIssue(ctx context.Context, slug, key, reason string) (planReceipt, error) {
+func rejectPlanIssueWithAccount(ctx context.Context, accountFlag, slug, key, reason string) (planReceipt, error) {
 	var receipt planReceipt
-	err := postPlanDaemon(ctx, planIssuePath(slug, key, "reject"),
+	err := postPlanDaemon(ctx, planDaemonPath(planIssuePath(slug, key, "reject"), accountFlag),
 		map[string]string{"reason": reason}, &receipt)
 	if !errors.Is(err, errNoPlanDaemon) {
 		return receipt, err
 	}
-	return writePlanDirect(ctx, slug, key, linear.StateCanceled, "plan-reject:"+key,
-		func(client *linear.Client, g *linear.PlanGraph, _ linear.Issue) error {
+	return writePlanDirectWithAccount(ctx, accountFlag, slug, key, linear.StateCanceled, "plan-reject:"+key,
+		func(client linear.RouterClient, g *linear.PlanGraph, _ linear.Issue) error {
 			_, err := planmachine.RecordReject(ctx, client, g.Project.SlugID, key, reason)
 			return err
 		})
 }
 
-func movePlanIssueState(ctx context.Context, slug, key, state string) (planReceipt, error) {
+func movePlanIssueStateWithAccount(ctx context.Context, accountFlag, slug, key, state string) (planReceipt, error) {
 	var receipt planReceipt
-	err := postPlanDaemon(ctx, planIssuePath(slug, key, "state"), map[string]string{"state": state}, &receipt)
+	err := postPlanDaemon(ctx, planDaemonPath(planIssuePath(slug, key, "state"), accountFlag), map[string]string{"state": state}, &receipt)
 	if !errors.Is(err, errNoPlanDaemon) {
 		return receipt, err
 	}
-	return writePlanDirect(ctx, slug, key, state, "plan-state:"+key,
-		func(client *linear.Client, _ *linear.PlanGraph, issue linear.Issue) error {
+	return writePlanDirectWithAccount(ctx, accountFlag, slug, key, state, "plan-state:"+key,
+		func(client linear.RouterClient, _ *linear.PlanGraph, issue linear.Issue) error {
 			return planmachine.MoveIssue(ctx, client, issue, state)
 		})
 }
 
-// writePlanDirect runs write against Linear for an issue of the plan, then
-// leaves a wake marker for every bound workspace.
-func writePlanDirect(ctx context.Context, slug, key, state, reason string,
-	write func(*linear.Client, *linear.PlanGraph, linear.Issue) error,
+// writePlanDirectWithAccount runs write against Linear for an issue of the
+// plan, then leaves a wake marker for every bound workspace.
+func writePlanDirectWithAccount(ctx context.Context, accountFlag, slug, key, state, reason string,
+	write func(linear.RouterClient, *linear.PlanGraph, linear.Issue) error,
 ) (planReceipt, error) {
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
 	if err != nil {
 		return planReceipt{}, err
 	}
-	g, err := client.GetProjectGraph(ctx, slug)
+	g, err := client.GetProjectGraph(ctx, ref.SlugID)
 	if err != nil {
 		return planReceipt{}, err
 	}
@@ -203,14 +211,15 @@ func writePlanDirect(ctx context.Context, slug, key, state, reason string,
 	return planReceipt{}, fmt.Errorf("issue %s is not in this plan", key)
 }
 
-// chartPlanTab needs the daemon: its per-issue lock keeps one tab per issue.
-func chartPlanTab(ctx context.Context, slug, key, server string, gridMode bool) (planTabReceipt, error) {
+// chartPlanTabWithAccount needs the daemon: its per-issue lock keeps one tab
+// per issue.
+func chartPlanTabWithAccount(ctx context.Context, accountFlag, slug, key, server string, gridMode bool) (planTabReceipt, error) {
 	var tab planTabReceipt
 	body := map[string]string{"server": server}
 	if gridMode && server != "" {
 		body["workspace"] = server
 	}
-	err := postPlanDaemon(ctx, planIssuePath(slug, key, "chart"), body, &tab)
+	err := postPlanDaemon(ctx, planDaemonPath(planIssuePath(slug, key, "chart"), accountFlag), body, &tab)
 	if errors.Is(err, errNoPlanDaemon) {
 		return tab, fmt.Errorf("chart needs a running HexoKit daemon (`xk serve`): %w", err)
 	}

@@ -507,3 +507,200 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 		t.Errorf("key file still exists after clear")
 	}
 }
+
+func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "")
+	t.Setenv(linear.EnvOAuthClientID, "")
+
+	const (
+		shlAccess  = "lin_oauth_shllai_cli_access_111"
+		shlRefresh = "lin_oauth_shllai_cli_refresh_222"
+		acmKey     = "lin_api_acme_cli_secret_333"
+		offlineKey = "lin_api_offline_cli_secret_444"
+	)
+
+	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		var org string
+		switch auth {
+		case "Bearer " + shlAccess:
+			org = "shllai"
+		case acmKey:
+			org = "acme"
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "viewer"):
+			if org == "shllai" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+					"viewer": map[string]any{"id": "u-s", "name": "Sahil", "email": "sahil@shll.ai",
+						"organization": map[string]any{"id": "org-s", "urlKey": "shllai", "name": "shll.ai"}},
+				}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+					"viewer": map[string]any{"id": "u-a", "name": "Dev", "email": "dev@acme.com",
+						"organization": map[string]any{"id": "org-a", "urlKey": "acme", "name": "Acme Corp"}},
+				}})
+			}
+		case strings.Contains(req.Query, "bySlug:"):
+			ref, _ := req.Variables["ref"].(string)
+			if org == "acme" && ref == "a1b2c3d4e5f6" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
+					map[string]any{"id": "p-acm", "name": "Acme Plan", "slugId": "a1b2c3d4e5f6", "state": "started", "url": "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "content": "", "updatedAt": "2026-12-29T12:00:00Z", "teams": map[string]any{"nodes": []any{}}},
+				}}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{}}}})
+			}
+		case strings.Contains(req.Query, "projects(first:"):
+			if org == "shllai" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
+					map[string]any{"id": "p-shl", "name": "Shll Plan", "slugId": "573761b6c268", "state": "started", "url": "https://linear.app/shllai/project/p-573761b6c268", "updatedAt": "2026-12-29T10:00:00Z"},
+				}}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
+					map[string]any{"id": "p-acm", "name": "Acme Plan", "slugId": "a1b2c3d4e5f6", "state": "started", "url": "https://linear.app/acme/project/p-a1b2c3d4e5f6", "updatedAt": "2026-12-29T12:00:00Z"},
+				}}}})
+			}
+		case strings.Contains(req.Query, "teams(first:"):
+			if org == "shllai" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"teams": map[string]any{"nodes": []any{
+					map[string]any{"id": "t-shl", "key": "SHL", "name": "Shll"},
+					map[string]any{"id": "t-eng-s", "key": "ENG", "name": "Eng"},
+				}}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"teams": map[string]any{"nodes": []any{
+					map[string]any{"id": "t-acm", "key": "ACM", "name": "Acme"},
+					map[string]any{"id": "t-eng-a", "key": "ENG", "name": "Eng"},
+				}}}})
+			}
+		case strings.Contains(req.Query, "projectUpdate"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectUpdate": map[string]any{"success": true}}})
+		case strings.Contains(req.Query, "issue(id:"):
+			id, _ := req.Variables["id"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"issue": map[string]any{
+				"id": "iss-" + id, "identifier": id, "title": "Issue in " + org, "url": "https://linear.app/" + org + "/issue/" + id,
+				"updatedAt": "2026-12-29T12:00:00Z", "team": map[string]any{"id": "t1", "key": strings.Split(id, "-")[0]},
+				"state": map[string]any{"id": "s1", "name": "Todo", "type": "unstarted"},
+			}}})
+		default:
+			t.Fatalf("unexpected query for %s: %s", org, req.Query)
+		}
+	})
+
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  shlAccess,
+			"refresh_token": shlRefresh,
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+		})
+	}))
+	defer tokenSrv.Close()
+	planOAuthTokenURL = tokenSrv.URL
+	planOAuthClientIDSettingFn = func() string { return "cli-client-id" }
+	planOpenBrowserFn = func(_ context.Context, rawURL string) error {
+		u, _ := url.Parse(rawURL)
+		cb := u.Query().Get("redirect_uri") + "?code=c1&state=" + url.QueryEscape(u.Query().Get("state"))
+		go func() {
+			if resp, err := http.Get(cb); err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		return nil
+	}
+
+	// 1. Login shllai via OAuth -> stored in linear-accounts.json under shllai.
+	loginOut, err := runPlanCLI(t, "", "auth", "login", "--json")
+	if err != nil {
+		t.Fatalf("auth login shllai: %v\n%s", err, loginOut)
+	}
+	for _, sec := range []string{shlAccess, shlRefresh} {
+		if strings.Contains(loginOut, sec) {
+			t.Fatalf("auth login leaked secret %q", sec)
+		}
+	}
+
+	// 2. Add acme via `auth set - --verify --json`.
+	setOut, err := runPlanCLI(t, acmKey, "auth", "set", "-", "--verify", "--json")
+	if err != nil {
+		t.Fatalf("auth set --verify acme: %v\n%s", err, setOut)
+	}
+	if strings.Contains(setOut, acmKey) || !strings.Contains(setOut, `"org_slug": "acme"`) {
+		t.Fatalf("unexpected auth set --verify output: %s", setOut)
+	}
+
+	// 3. `auth status` lists both orgs; `--account acme` filters to acme.
+	stAll, err := runPlanCLI(t, "", "auth", "status", "--json")
+	if err != nil {
+		t.Fatalf("auth status: %v", err)
+	}
+	if !strings.Contains(stAll, `"shllai"`) || !strings.Contains(stAll, `"acme"`) {
+		t.Fatalf("auth status missing orgs: %s", stAll)
+	}
+	stAcm, err := runPlanCLI(t, "", "auth", "status", "--account", "acme", "--json")
+	if err != nil || strings.Contains(stAcm, `"shllai"`) || !strings.Contains(stAcm, `"acme"`) {
+		t.Fatalf("auth status --account acme = (%q, %v)", stAcm, err)
+	}
+
+	// 4. `plan list` fans out across both orgs and renders ORG column.
+	listTable, err := runPlanCLI(t, "", "list")
+	if err != nil {
+		t.Fatalf("plan list table: %v", err)
+	}
+	if !strings.Contains(listTable, "ORG") || !strings.Contains(listTable, "shllai") || !strings.Contains(listTable, "acme") {
+		t.Fatalf("plan list table missing org column/rows:\n%s", listTable)
+	}
+	listJSON, err := runPlanCLI(t, "", "list", "--json")
+	if err != nil || !strings.Contains(listJSON, `"org_slug": "shllai"`) || !strings.Contains(listJSON, `"org_slug": "acme"`) {
+		t.Fatalf("plan list --json = (%s, %v)", listJSON, err)
+	}
+
+	// 5. `bind` via URL persists qualified `acme:a1b2c3d4e5f6`.
+	bindOut, err := runPlanCLI(t, "", "bind", "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "--json")
+	if err != nil {
+		t.Fatalf("plan bind: %v\n%s", err, bindOut)
+	}
+	if bindings["work-ws"] != "acme:a1b2c3d4e5f6" {
+		t.Fatalf("expected qualified binding acme:a1b2c3d4e5f6, got %q", bindings["work-ws"])
+	}
+
+	// 6. Automatic issue routing: ACM-42 -> acme; ENG-7 collides until `--account shllai`.
+	issOut, err := runPlanCLI(t, "", "issue", "show", "ACM-42", "--json")
+	if err != nil || !strings.Contains(issOut, "Issue in acme") {
+		t.Fatalf("issue show ACM-42 = (%s, %v)", issOut, err)
+	}
+	if _, err := runPlanCLI(t, "", "issue", "show", "ENG-7", "--json"); err == nil || !strings.Contains(err.Error(), "--account") {
+		t.Fatalf("expected teamKey collision error for ENG-7, got %v", err)
+	}
+	issDisambig, err := runPlanCLI(t, "", "issue", "show", "ENG-7", "--account", "shllai", "--json")
+	if err != nil || !strings.Contains(issDisambig, "Issue in shllai") {
+		t.Fatalf("issue show ENG-7 --account shllai = (%s, %v)", issDisambig, err)
+	}
+
+	// 7. `auth clear --account acme` removes only acme, leaving shllai intact.
+	if _, err := runPlanCLI(t, "", "auth", "clear", "--account", "acme", "--json"); err != nil {
+		t.Fatalf("auth clear --account acme: %v", err)
+	}
+	stAfter, err := runPlanCLI(t, "", "auth", "status", "--json")
+	if err != nil || !strings.Contains(stAfter, `"shllai"`) || strings.Contains(stAfter, `"acme"`) {
+		t.Fatalf("expected only shllai after clearing acme: %s (err=%v)", stAfter, err)
+	}
+
+	// 8. Bare `auth set` (offline, no --account/--verify) writes legacy linear-key with zero network calls.
+	if _, err := runPlanCLI(t, offlineKey, "auth", "set", "-", "--json"); err != nil {
+		t.Fatalf("offline bare auth set: %v", err)
+	}
+	keyPath, _ := planKeyPathFn()
+	rawKey, err := os.ReadFile(keyPath)
+	if err != nil || strings.TrimSpace(string(rawKey)) != offlineKey {
+		t.Fatalf("offline linear-key = (%q, %v)", string(rawKey), err)
+	}
+}

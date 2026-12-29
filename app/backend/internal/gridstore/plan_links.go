@@ -73,11 +73,12 @@ func (s *Store) GetPlanProject(wsIDOrSlug string) (string, error) {
 	return slug, nil
 }
 
-// SetPlanProject atomically binds wsIDOrSlug to projectSlug in state.db.
+// SetPlanProject atomically binds wsIDOrSlug to projectSlug (either bare
+// `<slug_id>` or qualified `<org_slug>:<slug_id>`) in state.db.
 // Protected workspaces (e.g. _operator) are refused with ErrProtected.
 func (s *Store) SetPlanProject(wsIDOrSlug, projectSlug string) error {
 	trimmed := strings.TrimSpace(projectSlug)
-	if msg := validate.ValidatePlanID(trimmed); msg != "" {
+	if msg := validate.ValidatePlanBindingRef(trimmed); msg != "" {
 		return fmt.Errorf("%w: %s", ErrValidation, msg)
 	}
 	return s.mutateWorkspacePlanProject(wsIDOrSlug, trimmed, true)

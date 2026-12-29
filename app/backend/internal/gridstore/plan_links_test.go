@@ -189,6 +189,28 @@ func TestPlanLinksCRUDProtectedCascadeAndTwoWorkspaceMove(t *testing.T) {
 	if err := store.SetPlanProject("alpha", "bad slug!"); !errors.Is(err, ErrValidation) {
 		t.Fatalf("expected ErrValidation for invalid project slug, got %v", err)
 	}
+	for _, bad := range []string{"SHL:573761b6c268", ":573761b6c268", "acme:", "acme:../escape", "-acme:573761b6c268"} {
+		if err := store.SetPlanProject("alpha", bad); !errors.Is(err, ErrValidation) {
+			t.Fatalf("expected ErrValidation for %q, got %v", bad, err)
+		}
+	}
+
+	// Qualified org_slug:project_slug persists alongside legacy bare slugs.
+	if err := store.SetPlanProject("alpha", "acme:a1b2c3d4e5f6"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPlanProject("beta", "573761b6c268"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetPlanProject("alpha"); err != nil || got != "acme:a1b2c3d4e5f6" {
+		t.Fatalf("GetPlanProject qualified = (%q, %v)", got, err)
+	}
+	if bindings, err := store.ListPlanBindings(); err != nil || len(bindings) != 2 || bindings["alpha"] != "acme:a1b2c3d4e5f6" || bindings["beta"] != "573761b6c268" {
+		t.Fatalf("ListPlanBindings qualified+legacy = %+v, err=%v", bindings, err)
+	}
+	if err := store.ClearPlanProject("beta"); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := store.SetPlanProject("alpha", "proj-alpha"); err != nil {
 		t.Fatal(err)
@@ -208,7 +230,7 @@ func TestPlanLinksCRUDProtectedCascadeAndTwoWorkspaceMove(t *testing.T) {
 
 	// Create webview tabs in wsA and wsB to test SetTabPlanIssue / ClearTabPlanIssue / Move.
 	wsA, tabA, _, err := svc.CreateTab(ctx, wsA.ID, CreateTabReq{
-		ExpectedRev: wsA.Rev + 2, // +1 SetPlanProject, +1 ClearPlanProject
+		ExpectedRev: wsA.Rev + 3, // +1 qualified SetPlanProject, +1 SetPlanProject, +1 ClearPlanProject
 		Title:       "Tab A",
 		Surface:     &SurfaceSpec{Kind: SurfaceWebview, Webview: &WebviewResource{URL: "https://shll.ai"}},
 	})
@@ -216,7 +238,7 @@ func TestPlanLinksCRUDProtectedCascadeAndTwoWorkspaceMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	wsB, tabB, _, err := svc.CreateTab(ctx, wsB.ID, CreateTabReq{
-		ExpectedRev: wsB.Rev,
+		ExpectedRev: wsB.Rev + 2, // +1 bare SetPlanProject, +1 ClearPlanProject
 		Title:       "Tab B",
 	})
 	if err != nil {
