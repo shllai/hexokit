@@ -121,6 +121,7 @@ test("compact single-row PLANS sidebar, row-hover flyout card, and portalled Bin
   }
 
   await page.goto(`/workspace/${PLAN_SERVER}`);
+  await expect(page.getByTestId("grid-workspace-content")).toBeVisible({ timeout: READY_TIMEOUT });
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   const drawer = page.getByTestId("grid-sidebar");
   await expect(drawer).toBeVisible({ timeout: READY_TIMEOUT });
