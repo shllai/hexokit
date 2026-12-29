@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-29T15:16:51Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T16:06:14Z", first_started_at: "2026-12-29T14:10:18Z", active_s: 5877}
     review: {started_at: "2026-12-29T16:06:14Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T16:09:03Z", first_started_at: "2026-12-29T14:58:52Z", active_s: 1248}
     hydrate: {started_at: "2026-12-29T16:09:03Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T16:11:44Z", first_started_at: "2026-12-29T16:09:03Z", active_s: 161}
-    ship: {started_at: "2026-12-29T16:11:44Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T16:11:44Z"}
-prs: []
+    ship: {started_at: "2026-12-29T16:11:44Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T16:17:49Z", first_started_at: "2026-12-29T16:11:44Z", active_s: 365}
+prs:
+    - https://github.com/shllai/hexokit/pull/1578
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 6770
-    deleted: 296
-    net: 6474
+    added: 6816
+    deleted: 310
+    net: 6506
     excluding:
         added: 6196
         deleted: 296
@@ -50,9 +51,9 @@ true_impact:
         added: 2160
         deleted: 2
         net: 2158
-    computed_at: "2026-12-29T16:11:44Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-29T16:17:49Z"
+    computed_at_stage: ship
 summary: Add multi-account Linear credential store (linear-accounts.json), per-account HostCache/RateLimitGovernor isolation, automatic org routing with teamKey collision errors, qualified bindings, /api/linear/auth/* HTTP routes, and --account CLI interoperability
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T16:11:44Z
+last_updated: 2026-12-29T16:17:49Z
