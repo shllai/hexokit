@@ -437,3 +437,164 @@ func TestGridPlanWatcherEmitsEventsAndOfflineTailDegradesGracefully(t *testing.T
 		t.Fatal("timed out waiting for post-link-change Grid plans event")
 	}
 }
+
+type snapshotOnlyPRSource struct {
+	snapshot map[string]prstatus.PRStatus
+}
+
+func (s snapshotOnlyPRSource) Snapshot() map[string]prstatus.PRStatus { return s.snapshot }
+func (s snapshotOnlyPRSource) FindByIssueKey(string) (prstatus.PRStatus, bool) {
+	return prstatus.PRStatus{}, false
+}
+
+func initGridTestRepoWithWorktree(t *testing.T) (mainRepo, linkedWT string) {
+	t.Helper()
+	base := t.TempDir()
+	mainRepo = filepath.Join(base, "repo")
+	linkedWT = filepath.Join(base, "repo.worktrees", "feat-grid-pr")
+	if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run(mainRepo, "init", "-q")
+	run(mainRepo, "config", "user.email", "test@example.com")
+	run(mainRepo, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(mainRepo, "README.md"), []byte("hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run(mainRepo, "add", "README.md")
+	run(mainRepo, "commit", "-q", "-m", "init")
+	run(mainRepo, "worktree", "add", "-b", "feat/grid-pr", linkedWT)
+	return mainRepo, linkedWT
+}
+
+func writeFabStatusWithPR(t *testing.T, root, changeName, prURL string) {
+	t.Helper()
+	changeDir := filepath.Join(root, "fab", "changes", changeName)
+	if err := os.MkdirAll(changeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	statusPath := filepath.Join(changeDir, ".status.yaml")
+	content := "progress:\n  intake: done\n  apply: active\nprs:\n  - " + prURL + "\n"
+	if err := os.WriteFile(statusPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(root, ".fab-status.yaml")
+	relTarget := filepath.Join("fab", "changes", changeName, ".status.yaml")
+	if err := os.Symlink(relTarget, linkPath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGridPlansLinkedWorktreePRResolutionAndCheckoutExclusion(t *testing.T) {
+	rig := newGridPlanRig(t)
+	ctx := context.Background()
+
+	if err := rig.store.SetPlanProject(rig.wsSlug, planSlug); err != nil {
+		t.Fatal(err)
+	}
+
+	mainRepo, linkedWT := initGridTestRepoWithWorktree(t)
+	linkedPR := "https://github.com/shllai/hexokit/pull/991"
+	mainPR := "https://github.com/shllai/hexokit/pull/992"
+	writeFabStatusWithPR(t, linkedWT, "261229-grid-wt", linkedPR)
+	writeFabStatusWithPR(t, mainRepo, "261229-main-co", mainPR)
+
+	// Snapshot carries live PR overlay; FindByIssueKey deliberately returns false
+	// so only linked-worktree gridCwd derivation can resolve SHL-2's PR.
+	rig.srv.plans.prs = snapshotOnlyPRSource{
+		snapshot: map[string]prstatus.PRStatus{
+			linkedPR: {
+				Number:         991,
+				URL:            linkedPR,
+				State:          "OPEN",
+				Checks:         "pass",
+				ReviewDecision: "approved",
+			},
+			mainPR: {
+				Number:         992,
+				URL:            mainPR,
+				State:          "OPEN",
+				Checks:         "pass",
+				ReviewDecision: "approved",
+			},
+		},
+	}
+
+	// SHL-2 (build): live Grid tab inside linked worktree subdirectory (verifies FindGitRoot + IsLinkedWorktree).
+	wtSubdir := filepath.Join(linkedWT, "sub")
+	if err := os.MkdirAll(wtSubdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wsDoc, err := rig.store.ReadWorkspace(rig.wsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsDoc, _, _, err = rig.svc.CreateTab(ctx, rig.wsID, gridstore.CreateTabReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "build-wt",
+		PlanIssue:   "SHL-2",
+		Surface: &gridstore.SurfaceSpec{
+			Kind: gridstore.SurfaceTerminal,
+			Terminal: &gridstore.TerminalSpawnSpec{
+				Cwd:  wtSubdir,
+				Argv: []string{"/bin/sh", "-c", "sleep 30"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// SHL-3 (build): live Grid tab in main checkout (non-worktree) must NOT inherit mainPR.
+	_, _, _, err = rig.svc.CreateTab(ctx, rig.wsID, gridstore.CreateTabReq{
+		ExpectedRev: wsDoc.Rev,
+		Title:       "checkout-tab",
+		PlanIssue:   "SHL-3",
+		Surface: &gridstore.SurfaceSpec{
+			Kind: gridstore.SurfaceTerminal,
+			Terminal: &gridstore.TerminalSpawnSpec{
+				Cwd:  mainRepo,
+				Argv: []string{"/bin/sh", "-c", "sleep 30"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Ensure offline hexomuxd is fine — spawn cwd still lives on the resource/tab.
+	rig.muxMgr.StopForTest(wsDoc.MuxID)
+
+	detRec := doPlanReq(t, rig.router, http.MethodGet, "/api/plans/"+planSlug, "")
+	if detRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/plans/{id} status = %d: %s", detRec.Code, detRec.Body.String())
+	}
+	var detail struct {
+		Issues []struct {
+			Identifier string      `json:"identifier"`
+			PR         *planPRView `json:"pr"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(detRec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+
+	byID := make(map[string]*planPRView, len(detail.Issues))
+	for _, iss := range detail.Issues {
+		byID[iss.Identifier] = iss.PR
+	}
+	shl2PR := byID["SHL-2"]
+	if shl2PR == nil || shl2PR.Number != 991 || shl2PR.URL != linkedPR || shl2PR.Checks != "pass" || shl2PR.Review != "approved" {
+		t.Fatalf("expected SHL-2 linked-worktree PR #991 with snapshot overlay, got %+v", shl2PR)
+	}
+	if shl3PR := byID["SHL-3"]; shl3PR != nil {
+		t.Fatalf("expected non-worktree checkout tab SHL-3 to have nil PR, got %+v", shl3PR)
+	}
+}

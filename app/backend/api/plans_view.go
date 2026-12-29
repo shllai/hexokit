@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"hexokit/internal/config"
+	"hexokit/internal/fabstatus"
 	"hexokit/internal/gitinfo"
 	"hexokit/internal/gridstore"
 	"hexokit/internal/linear"
@@ -701,11 +703,22 @@ func (s *Server) windowsByID(ctx context.Context, server string) (map[string]*tm
 func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot map[string]prstatus.PRStatus) *planPRView {
 	var view *planPRView
 	for _, tab := range tabs {
-		if kind != linear.KindBuild || tab.window == nil || !gitinfo.IsLinkedWorktree(tab.window.GitRoot) {
+		if kind != linear.KindBuild {
 			continue
 		}
-		if view = windowPR(tab.window); view != nil {
-			break
+		if tab.window != nil {
+			if !gitinfo.IsLinkedWorktree(tab.window.GitRoot) {
+				continue
+			}
+			if view = windowPR(tab.window); view != nil {
+				break
+			}
+			continue
+		}
+		if tab.gridCwd != "" {
+			if view = gridTabPR(tab.gridCwd); view != nil {
+				break
+			}
 		}
 	}
 	if view == nil {
@@ -722,6 +735,48 @@ func planIssuePR(key, kind string, tabs []planTab, prs planPRSource, snapshot ma
 		view.State, view.IsDraft, view.Checks, view.Review = st.State, st.IsDraft, st.Checks, st.ReviewDecision
 	}
 	return view
+}
+
+func gridTabPR(cwd string) *planPRView {
+	gitRoot := config.FindGitRoot(cwd)
+	if !gitinfo.IsLinkedWorktree(gitRoot) {
+		return nil
+	}
+	fabSt := fabstatus.NewMemo().Derive(cwd)
+	for i := len(fabSt.PRURLs) - 1; i >= 0; i-- {
+		rawURL := fabSt.PRURLs[i]
+		_, number, ok := prstatus.PRRepoAndNumberFromURL(rawURL)
+		if !ok {
+			continue
+		}
+		prstatus.RegisterURL(rawURL)
+		view := &planPRView{Number: number, URL: rawURL}
+		if br, resolved := prstatus.SnapshotURLPR(rawURL); resolved && br != nil {
+			if br.URL != "" {
+				view.URL = br.URL
+			}
+			if br.Number > 0 {
+				view.Number = br.Number
+			}
+			view.State = prstatus.MapBranchState(br.State)
+			view.IsDraft = br.IsDraft
+		}
+		return view
+	}
+	bctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if branch := gitinfo.ResolveBranches(bctx, []string{gitRoot})[gitRoot]; branch != "" {
+		prstatus.Register(gitRoot, branch)
+		if br, ok := prstatus.SnapshotBranchPR(gitRoot, branch); ok && br != nil && br.URL != "" && br.Number > 0 {
+			return &planPRView{
+				Number:  br.Number,
+				URL:     br.URL,
+				State:   prstatus.MapBranchState(br.State),
+				IsDraft: br.IsDraft,
+			}
+		}
+	}
+	return nil
 }
 
 func windowPR(w *tmux.WindowInfo) *planPRView {

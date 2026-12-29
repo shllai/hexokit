@@ -84,7 +84,6 @@ type planDeps struct {
 	listServers      func(ctx context.Context) ([]string, error)
 	operatorAttempts func() ([]operator.Attempt, error)
 	spawnGrid        func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
-	useGrid          *bool
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
 	workspaceTimeout time.Duration
@@ -175,9 +174,6 @@ func (s *Server) PlanChanged(slug string) {
 }
 
 func (s *Server) useGridPlans() bool {
-	if s.plans.useGrid != nil {
-		return *s.plans.useGrid
-	}
 	return buildid.Current().Channel == buildid.ChannelGrid
 }
 

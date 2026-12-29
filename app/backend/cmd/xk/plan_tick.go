@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/riff"
+	"hexokit/internal/stdioexec"
 	"hexokit/internal/tabaddr"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -512,6 +514,16 @@ func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 	worktreePath := req.ExistingWorktree
 	branch := ""
 	baseSHA := ""
+	createdNewWorktree := false
+
+	cleanupNewWorktree := func() {
+		if !createdNewWorktree || worktreePath == "" {
+			return
+		}
+		if s.run != nil {
+			_, _ = s.run.Run(context.Background(), req.Repo, "wt", "delete", worktreePath)
+		}
+	}
 
 	if worktreePath == "" {
 		argv := []string{"wt", "create"}
@@ -528,7 +540,27 @@ func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 		if req.NewBranch != "" && req.CheckoutBranch == "" {
 			argv = append(argv, req.NewBranch)
 		}
-		out, err := s.run.Run(ctx, req.Repo, argv...)
+		var out string
+		var err error
+		if _, isExec := s.run.(autopilot.ExecRunner); isExec {
+			res, rerr := stdioexec.DefaultPool.Run(ctx, stdioexec.Call{
+				Binary:  "wt",
+				Args:    argv[1:],
+				Dir:     req.Repo,
+				Timeout: riff.WtTimeout,
+				Env: append(os.Environ(),
+					"GIT_CONFIG_COUNT=1",
+					"GIT_CONFIG_KEY_0=branch.autoSetupMerge",
+					"GIT_CONFIG_VALUE_0=false",
+				),
+			})
+			out = string(res.Stdout)
+			if rerr != nil {
+				err = fmt.Errorf("%s: %w", strings.TrimSpace(string(res.Stderr)), rerr)
+			}
+		} else {
+			out, err = s.run.Run(ctx, req.Repo, argv...)
+		}
 		if err != nil {
 			return autopilot.SpawnResult{}, fmt.Errorf("wt create: %w", err)
 		}
@@ -558,9 +590,10 @@ func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 		if worktreePath == "" {
 			return autopilot.SpawnResult{}, fmt.Errorf("wt create receipt missing path (out=%q)", out)
 		}
+		createdNewWorktree = true
 		if req.Prepare != nil {
 			if perr := req.Prepare(ctx, worktreePath); perr != nil {
-				_, _ = s.run.Run(context.Background(), req.Repo, "wt", "delete", worktreePath)
+				cleanupNewWorktree()
 				return autopilot.SpawnResult{}, fmt.Errorf("prepare worktree: %w", perr)
 			}
 		}
@@ -581,11 +614,13 @@ func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 		}
 	}
 	if branch == "" {
+		cleanupNewWorktree()
 		return autopilot.SpawnResult{}, fmt.Errorf("could not determine branch for worktree %s", worktreePath)
 	}
 
 	store, err := s.storeFn()
 	if err != nil {
+		cleanupNewWorktree()
 		return autopilot.SpawnResult{}, err
 	}
 	defer func() { _ = store.Close() }()
@@ -609,6 +644,7 @@ func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 		},
 	})
 	if err != nil {
+		cleanupNewWorktree()
 		return autopilot.SpawnResult{}, err
 	}
 	var sfcID string
@@ -632,9 +668,11 @@ func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) 
 					Mode:        string(gridstore.CloseTerminate),
 				})
 				if cerr != nil {
+					cleanupNewWorktree()
 					return autopilot.SpawnResult{}, errors.Join(oerr, cerr)
 				}
 			}
+			cleanupNewWorktree()
 			return autopilot.SpawnResult{}, oerr
 		}
 	}

@@ -428,3 +428,68 @@ func TestChannelGridPlanTickDispatchesIntoHexomuxdAndStampsCanonicalURL(t *testi
 		t.Fatalf("expected second Tick no-op while worker is live, got %+v", tickRes2)
 	}
 }
+
+type recordingRollbackRunner struct {
+	wtPath     string
+	branch     string
+	wtDeletes  []string
+}
+
+func (r *recordingRollbackRunner) Run(ctx context.Context, dir string, argv ...string) (string, error) {
+	if len(argv) >= 2 && argv[0] == "wt" && argv[1] == "create" {
+		b, _ := json.Marshal(map[string]any{
+			"ok": true,
+			"result": map[string]any{
+				"path":     r.wtPath,
+				"branch":   r.branch,
+				"base_sha": "deadbeef",
+			},
+		})
+		return string(b), nil
+	}
+	if len(argv) >= 3 && argv[0] == "wt" && argv[1] == "delete" {
+		r.wtDeletes = append(r.wtDeletes, argv[2])
+		return "", nil
+	}
+	return autopilot.ExecRunner{}.Run(ctx, dir, argv...)
+}
+
+func TestGridPlanSpawnerRollsBackNewWorktreeOnPostCreateFailure(t *testing.T) {
+	if _, err := exec.LookPath("hexomuxd"); err != nil {
+		t.Skip("hexomuxd not on PATH (run via just test-backend)")
+	}
+	store, muxMgr, wsID, _ := setupPlanGridTestStore(t)
+
+	repoRoot := initTestGitRepo(t)
+	wtDir := initTestGitRepo(t)
+	runner := &recordingRollbackRunner{wtPath: wtDir, branch: "feat/rollback-test"}
+
+	spawner := gridPlanSpawner{
+		workspace: "hexokit",
+		storeFn:   planGridStoreFn,
+		muxMgr:    muxMgr,
+		run:       runner,
+		resolveArgv: func(context.Context, riff.PaneSpec, string, string) ([]string, error) {
+			return []string{"/bin/sh", "-c", "sleep 30"}, nil
+		},
+	}
+
+	injectedErr := errors.New("opened persistence failed")
+	_, err := spawner.Spawn(context.Background(), autopilot.SpawnRequest{
+		Repo:    repoRoot,
+		Session: "hexokit",
+		Prompt:  "/fab-discuss",
+		Opened: func(autopilot.SpawnResult) error {
+			return injectedErr
+		},
+	})
+	if !errors.Is(err, injectedErr) {
+		t.Fatalf("expected injected Opened error, got %v", err)
+	}
+	if len(runner.wtDeletes) != 1 || runner.wtDeletes[0] != wtDir {
+		t.Fatalf("expected wt delete %q on post-wt-create failure, got %v", wtDir, runner.wtDeletes)
+	}
+	if doc, rerr := store.ReadWorkspace(wsID); rerr != nil || len(doc.TabOrder) != 0 {
+		t.Fatalf("expected 0 committed tabs after rollback, got %v (err=%v)", doc.TabOrder, rerr)
+	}
+}

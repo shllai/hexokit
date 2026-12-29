@@ -106,12 +106,12 @@ On `buildid.ChannelGrid` (or when configured for Grid in tests), `app/backend/ap
 
 - [x] T005 Update `app/backend/internal/planmachine/notify.go` (and `notify_test.go`) to emit `/workspace/<ws>?plan=queue` links when running in Grid mode (`buildid.ChannelGrid` or `Env.GridMode`), keeping legacy `/<ws>?plan=queue` on `ChannelStable` <!-- R5 -->
 - [x] T006 Update `app/backend/cmd/xk/plan.go`, `plan_clear.go`, `plan_clear_daemon.go`, `plan_clear_sweep.go`, `plan_policy.go`, `plan_propose.go`, and `plan_retry.go` to add `--workspace`, detect Grid mode (`ChannelGrid` or `--workspace`), read/write workspace bindings via `gridstore.Store` (`SetPlanProject`/`ClearPlanProject`/`GetPlanProject`/`ListPlanBindings`) with zero tmux calls, refuse protected workspaces, and format canonical `/workspace/{ws}/{tab_id}#{sfc_id}` chart URLs <!-- R5 -->
-- [x] T007 Update `app/backend/cmd/xk/plan_tick.go` and `app/backend/cmd/xk/cron_operator_loop.go` to wire Grid-mode `defaultPlanMachineEnv` (`gridstore.Service` + `hexomuxd` `autopilot.Spawner`, `SnapshotWorkspacePanes`, `SnapshotHostPaneCwds`, `ListPlanIssueTabs`, `SetTabPlanIssue`, `GetOperatorRoot`, canonical `TabURL`) and `HostLoopDeps` (`PlanProject` / `ListServers` from `state.db` on `ChannelGrid`), plus unit & pinned-`hexomuxd` integration tests in `app/backend/cmd/xk/plan_grid_test.go` <!-- R5 -->
+- [x] T007 Update `app/backend/cmd/xk/plan_tick.go` and `app/backend/cmd/xk/cron_operator_loop.go` to wire Grid-mode `defaultPlanMachineEnv` (`gridstore.Service` + `hexomuxd` `autopilot.Spawner`, `SnapshotWorkspacePanes`, `SnapshotHostPaneCwds`, `ListPlanIssueTabs`, `SetTabPlanIssue`, `GetOperatorRoot`, canonical `TabURL`) and `HostLoopDeps` (`PlanProject` / `ListServers` from `state.db` on `ChannelGrid`), plus unit & pinned-`hexomuxd` integration tests in `app/backend/cmd/xk/plan_grid_test.go` <!-- R5 --> <!-- rework: rollback newly created worktree on any post-wt-create failure and pass WorktreeNoUpstream in gridPlanSpawner.Spawn -->
 
 ### Phase 4: Grid-Native Plan HTTP API
 
-- [x] T008 Update `app/backend/api/plans.go`, `plans_view.go`, `plans_chart.go`, `plans_watch.go`, and `plans_artifacts.go` so `ChannelGrid` (and Grid test override) uses `s.getGridService()` (`state.db` + `hexomuxd`) for bindings, workspace listing, operator root, live `planTabView` (`workspace`, `tab_id`, `surface_id`, `url`, `agent_state`, linked-worktree PR, `hexomuxd` `pane_tail`), `POST /api/plans/{id}/issues/{key}/chart` (`riff.SpawnGrid` in `"checkout"` mode + existing-tab focus), and `planWatcher`, with zero tmux calls <!-- R6 -->
-- [x] T009 Add comprehensive `-race` HTTP & pinned-`hexomuxd` integration tests in `app/backend/api/plans_grid_test.go` covering Grid plan bind (incl. protected-workspace refusal), `GET /api/plans`, `GET /api/plans/{id}` (live Grid tabs + stuck-pane tail), `POST /api/plans/{id}/issues/{key}/chart` (spawn + focus dedupe), and watcher notifications without any tmux server <!-- R6 -->
+- [x] T008 Update `app/backend/api/plans.go`, `plans_view.go`, `plans_chart.go`, `plans_watch.go`, and `plans_artifacts.go` so `ChannelGrid` (and Grid test override) uses `s.getGridService()` (`state.db` + `hexomuxd`) for bindings, workspace listing, operator root, live `planTabView` (`workspace`, `tab_id`, `surface_id`, `url`, `agent_state`, linked-worktree PR, `hexomuxd` `pane_tail`), `POST /api/plans/{id}/issues/{key}/chart` (`riff.SpawnGrid` in `"checkout"` mode + existing-tab focus), and `planWatcher`, with zero tmux calls <!-- R6 --> <!-- rework: resolve linked-worktree PRs for live Grid tabs in planIssuePR using tab.gridCwd, and remove unused planDeps.useGrid -->
+- [x] T009 Add comprehensive `-race` HTTP & pinned-`hexomuxd` integration tests in `app/backend/api/plans_grid_test.go` covering Grid plan bind (incl. protected-workspace refusal), `GET /api/plans`, `GET /api/plans/{id}` (live Grid tabs + stuck-pane tail), `POST /api/plans/{id}/issues/{key}/chart` (spawn + focus dedupe), and watcher notifications without any tmux server <!-- R6 --> <!-- rework: add test proving live Grid linked-worktree tab resolves PR via .status.yaml / gridCwd -->
 
 ### Phase 5: Frontend Plan UI Navigation to `/workspace/...`
 
@@ -120,7 +120,7 @@ On `buildid.ChannelGrid` (or when configured for Grid in tests), `app/backend/ap
 
 ### Phase 6: Cross-Layer Verification
 
-- [x] T012 Run targeted Go `-race` tests across `internal/gridstore`, `internal/riff`, `internal/planmachine`, `cmd/xk`, and `api` (via `just test-backend` / scoped `go test -race`), frontend typecheck + Vitest tests (`just test-frontend`), and `just lint`, fixing any failures <!-- R1, R2, R3, R4, R5, R6, R7 -->
+- [x] T012 Run targeted Go `-race` tests across `internal/gridstore`, `internal/riff`, `internal/planmachine`, `cmd/xk`, and `api` (via `just test-backend` / scoped `go test -race`), frontend typecheck + Vitest tests (`just test-frontend`), and `just lint`, fixing any failures <!-- R1, R2, R3, R4, R5, R6, R7 --> <!-- rework: re-verify all affected Go -race tests and lint after rework -->
 
 ## Execution Order
 
@@ -133,50 +133,58 @@ On `buildid.ChannelGrid` (or when configured for Grid in tests), `app/backend/ap
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `state.db` persists `workspaces.plan_project_slug` and `plan_issue_links` atomically in sync with `doc_json` across create, update, cross-workspace move, delete cascade, legacy import, and idempotent v1 DB upgrade.
-- [ ] A-002 R2: `gridstore.Store` and `gridstore.Service` expose `GetPlanProject`, `SetPlanProject`, `ClearPlanProject`, `ListPlanBindings`, `ListWorkspaceSlugs`, `GetOperatorRoot`, `ListPlanIssueTabs`, `SetTabPlanIssue`, `ClearTabPlanIssue`, `SnapshotWorkspacePanes`, `SnapshotHostPaneCwds`, and `CaptureTerminalTail` with zero tmux dependency.
-- [ ] A-003 R3: `riff.SpawnGrid` supports `Where: "checkout"`, `Task`, `PlanIssue` validation/stamping, `Owner`/`Marker`/`Note`, `WorktreeFetch`/`WorktreeNoUpstream`, rollback of terminals/worktree on failure, and canonical `/workspace/{ws}/{tab_id}#{sfc_id}` URL in `GridResult.URL`.
-- [ ] A-004 R4: `xk-grid riff` defaults to Grid mode on `ChannelGrid` without `$TMUX` or a tmux server, resolves default workspace cleanly, and prints canonical `/workspace/{ws}/{tab_id}#{sfc_id}` links in text and `--json` receipts.
-- [ ] A-005 R5: `xk-grid plan bind/unbind/show/tick/chart` and daemon `HostLoop` operate natively on Grid `state.db` + `hexomuxd` without tmux, stamping `plan_issue_key`, dispatching worker terminals directly in `hexomuxd`, and emitting canonical `/workspace/{ws}/{tab_id}#{sfc_id}` and `/workspace/<ws>?plan=queue` links.
-- [ ] A-006 R6: `/api/plans`, `/api/plans/{id}`, `/api/plans/{id}/bind`, `/api/plans/{id}/issues/{key}/chart`, and `planWatcher` run natively on `gridstore.Service` + `hexomuxd` on `ChannelGrid` with additive `workspace`/`tab_id`/`surface_id`/`url` fields and `hexomuxd` stuck-pane tail capture.
-- [ ] A-007 R7: `PlanPage`, `IssueInspector`, `MobilePlanView`, `PlanClearQueueDrawer`, `useSweep`, `StuckPaneTail`, and `PlanOperatorPane` navigate Grid tabs to `/workspace/$workspace/$tab` (`#sfc_id`) and allow binding plans to Grid workspaces in `PlanOperatorPane`.
+- [x] A-001 R1: `state.db` persists `workspaces.plan_project_slug` and `plan_issue_links` atomically in sync with `doc_json` across create, update, cross-workspace move, delete cascade, legacy import, and idempotent v1 DB upgrade.
+- [x] A-002 R2: `gridstore.Store` and `gridstore.Service` expose `GetPlanProject`, `SetPlanProject`, `ClearPlanProject`, `ListPlanBindings`, `ListWorkspaceSlugs`, `GetOperatorRoot`, `ListPlanIssueTabs`, `SetTabPlanIssue`, `ClearTabPlanIssue`, `SnapshotWorkspacePanes`, `SnapshotHostPaneCwds`, and `CaptureTerminalTail` with zero tmux dependency.
+- [x] A-003 R3: `riff.SpawnGrid` supports `Where: "checkout"`, `Task`, `PlanIssue` validation/stamping, `Owner`/`Marker`/`Note`, `WorktreeFetch`/`WorktreeNoUpstream`, rollback of terminals/worktree on failure, and canonical `/workspace/{ws}/{tab_id}#{sfc_id}` URL in `GridResult.URL`.
+- [x] A-004 R4: `xk-grid riff` defaults to Grid mode on `ChannelGrid` without `$TMUX` or a tmux server, resolves default workspace cleanly, and prints canonical `/workspace/{ws}/{tab_id}#{sfc_id}` links in text and `--json` receipts.
+- [x] A-005 R5: `xk-grid plan bind/unbind/show/tick/chart` and daemon `HostLoop` operate natively on Grid `state.db` + `hexomuxd` without tmux, stamping `plan_issue_key`, dispatching worker terminals directly in `hexomuxd`, and emitting canonical `/workspace/{ws}/{tab_id}#{sfc_id}` and `/workspace/<ws>?plan=queue` links.
+- [x] A-006 R6: `/api/plans`, `/api/plans/{id}`, `/api/plans/{id}/bind`, `/api/plans/{id}/issues/{key}/chart`, and `planWatcher` run natively on `gridstore.Service` + `hexomuxd` on `ChannelGrid` with additive `workspace`/`tab_id`/`surface_id`/`url` fields and `hexomuxd` stuck-pane tail capture.
+- [x] A-007 R7: `PlanPage`, `IssueInspector`, `MobilePlanView`, `PlanClearQueueDrawer`, `useSweep`, `StuckPaneTail`, and `PlanOperatorPane` navigate Grid tabs to `/workspace/$workspace/$tab` (`#sfc_id`) and allow binding plans to Grid workspaces in `PlanOperatorPane`.
 
 ### Behavioral Correctness
 
-- [ ] A-008 R4: On `ChannelStable`, existing tmux `xk riff` and `xk plan` paths retain identical behavior when `--workspace`/`--grid` is not passed.
-- [ ] A-009 R6: Calling `POST /api/plans/{id}/issues/{key}/chart` twice for the same issue returns the existing Grid tab with `created: false` and does not spawn a duplicate `hexomuxd` terminal.
-- [ ] A-010 R7: Legacy tmux `PlanTab` objects (`window_id: "@8"`, no `tab_id`) continue routing to `/$server/$window` without regression.
+- [x] A-008 R4: On `ChannelStable`, existing tmux `xk riff` and `xk plan` paths retain identical behavior when `--workspace`/`--grid` is not passed.
+- [x] A-009 R6: Calling `POST /api/plans/{id}/issues/{key}/chart` twice for the same issue returns the existing Grid tab with `created: false` and does not spawn a duplicate `hexomuxd` terminal.
+- [x] A-010 R7: Legacy tmux `PlanTab` objects (`window_id: "@8"`, no `tab_id`) continue routing to `/$server/$window` without regression.
 
 ### Scenario Coverage
 
-- [ ] A-011 R1: Unit test verifies opening a pre-existing v1 `state.db` (without `plan_project_slug` / `plan_issue_links`) upgrades in place and backfills existing `doc_json` bindings and tab issue links.
-- [ ] A-012 R3: Integration test with `-race` and pinned `hexomuxd` verifies `riff.SpawnGrid` in checkout and worktree modes stamps `plan_issue_key` in `state.db`, returns `/workspace/{ws}/{tab_id}#{sfc_id}`, and cleans up terminals on commit failure.
-- [ ] A-013 R5: Integration test with `-race` and pinned `hexomuxd` (no tmux server) covers `xk-grid plan bind` -> `tick` dispatch spawning a worker terminal in `hexomuxd` and stamping `plan_issue_key` + canonical URL comment -> `unbind`.
-- [ ] A-014 R6: HTTP integration test with `-race` and pinned `hexomuxd` (no tmux server) covers Grid `/api/plans/{id}/bind`, `/api/plans/{id}` (with stuck-pane tail), and `/api/plans/{id}/issues/{key}/chart` (create + focus dedupe).
-- [ ] A-015 R7: Frontend Vitest tests cover Grid tab navigation (`/workspace/$workspace/$tab` + `#sfc_id` hash) and Grid workspace bind picker on `PlanPage`/`IssueInspector`/`PlanClearQueueDrawer`/`PlanOperatorPane`.
+- [x] A-011 R1: Unit test verifies opening a pre-existing v1 `state.db` (without `plan_project_slug` / `plan_issue_links`) upgrades in place and backfills existing `doc_json` bindings and tab issue links.
+- [x] A-012 R3: Integration test with `-race` and pinned `hexomuxd` verifies `riff.SpawnGrid` in checkout and worktree modes stamps `plan_issue_key` in `state.db`, returns `/workspace/{ws}/{tab_id}#{sfc_id}`, and cleans up terminals on commit failure.
+- [x] A-013 R5: Integration test with `-race` and pinned `hexomuxd` (no tmux server) covers `xk-grid plan bind` -> `tick` dispatch spawning a worker terminal in `hexomuxd` and stamping `plan_issue_key` + canonical URL comment -> `unbind`.
+- [x] A-014 R6: HTTP integration test with `-race` and pinned `hexomuxd` (no tmux server) covers Grid `/api/plans/{id}/bind`, `/api/plans/{id}` (with stuck-pane tail), and `/api/plans/{id}/issues/{key}/chart` (create + focus dedupe).
+- [x] A-015 R7: Frontend Vitest tests cover Grid tab navigation (`/workspace/$workspace/$tab` + `#sfc_id` hash) and Grid workspace bind picker on `PlanPage`/`IssueInspector`/`PlanClearQueueDrawer`/`PlanOperatorPane`.
 
 ### Edge Cases & Error Handling
 
-- [ ] A-016 R2: Offline `hexomuxd` during `CaptureTerminalTail` or `GET /api/plans/{id}` omits `pane_tail` and degrades gracefully without failing the HTTP request.
-- [ ] A-017 R5: Attempting to bind a plan to a protected workspace (e.g. `_operator`) or specifying an invalid `issueKey` fails cleanly with validation/403 error and leaves `state.db` unchanged.
-- [ ] A-018 R6: `plan_issue_links` rows cascade-delete when a workspace is deleted and are cleaned up atomically when a tab or surface is closed.
+- [x] A-016 R2: Offline `hexomuxd` during `CaptureTerminalTail` or `GET /api/plans/{id}` omits `pane_tail` and degrades gracefully without failing the HTTP request.
+- [x] A-017 R5: Attempting to bind a plan to a protected workspace (e.g. `_operator`) or specifying an invalid `issueKey` fails cleanly with validation/403 error and leaves `state.db` unchanged.
+- [x] A-018 R6: `plan_issue_links` rows cascade-delete when a workspace is deleted and are cleaned up atomically when a tab or surface is closed.
 
 ### Code Quality
 
-- [ ] A-019 Pattern consistency: New Go and TypeScript code follows surrounding conventions (named closed sets where applicable, parameterized SQL `?`, context-bounded `exec.CommandContext`, TypeScript type narrowing without unsafe `as` casts).
-- [ ] A-020 No unnecessary duplication: Reuses existing `tabaddr.FormatCanonicalGridURL`, `gridstore.Service`, `hexomux.Client`, `validate.ValidateIssueKey`, and a single shared frontend `resolvePlanTabNavigation` helper.
-- [ ] A-021 Disjoint file ownership: Diff touches zero files outside SHL-128's backend/Plan-UI scope (no logo/icon assets, no `router.tsx` route deletion, no `QuakeTerminal`, no `cmd/xk/serve.go`, no `internal/operatorloop/`, no `internal/autopilot/`).
-- [ ] A-022 Lint and test verification: Go `-race` tests (with pinned `hexomuxd`), frontend Vitest tests, TypeScript check, and `just lint` pass cleanly.
+- [x] A-019 Pattern consistency: New Go and TypeScript code follows surrounding conventions (named closed sets where applicable, parameterized SQL `?`, context-bounded `exec.CommandContext`, TypeScript type narrowing without unsafe `as` casts).
+- [x] A-020 No unnecessary duplication: Reuses existing `tabaddr.FormatCanonicalGridURL`, `gridstore.Service`, `hexomux.Client`, `validate.ValidateIssueKey`, and a single shared frontend `resolvePlanTabNavigation` helper.
+- [x] A-021 Disjoint file ownership: Diff touches zero files outside SHL-128's backend/Plan-UI scope (no logo/icon assets, no `router.tsx` route deletion, no `QuakeTerminal`, no `cmd/xk/serve.go`, no `internal/operatorloop/`, no `internal/autopilot/`).
+- [x] A-022 Lint and test verification: Go `-race` tests (with pinned `hexomuxd`), frontend Vitest tests, TypeScript check, and `just lint` pass cleanly.
 
 ### Security
 
-- [ ] A-023 R1: All SQLite queries use parameterized `?` placeholders, all workspace/tab/surface/issue IDs are validated (`ValidateWorkspaceSlug`, `ValidateID`, `validate.ValidateIssueKey`) before DB/subprocess use, and all subprocess calls (`wt`, `git`, `hexomuxd`) use `exec.CommandContext` with explicit argument slices and timeouts (Constitution §I).
+- [x] A-023 R1: All SQLite queries use parameterized `?` placeholders, all workspace/tab/surface/issue IDs are validated (`ValidateWorkspaceSlug`, `ValidateID`, `validate.ValidateIssueKey`) before DB/subprocess use, and all subprocess calls (`wt`, `git`, `hexomuxd`) use `exec.CommandContext` with explicit argument slices and timeouts (Constitution §I).
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `app/backend/cmd/xk/plan_policy.go:125` (`writePlanPolicy`) — legacy thin wrapper retained only for a single test call in `plan_policy_test.go:115` after `writePlanPolicyWithWorkspace` was introduced.
+
+## Deferred Findings
+
+- should-fix — `app/backend/internal/tabaddr/ref.go` / `app/backend/api/plans_view.go:594`, `api/plans_chart.go:158`, `cmd/xk/plan_clear_daemon.go:226`, `cmd/xk/plan_tick.go:411`, `internal/riff/grid.go:359` — five call sites duplicate the relative `"/workspace/" + ws + "/" + tabID + "#" + sfcID` fallback around `tabaddr.FormatCanonicalGridURL`; a shared helper in `internal/tabaddr` would consolidate it.
 
 ## Assumptions
 
