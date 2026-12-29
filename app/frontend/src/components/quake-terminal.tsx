@@ -171,8 +171,7 @@ function withoutStartPending(
  * tick-age stamp), the pin, and the collapse affordance — then the body: on
  * Terminal an embedded LIVE
  * terminal view of the operator window (a plain TerminalClient over the
- * shared /ws/terminals relay mux — the same mechanism a board pane uses,
- * registerFocus off so the BottomBar keeps its target, `transparent` on so
+ * shared /ws/terminals relay mux, `transparent` on so
  * the glass background shows through the cells); on Tasks the
  * `WatchedTasks` watchlist (the shared
  * `WatchedTable`, dense variant — a row click navigates through the router to
@@ -1160,7 +1159,6 @@ export function QuakeTerminal() {
             server={DAEMON_SERVER}
             wsRef={wsRef}
             focusRef={terminalFocusRef}
-            registerFocus={false}
             transparent
           />
         </div>

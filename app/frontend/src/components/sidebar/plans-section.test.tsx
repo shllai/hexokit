@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PlanRow } from "@/api/client";
+import type { ReconciledHost, ReconciledHostWorkspace } from "@/types/grid";
 import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
+import { type GridWorkspaceContextValue } from "@/contexts/grid-workspace-context";
 import { NewSheetProvider, useNewSheet } from "@/contexts/new-sheet-context";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { ToastProvider } from "@/components/toast";
@@ -14,6 +16,8 @@ import { PlansSection } from "./plans-section";
 stubMatchMedia();
 
 const mockBindPlan = vi.fn();
+const mockFetchGridHost = vi.fn();
+const mockGridContext = vi.hoisted(() => ({ current: null as GridWorkspaceContextValue | null }));
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
@@ -22,6 +26,43 @@ vi.mock("@/api/client", async (importOriginal) => {
     bindPlan: (...args: unknown[]) => mockBindPlan(...args),
   };
 });
+
+vi.mock("@/api/grid-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/api/grid-client")>();
+  return {
+    ...actual,
+    fetchGridHost: (...args: unknown[]) => mockFetchGridHost(...args),
+  };
+});
+
+vi.mock("@/contexts/grid-workspace-context", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/contexts/grid-workspace-context")>();
+  return {
+    ...actual,
+    useOptionalGridWorkspace: () => mockGridContext.current,
+  };
+});
+
+function makeGridWorkspace(slug: string, protectedWs = false): ReconciledHostWorkspace {
+  return {
+    id: `ws-${slug}`,
+    slug,
+    name: slug,
+    mux_id: slug,
+    protected: protectedWs,
+    store_state: "ok",
+    tab_count: 1,
+    mux_running: true,
+  };
+}
+
+function makeGridHost(workspaces: ReconciledHostWorkspace[]): ReconciledHost {
+  return {
+    store_state: "ok",
+    host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+    workspaces,
+  };
+}
 
 function makePlanQueue(plans: PlanRow[], configured = true): PlanQueueState {
   return {
@@ -74,20 +115,26 @@ function renderPlansSection({
   plans,
   configured = true,
   activePlanId = null,
-  servers = [
-    { name: "rk-daemon", sessionCount: 1 },
-    { name: "hexokit", sessionCount: 2 },
-    { name: "sandbox", sessionCount: 1 },
-  ],
+  servers = [],
+  gridHostData = makeGridHost([
+    makeGridWorkspace("rk-daemon", true),
+    makeGridWorkspace("_operator", true),
+    makeGridWorkspace("hexokit", false),
+    makeGridWorkspace("sandbox", false),
+  ]),
 }: {
   plans: PlanRow[];
   configured?: boolean;
   activePlanId?: string | null;
   servers?: { name: string; sessionCount: number }[];
+  gridHostData?: ReconciledHost | null;
 }) {
   const onOpenPlan = vi.fn();
   const onOpenPlanQueue = vi.fn();
   const onOpenWorkspace = vi.fn();
+  mockGridContext.current = gridHostData
+    ? ({ hostData: gridHostData } as unknown as GridWorkspaceContextValue)
+    : null;
   const result = render(
     <ToastProvider>
       <NewSheetProvider>
@@ -126,6 +173,12 @@ function hoverPlanRow(slug: string) {
 beforeEach(() => {
   localStorage.clear();
   mockBindPlan.mockReset();
+  mockFetchGridHost.mockReset().mockResolvedValue(
+    makeGridHost([
+      makeGridWorkspace("rk-daemon", true),
+      makeGridWorkspace("alpha-grid", false),
+    ]),
+  );
   capturedNewSheetReq = null;
   resetFlyoutWarmState();
   stubMatchMedia();
@@ -532,6 +585,30 @@ describe("PlansSection", () => {
     cleanup();
     renderPlansSection({ plans: [], configured: true });
     expect(screen.getByTestId("sidebar-plans-empty")).toHaveTextContent("No active plans");
+  });
+
+  it("falls back to fetchGridHost when GridWorkspaceContext hostData is absent and ignores tmux SessionContext.servers", async () => {
+    mockBindPlan.mockResolvedValueOnce({
+      workspace: "alpha-grid",
+      slug_id: "9a4f12e01234",
+      name: "Fallback Plan",
+      previous: "",
+    });
+    renderPlansSection({
+      plans: [{ slug_id: "9a4f12e01234", name: "Fallback Plan", workspaces: [] }],
+      servers: [{ name: "legacy-tmux-only", sessionCount: 1 }],
+      gridHostData: null,
+    });
+
+    await waitFor(() => expect(mockFetchGridHost).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId("sidebar-plan-bind-9a4f12e01234"));
+    const popover = screen.getByTestId("sidebar-plan-bind-popover-9a4f12e01234");
+    expect(within(popover).queryByText(/legacy-tmux-only/)).toBeNull();
+    expect(within(popover).queryByText(/rk-daemon/)).toBeNull();
+
+    const bindAlpha = within(popover).getByRole("button", { name: "Bind existing: alpha-grid" });
+    fireEvent.click(bindAlpha);
+    expect(mockBindPlan).toHaveBeenCalledWith("9a4f12e01234", "alpha-grid");
   });
 
   it("renders non-fatal stale rate-limited indicator while keeping plan name, counts, and Needs You pill intact", () => {

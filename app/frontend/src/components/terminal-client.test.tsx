@@ -7,8 +7,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { SearchAddon } from "@xterm/addon-search";
-import { ProgressAddon } from "@xterm/addon-progress";
 import {
   TerminalClient,
   SCROLLBACK_DESKTOP,
@@ -19,7 +17,6 @@ import {
 import { ToastProvider } from "@/components/toast";
 import { COARSE_POINTER_QUERY } from "@/hooks/use-coarse-pointer";
 import type { OpenStreamOpts, RelayStream } from "@/lib/relay-mux";
-import { notifyFirstWrite } from "@/lib/window-transition";
 import {
   TERMINAL_LINK_EVENT,
   TERMINAL_LINK_HOVER_CLOSE_GRACE_MS,
@@ -28,14 +25,6 @@ import {
   isTerminalLinkOpenDetail,
   type TerminalLinkOpenDetail,
 } from "@/lib/terminal-links";
-
-// The switch-receipt seam is module-global; spy on it so the receipt-source
-// tests can assert WHICH terminal reports (the real function is a no-op here —
-// no switch is ever armed in this file).
-vi.mock("@/lib/window-transition", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@/lib/window-transition")>();
-  return { ...mod, notifyFirstWrite: vi.fn() };
-});
 
 // ---------------------------------------------------------------------------
 // RelayMux mock — the terminals-mux transport (change 260717-803u-relay-mux).
@@ -172,18 +161,6 @@ vi.mock("@xterm/addon-unicode-graphemes", () => ({
   }),
 }));
 
-vi.mock("@xterm/addon-search", () => ({
-  SearchAddon: vi.fn().mockImplementation(function () {
-    return { dispose: vi.fn(), findNext: vi.fn(), findPrevious: vi.fn() };
-  }),
-}));
-
-vi.mock("@xterm/addon-progress", () => ({
-  ProgressAddon: vi.fn().mockImplementation(function () {
-    return { dispose: vi.fn(), onChange: vi.fn() };
-  }),
-}));
-
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 
 vi.mock("@/hooks/use-file-upload", () => ({
@@ -207,7 +184,7 @@ function createWsRef(): React.MutableRefObject<WebSocket | null> {
   return { current: null };
 }
 
-function renderTerminalClient(scrollLocked = false) {
+function renderTerminalClient() {
   return render(
     <ChromeProvider>
       <FocusedTerminalProvider>
@@ -216,7 +193,6 @@ function renderTerminalClient(scrollLocked = false) {
           windowId="@0"
           server="default"
           wsRef={createWsRef()}
-          scrollLocked={scrollLocked}
         />
       </FocusedTerminalProvider>
     </ChromeProvider>,
@@ -265,12 +241,8 @@ describe("TerminalClient transparent variant", () => {
   });
 });
 
-describe("TerminalClient scroll-lock focus prevention", () => {
+describe("TerminalClient coarse-pointer contextmenu gate", () => {
   beforeEach(() => {
-    // Coarse pointer must MATCH: the suppression effects gate on the shared
-    // COARSE_POINTER_QUERY (a persisted lock rehydrated on a fine-pointer
-    // profile must not suppress — see the fine-pointer test below). Keyed off
-    // the imported constant so a query change cannot silently defeat the mock.
     vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
       matches: query === COARSE_POINTER_QUERY,
       media: query,
@@ -289,99 +261,8 @@ describe("TerminalClient scroll-lock focus prevention", () => {
     vi.restoreAllMocks();
   });
 
-  it("prevents focus via touchend preventDefault when scrollLocked is true", async () => {
-    const { container } = renderTerminalClient(true);
-
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    expect(terminalDiv).toBeTruthy();
-
-    const touchEnd = new TouchEvent("touchend", { bubbles: true, cancelable: true });
-    const preventSpy = vi.spyOn(touchEnd, "preventDefault");
-
-    act(() => {
-      terminalDiv!.dispatchEvent(touchEnd);
-    });
-
-    expect(preventSpy).toHaveBeenCalled();
-  });
-
-  it("does not prevent touchend when scrollLocked is false", async () => {
-    const { container } = renderTerminalClient(false);
-
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    expect(terminalDiv).toBeTruthy();
-
-    const touchEnd = new TouchEvent("touchend", { bubbles: true, cancelable: true });
-    const preventSpy = vi.spyOn(touchEnd, "preventDefault");
-
-    act(() => {
-      terminalDiv!.dispatchEvent(touchEnd);
-    });
-
-    expect(preventSpy).not.toHaveBeenCalled();
-  });
-
-  // The capture-phase suppressors must beat xterm's own element-level
-  // listeners (contextmenu → rightClickHandler focuses the helper textarea;
-  // mousedown → terminal.focus()). The child-level listener stands in for
-  // xterm's: if it never fires and the event is defaultPrevented, xterm's
-  // can't have run either.
-  it.each(["contextmenu", "mousedown"] as const)(
-    "suppresses %s in the capture phase before child listeners when locked",
-    async (type) => {
-      const { container } = renderTerminalClient(true);
-      await act(async () => {});
-
-      const terminalDiv = container.querySelector("[role='application']");
-      expect(terminalDiv).toBeTruthy();
-      const child = document.createElement("div");
-      terminalDiv!.appendChild(child);
-      const childListener = vi.fn();
-      child.addEventListener(type, childListener);
-
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true });
-      act(() => {
-        child.dispatchEvent(event);
-      });
-
-      expect(childListener).not.toHaveBeenCalled();
-      expect(event.defaultPrevented).toBe(true);
-    },
-  );
-
-  // The deliberate tap's focus path: mousedown stays lock-gated, so unlocked
-  // it must reach xterm's handlers unsuppressed (xterm's mousedown →
-  // terminal.focus() → keyboard opens). Gating it always-on would kill
-  // tap-to-focus on touch.
-  it("lets mousedown through to child listeners when unlocked", async () => {
-    const { container } = renderTerminalClient(false);
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    const child = document.createElement("div");
-    terminalDiv!.appendChild(child);
-    const childListener = vi.fn();
-    child.addEventListener("mousedown", childListener);
-
-    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    act(() => {
-      child.dispatchEvent(event);
-    });
-
-    expect(childListener).toHaveBeenCalled();
-  });
-
-  // Long-press → contextmenu is never a deliberate focus request on touch
-  // (right-click has no touch meaning), so its capture-phase suppression is
-  // ALWAYS on for coarse pointers — the scroll-lock state is irrelevant. This
-  // is the unlocked-terminal phantom-keyboard gate: WebKit's long-press
-  // recognizer can fire contextmenu during a slow scroll-drag.
-  it("suppresses contextmenu in the capture phase even when unlocked", async () => {
-    const { container } = renderTerminalClient(false);
+  it("suppresses contextmenu in the capture phase on coarse pointers", async () => {
+    const { container } = renderTerminalClient();
     await act(async () => {});
 
     const terminalDiv = container.querySelector("[role='application']");
@@ -400,77 +281,7 @@ describe("TerminalClient scroll-lock focus prevention", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("blurs a focus landing inside .xterm while locked (backstop)", async () => {
-    const { container } = renderTerminalClient(true);
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    const xtermEl = document.createElement("div");
-    xtermEl.className = "xterm";
-    const textarea = document.createElement("textarea");
-    xtermEl.appendChild(textarea);
-    terminalDiv!.appendChild(xtermEl);
-
-    act(() => {
-      textarea.focus();
-    });
-
-    expect(document.activeElement).not.toBe(textarea);
-  });
-
-  it("does not blur xterm focus when unlocked", async () => {
-    const { container } = renderTerminalClient(false);
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    const xtermEl = document.createElement("div");
-    xtermEl.className = "xterm";
-    const textarea = document.createElement("textarea");
-    xtermEl.appendChild(textarea);
-    terminalDiv!.appendChild(xtermEl);
-
-    act(() => {
-      textarea.focus();
-    });
-
-    expect(document.activeElement).toBe(textarea);
-  });
-
-  it("does not suppress on a fine pointer even when locked (persisted-lock rehydration)", async () => {
-    // A persisted lock rehydrated on a fine-pointer profile must leave the
-    // terminal fully interactive — the unlock chip only renders on coarse.
-    vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })));
-    const { container } = renderTerminalClient(true);
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    const child = document.createElement("div");
-    terminalDiv!.appendChild(child);
-    const childListener = vi.fn();
-    child.addEventListener("mousedown", childListener);
-
-    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    act(() => {
-      child.dispatchEvent(event);
-    });
-
-    expect(childListener).toHaveBeenCalled();
-    expect(event.defaultPrevented).toBe(false);
-  });
-
   it("lets contextmenu through on a fine pointer (the always-on gate is coarse-only)", async () => {
-    // The unconditional contextmenu suppression evaluates the coarse query PER
-    // EVENT — a fine-pointer profile (desktop mouse right-click) must keep its
-    // native context-menu path in every lock state.
     vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
@@ -481,7 +292,7 @@ describe("TerminalClient scroll-lock focus prevention", () => {
       removeListener: vi.fn(),
       dispatchEvent: vi.fn(),
     })));
-    const { container } = renderTerminalClient(false);
+    const { container } = renderTerminalClient();
     await act(async () => {});
 
     const terminalDiv = container.querySelector("[role='application']");
@@ -496,25 +307,6 @@ describe("TerminalClient scroll-lock focus prevention", () => {
     });
 
     expect(childListener).toHaveBeenCalled();
-    // No defaultPrevented assertion: the container's React onContextMenu
-    // preventDefaults at bubble phase in every state (it suppresses the
-    // browser's native menu over the terminal) — the capture-phase gate is
-    // proven by the child listener firing at all.
-  });
-
-  it("does not blur focus outside .xterm while locked", async () => {
-    const { container } = renderTerminalClient(true);
-    await act(async () => {});
-
-    const terminalDiv = container.querySelector("[role='application']");
-    const plain = document.createElement("textarea");
-    terminalDiv!.appendChild(plain);
-
-    act(() => {
-      plain.focus();
-    });
-
-    expect(document.activeElement).toBe(plain);
   });
 });
 
@@ -613,7 +405,7 @@ function stubConnectionEnv() {
 
 describe("TerminalClient deferred reset (reset at first write, not receipt)", () => {
   async function mountAndGetStream(): Promise<MockStream> {
-    renderTerminalClient(false);
+    renderTerminalClient();
     // Init is async (font-load await + state update + connect effect). Flush
     // microtasks until the stream has been opened.
     await act(async () => {});
@@ -818,8 +610,6 @@ describe("TerminalClient connection identity — (server, owning session), not w
     sessionName: string;
     windowId: string;
     server?: string;
-    onSessionNotFound?: () => void;
-    clearOnRide?: boolean;
   };
 
   /** Rerenderable harness so tests can change session/window/server props. */
@@ -833,9 +623,6 @@ describe("TerminalClient connection identity — (server, owning session), not w
             windowId={p.windowId}
             server={p.server ?? "default"}
             wsRef={wsRef}
-            onSessionNotFound={p.onSessionNotFound}
-            clearOnRide={p.clearOnRide}
-            scrollLocked={false}
           />
         </FocusedTerminalProvider>
       </ChromeProvider>
@@ -879,18 +666,13 @@ describe("TerminalClient connection identity — (server, owning session), not w
 
     // Same-session window switch: tmux select-window moves the attached PTY in
     // place — the stream must survive.
-    view.rerender(renderAt({ sessionName: "sess", windowId: "@1", clearOnRide: true }));
+    view.rerender(renderAt({ sessionName: "sess", windowId: "@1" }));
     await act(async () => {});
 
     expect(st1.closeSpy).not.toHaveBeenCalled();
     expect(MockStream.instances.length).toBe(instanceCount);
     expect(term.reset).toHaveBeenCalledTimes(1); // no new reset — scrollback survives
 
-    // M1: the ride must push the NEW windowId into the live stream so a later
-    // socket-level reconnect re-opens @1, not the stale @0 (which the server
-    // would SelectWindowInSession, yanking the pane back). This is the
-    // client-side half of M1; relay-mux.test.ts covers the mux re-issuing open
-    // with the updated windowId.
     expect(st1.setWindowIdSpy).toHaveBeenCalledWith("@1");
     expect(st1.opts.windowId).toBe("@1");
 
@@ -903,147 +685,7 @@ describe("TerminalClient connection identity — (server, owning session), not w
     expectWritten(term, "more");
   });
 
-  it("a same-session ride arms a deferred buffer CLEAR — run once, before the first post-switch chunk (immediate path)", async () => {
-    const { view, renderAt } = createHarness({ sessionName: "sess", windowId: "@0" });
-    await flushInit();
-    const st1 = lastStream();
-    const term = terminalSpies();
-
-    act(() => {
-      st1.emitOpened();
-      st1.emitData("@0-scrollback"); // consume the deferred reset
-    });
-    expect(term.reset).toHaveBeenCalledTimes(1);
-    // Cross a frame boundary so the immediate-write flood guard resets.
-    act(() => {
-      runRafCallbacks();
-    });
-
-    // Same-session switch: rides the live stream and arms the deferred clear.
-    view.rerender(renderAt({ sessionName: "sess", windowId: "@1", clearOnRide: true }));
-    await act(async () => {});
-    expect(st1.setWindowIdSpy).toHaveBeenCalledWith("@1");
-    expect(term.clear).not.toHaveBeenCalled(); // armed, not yet fired
-
-    // The first inbound chunk after the switch (small → immediate path) runs
-    // the clear in the same tick, BEFORE the write — never reset() on a ride.
-    act(() => {
-      st1.emitData("r");
-    });
-    expect(term.clear).toHaveBeenCalledTimes(1);
-    expect(term.clear.mock.invocationCallOrder[0]).toBeLessThan(
-      writeOrderOf(term, "r"),
-    );
-    expect(term.reset).toHaveBeenCalledTimes(1); // no reset on a ride
-  });
-
-  it("the ride's deferred clear runs inside the flush before the write (coalesced path), exactly once", async () => {
-    const { view, renderAt } = createHarness({ sessionName: "sess", windowId: "@0" });
-    await flushInit();
-    const st1 = lastStream();
-    const term = terminalSpies();
-
-    act(() => {
-      st1.emitOpened();
-      st1.emitData("@0-scrollback");
-    });
-    act(() => {
-      runRafCallbacks();
-    });
-
-    view.rerender(renderAt({ sessionName: "sess", windowId: "@1", clearOnRide: true }));
-    await act(async () => {});
-
-    // A large redraw chunk (> IMMEDIATE_WRITE_MAX_BYTES) coalesces: no clear
-    // and no write at receipt time…
-    const redraw = new Uint8Array(4096).fill(120);
-    term.write.mockClear();
-    act(() => {
-      st1.emitData(redraw);
-    });
-    expect(term.clear).not.toHaveBeenCalled();
-    expect(term.write).not.toHaveBeenCalled();
-
-    // …the clear runs at the top of the flush (same frame as the write).
-    act(() => {
-      runRafCallbacks();
-    });
-    expect(term.clear).toHaveBeenCalledTimes(1);
-    expect(term.clear.mock.invocationCallOrder[0]).toBeLessThan(
-      writeOrderOf(term, redraw),
-    );
-    expect(term.reset).toHaveBeenCalledTimes(1);
-
-    // Exactly once: later chunks never re-clear.
-    act(() => {
-      runRafCallbacks();
-      st1.emitData("tail");
-    });
-    expect(term.clear).toHaveBeenCalledTimes(1);
-  });
-
-  it("a stream re-open before the first post-switch chunk supersedes the pending clear — the deferred reset runs instead", async () => {
-    const { view, renderAt } = createHarness({ sessionName: "sess", windowId: "@0" });
-    await flushInit();
-    const st1 = lastStream();
-    const term = terminalSpies();
-
-    act(() => {
-      st1.emitOpened();
-      st1.emitData("@0-scrollback");
-    });
-    act(() => {
-      runRafCallbacks();
-    });
-
-    // Ride to @1 (arms the clear), then a socket drop re-opens the stream
-    // before any chunk arrives — onOpened arms the deferred reset and drops
-    // the pending clear.
-    view.rerender(renderAt({ sessionName: "sess", windowId: "@1", clearOnRide: true }));
-    await act(async () => {});
-    act(() => {
-      st1.emitOpened();
-    });
-
-    act(() => {
-      st1.emitData("redraw");
-    });
-    expect(term.reset).toHaveBeenCalledTimes(2); // the re-open's reset fired
-    expect(term.clear).not.toHaveBeenCalled(); // the ride's clear was dropped
-    expect(term.reset.mock.invocationCallOrder[1]).toBeLessThan(
-      writeOrderOf(term, "redraw"),
-    );
-  });
-
-  it("does NOT arm the clear on a tmux-driven ride (clearOnRide false) — the attached client already redrew, so the next chunk must not wipe it", async () => {
-    const { view, renderAt } = createHarness({ sessionName: "sess", windowId: "@0" });
-    await flushInit();
-    const st1 = lastStream();
-    const term = terminalSpies();
-
-    act(() => {
-      st1.emitOpened();
-      st1.emitData("@0-scrollback");
-    });
-    act(() => {
-      runRafCallbacks();
-    });
-
-    // The URL followed a tmux select-window (SSE writeback): no pending click
-    // intent, so the route passes no clearOnRide.
-    view.rerender(renderAt({ sessionName: "sess", windowId: "@1" }));
-    await act(async () => {});
-    expect(st1.setWindowIdSpy).toHaveBeenCalledWith("@1");
-
-    act(() => {
-      st1.emitData("r");
-    });
-    expect(term.clear).not.toHaveBeenCalled();
-    expect(term.reset).toHaveBeenCalledTimes(1);
-    expectWritten(term, "r");
-  });
-
-  it("does NOT arm the clear while the connection is unresolved — the windowId change reconnects instead", async () => {
+  it("does NOT clear while the connection is unresolved — the windowId change reconnects instead", async () => {
     const { view, renderAt } = createHarness({ sessionName: "", windowId: "@0" });
     await flushInit();
     const st1 = lastStream();
@@ -1227,28 +869,23 @@ describe("TerminalClient connection identity — (server, owning session), not w
     expect(lastStream()).not.toBe(st1);
   });
 
-  it('restores the 4004 redirect after an external kill — resolved → "" probe stream closes 4004 and onSessionNotFound fires', async () => {
-    const onSessionNotFound = vi.fn();
+  it('stops on 4004 after resolved → "" probe stream closes 4004', async () => {
     const { view, renderAt } = createHarness({
       sessionName: "sess",
       windowId: "@0",
-      onSessionNotFound,
     });
     await flushInit();
     const instanceCount = MockStream.instances.length;
 
-    view.rerender(renderAt({ sessionName: "", windowId: "@0", onSessionNotFound }));
+    view.rerender(renderAt({ sessionName: "", windowId: "@0" }));
     await act(async () => {});
     expect(MockStream.instances.length).toBe(instanceCount + 1);
     const probe = lastStream();
 
-    // The probe finds the window gone: the mux delivers a per-stream `closed`
-    // 4004, and the redirect path must fire (no reconnect loop, no wedged route).
     act(() => {
       probe.emitClosed(4004, "Window not found");
     });
-    expect(onSessionNotFound).toHaveBeenCalledTimes(1);
-    // 4004 is a terminal stream close — no new stream opens.
+    expect(terminalSpies().write).toHaveBeenCalledWith("\r\n\x1b[91m[tab not found]\x1b[0m\r\n");
     expect(MockStream.instances.length).toBe(instanceCount + 1);
   });
 
@@ -1303,12 +940,10 @@ describe("TerminalClient connection identity — (server, owning session), not w
     expect(MockStream.instances.length).toBe(instanceCount + 1);
   });
 
-  it("a non-4004 probe that finds the window gone 4004s → onSessionNotFound (S1)", async () => {
-    const onSessionNotFound = vi.fn();
+  it("a non-4004 probe that finds the window gone 4004s terminally (S1)", async () => {
     const { view, renderAt } = createHarness({
       sessionName: "sess",
       windowId: "@0",
-      onSessionNotFound,
     });
     void view;
     await flushInit();
@@ -1321,13 +956,11 @@ describe("TerminalClient connection identity — (server, owning session), not w
     expect(MockStream.instances.length).toBe(instanceCount + 1);
     const probe = lastStream();
 
-    // The probe finds the window genuinely gone: the mux 4004s it, and the
-    // redirect fires (no wedged route).
     act(() => {
       probe.emitClosed(4004, "Window not found");
     });
-    expect(onSessionNotFound).toHaveBeenCalledTimes(1);
-    expect(MockStream.instances.length).toBe(instanceCount + 1); // no further re-open
+    expect(terminalSpies().write).toHaveBeenCalledWith("\r\n\x1b[91m[tab not found]\x1b[0m\r\n");
+    expect(MockStream.instances.length).toBe(instanceCount + 1);
   });
 });
 
@@ -1357,7 +990,7 @@ describe("TerminalClient Unicode width init", () => {
   });
 
   it("loads UnicodeGraphemesAddon and activates 15-graphemes before WebGL", async () => {
-    renderTerminalClient(false);
+    renderTerminalClient();
 
     await waitFor(() => {
       expect(vi.mocked(UnicodeGraphemesAddon)).toHaveBeenCalled();
@@ -1378,11 +1011,7 @@ describe("TerminalClient Unicode width init", () => {
   });
 });
 
-describe("TerminalClient scrollback default split + explicit override", () => {
-  // The scrollback option is the export transcript's ceiling: absent prop →
-  // device split (SCROLLBACK_DESKTOP / SCROLLBACK_MOBILE by the narrow-width-
-  // OR-coarse rule, resolved at Terminal construction); an explicit prop
-  // (boards pin 1000) always wins.
+describe("TerminalClient scrollback default split", () => {
   function stubViewport(mobile: boolean) {
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
       matches: mobile,
@@ -1396,7 +1025,7 @@ describe("TerminalClient scrollback default split + explicit override", () => {
     }));
   }
 
-  function renderWithScrollback(scrollback?: number) {
+  function renderDefaultScrollback() {
     return render(
       <ChromeProvider>
         <FocusedTerminalProvider>
@@ -1405,7 +1034,6 @@ describe("TerminalClient scrollback default split + explicit override", () => {
             windowId="@0"
             server="default"
             wsRef={createWsRef()}
-            scrollback={scrollback}
           />
         </FocusedTerminalProvider>
       </ChromeProvider>,
@@ -1425,9 +1053,9 @@ describe("TerminalClient scrollback default split + explicit override", () => {
     vi.restoreAllMocks();
   });
 
-  it("defaults to SCROLLBACK_DESKTOP on a desktop viewport when the prop is absent", async () => {
+  it("defaults to SCROLLBACK_DESKTOP on a desktop viewport", async () => {
     stubViewport(false);
-    renderWithScrollback(undefined);
+    renderDefaultScrollback();
 
     await waitFor(() => {
       expect(vi.mocked(Terminal)).toHaveBeenCalled();
@@ -1437,9 +1065,9 @@ describe("TerminalClient scrollback default split + explicit override", () => {
     expect(ctorArgs?.scrollback).toBe(SCROLLBACK_DESKTOP);
   });
 
-  it("defaults to SCROLLBACK_MOBILE on a mobile viewport when the prop is absent", async () => {
+  it("defaults to SCROLLBACK_MOBILE on a mobile viewport", async () => {
     stubViewport(true);
-    renderWithScrollback(undefined);
+    renderDefaultScrollback();
 
     await waitFor(() => {
       expect(vi.mocked(Terminal)).toHaveBeenCalled();
@@ -1447,18 +1075,6 @@ describe("TerminalClient scrollback default split + explicit override", () => {
 
     const ctorArgs = vi.mocked(Terminal).mock.calls[0]?.[0];
     expect(ctorArgs?.scrollback).toBe(SCROLLBACK_MOBILE);
-  });
-
-  it("uses the explicit prop value over the device default", async () => {
-    stubViewport(false);
-    renderWithScrollback(1000);
-
-    await waitFor(() => {
-      expect(vi.mocked(Terminal)).toHaveBeenCalled();
-    });
-
-    const ctorArgs = vi.mocked(Terminal).mock.calls[0]?.[0];
-    expect(ctorArgs?.scrollback).toBe(1000);
   });
 });
 
@@ -1492,7 +1108,7 @@ describe("TerminalClient Option-as-Meta keyboard init", () => {
   });
 
   it("constructs the Terminal with macOptionIsMeta enabled", async () => {
-    renderTerminalClient(false);
+    renderTerminalClient();
 
     await waitFor(() => {
       expect(vi.mocked(Terminal)).toHaveBeenCalled();
@@ -1532,7 +1148,7 @@ describe("TerminalClient clickable links (WebLinksAddon handler)", () => {
   });
 
   it("constructs WebLinksAddon with a handler that opens the URI via window.open", async () => {
-    renderTerminalClient(false);
+    renderTerminalClient();
 
     await waitFor(() => {
       expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled();
@@ -1584,7 +1200,7 @@ describe("TerminalClient OSC 8 hyperlinks (Terminal linkHandler)", () => {
   });
 
   it("constructs Terminal with a linkHandler that opens the URI via window.open", async () => {
-    renderTerminalClient(false);
+    renderTerminalClient();
 
     await waitFor(() => {
       expect(vi.mocked(Terminal)).toHaveBeenCalled();
@@ -1608,7 +1224,7 @@ describe("TerminalClient OSC 8 hyperlinks (Terminal linkHandler)", () => {
   });
 
   it("routes the OSC 8 and WebLinks paths through the same opener", async () => {
-    renderTerminalClient(false);
+    renderTerminalClient();
 
     await waitFor(() => {
       expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled();
@@ -1674,7 +1290,7 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
   });
 
   it("swallows plain left-click on hovered links in capture phase and dispatches internal mode once", async () => {
-    const { container } = renderTerminalClient(false);
+    const { container } = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());
 
     const addonOpts = vi.mocked(WebLinksAddon).mock.calls[0]?.[1];
@@ -1719,7 +1335,7 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
   });
 
   it("dispatches external mode on modifier-click (Ctrl on non-mac, Cmd on mac) while swallowing mouse events", async () => {
-    const { container } = renderTerminalClient(false);
+    const { container } = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());
 
     const addonOpts = vi.mocked(WebLinksAddon).mock.calls[0]?.[1];
@@ -1763,7 +1379,7 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
   });
 
   it("cancels link open when pointer drags more than 5px, and passes Shift+Click / non-link clicks to tmux", async () => {
-    const { container } = renderTerminalClient(false);
+    const { container } = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());
 
     const addonOpts = vi.mocked(WebLinksAddon).mock.calls[0]?.[1];
@@ -1809,7 +1425,7 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
   });
 
   it("shows the adaptive Option-A hover card after delay, bridges hover, and dismisses on wheel/Escape", async () => {
-    const { container, queryByTestId, getByTestId } = renderTerminalClient(false);
+    const { container, queryByTestId, getByTestId } = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(Terminal)).toHaveBeenCalled());
     vi.useFakeTimers();
 
@@ -1911,7 +1527,7 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
 
   it("opens the M2 docked mobile link bar on coarse-pointer tap instead of desktop hover card or immediate open", async () => {
     stubPointer(true);
-    const { container, queryByTestId, getByTestId } = renderTerminalClient(false);
+    const { container, queryByTestId, getByTestId } = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());
 
     const addonOpts = vi.mocked(WebLinksAddon).mock.calls[0]?.[1];
@@ -1953,7 +1569,7 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
   });
 
   it("registers the file-path link provider after WebLinksAddon, disposes it on unmount, and dispatches file links on click and mobile tap", async () => {
-    const { container, unmount, queryByTestId, getByTestId } = renderTerminalClient(false);
+    const { container, unmount, queryByTestId, getByTestId } = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());
 
     const termInstance = vi.mocked(Terminal).mock.results[0]?.value as {
@@ -2134,7 +1750,6 @@ describe("TerminalClient terminal-font change syncs the grid to tmux", () => {
             windowId="@0"
             server="default"
             wsRef={createWsRef()}
-            scrollLocked={false}
           />
           <FontStepper />
         </FocusedTerminalProvider>
@@ -2182,103 +1797,6 @@ describe("TerminalClient terminal-font change syncs the grid to tmux", () => {
     expect(fit.mock.calls.length).toBeGreaterThan(fitCallsBefore);
     expect(st.resize.mock.calls.length).toBe(resizesBefore + 1);
     expect(st.resize.mock.calls[st.resize.mock.calls.length - 1]).toEqual([80, 24]);
-  });
-});
-
-describe("TerminalClient addon scaffold (search/serialize/progress)", () => {
-  // The three addons are pre-landed passively for downstream consumers: the
-  // addons load on every terminal, but nothing invokes search/serialize and
-  // nothing renders progress. What IS this change's contract: they load
-  // without error alongside the existing addons, the imperative-ref seams
-  // fill/clear on the focusRef lifecycle, and the progress addon's
-  // { state, value } payload is adapted to the two-arg callback prop.
-  beforeEach(() => {
-    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({
-      matches: false,
-      media: "",
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    MockStream.instances = [];
-    mockRelayMux.openStream.mockClear();
-    vi.mocked(Terminal).mockClear();
-    vi.mocked(SearchAddon).mockClear();
-    vi.mocked(ProgressAddon).mockClear();
-    vi.mocked(UnicodeGraphemesAddon).mockClear();
-    vi.mocked(WebglAddon).mockClear();
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  function renderWithSeams(onProgressChange?: (state: number, value: number) => void) {
-    const searchAddonRef: React.MutableRefObject<SearchAddon | null> = { current: null };
-    const result = render(
-      <ChromeProvider>
-        <FocusedTerminalProvider>
-          <TerminalClient
-            sessionName="test-session"
-            windowId="@0"
-            server="default"
-            wsRef={createWsRef()}
-            searchAddonRef={searchAddonRef}
-            onProgressChange={onProgressChange}
-          />
-        </FocusedTerminalProvider>
-      </ChromeProvider>,
-    );
-    return { result, searchAddonRef };
-  }
-
-  it("loads search and progress addons without error alongside the existing ones", async () => {
-    renderTerminalClient(false);
-
-    await waitFor(() => {
-      expect(vi.mocked(SearchAddon)).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(ProgressAddon)).toHaveBeenCalledTimes(1);
-    });
-
-    const terminal = vi.mocked(Terminal).mock.results[0]?.value;
-    const loaded = terminal.loadAddon.mock.calls.map((c: unknown[]) => c[0]);
-    expect(loaded).toContain(vi.mocked(SearchAddon).mock.results[0]?.value);
-    expect(loaded).toContain(vi.mocked(ProgressAddon).mock.results[0]?.value);
-    // The existing addons still load — the scaffold adds, never reorders away.
-    expect(loaded).toContain(vi.mocked(UnicodeGraphemesAddon).mock.results[0]?.value);
-    expect(loaded).toContain(vi.mocked(WebglAddon).mock.results[0]?.value);
-  });
-
-  it("fills the search seam ref at init and clears it on unmount", async () => {
-    const { result, searchAddonRef } = renderWithSeams();
-
-    await waitFor(() => {
-      expect(searchAddonRef.current).toBe(vi.mocked(SearchAddon).mock.results[0]?.value);
-    });
-
-    result.unmount();
-    expect(searchAddonRef.current).toBeNull();
-  });
-
-  it("adapts the progress addon's { state, value } payload to the two-arg prop", async () => {
-    const onProgressChange = vi.fn();
-    renderWithSeams(onProgressChange);
-
-    await waitFor(() => {
-      expect(vi.mocked(ProgressAddon)).toHaveBeenCalledTimes(1);
-    });
-
-    const progress = vi.mocked(ProgressAddon).mock.results[0]?.value;
-    const changeCb = progress.onChange.mock.calls[0]?.[0];
-    expect(typeof changeCb).toBe("function");
-
-    changeCb({ state: 1, value: 42 });
-    expect(onProgressChange).toHaveBeenCalledWith(1, 42);
   });
 });
 
@@ -2370,67 +1888,6 @@ describe("TerminalClient ctrl-wheel/pinch font zoom (260823-cwvv R7)", () => {
   });
 });
 
-describe("TerminalClient switch-receipt source — exactly one terminal reports notifyFirstWrite", () => {
-  function renderWith(switchReceiptSource: boolean | undefined) {
-    return render(
-      <ChromeProvider>
-        <FocusedTerminalProvider>
-          <TerminalClient
-            sessionName="sess"
-            windowId="@0"
-            server="default"
-            wsRef={createWsRef()}
-            scrollLocked={false}
-            switchReceiptSource={switchReceiptSource}
-          />
-        </FocusedTerminalProvider>
-      </ChromeProvider>,
-    );
-  }
-
-  function lastStream(): MockStream {
-    expect(MockStream.instances.length).toBeGreaterThan(0);
-    return MockStream.instances[MockStream.instances.length - 1];
-  }
-
-  beforeEach(() => {
-    stubConnectionEnv();
-    vi.mocked(notifyFirstWrite).mockClear();
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-    vi.useRealTimers();
-  });
-
-  it("reports the receipt on each inbound frame when it is the route's receipt source", async () => {
-    renderWith(true);
-    await act(async () => {});
-    await act(async () => {});
-    const st = lastStream();
-    act(() => {
-      st.emitOpened();
-      st.emitData("ok");
-    });
-    expect(notifyFirstWrite).toHaveBeenCalledTimes(1);
-  });
-
-  it("never reports the receipt when it is not the receipt source (the default) — board panes, duplicate tty tiles, the quake terminal", async () => {
-    renderWith(undefined);
-    await act(async () => {});
-    await act(async () => {});
-    const st = lastStream();
-    act(() => {
-      st.emitOpened();
-      st.emitData("ok");
-      st.emitData("x".repeat(200));
-    });
-    expect(notifyFirstWrite).not.toHaveBeenCalled();
-  });
-});
-
 describe("TerminalClient WebGL fallback telemetry", () => {
   // The fallback is announced, not fixed: every fallback path warns on the
   // console with the greppable `rk: xterm WebGL` contract, and only the FIRST
@@ -2499,7 +1956,7 @@ describe("TerminalClient WebGL fallback telemetry", () => {
 
   it("a runtime context loss disposes the addon, records canvas, and warns once with server/window and the mounted count", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    renderTerminalClient(false);
+    renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebglAddon)).toHaveBeenCalledTimes(1));
     expect(window.__rkRenderer?.["@0"]).toBe("webgl");
 
@@ -2535,7 +1992,7 @@ describe("TerminalClient WebGL fallback telemetry", () => {
 
   it("outside a ToastProvider a context loss still warns and never throws", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const result = renderTerminalClient(false);
+    const result = renderTerminalClient();
     await waitFor(() => expect(vi.mocked(WebglAddon)).toHaveBeenCalledTimes(1));
 
     expect(() => act(() => lossCallback()())).not.toThrow();

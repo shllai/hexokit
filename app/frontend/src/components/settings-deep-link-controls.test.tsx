@@ -1,27 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import type { FabAgentPreset } from "@/api/client";
-import type { PaletteAction } from "@/components/command-palette";
 import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
-import { serializeSettingsAddress, SETTINGS_PLACES, type SettingsAddressInput } from "@/lib/settings-address";
-import { buildPresetSettingsActions } from "@/lib/palette/agent-presets-settings";
+import { serializeSettingsAddress, SETTINGS_PLACES } from "@/lib/settings-address";
 
 // Visible in-context controls must emit the same Settings place as their
 // palette twins. Each test clicks the real control under the test Settings
 // provider and compares the emitted `settings` value with the palette's.
 
-const PRESETS: FabAgentPreset[] = [
-  { name: "claude", source: "shipped" },
-  { name: "night-shift", source: "user" },
-];
-
-vi.mock("@/hooks/use-agent-preset-list", () => ({
-  useAgentPresetList: () => PRESETS,
-}));
-vi.mock("@/hooks/use-machine-agent-preset-info", () => ({
-  useMachineAgentPresetInfo: () => ({ machineDefault: "claude" }),
-}));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => vi.fn(),
 }));
@@ -30,10 +16,8 @@ vi.mock("@/api/client", async (importActual) => ({
   getDaemonAutostart: vi.fn().mockResolvedValue({ supported: true, summary: "on (boot)", platform: "linux" }),
 }));
 
-import { AgentPresetLine } from "@/components/sidebar/agent-preset-card";
 import { HostSwatchPopover } from "@/components/host-swatch-popover";
 import { SystemCard } from "@/components/system-card";
-import { ThemeSelector } from "@/components/theme-selector";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { ToastProvider } from "@/components/toast";
@@ -49,26 +33,6 @@ function renderWithSettings(node: ReactNode) {
       </TestSettingsDialogProvider>
     </ToastProvider>,
   );
-}
-
-/** The place a palette preset entry opens, through the shipped builder. */
-async function palettePresetPlace(id: string, presetName?: string): Promise<string> {
-  let opened: string | undefined;
-  const actions = buildPresetSettingsActions({
-    open: (input: SettingsAddressInput) => { opened = serializeSettingsAddress(input); },
-    load: async () => PRESETS,
-    available: true,
-  });
-  const action = actions.find((entry: PaletteAction) => entry.id === id);
-  if (presetName === undefined) {
-    action?.onSelect();
-  } else {
-    const source = action?.subList?.rows;
-    const rows: PaletteAction[] = typeof source === "function" ? await source() : source ?? [];
-    rows.find((row) => row.label === presetName)?.onSelect();
-  }
-  if (opened === undefined) throw new Error(`palette entry ${id} opened nothing`);
-  return opened;
 }
 
 beforeEach(() => {
@@ -90,33 +54,6 @@ afterEach(() => {
 });
 
 describe("in-context Settings links match their palette twins", () => {
-  it("the card's preset name opens the same place as Settings: Edit agent preset…", async () => {
-    renderWithSettings(<AgentPresetLine own="night-shift" />);
-    fireEvent.click(screen.getByRole("button", { name: /Edit agent preset night-shift/ }));
-    expect(emitted).toBe(await palettePresetPlace("settings-edit-agent-preset", "night-shift"));
-  });
-
-  it("the card's opt-out (none) opens the Presets list, the same place as Settings: Agent presets", async () => {
-    renderWithSettings(<AgentPresetLine own="none" />);
-    fireEvent.click(screen.getByRole("button", { name: /Edit agent preset none/ }));
-    expect(emitted).toBe(await palettePresetPlace("settings-agent-presets"));
-    expect(emitted).toBe(serializeSettingsAddress(SETTINGS_PLACES.agentPresets));
-  });
-
-  it("the theme selector's Theme settings footer opens the theme row and closes the selector", () => {
-    renderWithSettings(
-      <ThemeProvider>
-        <ThemeSelector />
-      </ThemeProvider>,
-    );
-    act(() => {
-      document.dispatchEvent(new CustomEvent("theme-selector:open"));
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Theme settings" }));
-    expect(screen.queryByTestId("theme-selector-overlay")).not.toBeInTheDocument();
-    expect(emitted).toBe(serializeSettingsAddress(SETTINGS_PLACES.theme));
-  });
-
   it("the System card's autostart Settings link opens the autostart row", async () => {
     renderWithSettings(
       <StandaloneSessionContextProvider

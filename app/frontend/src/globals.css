@@ -1182,62 +1182,6 @@ nav[aria-label="Groups"] .overflow-y-auto::-webkit-scrollbar {
   animation: rk-waiting-seam 1.4s ease-in-out infinite;
 }
 
-/* ── Pending-switch spinner mask (260715-38kg) ─────────────────────────────
-   Honest window-switch feedback: when a switch does NOT confirm within the
-   ~300ms budget, the slide is SKIPPED and this full waiting mask covers the
-   terminal surface instead — hiding the stale bytes so the operator does not
-   read or type into the window they think they left. It is armed by the pure
-   mask-signal state machine in `window-transition.ts` (gate timeout on the
-   animated path, a ~300ms grace timer on the instant/reduced-motion path) and
-   lifted as a CUT (a fast fade-in only; no slide) when the incoming window's
-   first bytes arrive late. Rendered by app.tsx inside the `terminal-surface`
-   container (which is `position: relative`), so it fills exactly that region —
-   never the top bar, sidebar, or bottom bar. `pointer-events: auto` swallows
-   clicks on the old window; keyboard input is blocked by a capture-phase
-   handler in app.tsx. It sits below toasts (z-40 < the toast container's
-   z-50). A FULL mask (opaque terminal-background fill), never a dimmed
-   overlay.
-
-   ORDER MATTERS (rework G4): this base rule must PRECEDE the
-   prefers-reduced-motion block below — its `.rk-window-switch-mask
-   { animation: none }` override has equal specificity, so only later source
-   order lets it win (the same ordering discipline as .rk-waiting-halo). */
-.rk-window-switch-mask {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--color-bg-primary);
-  pointer-events: auto;
-  /* Fast fade-IN so the mask appears as a gentle cut rather than a hard pop.
-     The LIFT is a plain unmount (a cut) — the intake forbids a second slide. */
-  animation: rk-window-switch-mask-in 120ms ease-out both;
-}
-
-.rk-window-switch-status {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
-  max-width: 100%;
-}
-
-.rk-window-switch-message {
-  font-size: 0.75rem;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-
-@keyframes rk-window-switch-mask-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 /* Quake terminal desktop drawer: the true quake slide. The drawer mounts
    with .rk-quake-closed (raised fully above the top-bar seam — the
    absolute inset-0 overflow-clip wrapper hides the raised portion) and
@@ -3441,9 +3385,6 @@ html[data-theme="light"] .rk-sb-shards polygon {
     animation: none;
     opacity: 0.9;
   }
-  /* Pending-switch mask still SHOWS (input safety is never motion-only) — only
-     its fade-in is dropped so it appears as an instant cut. */
-  .rk-window-switch-mask { animation: none; }
   /* Quake terminal: the desktop drawer's slide is zeroed (the component
      also skips the exit delay in JS); the grip tint's fade and anti-flicker
      delay are zeroed too — the lit state itself stays (static green). */
@@ -3570,91 +3511,6 @@ html.kb-open {
    it. Three-class selector outranks xterm.css's two-class rule. */
 .rk-terminal-transparent .xterm .xterm-viewport {
   background-color: transparent;
-}
-
-/* ── Window-switch slide transition (260703-l4nf) ──────────────────────────
-   A same-server window switch animates the terminal surface as a vertical
-   slide via the View Transitions API. `navigateToWindow` (app.tsx) wraps its
-   body in `document.startViewTransition` and sets
-   `:root[data-window-switch-direction]` to "up" | "down"; the terminal content
-   container carries `view-transition-name: terminal-surface`, so ONLY that
-   region slides. Pure `translateY` transforms — no layout property is
-   animated, so the terminal's ResizeObserver/fitAndSync never fires and tmux
-   sees no resize churn (hard constraint). Direction from the two windows'
-   positions in the flattened sidebar order:
-     "up"   → target sits below → new content enters from the bottom
-     "down" → target sits above → new content enters from the top
-   Progressive enhancement: browsers without View Transitions, and users with
-   `prefers-reduced-motion: reduce` (the wrapper short-circuits before ever
-   calling startViewTransition), get today's instant switch — these rules never
-   apply because no ::view-transition pseudo-elements are generated. */
-
-/* Disable the default cross-fade so only our transforms animate. */
-::view-transition-old(terminal-surface),
-::view-transition-new(terminal-surface) {
-  animation: none;
-}
-
-/* Swap the ROOT snapshot pair instantly. Without this the root pseudo-elements
-   run the UA default ~250ms cross-fade, which cross-fades the chrome that
-   changes across the nav (sidebar highlight, breadcrumb) instead of leaving it
-   static. `animation: none` makes the root snapshots swap instantly so ONLY the
-   180ms terminal-surface slide is visible. */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-}
-
-/* Neutralize the UA default GROUP animations so the 180ms terminal slide
-   governs the transition's LIFETIME, not just its visuals. Disabling only the
-   old/new snapshot cross-fades above does NOT shorten the transition: the UA
-   still runs a default ~250ms animation on every `::view-transition-group(*)`,
-   and those group animations keep the whole ::view-transition pseudo-tree — and
-   with it the snapshot that hit-tests to <html> (the pointer-dead window) and
-   the `transition.finished` promise — alive ~250-290ms past the slide
-   (probe-measured; cycle-2 review). Setting the group animations to `none`
-   collapses the transition's duration to the 180ms slide, so the pointer-dead
-   window and `finished` resolve on the slide's timeline. */
-::view-transition-group(root),
-::view-transition-group(terminal-surface) {
-  animation: none;
-}
-
-/* Clip the sliding snapshots to the terminal region. The UA stylesheet puts NO
-   clipping on the ::view-transition pseudo tree, so the translating old/new
-   snapshots would otherwise escape the `terminal-surface` group and paint over
-   the top bar, bottom bar, and sidebar mid-slide (probe-verified in headless
-   Chromium). `overflow: clip` on the image-pair confines the slide to the
-   captured terminal region — the hard "only the terminal region animates"
-   constraint. */
-::view-transition-image-pair(terminal-surface) {
-  overflow: clip;
-}
-
-@keyframes window-switch-old-up {
-  to { transform: translateY(-100%); }
-}
-@keyframes window-switch-new-up {
-  from { transform: translateY(100%); }
-}
-@keyframes window-switch-old-down {
-  to { transform: translateY(100%); }
-}
-@keyframes window-switch-new-down {
-  from { transform: translateY(-100%); }
-}
-
-:root[data-window-switch-direction="up"]::view-transition-old(terminal-surface) {
-  animation: window-switch-old-up 180ms ease-out both;
-}
-:root[data-window-switch-direction="up"]::view-transition-new(terminal-surface) {
-  animation: window-switch-new-up 180ms ease-out both;
-}
-:root[data-window-switch-direction="down"]::view-transition-old(terminal-surface) {
-  animation: window-switch-old-down 180ms ease-out both;
-}
-:root[data-window-switch-direction="down"]::view-transition-new(terminal-surface) {
-  animation: window-switch-new-down 180ms ease-out both;
 }
 
 .rk-settings-anchor-flash {

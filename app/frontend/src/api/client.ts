@@ -54,6 +54,18 @@ export async function throwOnError(res: Response): Promise<never> {
   throw new ApiError(message, res.status, code, windowId, field);
 }
 
+export interface HealthHexomuxCapability {
+  available: boolean;
+  version?: string;
+  running: number;
+}
+
+export interface HealthTmuxCapability {
+  available: boolean;
+  version?: string;
+  optional: boolean;
+}
+
 export interface HealthResponse {
   status: string;
   hostname: string;
@@ -85,6 +97,10 @@ export interface HealthResponse {
    *  daemons; optional here so an older/unexpected response degrades rather
    *  than throws (the native web tile derives its loopback origin from it). */
   tunnel?: number;
+  /** Request-derived hexomuxd runtime capability summary. */
+  hexomux?: HealthHexomuxCapability;
+  /** Request-derived tmux capability summary (optional on Grid). */
+  tmux?: HealthTmuxCapability;
 }
 
 export type BuildChannel = "stable" | "grid";

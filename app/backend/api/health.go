@@ -1,12 +1,82 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"os/exec"
 	"runtime"
+	"strings"
+	"time"
 
+	"hexokit/internal/apphome"
 	"hexokit/internal/buildid"
+	"hexokit/internal/hexomux"
 	"hexokit/internal/settings"
 )
+
+const healthProbeTimeout = 2 * time.Second
+
+// HealthHexomuxCapability reports request-derived hexomuxd availability,
+// version, and active workspace daemon count.
+type HealthHexomuxCapability struct {
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	Running   int    `json:"running"`
+}
+
+// HealthTmuxCapability reports request-derived tmux availability, version, and
+// whether tmux is optional on the active build channel.
+type HealthTmuxCapability struct {
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	Optional  bool   `json:"optional"`
+}
+
+var (
+	probeHealthHexomuxFn = probeHealthHexomux
+	probeHealthTmuxFn    = probeHealthTmux
+)
+
+func probeHealthHexomux(ctx context.Context) HealthHexomuxCapability {
+	running := 0
+	if muxDir, err := apphome.MuxDir(); err == nil {
+		running = hexomux.CountActiveSockets(muxDir)
+	}
+	bin, err := exec.LookPath("hexomuxd")
+	if err != nil {
+		return HealthHexomuxCapability{Available: false, Running: running}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, bin, "--version").Output()
+	if err != nil {
+		return HealthHexomuxCapability{Available: false, Running: running}
+	}
+	return HealthHexomuxCapability{
+		Available: true,
+		Version:   strings.TrimSpace(string(out)),
+		Running:   running,
+	}
+}
+
+func probeHealthTmux(ctx context.Context, ch buildid.Channel) HealthTmuxCapability {
+	optional := ch == buildid.ChannelGrid
+	bin, err := exec.LookPath("tmux")
+	if err != nil {
+		return HealthTmuxCapability{Available: false, Optional: optional}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, healthProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, bin, "-V").Output()
+	if err != nil {
+		return HealthTmuxCapability{Available: false, Optional: optional}
+	}
+	return HealthTmuxCapability{
+		Available: true,
+		Version:   strings.TrimSpace(string(out)),
+		Optional:  optional,
+	}
+}
 
 // handleHealth is the frontend's one-shot bootstrap surface as well as a
 // liveness probe: alongside `status`/`hostname` it carries the optional
@@ -28,6 +98,7 @@ import (
 // empty — a new /api/config route for these fields would grow surface against
 // Constitution IV.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ch := buildid.Current().Channel
 	body := map[string]any{
 		"status":   "ok",
 		"hostname": s.hostname,
@@ -42,7 +113,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"os": runtime.GOOS,
 		// Build release channel ("stable" or "grid") so the SPA and desktop
 		// shell adapt brand marks and titles to the running binary.
-		"channel": string(buildid.Current().Channel),
+		"channel": string(ch),
+		"hexomux": probeHealthHexomuxFn(r.Context()),
+		"tmux":    probeHealthTmuxFn(r.Context(), ch),
 	}
 	stored := settings.Load()
 	if stored.SSHHost != "" {

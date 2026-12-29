@@ -44,6 +44,21 @@ async function mockBackend(
   page: Page,
   autostart: AutostartStub = { supported: true, summary: "off" },
 ) {
+  await page.route("**/api/health", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "ok",
+        hostname: "test-host",
+        tunnel: 3000,
+        os: "linux",
+        channel: "grid",
+        hexomux: { available: true, version: "hexomuxd version v0.1.3", running: 1 },
+        tmux: { available: false, optional: true },
+      }),
+    }),
+  );
   await page.route("**/api/daemon/autostart", (route) =>
     autostart === null
       ? route.fulfill({ status: 404, contentType: "application/json", body: '{"error":"not found"}' })
@@ -115,22 +130,24 @@ async function mockBackend(
 test.describe("HexoKit system card (HOST HEALTH zone)", () => {
   /**
    * Proves: the system card renders inside the Host health zone with the
-   * version/uptime/port daemon line and a Restart control; the service rows
-   * derive live status from the rk-daemon server's sessions (jobs running,
-   * code-server not running) with zero dead tmux View buttons; and the shield
-   * glyph marks protected Grid workspaces while unprotected ones stay unmarked.
+   * version/uptime/port daemon line, Restart control, primary `hexomuxd`
+   * runtime row (with active count + store state), sibling service rows
+   * (jobs running, code-server not running) without dead View buttons, and
+   * `tmux (optional)` row below; and the shield glyph marks protected Grid
+   * workspaces while unprotected ones stay unmarked.
    *
    * Steps:
    * 1. Install the mocked backend, navigate to `/`.
    * 2. Assert the `HexoKit system` card is visible inside the `Host health` region.
    * 3. Assert the daemon line shows `v3.9.1`, an `up 1h…` uptime, and `:3000`.
-   * 4. Assert the Restart button is visible.
-   * 5. Assert the service rows: `1 job` visible, one `not running` row, no
-   *    `remotes` row, and zero `View` buttons.
+   * 4. Assert `hexomuxd` primary row shows `v0.1.3 · 1 active · store ok` and
+   *    `tmux (optional)` shows `not installed · optional`.
+   * 5. Assert the Restart button and service rows (`1 job`, `not running`, no
+   *    `remotes`, zero `View` buttons).
    * 6. Assert `shield-guarded` is visible on the Workspaces grid and
    *    `shield-regular` is absent.
    */
-  test("renders the daemon line, service rows without dead View links, and protected Grid workspace shield", async ({
+  test("renders the daemon line, hexomuxd primary and tmux optional rows, service rows without dead View links, and protected Grid workspace shield", async ({
     page,
   }) => {
     await mockBackend(page);
@@ -143,6 +160,11 @@ test.describe("HexoKit system card (HOST HEALTH zone)", () => {
     await expect(card).toContainText("up 1h");
     await expect(card).toContainText(":3000");
     await expect(card.getByRole("button", { name: "Restart" })).toBeVisible();
+
+    await expect(card.getByTestId("system-card-hexomux")).toContainText("hexomuxd");
+    await expect(card.getByTestId("system-card-hexomux")).toContainText("v0.1.3 · 1 active · store ok");
+    await expect(card.getByTestId("system-card-tmux")).toContainText("tmux (optional)");
+    await expect(card.getByTestId("system-card-tmux")).toContainText("not installed · optional");
 
     await expect(card.getByText("1 job")).toBeVisible();
     await expect(card.getByText("remotes")).toHaveCount(0);

@@ -1,0 +1,8 @@
+# Stand-in hexomuxd binary so doctor reports hexomuxd availability deterministically alongside tmux.
+mkdir -p "$HOME/t" && printf '%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "hexomuxd version v0.1.3"; fi' > "$HOME/t/hexomuxd" && chmod +x "$HOME/t/hexomuxd"
+# Stable channel reports hexomuxd as optional and tmux as primary.
+PATH="$HOME/t:$PATH" hexokit doctor 2>&1 | grep -E '\] (tmux|hexomuxd) —'
+# Missing hexomuxd on stable channel remains informational (OK).
+hexokit doctor 2>&1 | grep -E '\] (tmux|hexomuxd) —'
+# Structured JSON report includes the hexomuxd check entry.
+PATH="$HOME/t:$PATH" hexokit doctor --json 2>/dev/null | grep -A3 '"name": "hexomuxd"' || true

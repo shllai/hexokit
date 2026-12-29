@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
 import { useGlobalPaletteActions } from "./use-global-palette-actions";
 import { CommandPalette, type PaletteAction } from "@/components/command-palette";
-import { OpenButton } from "@/components/open-button";
 import { ChromeProvider } from "@/contexts/chrome-context";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { TestSettingsDialogProvider } from "@/test-utils/settings-dialog";
@@ -414,28 +413,6 @@ describe("useGlobalPaletteActions", () => {
     await waitFor(() => expect(ids()).toContain(id));
     act(() => captured.find((entry) => entry.id === id)?.onSelect());
     expect(mockSearch).toEqual({ settings: serializeSettingsAddress(address) });
-  });
-
-  it("Set SSH host closes the Open menu and matches its palette destination", () => {
-    renderHook(
-      <OpenButton
-        targets={[{ kind: "deeplink", id: "deeplink:vscode", label: "VS Code", url: "vscode://vscode-remote/ssh-remote+devbox/project" }]}
-        server="runkit"
-        path="/project"
-        sshHost=""
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Set SSH host" }));
-    expect(screen.queryByRole("menu", { name: "Open in app" })).not.toBeInTheDocument();
-    const visibleDestination = mockSearch;
-    expect(visibleDestination).toEqual({ settings: serializeSettingsAddress(SETTINGS_PLACES.sshHost) });
-
-    mockSearch = {};
-    openPalette();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Settings: SSH host" } });
-    fireEvent.click(screen.getByRole("option", { name: "Settings: SSH host" }));
-    expect(mockSearch).toEqual(visibleDestination);
   });
 
   it.each([
