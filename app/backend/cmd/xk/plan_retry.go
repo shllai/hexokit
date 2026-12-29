@@ -66,7 +66,7 @@ func runPlanRetry(cmd *cobra.Command, rawKey string, flags planFlags, project, h
 		}
 	}
 
-	slug, _, err := resolvePlanProjectRef(ctx, project, flags.server)
+	slug, _, _, err := resolvePlanTarget(ctx, project, flags.server, flags.workspace)
 	if err != nil {
 		return planRetryReceipt{}, err
 	}

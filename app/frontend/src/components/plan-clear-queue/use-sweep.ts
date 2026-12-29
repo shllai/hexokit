@@ -10,6 +10,7 @@ import {
 } from "@/api/client";
 import { useOptionalToast } from "@/components/toast";
 import type { WorkspacePlan } from "@/hooks/use-plan";
+import { resolvePlanTabNavigation } from "@/lib/plan-address";
 import { answerFor, EMPTY_SWEEP, sweepReducer, type SweepState } from "./sweep";
 
 /** How long a card is on screen before it takes an action, so a double tap
@@ -212,11 +213,7 @@ export function useSweep(input: SweepInput): SweepController {
       .then(
         (tab) =>
           // Leaving the search behind closes the drawer.
-          navigate({
-            to: "/$server/$window",
-            params: { server: tab.server, window: tab.window_id },
-            search: {},
-          }),
+          navigate(resolvePlanTabNavigation(tab)),
         (error: unknown) => setChartError(`${at.card.key}: ${message(error)}`),
       )
       .finally(() => {

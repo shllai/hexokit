@@ -20,7 +20,7 @@ type planProposeResult struct {
 }
 
 func newPlanProposeCmd() *cobra.Command {
-	var title, kind, repo, parentKey, desc, serverFlag string
+	var title, kind, repo, parentKey, desc, serverFlag, workspaceFlag string
 	var blocksRaw, blockedByRaw []string
 	var asJSON bool
 
@@ -33,7 +33,7 @@ so a human or Plan Machine promotes them intentionally.`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			res, err := runPlanPropose(cmd, args, title, kind, repo, parentKey, desc, serverFlag, blocksRaw, blockedByRaw)
+			res, err := runPlanPropose(cmd, args, title, kind, repo, parentKey, desc, serverFlag, workspaceFlag, blocksRaw, blockedByRaw)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -51,7 +51,8 @@ so a human or Plan Machine promotes them intentionally.`,
 	cmd.Flags().StringVar(&desc, "desc", "", "Issue Markdown description (or '-' for stdin)")
 	cmd.Flags().StringSliceVar(&blocksRaw, "blocks", nil, "Issue key(s) this proposed issue blocks (repeatable)")
 	cmd.Flags().StringSliceVar(&blockedByRaw, "blocked-by", nil, "Issue key(s) blocking this proposed issue (repeatable)")
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -59,7 +60,7 @@ so a human or Plan Machine promotes them intentionally.`,
 func runPlanPropose(
 	cmd *cobra.Command,
 	args []string,
-	title, kind, repo, parentKey, desc, serverFlag string,
+	title, kind, repo, parentKey, desc, serverFlag, workspaceFlag string,
 	blocksRaw, blockedByRaw []string,
 ) (planProposeResult, error) {
 	if strings.TrimSpace(title) == "" {
@@ -101,7 +102,7 @@ func runPlanPropose(
 		argRef = args[0]
 	}
 	ctx := cmd.Context()
-	slug, _, err := resolvePlanProjectRef(ctx, argRef, serverFlag)
+	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
 	if err != nil {
 		return planProposeResult{}, err
 	}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PlanTab } from "@/api/client";
 import { controlClass } from "@/components/control";
+import { formatPlanTabLabel } from "@/lib/plan-address";
 
 const BTN = `${controlClass({ variant: "wide" })} min-h-[28px] coarse:min-h-[36px] px-2 text-[10.5px]`;
 
@@ -9,13 +10,15 @@ export function StuckPaneTail({
   onFocusTab,
 }: {
   tab: PlanTab;
-  onFocusTab: (server: string, windowId: string) => void;
+  onFocusTab: (tab: PlanTab) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
 
   if (!tab.pane_tail) return null;
 
-  const target = `${tab.server}/${tab.window_id}`;
+  const workspace = tab.workspace ?? tab.server;
+  const label = formatPlanTabLabel(tab);
+  const target = `${workspace}/${label}`;
   const headerText = tab.idle_duration
     ? `LIVE PANE TAIL (${target} · idle ${tab.idle_duration})`
     : `LIVE PANE TAIL (${target})`;
@@ -40,7 +43,7 @@ export function StuckPaneTail({
           </button>
           <button
             type="button"
-            onClick={() => onFocusTab(tab.server, tab.window_id)}
+            onClick={() => onFocusTab(tab)}
             className={`${BTN} border-signal-blue/60 text-signal-blue`}
           >
             ↗ Focus {target}

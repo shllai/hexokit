@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"hexokit/internal/autopilot"
+	"hexokit/internal/buildid"
 	"hexokit/internal/cron"
 	"hexokit/internal/operator"
 	"hexokit/internal/operatorloop"
@@ -16,11 +17,34 @@ func buildHostOperatorLoop(resolveSelf func() (string, error)) (*operatorloop.Ho
 		slog.Warn("operator loop disabled: rk binary path unresolvable", "err", err)
 		return nil, false
 	}
-	return operatorloop.NewHostLoop(operatorloop.HostLoopDeps{
+	deps := operatorloop.HostLoopDeps{
 		PlanTick:      runBoundWorkspacePlanTick,
 		AutopilotStep: runUnboundWorkspaceAutopilotStep,
 		SweepCronLoop: cron.SweepOperatorLoopEntries,
-	}), true
+	}
+	if buildid.Current().Channel == buildid.ChannelGrid {
+		deps.ListServers = listGridWorkspacesForOperatorLoop
+		deps.PlanProject = getGridWorkspacePlanProject
+	}
+	return operatorloop.NewHostLoop(deps), true
+}
+
+func listGridWorkspacesForOperatorLoop(_ context.Context) ([]string, error) {
+	store, err := planGridStoreFn()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = store.Close() }()
+	return store.ListUserWorkspaceSlugs()
+}
+
+func getGridWorkspacePlanProject(_ context.Context, workspace string) (string, error) {
+	store, err := planGridStoreFn()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = store.Close() }()
+	return store.GetPlanProject(workspace)
 }
 
 func runUnboundWorkspaceAutopilotStep(ctx context.Context, server string) (*operatorloop.PassRecord, error) {

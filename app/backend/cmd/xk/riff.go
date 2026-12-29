@@ -11,8 +11,10 @@ import (
 	"strings"
 	"syscall"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/config"
 	"hexokit/internal/daemon"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/mcp"
 	"hexokit/internal/riff"
 	"hexokit/internal/settings"
@@ -308,9 +310,27 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 	if err != nil {
 		return err
 	}
+	originalTMUX := riffOriginalTMUXFor(cmdContext(cmd))
+	isGridMode := buildid.Current().Channel == buildid.ChannelGrid ||
+		opts.grid ||
+		opts.workspace != "" ||
+		(originalTMUX == "" && opts.server == "" && os.Getenv("HEXOMUX_SOCKET") != "")
+
 	if opts.server != "" {
-		if msg := validate.ValidateServerName(opts.server); msg != "" {
+		if isGridMode {
+			if gridstore.ValidateWorkspaceID(opts.server) != nil && gridstore.ValidateWorkspaceSlug(opts.server) != nil {
+				return usageError(fmt.Errorf("invalid workspace %q for -L/--server in Grid mode", opts.server))
+			}
+		} else if msg := validate.ValidateServerName(opts.server); msg != "" {
 			return usageError(fmt.Errorf("invalid --server value: %s", msg))
+		}
+	}
+	if opts.workspace != "" {
+		if gridstore.ValidateWorkspaceID(opts.workspace) != nil && gridstore.ValidateWorkspaceSlug(opts.workspace) != nil {
+			return usageError(fmt.Errorf("invalid --workspace value %q", opts.workspace))
+		}
+		if opts.server != "" && opts.server != opts.workspace {
+			return usageError(fmt.Errorf("--workspace %q and --server/-L %q disagree", opts.workspace, opts.server))
 		}
 	}
 	session := ""
@@ -342,12 +362,12 @@ func runRiff(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts) error {
 		return printRiffPresets(settings.LoadRiffPresets(), cmd.OutOrStdout())
 	}
 
-	// Refuse targeting rk-daemon before checking preconditions or touching
-	// tmux/worktrees (covers both -L rk-daemon and implicit $TMUX).
-	originalTMUX := riffOriginalTMUXFor(cmdContext(cmd))
-	if opts.grid || opts.workspace != "" || (originalTMUX == "" && opts.server == "" && os.Getenv("HEXOMUX_SOCKET") != "") {
+	if isGridMode {
 		return runRiffGrid(cmd, args, wtArgs, opts, repoRoot, session, approval)
 	}
+
+	// Refuse targeting rk-daemon before checking preconditions or touching
+	// tmux/worktrees (covers both -L rk-daemon and implicit $TMUX).
 	targetServer := opts.server
 	if targetServer == "" && originalTMUX != "" {
 		targetServer = cliServerLabel(originalTMUX)
@@ -636,7 +656,56 @@ func quoteIfEmpty(s string) string {
 	return s
 }
 
-var riffSpawnGridFn = riff.SpawnGrid
+var (
+	riffSpawnGridFn  = riff.SpawnGrid
+	riffGridStoreFn  = gridstore.OpenDefaultStore
+	riffGridMuxFn    = gridstore.NewDefaultMuxManager
+	riffGridOriginFn = resolveCanonicalOrigin
+)
+
+func resolveGridWorkspaceForRiff(store *gridstore.Store, explicit, hexomuxSocket string) (string, error) {
+	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
+		wsID, err := store.ResolveWorkspaceID(trimmed)
+		if err != nil {
+			return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: resolve Grid workspace %q: %v", trimmed, err)}
+		}
+		doc, err := store.ReadWorkspace(wsID)
+		if err != nil {
+			return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: read Grid workspace %q: %v", trimmed, err)}
+		}
+		if doc.Protected {
+			return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: %s is a protected system workspace — create or switch to a regular workspace", doc.Slug)}
+		}
+		return doc.Slug, nil
+	}
+
+	if sock := strings.TrimSpace(hexomuxSocket); sock != "" {
+		wsIDs, err := store.ListWorkspaceIDs()
+		if err == nil {
+			for _, id := range wsIDs {
+				doc, rerr := store.ReadWorkspace(id)
+				if rerr != nil {
+					continue
+				}
+				if doc.MuxID == sock {
+					if doc.Protected {
+						return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: fmt.Sprintf("xk riff: %s is a protected system workspace — create or switch to a regular workspace", doc.Slug)}
+					}
+					return doc.Slug, nil
+				}
+			}
+		}
+	}
+
+	slugs, err := store.ListUserWorkspaceSlugs()
+	if err != nil {
+		return "", err
+	}
+	if len(slugs) == 0 {
+		return "", &riff.ExitCodeError{Code: riff.ExitPrecondition, Msg: "xk riff: no Grid workspace found (create one or pass --workspace)"}
+	}
+	return slugs[0], nil
+}
 
 func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repoRoot, session string, approval riff.ApprovalMode) error {
 	if repoRoot == "" {
@@ -675,17 +744,48 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		}
 	}
 
+	store, err := riffGridStoreFn()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	muxMgr := riffGridMuxFn()
+
+	explicitWS := strings.TrimSpace(opts.workspace)
+	if explicitWS == "" {
+		explicitWS = strings.TrimSpace(opts.server)
+	}
+	wsTarget, err := resolveGridWorkspaceForRiff(store, explicitWS, os.Getenv("HEXOMUX_SOCKET"))
+	if err != nil {
+		return err
+	}
+	origin := riffGridOriginFn(ctx)
+
 	results := make([]riff.GridResult, 0, opts.count)
 	for i := 0; i < opts.count; i++ {
 		res, serr := riffSpawnGridFn(ctx, riff.GridOptions{
-			Workspace:     opts.workspace,
+			Store:         store,
+			Mux:           muxMgr,
+			Workspace:     wsTarget,
 			Group:         group,
 			RepoRoot:      repoRoot,
+			Origin:        origin,
 			AgentPreset:   opts.agentPreset,
 			Approval:      approval,
 			EffectiveSpec: spec,
 		})
 		if serr != nil {
+			if len(results) > 0 {
+				svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
+				for _, prev := range results {
+					if wsDoc, rerr := store.ReadWorkspace(prev.WorkspaceID); rerr == nil {
+						_, _, _ = svc.CloseTab(context.Background(), prev.WorkspaceID, prev.TabID, gridstore.CloseReq{
+							ExpectedRev: wsDoc.Rev,
+							Mode:        string(gridstore.CloseTerminate),
+						})
+					}
+				}
+			}
 			return serr
 		}
 		results = append(results, res)
@@ -699,7 +799,7 @@ func runRiffGrid(cmd *cobra.Command, args, wtArgs []string, opts *riffOpts, repo
 		return sink.Envelope(results, nil)
 	}
 	for _, r := range results {
-		sink.Dataf("spawned %s/%s (%d terminals, %s)\n", r.WorkspaceSlug, r.TabID, len(r.TerminalIDs), r.WorktreePath)
+		sink.Dataf("spawned %s/%s (%d terminals, %s) %s\n", r.WorkspaceSlug, r.TabID, len(r.TerminalIDs), r.WorktreePath, r.URL)
 	}
 	return nil
 }

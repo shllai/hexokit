@@ -21,6 +21,11 @@ import {
   extractIssueArtifacts,
   type PlanArtifact,
 } from "@/lib/plan-artifacts";
+import {
+  formatPlanTabLabel,
+  resolvePlanTabNavigation,
+  type PlanTabAddressInput,
+} from "@/lib/plan-address";
 import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { ArtifactPreviewModal } from "./artifact-preview-modal";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS, normalizeBucket } from "./plan-buckets";
@@ -242,17 +247,13 @@ export function IssueInspector({
     );
   };
 
-  const handleFocusTab = (server: string, windowId: string) => {
-    void navigate({
-      to: "/$server/$window",
-      params: { server, window: windowId },
-      search: {},
-    });
+  const handleFocusTab = (targetTab: PlanTabAddressInput) => {
+    void navigate(resolvePlanTabNavigation(targetTab));
   };
 
   const handleChart = () => {
     if (tab) {
-      handleFocusTab(tab.server, tab.window_id);
+      handleFocusTab(tab);
       return;
     }
     if (!targetServer) {
@@ -266,7 +267,7 @@ export function IssueInspector({
         const res = await chartPlanIssue(detail.project.slug_id, issue.identifier, {
           server: targetServer,
         });
-        handleFocusTab(res.server, res.window_id);
+        handleFocusTab(res);
       } catch (err: unknown) {
         setActionError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -408,13 +409,13 @@ export function IssueInspector({
         <div className="flex flex-wrap items-center gap-1.5">
           {issue.tabs.map((t) => (
             <button
-              key={`${t.server}-${t.window_id}`}
+              key={`${t.workspace ?? t.server}-${t.tab_id ?? t.window_id}-${t.surface_id ?? ""}`}
               type="button"
-              onClick={() => handleFocusTab(t.server, t.window_id)}
+              onClick={() => handleFocusTab(t)}
               className="inline-flex min-h-[28px] coarse:min-h-[36px] items-center gap-1.5 rounded border border-cyan-400/45 bg-bg-inset px-2 py-0.5 font-mono text-[10.5px] font-semibold text-cyan-400 hover:border-cyan-400"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              {t.server}/{t.window_id} · {t.agent_state ?? "live"}
+              {t.workspace ?? t.server}/{formatPlanTabLabel(t)} · {t.agent_state ?? "live"}
             </button>
           ))}
           {prInfo &&
@@ -494,10 +495,10 @@ export function IssueInspector({
               {tab && paneTailTabs.length === 0 && (
                 <button
                   type="button"
-                  onClick={() => handleFocusTab(tab.server, tab.window_id)}
+                  onClick={() => handleFocusTab(tab)}
                   className={`${BTN} border-signal-blue/60 text-signal-blue`}
                 >
-                  ↗ Focus {tab.server}/{tab.window_id}
+                  ↗ Focus {tab.workspace ?? tab.server}/{formatPlanTabLabel(tab)}
                 </button>
               )}
               <button
@@ -777,7 +778,7 @@ export function IssueInspector({
               onClick={handleChart}
               className={`${BTN} border-marker-ink/60 text-marker-ink`}
             >
-              {tab ? `↗ Focus ${tab.window_id}` : "◆ Chart in Tab"}
+              {tab ? `↗ Focus ${formatPlanTabLabel(tab)}` : "◆ Chart in Tab"}
             </button>
           </div>
           {isUnboundNoTab && (

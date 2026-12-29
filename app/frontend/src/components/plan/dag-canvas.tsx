@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlanBucket } from "@/api/client";
 import { controlClass } from "@/components/control";
+import { formatPlanTabLabel } from "@/lib/plan-address";
 import type { DagLayoutResult } from "./dag-layout";
 import { BUCKET_META, describePRPill, KIND_BADGE_CLASS } from "./plan-buckets";
 
@@ -356,7 +357,7 @@ export function DagCanvas({
                   {tab && (
                     <span className="inline-flex items-center gap-1 rounded border border-cyan-400/40 bg-bg-inset px-1 py-0.5 font-mono text-[9px] font-semibold leading-none text-cyan-400">
                       <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {tab.window_id} {tab.agent_state ?? "live"}
+                      {formatPlanTabLabel(tab)} {tab.agent_state ?? "live"}
                     </span>
                   )}
                   {prInfo && (

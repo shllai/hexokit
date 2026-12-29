@@ -32,6 +32,7 @@ import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { setComposeText } from "@/lib/compose-draft-store";
 import { buildPlanPageActions } from "@/lib/palette/plan";
+import { resolvePlanTabNavigation } from "@/lib/plan-address";
 import {
   buildDiscussPrompt,
   extractIssueArtifacts,
@@ -439,10 +440,7 @@ function PlanPageContent({ planId }: { planId: string }) {
   // Sidebar integration (matches HostOverviewPage & BoardPage)
   const handleSelectWindow = useCallback(
     (srv: string, _sess: string, windowId: string) => {
-      void navigate({
-        to: "/$server/$window",
-        params: { server: srv, window: windowId },
-      });
+      void navigate(resolvePlanTabNavigation({ server: srv, window_id: windowId }));
       if (isMobile) dismissSidebar();
     },
     [navigate, isMobile, dismissSidebar],

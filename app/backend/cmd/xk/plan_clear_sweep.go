@@ -39,17 +39,19 @@ const (
 var sweepOrder = []sweepOutcome{sweepAnswered, sweepRejected, sweepRetried, sweepCancelled, sweepCharted, sweepSkipped, sweepFailed}
 
 type sweep struct {
-	slug   string
-	server string
-	in     *bufio.Reader
-	out    outputSink
-	seen   map[string]sweepOutcome
+	slug     string
+	server   string
+	gridMode bool
+	in       *bufio.Reader
+	out      outputSink
+	seen     map[string]sweepOutcome
 }
 
 var errSweepQuit = errors.New("quit")
 
 func newPlanClearCmd() *cobra.Command {
 	var serverFlag string
+	var workspaceFlag string
 	cmd := &cobra.Command{
 		Use:     "clear [<project>]",
 		Short:   "Step through what the plan is waiting on you for, one card at a time",
@@ -63,15 +65,17 @@ func newPlanClearCmd() *cobra.Command {
 			if len(args) == 1 {
 				ref = args[0]
 			}
-			slug, server, err := resolvePlanProjectRef(cmd.Context(), ref, serverFlag)
+			slug, server, gridMode, err := resolvePlanTarget(cmd.Context(), ref, serverFlag, workspaceFlag)
 			if err != nil {
 				return err
 			}
 			s := newSweep(slug, server, cmd.InOrStdin(), newSink(cmd))
+			s.gridMode = gridMode
 			return s.run(cmd.Context())
 		},
 	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	return cmd
 }
 
@@ -296,7 +300,7 @@ func (s *sweep) write(key string, outcome sweepOutcome, do func() (planReceipt, 
 
 // chart opens the issue's tab. A failure asks again: nothing was written.
 func (s *sweep) chart(ctx context.Context, c planmachine.BlockerCard) bool {
-	tab, err := chartPlanTab(ctx, s.slug, c.Key, s.server)
+	tab, err := chartPlanTab(ctx, s.slug, c.Key, s.server, s.gridMode)
 	if err != nil {
 		s.out.Dataf("✗ %s\n", oneLine(err.Error()))
 		return false

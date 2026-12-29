@@ -366,8 +366,8 @@ func importLegacyIntoDB(ctx context.Context, db *sql.DB, snap *legacySnapshot) e
 			updatedAt = time.Now().UTC()
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, doc_json)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, plan_project_slug, doc_json)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			ws.ID,
 			ws.Slug,
 			ws.Name,
@@ -375,8 +375,12 @@ func importLegacyIntoDB(ctx context.Context, db *sql.DB, snap *legacySnapshot) e
 			ws.SchemaVersion,
 			ws.Rev,
 			updatedAt.Format(time.RFC3339Nano),
+			ws.PlanProject,
 			string(docBytes),
 		); err != nil {
+			return err
+		}
+		if err := syncPlanIssueLinksTx(ctx, tx, ws); err != nil {
 			return err
 		}
 	}

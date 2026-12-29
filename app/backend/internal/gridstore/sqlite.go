@@ -3,6 +3,7 @@ package gridstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -35,15 +36,25 @@ var schemaDDL = []string{
 		workspace_order_json TEXT    NOT NULL
 	);`,
 	`CREATE TABLE IF NOT EXISTS workspaces (
-		id             TEXT    PRIMARY KEY,
-		slug           TEXT    NOT NULL UNIQUE,
-		name           TEXT    NOT NULL,
-		mux_id         TEXT    NOT NULL,
-		schema_version INTEGER NOT NULL DEFAULT 1,
-		rev            INTEGER NOT NULL CHECK (rev >= 0),
-		updated_at     TEXT    NOT NULL,
-		doc_json       TEXT    NOT NULL
+		id                TEXT    PRIMARY KEY,
+		slug              TEXT    NOT NULL UNIQUE,
+		name              TEXT    NOT NULL,
+		mux_id            TEXT    NOT NULL,
+		schema_version    INTEGER NOT NULL DEFAULT 1,
+		rev               INTEGER NOT NULL CHECK (rev >= 0),
+		updated_at        TEXT    NOT NULL,
+		plan_project_slug TEXT    NOT NULL DEFAULT '',
+		doc_json          TEXT    NOT NULL
 	);`,
+	`CREATE TABLE IF NOT EXISTS plan_issue_links (
+		workspace_id   TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+		tab_id         TEXT NOT NULL,
+		surface_id     TEXT NOT NULL DEFAULT '',
+		plan_issue_key TEXT NOT NULL,
+		PRIMARY KEY (workspace_id, tab_id, surface_id)
+	);`,
+	`CREATE INDEX IF NOT EXISTS idx_plan_issue_links_ws_key
+		ON plan_issue_links(workspace_id, plan_issue_key);`,
 	`CREATE TABLE IF NOT EXISTS idempotency (
 		seq          INTEGER PRIMARY KEY AUTOINCREMENT,
 		scope        TEXT    NOT NULL,
@@ -173,15 +184,121 @@ func (s *Store) ensureOpen() (*sql.DB, error) {
 }
 
 func bootstrapSchema(ctx context.Context, db *sql.DB) error {
+	var dummy int
+	hadPlanIssueLinksTable := db.QueryRowContext(ctx,
+		`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plan_issue_links'`,
+	).Scan(&dummy) == nil
+
 	for _, stmt := range schemaDDL {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
 	}
+
+	hasPlanProjectSlug, err := tableHasColumn(ctx, db, "workspaces", "plan_project_slug")
+	if err != nil {
+		return err
+	}
+	if !hasPlanProjectSlug {
+		if _, err := db.ExecContext(ctx,
+			`ALTER TABLE workspaces ADD COLUMN plan_project_slug TEXT NOT NULL DEFAULT ''`,
+		); err != nil {
+			return err
+		}
+	}
+	if !hasPlanProjectSlug || !hadPlanIssueLinksTable {
+		if err := backfillPlanColumns(ctx, db); err != nil {
+			return err
+		}
+	}
+
+	if _, err := db.ExecContext(ctx,
+		`CREATE INDEX IF NOT EXISTS idx_workspaces_plan_project ON workspaces(plan_project_slug) WHERE plan_project_slug != ''`,
+	); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1')`); err != nil {
 		return err
 	}
 	return nil
+}
+
+func tableHasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid        int
+			name       string
+			colType    string
+			notNull    int
+			defaultVal sql.NullString
+			pk         int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultVal, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func backfillPlanColumns(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id, doc_json FROM workspaces`)
+	if err != nil {
+		return err
+	}
+	type wsRow struct {
+		id  string
+		raw string
+	}
+	var all []wsRow
+	for rows.Next() {
+		var r wsRow
+		if err := rows.Scan(&r.id, &r.raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+
+	for _, r := range all {
+		var doc WorkspaceDoc
+		if err := json.Unmarshal([]byte(r.raw), &doc); err != nil {
+			continue
+		}
+		if doc.ID == "" {
+			doc.ID = r.id
+		}
+		if doc.PlanProject != "" {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE workspaces SET plan_project_slug = ? WHERE id = ?`,
+				doc.PlanProject, doc.ID,
+			); err != nil {
+				return err
+			}
+		}
+		if err := syncPlanIssueLinksTx(ctx, tx, doc); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Close runs a bounded WAL truncate checkpoint and closes the underlying SQLite DB.

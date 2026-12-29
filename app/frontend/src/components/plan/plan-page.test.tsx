@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   movePlanIssue: vi.fn(),
   chartPlanIssue: vi.fn(),
   bindPlan: vi.fn(),
+  fetchGridHost: vi.fn(),
   servers: [] as { name: string; sessionCount: number }[],
   sessionsByServer: new Map<string, ProjectSession[]>(),
 }));
@@ -59,6 +60,11 @@ vi.mock("@/api/client", async (importOriginal) => ({
   movePlanIssue: mocks.movePlanIssue,
   chartPlanIssue: mocks.chartPlanIssue,
   bindPlan: mocks.bindPlan,
+}));
+
+vi.mock("@/api/grid-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/grid-client")>()),
+  fetchGridHost: mocks.fetchGridHost,
 }));
 
 vi.mock("@/hooks/use-is-mobile", () => ({
@@ -334,6 +340,11 @@ beforeEach(() => {
   setOperatorChatContext(null);
   hydrateComposeDrafts();
   mocks.bindPlan.mockReset().mockResolvedValue({ name: "Plan to Plan" });
+  mocks.fetchGridHost.mockReset().mockResolvedValue({
+    store_state: "ok",
+    host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+    workspaces: [],
+  });
   mocks.getPlan.mockResolvedValue(sampleDetail("merge-auto"));
   mocks.refreshPlan.mockResolvedValue(sampleDetail("merge-auto"));
   mocks.updatePlanPolicy.mockResolvedValue({
@@ -1085,5 +1096,98 @@ describe("PlanPage", () => {
     expect(screen.getByTestId("mobile-plan-base-branch-badge")).toHaveTextContent(
       "base: feat/unified-op",
     );
+  });
+
+  it("navigates Grid live tabs and Chart in Tab to /workspace/$workspace/$tab#sfc_id and populates Operator bind picker from Grid workspaces", async () => {
+    const gridTabId = "tab_01JXYZ00000000000000000001";
+    const gridSfcId = "sfc_01JXYZ00000000000000000002";
+    const chartedTabId = "tab_01JXYZ00000000000000000003";
+    const chartedSfcId = "sfc_01JXYZ00000000000000000004";
+
+    const d = sampleDetail("merge-auto");
+    d.workspaces = ["ws.grid"];
+    d.issues = d.issues.map((iss) => {
+      if (iss.identifier === "SHL-12") {
+        return {
+          ...iss,
+          tabs: [
+            {
+              server: "ws.grid",
+              session: "ws.grid",
+              window_id: gridTabId,
+              workspace: "ws.grid",
+              tab_id: gridTabId,
+              surface_id: gridSfcId,
+              url: `/workspace/ws.grid/${gridTabId}#${gridSfcId}`,
+              name: "SHL-12",
+              agent_state: "active",
+            },
+          ],
+        };
+      }
+      return iss;
+    });
+    mocks.getPlan.mockResolvedValue(d);
+    mocks.chartPlanIssue.mockResolvedValue({
+      server: "ws.grid",
+      session: "ws.grid",
+      window_id: chartedTabId,
+      workspace: "ws.grid",
+      tab_id: chartedTabId,
+      surface_id: chartedSfcId,
+      url: `/workspace/ws.grid/${chartedTabId}#${chartedSfcId}`,
+      created: true,
+    });
+
+    const { unmount } = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
+
+    // Click live Grid tab badge in IssueInspector -> navigates to /workspace/$workspace/$tab#sfc_id.
+    fireEvent.click(screen.getByTestId("dag-node-SHL-12"));
+    const inspector = screen.getByTestId("issue-inspector");
+    fireEvent.click(within(inspector).getByRole("button", { name: "ws.grid/SHL-12 · active" }));
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/workspace/$workspace/$tab",
+      params: { workspace: "ws.grid", tab: gridTabId },
+      hash: gridSfcId,
+      search: {},
+    });
+
+    // Click Chart in Tab on SHL-21 (no live tab yet) -> navigates to spawned Grid tab + #sfc_id.
+    mocks.navigate.mockClear();
+    fireEvent.click(screen.getByTestId("dag-node-SHL-21"));
+    fireEvent.click(within(inspector).getByRole("button", { name: "◆ Chart in Tab" }));
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({
+        to: "/workspace/$workspace/$tab",
+        params: { workspace: "ws.grid", tab: chartedTabId },
+        hash: chartedSfcId,
+        search: {},
+      }),
+    );
+    unmount();
+
+    // Unbound plan with zero tmux servers populates Bind workspace picker from Grid host workspaces (filtering protected).
+    mocks.servers = [];
+    mocks.fetchGridHost.mockResolvedValue({
+      store_state: "ok",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+      workspaces: [
+        { id: "ws_1", slug: "ws.grid", name: "Grid WS", mux_id: "ws_1", store_state: "ok", tab_count: 1, mux_running: true },
+        { id: "ws_2", slug: "operator-sys", name: "Operator", mux_id: "ws_2", store_state: "ok", tab_count: 1, mux_running: true, protected: true },
+      ],
+    });
+    const unbound = { ...sampleDetail("merge-auto"), workspaces: [] };
+    mocks.getPlan.mockResolvedValue(unbound);
+
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-view-tabs")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("plan-tab-operator"));
+    await waitFor(() => expect(mocks.fetchGridHost).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("plan-operator-bind-workspace"));
+    const menu = screen.getByTestId("plan-operator-bind-menu");
+    expect(within(menu).queryByRole("button", { name: "operator-sys" })).toBeNull();
+    fireEvent.click(within(menu).getByRole("button", { name: "ws.grid" }));
+    await waitFor(() => expect(mocks.bindPlan).toHaveBeenCalledWith("573761b6c268", "ws.grid"));
   });
 });

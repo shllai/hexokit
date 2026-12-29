@@ -277,7 +277,7 @@ func readWorkspaceTx(ctx context.Context, tx *sql.Tx, dbPath, wsID string) (Work
 func updateWorkspaceRowTx(ctx context.Context, tx *sql.Tx, doc WorkspaceDoc, expectedRev int64, docBytes []byte) error {
 	res, err := tx.ExecContext(ctx,
 		`UPDATE workspaces
-		 SET slug = ?, name = ?, mux_id = ?, schema_version = ?, rev = ?, updated_at = ?, doc_json = ?
+		 SET slug = ?, name = ?, mux_id = ?, schema_version = ?, rev = ?, updated_at = ?, plan_project_slug = ?, doc_json = ?
 		 WHERE id = ? AND rev = ?`,
 		doc.Slug,
 		doc.Name,
@@ -285,6 +285,7 @@ func updateWorkspaceRowTx(ctx context.Context, tx *sql.Tx, doc WorkspaceDoc, exp
 		doc.SchemaVersion,
 		doc.Rev,
 		doc.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		doc.PlanProject,
 		string(docBytes),
 		doc.ID,
 		expectedRev,
@@ -301,6 +302,39 @@ func updateWorkspaceRowTx(ctx context.Context, tx *sql.Tx, doc WorkspaceDoc, exp
 	}
 	if n != 1 {
 		return fmt.Errorf("workspace %s CAS update affected %d rows", doc.ID, n)
+	}
+	return syncPlanIssueLinksTx(ctx, tx, doc)
+}
+
+func syncPlanIssueLinksTx(ctx context.Context, tx *sql.Tx, doc WorkspaceDoc) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM plan_issue_links WHERE workspace_id = ?`, doc.ID); err != nil {
+		return fmt.Errorf("clear plan_issue_links for %s: %w", doc.ID, err)
+	}
+	for _, tabID := range doc.TabOrder {
+		tab, ok := doc.Tabs[tabID]
+		if !ok {
+			continue
+		}
+		if tab.PlanIssue != "" {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO plan_issue_links (workspace_id, tab_id, surface_id, plan_issue_key) VALUES (?, ?, '', ?)`,
+				doc.ID, tabID, tab.PlanIssue,
+			); err != nil {
+				return fmt.Errorf("insert tab plan_issue_link (%s, %s): %w", doc.ID, tabID, err)
+			}
+		}
+		for _, sfcID := range DFSSurfaces(tab.Layout) {
+			sfc, sok := doc.Surfaces[sfcID]
+			if !sok || sfc.PlanIssue == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO plan_issue_links (workspace_id, tab_id, surface_id, plan_issue_key) VALUES (?, ?, ?, ?)`,
+				doc.ID, tabID, sfcID, sfc.PlanIssue,
+			); err != nil {
+				return fmt.Errorf("insert surface plan_issue_link (%s, %s, %s): %w", doc.ID, tabID, sfcID, err)
+			}
+		}
 	}
 	return nil
 }
@@ -884,8 +918,8 @@ func (s *Store) CreateWorkspace(
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, doc_json)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO workspaces (id, slug, name, mux_id, schema_version, rev, updated_at, plan_project_slug, doc_json)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			doc.ID,
 			doc.Slug,
 			doc.Name,
@@ -893,12 +927,16 @@ func (s *Store) CreateWorkspace(
 			doc.SchemaVersion,
 			doc.Rev,
 			doc.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			doc.PlanProject,
 			string(wsBytes),
 		); err != nil {
 			if isSQLiteUniqueConstraint(err, "workspaces.slug") {
 				return fmt.Errorf("%w: %q", ErrDuplicateSlug, doc.Slug)
 			}
 			return fmt.Errorf("insert workspace %s: %w", doc.ID, err)
+		}
+		if err := syncPlanIssueLinksTx(ctx, tx, doc); err != nil {
+			return err
 		}
 
 		nextHost := cloneHost(host)

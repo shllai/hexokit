@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/linear"
 )
 
@@ -21,8 +22,12 @@ func completeKey(slug string) string {
 }
 
 // queueLink opens the workspace's Clear Queue.
-func queueLink(workspace string) string {
-	return "/" + url.PathEscape(workspace) + "?plan=queue"
+func queueLink(env Env) string {
+	ws := url.PathEscape(env.Workspace)
+	if env.GridMode || buildid.Current().Channel == buildid.ChannelGrid {
+		return "/workspace/" + ws + "?plan=queue"
+	}
+	return "/" + ws + "?plan=queue"
 }
 
 // notifyHuman sends at most one push for the pass: the plan completed, or a
@@ -44,7 +49,7 @@ func notifyHuman(ctx context.Context, env Env, g *linear.PlanGraph, res *TickRes
 			Applied: !dryRun,
 		})
 		if !dryRun && env.Notify != nil {
-			env.Notify(ctx, "Plan Complete: "+g.Project.Name, fmt.Sprintf("All %d issues verified Done. Ready for goal-level check.", len(frontier.Done)), queueLink(env.Workspace))
+			env.Notify(ctx, "Plan Complete: "+g.Project.Name, fmt.Sprintf("All %d issues verified Done. Ready for goal-level check.", len(frontier.Done)), queueLink(env))
 		}
 		return
 	}
@@ -78,7 +83,7 @@ func notifyHuman(ctx context.Context, env Env, g *linear.PlanGraph, res *TickRes
 		Applied:  !dryRun,
 	})
 	if !dryRun && env.Notify != nil {
-		env.Notify(ctx, fmt.Sprintf("Needs You (%d): %s", len(frontier.HumanFrontier), g.Project.Name), detail, queueLink(env.Workspace))
+		env.Notify(ctx, fmt.Sprintf("Needs You (%d): %s", len(frontier.HumanFrontier), g.Project.Name), detail, queueLink(env))
 	}
 }
 

@@ -67,7 +67,7 @@ func newPlanPolicyCmd() *cobra.Command {
 			}
 
 			if !mutating {
-				rec, err := readPlanPolicy(cmd.Context(), argRef, flags.server)
+				rec, err := readPlanPolicyWithWorkspace(cmd.Context(), argRef, flags.server, flags.workspace)
 				if err != nil {
 					return finishPlanResult(sink, flags.asJSON, nil, err)
 				}
@@ -81,7 +81,7 @@ func newPlanPolicyCmd() *cobra.Command {
 			if err := patch.Validate(); err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
 			}
-			rec, err := writePlanPolicy(cmd.Context(), argRef, flags.server, patch)
+			rec, err := writePlanPolicyWithWorkspace(cmd.Context(), argRef, flags.server, flags.workspace, patch)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -102,8 +102,8 @@ func newPlanPolicyCmd() *cobra.Command {
 	return cmd
 }
 
-func readPlanPolicy(ctx context.Context, argRef, serverFlag string) (planPolicyCLIReceipt, error) {
-	slug, _, err := resolvePlanProjectRef(ctx, argRef, serverFlag)
+func readPlanPolicyWithWorkspace(ctx context.Context, argRef, serverFlag, workspaceFlag string) (planPolicyCLIReceipt, error) {
+	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
@@ -123,7 +123,11 @@ func readPlanPolicy(ctx context.Context, argRef, serverFlag string) (planPolicyC
 }
 
 func writePlanPolicy(ctx context.Context, argRef, serverFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
-	slug, _, err := resolvePlanProjectRef(ctx, argRef, serverFlag)
+	return writePlanPolicyWithWorkspace(ctx, argRef, serverFlag, "", patch)
+}
+
+func writePlanPolicyWithWorkspace(ctx context.Context, argRef, serverFlag, workspaceFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
+	slug, _, _, err := resolvePlanTarget(ctx, argRef, serverFlag, workspaceFlag)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}

@@ -191,6 +191,7 @@ export interface ReconciledHostWorkspace {
   rev?: number;
   tab_count: number;
   mux_running: boolean;
+  protected?: boolean;
 }
 
 export interface ReconciledHost {

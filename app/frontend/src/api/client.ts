@@ -3928,6 +3928,10 @@ export interface PlanTab {
   server: string;
   session: string;
   window_id: string;
+  workspace?: string;
+  tab_id?: string;
+  surface_id?: string;
+  url?: string;
   name: string;
   agent_state?: string;
   idle_duration?: string;
@@ -3991,6 +3995,10 @@ export interface PlanChartTab {
   server: string;
   session: string;
   window_id: string;
+  workspace?: string;
+  tab_id?: string;
+  surface_id?: string;
+  url?: string;
   created: boolean;
 }
 
@@ -4093,7 +4101,7 @@ export function movePlanIssue(
 export function chartPlanIssue(
   slug: string,
   key: string,
-  target: { server?: string; session?: string; agent_preset?: string },
+  target: { server?: string; workspace?: string; session?: string; agent_preset?: string },
 ): Promise<PlanChartTab> {
   return postPlanIssue<PlanChartTab>(slug, key, "chart", target);
 }

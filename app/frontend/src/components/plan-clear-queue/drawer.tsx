@@ -12,6 +12,11 @@ import {
   extractIssueArtifacts,
   type PlanArtifact,
 } from "@/lib/plan-artifacts";
+import {
+  formatPlanTabLabel,
+  resolvePlanTabNavigation,
+  type PlanTabAddressInput,
+} from "@/lib/plan-address";
 import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { CardView } from "./card-view";
 import { answerFor, releasedSince } from "./sweep";
@@ -112,7 +117,7 @@ function Empty({ plan, saving }: { plan: PlanQueueState; saving: boolean }) {
 
 function Released({ issues, onOpenTab }: {
   issues: PlanIssue[];
-  onOpenTab: (server: string, windowId: string) => void;
+  onOpenTab: (tab: PlanTabAddressInput) => void;
 }) {
   if (issues.length === 0) return null;
   return (
@@ -125,7 +130,7 @@ function Released({ issues, onOpenTab }: {
             key={issue.identifier}
             type="button"
             className="min-h-[28px] coarse:min-h-[36px] underline"
-            onClick={() => onOpenTab(tab.server, tab.window_id)}
+            onClick={() => onOpenTab(tab)}
           >
             {issue.identifier}
           </button>
@@ -161,7 +166,7 @@ function Actions({
   sweep: SweepController;
   currentIssue: PlanIssue | undefined;
   onDiscuss: () => void;
-  onOpenTab: (server: string, windowId: string) => void;
+  onOpenTab: (tab: PlanTabAddressInput) => void;
 }) {
   const card = sweep.current;
   if (!card) return null;
@@ -300,13 +305,13 @@ function Actions({
               aria-disabled={isUnboundNoTab ? true : unarmed}
               onClick={once(() => {
                 if (liveTab) {
-                  onOpenTab(liveTab.server, liveTab.window_id);
+                  onOpenTab(liveTab);
                   return;
                 }
                 sweep.chart();
               })}
             >
-              {liveTab ? `↗ Focus ${liveTab.window_id}` : "Chart in Tab"}
+              {liveTab ? `↗ Focus ${formatPlanTabLabel(liveTab)}` : "Chart in Tab"}
             </button>
           )}
           <div className="ml-auto flex flex-wrap gap-2">
@@ -358,8 +363,7 @@ export default function ClearQueueDrawer({ plan, sweep }: { plan: PlanQueueState
   }, [current?.key, setPreviewArtifact]);
 
   const openTab = useCallback(
-    (server: string, windowId: string) =>
-      void navigate({ to: "/$server/$window", params: { server, window: windowId }, search: {} }),
+    (tab: PlanTabAddressInput) => void navigate(resolvePlanTabNavigation(tab)),
     [navigate],
   );
 

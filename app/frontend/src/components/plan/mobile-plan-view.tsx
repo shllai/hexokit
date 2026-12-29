@@ -12,6 +12,7 @@ import { TYPE_LABELS } from "@/components/plan-clear-queue/card-view";
 import { useToast } from "@/components/toast";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useOccludes } from "@/hooks/use-occludes";
+import { resolvePlanTabNavigation } from "@/lib/plan-address";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
 import type { DagLayoutResult } from "./dag-layout";
 import { IssueInspector } from "./issue-inspector";
@@ -114,11 +115,7 @@ export function MobilePlanView({
     const iss = byKey.get(key);
     const liveTab = iss?.tabs[0];
     if (liveTab) {
-      void navigate({
-        to: "/$server/$window",
-        params: { server: liveTab.server, window: liveTab.window_id },
-        search: {},
-      });
+      void navigate(resolvePlanTabNavigation(liveTab));
       return;
     }
     if (!targetServer) {
@@ -126,13 +123,7 @@ export function MobilePlanView({
       return;
     }
     void chartPlanIssue(detail.project.slug_id, key, { server: targetServer })
-      .then((res) =>
-        navigate({
-          to: "/$server/$window",
-          params: { server: res.server, window: res.window_id },
-          search: {},
-        }),
-      )
+      .then((res) => navigate(resolvePlanTabNavigation(res)))
       .catch((err: unknown) => {
         addToast(err instanceof Error ? err.message : String(err));
       });

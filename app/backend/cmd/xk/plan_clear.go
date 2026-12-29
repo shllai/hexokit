@@ -17,12 +17,14 @@ import (
 
 // planFlags are the flags the clearing verbs share.
 type planFlags struct {
-	server string
-	asJSON bool
+	server    string
+	workspace string
+	asJSON    bool
 }
 
 func (f *planFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringVarP(&f.server, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVarP(&f.server, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
+	cmd.Flags().StringVar(&f.workspace, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "Emit JSON envelope")
 }
 
@@ -113,7 +115,7 @@ func newPlanInboxCmd() *cobra.Command {
 			if len(args) == 1 {
 				ref = args[0]
 			}
-			slug, _, err := resolvePlanProjectRef(cmd.Context(), ref, flags.server)
+			slug, _, _, err := resolvePlanTarget(cmd.Context(), ref, flags.server, flags.workspace)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -208,7 +210,7 @@ func newPlanRejectCmd() *cobra.Command {
 			if err := planmachine.ValidateRejectReason(reason); err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
 			}
-			slug, _, err := resolvePlanProjectRef(cmd.Context(), project, flags.server)
+			slug, _, _, err := resolvePlanTarget(cmd.Context(), project, flags.server, flags.workspace)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -234,7 +236,7 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	if err != nil {
 		return planReceipt{}, err
 	}
-	slug, _, err := resolvePlanProjectRef(ctx, project, flags.server)
+	slug, _, _, err := resolvePlanTarget(ctx, project, flags.server, flags.workspace)
 	if err != nil {
 		return planReceipt{}, err
 	}
@@ -280,11 +282,11 @@ func newPlanChartCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			slug, server, err := resolvePlanProjectRef(cmd.Context(), project, flags.server)
+			slug, server, gridMode, err := resolvePlanTarget(cmd.Context(), project, flags.server, flags.workspace)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			tab, err := chartPlanTab(cmd.Context(), slug, key, server)
+			tab, err := chartPlanTab(cmd.Context(), slug, key, server, gridMode)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}

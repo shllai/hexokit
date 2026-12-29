@@ -19,6 +19,7 @@ import (
 
 	"hexokit/internal/linear"
 	"hexokit/internal/planmachine"
+	"hexokit/internal/tabaddr"
 	"hexokit/internal/validate"
 )
 
@@ -49,11 +50,14 @@ type planReceipt struct {
 }
 
 type planTabReceipt struct {
-	Server   string `json:"server"`
-	Session  string `json:"session"`
-	WindowID string `json:"window_id"`
-	Created  bool   `json:"created"`
-	URL      string `json:"url"`
+	Server    string `json:"server"`
+	Session   string `json:"session"`
+	WindowID  string `json:"window_id"`
+	Workspace string `json:"workspace,omitempty"`
+	TabID     string `json:"tab_id,omitempty"`
+	SurfaceID string `json:"surface_id,omitempty"`
+	Created   bool   `json:"created"`
+	URL       string `json:"url"`
 }
 
 func planIssueKey(raw string) (string, error) {
@@ -200,16 +204,43 @@ func writePlanDirect(ctx context.Context, slug, key, state, reason string,
 }
 
 // chartPlanTab needs the daemon: its per-issue lock keeps one tab per issue.
-func chartPlanTab(ctx context.Context, slug, key, server string) (planTabReceipt, error) {
+func chartPlanTab(ctx context.Context, slug, key, server string, gridMode bool) (planTabReceipt, error) {
 	var tab planTabReceipt
-	err := postPlanDaemon(ctx, planIssuePath(slug, key, "chart"), map[string]string{"server": server}, &tab)
+	body := map[string]string{"server": server}
+	if gridMode && server != "" {
+		body["workspace"] = server
+	}
+	err := postPlanDaemon(ctx, planIssuePath(slug, key, "chart"), body, &tab)
 	if errors.Is(err, errNoPlanDaemon) {
 		return tab, fmt.Errorf("chart needs a running HexoKit daemon (`xk serve`): %w", err)
 	}
 	if err != nil {
 		return tab, err
 	}
-	tab.URL = formatLocalTabURL(planDaemonOriginFn(ctx), tab.Server, tab.WindowID)
+	origin := strings.TrimRight(planDaemonOriginFn(ctx), "/")
+	if tab.TabID != "" {
+		ws := tab.Workspace
+		if ws == "" {
+			ws = tab.Server
+		}
+		if full, ferr := tabaddr.FormatCanonicalGridURL(origin, ws, tab.TabID, tab.SurfaceID); ferr == nil {
+			tab.URL = full
+		} else if tab.URL == "" {
+			u := "/workspace/" + ws + "/" + tab.TabID
+			if tab.SurfaceID != "" {
+				u += "#" + tab.SurfaceID
+			}
+			tab.URL = u
+		}
+		return tab, nil
+	}
+	if tab.URL != "" {
+		if strings.HasPrefix(tab.URL, "/") && origin != "" {
+			tab.URL = origin + tab.URL
+		}
+		return tab, nil
+	}
+	tab.URL = formatLocalTabURL(origin, tab.Server, tab.WindowID)
 	return tab, nil
 }
 

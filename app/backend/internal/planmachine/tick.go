@@ -31,6 +31,7 @@ type LinearClient interface {
 type Env struct {
 	Linear    LinearClient
 	Workspace string
+	GridMode  bool
 
 	// SelfHost names this host for single-owner fencing diagnostics. When
 	// IsSelfHost is nil and SelfHost is non-empty, ownership compares

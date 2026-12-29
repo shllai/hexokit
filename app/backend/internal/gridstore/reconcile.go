@@ -72,6 +72,7 @@ type ReconciledHostWorkspace struct {
 	Rev        int64       `json:"rev,omitempty"`
 	TabCount   int         `json:"tab_count"`
 	MuxRunning bool        `json:"mux_running"`
+	Protected  bool        `json:"protected,omitempty"`
 }
 
 // ReconciledTerminal carries the joined durable + live hexomuxd + agent-sidecar state.
@@ -194,6 +195,7 @@ func (sv *Service) ReconcileHost(ctx context.Context) (ReconciledHost, error) {
 		} else {
 			entry.Rev = wsDoc.Rev
 			entry.TabCount = len(wsDoc.TabOrder)
+			entry.Protected = wsDoc.Protected
 		}
 		out.Workspaces = append(out.Workspaces, entry)
 	}

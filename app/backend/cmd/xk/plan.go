@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
+	"hexokit/internal/buildid"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/linear"
 	"hexokit/internal/tmux"
 
@@ -19,15 +23,141 @@ import (
 // Package-level seams keep plan CLI unit tests isolated from real tmux servers,
 // ~/.local/state, and the live Linear API.
 var (
-	planKeyPathFn       = linear.DefaultKeyPath
-	planEndpoint        = linear.DefaultEndpoint
-	planOriginalTMUXFn  = func() string { return tmux.OriginalTMUX }
-	planGetBindingFn    = tmux.GetPlanProject
-	planSetBindingFn    = tmux.SetPlanProject
-	planClearBindingFn  = tmux.ClearPlanProject
-	planListServersFn   = tmux.ListServers
-	planLocalIdentityFn = resolveLocalHostIdentity
+	planKeyPathFn        = linear.DefaultKeyPath
+	planEndpoint         = linear.DefaultEndpoint
+	planOriginalTMUXFn   = func() string { return tmux.OriginalTMUX }
+	planGetBindingFn     = tmux.GetPlanProject
+	planSetBindingFn     = tmux.SetPlanProject
+	planClearBindingFn   = tmux.ClearPlanProject
+	planListServersFn    = tmux.ListServers
+	planLocalIdentityFn  = resolveLocalHostIdentity
+	planGridStoreFn      = gridstore.OpenDefaultStore
+	planGridMuxManagerFn = gridstore.NewDefaultMuxManager
 )
+
+func planUseGrid(workspaceFlag string) bool {
+	return buildid.Current().Channel == buildid.ChannelGrid || strings.TrimSpace(workspaceFlag) != ""
+}
+
+func resolvePlanWorkspaceTarget(serverFlag, workspaceFlag string, preferBound bool) (string, bool, error) {
+	wsTrim := strings.TrimSpace(workspaceFlag)
+	srvTrim := strings.TrimSpace(serverFlag)
+	if wsTrim != "" && srvTrim != "" && wsTrim != srvTrim {
+		return "", true, usageError(fmt.Errorf("--workspace %q and --server/-L %q disagree", wsTrim, srvTrim))
+	}
+	gridMode := planUseGrid(workspaceFlag)
+	if !gridMode {
+		return planServer(serverFlag), false, nil
+	}
+	explicit := wsTrim
+	if explicit == "" {
+		explicit = srvTrim
+	}
+	store, err := planGridStoreFn()
+	if err != nil {
+		return "", true, err
+	}
+	defer func() { _ = store.Close() }()
+
+	if explicit != "" {
+		wsID, err := store.ResolveWorkspaceID(explicit)
+		if err != nil {
+			return "", true, fmt.Errorf("resolve Grid workspace %q: %w", explicit, err)
+		}
+		doc, err := store.ReadWorkspace(wsID)
+		if err != nil {
+			return "", true, err
+		}
+		return doc.Slug, true, nil
+	}
+
+	if sock := strings.TrimSpace(os.Getenv("HEXOMUX_SOCKET")); sock != "" {
+		wsIDs, lerr := store.ListWorkspaceIDs()
+		if lerr == nil {
+			for _, id := range wsIDs {
+				doc, rerr := store.ReadWorkspace(id)
+				if rerr == nil && doc.MuxID == sock {
+					return doc.Slug, true, nil
+				}
+			}
+		}
+	}
+
+	if preferBound {
+		bindings, err := store.ListPlanBindings()
+		if err != nil {
+			return "", true, err
+		}
+		if len(bindings) == 1 {
+			for wsSlug := range bindings {
+				return wsSlug, true, nil
+			}
+		}
+		if len(bindings) > 1 {
+			names := make([]string, 0, len(bindings))
+			for wsSlug := range bindings {
+				names = append(names, wsSlug)
+			}
+			sort.Strings(names)
+			return "", true, usageError(fmt.Errorf("multiple Grid workspaces have bound plans (%s); pass --workspace <slug>", strings.Join(names, ", ")))
+		}
+	}
+
+	slugs, err := store.ListUserWorkspaceSlugs()
+	if err != nil {
+		return "", true, err
+	}
+	switch len(slugs) {
+	case 1:
+		return slugs[0], true, nil
+	case 0:
+		return "", true, errors.New("no Grid workspace found in state.db; create one or pass --workspace <slug>")
+	default:
+		return "", true, usageError(fmt.Errorf("multiple Grid workspaces exist (%s); pass --workspace <slug>", strings.Join(slugs, ", ")))
+	}
+}
+
+func planReadBinding(ctx context.Context, workspace string, gridMode bool) (string, error) {
+	if !gridMode {
+		return planGetBindingFn(ctx, workspace)
+	}
+	store, err := planGridStoreFn()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = store.Close() }()
+	return store.GetPlanProject(workspace)
+}
+
+func planWriteBinding(ctx context.Context, workspace, slug string, gridMode bool) error {
+	if !gridMode {
+		return planSetBindingFn(ctx, workspace, slug)
+	}
+	store, err := planGridStoreFn()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	if err := store.SetPlanProject(workspace, slug); err != nil {
+		if errors.Is(err, gridstore.ErrProtected) {
+			return fmt.Errorf("workspace %q is protected and cannot be bound to a plan", workspace)
+		}
+		return err
+	}
+	return nil
+}
+
+func planRemoveBinding(ctx context.Context, workspace string, gridMode bool) error {
+	if !gridMode {
+		return planClearBindingFn(ctx, workspace)
+	}
+	store, err := planGridStoreFn()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	return store.ClearPlanProject(workspace)
+}
 
 func planServer(flagVal string) string {
 	if s := strings.TrimSpace(flagVal); s != "" {
@@ -59,19 +189,29 @@ func planClient() (*linear.Client, error) {
 	return linear.NewClient(apiKey, linear.WithEndpoint(planEndpoint))
 }
 
-func resolvePlanProjectRef(ctx context.Context, argRef, serverFlag string) (string, string, error) {
-	server := planServer(serverFlag)
+func resolvePlanTarget(ctx context.Context, argRef, serverFlag, workspaceFlag string) (string, string, bool, error) {
 	if slug := linear.ExtractProjectSlug(argRef); slug != "" {
-		return slug, server, nil
+		target, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
+		if err != nil {
+			if strings.TrimSpace(workspaceFlag) != "" || strings.TrimSpace(serverFlag) != "" {
+				return "", "", gridMode, err
+			}
+			return slug, "", gridMode, nil
+		}
+		return slug, target, gridMode, nil
 	}
-	bound, err := planGetBindingFn(ctx, server)
+	target, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
 	if err != nil {
-		return "", server, err
+		return "", "", gridMode, err
+	}
+	bound, err := planReadBinding(ctx, target, gridMode)
+	if err != nil {
+		return "", target, gridMode, err
 	}
 	if bound == "" {
-		return "", server, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `xk plan bind <project-id>`)", server)
+		return "", target, gridMode, fmt.Errorf("no project specified and workspace %q has no bound plan (pass <project-id> or run `xk plan bind <project-id>`)", target)
 	}
-	return bound, server, nil
+	return bound, target, gridMode, nil
 }
 
 func readTextOrStdin(cmd *cobra.Command, raw string) (string, error) {
@@ -355,6 +495,24 @@ func newPlanListCmd() *cobra.Command {
 
 func collectWorkspaceBindings(ctx context.Context) map[string][]string {
 	out := make(map[string][]string)
+	if buildid.Current().Channel == buildid.ChannelGrid {
+		store, err := planGridStoreFn()
+		if err != nil {
+			return out
+		}
+		defer func() { _ = store.Close() }()
+		bindings, err := store.ListPlanBindings()
+		if err != nil {
+			return out
+		}
+		for wsSlug, projSlug := range bindings {
+			out[projSlug] = append(out[projSlug], wsSlug)
+		}
+		for k := range out {
+			sort.Strings(out[k])
+		}
+		return out
+	}
 	servers, err := planListServersFn(ctx)
 	if err != nil {
 		return out
@@ -385,11 +543,12 @@ func stampPlanOwnerHost(ctx context.Context, client *linear.Client, proj linear.
 
 func newPlanBindCmd() *cobra.Command {
 	var serverFlag string
+	var workspaceFlag string
 	var takeover bool
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "bind <project-id-or-url>",
-		Short: "Bind a HexoKit workspace (@rk_srv_plan_project) to a Linear Project",
+		Short: "Bind a HexoKit workspace to a Linear Project",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
@@ -397,7 +556,22 @@ func newPlanBindCmd() *cobra.Command {
 			if slug == "" {
 				return finishPlanResult(sink, asJSON, nil, usageError(errors.New("project id or URL must not be empty")))
 			}
-			server := planServer(serverFlag)
+			server, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, false)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if gridMode {
+				if gStore, gErr := planGridStoreFn(); gErr == nil {
+					wsID, rErr := gStore.ResolveWorkspaceID(server)
+					if rErr == nil {
+						if doc, dErr := gStore.ReadWorkspace(wsID); dErr == nil && doc.Protected {
+							_ = gStore.Close()
+							return finishPlanResult(sink, asJSON, nil, fmt.Errorf("workspace %q is protected and cannot be bound to a plan", server))
+						}
+					}
+					_ = gStore.Close()
+				}
+			}
 			// Verify the project exists, enforce single-owner fencing, and
 			// stamp owner_host when Linear auth is configured.
 			projectName := ""
@@ -445,14 +619,18 @@ func newPlanBindCmd() *cobra.Command {
 			} else {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			if err := planSetBindingFn(cmd.Context(), server, slug); err != nil {
+			if err := planWriteBinding(cmd.Context(), server, slug, gridMode); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 			receipt := map[string]any{
 				"workspace":    server,
 				"project_slug": slug,
 				"project_name": projectName,
-				"option":       tmux.PlanProjectOption,
+			}
+			if gridMode {
+				receipt["store"] = "grid_sqlite"
+			} else {
+				receipt["option"] = tmux.PlanProjectOption
 			}
 			if ownerHost != "" {
 				receipt["owner_host"] = ownerHost
@@ -480,7 +658,8 @@ func newPlanBindCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&takeover, "takeover", false, "Transfer Linear ## Policy owner_host from another host to this host")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
@@ -502,16 +681,20 @@ func hasOtherBoundWorkspace(bindings map[string][]string, excluded string, refs 
 
 func newPlanUnbindCmd() *cobra.Command {
 	var serverFlag string
+	var workspaceFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "unbind",
-		Short: "Clear @rk_srv_plan_project on the target workspace",
+		Short: "Clear the Plan Machine project binding on the target workspace",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
-			server := planServer(serverFlag)
-			prevSlug, _ := planGetBindingFn(cmd.Context(), server)
-			if err := planClearBindingFn(cmd.Context(), server); err != nil {
+			server, gridMode, err := resolvePlanWorkspaceTarget(serverFlag, workspaceFlag, true)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			prevSlug, _ := planReadBinding(cmd.Context(), server, gridMode)
+			if err := planRemoveBinding(cmd.Context(), server, gridMode); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
 
@@ -563,7 +746,8 @@ func newPlanUnbindCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -577,6 +761,7 @@ type planShowResult struct {
 
 func newPlanShowCmd() *cobra.Command {
 	var serverFlag string
+	var workspaceFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "show [<project-id-or-url>]",
@@ -588,7 +773,7 @@ func newPlanShowCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, server, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			slug, server, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -609,7 +794,8 @@ func newPlanShowCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -682,6 +868,7 @@ type planFrontierResult struct {
 
 func newPlanFrontierCmd() *cobra.Command {
 	var serverFlag string
+	var workspaceFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "frontier [<project-id-or-url>]",
@@ -693,7 +880,7 @@ func newPlanFrontierCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, _, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			slug, _, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -728,7 +915,8 @@ func newPlanFrontierCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -765,8 +953,8 @@ func newPlanResultCmd() *cobra.Command {
 			}
 			// Wake the current workspace's operator loop if it is bound to a plan,
 			// so finishing a research/prototype ## Result immediately triggers the next tick.
-			if srv := planServer(""); srv != "" {
-				if slug, bErr := planGetBindingFn(cmd.Context(), srv); bErr == nil && slug != "" {
+			if srv, gridMode, werr := resolvePlanWorkspaceTarget("", "", true); werr == nil && srv != "" {
+				if slug, bErr := planReadBinding(cmd.Context(), srv, gridMode); bErr == nil && slug != "" {
 					wakeWorkspacePlanLoop(srv, "plan-result:"+iss.Identifier)
 				}
 			}
@@ -842,7 +1030,7 @@ func newPlanIssueShowCmd() *cobra.Command {
 }
 
 func newPlanIssueCreateCmd() *cobra.Command {
-	var title, kind, repo, state, parentKey, desc, serverFlag string
+	var title, kind, repo, state, parentKey, desc, serverFlag, workspaceFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "create [<project-id-or-url>]",
@@ -857,7 +1045,7 @@ func newPlanIssueCreateCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, _, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			slug, _, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -931,7 +1119,8 @@ func newPlanIssueCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&state, "state", linear.StateBacklog, "Initial workflow state (default: Backlog)")
 	cmd.Flags().StringVar(&parentKey, "parent", "", "Optional parent issue key (for multi-PR sub-issues)")
 	cmd.Flags().StringVar(&desc, "desc", "", "Issue Markdown description")
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
@@ -1108,7 +1297,7 @@ func newPlanMapCmd() *cobra.Command {
 		Use:   "map",
 		Short: "Maintain the Linear Project Overview Map (Project.content)",
 	}
-	var decisionKey, gist, serverFlag string
+	var decisionKey, gist, serverFlag, workspaceFlag string
 	var asJSON bool
 	updateCmd := &cobra.Command{
 		Use:   "update [<project-id-or-url>]",
@@ -1123,7 +1312,7 @@ func newPlanMapCmd() *cobra.Command {
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, _, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			slug, _, _, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -1156,7 +1345,8 @@ func newPlanMapCmd() *cobra.Command {
 	}
 	updateCmd.Flags().StringVar(&decisionKey, "decision", "", "Decision issue key (e.g. SHL-4)")
 	updateCmd.Flags().StringVar(&gist, "gist", "", "One-line summary of the locked decision")
-	updateCmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	updateCmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace for default bound plan")
+	updateCmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	updateCmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 
 	cmd.AddCommand(updateCmd)

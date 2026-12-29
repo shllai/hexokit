@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -11,10 +13,15 @@ import (
 
 	"hexokit/api"
 	"hexokit/internal/autopilot"
+	"hexokit/internal/buildid"
 	"hexokit/internal/fabconfig"
+	"hexokit/internal/fabstatus"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/hop"
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
+	"hexokit/internal/riff"
+	"hexokit/internal/tabaddr"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
 
@@ -26,13 +33,16 @@ var hostPlanNotifyDedupe = planmachine.NewNotifyDedupe()
 
 // Test seams for `xk plan tick`.
 var (
-	planTickFn     = planmachine.Tick
-	planEnvFn      = defaultPlanMachineEnv
-	hostWakePathFn = operator.HostWakePath
+	planTickFn       = planmachine.Tick
+	planEnvFn        = defaultPlanMachineEnv
+	planGridEnvFn    = defaultGridPlanMachineEnv
+	planGridOriginFn = resolveCanonicalOrigin
+	hostWakePathFn   = operator.HostWakePath
 )
 
 func newPlanTickCmd() *cobra.Command {
 	var serverFlag string
+	var workspaceFlag string
 	var dryRun bool
 	var maxWorkers int
 	var asJSON bool
@@ -54,11 +64,16 @@ Linear or spawning any workspace tabs.`,
 			if len(args) == 1 {
 				argRef = args[0]
 			}
-			slug, server, err := resolvePlanProjectRef(cmd.Context(), argRef, serverFlag)
+			slug, server, gridMode, err := resolvePlanTarget(cmd.Context(), argRef, serverFlag, workspaceFlag)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			env, err := planEnvFn(cmd.Context(), server, dryRun)
+			var env planmachine.Env
+			if gridMode && buildid.Current().Channel != buildid.ChannelGrid {
+				env, err = planGridEnvFn(cmd.Context(), server, dryRun)
+			} else {
+				env, err = planEnvFn(cmd.Context(), server, dryRun)
+			}
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -77,7 +92,8 @@ Linear or spawning any workspace tabs.`,
 		},
 	}
 
-	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server or Grid workspace (default: current workspace)")
+	cmd.Flags().StringVar(&workspaceFlag, "workspace", "", "Target Grid workspace (slug or ws_id)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview state transitions and dispatches without mutating Linear or spawning tabs")
 	cmd.Flags().IntVar(&maxWorkers, "max-workers", planmachine.DefaultMaxWorkers, "Maximum concurrent AI tabs in this workspace")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
@@ -117,6 +133,9 @@ func renderPlanTick(sink outputSink, res planmachine.TickResult) {
 }
 
 func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (planmachine.Env, error) {
+	if buildid.Current().Channel == buildid.ChannelGrid {
+		return planGridEnvFn(ctx, server, dryRun)
+	}
 	client, err := planClient()
 	if err != nil {
 		return planmachine.Env{}, err
@@ -208,6 +227,420 @@ func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (pla
 	}, nil
 }
 
+type gridPlanEnvOptions struct {
+	Workspace   string
+	StatePath   string
+	DryRun      bool
+	Origin      string
+	Linear      planmachine.LinearClient
+	Run         autopilot.Runner
+	StoreFn     func() (*gridstore.Store, error)
+	MuxMgr      *gridstore.MuxManager
+	ResolveArgv func(ctx context.Context, pane riff.PaneSpec, preset string, worktree string) ([]string, error)
+}
+
+func defaultGridPlanMachineEnv(ctx context.Context, workspace string, dryRun bool) (planmachine.Env, error) {
+	client, err := planClient()
+	if err != nil {
+		return planmachine.Env{}, err
+	}
+	statePath, err := operator.HostStatePath()
+	if err != nil {
+		return planmachine.Env{}, fmt.Errorf("resolve operator state path: %w", err)
+	}
+	return buildGridPlanMachineEnv(ctx, gridPlanEnvOptions{
+		Workspace: workspace,
+		StatePath: statePath,
+		DryRun:    dryRun,
+		Origin:    planGridOriginFn(ctx),
+		Linear:    client,
+		Run:       autopilot.ExecRunner{},
+		StoreFn:   planGridStoreFn,
+		MuxMgr:    planGridMuxManagerFn(),
+	})
+}
+
+func withGridPlanService[T any](storeFn func() (*gridstore.Store, error), muxMgr *gridstore.MuxManager, fn func(svc *gridstore.Service) (T, error)) (T, error) {
+	var zero T
+	store, err := storeFn()
+	if err != nil {
+		return zero, err
+	}
+	defer func() { _ = store.Close() }()
+	svc := gridstore.NewService(store, muxMgr, gridstore.ServiceOptions{})
+	return fn(svc)
+}
+
+func buildGridPlanMachineEnv(ctx context.Context, opts gridPlanEnvOptions) (planmachine.Env, error) {
+	wsSlug := strings.TrimSpace(opts.Workspace)
+	if wsSlug == "" {
+		return planmachine.Env{}, errors.New("grid plan machine requires a workspace")
+	}
+	if opts.StoreFn == nil {
+		opts.StoreFn = planGridStoreFn
+	}
+	if opts.MuxMgr == nil {
+		opts.MuxMgr = planGridMuxManagerFn()
+	}
+	if opts.Run == nil {
+		opts.Run = autopilot.ExecRunner{}
+	}
+
+	apEnv := autopilot.Env{
+		Server:    wsSlug,
+		StatePath: opts.StatePath,
+		Run:       opts.Run,
+		Spawn: gridPlanSpawner{
+			workspace:   wsSlug,
+			storeFn:     opts.StoreFn,
+			muxMgr:      opts.MuxMgr,
+			run:         opts.Run,
+			origin:      opts.Origin,
+			resolveArgv: opts.ResolveArgv,
+		},
+		Panes: gridAutopilotPanes{
+			workspace: wsSlug,
+			storeFn:   opts.StoreFn,
+			muxMgr:    opts.MuxMgr,
+		},
+		HostPaneCwds: func(hCtx context.Context) ([]string, error) {
+			return withGridPlanService(opts.StoreFn, opts.MuxMgr, func(svc *gridstore.Service) ([]string, error) {
+				return svc.SnapshotHostPaneCwds(hCtx)
+			})
+		},
+		Session: func(_ context.Context, repo string) (string, error) {
+			if grp := planRepoGroup(repo); grp != "" {
+				return grp, nil
+			}
+			return wsSlug, nil
+		},
+		DryRun: opts.DryRun,
+		Notify: func(nCtx context.Context, title, body string) { sendNotify(nCtx, title, body) },
+	}
+
+	selfID := resolveLocalHostIdentity(ctx)
+	return planmachine.Env{
+		Linear:     opts.Linear,
+		Workspace:  wsSlug,
+		GridMode:   true,
+		SelfHost:   selfID.ownerHostName(),
+		IsSelfHost: selfID.matchesOwnerHost,
+		ResolveRepo: func(rCtx context.Context, repoLabel, defaultRepo string) (string, error) {
+			return planmachine.ResolveRepoRoot(rCtx, planmachine.RepoSources{
+				ListRepos: hop.NewClient().List,
+				OperatorRoot: func(_ context.Context, ws string) (string, error) {
+					return withGridPlanService(opts.StoreFn, opts.MuxMgr, func(svc *gridstore.Service) (string, error) {
+						return svc.Store().GetOperatorRoot(ws)
+					})
+				},
+			}, wsSlug, repoLabel, defaultRepo)
+		},
+		HasFab: fabconfig.IsFabProject,
+		QueueSnapshot: func(_ context.Context) ([]autopilot.QueueSnapshotItem, error) {
+			return autopilot.SnapshotQueue(opts.StatePath, wsSlug)
+		},
+		Enqueue: func(eCtx context.Context, entries []autopilot.Entry, mode string) error {
+			qOpts := autopilot.QueueOptions{
+				Mode:    mode,
+				ModeSet: mode != "",
+			}
+			if grp := resolvePlanQueueGroup(eCtx, wsSlug, entries); grp != "" {
+				qOpts.Group = grp
+				qOpts.GroupSet = true
+			}
+			_, err := autopilot.Enqueue(eCtx, apEnv, entries, qOpts, autopilotSettingsFn())
+			return err
+		},
+		StepAutopilot: func(sCtx context.Context) error {
+			_, err := autopilot.Step(sCtx, apEnv)
+			return err
+		},
+		LivePanes: func(pCtx context.Context) (map[string]operator.PaneInfo, error) {
+			return gridSnapshotPanes(pCtx, opts.StoreFn, opts.MuxMgr, wsSlug)
+		},
+		PlanTabs: func(_ context.Context) ([]tmux.PlanIssueWindow, error) {
+			return withGridPlanService(opts.StoreFn, opts.MuxMgr, func(svc *gridstore.Service) ([]tmux.PlanIssueWindow, error) {
+				tabs, err := svc.Store().ListPlanIssueTabs(wsSlug)
+				if err != nil {
+					return nil, err
+				}
+				out := make([]tmux.PlanIssueWindow, 0, len(tabs))
+				for _, t := range tabs {
+					out = append(out, tmux.PlanIssueWindow{
+						WindowID: t.TabID,
+						Session:  t.WorkspaceSlug,
+						Name:     t.TabTitle,
+						IssueKey: t.IssueKey,
+					})
+				}
+				return out, nil
+			})
+		},
+		StampTab: func(_ context.Context, surfaceOrTabID, issueKey string) error {
+			_, err := withGridPlanService(opts.StoreFn, opts.MuxMgr, func(svc *gridstore.Service) (struct{}, error) {
+				return struct{}{}, svc.Store().SetTabPlanIssue(wsSlug, surfaceOrTabID, issueKey)
+			})
+			return err
+		},
+		TabURL: func(_ context.Context, surfaceID string) string {
+			u, err := withGridPlanService(opts.StoreFn, opts.MuxMgr, func(svc *gridstore.Service) (string, error) {
+				wsID, err := svc.Store().ResolveWorkspaceID(wsSlug)
+				if err != nil {
+					return "", err
+				}
+				doc, err := svc.Store().ReadWorkspace(wsID)
+				if err != nil {
+					return "", err
+				}
+				var tabID string
+				for _, tid := range doc.TabOrder {
+					tab := doc.Tabs[tid]
+					if gridstore.FindSurfaceStack(tab.Layout, surfaceID) != nil {
+						tabID = tid
+						break
+					}
+				}
+				if tabID == "" {
+					if gridstore.ValidateTabID(surfaceID) == nil {
+						tabID = surfaceID
+						surfaceID = ""
+					} else {
+						return "", nil
+					}
+				}
+				if strings.TrimSpace(opts.Origin) != "" {
+					if full, ferr := tabaddr.FormatCanonicalGridURL(opts.Origin, doc.Slug, tabID, surfaceID); ferr == nil {
+						return full, nil
+					}
+				}
+				rel := "/workspace/" + doc.Slug + "/" + tabID
+				if surfaceID != "" {
+					rel += "#" + surfaceID
+				}
+				return rel, nil
+			})
+			if err != nil {
+				return ""
+			}
+			return u
+		},
+		PR: planmachine.GHPRProbe{},
+		CheckDead: func(dCtx context.Context, itemID string) error {
+			return autopilot.CheckDead(dCtx, apEnv, itemID)
+		},
+		DropDead: func(dCtx context.Context, itemID string) (autopilot.Leftover, error) {
+			return autopilot.RemoveDead(dCtx, apEnv, itemID)
+		},
+		CheckRetryable: func(dCtx context.Context, itemID string) error {
+			return autopilot.CheckRetryable(dCtx, apEnv, itemID)
+		},
+		DropRetryable: func(dCtx context.Context, itemID string) (autopilot.Leftover, error) {
+			return autopilot.RemoveRetryable(dCtx, apEnv, itemID)
+		},
+		Notify: func(nCtx context.Context, title, body, link string) { sendNotifyWithURL(nCtx, title, body, link) },
+		Dedupe: hostPlanNotifyDedupe,
+		Wake: func(_ context.Context, reason string) {
+			wakeWorkspacePlanLoop(wsSlug, reason)
+		},
+	}, nil
+}
+
+func gridSnapshotPanes(ctx context.Context, storeFn func() (*gridstore.Store, error), muxMgr *gridstore.MuxManager, wsSlug string) (map[string]operator.PaneInfo, error) {
+	return withGridPlanService(storeFn, muxMgr, func(svc *gridstore.Service) (map[string]operator.PaneInfo, error) {
+		raw, err := svc.SnapshotWorkspacePanes(ctx, wsSlug)
+		if err != nil {
+			return nil, err
+		}
+		memo := fabstatus.NewMemo()
+		out := make(map[string]operator.PaneInfo, len(raw))
+		for sfcID, wp := range raw {
+			if wp.Dead {
+				continue
+			}
+			fab := memo.Derive(wp.Cwd)
+			out[sfcID] = operator.PaneInfo{
+				PaneID:       sfcID,
+				Cwd:          wp.Cwd,
+				Command:      wp.Command,
+				AgentState:   wp.AgentState,
+				Change:       fab.Change,
+				Stage:        fab.Stage,
+				DisplayState: fab.DisplayState,
+			}
+		}
+		return out, nil
+	})
+}
+
+type gridAutopilotPanes struct {
+	workspace string
+	storeFn   func() (*gridstore.Store, error)
+	muxMgr    *gridstore.MuxManager
+}
+
+func (p gridAutopilotPanes) Snapshot(ctx context.Context) (map[string]operator.PaneInfo, error) {
+	return gridSnapshotPanes(ctx, p.storeFn, p.muxMgr, p.workspace)
+}
+
+func (p gridAutopilotPanes) PID(ctx context.Context, paneID string) (int, error) {
+	return withGridPlanService(p.storeFn, p.muxMgr, func(svc *gridstore.Service) (int, error) {
+		raw, err := svc.SnapshotWorkspacePanes(ctx, p.workspace)
+		if err != nil {
+			return 0, err
+		}
+		wp, ok := raw[paneID]
+		if !ok || wp.Dead {
+			return 0, fmt.Errorf("grid surface %s not live", paneID)
+		}
+		if wp.PID <= 0 {
+			return 0, fmt.Errorf("grid surface %s has no pid", paneID)
+		}
+		return wp.PID, nil
+	})
+}
+
+type gridPlanSpawner struct {
+	workspace   string
+	storeFn     func() (*gridstore.Store, error)
+	muxMgr      *gridstore.MuxManager
+	run         autopilot.Runner
+	origin      string
+	resolveArgv func(ctx context.Context, pane riff.PaneSpec, preset string, worktree string) ([]string, error)
+}
+
+func (s gridPlanSpawner) Spawn(ctx context.Context, req autopilot.SpawnRequest) (autopilot.SpawnResult, error) {
+	worktreePath := req.ExistingWorktree
+	branch := ""
+	baseSHA := ""
+
+	if worktreePath == "" {
+		argv := []string{"wt", "create"}
+		if req.WorktreeName != "" {
+			argv = append(argv, "--name", req.WorktreeName)
+		}
+		switch {
+		case req.CheckoutBranch != "":
+			argv = append(argv, "--checkout", req.CheckoutBranch)
+		case req.BaseRef != "":
+			argv = append(argv, "--base", req.BaseRef, "--fetch")
+		}
+		argv = append(argv, "--json", "--non-interactive", "--open", "skip")
+		if req.NewBranch != "" && req.CheckoutBranch == "" {
+			argv = append(argv, req.NewBranch)
+		}
+		out, err := s.run.Run(ctx, req.Repo, argv...)
+		if err != nil {
+			return autopilot.SpawnResult{}, fmt.Errorf("wt create: %w", err)
+		}
+		var envReceipt struct {
+			OK     bool `json:"ok"`
+			Result *struct {
+				Path    string `json:"path"`
+				Branch  string `json:"branch"`
+				BaseSHA string `json:"base_sha"`
+			} `json:"result"`
+			Path    string `json:"path"`
+			Branch  string `json:"branch"`
+			BaseSHA string `json:"base_sha"`
+		}
+		if uerr := json.Unmarshal([]byte(strings.TrimSpace(out)), &envReceipt); uerr != nil {
+			return autopilot.SpawnResult{}, fmt.Errorf("parse wt create receipt: %w (out=%q)", uerr, out)
+		}
+		if envReceipt.Result != nil && envReceipt.Result.Path != "" {
+			worktreePath = envReceipt.Result.Path
+			branch = envReceipt.Result.Branch
+			baseSHA = envReceipt.Result.BaseSHA
+		} else if envReceipt.Path != "" {
+			worktreePath = envReceipt.Path
+			branch = envReceipt.Branch
+			baseSHA = envReceipt.BaseSHA
+		}
+		if worktreePath == "" {
+			return autopilot.SpawnResult{}, fmt.Errorf("wt create receipt missing path (out=%q)", out)
+		}
+		if req.Prepare != nil {
+			if perr := req.Prepare(ctx, worktreePath); perr != nil {
+				_, _ = s.run.Run(context.Background(), req.Repo, "wt", "delete", worktreePath)
+				return autopilot.SpawnResult{}, fmt.Errorf("prepare worktree: %w", perr)
+			}
+		}
+	}
+
+	for _, b := range []string{branch, req.NewBranch, req.CheckoutBranch} {
+		if b != "" && b != "HEAD" {
+			branch = b
+			break
+		}
+	}
+	if branch == "" && s.run != nil {
+		if out, err := s.run.Run(ctx, worktreePath, "git", "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+			b := strings.TrimSpace(out)
+			if b != "" && b != "HEAD" {
+				branch = b
+			}
+		}
+	}
+	if branch == "" {
+		return autopilot.SpawnResult{}, fmt.Errorf("could not determine branch for worktree %s", worktreePath)
+	}
+
+	store, err := s.storeFn()
+	if err != nil {
+		return autopilot.SpawnResult{}, err
+	}
+	defer func() { _ = store.Close() }()
+
+	res, err := riff.SpawnGrid(ctx, riff.GridOptions{
+		Store:            store,
+		Mux:              s.muxMgr,
+		Workspace:        s.workspace,
+		Group:            req.Session,
+		RepoRoot:         req.Repo,
+		ExistingWorktree: worktreePath,
+		TabTitle:         req.WorktreeName,
+		Task:             req.Prompt,
+		Owner:            "operator",
+		Marker:           "auto",
+		Note:             req.Note,
+		Origin:           s.origin,
+		ResolveArgvFn:    s.resolveArgv,
+		EffectiveSpec: riff.EffectiveSpec{
+			Panes: []riff.PaneSpec{{Kind: riff.PaneKindSkill, Value: req.Prompt}},
+		},
+	})
+	if err != nil {
+		return autopilot.SpawnResult{}, err
+	}
+	var sfcID string
+	if len(res.SurfaceIDs) > 0 {
+		sfcID = res.SurfaceIDs[0]
+	}
+	spawnRes := autopilot.SpawnResult{
+		PaneID:       sfcID,
+		Session:      req.Session,
+		WindowID:     res.TabID,
+		WorktreePath: worktreePath,
+		Branch:       branch,
+		BaseSHA:      baseSHA,
+	}
+	if req.Opened != nil {
+		if oerr := req.Opened(spawnRes); oerr != nil {
+			svc := gridstore.NewService(store, s.muxMgr, gridstore.ServiceOptions{})
+			if wsDoc, rerr := store.ReadWorkspace(res.WorkspaceID); rerr == nil {
+				_, _, cerr := svc.CloseTab(context.Background(), res.WorkspaceID, res.TabID, gridstore.CloseReq{
+					ExpectedRev: wsDoc.Rev,
+					Mode:        string(gridstore.CloseTerminate),
+				})
+				if cerr != nil {
+					return autopilot.SpawnResult{}, errors.Join(oerr, cerr)
+				}
+			}
+			return autopilot.SpawnResult{}, oerr
+		}
+	}
+	return spawnRes, nil
+}
+
 // resolvePlanQueueGroup picks the tmux group session for a Plan Machine
 // Autopilot enqueue directly from the target repo's basename (e.g. "hexokit").
 // It deliberately does NOT call resolveLandingSession, which inspects the
@@ -284,10 +717,10 @@ func kickBoundWorkspacePlanTick(ctx context.Context, server string) {
 }
 
 // runBoundWorkspacePlanTick is wired into operatorloop.HostLoop on the
-// daemon. Unbound workspaces (no @rk_srv_plan_project) return immediately with
-// zero Linear API calls.
+// daemon. Unbound workspaces return immediately with zero Linear API calls.
 func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, error) {
-	slug, err := planGetBindingFn(ctx, server)
+	gridMode := buildid.Current().Channel == buildid.ChannelGrid
+	slug, err := planReadBinding(ctx, server, gridMode)
 	if err != nil || slug == "" {
 		return false, nil
 	}

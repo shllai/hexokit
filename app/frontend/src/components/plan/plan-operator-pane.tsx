@@ -7,6 +7,7 @@ import {
   startOperator,
   type PlanDetail,
 } from "@/api/client";
+import { fetchGridHost } from "@/api/grid-client";
 import { Control, controlClass } from "@/components/control";
 import { CronConsole } from "@/components/cron-console";
 import { CronStaleBanner } from "@/components/cron-stale-banner";
@@ -17,9 +18,11 @@ import { TerminalClient } from "@/components/terminal-client";
 import { QuakeSegments, type QuakeSegment } from "@/components/terminal-activity-tabs";
 import { useOptionalToast } from "@/components/toast";
 import { WatchedTasks } from "@/components/watched-tasks";
+import { useOptionalGridWorkspace } from "@/contexts/grid-workspace-context";
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { useSessionContext } from "@/contexts/session-context";
 import { setComposeText } from "@/lib/compose-draft-store";
+import { resolvePlanTabNavigation } from "@/lib/plan-address";
 import {
   attachOperatorFiles,
   findOperatorWindow,
@@ -47,6 +50,7 @@ export function PlanOperatorPane({
   const navigate = useNavigate();
   const toast = useOptionalToast();
   const newSheet = useOptionalNewSheet();
+  const gridWorkspace = useOptionalGridWorkspace();
   const { servers, sessionsByServer, attachServer } = useSessionContext();
 
   useEffect(() => {
@@ -79,6 +83,27 @@ export function PlanOperatorPane({
 
   const [bindPickerOpen, setBindPickerOpen] = useState(false);
   const [bindingWs, setBindingWs] = useState<string | null>(null);
+  const [fetchedGridWorkspaces, setFetchedGridWorkspaces] = useState<string[]>([]);
+
+  const isUnbound = detail.workspaces.length === 0;
+  useEffect(() => {
+    if (!isUnbound || gridWorkspace?.hostData) return;
+    let cancelled = false;
+    fetchGridHost()
+      .then((host) => {
+        if (cancelled) return;
+        const slugs = (host?.workspaces ?? [])
+          .filter((ws) => !ws.protected && ws.slug !== DAEMON_SERVER && ws.slug !== "_operator")
+          .map((ws) => ws.slug);
+        setFetchedGridWorkspaces(slugs);
+      })
+      .catch(() => {
+        // Legacy tmux-only / mocked environments may not serve /api/grid/host.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isUnbound, gridWorkspace?.hostData]);
 
   const [startPending, setStartPending] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -111,10 +136,22 @@ export function PlanOperatorPane({
     el.setSelectionRange(len, len);
   }, [focusSignal, target]);
 
-  const liveWorkspaces = useMemo(
-    () => servers.filter((s) => s.name !== DAEMON_SERVER),
-    [servers],
-  );
+  const liveWorkspaces = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { name: string }[] = [];
+    const add = (slug: string) => {
+      if (!slug || slug === DAEMON_SERVER || slug === "_operator" || seen.has(slug)) return;
+      seen.add(slug);
+      out.push({ name: slug });
+    };
+    const ctxWorkspaces = gridWorkspace?.hostData?.workspaces ?? [];
+    for (const ws of ctxWorkspaces) {
+      if (!ws.protected) add(ws.slug);
+    }
+    for (const slug of fetchedGridWorkspaces) add(slug);
+    for (const s of servers) add(s.name);
+    return out;
+  }, [gridWorkspace?.hostData?.workspaces, fetchedGridWorkspaces, servers]);
 
   async function handleBindWorkspace(workspace: string) {
     if (bindingWs !== null) return;
@@ -158,7 +195,6 @@ export function PlanOperatorPane({
   }
 
   const agentState = target?.window.agentState;
-  const isUnbound = detail.workspaces.length === 0;
 
   return (
     <div
@@ -275,11 +311,7 @@ export function PlanOperatorPane({
             hasHostOperator={target !== undefined}
             onNavigate={(windowId, rowServer) => {
               const destServer = rowServer ?? primaryWorkspace ?? DAEMON_SERVER;
-              void navigate({
-                to: "/$server/$window",
-                params: { server: destServer, window: windowId },
-                search: {},
-              });
+              void navigate(resolvePlanTabNavigation({ server: destServer, window_id: windowId }));
             }}
             dense={compact}
           />

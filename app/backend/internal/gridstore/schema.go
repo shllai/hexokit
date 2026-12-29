@@ -99,6 +99,7 @@ type Surface struct {
 	Kind       SurfaceKind `json:"kind"`
 	ResourceID string      `json:"resource_id"`
 	Title      string      `json:"title,omitempty"`
+	PlanIssue  string      `json:"plan_issue,omitempty"`
 }
 
 // Resource is a durable backing target (terminal PTY, webview, VS Code, or GUI).

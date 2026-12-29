@@ -449,4 +449,68 @@ describe("ClearQueueDrawer", () => {
     view.rerender(<Harness data={cached} isOpen={true} focusKey="X-2" />);
     expect(heading()).toBe("X-2 X-2 title");
   });
+
+  it("navigates Grid live tabs and Grid chart responses to /workspace/$workspace/$tab#sfc_id", async () => {
+    const gridTabId = "tab_01JXYZ00000000000000000010";
+    const gridSfcId = "sfc_01JXYZ00000000000000000011";
+    const chartedTabId = "tab_01JXYZ00000000000000000012";
+    const chartedSfcId = "sfc_01JXYZ00000000000000000013";
+
+    const d = detail([card("X-1"), card("X-2")], {
+      workspaces: ["ws.grid"],
+      issues: [
+        {
+          identifier: "X-1",
+          title: "X-1 title",
+          url: "https://linear.app/x/X-1",
+          kind: "decision",
+          canonical_state: "Needs Input",
+          tabs: [
+            {
+              server: "ws.grid",
+              session: "ws.grid",
+              window_id: gridTabId,
+              workspace: "ws.grid",
+              tab_id: gridTabId,
+              surface_id: gridSfcId,
+              name: "X-1",
+            },
+          ],
+          pr: null,
+        },
+      ],
+    });
+
+    vi.mocked(chartPlanIssue).mockResolvedValue({
+      server: "ws.grid",
+      session: "ws.grid",
+      window_id: chartedTabId,
+      workspace: "ws.grid",
+      tab_id: chartedTabId,
+      surface_id: chartedSfcId,
+      created: true,
+    });
+
+    render(<Harness data={d} server="ws.grid" />);
+    await ready();
+
+    fireEvent.click(button("↗ Focus X-1"));
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/workspace/$workspace/$tab",
+      params: { workspace: "ws.grid", tab: gridTabId },
+      hash: gridSfcId,
+      search: {},
+    });
+
+    mockNavigate.mockClear();
+    fireEvent.click(button("Skip"));
+    await ready();
+    await act(async () => void press("c"));
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/workspace/$workspace/$tab",
+      params: { workspace: "ws.grid", tab: chartedTabId },
+      hash: chartedSfcId,
+      search: {},
+    });
+  });
 });

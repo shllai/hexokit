@@ -2,6 +2,7 @@ import type { BlockerCard, BlockerType, PlanIssue } from "@/api/client";
 import { controlClass } from "@/components/control";
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import { StuckPaneTail } from "@/components/plan/stuck-pane-tail";
+import type { PlanTabAddressInput } from "@/lib/plan-address";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
 import { Markdown } from "./markdown";
 import { selectedOption, type Draft } from "./sweep";
@@ -169,7 +170,7 @@ export function CardView({
   artifacts?: PlanArtifact[];
   onChoose: (option: string | null) => void;
   onText: (text: string) => void;
-  onOpenTab: (server: string, windowId: string) => void;
+  onOpenTab: (tab: PlanTabAddressInput) => void;
   onPreviewArtifact?: (artifact: PlanArtifact) => void;
 }) {
   const tab = issue?.tabs[0];
@@ -235,7 +236,7 @@ export function CardView({
           </a>
         )}
         {tab && (
-          <button type="button" className={LINK} onClick={() => onOpenTab(tab.server, tab.window_id)}>
+          <button type="button" className={LINK} onClick={() => onOpenTab(tab)}>
             Live tab
           </button>
         )}

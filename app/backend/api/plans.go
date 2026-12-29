@@ -20,11 +20,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"hexokit/internal/buildid"
+	"hexokit/internal/gridstore"
 	"hexokit/internal/hosts"
 	"hexokit/internal/linear"
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
 	"hexokit/internal/prstatus"
+	"hexokit/internal/riff"
 	"hexokit/internal/settings"
 	"hexokit/internal/tmux"
 	"hexokit/internal/validate"
@@ -80,6 +83,8 @@ type planDeps struct {
 	capturePane  func(ctx context.Context, paneID string, lines int, server string) (string, error)
 	listServers      func(ctx context.Context) ([]string, error)
 	operatorAttempts func() ([]operator.Attempt, error)
+	spawnGrid        func(ctx context.Context, opts riff.GridOptions) (riff.GridResult, error)
+	useGrid          *bool
 
 	// workspaceTimeout overrides planWorkspaceTimeout; zero keeps it.
 	workspaceTimeout time.Duration
@@ -169,9 +174,23 @@ func (s *Server) PlanChanged(slug string) {
 	s.NotifyPlansChanged(slug)
 }
 
+func (s *Server) useGridPlans() bool {
+	if s.plans.useGrid != nil {
+		return *s.plans.useGrid
+	}
+	return buildid.Current().Channel == buildid.ChannelGrid
+}
+
 func (s *Server) planBoundProject(ctx context.Context, server string) (string, error) {
 	if s.plans.boundProject != nil {
 		return s.plans.boundProject(ctx, server)
+	}
+	if s.useGridPlans() {
+		sv := s.getGridService()
+		if sv == nil {
+			return "", errors.New("grid service unavailable")
+		}
+		return sv.Store().GetPlanProject(server)
 	}
 	return tmux.GetPlanProject(ctx, server)
 }
@@ -179,6 +198,13 @@ func (s *Server) planBoundProject(ctx context.Context, server string) (string, e
 func (s *Server) planBindProject(ctx context.Context, server, slug string) error {
 	if s.plans.bindProject != nil {
 		return s.plans.bindProject(ctx, server, slug)
+	}
+	if s.useGridPlans() {
+		sv := s.getGridService()
+		if sv == nil {
+			return errors.New("grid service unavailable")
+		}
+		return sv.Store().SetPlanProject(server, slug)
 	}
 	return tmux.SetPlanProject(ctx, server, slug)
 }
@@ -193,6 +219,13 @@ func (s *Server) planIssueWindows(ctx context.Context, server string) ([]tmux.Pl
 func (s *Server) planOperatorRoot(ctx context.Context, server string) (string, error) {
 	if s.plans.operatorRoot != nil {
 		return s.plans.operatorRoot(ctx, server)
+	}
+	if s.useGridPlans() {
+		sv := s.getGridService()
+		if sv == nil {
+			return "", errors.New("grid service unavailable")
+		}
+		return sv.Store().GetOperatorRoot(server)
 	}
 	return tmux.GetOperatorRoot(ctx, server)
 }
@@ -217,6 +250,13 @@ func (s *Server) planListServers(ctx context.Context) ([]string, error) {
 	if s.plans.listServers != nil {
 		return s.plans.listServers(ctx)
 	}
+	if s.useGridPlans() {
+		sv := s.getGridService()
+		if sv == nil {
+			return nil, errors.New("grid service unavailable")
+		}
+		return sv.Store().ListUserWorkspaceSlugs()
+	}
 	return tmux.ListServersStrict(ctx)
 }
 
@@ -233,6 +273,23 @@ func (s *Server) planPRs() planPRSource {
 // planBindings maps each live workspace to the project it is bound to. A
 // workspace whose option cannot be read is left out and reported in failed.
 func (s *Server) planBindings(ctx context.Context) (bindings map[string]string, failed []string, err error) {
+	if s.useGridPlans() && s.plans.listServers == nil && s.plans.boundProject == nil {
+		sv := s.getGridService()
+		if sv == nil {
+			return nil, nil, errors.New("list workspaces: grid service unavailable")
+		}
+		raw, rerr := sv.Store().ListPlanBindings()
+		if rerr != nil {
+			return nil, nil, fmt.Errorf("list workspaces: %w", rerr)
+		}
+		bindings = make(map[string]string, len(raw))
+		for wsSlug, bound := range raw {
+			if ref := linear.ExtractProjectSlug(bound); ref != "" {
+				bindings[wsSlug] = ref
+			}
+		}
+		return bindings, nil, nil
+	}
 	servers, err := s.planListServers(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list workspaces: %w", err)
@@ -531,12 +588,19 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 	if !decodePlanBody(w, r, &body, false) {
 		return
 	}
-	if msg := validate.ValidateServerName(body.Server); msg != "" {
-		writeError(w, http.StatusBadRequest, msg)
-		return
-	}
-	if rejectDaemonWorkspaceCreate(w, body.Server) {
-		return
+	if s.useGridPlans() {
+		if gridstore.ValidateWorkspaceID(body.Server) != nil && gridstore.ValidateWorkspaceSlug(body.Server) != nil {
+			writeError(w, http.StatusBadRequest, "invalid workspace slug or id")
+			return
+		}
+	} else {
+		if msg := validate.ValidateServerName(body.Server); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		if rejectDaemonWorkspaceCreate(w, body.Server) {
+			return
+		}
 	}
 	ctx, cancel := planContext(r, planWriteTimeout)
 	defer cancel()
@@ -546,7 +610,7 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.planCache().InvalidateProjects()
-	s.wakePlanWorkspaces([]string{body.Server}, planBindWakeReason)
+	s.wakePlanWorkspaces([]string{res.Workspace}, planBindWakeReason)
 	s.NotifyPlansChanged(res.SlugID, res.Previous)
 	writeJSON(w, http.StatusOK, res)
 }
@@ -556,13 +620,38 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover boo
 	if err != nil {
 		return planBindResponse{}, err
 	}
-	// Setting an option would start a server that is not running.
-	live, err := s.planListServers(ctx)
-	if err != nil {
-		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "list workspaces: %v", err)
-	}
-	if !slices.Contains(live, server) {
-		return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
+	if s.useGridPlans() && s.plans.listServers == nil {
+		sv := s.getGridService()
+		if sv == nil {
+			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "grid service unavailable")
+		}
+		wsID, rerr := sv.Store().ResolveWorkspaceID(server)
+		if rerr != nil {
+			if errors.Is(rerr, gridstore.ErrNotFound) {
+				return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
+			}
+			return planBindResponse{}, planErrorf(http.StatusBadRequest, "invalid workspace %q: %v", server, rerr)
+		}
+		doc, derr := sv.Store().ReadWorkspace(wsID)
+		if derr != nil {
+			if errors.Is(derr, gridstore.ErrNotFound) {
+				return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
+			}
+			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read workspace %q: %v", server, derr)
+		}
+		if doc.Protected {
+			return planBindResponse{}, planErrorf(http.StatusForbidden, "workspace %q is protected and cannot be bound to a plan", doc.Slug)
+		}
+		server = doc.Slug
+	} else {
+		// Setting an option would start a server that is not running.
+		live, err := s.planListServers(ctx)
+		if err != nil {
+			return planBindResponse{}, planErrorf(http.StatusInternalServerError, "list workspaces: %v", err)
+		}
+		if !slices.Contains(live, server) {
+			return planBindResponse{}, planErrorf(http.StatusNotFound, "no workspace %q", server)
+		}
 	}
 	project, err := client.GetProject(ctx, slug)
 	if err != nil {
@@ -604,6 +693,9 @@ func (s *Server) bindPlan(ctx context.Context, slug, server string, takeover boo
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", err)
 	}
 	if err := s.planBindProject(ctx, server, project.SlugID); err != nil {
+		if errors.Is(err, gridstore.ErrProtected) {
+			return planBindResponse{}, planErrorf(http.StatusForbidden, "workspace %q is protected and cannot be bound to a plan", server)
+		}
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
 	}
 	return planBindResponse{
