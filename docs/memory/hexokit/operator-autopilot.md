@@ -118,7 +118,7 @@ A `step` pass reports its decided actions in attempt order: `spawned`, `respawne
 - **Orthogonal resolution and legacy mapping**:
   - `plain: true` with empty `runner` maps to `runner: "plain"`; `plain: true` with `runner: "fab"` is rejected (`*InvalidError`). Empty `runner` with `!plain` preserves auto-detection (`fab/` present → `fab`, absent → `plain` for task entries). Explicit `runner: "plain"` or `deliverable: "result"` with a `change` or non-empty `stop_stage` is rejected.
   - Empty `deliverable` defaults to `pr`.
-  - `--mode` defaults `stack_strategy` and `auto_merge` when omitted: `merge-auto` → `none`, `auto_merge: true`; `stacked-prs` → `stacked`, `auto_merge: false`; `cherry-pick-ladder` → `cherry-pick`, `auto_merge: false`. Explicit `stack_strategy` and `auto_merge != nil` override mode defaults.
+  - `--mode` defaults `stack_strategy` and `auto_merge` when omitted: `merge-auto` → `none`, `auto_merge: true`; `integration-branch` → `none`, `auto_merge: false`; `stacked-prs` → `stacked`, `auto_merge: false`; `cherry-pick-ladder` → `cherry-pick`, `auto_merge: false`. Explicit `stack_strategy` and `auto_merge != nil` override mode defaults.
   - Every `needs_code_from` ref must pass `safeBranch`. `stack_strategy: "none"` rejects non-empty `needs_code_from`; `stack_strategy: "stacked"` rejects `len(needs_code_from) > 1` (and conflicts with `base` when `len == 1`); `stack_strategy: "cherry-pick"` permits `0..N` refs.
 - **Stamping**: every attempt gets `Workspace`, optional `IssueKey`, `queue` (the queue id), and `merge_mode`, resolved once as `--mode` > rk setting `operator.merge_mode` > `cherry-pick-ladder`; the receipt prints `mode: <name> (flag|setting|default)`. An invalid setting value is an error naming the valid set.
 - **Group**: `--group <name>` stamps `group` on every item of that call (`omitempty`). The name must pass `tmux.ValidateGroupName` (including the reserved `_rk-` prefix guard); an explicitly empty `--group ""` is refused. The receipt carries `group` and prints `group: <name>` beside `mode:`.
@@ -296,6 +296,12 @@ A queue's merge mode shapes spawn defaults and gives the operator run its merge 
 **Why**: Preserves `RemoveDead`'s unfinished-item contract while supporting retries of closed-PR and `In Review`-drift attempts; starting finished-attempt retries in a fresh worktree avoids colliding with a closed-PR branch.
 **Rejected**: Relaxing `RemoveDead` to accept `done_at != nil` (breaks the existing finished-item refusal contract and risks reusing a closed-PR branch).
 *Introduced by*: 261226-boq6-plan-guardrails-drift-retry-policy
+
+### Support `integration-branch` directly in `operator.MergeModes`
+**Decision**: Include `MergeModeIntegrationBranch = "integration-branch"` in `operator.MergeModes` and `settings.OperatorMergeModes` (mapping to `StackStrategyNone` and default `auto_merge: false`, overridden by explicit `Entry.AutoMerge`).
+**Why**: Preserves faithful `Attempt.MergeMode` in `state.yaml`, `autopilot status`, and operator briefs, and lets Plan Machine and standalone `xk operator autopilot queue --mode integration-branch --base <branch>` enqueue cleanly without rewriting the mode.
+**Rejected**: Rewriting `integration-branch` to `merge-auto` inside `planmachine.Tick` (loses mode fidelity and leaves CLI `--mode integration-branch` rejected).
+*Introduced by*: 261229-ylhc-linear-rationing-oauth
 
 ### Orthogonal execution contract with `auto_merge *bool`
 **Decision**: Model agent workflow (`RunnerKind`), output (`DeliverableKind`), code inheritance (`StackStrategy` + `NeedsCodeFrom`), and unattended PR merge authority (`AutoMerge *bool`) as orthogonal fields on `autopilot.Entry` and `operator.Attempt`, resolving nil `AutoMerge` and unset `StackStrategy` from `--mode` (`merge-auto` → `auto_merge: true`, others → `false`) while preserving legacy `plain` mapping.
