@@ -575,9 +575,9 @@ func TestPlanRoutes_StaleWhileErrorOnRateLimitAnd429OnWrites(t *testing.T) {
 		t.Fatalf("initial GET = %d, stale=%v", code, detail["stale"])
 	}
 
-	// Expire cache TTL and trigger Linear HTTP 429 with future reset.
+	// Expire cache TTL and trigger Linear HTTP 429 with 60-minute full-refill reset.
 	now = now.Add(2 * time.Minute)
-	resetAt := now.Add(5 * time.Minute)
+	resetAt := now.Add(60 * time.Minute)
 	rig.linear.mu.Lock()
 	rig.linear.rateLimitReset = resetAt
 	rig.linear.mu.Unlock()
@@ -589,6 +589,11 @@ func TestPlanRoutes_StaleWhileErrorOnRateLimitAnd429OnWrites(t *testing.T) {
 	}
 	if staleDetail["stale"] != true || staleDetail["stale_reason"] == "" || staleDetail["rate_limited_until"] == nil {
 		t.Fatalf("missing stale metadata on detail: %+v", staleDetail)
+	}
+	if untilStr, ok := staleDetail["rate_limited_until"].(string); !ok {
+		t.Fatalf("rate_limited_until not string: %T", staleDetail["rate_limited_until"])
+	} else if parsedUntil, err := time.Parse(time.RFC3339, untilStr); err != nil || parsedUntil.Sub(now) > 2*time.Minute {
+		t.Fatalf("rate_limited_until = %q (err=%v), want bounded cooldown <= 2m", untilStr, err)
 	}
 	if issues, _ := staleDetail["issues"].([]any); len(issues) == 0 {
 		t.Fatalf("stale detail lost cached issues: %+v", staleDetail)
@@ -618,5 +623,26 @@ func TestPlanRoutes_StaleWhileErrorOnRateLimitAnd429OnWrites(t *testing.T) {
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("write during 429 = %d %s, want 429", rec.Code, rec.Body.String())
+	}
+
+	// Explicit manual Refresh bypasses the active governor pause: once Linear
+	// responds 200, POST /api/plans/{id}/refresh recovers immediately and unpauses.
+	now = now.Add(5 * time.Second) // Still inside active cooldown.
+	if paused, _ := rig.srv.PlanGovernor().IsPaused(now); !paused {
+		t.Fatal("expected governor to be paused before manual refresh")
+	}
+	rig.linear.mu.Lock()
+	rig.linear.rateLimitReset = time.Time{}
+	rig.linear.mu.Unlock()
+
+	code, refreshed := rig.do(t, http.MethodPost, planPath+"/refresh", "")
+	if code != http.StatusOK {
+		t.Fatalf("POST refresh during pause = %d %v, want 200", code, refreshed)
+	}
+	if refreshed["stale"] != nil || refreshed["rate_limited_until"] != nil {
+		t.Fatalf("POST refresh did not clear stale state: stale=%v until=%v", refreshed["stale"], refreshed["rate_limited_until"])
+	}
+	if paused, _ := rig.srv.PlanGovernor().IsPaused(now); paused {
+		t.Fatal("expected POST refresh 200 to clear governor pause immediately")
 	}
 }

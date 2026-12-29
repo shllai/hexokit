@@ -285,8 +285,13 @@ func TestPlanWatcherUnresponsiveLinear(t *testing.T) {
 	rig.fetcher.result = planSnapshot(tabWindow("@3", ""), tabWindow("@4", ""))
 	expiring(rig)
 	silenceLinear(t, rig)
+	var nowMu sync.Mutex
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-	rig.srv.nowFn = func() time.Time { return now }
+	rig.srv.nowFn = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
 	conn := hubClient(t, rig.srv)
 	watch := newPlanWatcher(rig.srv)
 	watch.probeWait = 100 * time.Millisecond
@@ -310,7 +315,9 @@ func TestPlanWatcherUnresponsiveLinear(t *testing.T) {
 	announced("tab in one plan", otherPlan)
 	rig.tmux.setWindows("work", tmux.PlanIssueWindow{WindowID: "@3", Session: "main", Name: "t", IssueKey: "SHL-1"})
 	announced("tab in the other", planSlug)
+	nowMu.Lock()
 	now = now.Add(planProbeInterval)
+	nowMu.Unlock()
 	announced("probes still unanswered", []string{}...)
 }
 

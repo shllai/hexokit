@@ -16,9 +16,14 @@ const (
 	headerRateLimitRequestsReset     = "X-RateLimit-Requests-Reset"
 	headerRetryAfter                 = "Retry-After"
 
-	// defaultRateLimitCooldown is used when Linear returns 429/RATELIMITED
-	// without a usable future reset timestamp.
-	defaultRateLimitCooldown = 60 * time.Second
+	// initialRateLimitCooldown is the first bounded cooldown step when Linear
+	// returns 429/RATELIMITED without a shorter Retry-After or reset window.
+	initialRateLimitCooldown = 30 * time.Second
+
+	// maxRateLimitCooldown caps any rate-limit pause because Linear's
+	// X-RateLimit-Requests-Reset is a ~60m leaky-bucket full-refill timestamp,
+	// not a retry-after deadline (quota refills continuously).
+	maxRateLimitCooldown = 2 * time.Minute
 
 	// lowBudgetThresholdPct stretches background polling when remaining quota
 	// drops below 20% of the limit.
@@ -59,11 +64,12 @@ type RateLimitState struct {
 }
 
 // RateLimitGovernor tracks Linear's rate-limit headers across all requests on
-// a host, stretching background polling under low quota and pausing background
-// polling until reset after 429 / RATELIMITED responses.
+// a host, stretching background polling under low quota and applying a short
+// bounded cooldown after 429 / RATELIMITED responses.
 type RateLimitGovernor struct {
-	mu    sync.Mutex
-	state RateLimitState
+	mu                    sync.Mutex
+	state                 RateLimitState
+	consecutiveRateLimits int
 }
 
 // NewRateLimitGovernor constructs a fresh, unpaused RateLimitGovernor.
@@ -100,15 +106,18 @@ func (g *RateLimitGovernor) ObserveResponse(headers http.Header, statusCode int,
 	g.state.UpdatedAt = now
 
 	if !rateLimited {
-		// A healthy response with positive remaining quota clears any expired
-		// or superseded cooldown pause.
-		if statusCode < 400 && (!hasRemaining || remaining > 0) && !now.Before(g.state.PausedUntil) {
+		// Any healthy response with positive or absent remaining quota clears
+		// an active cooldown immediately so recovered quota is not trapped
+		// behind a stale timer.
+		if statusCode < 400 && (!hasRemaining || remaining > 0) {
 			g.state.PausedUntil = time.Time{}
+			g.consecutiveRateLimits = 0
 		}
 		return time.Time{}
 	}
 
-	pauseUntil := choosePauseUntil(now, resetAt, hasReset, retryAfter, hasRetryAfter)
+	g.consecutiveRateLimits++
+	pauseUntil := choosePauseUntil(now, resetAt, hasReset, retryAfter, hasRetryAfter, g.consecutiveRateLimits)
 	if pauseUntil.After(g.state.PausedUntil) {
 		g.state.PausedUntil = pauseUntil
 	}
@@ -118,14 +127,29 @@ func (g *RateLimitGovernor) ObserveResponse(headers http.Header, statusCode int,
 	return g.state.PausedUntil
 }
 
-func choosePauseUntil(now, resetAt time.Time, hasReset bool, retryAfter time.Time, hasRetryAfter bool) time.Time {
-	if hasReset && resetAt.After(now) {
-		return resetAt
-	}
+func choosePauseUntil(now, resetAt time.Time, hasReset bool, retryAfter time.Time, hasRetryAfter bool, consecutive int) time.Time {
 	if hasRetryAfter && retryAfter.After(now) {
-		return retryAfter
+		delta := retryAfter.Sub(now)
+		if delta > maxRateLimitCooldown {
+			delta = maxRateLimitCooldown
+		}
+		return now.Add(delta)
 	}
-	return now.Add(defaultRateLimitCooldown)
+	cooldown := rateLimitBackoff(consecutive)
+	if hasReset && resetAt.After(now) {
+		if delta := resetAt.Sub(now); delta < cooldown {
+			return resetAt
+		}
+	}
+	return now.Add(cooldown)
+}
+
+func rateLimitBackoff(consecutive int) time.Duration {
+	cooldown := initialRateLimitCooldown
+	for i := 1; i < consecutive && cooldown < maxRateLimitCooldown; i++ {
+		cooldown *= 2
+	}
+	return min(cooldown, maxRateLimitCooldown)
 }
 
 // IsPaused reports whether background Linear polling should pause and the time

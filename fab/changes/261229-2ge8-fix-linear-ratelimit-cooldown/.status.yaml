@@ -1,0 +1,58 @@
+id: 2ge8
+name: 261229-2ge8-fix-linear-ratelimit-cooldown
+created: 2026-12-29T12:02:23Z
+created_by: sahil-noon
+change_type: fix
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 5
+    acceptance_count: 12
+    acceptance_completed: 12
+confidence:
+    certain: 5
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 93.0
+        reversibility: 96.0
+        competence: 95.0
+        disambiguation: 93.0
+stage_metrics:
+    intake: {started_at: "2026-12-29T12:02:23Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-29T12:03:37Z", first_started_at: "2026-12-29T12:02:23Z", active_s: 52}
+    apply: {started_at: "2026-12-29T12:22:38Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T12:25:46Z", first_started_at: "2026-12-29T12:03:37Z", active_s: 752}
+    review: {started_at: "2026-12-29T12:25:46Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T12:30:33Z", first_started_at: "2026-12-29T12:13:01Z", active_s: 864}
+    hydrate: {started_at: "2026-12-29T12:30:33Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:31:26Z", first_started_at: "2026-12-29T12:30:33Z", active_s: 53}
+    ship: {started_at: "2026-12-29T12:31:26Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T12:36:20Z", first_started_at: "2026-12-29T12:31:26Z", active_s: 294}
+prs:
+    - https://github.com/shllai/hexokit/pull/1573
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 837
+    deleted: 66
+    net: 771
+    excluding:
+        added: 522
+        deleted: 65
+        net: 457
+    tests:
+        added: 458
+        deleted: 37
+        net: 421
+    computed_at: "2026-12-29T12:36:20Z"
+    computed_at_stage: ship
+summary: Cap Linear RateLimitGovernor cooldown at 2m, unpause immediately on healthy responses, and bypass pause on manual RefreshGraph
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-29T12:36:20Z

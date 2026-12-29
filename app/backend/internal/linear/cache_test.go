@@ -2,9 +2,12 @@ package linear
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -485,20 +488,22 @@ func TestHostCache_ProbeBatchAdaptiveCadenceStretchAndStaleWhileError(t *testing
 		t.Fatalf("expected 1 batched call for all 3 due plans, got %v out=%+v", f.batchIDs, out["plan-done"])
 	}
 
-	// Rate limit 429: stale-while-error returns cached graphs marked Stale=true instead of failing.
-	resetAt := now.Add(5 * time.Minute)
+	// Rate limit 429 with 60m reset: bounded cooldown applies and stale-while-error
+	// returns cached graphs marked Stale=true instead of failing.
+	resetAt := now.Add(60 * time.Minute)
+	wantCooldown := now.Add(initialRateLimitCooldown)
 	h429 := http.Header{}
 	h429.Set("X-RateLimit-Requests-Reset", strconv.FormatInt(resetAt.UnixMilli(), 10))
 	hc.Governor().ObserveResponse(h429, http.StatusTooManyRequests, false, now)
-	f.rateLimitErr = &RateLimitError{ResetAt: resetAt, Message: "quota exhausted"}
+	f.rateLimitErr = &RateLimitError{ResetAt: wantCooldown, Message: "quota exhausted"}
 
 	hc.InvalidateGraph("plan-active") // Even after invalidation, lastGood survives for stale-while-error!
 	gStale, err := hc.GetGraph(ctx, "plan-active")
 	if err != nil {
 		t.Fatalf("GetGraph during 429 should serve stale-while-error, got err=%v", err)
 	}
-	if !gStale.Stale || gStale.RateLimitedUntil == nil || !gStale.RateLimitedUntil.Equal(resetAt) {
-		t.Fatalf("stale graph metadata = %+v", gStale)
+	if !gStale.Stale || gStale.RateLimitedUntil == nil || !gStale.RateLimitedUntil.Equal(wantCooldown) {
+		t.Fatalf("stale graph metadata = %+v, want RateLimitedUntil=%v", gStale, wantCooldown)
 	}
 
 	// Cold cache with no prior lastGood returns ErrRateLimited cleanly.
@@ -542,5 +547,273 @@ func TestHostCache_Schema45mTTLAndCachedClient(t *testing.T) {
 	}
 	if f.schemaCalls != 2 {
 		t.Fatalf("schemaCalls after 45m = %d, want 2", f.schemaCalls)
+	}
+}
+
+func TestHostCache_RefreshGraphBypassesPauseAndRecovers(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	var (
+		mu          sync.Mutex
+		rateLimited bool
+		projectName = "Plan v1"
+		httpCalls   int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode: %v", err)
+			return
+		}
+		mu.Lock()
+		rl := rateLimited
+		name := projectName
+		httpCalls++
+		curNow := now
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-RateLimit-Requests-Limit", "2500")
+		w.Header().Set("X-RateLimit-Requests-Reset", strconv.FormatInt(curNow.Add(60*time.Minute).UnixMilli(), 10))
+		if rl {
+			w.Header().Set("X-RateLimit-Requests-Remaining", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"errors":[{"message":"Rate limit exceeded","extensions":{"code":"RATELIMITED"}}]}`))
+			return
+		}
+		w.Header().Set("X-RateLimit-Requests-Remaining", "1200")
+		switch {
+		case strings.Contains(req.Query, "bySlug:"):
+			_, _ = w.Write([]byte(`{"data":{"bySlug":{"nodes":[{
+				"id":"proj-1","name":"` + name + `","slugId":"573761b6c268","state":"started",
+				"content":"","url":"https://linear.app/shllai/project/p-573761b6c268",
+				"updatedAt":"2026-12-29T12:00:00Z","teams":{"nodes":[]}
+			}]}}}`))
+		case strings.Contains(req.Query, "issues(filter:"):
+			_, _ = w.Write([]byte(`{"data":{"issues":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}`))
+		default:
+			t.Errorf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	gov := NewRateLimitGovernor()
+	client, err := NewClient("lin_api_test_refresh_123456", WithEndpoint(srv.URL), WithRateLimitGovernor(gov), WithClientClock(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc := NewHostCache(client, WithCacheGovernor(gov), WithClock(clock))
+	ctx := context.Background()
+
+	// 1. Warm the cache with v1.
+	g, err := hc.GetGraph(ctx, "573761b6c268")
+	if err != nil || g.Stale || g.Project.Name != "Plan v1" {
+		t.Fatalf("warm GetGraph = (%+v, %v), want fresh Plan v1", g, err)
+	}
+
+	// 2. Expire TTL and trigger a 429 with 60m X-RateLimit-Requests-Reset.
+	mu.Lock()
+	now = now.Add(2 * time.Minute)
+	rateLimited = true
+	t429 := now
+	mu.Unlock()
+
+	gStale, err := hc.GetGraph(ctx, "573761b6c268")
+	if err != nil || !gStale.Stale || gStale.Project.Name != "Plan v1" {
+		t.Fatalf("429 GetGraph = (%+v, %v), want stale Plan v1", gStale, err)
+	}
+	wantFirstPause := t429.Add(initialRateLimitCooldown)
+	if gStale.RateLimitedUntil == nil || !gStale.RateLimitedUntil.Equal(wantFirstPause) {
+		t.Fatalf("first RateLimitedUntil = %v, want bounded %v", gStale.RateLimitedUntil, wantFirstPause)
+	}
+
+	// 3. Normal GetGraph while paused serves stale with 0 HTTP calls.
+	mu.Lock()
+	now = now.Add(5 * time.Second)
+	callsBeforeGet := httpCalls
+	mu.Unlock()
+
+	gPaused, err := hc.GetGraph(ctx, "573761b6c268")
+	if err != nil || !gPaused.Stale {
+		t.Fatalf("paused GetGraph = (%+v, %v), want stale", gPaused, err)
+	}
+	mu.Lock()
+	callsAfterGet := httpCalls
+	mu.Unlock()
+	if callsAfterGet != callsBeforeGet {
+		t.Fatalf("paused GetGraph made %d HTTP calls, want 0", callsAfterGet-callsBeforeGet)
+	}
+
+	// 4. RefreshGraph while paused AND still 429 probes Linear directly, refreshes
+	// bounded cooldown (2nd consecutive 429 -> 60s), and serves stale snapshot.
+	mu.Lock()
+	tSecond429 := now
+	mu.Unlock()
+	gStill429, err := hc.RefreshGraph(ctx, "573761b6c268")
+	if err != nil || !gStill429.Stale || gStill429.Project.Name != "Plan v1" {
+		t.Fatalf("429 RefreshGraph = (%+v, %v), want stale Plan v1", gStill429, err)
+	}
+	mu.Lock()
+	callsAfterRefresh429 := httpCalls
+	mu.Unlock()
+	if callsAfterRefresh429 <= callsAfterGet {
+		t.Fatal("RefreshGraph while paused did not probe Linear")
+	}
+	wantSecondPause := tSecond429.Add(2 * initialRateLimitCooldown)
+	if gStill429.RateLimitedUntil == nil || !gStill429.RateLimitedUntil.Equal(wantSecondPause) {
+		t.Fatalf("second RateLimitedUntil = %v, want %v", gStill429.RateLimitedUntil, wantSecondPause)
+	}
+
+	// 5. Linear recovers; RefreshGraph while STILL paused probes Linear, unpauses
+	// the governor immediately, and returns fresh non-stale v2.
+	mu.Lock()
+	now = now.Add(5 * time.Second) // Well before wantSecondPause.
+	rateLimited = false
+	projectName = "Plan v2"
+	tRecover := now
+	mu.Unlock()
+
+	if paused, _ := gov.IsPaused(tRecover); !paused {
+		t.Fatal("expected governor to still be paused before RefreshGraph recovery")
+	}
+	gFresh, err := hc.RefreshGraph(ctx, "573761b6c268")
+	if err != nil || gFresh.Stale || gFresh.RateLimitedUntil != nil || gFresh.Project.Name != "Plan v2" {
+		t.Fatalf("recovery RefreshGraph = (%+v, %v), want fresh Plan v2", gFresh, err)
+	}
+	if paused, _ := gov.IsPaused(tRecover); paused {
+		t.Fatal("expected RefreshGraph 200 to clear governor pause immediately")
+	}
+
+	// 6. Follow-up GetGraph serves the newly cached fresh v2.
+	gAfter, err := hc.GetGraph(ctx, "573761b6c268")
+	if err != nil || gAfter.Stale || gAfter.Project.Name != "Plan v2" {
+		t.Fatalf("follow-up GetGraph = (%+v, %v), want fresh Plan v2", gAfter, err)
+	}
+
+	// 7. Cold-cache RefreshGraph on 429 returns *RateLimitError with bounded ResetAt.
+	mu.Lock()
+	rateLimited = true
+	tCold := now
+	mu.Unlock()
+	_, err = hc.RefreshGraph(ctx, "never-cached-slug")
+	var rlErr *RateLimitError
+	if !errors.Is(err, ErrRateLimited) || !errors.As(err, &rlErr) {
+		t.Fatalf("cold RefreshGraph during 429 = %v, want *RateLimitError", err)
+	}
+	if rlErr.ResetAt.Sub(tCold) > maxRateLimitCooldown {
+		t.Fatalf("cold RefreshGraph ResetAt = %v, exceeds maxRateLimitCooldown %s", rlErr.ResetAt, maxRateLimitCooldown)
+	}
+}
+
+type midBatchPauseFetcher struct {
+	batchStubFetcher
+	gov               *RateLimitGovernor
+	nowFn             func() time.Time
+	pauseOnRev        bool
+	graphRateLimitErr *RateLimitError
+	graphCalled       []string
+}
+
+func (m *midBatchPauseFetcher) GetProjectGraph(ctx context.Context, slug string) (*PlanGraph, error) {
+	m.mu.Lock()
+	m.graphCalled = append(m.graphCalled, slug)
+	rlErr := m.graphRateLimitErr
+	m.mu.Unlock()
+	if rlErr != nil {
+		h := http.Header{}
+		h.Set("X-RateLimit-Requests-Limit", "2500")
+		h.Set("X-RateLimit-Requests-Remaining", "0")
+		h.Set("X-RateLimit-Requests-Reset", strconv.FormatInt(m.nowFn().Add(60*time.Minute).UnixMilli(), 10))
+		until := m.gov.ObserveResponse(h, http.StatusTooManyRequests, false, m.nowFn())
+		return nil, &RateLimitError{ResetAt: until, Message: rlErr.Message}
+	}
+	return m.batchStubFetcher.GetProjectGraph(ctx, slug)
+}
+
+func (m *midBatchPauseFetcher) GetProjectRevision(ctx context.Context, projectID string) (time.Time, error) {
+	rev, err := m.batchStubFetcher.GetProjectRevision(ctx, projectID)
+	if err == nil && m.pauseOnRev {
+		h := http.Header{}
+		h.Set("X-RateLimit-Requests-Limit", "2500")
+		h.Set("X-RateLimit-Requests-Remaining", "0")
+		h.Set("X-RateLimit-Requests-Reset", strconv.FormatInt(m.nowFn().Add(60*time.Minute).UnixMilli(), 10))
+		m.gov.ObserveResponse(h, http.StatusOK, false, m.nowFn())
+	}
+	return rev, err
+}
+
+func TestHostCache_BackgroundRefreshHonorsMidBatchAndPostProbePause(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	pol := DefaultPolicy()
+	gov := NewRateLimitGovernor()
+
+	f := &midBatchPauseFetcher{
+		batchStubFetcher: batchStubFetcher{
+			graphs: map[string]*PlanGraph{
+				"plan-a": {
+					Project: Project{ID: "id-a", SlugID: "plan-a", Name: "Plan A", State: "started", UpdatedAt: now, Policy: pol},
+					Issues:  []Issue{{Identifier: "SHL-1", Kind: KindBuild, Actor: ActorAI, CanonicalState: StateInProgress, UpdatedAt: now}},
+				},
+				"plan-b": {
+					Project: Project{ID: "id-b", SlugID: "plan-b", Name: "Plan B", State: "started", UpdatedAt: now, Policy: pol},
+					Issues:  []Issue{{Identifier: "SHL-2", Kind: KindBuild, Actor: ActorAI, CanonicalState: StateInProgress, UpdatedAt: now}},
+				},
+			},
+			revisions: map[string]time.Time{
+				"id-a": now,
+				"id-b": now,
+			},
+			graphCalls: map[string]int{},
+		},
+		gov:   gov,
+		nowFn: func() time.Time { return now },
+	}
+
+	hc := NewHostCache(f, WithCacheGovernor(gov), WithClock(func() time.Time { return now }))
+	ctx := context.Background()
+
+	// Warm both plans cleanly.
+	hc.ProbeBatch(ctx, []string{"plan-a", "plan-b"}, ProbeBatchOptions{})
+	f.graphCalled = nil
+
+	// Advance past active cadence; both plans changed remotely, and GetProjectGraph hits 429.
+	// Project 1 hits Linear and pauses the governor; project 2 MUST honor IsPaused and make 0 calls.
+	now = now.Add(2 * time.Minute)
+	f.revisions["id-a"] = now
+	f.revisions["id-b"] = now
+	f.graphRateLimitErr = &RateLimitError{Message: "quota exhausted"}
+
+	out := hc.ProbeBatch(ctx, []string{"plan-a", "plan-b"}, ProbeBatchOptions{})
+	if len(f.graphCalled) != 1 {
+		t.Fatalf("mid-batch 429 should stop subsequent background refetches: called %v, want 1 call", f.graphCalled)
+	}
+	if !out["plan-a"].Graph.Stale || !out["plan-b"].Graph.Stale {
+		t.Fatalf("expected both plans served stale after mid-batch 429: a=%+v b=%+v", out["plan-a"], out["plan-b"])
+	}
+
+	// Post-probe pause in FetchIfChanged: warm plan-a, then revision probe returns 200
+	// with remaining=0 activating cooldown -> internal refetch MUST honor IsPaused and
+	// make 0 GetProjectGraph calls.
+	now = now.Add(5 * time.Minute) // Let prior cooldown expire.
+	f.graphRateLimitErr = nil
+	if _, err := hc.GetGraph(ctx, "plan-a"); err != nil {
+		t.Fatalf("re-warm plan-a: %v", err)
+	}
+	f.pauseOnRev = true
+	f.graphCalled = nil
+	now = now.Add(time.Minute)
+	f.revisions["id-a"] = now
+
+	g, changed, err := hc.FetchIfChanged(ctx, "plan-a")
+	if err != nil || changed || g == nil || !g.Stale {
+		t.Fatalf("FetchIfChanged after post-probe remaining=0 = (%+v, changed=%v, err=%v), want stale/unchanged/nil", g, changed, err)
+	}
+	if len(f.graphCalled) != 0 {
+		t.Fatalf("FetchIfChanged made %d GetProjectGraph calls while paused, want 0 (%v)", len(f.graphCalled), f.graphCalled)
 	}
 }
