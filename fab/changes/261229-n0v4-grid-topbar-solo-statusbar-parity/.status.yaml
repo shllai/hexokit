@@ -10,7 +10,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -34,14 +34,15 @@ stage_metrics:
     apply: {started_at: "2026-12-29T07:21:54Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T07:28:41Z", first_started_at: "2026-12-29T06:41:13Z", active_s: 2318}
     review: {started_at: "2026-12-29T07:28:41Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-29T07:31:17Z", first_started_at: "2026-12-29T07:13:04Z", active_s: 686}
     hydrate: {started_at: "2026-12-29T07:31:17Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T07:34:20Z", first_started_at: "2026-12-29T07:31:17Z", active_s: 183}
-    ship: {started_at: "2026-12-29T07:34:20Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T07:34:20Z"}
-prs: []
+    ship: {started_at: "2026-12-29T07:34:20Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T07:38:12Z", first_started_at: "2026-12-29T07:34:20Z", active_s: 232}
+prs:
+    - https://github.com/shllai/hexokit/pull/1563
 base_branch: grid
 change_type_source: explicit
 true_impact:
-    added: 3488
-    deleted: 341
-    net: 3147
+    added: 3538
+    deleted: 353
+    net: 3185
     excluding:
         added: 2982
         deleted: 341
@@ -50,9 +51,9 @@ true_impact:
         added: 375
         deleted: 17
         net: 358
-    computed_at: "2026-12-29T07:34:20Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-29T07:38:12Z"
+    computed_at_stage: ship
 summary: Add TopBar /workspace mode, solo-surface 0px header promotion, shared SVG/Control icons, and expandable StatusBar parity
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-29T07:34:20Z
+last_updated: 2026-12-29T07:38:12Z
