@@ -132,47 +132,58 @@ The change SHALL ship unit tests (`grid-sidebar-adapter.test.ts`, `grid-sidebar.
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `<aside data-testid="grid-sidebar">` renders flush `bg-bg-chrome` with zero right border (`borderRightWidth === "0px"`), `TypedLabel` section dividers, zero outer horizontal padding on row lists, and working Detached/Closed trays with preserved `data-testid`s
-- [ ] A-002 R2: Workspace and tab rows render full-bleed edge-to-edge `<button>` hit-areas with zero dead zones (left edge, center, inline tag, and right padding all trigger selection) and compact desktop height (`<= 32 px` even with 3+ tags rendered inline as max 2 + `+N`)
-- [ ] A-003 R3: `gridTabToWindowInfo` projects Grid terminal/agent states with exact precedence (`waiting` > `failed` > `working` > `unknown` > `idle`), tab rows render `main`'s `<StatusDot>` (or aligned `15×15 px` non-terminal glyph slot) and R1 rightmost unread rail (`row-unread-slot`/`row-unread-dot` + bold title) that clears via `markWindowRead` on select
-- [ ] A-004 R4: Workspace and tab rows use hover-reveal stroke-SVG actions (`NotePencilIcon`, `CloseIcon` from `sidebar/icons.tsx`) inert at rest on fine pointers, and inline zero-shift rename (`<= 2 px` height delta) via button or double-click committing on `Enter`/`blur` and canceling on `Escape`
-- [ ] A-005 R5: Permanent `⋮⋮` grip is absent from DOM and tab rows reorder cleanly via native HTML5 DnD (`application/x-grid-tab-reorder`) with self-target `preventDefault()` while preserving `[data-grid-tab-drop]` surface drop highlighting
-- [ ] A-006 R6: `PlansSection` mounts at the top of `GridSidebar` (visibility-gated by `useSidebarSectionVisible("plans")`, wired to `/plan/$id` and Clear Queue), and `+ Workspace` / `+ New ▾` / `⌘N` / `⌘T` invoke `main`'s `NewSplitButton`, `WorkspaceLauncherOverlay`, and `TabLauncherOverlay` mapped onto Grid workspaces/tabs
+- [x] A-001 R1: `<aside data-testid="grid-sidebar">` renders flush `bg-bg-chrome` with zero right border (`borderRightWidth === "0px"`), `TypedLabel` section dividers, zero outer horizontal padding on row lists, and working Detached/Closed trays with preserved `data-testid`s
+- [x] A-002 R2: Workspace and tab rows render full-bleed edge-to-edge `<button>` hit-areas with zero dead zones (left edge, center, inline tag, and right padding all trigger selection) and compact desktop height (`<= 32 px` even with 3+ tags rendered inline as max 2 + `+N`)
+- [x] A-003 R3: `gridTabToWindowInfo` projects Grid terminal/agent states with exact precedence (`waiting` > `failed` > `working` > `unknown` > `idle`), tab rows render `main`'s `<StatusDot>` (or aligned `15×15 px` non-terminal glyph slot) and R1 rightmost unread rail (`row-unread-slot`/`row-unread-dot` + bold title) that clears via `markWindowRead` on select
+- [x] A-004 R4: Workspace and tab rows use hover-reveal stroke-SVG actions (`NotePencilIcon`, `CloseIcon` from `sidebar/icons.tsx`) inert at rest on fine pointers, and inline zero-shift rename (`<= 2 px` height delta) via button or double-click committing on `Enter`/`blur` and canceling on `Escape`
+- [x] A-005 R5: Permanent `⋮⋮` grip is absent from DOM and tab rows reorder cleanly via native HTML5 DnD (`application/x-grid-tab-reorder`) with self-target `preventDefault()` while preserving `[data-grid-tab-drop]` surface drop highlighting
+- [x] A-006 R6: `PlansSection` mounts at the top of `GridSidebar` (visibility-gated by `useSidebarSectionVisible("plans")`, wired to `/plan/$id` and Clear Queue), and `+ Workspace` / `+ New ▾` / `⌘N` / `⌘T` invoke `main`'s `NewSplitButton`, `WorkspaceLauncherOverlay`, and `TabLauncherOverlay` mapped onto Grid workspaces/tabs
 
 ### Behavioral Correctness
 
-- [ ] A-007 R4: Blurring an inline rename input with a modified non-empty title commits the rename (unlike the prior blur-discard behavior), while pressing `Escape` cancels without firing `onRenameTab` / `onRenameWorkspace`
-- [ ] A-008 R6: Triggering `⌘N` (`create-server`) or `⌘T` (`create-window`) while on `/workspace/*` invokes Grid's workspace/tab launcher flow without creating a legacy tmux server or double-firing
+- [x] A-007 R4: Blurring an inline rename input with a modified non-empty title commits the rename (unlike the prior blur-discard behavior), while pressing `Escape` cancels without firing `onRenameTab` / `onRenameWorkspace`
+- [x] A-008 R6: Triggering `⌘N` (`create-server`) or `⌘T` (`create-window`) while on `/workspace/*` invokes Grid's workspace/tab launcher flow without creating a legacy tmux server or double-firing
 
 ### Removal Verification
 
-- [ ] A-009 R1: Hardcoded `border-r border-border` on `<aside data-testid="grid-sidebar">` is removed
-- [ ] A-010 R5: Permanent `⋮⋮` drag grip `<span>` and `handleTabGripPointerDown` pointer-grip handler are removed from `grid-sidebar.tsx`
-- [ ] A-011 R4: Permanent ASCII `✎` and `×` action glyphs on workspace and tab rows are removed in favor of `sidebar/icons.tsx` stroke SVGs
+- [x] A-009 R1: Hardcoded `border-r border-border` on `<aside data-testid="grid-sidebar">` is removed
+- [x] A-010 R5: Permanent `⋮⋮` drag grip `<span>` and `handleTabGripPointerDown` pointer-grip handler are removed from `grid-sidebar.tsx`
+- [x] A-011 R4: Permanent ASCII `✎` and `×` action glyphs on workspace and tab rows are removed in favor of `sidebar/icons.tsx` stroke SVGs
 
 ### Scenario Coverage
 
-- [ ] A-012 R7: Unit tests in `grid-sidebar-adapter.test.ts` and `grid-sidebar.test.tsx` cover status precedence, unread clearing, full-bleed click targets, inline tags overflow, hover-reveal actions, inline rename commit/cancel, HTML5 drag reorder, `PlansSection`, and `NewSplitButton`/`⌘N`/`⌘T` integration, and `just test-frontend` passes (including `grid-workspace-page.test.tsx`)
-- [ ] A-013 R7: Playwright E2E spec `app/frontend/tests/e2e/grid-sidebar.spec.ts` carries Constitution-compliant JSDoc intent comments and passes on the isolated rig alongside `grid-workspace.spec.ts`, proving full-row hit-area, compact row height bounds, flush chrome, inline zero-shift rename, drag reorder persistence, `PlansSection` visibility, and launcher flows
-- [ ] A-014 R7: Demo spec `app/frontend/tests/demo/grid-sidebar.demo.ts` exists and runs cleanly via `just demo grid-sidebar` covering desktop (`1280×800`) and mobile (`375×812`)
+- [x] A-012 R7: Unit tests in `grid-sidebar-adapter.test.ts` and `grid-sidebar.test.tsx` cover status precedence, unread clearing, full-bleed click targets, inline tags overflow, hover-reveal actions, inline rename commit/cancel, HTML5 drag reorder, `PlansSection`, and `NewSplitButton`/`⌘N`/`⌘T` integration, and `just test-frontend` passes (including `grid-workspace-page.test.tsx`)
+- [x] A-013 R7: Playwright E2E spec `app/frontend/tests/e2e/grid-sidebar.spec.ts` carries Constitution-compliant JSDoc intent comments and passes on the isolated rig alongside `grid-workspace.spec.ts`, proving full-row hit-area, compact row height bounds, flush chrome, inline zero-shift rename, drag reorder persistence, `PlansSection` visibility, and launcher flows
+- [x] A-014 R7: Demo spec `app/frontend/tests/demo/grid-sidebar.demo.ts` exists and runs cleanly via `just demo grid-sidebar` covering desktop (`1280×800`) and mobile (`375×812`)
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R6: Rendering `GridSidebar` without `SessionProvider` or `TopBarSlotProvider` (as in bare unit tests such as `grid-workspace-page.test.tsx`) degrades gracefully without throwing
-- [ ] A-016 R2: Empty, protected, single-tab, and multi-tag (>2 tags) workspaces/tabs render cleanly without layout overflow, protected workspaces hide the delete action, and dragging is disabled while inline rename is active
+- [x] A-015 R6: Rendering `GridSidebar` without `SessionProvider` or `TopBarSlotProvider` (as in bare unit tests such as `grid-workspace-page.test.tsx`) degrades gracefully without throwing
+- [x] A-016 R2: Empty, protected, single-tab, and multi-tag (>2 tags) workspaces/tabs render cleanly without layout overflow, protected workspaces hide the delete action, and dragging is disabled while inline rename is active
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New code follows existing HexoKit frontend conventions (Tailwind tokens, `sidebar/icons.tsx` stroke SVGs, `TypedLabel`, `useLocalStorageBoolean` / `useSidebarSectionVisible`, type narrowing over `as` casts)
-- [ ] A-018 No unnecessary duplication: Reuses `StatusDot`, `lib/tab-unread`, `PlansSection`, `NewSplitButton`, `WorkspaceLauncherOverlay`, `TabLauncherOverlay`, and `sidebar/icons.tsx` directly instead of duplicating UI primitives
-- [ ] A-019 Disjoint file ownership: Diff strictly respects SHL-112 File Ownership (`grid-sidebar.tsx`, new sidebar adapter/hook/test/demo files, plus the minimal callback-ref bugfix in `grid-stage.tsx` required so surface drops onto compact 24 px sidebar tab rows do not reset `latestHoverTabId`; no edits to `grid-workspace-page.tsx`, `app.tsx`, `new-split-button.tsx`, `plans-section.tsx`, `window-row.tsx`, or `top-bar.tsx`)
-- [ ] A-020 Comment hygiene: Comments state invariants and cross-file contracts only — no line narration or change-ID provenance comments
+- [x] A-017 Pattern consistency: New code follows existing HexoKit frontend conventions (Tailwind tokens, `sidebar/icons.tsx` stroke SVGs, `TypedLabel`, `useLocalStorageBoolean` / `useSidebarSectionVisible`, type narrowing over `as` casts)
+- [x] A-018 No unnecessary duplication: Reuses `StatusDot`, `lib/tab-unread`, `PlansSection`, `NewSplitButton`, `WorkspaceLauncherOverlay`, `TabLauncherOverlay`, and `sidebar/icons.tsx` directly instead of duplicating UI primitives
+- [x] A-019 Disjoint file ownership: Diff strictly respects SHL-112 File Ownership (`grid-sidebar.tsx`, new sidebar adapter/hook/test/demo files, plus the minimal callback-ref bugfix in `grid-stage.tsx` required so surface drops onto compact 24 px sidebar tab rows do not reset `latestHoverTabId`; no edits to `grid-workspace-page.tsx`, `app.tsx`, `new-split-button.tsx`, `plans-section.tsx`, `window-row.tsx`, or `top-bar.tsx`)
+- [x] A-020 Comment hygiene: Comments state invariants and cross-file contracts only — no line narration or change-ID provenance comments
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant
+
+## Deferred Findings
+
+- should-fix — `app/frontend/src/components/grid/grid-sidebar-launchers.tsx:180-189` — `WorkspaceLauncherOverlay` receives `hasActiveWorkspace={Boolean(workspace)}` alongside a no-op `onNewGroup={() => {}}`, leaving the Containers rail's "New Group" row enabled but inert; passing `hasActiveWorkspace={false}` disables it cleanly on Grid routes.
+- should-fix — `app/frontend/src/components/grid/grid-sidebar-launchers.tsx:128` — `<NewSplitButton mode="terminal" align="end" />` renders `NewSplitMenu` (`min-w-[240px] right-0`) inside `<aside className="... overflow-hidden">` and Shell's `overflow-hidden` sidebar column, clipping the menu's left edge by ~6 px at the default 240 px sidebar width and more when narrowed.
+- should-fix — `app/frontend/src/components/grid/grid-sidebar.tsx:139,376` — `group-has-[:focus-visible]:hidden` hides workspace count/status and tab `row-unread-slot` whenever the main row `<button>` has keyboard focus (before focus enters the hover action cluster), whereas `window-row.tsx` scopes the hide to `group-has-[:focus-visible]/icons:hidden`; `GridWorkspaceRow` also reserves `coarse:pr-16` (64 px) against ~72 px of coarse action buttons.
+- scope — `app/frontend/src/hooks/use-grid-sidebar-launchers.ts:82-179` — Mounting `useGridSidebarLaunchers` inside `GridSidebar` (per SHL-112 disjoint file ownership) means collapsing the desktop sidebar (`⌘B`) unmounts the capture-phase `⌘N`/`⌘T` listener so `⌘N` falls through to `AppLayout`'s tmux launcher, and `WorkspaceLauncherOverlay`'s selected `path` is not forwarded as `default_cwd`; lift the hook into `grid-workspace-page.tsx` once parallel builds merge.
 
 ## Assumptions
 
