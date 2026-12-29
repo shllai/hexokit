@@ -73,15 +73,17 @@ test("grid /workspace top-bar chrome, solo header promotion, inline rename, and 
   await expect(page.getByTestId("grid-workspace-content")).toBeVisible();
   await beat(page, 600);
 
+  const heading = page.getByTestId("workspace-tab-heading");
+
   if (!isMobileProject) {
     // 1. Solo surface + zero-shift inline tab rename (when present on After build)
-    const renameBtn = page.getByRole("button", { name: "Rename tab Build" });
+    const renameBtn = heading.getByRole("button", { name: "Rename tab Build" });
     if ((await renameBtn.count()) > 0) {
       await renameBtn.click();
       const input = page.getByRole("textbox", { name: "Tab name" });
       await input.fill("Deploy");
       await page.keyboard.press("Enter");
-      await expect(page.getByRole("button", { name: "Rename tab Deploy" })).toBeVisible();
+      await expect(heading.getByRole("button", { name: "Rename tab Deploy" })).toBeVisible();
       await beat(page, 500);
 
       // 2. Solo-to-split transition via promoted Row 2 Add Surface button
@@ -115,13 +117,13 @@ test("grid /workspace top-bar chrome, solo header promotion, inline rename, and 
     }
   } else {
     // Mobile: showcase solo mobile top bar + inline tab rename + drawer
-    const renameBtn = page.getByRole("button", { name: "Rename tab Build" });
+    const renameBtn = heading.getByRole("button", { name: "Rename tab Build" });
     if ((await renameBtn.count()) > 0) {
       await renameBtn.click();
       const input = page.getByRole("textbox", { name: "Tab name" });
       await input.fill("Deploy");
       await page.keyboard.press("Enter");
-      await expect(page.getByRole("button", { name: "Rename tab Deploy" })).toBeVisible();
+      await expect(heading.getByRole("button", { name: "Rename tab Deploy" })).toBeVisible();
       await beat(page, 500);
     }
     const navToggle = page.getByRole("button", { name: "Toggle navigation" }).first();

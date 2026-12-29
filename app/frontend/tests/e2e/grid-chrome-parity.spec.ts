@@ -147,7 +147,8 @@ test.describe("Grid Chrome Parity (TopBar, Solo Header Promotion & StatusBar)", 
     const dotBefore = await page.getByTestId("workspace-tab-status-dot").boundingBox();
     expect(dotBefore).toBeTruthy();
 
-    await page.getByRole("button", { name: "Rename tab Build" }).click();
+    const heading = page.getByTestId("workspace-tab-heading");
+    await heading.getByRole("button", { name: "Rename tab Build" }).click();
     const input = page.getByRole("textbox", { name: "Tab name" });
     await expect(input).toBeFocused();
     const dotDuring = await page.getByTestId("workspace-tab-status-dot").boundingBox();
@@ -155,9 +156,9 @@ test.describe("Grid Chrome Parity (TopBar, Solo Header Promotion & StatusBar)", 
 
     await input.fill("Cancelled");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Rename tab Build" })).toBeVisible();
+    await expect(heading.getByRole("button", { name: "Rename tab Build" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Rename tab Build" }).click();
+    await heading.getByRole("button", { name: "Rename tab Build" }).click();
     const input2 = page.getByRole("textbox", { name: "Tab name" });
     await input2.fill("Deploy");
     const renameResp = page.waitForResponse(
@@ -167,7 +168,7 @@ test.describe("Grid Chrome Parity (TopBar, Solo Header Promotion & StatusBar)", 
     await renameResp;
 
     await page.reload();
-    await expect(page.getByRole("button", { name: "Rename tab Deploy" })).toBeVisible();
+    await expect(heading.getByRole("button", { name: "Rename tab Deploy" })).toBeVisible();
   });
 
   /**
@@ -344,7 +345,8 @@ test.describe("Grid Chrome Parity (TopBar, Solo Header Promotion & StatusBar)", 
     const scrollW = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollW).toBeLessThanOrEqual(375);
 
-    await page.getByRole("button", { name: "Rename tab Phone" }).click();
+    const heading = page.getByTestId("workspace-tab-heading");
+    await heading.getByRole("button", { name: "Rename tab Phone" }).click();
     const input = page.getByRole("textbox", { name: "Tab name" });
     await input.fill("PhoneRenamed");
     const renameResp = page.waitForResponse(
@@ -353,6 +355,6 @@ test.describe("Grid Chrome Parity (TopBar, Solo Header Promotion & StatusBar)", 
     await page.keyboard.press("Enter");
     await renameResp;
 
-    await expect(page.getByRole("button", { name: "Rename tab PhoneRenamed" })).toBeVisible();
+    await expect(heading.getByRole("button", { name: "Rename tab PhoneRenamed" })).toBeVisible();
   });
 });
