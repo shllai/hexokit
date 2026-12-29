@@ -21,7 +21,6 @@ import { test, expect, type ElectronApplication, type Page } from "@playwright/t
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TMUX_SERVER } from "../../../frontend/tests/e2e/_tmux";
 import { hostOrigins, launchShell, pageByOrigin, seedHosts } from "./_shell";
 
 /** Readiness gate budget (the frontend convention): wider on CI to absorb
@@ -80,7 +79,7 @@ test.beforeEach(async () => {
   page = await pageByOrigin(app, hostOrigins().a, READY_TIMEOUT);
   await page.waitForLoadState("load");
   // Host squares mount in SidebarHead on sidebar-bearing routes.
-  await page.goto(new URL(`/${TMUX_SERVER}`, hostOrigins().a).href);
+  await page.goto(new URL("/workspace", hostOrigins().a).href);
   await expect(page.getByTestId("shell-host-square")).toHaveCount(2, { timeout: READY_TIMEOUT });
 });
 

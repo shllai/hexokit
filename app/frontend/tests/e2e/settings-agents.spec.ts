@@ -892,31 +892,28 @@ test.describe("Settings dialog — Agents tab", () => {
   });
 
   /**
-   * Proves: the usage note and the Rename form name every binding of a preset
-   * — the machine default, a workspace, a group and a tab — and rename is
-   * gig's one `mv` request, after which the machine default follows the new
-   * name.
+   * Proves: the usage note and the Rename form name the active preset bindings
+   * (machine default and workspace) on `/`, and rename is gig's one `mv`
+   * request, after which the machine default follows the new name.
    *
    * Steps:
-   * 1. Stub gig with `mine` as the machine default; mock a workspace, a group
-   *    `dev` and a tab `main` that all use `mine`; open Agents on a terminal
-   *    route and select `mine`.
-   * 2. Assert the usage note reads the machine default, workspace default,
-   *    group dev and tab main.
+   * 1. Stub gig with `mine` as the machine default; mock workspace `default`
+   *    using `mine`; open Agents on `/` and select `mine`.
+   * 2. Assert the usage note reads the machine default and workspace default.
    * 3. Open Rename in the editor header; check the note names the bindings
    *    and says they follow the new name. Escape, verify focus returns to
    *    Rename, then reopen it and submit `mine-2`.
    * 4. Assert the rename request, the editor on `mine-2` and the machine
    *    default select following it.
    */
-  test("rename names the workspace, group and tab bindings", async ({ page }) => {
+  test("rename names the workspace and machine-default bindings", async ({ page }) => {
     const gig = await stubGig(page, { userPresets: { mine: MINE }, machineDefault: "mine" });
     await stubFabConfig(page);
     await mockBindings(page, "mine");
     await openAgentsTab(page, "/");
     await option(page, "mine").click();
 
-    const bindings = ["the machine default", "workspace default", "group dev", "tab main"];
+    const bindings = ["the machine default", "workspace default"];
     const usage = page.getByTestId("preset-usage-note");
     for (const binding of bindings) await expect(usage).toContainText(binding);
 
@@ -937,20 +934,19 @@ test.describe("Settings dialog — Agents tab", () => {
   });
 
   /**
-   * Proves: the Delete confirm names every binding of a preset (machine
-   * default, workspace, group, tab) and says they are cleared, and confirming
-   * is gig's one `rm` request, after which the machine default is None.
+   * Proves: the Delete confirm names the active preset bindings (machine
+   * default and workspace) and says they are cleared, and confirming is gig's
+   * one `rm` request, after which the machine default is None.
    *
    * Steps:
-   * 1. Stub gig with `mine` as the machine default; mock a workspace, a group
-   *    `dev` and a tab `main` that all use `mine`; open Agents on a terminal
-   *    route and select `mine`.
-   * 2. Click Delete; assert the confirm names the four bindings and says they
-   *    are cleared.
+   * 1. Stub gig with `mine` as the machine default; mock workspace `default`
+   *    using `mine`; open Agents on `/` and select `mine`.
+   * 2. Click Delete; assert the confirm names the bindings and says they are
+   *    cleared.
    * 3. Confirm; assert the delete request, that `mine` is gone from the list
    *    and that the machine default select reads None.
    */
-  test("delete names the workspace, group and tab bindings and clears the machine default", async ({ page }) => {
+  test("delete names the workspace and machine-default bindings and clears the machine default", async ({ page }) => {
     const gig = await stubGig(page, { userPresets: { mine: MINE }, machineDefault: "mine" });
     await stubFabConfig(page);
     await mockBindings(page, "mine");
@@ -959,7 +955,7 @@ test.describe("Settings dialog — Agents tab", () => {
 
     await editor(page).getByRole("button", { name: "Delete" }).click();
     const confirm = page.getByRole("alertdialog", { name: "Delete preset" });
-    for (const binding of ["the machine default", "workspace default", "group dev", "tab main"]) {
+    for (const binding of ["the machine default", "workspace default"]) {
       await expect(confirm).toContainText(binding);
     }
     await expect(confirm).toContainText("cleared");

@@ -354,7 +354,17 @@ export async function mockPlan(
   });
   await page.route("**/api/plans/abc/issues/*/chart", async (route) => {
     stub.chartBodies.push(route.request().postDataJSON());
-    await route.fulfill({ json: { server: SERVER, session: "dev", window_id: "@2", created: true } });
+    await route.fulfill({
+      json: {
+        server: SERVER,
+        workspace: SERVER,
+        session: "dev",
+        window_id: "tab_chart",
+        tab_id: "tab_chart",
+        surface_id: "sfc_2",
+        created: true,
+      },
+    });
   });
   await mockStateSocket(page, {
     sessions: SESSIONS,

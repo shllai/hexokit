@@ -3,13 +3,12 @@
  * a temporary userData profile and two hostnames on the same rig port.
  * The drawer test emulates a narrow viewport. All requests use the rig.
  * Relaunches reuse the test's profile, and every test cleans up its own
- * profile and any tmux session it creates.
+ * profile.
  */
 import { expect, test as base, type ElectronApplication, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSession, killSession, listWindows, TMUX_SERVER } from "../../../frontend/tests/e2e/_tmux";
 import {
   attachedOrigin,
   clickViewZoom,
@@ -103,7 +102,7 @@ test("View menu zoom and reset follow the user across hostnames", async ({ shell
  * Proves: a host page listening only to shared preferences keeps its
  * dismissed navigation drawer closed during a View-menu zoom.
  * Steps:
- * 1. Seed an open sidebar, launch the shell and open a terminal at 375px.
+ * 1. Seed an open sidebar, launch the shell and open `/workspace` at 375px.
  * 2. Dismiss the drawer with Escape and observe preference snapshots.
  * 3. Use Zoom In, check Chromium's level, and verify the page receives no
  *    preference snapshot and the drawer stays closed.
@@ -111,13 +110,10 @@ test("View menu zoom and reset follow the user across hostnames", async ({ shell
 test("View menu zoom leaves a dismissed drawer closed without a prefs snapshot", async ({ profile }) => {
   writeFileSync(join(profile, "prefs.json"), JSON.stringify({ version: 1, viewer: { sidebarOpen: true } }));
   const app = await launchShell(profile);
-  const session = `app-zoom-drawer-${Date.now()}`;
   try {
-    createSession(session);
-    const [{ windowId }] = listWindows(session);
     const host = await pageByOrigin(app, a, READY_TIMEOUT);
     await host.setViewportSize({ width: 375, height: 800 });
-    await host.goto(`${a}/${TMUX_SERVER}/${encodeURIComponent(windowId)}`);
+    await host.goto(`${a}/workspace`);
     const drawer = host.getByRole("dialog", { name: "Navigation" });
     await expect(drawer).toBeVisible();
 
@@ -136,7 +132,6 @@ test("View menu zoom leaves a dismissed drawer closed without a prefs snapshot",
     await expect(drawer).toHaveCount(0);
   } finally {
     await app.close();
-    killSession(session);
   }
 });
 
@@ -187,29 +182,22 @@ test("zoom persists across restart and takes precedence over Chromium", async ({
  */
 test("a first visit, reload and popout use the app level", async ({ shell }) => {
   const { app, host } = shell;
-  const session = `app-zoom-popout-${Date.now()}`;
-  createSession(session);
-  try {
-    await clickViewZoom(app, "Zoom In");
-    const other = await switchHost(app, host, b);
-    await expectZoom(app, other, 0.5);
+  await clickViewZoom(app, "Zoom In");
+  const other = await switchHost(app, host, b);
+  await expectZoom(app, other, 0.5);
 
-    await setChromiumZoom(app, other, 1.5);
-    await expectZoom(app, other, 1.5);
-    await other.reload();
-    await expectZoom(app, other, 0.5);
+  await setChromiumZoom(app, other, 1.5);
+  await expectZoom(app, other, 1.5);
+  await other.reload();
+  await expectZoom(app, other, 0.5);
 
-    const [{ windowId }] = listWindows(session);
-    const route = `/${TMUX_SERVER}/${encodeURIComponent(windowId)}?pop=tty`;
-    await setChromiumZoom(app, other, 1.5);
-    expect(await other.evaluate((route) =>
-      Reflect.get(window, "runkitShell").windows.popout({ route }), route,
-    )).toMatchObject({ ok: true });
-    const popout = await findPage(app, (url) => url.startsWith(b) && url.includes("?pop=tty"), READY_TIMEOUT);
-    await expectZoom(app, popout, 0.5);
-  } finally {
-    killSession(session);
-  }
+  const route = "/workspace/demo?pop=tty";
+  await setChromiumZoom(app, other, 1.5);
+  expect(await other.evaluate((route) =>
+    Reflect.get(window, "runkitShell").windows.popout({ route }), route,
+  )).toMatchObject({ ok: true });
+  const popout = await findPage(app, (url) => url.startsWith(b) && url.includes("?pop=tty"), READY_TIMEOUT);
+  await expectZoom(app, popout, 0.5);
 });
 
 /**
@@ -261,65 +249,45 @@ test("view.change steps and resets the app zoom and refuses an unknown step", as
 
 /**
  * Proves: the overflow menu's App zoom stepper and Settings › Appearance ›
- * Zoom row change the whole-app zoom, while the Terminal stepper changes only
- * terminal text and leaves the app zoom alone.
+ * Zoom row change the whole-app zoom, while the Terminal font size stepper
+ * in Settings › Appearance changes only terminal text and leaves the app
+ * zoom alone.
  * Steps:
- * 1. Wait for the daemon to list a new window, open it, wait for its tab heading and Connected status, and open the More controls menu.
+ * 1. Open `/workspace`, wait for Connected status, and open the More controls menu.
  * 2. Step App zoom up and read the percentage and Chromium's level.
- * 3. Step the Terminal row up and check the app zoom is unchanged.
- * 4. Open Zoom settings from the cog and use the App zoom row's Zoom out and Reset.
+ * 3. Open Zoom settings from the cog, step the Terminal font size row up, and check the app zoom is unchanged.
+ * 4. Use the App zoom row's Zoom out, Zoom in, and Reset.
  */
 test("menu and Settings steppers drive app zoom; the terminal stepper does not", async ({ shell }) => {
   const { app, host } = shell;
-  const session = `app-zoom-stepper-${Date.now()}`;
-  try {
-    createSession(session);
-    const [{ windowId }] = listWindows(session);
-    // The SPA redirects a window route the daemon has not streamed yet, so wait
-    // until the daemon lists the window before navigating.
-    await expect
-      .poll(
-        () =>
-          host.evaluate(async ({ server, id }) => {
-            const res = await fetch(`/api/sessions?server=${encodeURIComponent(server)}`);
-            if (!res.ok) return false;
-            const sessions: { windows: { windowId: string }[] }[] = await res.json();
-            return sessions.some((entry) => entry.windows.some((win) => win.windowId === id));
-          }, { server: TMUX_SERVER, id: windowId }),
-        { timeout: READY_TIMEOUT },
-      )
-      .toBe(true);
-    await host.goto(`${a}/${TMUX_SERVER}/${encodeURIComponent(windowId)}`);
-    await expect(host.getByRole("group", { name: /^Tab: / })).toBeVisible({ timeout: READY_TIMEOUT });
-    await expect(host.locator(":is([data-testid=status-bar], [data-testid=shell-nameplate]) [aria-label='Connected']")).toBeVisible({
-      timeout: READY_TIMEOUT,
-    });
-    await host.getByRole("button", { name: "More controls" }).click();
-    const menu = host.getByRole("menu", { name: "More controls" });
-    const appZoom = menu.getByRole("group", { name: "App zoom" });
-    await expect(appZoom).toContainText("100%");
+  await host.goto(`${a}/workspace`);
+  await expect(host.locator(":is([data-testid=status-bar], [data-testid=shell-nameplate]) [aria-label='Connected']")).toBeVisible({
+    timeout: READY_TIMEOUT,
+  });
+  await host.getByRole("button", { name: "More controls" }).click();
+  const menu = host.getByRole("menu", { name: "More controls" });
+  const appZoom = menu.getByRole("group", { name: "App zoom" });
+  await expect(appZoom).toContainText("100%");
 
-    await appZoom.getByRole("button", { name: "Zoom in" }).click();
-    await expectZoom(app, host, 0.5);
-    await expect(appZoom).toContainText("110%");
+  await appZoom.getByRole("button", { name: "Zoom in" }).click();
+  await expectZoom(app, host, 0.5);
+  await expect(appZoom).toContainText("110%");
 
-    const terminal = menu.getByRole("group", { name: "Terminal font size" });
-    await terminal.getByRole("button", { name: "Increase terminal font" }).click();
-    await expect(terminal).toContainText("14px");
-    await expectZoom(app, host, 0.5);
+  await menu.getByRole("button", { name: "Zoom settings" }).first().click();
+  const dialog = host.getByRole("dialog", { name: "Settings" });
+  const zoom = dialog.getByRole("region", { name: "Zoom" });
+  await expect(zoom).toContainText("110%");
 
-    await menu.getByRole("button", { name: "Zoom settings" }).first().click();
-    const zoom = host.getByRole("dialog", { name: "Settings" }).getByRole("region", { name: "Zoom" });
-    await expect(zoom).toContainText("110%");
-    await zoom.getByRole("button", { name: "Zoom out" }).click();
-    await expectZoom(app, host, 0);
-    await zoom.getByRole("button", { name: "Zoom in" }).click();
-    await zoom.getByRole("button", { name: "Zoom in" }).click();
-    await expectZoom(app, host, 1);
-    await zoom.getByRole("button", { name: "Reset app zoom" }).click();
-    await expectZoom(app, host, 0);
-    await expect(zoom).toContainText("100%");
-  } finally {
-    killSession(session);
-  }
+  await dialog.getByRole("button", { name: "Increase terminal font" }).click();
+  await expect(dialog.getByText("14px", { exact: true })).toBeVisible();
+  await expectZoom(app, host, 0.5);
+
+  await zoom.getByRole("button", { name: "Zoom out" }).click();
+  await expectZoom(app, host, 0);
+  await zoom.getByRole("button", { name: "Zoom in" }).click();
+  await zoom.getByRole("button", { name: "Zoom in" }).click();
+  await expectZoom(app, host, 1);
+  await zoom.getByRole("button", { name: "Reset app zoom" }).click();
+  await expectZoom(app, host, 0);
+  await expect(zoom).toContainText("100%");
 });
