@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useState } from "react";
 import {
   autoUpdate,
   flip,
@@ -21,37 +21,17 @@ import {
 } from "./sidebar/registers";
 import { formatQuotaReset, formatQuotaWindowDuration, quotaPercentColor } from "@/lib/quota-format";
 import { useActionChord } from "@/hooks/use-action-chord";
-import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { useOccludes } from "@/hooks/use-occludes";
-import { activePaneCwd } from "@/lib/open-in-app";
 import { EXPORT_EVENT, type ExportAction } from "@/lib/terminal-export";
 import { TERMINAL_FIND_OPEN_EVENT } from "@/lib/terminal-find";
 import type { WindowInfo } from "@/types";
 import { resolveWindowCliDisplayName } from "./cli-icons";
 import { controlClass } from "./control";
 import { MENU_ROW_KBD_CLASS } from "./controls";
-import { StatusDot } from "./status-dot";
 import { Tip } from "./tip";
 import { ExportGlyph, FindGlyph } from "./top-bar-icons";
-import { FolderGlyph, TTY_TELEMETRY_FOLD_WIDTHS } from "./tty-header-telemetry";
+import { TTY_TELEMETRY_FOLD_WIDTHS } from "./tty-header-telemetry";
 import { VERB_BUTTON_BASE } from "./pane-segment";
-
-const fieldClass = "inline-flex h-[30px] min-w-0 items-center gap-[7px]";
-const copyFieldClass = `${fieldClass} rounded px-1 hover:bg-bg-card hover:text-accent`;
-// Sibling `paneActions` (PaneSegment + CopyLink + PopOut + ▾) sit outside
-// `TerminalHeading` whereas split `tileWidth` includes right-side tile verbs.
-// Adding this offset aligns solo Row 2 with `TTY_TELEMETRY_FOLD_WIDTHS`.
-const ROW2_RIGHT_ACTIONS_OFFSET_PX = 148;
-
-export interface TerminalHeadingRename {
-  editing: boolean;
-  draft: string;
-  inputRef: RefObject<HTMLInputElement | null>;
-  startEdit: () => void;
-  onChange: (e: ChangeEvent<HTMLInputElement>) => void;
-  onBlur: () => void;
-  onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void;
-}
 
 const QUOTA_CACHE_TTL_MS = 30_000;
 let cachedQuota: { fetchedAt: number; doc: GigQuotaDocument } | null = null;
@@ -188,9 +168,7 @@ function AgentDetailsContent({ win }: { win: WindowInfo }) {
 
 /**
  * Right-aligned context usage pill (`[bar] pct · tokens · t/s`) + Agent details
- * popover, shared by Unified Row 2 (`TerminalHeading`) and Split TTY tile
- * headers (`SurfaceLayout`) so both TTY bars keep identical right-side anatomy
- * and responsive folding.
+ * popover used by Grid TTY surface headers.
  */
 export function TtyUsagePopover({
   win,
@@ -313,147 +291,6 @@ export function TtyUsagePopover({
       >
         <AgentDetailsContent win={win} />
       </DetailsPopover>
-    </div>
-  );
-}
-
-export function TerminalHeading({
-  win,
-  server,
-  rename,
-  showTelemetry = true,
-  hasRightActions = false,
-}: {
-  win: WindowInfo;
-  server: string;
-  rename?: TerminalHeadingRename;
-  /** Promote agent telemetry ([CLI · model] + usage) into Row 2 (solo local tty only). */
-  showTelemetry?: boolean;
-  /** True when right-side controls (e.g. paneActions) follow the usage pill so a divider separates them. */
-  hasRightActions?: boolean;
-}) {
-  const { copiedKey, copy } = useCopyFeedback<"branch" | "folder">();
-  const headingRef = useRef<HTMLDivElement>(null);
-  const [headingWidth, setHeadingWidth] = useState(0);
-  useEffect(() => {
-    const el = headingRef.current;
-    if (!el) return;
-    const measure = () => setHeadingWidth(Math.round(el.clientWidth));
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const pane = win.panes?.find((p) => p.isActive) ?? win.panes?.[0];
-  const branch = pane?.gitBranch;
-  const cwd = activePaneCwd(win);
-  const deleted = pane?.cwdMissing === true;
-  const folder = cwd.split("/").filter(Boolean).pop() ?? cwd;
-
-  const name = resolveWindowCliDisplayName(win);
-  const model = getModelParts(win);
-  const usage = getContextParts(win);
-  const hasDetails = Boolean(model || usage);
-  const usageWidth =
-    headingWidth > 0 ? headingWidth + (hasRightActions ? ROW2_RIGHT_ACTIONS_OFFSET_PX : 0) : undefined;
-
-  const chipLabel = model ? `${name} · ${model.displayText}` : name;
-  const chipClass =
-    "rk-terminal-model rk-shell-no-drag inline-flex h-[22px] max-w-[34ch] shrink-0 items-center gap-1.5 rounded border border-border bg-bg-primary/40 px-1.5 text-[11px] leading-none text-text-secondary";
-
-  const handleStartRename = () => {
-    if (rename) rename.startEdit();
-    else document.dispatchEvent(new CustomEvent("window-heading:rename"));
-  };
-
-  const popoverKey = pane?.paneId ?? win.windowId;
-  const renameChord = useActionChord("rename-window");
-
-  return (
-    <div
-      ref={headingRef}
-      role="group"
-      aria-label={`Tab: ${win.name}`}
-      data-testid="minimal-terminal-heading"
-      className="rk-terminal-heading flex min-w-0 flex-1 items-center gap-[14px] font-mono text-[13px] leading-[18px] text-text-primary [&_svg]:size-4"
-    >
-      {/* StatusDot stays pinned outside the button/input swap so neither the
-          icon nor the tab name text shifts horizontally when renaming. */}
-      <div className="inline-flex h-[30px] min-w-0 shrink items-center gap-[7px]">
-        <span className="inline-flex shrink-0 items-center" data-testid="minimal-terminal-status-dot">
-          <StatusDot win={win} server={server} isSelected />
-        </span>
-        {rename?.editing ? (
-          <input
-            ref={rename.inputRef}
-            type="text"
-            value={rename.draft}
-            onChange={rename.onChange}
-            onBlur={rename.onBlur}
-            onKeyDown={rename.onKeyDown}
-            aria-label="Tab name"
-            style={{ width: `${Math.max(rename.draft.length + 1, 3)}ch` }}
-            className="min-w-0 border-b border-accent-green bg-transparent px-0 py-0 text-left font-mono text-[13px] font-semibold leading-[18px] text-text-primary outline-none"
-          />
-        ) : (
-          <Tip label="Click to rename" kbd={renameChord}>
-            <button
-              type="button"
-              onClick={handleStartRename}
-              aria-label={`Rename tab ${win.name}`}
-              className="inline-flex min-w-0 max-w-[24ch] items-center rounded-t border-b border-transparent px-0 py-0 text-left font-mono text-[13px] font-semibold leading-[18px] text-text-primary hover:bg-bg-card"
-            >
-              <span className="truncate">{win.name}</span>
-            </button>
-          </Tip>
-        )}
-      </div>
-
-      {showTelemetry && (
-        hasDetails ? (
-          <DetailsPopover
-            key={`${popoverKey}-chip`}
-            label="Agent details"
-            name={name}
-            triggerClassName={`${chipClass} cursor-pointer transition-colors hover:border-accent-green hover:bg-bg-card hover:text-text-primary`}
-            trigger={<span className="truncate">{chipLabel}</span>}
-          >
-            <AgentDetailsContent win={win} />
-          </DetailsPopover>
-        ) : (
-          <span className={chipClass}>
-            <span className="truncate">{chipLabel}</span>
-          </span>
-        )
-      )}
-
-      {branch && (
-        <Tip label={branch} note="Copy git branch">
-          <button type="button" aria-label="Copy git branch" className={copyFieldClass} onClick={() => copy("branch", branch)}>
-            <span aria-hidden="true" className="text-[16px] text-text-secondary">⑂</span>
-            <span className="max-w-[22ch] truncate">{copiedKey === "branch" ? "Copied ✓" : branch}</span>
-          </button>
-        </Tip>
-      )}
-      {(cwd || deleted) && (
-        <Tip label={cwd || "Working directory no longer exists"} note={deleted ? "Directory deleted" : "Copy full path"}>
-          <button
-            type="button"
-            aria-label={deleted ? "Working directory deleted" : "Copy working directory path"}
-            className={copyFieldClass}
-            disabled={!cwd}
-            onClick={() => copy("folder", cwd)}
-          >
-            <FolderGlyph cwdMissing={deleted} />
-            <span className={`max-w-[22ch] truncate ${deleted ? "text-signal-red" : ""}`}>{copiedKey === "folder" ? "Copied ✓" : folder}</span>
-            {deleted && <span className="text-signal-red">deleted</span>}
-          </button>
-        </Tip>
-      )}
-
-      {showTelemetry && <TtyUsagePopover win={win} tileWidth={usageWidth} hasRightActions={hasRightActions} />}
     </div>
   );
 }

@@ -1,10 +1,16 @@
-import { DAEMON_SERVER } from "@/api/client";
+import { useEffect, useState } from "react";
+import {
+  DAEMON_SERVER,
+  getHealth,
+  type HealthResponse,
+} from "@/api/client";
 import { useDaemonAutostart } from "@/hooks/use-daemon-autostart";
 import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { useSessionContext } from "@/contexts/session-context";
 import { formatUptime } from "@/components/host-metrics";
 import { useToast } from "@/components/toast";
 import type { ProjectSession } from "@/types";
+import type { ReconciledHost } from "@/types/grid";
 import { SETTINGS_PLACES } from "@/lib/settings-address";
 
 type ServiceRow = {
@@ -34,19 +40,85 @@ function deriveServiceRows(sessions: ProjectSession[]): ServiceRow[] {
   ];
 }
 
+function formatHexomuxVersion(raw?: string): string {
+  if (!raw) return "available";
+  return raw.replace(/^hexomuxd\s+version\s+/i, "").trim() || raw;
+}
+
+function deriveHexomuxStatus(
+  health: HealthResponse | null,
+  hostData?: ReconciledHost | null,
+): { text: string; degraded: boolean } {
+  const storeState = hostData?.store_state;
+  const storeError = storeState && storeState !== "ok";
+  const storeSuffix = storeState
+    ? storeError
+      ? `store ${storeState}`
+      : "store ok"
+    : null;
+
+  if (health?.hexomux) {
+    if (!health.hexomux.available) {
+      const parts = ["unavailable", storeSuffix].filter(Boolean);
+      return { text: parts.join(" · "), degraded: true };
+    }
+    const ver = formatHexomuxVersion(health.hexomux.version);
+    const active = `${health.hexomux.running} active`;
+    const parts = [ver, active, storeSuffix].filter(Boolean);
+    return { text: parts.join(" · "), degraded: Boolean(storeError) };
+  }
+
+  if (hostData) {
+    const running = hostData.workspaces.filter((w) => w.mux_running).length;
+    const parts = [`${running} active`, storeSuffix].filter(Boolean);
+    return { text: parts.join(" · "), degraded: Boolean(storeError) };
+  }
+
+  return { text: "checking…", degraded: false };
+}
+
+function deriveTmuxStatus(health: HealthResponse | null): string {
+  if (health?.tmux) {
+    if (health.tmux.available) {
+      const ver = health.tmux.version?.trim() || "available";
+      return `${ver} · internal services`;
+    }
+    return "not installed · optional";
+  }
+  return "optional · internal services";
+}
+
 /**
  * The HexoKit system card (mounted inside the Host Overview HOST HEALTH zone):
  * daemon version / uptime / port with Restart, read-only autostart summary +
- * Settings shortcut, and live status of sibling daemon services (jobs,
- * code-server).
+ * Settings shortcut, primary hexomuxd runtime + Grid store health, sibling
+ * daemon services (jobs, code-server), and optional internal tmux status.
  */
-export function SystemCard() {
+export function SystemCard({ hostData }: { hostData?: ReconciledHost | null }) {
   const { daemonVersion, daemonStarted, daemonPort, sessionsByServer, restartNow } =
     useSessionContext();
   const { addToast } = useToast();
   const { openSettings } = useSettingsDialog();
   const autostart = useDaemonAutostart();
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getHealth()
+      .then((res) => {
+        if (!cancelled) setHealth(res);
+      })
+      .catch(() => {
+        // Optional health metadata — fall back cleanly when unserved.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const rows = deriveServiceRows(sessionsByServer.get(DAEMON_SERVER) ?? []);
+  const hexomuxStatus = deriveHexomuxStatus(health, hostData);
+  const tmuxStatus = deriveTmuxStatus(health);
   const uptime =
     daemonStarted !== null
       ? formatUptime(Math.max(0, Math.floor(Date.now() / 1000) - daemonStarted))
@@ -104,12 +176,26 @@ export function SystemCard() {
           </button>
         </div>
       )}
+      <div data-testid="system-card-hexomux" className="flex items-center gap-[1ch]">
+        <span className="text-text-primary shrink-0">hexomuxd</span>
+        <span
+          className={`truncate ${
+            hexomuxStatus.degraded ? "text-signal-yellow" : "text-accent-green"
+          }`}
+        >
+          {hexomuxStatus.text}
+        </span>
+      </div>
       {rows.map((row) => (
         <div key={row.key} className="flex items-center gap-[1ch]">
           <span className="text-text-secondary shrink-0">{row.label}</span>
           <span className="text-text-secondary truncate">{row.status}</span>
         </div>
       ))}
+      <div data-testid="system-card-tmux" className="flex items-center gap-[1ch]">
+        <span className="text-text-secondary shrink-0">tmux (optional)</span>
+        <span className="text-text-secondary truncate">{tmuxStatus}</span>
+      </div>
     </div>
   );
 }

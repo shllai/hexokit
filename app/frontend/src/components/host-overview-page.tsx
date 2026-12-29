@@ -948,7 +948,7 @@ export function HostOverviewPage() {
             {/* 5. HOST HEALTH zone */}
             <section aria-label="Host health" className="mb-6 max-w-md">
               <SectionHeading label="Host Health" className="mb-2" />
-              <SystemCard />
+              <SystemCard hostData={hostData} />
               {hostMetrics && (
                 <div className="text-xs text-text-secondary font-mono truncate mb-2">
                   {instanceName ?? shortHostLabel(hostMetrics.hostname)}

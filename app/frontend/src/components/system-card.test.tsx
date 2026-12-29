@@ -11,14 +11,17 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
 }));
 
-// Partial mock: only the autostart getter is replaced so DAEMON_SERVER and the
-// rest of the client keep their real values.
+// Partial mock: autostart and health getters are replaced so DAEMON_SERVER and
+// the rest of the client keep their real values.
 const getDaemonAutostartMock = vi.fn();
+const getHealthMock = vi.fn();
 vi.mock("@/api/client", async (importActual) => ({
   ...(await importActual<typeof import("@/api/client")>()),
   getDaemonAutostart: () => getDaemonAutostartMock(),
+  getHealth: () => getHealthMock(),
 }));
 
+import type { ReconciledHost } from "@/types/grid";
 import { SystemCard } from "./system-card";
 
 function daemonWindow(windowId: string, name: string, isActiveWindow = false) {
@@ -33,7 +36,10 @@ function daemonWindow(windowId: string, name: string, isActiveWindow = false) {
   };
 }
 
-function renderCard(overrides: Partial<SessionContextType> = {}) {
+function renderCard(
+  overrides: Partial<SessionContextType> = {},
+  hostData?: ReconciledHost | null,
+) {
   return render(
     <ToastProvider>
       <StandaloneSessionContextProvider
@@ -45,7 +51,7 @@ function renderCard(overrides: Partial<SessionContextType> = {}) {
           ...overrides,
         }}
       >
-        <SystemCard />
+        <SystemCard hostData={hostData} />
       </StandaloneSessionContextProvider>
     </ToastProvider>,
   );
@@ -54,6 +60,13 @@ function renderCard(overrides: Partial<SessionContextType> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   getDaemonAutostartMock.mockRejectedValue(new Error("404"));
+  getHealthMock.mockResolvedValue({
+    status: "ok",
+    hostname: "test-host",
+    channel: "grid",
+    hexomux: { available: true, version: "hexomuxd version v0.1.3", running: 2 },
+    tmux: { available: true, version: "tmux 3.8a-hk4", optional: true },
+  });
 });
 
 afterEach(() => {
@@ -130,6 +143,46 @@ describe("SystemCard — service rows", () => {
 
     expect(screen.getByText("1 job")).toBeInTheDocument();
     expect(screen.getAllByText("not running")).toHaveLength(1);
+  });
+  it("renders hexomuxd primary row above jobs/code-server and tmux (optional) below, and handles degraded status", async () => {
+    const okHost: ReconciledHost = {
+      store_state: "ok",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+      workspaces: [],
+    };
+    renderCard({}, okHost);
+
+    const hx = await screen.findByTestId("system-card-hexomux");
+    expect(hx).toHaveTextContent("hexomuxd");
+    expect(hx).toHaveTextContent("v0.1.3 · 2 active · store ok");
+
+    const tm = screen.getByTestId("system-card-tmux");
+    expect(tm).toHaveTextContent("tmux (optional)");
+    expect(tm).toHaveTextContent("tmux 3.8a-hk4 · internal services");
+
+    const jobsLabel = screen.getByText("jobs");
+    expect(hx.compareDocumentPosition(jobsLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(jobsLabel.compareDocumentPosition(tm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    cleanup();
+    getHealthMock.mockResolvedValueOnce({
+      status: "ok",
+      hostname: "test-host",
+      channel: "grid",
+      hexomux: { available: false, running: 0 },
+      tmux: { available: false, optional: true },
+    });
+    const degradedHost: ReconciledHost = {
+      store_state: "corrupt",
+      host: { schema_version: 1, rev: 1, updated_at: "", workspace_order: [], workspaces: {} },
+      workspaces: [],
+    };
+    renderCard({}, degradedHost);
+
+    const hxDegraded = await screen.findByTestId("system-card-hexomux");
+    expect(hxDegraded).toHaveTextContent("unavailable · store corrupt");
+    expect(hxDegraded.querySelector("span:last-child")?.className).toContain("text-signal-yellow");
+    expect(screen.getByTestId("system-card-tmux")).toHaveTextContent("not installed · optional");
   });
 });
 

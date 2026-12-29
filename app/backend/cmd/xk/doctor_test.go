@@ -17,10 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"hexokit/internal/buildid"
 	"hexokit/internal/codeserver"
 	"hexokit/internal/config"
 	"hexokit/internal/daemon"
 	"hexokit/internal/daemon/autostart"
+	"hexokit/internal/gigfacts"
 	"hexokit/internal/gui"
 	"hexokit/internal/homemigrate"
 	"hexokit/internal/hop"
@@ -2993,5 +2995,196 @@ func TestLinearDoctorCheck_MultiAccountSummary(t *testing.T) {
 	}
 	if strings.Contains(c.Note, sec1) || strings.Contains(c.Note, sec2) {
 		t.Fatalf("doctor note leaked secret: %s", c.Note)
+	}
+}
+
+func stubDoctorInfraForChannelTest(t *testing.T) {
+	t.Helper()
+	origGigHook := gigHooksFn
+	origGigVer := gigVersionFn
+	origEvents := eventsStatusFn
+	origAutostart := autostartStatusFn
+	origHTTP := doctorHTTPGet
+	origHop := hopListFn
+	origTS := tailscaleDoctorStatusFn
+	origTSSettings := tailscaleDoctorSettingsFn
+
+	gigHooksFn = func(context.Context) ([]riff.GigHook, error) { return nil, riff.ErrGigMissing }
+	gigVersionFn = func(context.Context) (string, error) { return "v0.7.0", nil }
+	eventsStatusFn = func(context.Context) (gigfacts.HooksStatusResult, error) {
+		return gigfacts.HooksStatusResult{}, nil
+	}
+	autostartStatusFn = func(context.Context) (autostart.Status, error) {
+		return autostart.Status{}, nil
+	}
+	doctorHTTPGet = func(string) (int, string, error) { return 0, "", errors.New("refused") }
+	hopListFn = func(context.Context) (hop.ListResult, error) {
+		return hop.ListResult{Status: hop.StatusMissing}, nil
+	}
+	tailscaleDoctorStatusFn = func(context.Context) (*tailnet.Status, error) { return nil, errors.New("off") }
+	tailscaleDoctorSettingsFn = func() settings.Settings { return settings.Settings{} }
+
+	t.Cleanup(func() {
+		gigHooksFn = origGigHook
+		gigVersionFn = origGigVer
+		eventsStatusFn = origEvents
+		autostartStatusFn = origAutostart
+		doctorHTTPGet = origHTTP
+		hopListFn = origHop
+		tailscaleDoctorStatusFn = origTS
+		tailscaleDoctorSettingsFn = origTSSettings
+	})
+}
+
+func TestChannelGridDoctorHexomuxdPrimaryAndTmuxOptional(t *testing.T) {
+	isolateDoctorHome(t)
+	stubDoctorInfraForChannelTest(t)
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+
+	origLookPath := hexomuxdLookPathFn
+	origVersion := hexomuxdVersionFn
+	origMuxDir := hexomuxdMuxDirFn
+	origGridDir := gridStoreDirFn
+	origFindTmux := tmuxRealFindFn
+	t.Cleanup(func() {
+		hexomuxdLookPathFn = origLookPath
+		hexomuxdVersionFn = origVersion
+		hexomuxdMuxDirFn = origMuxDir
+		gridStoreDirFn = origGridDir
+		tmuxRealFindFn = origFindTmux
+	})
+
+	t.Run("passes when hexomuxd present and tmux absent", func(t *testing.T) {
+		muxDir := filepath.Join(t.TempDir(), "mux")
+		wsDir := filepath.Join(muxDir, "ws_1")
+		if err := os.MkdirAll(wsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wsDir, "hexomux.sock"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gridDir := filepath.Join(t.TempDir(), "grid")
+		if err := os.MkdirAll(gridDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gridDir, "state.db"), []byte("sqlite"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		hexomuxdLookPathFn = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+		hexomuxdVersionFn = func(context.Context, string) (string, error) { return "hexomuxd version v0.1.3", nil }
+		hexomuxdMuxDirFn = func() (string, error) { return muxDir, nil }
+		gridStoreDirFn = func() (string, error) { return gridDir, nil }
+		tmuxRealFindFn = func(string, string) (string, error) { return "", errors.New("not found") }
+
+		report := runDoctorChecks()
+		if !report.OK {
+			t.Fatalf("expected ChannelGrid report.OK=true when hexomuxd is present and tmux absent, checks=%+v", report.Checks)
+		}
+		if len(report.Checks) < 2 || report.Checks[0].Name != "hexomuxd" {
+			t.Fatalf("expected hexomuxd as first check on ChannelGrid, got %+v", report.Checks)
+		}
+		hx := report.Checks[0]
+		if !hx.OK || !strings.Contains(hx.Note, "primary") || !strings.Contains(hx.Note, "1 active workspace daemon(s)") || !strings.Contains(hx.Note, "store ok") {
+			t.Errorf("hexomuxd check = %+v", hx)
+		}
+
+		byName := map[string]doctorCheck{}
+		for _, c := range report.Checks {
+			byName[c.Name] = c
+		}
+		tmuxRow := byName["tmux"]
+		if !tmuxRow.OK || !strings.Contains(tmuxRow.Note, "optional") {
+			t.Errorf("tmux row = %+v, want OK=true with optional note", tmuxRow)
+		}
+		for _, secondary := range []string{"tmux guard", "ephemeral servers", "legacy tmux options", "tmux config", "locale"} {
+			if row, ok := byName[secondary]; !ok || !row.OK {
+				t.Errorf("secondary row %q = %+v (present=%v), want OK=true", secondary, row, ok)
+			}
+		}
+	})
+
+	t.Run("missing MuxDir reports zero active daemons cleanly", func(t *testing.T) {
+		hexomuxdLookPathFn = func(name string) (string, error) { return "/usr/local/bin/" + name, nil }
+		hexomuxdVersionFn = func(context.Context, string) (string, error) { return "hexomuxd version v0.1.3", nil }
+		hexomuxdMuxDirFn = func() (string, error) { return filepath.Join(t.TempDir(), "nonexistent-mux"), nil }
+		gridStoreDirFn = func() (string, error) { return filepath.Join(t.TempDir(), "nonexistent-grid"), nil }
+		tmuxRealFindFn = func(string, string) (string, error) { return "", errors.New("not found") }
+
+		c := hexomuxdCheck(true)
+		if !c.OK || !strings.Contains(c.Note, "0 active workspace daemon(s)") || !strings.Contains(c.Note, "store uninitialized") {
+			t.Errorf("hexomuxd check = %+v", c)
+		}
+	})
+
+	t.Run("fails when hexomuxd missing on ChannelGrid", func(t *testing.T) {
+		hexomuxdLookPathFn = func(string) (string, error) { return "", exec.ErrNotFound }
+		tmuxRealFindFn = func(string, string) (string, error) { return "", errors.New("not found") }
+
+		report := runDoctorChecks()
+		if report.OK {
+			t.Fatalf("expected ChannelGrid report.OK=false when hexomuxd missing")
+		}
+		hx := report.Checks[0]
+		if hx.Name != "hexomuxd" || hx.OK || !strings.Contains(hx.Hint, "shllai/hexomux") {
+			t.Errorf("hexomuxd fail row = %+v, want OK=false with shllai/hexomux hint", hx)
+		}
+	})
+}
+
+func TestChannelStableDoctorHexomuxdInformational(t *testing.T) {
+	isolateDoctorHome(t)
+	stubDoctorInfraForChannelTest(t)
+	t.Cleanup(buildid.OverrideForTest(buildid.ChannelStable))
+
+	origLookPath := hexomuxdLookPathFn
+	origFindTmux := tmuxRealFindFn
+	origTmuxVer := tmuxVersionProbe
+	origDriftList := tmuxServerList
+	origEphemeral := ephemeralServersList
+	origLegacy := legacyOptionsScan
+	origConf := tmuxConfigClassify
+	origUserOwned := tmuxUserOwnedPath
+	origDaemonEnv := daemonGlobalEnv
+	t.Cleanup(func() {
+		hexomuxdLookPathFn = origLookPath
+		tmuxRealFindFn = origFindTmux
+		tmuxVersionProbe = origTmuxVer
+		tmuxServerList = origDriftList
+		ephemeralServersList = origEphemeral
+		legacyOptionsScan = origLegacy
+		tmuxConfigClassify = origConf
+		tmuxUserOwnedPath = origUserOwned
+		daemonGlobalEnv = origDaemonEnv
+	})
+
+	hexomuxdLookPathFn = func(string) (string, error) { return "", exec.ErrNotFound }
+	tmuxRealFindFn = func(string, string) (string, error) { return "/usr/bin/tmux", nil }
+	tmuxVersionProbe = func(context.Context) (tmux.Version, bool) {
+		return tmux.Version{Major: 3, Minor: 8, Raw: "3.8a-hk4"}, true
+	}
+	tmuxServerList = func(context.Context) ([]string, error) { return nil, nil }
+	ephemeralServersList = func(context.Context) ([]string, error) { return nil, nil }
+	legacyOptionsScan = func(context.Context) ([]legacyOptionsScanResult, error) { return nil, nil }
+	tmuxUserOwnedPath = func() bool { return false }
+	tmuxConfigClassify = func(string) (tmux.ConfState, error) { return tmux.ConfManagedCurrent, nil }
+	daemonGlobalEnv = func(context.Context) (map[string]string, error) { return nil, nil }
+
+	report := runDoctorChecks()
+	if !report.OK {
+		t.Fatalf("expected ChannelStable report.OK=true when tmux present and hexomuxd absent, checks=%+v", report.Checks)
+	}
+	if report.Checks[0].Name != "tmux" {
+		t.Fatalf("expected tmux first on ChannelStable, got %q", report.Checks[0].Name)
+	}
+	var hx *doctorCheck
+	for i := range report.Checks {
+		if report.Checks[i].Name == "hexomuxd" {
+			hx = &report.Checks[i]
+			break
+		}
+	}
+	if hx == nil || !hx.OK || !strings.Contains(hx.Note, "optional") {
+		t.Fatalf("expected informational OK hexomuxd row on ChannelStable, got %+v", hx)
 	}
 }

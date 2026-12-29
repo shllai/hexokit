@@ -1,0 +1,55 @@
+id: ec1i
+name: 261229-ec1i-prune-tmux-ui-qualify-grid
+created: 2026-12-29T14:04:10Z
+created_by: sahil-noon
+change_type: feat
+issues:
+    - SHL-129
+progress:
+    intake: done
+    apply: done
+    review: active
+    hydrate: pending
+    ship: pending
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 10
+    acceptance_count: 19
+    acceptance_completed: 0
+confidence:
+    certain: 5
+    confident: 2
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 85.0
+        reversibility: 86.4
+        competence: 88.6
+        disambiguation: 82.1
+stage_metrics:
+    intake: {started_at: "2026-12-29T14:04:10Z", driver: fab-new, iterations: 1, completed_at: "2026-12-29T14:11:44Z", first_started_at: "2026-12-29T14:04:10Z", active_s: 144}
+    apply: {started_at: "2026-12-29T14:11:44Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-29T16:42:22Z", first_started_at: "2026-12-29T14:11:44Z", active_s: 9038}
+    review: {started_at: "2026-12-29T16:42:22Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-29T16:42:22Z"}
+prs: []
+base_branch: grid
+change_type_source: explicit
+true_impact:
+    added: 0
+    deleted: 0
+    net: 0
+    excluding:
+        added: 0
+        deleted: 0
+        net: 0
+    tests:
+        added: 0
+        deleted: 0
+        net: 0
+    computed_at: "2026-12-29T16:42:22Z"
+    computed_at_stage: apply
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-29T16:42:22Z

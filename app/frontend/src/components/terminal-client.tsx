@@ -5,27 +5,19 @@ import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { SearchAddon } from "@xterm/addon-search";
-import { ProgressAddon } from "@xterm/addon-progress";
-import { useEffect, useLayoutEffect, useRef, useCallback, useState, useMemo } from "react";
+import { useEffect, useRef, useCallback, useState, useMemo } from "react";
 import { useTheme } from "@/contexts/theme-context";
 import { useOptionalToast } from "@/components/toast";
 import { useChromeState, useChromeDispatch } from "@/contexts/chrome-context";
-import { useFocusedTerminal } from "@/contexts/focused-terminal-context";
 import { TerminalLinkCard } from "@/components/terminal-link-card";
 import { TerminalLinkBar } from "@/components/terminal-link-bar";
 import { deriveXtermTheme } from "@/themes";
 import { dispatchComposeStripAttach } from "@/lib/compose-strip-events";
 import { isQuakeTerminalTarget } from "@/lib/quake-terminal";
 import { copyToClipboard } from "@/lib/clipboard";
-import { notifyFirstWrite } from "@/lib/window-transition";
 import { relayMux, type RelayStream } from "@/lib/relay-mux";
 import { isHostCycleChord, shouldRefuseTerminalChord } from "@/lib/keybindings";
 import { createGestureArm, createWheelAccumulator } from "@/lib/zoom-gesture";
-import {
-  installTerminalVisibilityShim,
-  type TerminalVisibilityShim,
-} from "@/lib/terminal-visibility";
 import {
   TERMINAL_LINK_DRAG_THRESHOLD_PX,
   TERMINAL_LINK_HOVER_CLOSE_GRACE_MS,
@@ -52,11 +44,9 @@ import { COARSE_POINTER_QUERY } from "@/hooks/use-coarse-pointer";
 import { evaluateIsMobile } from "@/hooks/use-is-mobile";
 
 /**
- * Device-split scrollback defaults for the xterm Terminal when the `scrollback`
- * prop is absent (the terminal-font-size mount-time device rule — narrow width
- * OR coarse pointer counts as mobile). 25k covers a heavy agent session
- * (measured at ~19k–31k rendered lines); 10k bounds mobile memory. Boards opt
- * down explicitly via the prop — they mount many live terminals as previews.
+ * Device-split scrollback defaults for the xterm Terminal (narrow width OR
+ * coarse pointer counts as mobile). 25k covers a heavy agent session; 10k
+ * bounds mobile memory.
  */
 export const SCROLLBACK_DESKTOP = 25_000;
 export const SCROLLBACK_MOBILE = 10_000;
@@ -236,89 +226,17 @@ type ResizableSocket = WebSocket & {
 };
 
 type TerminalClientProps = {
-  hideTmuxStatus?: boolean;
   sessionName: string;
   windowId: string;
   server: string;
   wsRef: React.MutableRefObject<WebSocket | null>;
-  onSessionNotFound?: () => void;
   focusRef?: React.MutableRefObject<(() => void) | null>;
-  /** Called after xterm has mounted its input and filled focusRef. */
-  onFocusReady?: () => void;
-  /**
-   * Imperative search-addon seam for the tile layer (the focusRef convention:
-   * filled at init when provided, nulled on cleanup). The addon loads
-   * passively for every terminal; this ref is how a consumer drives
-   * find-in-terminal.
-   */
-  searchAddonRef?: React.MutableRefObject<SearchAddon | null>;
-  onGridChange?: (cols: number, rows: number) => void;
-  /**
-   * Fires with the progress addon's tracked OSC 9;4 state on every change.
-   * The scaffold does no throttling or rendering — consumers own both.
-   */
-  onProgressChange?: (state: number, value: number) => void;
-  /**
-   * When `true`, this terminal's inbound data frames report the window-switch
-   * first-write receipt (`notifyFirstWrite`) that releases the route's slide
-   * gate and lifts its spinner mask. The receipt is module-global, so exactly
-   * ONE terminal may report it: the terminal route's primary tty tile. Board
-   * panes, duplicate tty tiles, and the quake terminal leave it unset — their
-   * output must never confirm a switch of the window they are not showing.
-   */
-  switchReceiptSource?: boolean;
-  /**
-   * When `true`, a same-session `windowId` change arms the deferred buffer
-   * clear (`terminal.clear()` before the first post-switch chunk). The route
-   * passes it only for a UI-initiated switch, where the URL changes BEFORE
-   * tmux redraws. On a tmux/SSE-driven switch the attached client has already
-   * painted the new window by the time the URL follows, so arming the clear
-   * then would wipe that content on its next chunk — those rides leave the
-   * buffer alone (the old window's rows stay in scrollback).
-   */
-  clearOnRide?: boolean;
-  scrollLocked?: boolean;
-  /**
-   * Lines of scrollback on the xterm buffer. Absent → device-split default
-   * (`SCROLLBACK_MOBILE`/`SCROLLBACK_DESKTOP` by the narrow-width-OR-coarse
-   * rule, resolved at Terminal construction). Boards pass an explicit small
-   * value — they mount many live terminals as preview surfaces.
-   */
-  scrollback?: number;
   /**
    * When `true`, the terminal renders see-through: xterm `allowTransparency`
    * plus a transparent theme background, so a translucent SURFACE behind the
    * terminal (the quake terminal's glass drawer) shows through the cells.
-   * Opt-in per instance — route/board terminals keep the opaque theme
-   * background and pay no renderer cost.
    */
   transparent?: boolean;
-  /**
-   * When `true` (default), this terminal registers itself as the focused
-   * terminal on mount so the shell-level BottomBar targets it. Set to
-   * `false` for board panes — BoardPane handles registration based on its
-   * own focused-pane state so multiple TerminalClients in a board don't
-   * fight over the focused-terminal slot.
-   */
-  registerFocus?: boolean;
-  /**
-   * When `true`, this terminal's relay stream opens with `isolate: true` —
-   * the backend attaches an isolated session so the stream shares no
-   * sizing/state with the home tab's own attach. Set only by a foreign
-   * (cross-tab) tty tile; bare home-tab streams omit it. Fixed for the
-   * mount's lifetime (a tile retargeting remounts).
-   */
-  isolate?: boolean;
-  /**
-   * When `true`, this terminal's tile is display-hidden (P3
-   * hide-never-unmount): the terminal stays mounted and streaming but must
-   * not render. It is xterm's render-pause signal, delivered through the
-   * visibility shim installed around `open()` (ANDed with `document.hidden`
-   * inside the shim) — `lib/terminal-visibility.ts` explains why xterm's own
-   * IntersectionObserver cannot be used. Boards omit it: a paused board pane
-   * unmounts its TerminalClient outright.
-   */
-  hidden?: boolean;
 };
 
 function computeLinkAnchor(
@@ -362,43 +280,22 @@ function computeLinkAnchor(
 const SWALLOWED_LINK_DEDUPE_MS = 100;
 
 export function TerminalClient({
-  hideTmuxStatus = false,
   sessionName,
   windowId,
   server,
   wsRef,
-  onSessionNotFound,
   focusRef,
-  onFocusReady,
-  searchAddonRef,
-  onGridChange,
-  onProgressChange,
-  switchReceiptSource = false,
-  clearOnRide = false,
-  scrollLocked,
-  scrollback,
   transparent = false,
-  registerFocus = true,
-  isolate = false,
-  hidden = false,
 }: TerminalClientProps) {
   const terminalRef = useRef<HTMLDivElement>(null);
-  // The component's root wrapper div — registered as the focused terminal's
-  // `containerRef` (the element whose box visually IS the pane).
   const containerRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<import("@xterm/xterm").Terminal | null>(null);
-  const onFocusReadyRef = useRef(onFocusReady);
-  onFocusReadyRef.current = onFocusReady;
-  const hideTmuxStatusRef = useRef(hideTmuxStatus);
   const fitAddonRef = useRef<import("@xterm/addon-fit").FitAddon | null>(null);
-  const onGridChangeRef = useRef(onGridChange);
-  onGridChangeRef.current = onGridChange;
   const [terminalReady, setTerminalReady] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const { theme: activeTheme } = useTheme();
   const { terminalFontSize, composeStripEnabled } = useChromeState();
   const { toggleComposeStrip, increaseTerminalFont, decreaseTerminalFont } = useChromeDispatch();
-  const { setFocused } = useFocusedTerminal();
 
   // App-owned chords (260730-g40a): the custom key handler below consults the
   // effective keybinding registry through this render-updated ref (the handler
@@ -414,17 +311,6 @@ export function TerminalClient({
   const keybindingShellRef = useRef(keybindingHost.shell);
   keybindingShellRef.current = keybindingHost.shell;
 
-  // The progress addon registers its onChange once at terminal init, but the
-  // callback prop can change on any render — same attach-once reason as the
-  // keybinding refs above.
-  const onProgressChangeRef = useRef(onProgressChange);
-  onProgressChangeRef.current = onProgressChange;
-  // The init effect installs the visibility shim around open() (mount-only),
-  // so the hidden prop is read through this render-mirrored ref there; changes
-  // after mount flow through the dedicated effect below.
-  const hiddenRef = useRef(hidden);
-  hiddenRef.current = hidden;
-  const visibilityShimRef = useRef<TerminalVisibilityShim | null>(null);
   // Provider-optional: isolated mounts (tests) degrade to no toast. Mirrored
   // into a ref so the init effect's dependency list stays unchanged.
   const toast = useOptionalToast();
@@ -441,8 +327,6 @@ export function TerminalClient({
 
   const serverRef = useRef(server);
   serverRef.current = server;
-  const scrollLockedRef = useRef(scrollLocked);
-  scrollLockedRef.current = scrollLocked;
 
   const hoveredLinkRef = useRef<HoveredTerminalLink | null>(null);
   const pointerInCardRef = useRef(false);
@@ -615,9 +499,7 @@ export function TerminalClient({
         return;
       }
       if (evaluateMediaQuery(COARSE_POINTER_QUERY)) {
-        if (!scrollLockedRef.current) {
-          setMobileLink({ uri, kind: target?.kind ?? "bare", fileRef: target?.fileRef });
-        }
+        setMobileLink({ uri, kind: target?.kind ?? "bare", fileRef: target?.fileRef });
         return;
       }
       if (event.shiftKey) return;
@@ -666,7 +548,6 @@ export function TerminalClient({
         setMobileLink(null);
         return;
       }
-      if (coarse && scrollLockedRef.current) return;
       e.preventDefault();
       e.stopPropagation();
       if (!coarse) xtermRef.current?.focus();
@@ -739,21 +620,6 @@ export function TerminalClient({
     };
   }, [dismissLinkCard]);
 
-  // Register this terminal as the BottomBar's focused input target. The
-  // single-terminal route trivially has only one terminal — this is the
-  // explicit form of the focus relationship that previously was implicit
-  // through prop drilling. On unmount we clear so a stale ref isn't read
-  // by a subsequent route's BottomBar before its own TerminalClient mounts.
-  // BoardPane passes `registerFocus={false}` and handles registration itself
-  // based on its focused-pane state.
-  useEffect(() => {
-    if (!registerFocus) return;
-    setFocused({ wsRef, containerRef, server, session: sessionName, windowId, focus: () => xtermRef.current?.focus() });
-    return () => {
-      setFocused(null);
-    };
-  }, [registerFocus, setFocused, wsRef, server, sessionName, windowId]);
-
   // Refit the terminal to its container and tell tmux the new grid size. The
   // resize message is the ONLY way the backend learns the new cols/rows, so
   // every fit() must be paired with it — otherwise tmux keeps rendering at the
@@ -765,10 +631,6 @@ export function TerminalClient({
     const term = xtermRef.current;
     const ws = wsRef.current as ResizableSocket | null;
     if (ws?.readyState === WebSocket.OPEN && term) {
-      // Prefer the adapter's dedicated resize op — resizes must NOT share the
-      // `send()` input channel (a paste containing resize JSON would be
-      // swallowed). Fall back to the JSON control frame only for a plain
-      // WebSocket that lacks `resize` (pre-mux / tests).
       if (ws.resize) {
         ws.resize(term.cols, term.rows);
       } else {
@@ -776,7 +638,6 @@ export function TerminalClient({
           JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }),
         );
       }
-      onGridChangeRef.current?.(term.cols, term.rows);
     }
   }, [wsRef]);
 
@@ -890,20 +751,11 @@ export function TerminalClient({
         cursorBlink: true,
         fontFamily: '"MonaspiceNe Nerd Font Mono", ui-monospace, monospace',
         fontSize: fontPx,
-        // Mount-time device rule like fontPx — an explicit prop (boards) wins.
-        scrollback: scrollback ?? deviceDefaultScrollback(),
+        scrollback: deviceDefaultScrollback(),
         theme: effectiveXtermTheme(activeTheme.palette, transparent),
         allowTransparency: transparent,
         allowProposedApi: true,
-        // The search addon's decorations tick the overview ruler only when it
-        // has a width — without the option the ruler never renders.
-        overviewRuler: { width: 14 },
-        // Option/Alt is Meta, not a third-level shift. xterm's default (false)
-        // lets macOS compose Option+letter into a glyph (Option+P → `π`) and
-        // sends those bytes to the pty, so Meta-bound CLI keybindings never
-        // fire. The tradeoff is deliberate: composing special characters inside
-        // a pane loses to driving CLI agents. Matches the ESC-prefix convention
-        // the bottom bar's `sendSpecial` already uses for synthetic Alt keys.
+        // Option/Alt is Meta, not a third-level shift.
         macOptionIsMeta: true,
         linkHandler: {
           activate: (event, uri) => handleLinkActivateRef.current(event, uri),
@@ -912,28 +764,9 @@ export function TerminalClient({
         },
       });
 
-      // tmux owns the last row. Give this viewer one extra PTY row so
-      // every fitted row is usable by the shell without changing the shared
-      // session options. All fit paths (open, reconnect, resize) use it.
-      class ViewerFitAddon extends FitAddon {
-        override proposeDimensions() {
-          const grid = super.proposeDimensions();
-          if (grid && hideTmuxStatusRef.current) grid.rows++;
-          return grid;
-        }
-      }
-      const fitAddon = new ViewerFitAddon();
+      const fitAddon = new FitAddon();
       terminal.loadAddon(fitAddon);
-      // open() runs under the visibility shim so xterm never registers its
-      // page-level IntersectionObserver (lib/terminal-visibility.ts owns the
-      // why); the shim must be restored on every path out of open().
-      const visibilityShim = installTerminalVisibilityShim(!hiddenRef.current);
-      try {
-        terminal.open(terminalRef.current);
-      } finally {
-        visibilityShim.restore();
-      }
-      visibilityShimRef.current = visibilityShim;
+      terminal.open(terminalRef.current);
       fitAddon.fit();
       xtermRef.current = terminal;
       fitAddonRef.current = fitAddon;
@@ -985,21 +818,6 @@ export function TerminalClient({
       // correct table on first paint.
       terminal.loadAddon(new UnicodeGraphemesAddon());
       terminal.unicode.activeVersion = "15-graphemes";
-
-      // Search loads passively — nothing here invokes it; the tile layer
-      // drives it through the searchAddonRef seam.
-      const searchAddon = new SearchAddon();
-      terminal.loadAddon(searchAddon);
-      if (searchAddonRef) searchAddonRef.current = searchAddon;
-
-      // Progress is a passive OSC 9;4 stream parser. Its onChange payload is
-      // an { state, value } object — adapted to the two-arg prop so consumers
-      // never import the addon's types.
-      const progressAddon = new ProgressAddon();
-      terminal.loadAddon(progressAddon);
-      progressAddon.onChange(({ state, value }) => {
-        onProgressChangeRef.current?.(state, value);
-      });
 
       // GPU-accelerated rendering (silent fallback to canvas). The module is
       // statically imported (resolved at chunk load), but WebGL context
@@ -1115,7 +933,6 @@ export function TerminalClient({
       resizeObserver.observe(terminalRef.current);
       if (focusRef) focusRef.current = () => xtermRef.current?.focus();
       setTerminalReady(true);
-      onFocusReadyRef.current?.();
     }
 
     init();
@@ -1130,63 +947,15 @@ export function TerminalClient({
         wsRef.current = null;
       }
       if (focusRef) focusRef.current = null;
-      if (searchAddonRef) searchAddonRef.current = null;
-      // Note: __rkTerminals register/unregister moved to the dedicated
-      // windowId-keyed effect below. __rkRenderer is set at WebGL-load time in
-      // this init effect, so its cleanup stays here.
       unsetActiveRenderer(windowId);
       xtermRef.current = null;
       fitAddonRef.current = null;
-      visibilityShimRef.current?.dispose();
-      visibilityShimRef.current = null;
       fileLinkDisposable?.dispose();
       fileLinkDisposable = null;
       try { terminal?.dispose(); } catch { /* WebGL addon may throw during teardown */ }
       setTerminalReady(false);
     };
-  }, [wsRef, focusRef, searchAddonRef]);
-
-  // Tile visibility drives xterm's render pause through the shim installed at
-  // open() (see init): a display-hidden terminal keeps streaming but must not
-  // render. Mount order guarantees the shim exists before this effect can
-  // observe a hidden≠initial transition; before init lands it is a no-op and
-  // the shim's initial state (set from the mount-time prop) already holds.
-  useEffect(() => {
-    visibilityShimRef.current?.setLocallyVisible(!hidden);
-  }, [hidden]);
-
-  // Clip the whole status row, including any fraction that fits below
-  // the last shell line. A tmux command prompt owns that row while active,
-  // so bring it back into view when the cursor moves there.
-  useLayoutEffect(() => {
-    if (hideTmuxStatusRef.current !== hideTmuxStatus) {
-      hideTmuxStatusRef.current = hideTmuxStatus;
-      if (xtermRef.current) fitAndSync();
-    }
-    const term = xtermRef.current;
-    if (!hideTmuxStatus || !terminalReady || !term) return;
-    const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
-    if (!screen) return;
-    let lastRows = 0;
-    let showingPrompt = false;
-    const update = () => {
-      const prompt = term.buffer.active.cursorY === term.rows - 1;
-      if (term.rows === lastRows && prompt === showingPrompt) return;
-      lastRows = term.rows;
-      showingPrompt = prompt;
-      screen.style.clipPath = prompt ? "" : `inset(0 0 calc(100% / ${term.rows}) 0)`;
-      screen.style.transform = prompt ? `translateY(calc(-100% / ${term.rows}))` : "";
-    };
-    update();
-    const resize = term.onResize(update);
-    const cursor = term.onCursorMove(update);
-    return () => {
-      resize.dispose();
-      cursor.dispose();
-      screen.style.clipPath = "";
-      screen.style.transform = "";
-    };
-  }, [hideTmuxStatus, terminalReady, fitAndSync]);
+  }, [wsRef, focusRef]);
 
   // Apply terminal-font CHANGES to the live xterm instance. The font size lives
   // in ChromeContext (global, all terminals react), so when the user steps or
@@ -1252,63 +1021,6 @@ export function TerminalClient({
       container.removeEventListener("contextmenu", suppressContextMenu, { capture: true });
     };
   }, []);
-
-  // Scroll-lock: prevent xterm textarea from gaining focus when locked.
-  // Instead of reactively blurring on focusin (which disrupts active touch
-  // sequences and can corrupt xterm.js internal state), we preventDefault()
-  // on touchend to suppress the synthetic mousedown → focusin → click chain.
-  // touchstart/touchmove still fire normally so SGR scroll keeps working.
-  //
-  // touchend suppression alone is not enough: xterm has two element-level
-  // focus paths. The contextmenu path (long-press → rightClickHandler →
-  // moveTextAreaUnderMouseCursor) is covered by the always-on coarse gate
-  // above, in every lock state. mousedown capture closes the second path
-  // (xterm's mousedown handler calls focus()) against any synthetic-mouse
-  // delivery the touchend preventDefault didn't cover — and stays
-  // lock-gated because mousedown IS the deliberate tap's focus path.
-  useEffect(() => {
-    if (!scrollLocked) return;
-    const container = terminalRef.current;
-    if (!container) return;
-
-    // Coarse-pointer only, evaluated PER EVENT (not at effect setup): the
-    // preference persists and the primary pointer can change mid-session, so
-    // a setup-time snapshot could strand the suppression on (fine pointer,
-    // no unlock chip rendered) or off (device turned coarse after lock).
-    const coarse = () => evaluateMediaQuery(COARSE_POINTER_QUERY);
-
-    function onTouchEnd(e: TouchEvent) {
-      if (!coarse()) return;
-      e.preventDefault();
-    }
-
-    function suppress(e: Event) {
-      if (!coarse()) return;
-      e.preventDefault();
-      e.stopPropagation();
-    }
-
-    // Backstop for focus paths the suppressors don't cover: while locked, any
-    // focus landing inside xterm is immediately blurred — a flicker instead
-    // of a stuck keyboard. Scoped to locked state, so the disruption the
-    // comment above warns about cannot affect normal (unlocked) use.
-    function onFocusIn(e: FocusEvent) {
-      if (!coarse()) return;
-      const target = e.target;
-      if (target instanceof HTMLElement && target.closest(".xterm")) {
-        target.blur();
-      }
-    }
-
-    container.addEventListener("touchend", onTouchEnd, { capture: true });
-    container.addEventListener("mousedown", suppress, { capture: true });
-    container.addEventListener("focusin", onFocusIn, { capture: true });
-    return () => {
-      container.removeEventListener("touchend", onTouchEnd, { capture: true });
-      container.removeEventListener("mousedown", suppress, { capture: true });
-      container.removeEventListener("focusin", onFocusIn, { capture: true });
-    };
-  }, [scrollLocked]);
 
   // Ctrl/Cmd+wheel and touchpad-pinch zoom gestures (260823-cwvv R7): step
   // the GLOBAL terminal font preference through the ChromeContext steppers
@@ -1435,59 +1147,16 @@ export function TerminalClient({
   // and the server would SelectWindowInSession it, yanking the pane back).
   const windowIdRef = useRef(windowId);
   windowIdRef.current = windowId;
-  // Read inside the connect effect's data handler without being one of its
-  // deps (a role flip must never tear the stream down).
-  const switchReceiptSourceRef = useRef(switchReceiptSource);
-  switchReceiptSourceRef.current = switchReceiptSource;
-  // Same discipline: the windowId effect reads it, never depends on it.
-  const clearOnRideRef = useRef(clearOnRide);
-  clearOnRideRef.current = clearOnRide;
 
   // The live RelayMux stream handle for the current connection. Held in a ref so
   // the same-session-ride effect below can update its re-open target without
   // being a dependency of (and thus re-running) the connect effect.
   const streamRef = useRef<RelayStream | null>(null);
 
-  // Deferred buffer clear for a same-session ride. Armed by the windowId effect
-  // below when a resolved same-session switch rides the live stream; consumed
-  // once by the connect effect's `consumePendingClear()` immediately before the
-  // first inbound chunk written after the change. Component-scoped (not
-  // effect-scoped like `pendingReset`): the arming seam lives OUTSIDE the
-  // connect effect — the ride's whole point is that the connect effect does
-  // NOT re-run on a same-session windowId change.
-  //
-  // Why `clear()` and never `reset()` on a ride: tmux's in-place redraw
-  // repaints the screen rows only, so without a clear the previous window's
-  // screen lines would sit in xterm's scrollback and find-in-terminal / the ⇩
-  // export would read mixed content. But `reset()` also resets terminal modes
-  // (mouse reporting, bracketed paste, focus events) that tmux believes it
-  // already set on this still-attached client and will not re-send — a fresh
-  // attach re-sends them, an in-place switch does not. Deferring to the first
-  // chunk keeps the no-blank-frame invariant (the old content persists until
-  // the redraw paints in the same tick).
-  const pendingClearRef = useRef(false);
-
-  // Same-session windowId ride: keep the live stream's re-open target fresh.
-  // The connect effect deliberately does NOT depend on windowId (a same-session
-  // switch rides the existing stream — tmux moves the attached PTY's active
-  // window in place), so this effect is the seam that tells RelayMux the new
-  // windowId for reconnect purposes. A genuine identity change (cross-session /
-  // server / loss) instead bumps connectionEpoch and re-opens a fresh stream,
-  // which carries the current windowId at open time — so this call is redundant
-  // (harmless) there and load-bearing only for the ride.
   useEffect(() => {
     const stream = streamRef.current;
     if (!stream) return;
     stream.setWindowId(windowId);
-    // Arm the deferred buffer clear for the ride — only while a stream is live
-    // AND the served session is resolved (an unresolved connection reconnects
-    // instead: the identity watcher's windowId-based rule bumps the epoch) AND
-    // the switch is UI-initiated (`clearOnRide`): a tmux-driven switch has
-    // already redrawn the new window before the URL followed, so a clear armed
-    // now would fire on the new window's NEXT chunk and wipe painted content.
-    if (connectedSessionRef.current && clearOnRideRef.current) {
-      pendingClearRef.current = true;
-    }
   }, [windowId]);
 
   // Connection identity — (server, owning session), NOT windowId.
@@ -1714,23 +1383,12 @@ export function TerminalClient({
       terminal.reset();
     }
 
-    /** Run the deferred same-session-ride buffer clear exactly once, at
-     *  first-write time — the `clear()` (not `reset()`) counterpart armed by
-     *  the windowId effect; see `pendingClearRef`. Mutually exclusive with a
-     *  pending reset: `onOpened` drops the clear when it arms the reset. */
-    function consumePendingClear() {
-      if (!pendingClearRef.current) return;
-      pendingClearRef.current = false;
-      terminal.clear();
-    }
-
     function flushToTerminal() {
       flushRafId = null;
       // An empty flush (e.g. a zero-message connection's close-time drain)
       // must not consume or execute the pending reset — see above.
       if (binaryBuffers.length === 0) return;
       consumePendingReset();
-      consumePendingClear();
       for (const buf of binaryBuffers) {
         terminal.write(buf);
       }
@@ -1791,25 +1449,9 @@ export function TerminalClient({
      *  path. Inbound frames are always binary under the mux. */
     function handleInbound(chunk: Uint8Array) {
       if (cancelled) return;
-      // First inbound bytes of the incoming window RECEIVED — release any
-      // in-flight window-switch view-transition awaiting the incoming first
-      // paint (260703-l4nf). Fired at receipt time and BEFORE the write/coalesce
-      // decision, because `startViewTransition` suppresses rendering while its
-      // update callback runs and rAF callbacks DO NOT fire during that
-      // suppression — so a write-time release would be structurally
-      // unreleasable and every animated switch would eat the full timeout. This
-      // callback is a macrotask that runs during suppression, and the pending
-      // flush still paints these bytes at the first rendering opportunity. The
-      // receipt source is now the stream's first DATA frame (seam 1 of the
-      // TerminalClient port), replacing the socket's `onmessage`. No-op when no
-      // transition is armed. Only the route's designated receipt source
-      // reports (`switchReceiptSource`) — another mounted terminal's bytes are
-      // not evidence that THIS route's incoming window has painted.
-      if (switchReceiptSourceRef.current) notifyFirstWrite();
 
       if (canWriteImmediately(chunk.length)) {
         consumePendingReset();
-        consumePendingClear();
         terminal.write(chunk);
         markImmediateWrite();
         return;
@@ -1833,7 +1475,6 @@ export function TerminalClient({
         windowId: windowIdRef.current,
         cols: terminal.cols,
         rows: terminal.rows,
-        isolate,
       });
       currentStream = stream;
       streamRef.current = stream;
@@ -1844,20 +1485,8 @@ export function TerminalClient({
       stream.onOpened(() => {
         if (cancelled || streamRef.current !== stream) return;
         pendingReset = true;
-        // A stream (re)open supersedes a pending ride clear: the fresh
-        // connection's deferred reset owns the first chunk, and `reset()`
-        // already covers everything `clear()` would.
-        pendingClearRef.current = false;
         // Wipe adaptive-flush state carried over from the dead connection
-        // (mirroring the effect-cleanup neutralization below). On a transparent
-        // re-open, bytes buffered from the PREVIOUS connection may still be
-        // awaiting a rAF flush — on a backgrounded tab rAF never fires, so
-        // tmux's unanswered queries (and stale content) sit here until wake.
-        // Replaying them into the NEW connection is exactly what re-answered
-        // old DA queries into a client that had already been answered (typed
-        // junk at prompts) — and the deferred reset wipes the repaint anyway.
-        // Safe w.r.t. the pendingReset handoff: an empty flush neither
-        // consumes nor executes a pending reset (the guard in flushToTerminal).
+        // (mirroring the effect-cleanup neutralization below).
         binaryBuffers = [];
         if (flushRafId !== null) {
           cancelAnimationFrame(flushRafId);
@@ -1865,7 +1494,6 @@ export function TerminalClient({
         }
         fitAddonRef.current?.fit();
         stream.resize(terminal.cols, terminal.rows);
-        onGridChangeRef.current?.(terminal.cols, terminal.rows);
       });
 
       stream.onData((chunk) => {
@@ -1892,7 +1520,6 @@ export function TerminalClient({
         // 4004 = session or window not found — redirect, no reconnect.
         if (code === 4004) {
           terminal.write("\r\n\x1b[91m[tab not found]\x1b[0m\r\n");
-          onSessionNotFound?.();
           return;
         }
         // Non-4004 (4001 attach-failed, 1000 graceful/PTY-EOF): the old per-pane
@@ -1946,7 +1573,6 @@ export function TerminalClient({
       // buffers turns any orphaned drain into a no-op via the empty-flush guard
       // in flushToTerminal.
       pendingReset = false;
-      pendingClearRef.current = false;
       binaryBuffers = [];
       if (flushRafId) cancelAnimationFrame(flushRafId);
       if (frameResetRafId) cancelAnimationFrame(frameResetRafId);

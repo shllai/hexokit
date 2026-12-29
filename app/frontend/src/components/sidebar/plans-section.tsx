@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -12,11 +13,11 @@ import {
   DAEMON_SERVER,
   type PlanCounts,
   type PlanRow,
-  type ServerInfo,
 } from "@/api/client";
+import { fetchGridHost } from "@/api/grid-client";
+import { useOptionalGridWorkspace } from "@/contexts/grid-workspace-context";
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { usePlanQueue } from "@/contexts/plan-context";
-import { useSessionContext } from "@/contexts/session-context";
 import { useOptionalToast } from "@/components/toast";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useAnchoredPopoverPos } from "./anchored-popover";
@@ -183,7 +184,7 @@ function AnchoredPlanBindPopover({
   plan: PlanRow;
   title: string;
   anchorRef: RefObject<HTMLElement | null>;
-  liveWorkspaces: ServerInfo[];
+  liveWorkspaces: { name: string }[];
   isBindingAny: boolean;
   onBindExisting: (workspace: string) => void;
   onCreateWorkspace: () => void;
@@ -294,7 +295,7 @@ function PlanRowItem({
   needsYou: number;
   bindOpen: boolean;
   isBindingAny: boolean;
-  liveWorkspaces: ServerInfo[];
+  liveWorkspaces: { name: string }[];
   onOpenPlan: (slug: string) => void;
   onOpenPlanQueue: (slug: string) => void;
   onOpenWorkspace?: (workspace: string) => void;
@@ -492,7 +493,7 @@ export function PlansSection({
   onSidebarResizeStart,
 }: PlansSectionProps) {
   const planQueue = usePlanQueue();
-  const { servers } = useSessionContext();
+  const gridWorkspace = useOptionalGridWorkspace();
   const newSheet = useOptionalNewSheet();
   const toast = useOptionalToast();
 
@@ -501,12 +502,46 @@ export function PlansSection({
 
   const [bindPopoverSlug, setBindPopoverSlug] = useState<string | null>(null);
   const [bindingSlug, setBindingSlug] = useState<string | null>(null);
+  const [fetchedGridWorkspaces, setFetchedGridWorkspaces] = useState<{ name: string }[]>([]);
+
+  const hasUnboundPlan = plans.some((p) => p.workspaces.length === 0);
+  useEffect(() => {
+    if (!hasUnboundPlan || gridWorkspace?.hostData) return;
+    let cancelled = false;
+    fetchGridHost()
+      .then((host) => {
+        if (cancelled) return;
+        const list = (host?.workspaces ?? [])
+          .filter((ws) => !ws.protected && ws.slug !== DAEMON_SERVER && ws.slug !== "_operator")
+          .map((ws) => ({ name: ws.slug }));
+        setFetchedGridWorkspaces(list);
+      })
+      .catch(() => {
+        // Ignore transient fetch failures; the bind popover still offers + Create workspace.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasUnboundPlan, gridWorkspace?.hostData]);
 
   const totalNeedsYou = plansConfigured
     ? plans.reduce((sum, p) => sum + (!p.error && p.counts ? p.counts.needs_you : 0), 0)
     : 0;
 
-  const liveWorkspaces = servers.filter((s) => s.name !== DAEMON_SERVER);
+  const liveWorkspaces = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { name: string }[] = [];
+    const add = (slug: string) => {
+      if (!slug || slug === DAEMON_SERVER || slug === "_operator" || seen.has(slug)) return;
+      seen.add(slug);
+      out.push({ name: slug });
+    };
+    for (const ws of gridWorkspace?.hostData?.workspaces ?? []) {
+      if (!ws.protected) add(ws.slug);
+    }
+    for (const ws of fetchedGridWorkspaces) add(ws.name);
+    return out;
+  }, [gridWorkspace?.hostData?.workspaces, fetchedGridWorkspaces]);
 
   const handleBindExisting = useCallback(
     async (plan: PlanRow, workspace: string) => {

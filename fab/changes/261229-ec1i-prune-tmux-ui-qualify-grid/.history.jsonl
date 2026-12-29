@@ -1,0 +1,23 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-29T14:04:10Z"}
+{"args":"SHL-129: PG6 · Prune dead tmux UI/xterm plumbing \u0026 full pure-HexoMux qualification","cmd":"fab-new","event":"command","ts":"2026-12-29T14:04:10Z"}
+{"delta":"+5.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T14:06:18Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2026-12-29T14:06:34Z"}
+{"action":"exit","duration_s":144,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-29T14:06:34Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-29T14:11:27Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-29T14:11:44Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"fffc59ec","rung":"pane","stage":"apply","ts":"2026-12-29T14:14:02Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-29T14:22:28Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-29T14:28:48Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-29T14:30:56Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-29T14:36:24Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-29T14:37:27Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-29T14:40:06Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-29T14:46:02Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-29T14:48:32Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-29T14:56:29Z"}
+{"action":"end","cli":"pi","duration_s":5276,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"fffc59ec","rung":"pane","stage":"apply","state":"killed","ts":"2026-12-29T15:41:58Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"restart","model":"google-vertex/gemini-4-hydrogen","run":"9058aed1","rung":"pane","stage":"apply","ts":"2026-12-29T15:42:24Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-29T16:41:56Z"}
+{"action":"end","cli":"pi","duration_s":3577,"effort":"high","event":"dispatch","kind":"restart","model":"google-vertex/gemini-4-hydrogen","run":"9058aed1","rung":"pane","stage":"apply","state":"done","ts":"2026-12-29T16:42:01Z"}
+{"action":"exit","driver":"fab-fff","duration_s":9038,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-29T16:42:22Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-29T16:42:22Z"}

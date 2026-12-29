@@ -2,8 +2,7 @@
  * Tty tile progress model (260819-1vxq).
  *
  * A pure, DOM-free module — the `window-view.ts` contract — mapping the
- * OSC 9;4 progress events surfaced by `@xterm/addon-progress` (through
- * `TerminalClient`'s `onProgressChange` seam) into the render state behind
+ * OSC 9;4 progress events into the render state behind
  * the tty tile's 2px progress line and header percent chip.
  *
  * The signal is per-viewer ephemeral stream state: it lives only in the

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -509,6 +511,90 @@ func TestHealthEndpointChannel(t *testing.T) {
 		}
 		if body["channel"] != "grid" {
 			t.Errorf("body.channel = %v, want %q", body["channel"], "grid")
+		}
+	})
+}
+
+func TestHealthEndpointRuntimeCapabilities(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	t.Run("includes hexomux and tmux capabilities on grid channel", func(t *testing.T) {
+		t.Cleanup(buildid.OverrideForTest(buildid.ChannelGrid))
+		isolateSettings(t)
+
+		origHexomux := probeHealthHexomuxFn
+		origTmux := probeHealthTmuxFn
+		t.Cleanup(func() {
+			probeHealthHexomuxFn = origHexomux
+			probeHealthTmuxFn = origTmux
+		})
+
+		probeHealthHexomuxFn = func(context.Context) HealthHexomuxCapability {
+			return HealthHexomuxCapability{
+				Available: true,
+				Version:   "hexomuxd version v0.1.3",
+				Running:   2,
+			}
+		}
+		probeHealthTmuxFn = func(_ context.Context, ch buildid.Channel) HealthTmuxCapability {
+			return HealthTmuxCapability{
+				Available: false,
+				Optional:  ch == buildid.ChannelGrid,
+			}
+		}
+
+		router := NewTestRouter(logger, nil, nil, "test-host")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var body struct {
+			Status  string                  `json:"status"`
+			Channel string                  `json:"channel"`
+			Hexomux HealthHexomuxCapability `json:"hexomux"`
+			Tmux    HealthTmuxCapability    `json:"tmux"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if !body.Hexomux.Available || body.Hexomux.Version != "hexomuxd version v0.1.3" || body.Hexomux.Running != 2 {
+			t.Errorf("hexomux = %+v", body.Hexomux)
+		}
+		if body.Tmux.Available || !body.Tmux.Optional {
+			t.Errorf("tmux = %+v, want available=false optional=true", body.Tmux)
+		}
+	})
+
+	t.Run("real probe counts sockets under MuxDir without spawning", func(t *testing.T) {
+		isolateSettings(t)
+		stateHome := t.TempDir()
+		t.Setenv("XDG_STATE_HOME", stateHome)
+		muxSocketDir := filepath.Join(stateHome, buildid.Current().HomeName, "mux", "ws_1")
+		if err := os.MkdirAll(muxSocketDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(muxSocketDir, "hexomux.sock"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		router := NewTestRouter(logger, nil, nil, "test-host")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+
+		var body struct {
+			Hexomux HealthHexomuxCapability `json:"hexomux"`
+			Tmux    HealthTmuxCapability    `json:"tmux"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if body.Hexomux.Running != 1 {
+			t.Errorf("hexomux.running = %d, want 1", body.Hexomux.Running)
+		}
+		if body.Tmux.Optional {
+			t.Errorf("tmux.optional = true on ChannelStable, want false")
 		}
 	})
 }

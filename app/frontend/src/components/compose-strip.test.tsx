@@ -29,7 +29,6 @@ import {
 } from "@/lib/compose-strip-events";
 import { useKeybindings } from "@/hooks/use-keybindings";
 import { chordHintFor } from "@/lib/keybindings";
-import { BottomBar } from "./bottom-bar";
 import { ApiError, type WindowSendMode } from "@/api/client";
 import { dismissOperatorChatChip, setOperatorChatSubject } from "@/lib/quake-terminal";
 
@@ -2346,33 +2345,6 @@ describe("ComposeStrip", () => {
     expect(isComposeStripFocused()).toBe(false);
   });
 
-  it("the bottom bar hides while the textarea is focused on a coarse pointer, and returns on blur", () => {
-    stubPointer(true);
-    // Strip + BottomBar as siblings — the same mount topology as the two
-    // shell footers (app.tsx / board-page.tsx), wired only through the
-    // module-store focus signal.
-    render(
-      <ChromeProvider>
-        <FocusedTerminalProvider>
-          <FocusSetter focus={{ wsRef: makeWs().ref, containerRef: { current: null }, server: "srv", session: "sess", windowId: "@1" }} />
-          <ComposeStrip />
-          <BottomBar onOpenCompose={vi.fn()} />
-        </FocusedTerminalProvider>
-      </ChromeProvider>,
-    );
-    act(() => fireEvent.click(screen.getByTestId("set-focus")));
-    expect(screen.getByRole("toolbar")).toBeInTheDocument();
-    act(() => {
-      input().focus();
-    });
-    expect(screen.queryByRole("toolbar")).toBeNull();
-    // Blur (Escape's contract) restores the bar.
-    act(() => {
-      input().blur();
-    });
-    expect(screen.getByRole("toolbar")).toBeInTheDocument();
-  });
-
   it("StrictMode's effect replay cannot strand the focus flag while the textarea holds focus", () => {
     // e2e/dev run under <StrictMode>: the replay runs the mount cleanup after
     // focus-on-open already focused the textarea, and no new focus event fires
@@ -2388,28 +2360,6 @@ describe("ComposeStrip", () => {
     act(() => fireEvent.click(screen.getByTestId("toggle-strip")));
     expect(document.activeElement).toBe(input());
     expect(isComposeStripFocused()).toBe(true);
-  });
-
-  it("the bottom bar never renders on a fine pointer (260814-ldbs) — composing is unaffected either way", () => {
-    // The fine-pointer bar is GONE now (the pointer gate), superseding ink6's
-    // "never hides on fine" rule: the strip owns the fine-pointer desktop's
-    // compose UX alone. The strip itself must stay put while focused.
-    stubPointer(false);
-    render(
-      <ChromeProvider>
-        <FocusedTerminalProvider>
-          <FocusSetter focus={{ wsRef: makeWs().ref, containerRef: { current: null }, server: "srv", session: "sess", windowId: "@1" }} />
-          <ComposeStrip />
-          <BottomBar onOpenCompose={vi.fn()} />
-        </FocusedTerminalProvider>
-      </ChromeProvider>,
-    );
-    act(() => fireEvent.click(screen.getByTestId("set-focus")));
-    act(() => {
-      input().focus();
-    });
-    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
-    expect(input()).toBeInTheDocument();
   });
 });
 

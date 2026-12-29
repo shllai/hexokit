@@ -28,6 +28,13 @@ vi.mock("@/api/client", async () => {
     ...actual,
     listServers: vi.fn().mockResolvedValue([]),
     getDaemonAutostart: vi.fn().mockRejectedValue(new Error("not stubbed")),
+    getHealth: vi.fn().mockResolvedValue({
+      status: "ok",
+      hostname: "test-host",
+      channel: "grid",
+      hexomux: { available: true, version: "hexomuxd version v0.1.3", running: 1 },
+      tmux: { available: false, optional: true },
+    }),
     getHopRepos: vi.fn().mockResolvedValue({ status: "missing", repos: [] }),
     scanHopRepos: vi.fn().mockResolvedValue({ status: "ready", repos: [] }),
     listPlans: vi.fn().mockResolvedValue({ configured: true, plans: [] }),
@@ -505,7 +512,7 @@ describe("HostOverviewPage — Services zone", () => {
 });
 
 describe("HostOverviewPage — system card, chrome, Plans & Repos (hop)", () => {
-  it("renders SystemCard without View buttons and attaches rk-daemon", () => {
+  it("renders SystemCard with hexomuxd primary, tmux optional, no View buttons, and attaches rk-daemon", async () => {
     const sessions: ProjectSession[] = [
       {
         name: "rk-jobs",
@@ -519,6 +526,9 @@ describe("HostOverviewPage — system card, chrome, Plans & Repos (hop)", () => 
     const card = screen.getByLabelText("HexoKit system");
     expect(within(card).getByText("1 job")).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "View" })).not.toBeInTheDocument();
+    const hx = within(card).getByTestId("system-card-hexomux");
+    await waitFor(() => expect(hx).toHaveTextContent("v0.1.3 · 1 active · store ok"));
+    expect(within(card).getByTestId("system-card-tmux")).toHaveTextContent("not installed · optional");
   });
 
   it("mounts GridSidebar on desktop and gates GridStatusBar on coarse/narrow viewports", () => {

@@ -336,7 +336,6 @@ export function PlanOperatorPane({
             server={DAEMON_SERVER}
             wsRef={wsRef}
             focusRef={terminalFocusRef}
-            registerFocus={false}
           />
         </div>
       ) : (
