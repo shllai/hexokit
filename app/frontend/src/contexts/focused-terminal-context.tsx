@@ -97,3 +97,7 @@ export function useFocusedTerminal(): FocusedTerminalContextValue {
   }
   return ctx;
 }
+
+export function useOptionalFocusedTerminal(): FocusedTerminalContextValue | null {
+  return useContext(FocusedTerminalContext);
+}

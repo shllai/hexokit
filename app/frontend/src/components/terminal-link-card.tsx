@@ -150,6 +150,7 @@ export function TerminalLinkCard({
       }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onMouseMove={(e) => e.stopPropagation()}
       onMouseDown={stopMouseDown}
     >
       <div

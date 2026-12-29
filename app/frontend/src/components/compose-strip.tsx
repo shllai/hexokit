@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo, useSyncExternalStore, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { useFocusedTerminal, type FocusedTerminal } from "@/contexts/focused-terminal-context";
+import { useOptionalFocusedTerminal, type FocusedTerminal } from "@/contexts/focused-terminal-context";
 import { useChromeDispatch, useChromeState } from "@/contexts/chrome-context";
 import { useFileUpload } from "@/hooks/use-file-upload";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
@@ -193,6 +193,17 @@ export type ComposeSelectionTarget = {
   onSend: (text: string) => Promise<number>;
 };
 
+export type ComposeTerminalAdapter = {
+  /** Per-surface draft and sent-history store key. */
+  draftKey: string;
+  /** Visible target label shown on header/mobile placeholder. */
+  label: string;
+  /** Deliver composed text/intent; rejects on failure to keep the draft. */
+  onSend: (text: string, mode: "submit" | "insert" | "enter") => Promise<void>;
+  /** Whether file upload is enabled (default false for Grid terminals). */
+  canUpload?: boolean;
+};
+
 /** A stable, collision-resistant draft key for one frozen recipient set. */
 function selectionDraftKey(keys: readonly string[]): string {
   return `selection:${JSON.stringify([...keys].sort())}`;
@@ -209,6 +220,7 @@ const preventFocusSteal = (e: React.MouseEvent) => e.preventDefault();
 
 type ComposeStripProps = {
   selectionTarget?: ComposeSelectionTarget | null;
+  terminalAdapter?: ComposeTerminalAdapter | null;
   /** The terminal route's window identity, for the focus-memory write gate
    *  (spec right-panel.md § The code lens). The strip targets the LIVE focused
    *  terminal, which lags a window switch by a commit: when the restore
@@ -270,10 +282,13 @@ export function ComposeStrip({
   forceExpanded?: boolean;
 }) {
   const { composeStripEnabled } = useChromeState();
-  const { focused } = useFocusedTerminal();
+  const focused = useOptionalFocusedTerminal()?.focused ?? null;
   const selectionTarget = props.selectionTarget ?? null;
+  const terminalAdapter = props.terminalAdapter ?? null;
   const hasTarget =
-    (selectionTarget !== null && selectionTarget.keys.length > 0) || focused !== null;
+    terminalAdapter !== null ||
+    (selectionTarget !== null && selectionTarget.keys.length > 0) ||
+    focused !== null;
   if (forceExpanded) return <ComposeStripExpanded {...props} forceExpanded />;
   if (!composeStripEnabled) return <CollapsedTongue />;
   if (!hasTarget) return <NoTargetTongue />;
@@ -370,6 +385,7 @@ function NoTargetTongue() {
 
 function ComposeStripExpanded({
   selectionTarget = null,
+  terminalAdapter = null,
   focusMemoryWindow,
   dockedInTile = false,
   onEscapeToTerminal,
@@ -380,7 +396,7 @@ function ComposeStripExpanded({
    *  the preference without hiding this strip. */
   forceExpanded?: boolean;
 }) {
-  const { focused } = useFocusedTerminal();
+  const focused = useOptionalFocusedTerminal()?.focused ?? null;
   const { composeStripDefaulted } = useChromeState();
   const { bindings: keybindings, host: keybindingHost } = useKeybindings();
   // The chat-subject store (lib/quake-terminal.ts): on the operator window's
@@ -421,6 +437,7 @@ function ComposeStripExpanded({
   const stripRef = useRef<HTMLDivElement>(null);
   useComposeStripClearance(stripRef);
   const isSelectionTarget = selectionTarget !== null && selectionTarget.keys.length > 0;
+  const isAdapterTarget = !isSelectionTarget && terminalAdapter !== null;
   // Normal drafts key on the live focused target (`entryKey(server, windowId)`).
   // A selection-broadcast draft keys on the frozen, sorted recipient set, so it
   // cannot overwrite the focused pane's draft or drift if live selection changes.
@@ -434,8 +451,15 @@ function ComposeStripExpanded({
   // the sort runs once per recipient-set change instead of once per keypress.
   const selectionKeys = isSelectionTarget ? selectionTarget.keys : null;
   const draftKey = useMemo(
-    () => (selectionKeys ? selectionDraftKey(selectionKeys) : focused ? focusedKey(focused) : null),
-    [selectionKeys, focused],
+    () =>
+      selectionKeys
+        ? selectionDraftKey(selectionKeys)
+        : isAdapterTarget
+          ? terminalAdapter.draftKey
+          : focused
+            ? focusedKey(focused)
+            : null,
+    [selectionKeys, isAdapterTarget, terminalAdapter, focused],
   );
   const { text, attachments: files } = useSyncExternalStore(subscribeComposeDraft, () =>
     getComposeDraft(draftKey),
@@ -501,8 +525,8 @@ function ComposeStripExpanded({
   // broadcast is the deliberate frozen-target exception. The upload hook stays
   // scoped to the focused target's worktree and its controls are disabled in
   // selection mode, where recipients may span unrelated worktrees/servers.
-  const hasTarget = isSelectionTarget || focused !== null;
-  const canUpload = !isSelectionTarget && focused !== null;
+  const hasTarget = isSelectionTarget || isAdapterTarget || focused !== null;
+  const canUpload = !isSelectionTarget && (isAdapterTarget ? Boolean(terminalAdapter.canUpload) : focused !== null);
   const coarsePointer = useCoarsePointer();
   const { uploadFiles, uploading } = useFileUpload(
     focused?.session ?? "",
@@ -527,7 +551,9 @@ function ComposeStripExpanded({
   );
   const targetName = isSelectionTarget
     ? `${selectionTarget.keys.length} selected`
-    : focusedTargetName;
+    : isAdapterTarget
+      ? terminalAdapter.label
+      : focusedTargetName;
 
   // Placeholder education (260811-ke2s): the strip's dead space teaches the
   // Enter policy — and is the sole surfacing of ↑ sent-history recall anywhere
@@ -541,7 +567,7 @@ function ComposeStripExpanded({
       : "Compose prompt — Enter sends to all selected · ⇧Enter newline"
     : hasTarget
       ? coarsePointer
-        ? `→ ${focusedTargetName ?? ""}…`
+        ? `→ ${targetName ?? ""}…`
         : `Compose — Enter sends · ⇧Enter newline · ${composeInsertKeycap()} inserts · ↑ history · Esc → terminal`
       : NO_TARGET_COPY;
 
@@ -710,6 +736,36 @@ function ComposeStripExpanded({
       // confirmation (whitespace is discarded, never transmitted); empty
       // insert is a consumed no-op.
       if (empty && mode !== "submit") return;
+      if (isAdapterTarget && terminalAdapter) {
+        const adapterMode: "submit" | "insert" | "enter" =
+          mode === "submit" ? (empty ? "enter" : "submit") : "insert";
+        const sentKey = draftKey;
+        const sentFiles = files;
+        setSending(true);
+        void terminalAdapter
+          .onSend(empty ? "" : text, adapterMode)
+          .then(() => {
+            const live = getComposeDraft(sentKey);
+            const filesUnchanged =
+              live.attachments.length === sentFiles.length &&
+              live.attachments.every((attachment, index) => attachment === sentFiles[index]);
+            if (live.text === text && filesUnchanged) {
+              finishDeliveredSend();
+              return;
+            }
+            pushComposeSentHistory(sentKey, text);
+            endRecall();
+          })
+          .catch((err: unknown) => {
+            const message =
+              err instanceof Error && err.message
+                ? err.message
+                : "Send failed; nothing was delivered. Retrying is safe.";
+            addToast(message, "error");
+          })
+          .finally(() => setSending(false));
+        return;
+      }
       if (!focused) return;
 
       // The templated chat lane: on the operator window's route with an
@@ -801,6 +857,8 @@ function ComposeStripExpanded({
       focused,
       endRecall,
       isSelectionTarget,
+      isAdapterTarget,
+      terminalAdapter,
       sending,
       selectionTarget,
       addToast,

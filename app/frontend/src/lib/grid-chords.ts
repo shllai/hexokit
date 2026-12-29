@@ -1,4 +1,14 @@
 import {
+  DEFAULT_BINDINGS,
+  detectPlatform,
+  findMatches,
+  readStoredOverrides,
+  resolveBindings,
+  type BindingPlatform,
+  type EffectiveBinding,
+} from "@/lib/keybindings";
+import { isShell } from "@/lib/shell";
+import {
   isValidGridWorkspaceSeg,
   parseTabRef,
   tabRefFragment,
@@ -21,6 +31,29 @@ export type GridChordAction =
   | "toggle-gui-capture"
   | "show-shortcuts";
 
+export const GRID_ACTION_TO_BINDING_ID: Record<GridChordAction, string | null> = {
+  "focus-prev-stack": "grid-focus-prev-stack",
+  "focus-next-stack": "grid-focus-next-stack",
+  "prev-surface": "grid-prev-surface",
+  "next-surface": "grid-next-surface",
+  "prev-tab": "window-prev",
+  "next-tab": "window-next",
+  "toggle-maximize": "grid-toggle-maximize",
+  "restore-maximize": null,
+  "smart-close-surface": "kill-window",
+  "terminate-surface": "grid-terminate-surface",
+  "new-tab": "create-window",
+  "toggle-sidebar": "sidebar-toggle",
+  "toggle-gui-capture": "gui-capture-toggle",
+  "show-shortcuts": "shortcuts-overlay",
+};
+
+const BINDING_ID_TO_GRID_ACTION = new Map<string, GridChordAction>(
+  (Object.entries(GRID_ACTION_TO_BINDING_ID) as Array<[GridChordAction, string | null]>)
+    .filter((entry): entry is [GridChordAction, string] => entry[1] !== null)
+    .map(([action, bindingId]) => [bindingId, action]),
+);
+
 export function matchGridChord(
   e: Pick<KeyboardEvent, "code" | "key" | "altKey" | "shiftKey" | "ctrlKey" | "metaKey">,
   opts: {
@@ -28,68 +61,56 @@ export function matchGridChord(
     maximized?: boolean;
     dialogOpen?: boolean;
     suppressPlainKey?: boolean;
+    bindings?: readonly EffectiveBinding[];
+    platform?: BindingPlatform;
+    shell?: boolean;
   } = {},
 ): GridChordAction | null {
-  // While GUI Keyboard Capture is active, ONLY Shift+Alt+G releases capture;
-  // every other keystroke passes straight through to the guest desktop.
+  const platform = opts.platform ?? detectPlatform();
+  const bindings =
+    opts.bindings ??
+    resolveBindings(DEFAULT_BINDINGS, readStoredOverrides(), {
+      platform,
+      shell: opts.shell ?? isShell(),
+    });
+
+  // While GUI Keyboard Capture is active, ONLY the effective gui-capture-toggle
+  // binding releases capture; every other keystroke passes through to the guest.
   if (opts.guiCaptureActive) {
-    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === "KeyG") {
-      return "toggle-gui-capture";
-    }
-    return null;
+    const captureMatch = findMatches(e, bindings, platform).find(
+      (b) => b.actionId === "gui-capture-toggle",
+    );
+    return captureMatch ? "toggle-gui-capture" : null;
   }
 
   if (opts.dialogOpen) {
     return null;
   }
 
-  if (e.ctrlKey || e.metaKey) {
-    return null;
+  for (const match of findMatches(e, bindings, platform)) {
+    if (!match.ignoreInputs && opts.suppressPlainKey) continue;
+    const mapped = BINDING_ID_TO_GRID_ACTION.get(match.actionId);
+    if (mapped) return mapped;
   }
 
-  if (e.altKey && !e.shiftKey) {
-    switch (e.code) {
-      case "ArrowLeft":
-        return "focus-prev-stack";
-      case "ArrowRight":
-        return "focus-next-stack";
-      case "BracketLeft":
-        return "prev-surface";
-      case "BracketRight":
-        return "next-surface";
-      case "ArrowUp":
-        return "prev-tab";
-      case "ArrowDown":
-        return "next-tab";
-      case "KeyM":
-        return "toggle-maximize";
-      case "KeyW":
-        return "smart-close-surface";
-      case "KeyN":
-        return "new-tab";
-      case "KeyB":
-        return "toggle-sidebar";
-      default:
-        return null;
-    }
-  }
-
-  if (e.altKey && e.shiftKey) {
-    switch (e.code) {
-      case "KeyW":
-        return "terminate-surface";
-      case "KeyG":
-        return "toggle-gui-capture";
-      default:
-        return null;
-    }
-  }
-
-  if (!e.altKey && !e.shiftKey && e.code === "Escape" && opts.maximized) {
+  if (
+    !e.altKey &&
+    !e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    e.code === "Escape" &&
+    opts.maximized
+  ) {
     return "restore-maximize";
   }
 
-  if (!e.altKey && e.key === "?" && !opts.suppressPlainKey) {
+  if (
+    !e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    e.key === "?" &&
+    !opts.suppressPlainKey
+  ) {
     return "show-shortcuts";
   }
 

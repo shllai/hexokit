@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { uploadFile } from "@/api/client";
-import { useSessionContext } from "@/contexts/session-context";
+import { useOptionalSessionContext } from "@/contexts/session-context";
 
 export type UploadedFile = {
   path: string;
@@ -26,7 +26,7 @@ export function useFileUpload(
   serverOverride?: string,
 ): UseFileUploadReturn {
   const [uploading, setUploading] = useState(false);
-  const { currentServer } = useSessionContext();
+  const currentServer = useOptionalSessionContext()?.currentServer ?? null;
   const server = serverOverride ?? currentServer ?? "";
   if (!server) {
     throw new Error(

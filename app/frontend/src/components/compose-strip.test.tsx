@@ -3140,4 +3140,61 @@ describe("ComposeStrip Escape hand-off", () => {
     expect(onEscapeToTerminal).not.toHaveBeenCalled();
     expect(textarea.value).toBe("ask @tab");
   });
+
+  it("supports terminalAdapter for Grid terminals (submit, insert, enter, and draft retention on reject)", async () => {
+    const onSend = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ChromeProvider>
+        <ComposeStrip
+          dockedInTile
+          terminalAdapter={{
+            draftKey: "grid:ws_1:7",
+            label: "Shell #7",
+            onSend,
+          }}
+        />
+      </ChromeProvider>,
+    );
+
+    expect(input()).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Upload file" })).toBeDisabled();
+
+    // Empty Enter -> "enter"
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenLastCalledWith("", "enter");
+
+    // Non-empty Alt+Enter -> "insert", records history and clears draft
+    act(() => {
+      fireEvent.change(input(), { target: { value: "git status" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter", altKey: true });
+    });
+    expect(onSend).toHaveBeenLastCalledWith("git status", "insert");
+    expect(input().value).toBe("");
+
+    // Non-empty Enter -> "submit"
+    act(() => {
+      fireEvent.change(input(), { target: { value: "ls -la" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter" });
+    });
+    expect(onSend).toHaveBeenLastCalledWith("ls -la", "submit");
+    expect(input().value).toBe("");
+    expect(getComposeSentHistory("grid:ws_1:7")).toEqual(["ls -la", "git status"]);
+
+    // Rejected send retains draft and shows error toast
+    onSend.mockRejectedValueOnce(new Error("read-only stream"));
+    act(() => {
+      fireEvent.change(input(), { target: { value: "keep draft" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter" });
+    });
+    expect(input().value).toBe("keep draft");
+    expect(addToastMock).toHaveBeenCalledWith("read-only stream", "error");
+  });
 });

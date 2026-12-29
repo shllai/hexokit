@@ -68,6 +68,7 @@ export function GridSurfaceView({
           resource={resource}
           reconciled={reconciled}
           activeInStack={activeInStack}
+          focused={focused}
           shouldReclaimChord={
             shouldReclaimChord ? (e) => shouldReclaimChord("webview", e) : undefined
           }

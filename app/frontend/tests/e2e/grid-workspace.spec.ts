@@ -501,16 +501,17 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
 
   /**
    * Proves: Command Palette (`Cmd/Ctrl+K`) exposes and executes Grid actions
-   * (maximize/restore, stack focus, surface cycling) alongside `Alt+*` and
-   * `Escape` keyboard chords.
+   * (maximize/restore, stack focus, surface cycling) alongside registry-backed
+   * and `Escape` keyboard chords.
    *
    * Steps:
    * 1. Seed a workspace with 2 split stacks (Stack 1 with 2 surfaces, Stack 2
    *    with 1 surface) and navigate to it.
    * 2. Open Command Palette with `ControlOrMeta+k`, search `Grid: Maximize`,
    *    and press Enter to maximize Stack 1; press `Escape` to restore.
-   * 3. Use `Alt+ArrowRight` to focus Stack 2, then `Alt+ArrowLeft` back to
-   *    Stack 1 and `Alt+BracketRight` to cycle Stack 1's active surface.
+   * 3. Use `Shift+Control+Digit6` to focus Stack 2, then `Shift+Control+Digit5`
+   *    back to Stack 1 and `Shift+Control+BracketRight` to cycle Stack 1's
+   *    active surface.
    */
   test("Command Palette parity and keyboard navigation chords work end-to-end", async ({
     page,
@@ -553,24 +554,24 @@ test.describe("Grid Mixed-Surface Workspace UI (real hexomuxd)", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("grid-maximized-stage")).toHaveCount(0);
 
-    // Alt+ArrowRight focuses Stack 2, Alt+ArrowLeft returns to Stack 1
-    await page.keyboard.press("Alt+ArrowRight");
+    // Shift+Control+Digit6 focuses Stack 2, Shift+Control+Digit5 returns to Stack 1
+    await page.keyboard.press("Shift+Control+Digit6");
     await expect(page.getByTestId(`grid-stack-${t1.stackId}`)).toHaveAttribute(
       "data-focused",
       "false",
     );
-    await page.keyboard.press("Alt+ArrowLeft");
+    await page.keyboard.press("Shift+Control+Digit5");
     await expect(page.getByTestId(`grid-stack-${t1.stackId}`)).toHaveAttribute(
       "data-focused",
       "true",
     );
 
-    // Alt+] cycles active surface inside Stack 1 (from s2 -> t1.surfaceId)
+    // Shift+Control+BracketRight cycles active surface inside Stack 1 (from s2 -> t1.surfaceId)
     await expect(page.getByTestId(`grid-surface-chip-${s2.surfaceId}`)).toHaveAttribute(
       "data-active",
       "true",
     );
-    await page.keyboard.press("Alt+BracketRight");
+    await page.keyboard.press("Shift+Control+BracketRight");
     await expect(page.getByTestId(`grid-surface-chip-${t1.surfaceId}`)).toHaveAttribute(
       "data-active",
       "true",

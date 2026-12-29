@@ -416,10 +416,10 @@ describe("GridWorkspacePage", () => {
       expect(screen.getByTestId("grid-stack-stk_1")).toBeInTheDocument();
     });
 
-    // Alt+M maximizes stk_1 locally without calling POST /layout
+    // Shift+Ctrl+Z maximizes stk_1 locally without calling POST /layout
     act(() => {
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { code: "KeyM", altKey: true, bubbles: true }),
+        new KeyboardEvent("keydown", { code: "KeyZ", ctrlKey: true, shiftKey: true, bubbles: true }),
       );
     });
     expect(screen.getByTestId("grid-maximized-stage")).toBeInTheDocument();
@@ -431,22 +431,22 @@ describe("GridWorkspacePage", () => {
     });
     expect(screen.queryByTestId("grid-maximized-stage")).toBeNull();
 
-    // Alt+ArrowRight moves focus to stk_2 (GUI surface)
+    // Shift+Ctrl+6 moves focus to stk_2 (GUI surface)
     act(() => {
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { code: "ArrowRight", altKey: true, bubbles: true }),
+        new KeyboardEvent("keydown", { code: "Digit6", ctrlKey: true, shiftKey: true, bubbles: true }),
       );
     });
     await waitFor(() => {
       expect(screen.getByTestId("grid-stack-stk_2")).toHaveAttribute("data-focused", "true");
     });
 
-    // Shift+Alt+G activates GUI Keyboard Capture; Alt+ArrowLeft is NOT intercepted while captured
+    // Shift+Ctrl+G activates GUI Keyboard Capture; Shift+Ctrl+5 is NOT intercepted while captured
     act(() => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", {
           code: "KeyG",
-          altKey: true,
+          ctrlKey: true,
           shiftKey: true,
           bubbles: true,
         }),
@@ -456,17 +456,17 @@ describe("GridWorkspacePage", () => {
 
     act(() => {
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { code: "ArrowLeft", altKey: true, bubbles: true }),
+        new KeyboardEvent("keydown", { code: "Digit5", ctrlKey: true, shiftKey: true, bubbles: true }),
       );
     });
     expect(screen.getByTestId("grid-stack-stk_2")).toHaveAttribute("data-focused", "true");
 
-    // Shift+Alt+G releases capture immediately
+    // Shift+Ctrl+G releases capture immediately
     act(() => {
       window.dispatchEvent(
         new KeyboardEvent("keydown", {
           code: "KeyG",
-          altKey: true,
+          ctrlKey: true,
           shiftKey: true,
           bubbles: true,
         }),

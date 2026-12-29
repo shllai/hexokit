@@ -102,6 +102,12 @@ describe("DEFAULT_BINDINGS integrity", () => {
       "terminal-find": "KeyF",
       "gui-capture-toggle": "KeyG",
       "web-capture-toggle": "KeyG",
+      "grid-focus-prev-stack": "Digit5",
+      "grid-focus-next-stack": "Digit6",
+      "grid-prev-surface": "BracketLeft",
+      "grid-next-surface": "BracketRight",
+      "grid-toggle-maximize": "KeyZ",
+      "grid-terminate-surface": "KeyX",
     });
   });
 
@@ -817,6 +823,28 @@ describe("DEFAULT_BINDINGS integrity", () => {
     expect(byId(resolved(), "command-palette").ignoreInputs).toBe(true);
   });
 
+  it("registers the six terminal-scoped Grid actions conflict-free across all host matrices", () => {
+    const gridIds = [
+      "grid-focus-prev-stack",
+      "grid-focus-next-stack",
+      "grid-prev-surface",
+      "grid-next-surface",
+      "grid-toggle-maximize",
+      "grid-terminate-surface",
+    ];
+    for (const host of ALL_HOSTS) {
+      const bindings = resolved(host);
+      expect(findConflicts(bindings, host.platform)).toEqual([]);
+      for (const id of gridIds) {
+        expect(byId(bindings, id)).toMatchObject({
+          scope: "terminal",
+          enabled: true,
+          isDefault: true,
+        });
+      }
+    }
+  });
+
   it("the navigation family punches through text inputs (ignoreInputs on all six rows)", () => {
     // The desktop restore router lands first-visit focus in the compose
     // textarea, so a navigation chord's next press targets a TEXTAREA; the set
@@ -897,6 +925,12 @@ describe("palette parity invariant", () => {
     "terminal-find": ["terminal-find"], // Terminal: Find
     "web-address": ["web-address"], // Web: Focus address bar (260819-v6y4)
     "layout-cycle": ["layout-cycle"], // Layout: Cycle Template
+    "grid-focus-prev-stack": ["grid:focus-prev-stack"],
+    "grid-focus-next-stack": ["grid:focus-next-stack"],
+    "grid-prev-surface": ["grid:prev-surface"],
+    "grid-next-surface": ["grid:next-surface"],
+    "grid-toggle-maximize": ["grid:toggle-maximize"],
+    "grid-terminate-surface": ["grid:terminate-surface"],
   };
 
   // Documented no-entry cases: a binding whose action cannot live in the

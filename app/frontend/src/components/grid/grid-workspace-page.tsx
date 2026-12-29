@@ -54,7 +54,7 @@ function defaultSurfaceSpec(kind: SurfaceKind, defaultCwd?: string) {
       return {
         kind,
         title: "Webview",
-        webview: { url: "https://example.com" },
+        webview: { url: "" },
       };
     case "vscode":
       return {

@@ -1033,3 +1033,7 @@ export function useGridWorkspace(): GridWorkspaceContextValue {
   }
   return ctx;
 }
+
+export function useOptionalGridWorkspace(): GridWorkspaceContextValue | null {
+  return useContext(GridWorkspaceContext);
+}

@@ -411,6 +411,14 @@ export const DEFAULT_BINDINGS: readonly KeyBinding[] = [
   // conflict — see `findConflicts`). While latched it is the ONE chord the web
   // tile still reclaims, so it is the keyboard route back.
   { actionId: "web-capture-toggle", code: "KeyG", tier: "shifted", scope: "terminal", kind: "builtin", label: "Keyboard capture", description: "hand every chord to the web page", mapLabel: "capture", ignoreInputs: true, webOnly: true },
+  // Grid workspace stack & surface navigation/management chords (`terminal`
+  // scope so they shadow `global` cleanly without conflict).
+  { actionId: "grid-focus-prev-stack", code: "Digit5", tier: "shifted", macTier: "optcmd", scope: "terminal", kind: "builtin", label: "Focus previous stack", mapLabel: "prev stk", ignoreInputs: true },
+  { actionId: "grid-focus-next-stack", code: "Digit6", tier: "shifted", macTier: "optcmd", scope: "terminal", kind: "builtin", label: "Focus next stack", mapLabel: "next stk", ignoreInputs: true },
+  { actionId: "grid-prev-surface", code: "BracketLeft", tier: "shifted", macTier: "optcmd", scope: "terminal", kind: "builtin", label: "Previous surface in stack", mapLabel: "prev sfc", ignoreInputs: true },
+  { actionId: "grid-next-surface", code: "BracketRight", tier: "shifted", macTier: "optcmd", scope: "terminal", kind: "builtin", label: "Next surface in stack", mapLabel: "next sfc", ignoreInputs: true },
+  { actionId: "grid-toggle-maximize", code: "KeyZ", tier: "shifted", macTier: "optcmd", scope: "terminal", kind: "builtin", label: "Maximize / restore stack", mapLabel: "max stk", ignoreInputs: true },
+  { actionId: "grid-terminate-surface", code: "KeyX", tier: "shifted", macTier: "optcmd", scope: "terminal", kind: "builtin", label: "Terminate surface", mapLabel: "term sfc" },
 ];
 
 // ── claimed keys ────────────────────────────────────────────────────────────
@@ -1140,6 +1148,7 @@ function isEditableElement(el: HTMLElement): boolean {
 export function shouldSuppressChord(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.closest(".xterm") != null) return false;
+  if (target.closest('[data-testid="grid-terminal-viewport"]') != null) return false;
   if (target.closest("[data-compose-strip]") != null) return false;
   return isEditableElement(target);
 }
