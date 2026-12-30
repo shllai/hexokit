@@ -48,6 +48,7 @@ import { ServerDialogsProvider } from "@/contexts/server-dialogs-context";
 import { SettingsDialogProvider, useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { SETTINGS_PLACES, validateAppLayoutSearch } from "@/lib/settings-address";
 import { dispatchTerminalLink } from "@/lib/terminal-links";
+import { narrowTailscaleSignal } from "@/lib/tailscale-signal";
 import { NewSheetProvider, useNewSheet } from "@/contexts/new-sheet-context";
 import { PaletteActionsProvider, usePaletteActionsApi } from "@/contexts/palette-actions-context";
 import { GuiOffRequestProvider } from "@/contexts/gui-off-context";
@@ -166,6 +167,9 @@ vi.mock("@/components/surface-layout", async () => {
 const guiSignalMock = vi.hoisted(() => ({
   current: null as import("@/contexts/session-context").GuiSignal | null,
 }));
+const tailscaleSignalMock = vi.hoisted(() => ({
+  current: null as import("@/lib/tailscale-signal").TailscaleSignal | null,
+}));
 vi.mock("@/contexts/session-context", async (importOriginal) => {
   const mod = await importOriginal<typeof import("@/contexts/session-context")>();
   return {
@@ -173,7 +177,7 @@ vi.mock("@/contexts/session-context", async (importOriginal) => {
     useCodeServer: () => ({ reachable: false }),
     useGui: () => guiSignalMock.current,
     useOpenAIMCP: () => null,
-    useTailscale: () => null,
+    useTailscale: () => tailscaleSignalMock.current,
   };
 });
 
@@ -3841,7 +3845,21 @@ describe("⇧Ctrl+G capture chord — gui-capture-toggle / web-capture-toggle fl
 });
 
 describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
-  function TerminalLinkHarness({ initialEntry = "/srv/0" }: { initialEntry?: string }) {
+  function TerminalLinkHarness({
+    initialEntry = "/srv/0",
+    canonicalUrl,
+    windowLayout = "tty",
+    webTabs,
+  }: {
+    initialEntry?: string;
+    canonicalUrl?: string;
+    windowLayout?: string;
+    webTabs?: string[];
+  }) {
+    const tailscaleSignal = canonicalUrl
+      ? narrowTailscaleSignal({ state: "ready", enabled: true, canonicalUrl })
+      : null;
+    tailscaleSignalMock.current = tailscaleSignal;
     const rootRoute = createRootRoute({
       validateSearch: validateAppLayoutSearch,
       component: () => (
@@ -3858,6 +3876,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
                           <MetricsProvider value={null}>
                             <HostMetricsProvider value={null}>
                               <StandaloneSessionContextProvider
+                                tailscale={tailscaleSignal}
                                 value={{
                                   currentServer: null,
                                   servers: [{ name: "srv", sessionCount: 1 }] as ServerInfo[],
@@ -3874,7 +3893,8 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
                                               name: "claude-review",
                                               index: 0,
                                               isActiveWindow: true,
-                                              layout: "tty",
+                                              layout: windowLayout,
+                                              ...(webTabs ? { webTabs } : {}),
                                               gitRoot: "/repo",
                                             }),
                                             makeWindow({
@@ -3919,6 +3939,11 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
       path: "/board/$name",
       component: () => <div data-testid="board-stub" />,
     });
+    const planStubRoute = createRoute({
+      getParentRoute: () => appLayoutRoute,
+      path: "/plan/$id",
+      component: () => <div data-testid="plan-stub" />,
+    });
     const serverRoute = createRoute({
       getParentRoute: () => appLayoutRoute,
       path: "/$server",
@@ -3940,6 +3965,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     const routeTree = rootRoute.addChildren([
       appLayoutRoute.addChildren([
         boardStubRoute,
+        planStubRoute,
         serverRoute.addChildren([serverIndexRoute, terminalRoute]),
       ]),
     ]);
@@ -3966,6 +3992,7 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
   });
 
   afterEach(() => {
+    tailscaleSignalMock.current = null;
     delete window.runkitShell;
     cleanup();
     vi.restoreAllMocks();
@@ -4299,6 +4326,226 @@ describe("TERMINAL_LINK_EVENT routing (AppLayout + AppShell)", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/srv/5");
     });
+  });
+
+  it("navigates the main app to /plan/$id for same-host canonical and current-origin plan URLs (preserving query & hash) and returns on Back", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const { router } = TerminalLinkHarness({
+      initialEntry: "/srv/0",
+      canonicalUrl: "https://hk-alpha.example.test",
+    });
+    await waitFor(() => screen.getByTestId("mock-surface-layout"));
+    const historyIndexBefore = router.history.location.state.__TSR_index;
+
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://hk-alpha.example.test/plan/70174c527c42?plan=queue#SHL-181",
+        mode: "internal",
+        server: "srv",
+        windowId: "@0",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("plan-stub")).toBeTruthy();
+      expect(router.state.location.pathname).toBe("/plan/70174c527c42");
+      expect(router.state.location.search).toEqual({ plan: "queue" });
+      expect(router.state.location.hash).toBe("SHL-181");
+    });
+    // Handled exactly once: single history push, zero web-tab/layout/window mutations.
+    expect(router.history.location.state.__TSR_index).toBe((historyIndexBefore ?? 0) + 1);
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.selectWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.setWindowOptions).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Back returns to the original terminal route cleanly.
+    act(() => {
+      router.history.back();
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/srv/0");
+      expect(screen.getByTestId("mock-surface-layout")).toBeTruthy();
+    });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.setWindowOptions).not.toHaveBeenCalled();
+  });
+
+  it("navigates to /plan/$id without touching an existing right-hand web tile or split layout, and Back restores it intact", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const { router } = TerminalLinkHarness({
+      initialEntry: "/srv/0",
+      canonicalUrl: "https://hk-alpha.example.test",
+      windowLayout: "h(tty,web)",
+      webTabs: ["https://existing.example.test/docs"],
+    });
+    await waitFor(() => screen.getByTestId("mock-surface-layout"));
+
+    act(() => {
+      dispatchTerminalLink({
+        uri: `${window.location.origin}/plan/70174c527c42#SHL-181`,
+        mode: "internal",
+        server: "srv",
+        windowId: "@0",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("plan-stub")).toBeTruthy();
+      expect(router.state.location.pathname).toBe("/plan/70174c527c42");
+      expect(router.state.location.hash).toBe("SHL-181");
+    });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.selectWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.setWindowOptions).not.toHaveBeenCalled();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      router.history.back();
+    });
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/srv/0");
+      expect(screen.getByTestId("mock-surface-layout")).toBeTruthy();
+    });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.selectWebTab).not.toHaveBeenCalled();
+    expect(apiSpies.setWindowOptions).not.toHaveBeenCalled();
+  });
+
+  it("routes same-host plan URLs from non-terminal routes, Desktop Shell hosts, and preserves external-open mode", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const openPath = vi.fn().mockResolvedValue({ ok: true });
+    const list = vi.fn().mockResolvedValue({
+      ok: true,
+      hosts: [
+        {
+          id: "host-local",
+          name: "alpha",
+          url: window.location.origin,
+          canonicalUrl: "https://hk-alpha.example.test",
+          current: true,
+          active: true,
+        },
+        {
+          id: "host-remote",
+          name: "beta",
+          url: "https://hk-beta.example.test",
+          canonicalUrl: "https://hk-beta.example.test",
+          current: false,
+          active: false,
+        },
+      ],
+    });
+    window.runkitShell = {
+      version: "1.0.0",
+      platform: "darwin",
+      hosts: {
+        list,
+        add: vi.fn(),
+        remove: vi.fn(),
+        switch: vi.fn(),
+        probe: vi.fn(),
+        check: vi.fn(),
+        openPath,
+      },
+    };
+
+    // 1. Non-terminal route (Board / Quake) opens current host's canonical plan URL in main app.
+    const { router } = TerminalLinkHarness({ initialEntry: "/board/ops" });
+    await waitFor(() => screen.getByTestId("board-stub"));
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => {});
+
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://hk-alpha.example.test/plan/70174c527c42",
+        mode: "internal",
+        server: "srv",
+        windowId: "@5",
+      });
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/plan/70174c527c42");
+    });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+    expect(openPath).not.toHaveBeenCalled();
+
+    // 2. Registered remote Desktop Shell host plan URL opens via openShellHostPath preserving deep link.
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://hk-beta.example.test/plan/70174c527c42?plan=queue#SHL-181",
+        mode: "internal",
+        server: "srv",
+        windowId: "@5",
+      });
+    });
+
+    await waitFor(() => {
+      expect(openPath).toHaveBeenCalledWith("host-remote", "/plan/70174c527c42?plan=queue#SHL-181");
+    });
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+
+    // 3. Explicit external open on same-host plan URL still calls window.open without touching web tabs.
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://hk-alpha.example.test/plan/70174c527c42",
+        mode: "external",
+        server: "srv",
+        windowId: "@5",
+      });
+    });
+    expect(openSpy).toHaveBeenCalledWith(
+      "https://hk-alpha.example.test/plan/70174c527c42",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(apiSpies.addWebTab).not.toHaveBeenCalled();
+  });
+
+  it("keeps unrelated hosts with /plan paths and Linear URLs on the Web tile path (negative control)", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    const { router } = TerminalLinkHarness({
+      initialEntry: "/srv/0",
+      canonicalUrl: "https://hk-alpha.example.test",
+    });
+    await waitFor(() => screen.getByTestId("mock-surface-layout"));
+
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://other.example.test/plan/70174c527c42",
+        mode: "internal",
+        server: "srv",
+        windowId: "@0",
+      });
+    });
+
+    await waitFor(() => {
+      expect(apiSpies.addWebTab).toHaveBeenCalledWith("srv", "@0", "https://other.example.test/plan/70174c527c42");
+      expect(apiSpies.setWindowOptions).toHaveBeenCalledWith("srv", "@0", { "@rk_win_layout": "h(tty,web)" });
+      expect(apiSpies.selectWebTab).toHaveBeenCalledWith("srv", "@0", 2);
+    });
+    expect(router.state.location.pathname).toBe("/srv/0");
+    expect(openSpy).not.toHaveBeenCalled();
+
+    apiSpies.addWebTab.mockClear();
+    act(() => {
+      dispatchTerminalLink({
+        uri: "https://linear.app/shllai/project/grid-and-gmux-cutover-2fc4b7ba2235",
+        mode: "internal",
+        server: "srv",
+        windowId: "@0",
+      });
+    });
+
+    await waitFor(() => {
+      expect(apiSpies.addWebTab).toHaveBeenCalledWith(
+        "srv",
+        "@0",
+        "https://linear.app/shllai/project/grid-and-gmux-cutover-2fc4b7ba2235",
+      );
+    });
+    expect(router.state.location.pathname).toBe("/srv/0");
   });
 });
 

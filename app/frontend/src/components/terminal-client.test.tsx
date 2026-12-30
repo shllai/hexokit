@@ -1952,6 +1952,78 @@ describe("TerminalClient single-open link capture, hover card, and mobile bar", 
     ]);
   });
 
+  it("labels same-host bare and OSC 8 plan links as plan / Open plan and dispatches once on plain click while leaving unrelated hosts as Web tile", async () => {
+    const { container, getByTestId, queryByTestId } = renderTerminalClient(false);
+    await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());
+    vi.useFakeTimers();
+
+    const addonOpts = vi.mocked(WebLinksAddon).mock.calls[0]?.[1];
+    const linkHandler = vi.mocked(Terminal).mock.calls[0]?.[0]?.linkHandler;
+    const termHost = container.querySelector('[role="application"]') as HTMLElement;
+    const child = document.createElement("div");
+    termHost.appendChild(child);
+
+    const sameHostPlanUri = `${window.location.origin}/plan/70174c527c42?plan=queue#SHL-181`;
+    const unrelatedPlanUri = "https://other.example.test/plan/70174c527c42";
+
+    // 1. Bare plain-text same-host plan URL: hover card displays plan chip + Open plan, click dispatches once.
+    act(() => {
+      addonOpts?.hover?.(new MouseEvent("mousemove"), sameHostPlanUri, {
+        start: { x: 1, y: 1 },
+        end: { x: 55, y: 1 },
+      });
+      vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+    });
+    expect(getByTestId("terminal-link-card-uri").textContent).toContain("plan");
+    expect(getByTestId("terminal-link-open-internal").textContent).toBe("Open plan");
+    expect(getByTestId("terminal-link-open-external")).toBeTruthy();
+    expect(getByTestId("terminal-link-copy").textContent).toBe("Copy");
+
+    act(() => {
+      child.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 40, clientY: 40 }),
+      );
+      child.dispatchEvent(
+        new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 0, clientX: 40, clientY: 40 }),
+      );
+    });
+    expect(queryByTestId("terminal-link-card")).toBeNull();
+    expect(received).toEqual([
+      { uri: sameHostPlanUri, mode: "internal", server: "default", windowId: "@0" },
+    ]);
+
+    // 2. OSC 8 labeled plan hyperlink ("Open live plan DAG"): hover shows plan chip + Open plan, click dispatches once.
+    received = [];
+    act(() => {
+      linkHandler?.hover?.(new MouseEvent("mousemove"), sameHostPlanUri, {
+        start: { x: 1, y: 2 },
+        end: { x: 18, y: 2 },
+      });
+      vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+    });
+    expect(getByTestId("terminal-link-card-uri").textContent).toContain("plan");
+    expect(getByTestId("terminal-link-card-uri").textContent).toContain(sameHostPlanUri);
+    expect(getByTestId("terminal-link-open-internal").textContent).toBe("Open plan");
+
+    act(() => {
+      fireEvent.click(getByTestId("terminal-link-open-internal"));
+    });
+    expect(received).toEqual([
+      { uri: sameHostPlanUri, mode: "internal", server: "default", windowId: "@0" },
+    ]);
+
+    // 3. Negative control: unrelated host with /plan/<id> still labels external + Web tile.
+    act(() => {
+      linkHandler?.hover?.(new MouseEvent("mousemove"), unrelatedPlanUri, {
+        start: { x: 1, y: 3 },
+        end: { x: 18, y: 3 },
+      });
+      vi.advanceTimersByTime(TERMINAL_LINK_HOVER_OPEN_DELAY_MS);
+    });
+    expect(getByTestId("terminal-link-card-uri").textContent).toContain("external");
+    expect(getByTestId("terminal-link-open-internal").textContent).toBe("Web tile");
+  });
+
   it("registers the file-path link provider after WebLinksAddon, disposes it on unmount, and dispatches file links on click and mobile tap", async () => {
     const { container, unmount, queryByTestId, getByTestId } = renderTerminalClient(false);
     await waitFor(() => expect(vi.mocked(WebLinksAddon)).toHaveBeenCalled());

@@ -320,6 +320,7 @@ import { useOptimisticAction } from "@/hooks/use-optimistic-action";
 import { useCodeWorkspace } from "@/hooks/use-code-workspace";
 import { useToast } from "@/components/toast";
 import { HELP_TOPIC_EVENT, isHelpTopic } from "@/lib/help-topics";
+import { planRoutePath } from "@/lib/plan-address";
 import { parseTabTargetFragment, tabRefFragment, tabRoutePath } from "@/lib/tab-ref";
 import {
   TERMINAL_LINK_EVENT,
@@ -596,6 +597,25 @@ function AppLayoutContent() {
 
       const selfOrigins = [layoutTabLinkCtx.canonicalUrl, layoutTabLinkCtx.windowOrigin];
       const classification = classifyTerminalLink(detail.uri, selfOrigins, layoutShellHosts);
+      if (classification.kind === "plan") {
+        if (classification.scope === "self") {
+          void layoutNavigate({
+            to: "/plan/$id",
+            params: { id: classification.planId },
+            search: classification.search,
+            hash: classification.hash || undefined,
+          });
+          return;
+        }
+        if (classification.scope === "remote" && isShell() && classification.hostId) {
+          const path = planRoutePath(classification.planId, classification.search, classification.hash);
+          if (canOpenShellHostPath()) void openShellHostPath(classification.hostId, path);
+          else void switchShellServer(classification.hostId);
+          return;
+        }
+        window.open(detail.uri, "_blank", "noopener,noreferrer");
+        return;
+      }
       if (classification.kind === "tab") {
         const frag = tabRefFragment(classification);
         if (classification.scope === "self") {
@@ -3984,6 +4004,18 @@ function AppShell() {
 
     const selfOrigins = [tabLinkCtx.canonicalUrl, tabLinkCtx.windowOrigin];
     const classification = classifyTerminalLink(detail.uri, selfOrigins, shellHosts);
+    if (classification.kind === "plan") {
+      if (classification.scope === "self") {
+        event.preventDefault();
+        void navigate({
+          to: "/plan/$id",
+          params: { id: classification.planId },
+          search: classification.search,
+          hash: classification.hash || undefined,
+        });
+      }
+      return;
+    }
     if (classification.kind === "tab") {
       if (classification.scope === "self" && classification.server === server) {
         event.preventDefault();

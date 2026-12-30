@@ -101,6 +101,38 @@ describe("TerminalLinkCard (Option A Adaptive)", () => {
 
     expect(screen.getByTestId("terminal-link-card-uri").textContent).toContain("work / @5");
     expect(screen.getByTestId("terminal-link-open-internal").textContent).toBe("Jump to tab");
+
+    const plan: TerminalLinkClassification = {
+      kind: "plan",
+      scope: "self",
+      planId: "70174c527c42",
+      search: {},
+      chip: "plan",
+    };
+    rerender(
+      <TerminalLinkCard
+        link={makeLink({
+          kind: "osc8",
+          text: "Open live plan DAG",
+          uri: "https://hk-alpha.example.test/plan/70174c527c42",
+        })}
+        classification={plan}
+        platform="mac"
+        containerRef={containerRef}
+        onOpenInternal={vi.fn()}
+        onOpenExternal={vi.fn()}
+        onMouseEnter={vi.fn()}
+        onMouseLeave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("terminal-link-card-uri").textContent).toContain("plan");
+    expect(screen.getByTestId("terminal-link-card-uri").textContent).toContain(
+      "https://hk-alpha.example.test/plan/70174c527c42",
+    );
+    expect(screen.getByTestId("terminal-link-open-internal").textContent).toBe("Open plan");
+    expect(screen.getByTestId("terminal-link-open-external")).toBeTruthy();
+    expect(screen.getByTestId("terminal-link-copy").textContent).toBe("Copy");
   });
 
   it("invokes internal, external, and copy actions while preventing mousedown focus steal", () => {
