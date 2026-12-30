@@ -27,26 +27,29 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
 
   /**
    * Proves: The Linear auth card is reachable via the `Cmd+K` Command Palette
-   * (`Settings: Linear`), guides the user to enter an inline OAuth Client ID
-   * when unset, supports OAuth start + cancel + error + paste-callback
-   * completion + same-org popup reconnect, redacts failed/saved write-only
-   * Personal API keys (clearing immediately and never persisting in storage),
-   * renders env-managed accounts read-only, shows per-org rate-limit headroom,
-   * and requires inline confirmation before disconnecting one org.
+   * (`Settings: Linear`), starts OAuth immediately with zero setup using the
+   * built-in public PKCE app (`https://shll.ai/oauth/linear/callback/`),
+   * supports cancel + error + paste-callback completion + same-org popup
+   * reconnect + collapsed Custom OAuth app overrides, redacts failed/saved
+   * write-only Personal API keys (clearing immediately and never persisting in
+   * storage), renders env-managed accounts read-only, shows per-org rate-limit
+   * headroom, and requires inline confirmation before disconnecting one org.
    *
    * Steps:
    * 1. Open `/default` with an env-managed read-only account and launch
    *    Settings → Linear through `Cmd+K` (`Settings: Linear`).
-   * 2. Verify inline Client ID guidance is shown and env account is read-only;
-   *    enter a Client ID, start OAuth, cancel, restart, test OAuth error, and
-   *    complete via paste-callback fallback (`shllai` connected).
-   * 3. Trigger a same-org OAuth reconnect via same-origin `hexokit:linear-oauth`
+   * 2. Verify Custom OAuth app overrides are collapsed by default and env
+   *    account is read-only; start OAuth directly, cancel, restart, test OAuth
+   *    error, and complete via pasted `shll.ai` callback URL (`shllai` connected).
+   * 3. Expand Custom OAuth app, save a custom Client ID and Redirect URI, and
+   *    verify the Custom app badge appears.
+   * 4. Trigger a same-org OAuth reconnect via same-origin `hexokit:linear-oauth`
    *    popup `postMessage` and verify the "Reconnected shll.ai via OAuth" notice.
-   * 4. Expand "Add Personal API Key", submit an unauthorized key to verify
+   * 5. Expand "Add Personal API Key", submit an unauthorized key to verify
    *    auth failure + secret redaction, then submit a valid key (`acme`) and
    *    verify the password input clears immediately and the secret never
    *    appears in page text or web storage.
-   * 5. Click Disconnect on `acme`, verify Cancel aborts cleanly, then confirm
+   * 6. Click Disconnect on `acme`, verify Cancel aborts cleanly, then confirm
    *    Disconnect and verify only `acme` is removed while `shllai` and `env`
    *    remain intact.
    */
@@ -79,17 +82,13 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(envRow.getByTestId("linear-account-readonly-env")).toHaveText("LINEAR_API_KEY");
     await expect(envRow.getByTestId("linear-account-disconnect-env")).toHaveCount(0);
 
-    // 2. Inline Client ID guidance -> start OAuth -> cancel -> restart -> error -> complete.
-    await expect(card.getByTestId("linear-oauth-client-id-guidance")).toBeVisible();
-    await card.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_client_demo");
+    // 2. Zero-config OAuth start -> cancel -> restart -> error -> complete via shll.ai URL.
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
     await card.getByTestId("linear-oauth-connect-btn").click();
 
     await expect(card.getByTestId("linear-oauth-pending")).toBeVisible();
     expect(stub.oauthStartCalls).toHaveLength(1);
-    expect(stub.oauthStartCalls[0]).toMatchObject({
-      client_id: "lin_oauth_client_demo",
-      popup: true,
-    });
+    expect(stub.oauthStartCalls[0]).toEqual({});
 
     // Cancellation dismisses pending panel cleanly.
     await card.getByTestId("linear-oauth-cancel-btn").click();
@@ -100,14 +99,14 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(card.getByTestId("linear-oauth-pending")).toBeVisible();
     await card
       .getByTestId("linear-oauth-callback-input")
-      .fill("http://127.0.0.1:6123/api/linear/auth/oauth/callback?error=access_denied&state=st_e2e_2");
+      .fill("https://shll.ai/oauth/linear/callback/?error=access_denied&state=st_e2e_2");
     await card.getByTestId("linear-oauth-complete-btn").click();
     await expect(card.getByRole("alert")).toContainText("access_denied");
 
-    // Complete OAuth via paste-callback fallback.
+    // Complete OAuth via pasted shll.ai callback URL.
     await card
       .getByTestId("linear-oauth-callback-input")
-      .fill("http://127.0.0.1:6123/api/linear/auth/oauth/callback?code=auth_code_1&state=st_e2e_2");
+      .fill("https://shll.ai/oauth/linear/callback/?code=auth_code_1&state=st_e2e_2");
     await card.getByTestId("linear-oauth-complete-btn").click();
 
     await expect(card.getByTestId("linear-oauth-pending")).toBeHidden();
@@ -118,6 +117,15 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(shllRow.getByTestId("linear-account-expiry-shllai")).toContainText("Expires in");
     await expect(shllRow.getByTestId("linear-account-ratelimit-shllai")).toContainText("1,380 / 1,500");
     await expect(shllRow.getByTestId("linear-account-ratelimit-reset-shllai")).toContainText("Resets in");
+
+    // 3. Collapsed Custom OAuth app override saves Client ID + Redirect URI cleanly.
+    await card.getByTestId("linear-oauth-custom-toggle").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toBeVisible();
+    await card.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_client_demo");
+    await card.getByTestId("linear-oauth-redirect-uri-input").fill("https://auth.corp.example/linear/cb");
+    await card.getByTestId("linear-oauth-custom-save").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
+    await expect(card.getByTestId("linear-custom-oauth-badge")).toHaveText("Custom app");
 
     // 3. Same-org reconnect via popup postMessage clearly reports Reconnected.
     await card.getByTestId("linear-oauth-connect-btn").click();

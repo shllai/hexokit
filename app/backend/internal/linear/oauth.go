@@ -1,6 +1,7 @@
 package linear
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,6 +25,17 @@ import (
 )
 
 const (
+	// DefaultOAuthClientID is the public PKCE Linear OAuth 2.0 application
+	// client_id shared by HexoKit and Grid. It carries no client_secret and
+	// grants no access on its own; each user authorizes strictly their own
+	// Linear workspace.
+	DefaultOAuthClientID = "d589592c7c30a8d3e8712eee9bd6f70b"
+	// DefaultOAuthRedirectURI is the static shll.ai copy-paste callback page
+	// registered on DefaultOAuthClientID.
+	DefaultOAuthRedirectURI = "https://shll.ai/oauth/linear/callback/"
+	// MaxOAuthRedirectURILen bounds configured Linear OAuth redirect URIs.
+	MaxOAuthRedirectURILen = 512
+
 	// DefaultOAuthAuthorizeURL is Linear's production OAuth 2.0 authorization URL.
 	DefaultOAuthAuthorizeURL = "https://linear.app/oauth/authorize"
 	// DefaultOAuthTokenURL is Linear's production OAuth 2.0 token endpoint.
@@ -287,6 +299,118 @@ func GenerateOAuthState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
+// IsLoopbackRedirectURI reports whether raw parses as a loopback http://
+// redirect URI (127.0.0.1, localhost, or ::1).
+func IsLoopbackRedirectURI(raw string) bool {
+	u, err := ValidateOAuthRedirectURI(raw)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "http" && isLoopbackHost(u.Hostname())
+}
+
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateOAuthRedirectURI verifies raw is an https:// URL or a loopback
+// http:// URL (127.0.0.1, localhost, ::1) with no userinfo, query, fragment,
+// whitespace, or control characters.
+func ValidateOAuthRedirectURI(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("linear OAuth redirect_uri must not be empty")
+	}
+	if len(trimmed) > MaxOAuthRedirectURILen {
+		return nil, fmt.Errorf("linear OAuth redirect_uri must be at most %d characters", MaxOAuthRedirectURILen)
+	}
+	for _, r := range trimmed {
+		if r <= 0x20 || r == 0x7f {
+			return nil, errors.New("linear OAuth redirect_uri must not contain whitespace or control characters")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid redirect_uri %q: %w", trimmed, err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return nil, errors.New("redirect_uri must be an http:// or https:// URL with a host")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("redirect_uri must not include userinfo, query, or fragment")
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+			return nil, fmt.Errorf("invalid redirect_uri port %q", port)
+		}
+	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return nil, errors.New("non-loopback redirect_uri must use https://")
+	}
+	return u, nil
+}
+
+// ParseOAuthCallbackInput extracts the authorization code and optional CSRF
+// state from either a pasted callback URL (e.g.
+// https://shll.ai/oauth/linear/callback/?code=...&state=...) or a bare
+// authorization code. When expectedState is non-empty and a URL/query string
+// was pasted, the callback's state parameter MUST match expectedState.
+func ParseOAuthCallbackInput(raw, expectedState string) (code, state string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", errors.New("callback URL or authorization code is required")
+	}
+
+	lower := strings.ToLower(trimmed)
+	looksLikeCallback := strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.Contains(trimmed, "code=") ||
+		strings.Contains(trimmed, "error=")
+
+	if looksLikeCallback {
+		var q url.Values
+		if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			u, perr := url.Parse(trimmed)
+			if perr != nil {
+				return "", "", errors.New("invalid callback URL")
+			}
+			q = u.Query()
+		} else {
+			q, err = url.ParseQuery(strings.TrimPrefix(trimmed, "?"))
+			if err != nil {
+				return "", "", errors.New("invalid callback query parameters")
+			}
+		}
+		if oauthErr := strings.TrimSpace(q.Get("error")); oauthErr != "" {
+			desc := strings.TrimSpace(q.Get("error_description"))
+			msg := oauthErr
+			if desc != "" {
+				msg += ": " + desc
+			}
+			return "", "", fmt.Errorf("linear OAuth authorization failed: %s", msg)
+		}
+		code = strings.TrimSpace(q.Get("code"))
+		state = strings.TrimSpace(q.Get("state"))
+		if code == "" {
+			return "", "", errors.New("callback URL missing authorization code")
+		}
+		if expectedState != "" && state != expectedState {
+			return "", "", errors.New("linear OAuth callback state mismatch")
+		}
+		return code, state, nil
+	}
+
+	if err := validateTokenString("authorization code", trimmed); err != nil {
+		return "", "", err
+	}
+	return trimmed, expectedState, nil
+}
+
 // ValidateLoopbackRedirectURI verifies raw is a loopback HTTP callback URI
 // (`127.0.0.1`, `localhost`, or `[::1]`) and returns the parsed URL and TCP
 // listen address. Non-loopback URIs are rejected so OAuth codes never route to
@@ -491,6 +615,108 @@ func RunOAuthPKCELogin(ctx context.Context, cfg OAuthLoginConfig) (OAuthCredenti
 	}
 
 	return ExchangeOAuthCode(ctx, cfg.HTTPClient, tokenURL, clientID, cb.code, redirectURI, verifier, nowFn)
+}
+
+// RunOAuthPKCEManualLogin executes an OAuth 2.0 PKCE login flow using a
+// non-loopback copy-paste callback URI (default DefaultOAuthRedirectURI). It
+// calls cfg.OnAuthURL with the authorization URL, reads one pasted callback URL
+// or authorization code line from in, verifies CSRF state, and exchanges the
+// code for OAuthCredentials.
+func RunOAuthPKCEManualLogin(ctx context.Context, cfg OAuthLoginConfig, in io.Reader) (OAuthCredentials, error) {
+	if in == nil {
+		return OAuthCredentials{}, errors.New("linear manual OAuth login requires an input reader")
+	}
+	clientID := strings.TrimSpace(cfg.ClientID)
+	if clientID == "" {
+		clientID = DefaultOAuthClientID
+	}
+	if err := validateTokenString("linear OAuth client_id", clientID); err != nil {
+		return OAuthCredentials{}, err
+	}
+	redirectURI := strings.TrimSpace(cfg.RedirectURI)
+	if redirectURI == "" {
+		redirectURI = DefaultOAuthRedirectURI
+	}
+	u, err := ValidateOAuthRedirectURI(redirectURI)
+	if err != nil {
+		return OAuthCredentials{}, err
+	}
+	redirectURI = u.String()
+
+	authBase := strings.TrimSpace(cfg.AuthorizeURL)
+	if authBase == "" {
+		authBase = DefaultOAuthAuthorizeURL
+	}
+	tokenURL := strings.TrimSpace(cfg.TokenURL)
+	if tokenURL == "" {
+		tokenURL = DefaultOAuthTokenURL
+	}
+	scope := strings.TrimSpace(cfg.Scope)
+	if scope == "" {
+		scope = DefaultOAuthScope
+	}
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
+	verifier, challenge, err := GeneratePKCE()
+	if err != nil {
+		return OAuthCredentials{}, err
+	}
+	state, err := GenerateOAuthState()
+	if err != nil {
+		return OAuthCredentials{}, err
+	}
+	authURL, err := buildAuthorizeURL(authBase, clientID, redirectURI, scope, state, challenge)
+	if err != nil {
+		return OAuthCredentials{}, err
+	}
+	if cfg.OnAuthURL != nil {
+		if err := cfg.OnAuthURL(authURL); err != nil {
+			return OAuthCredentials{}, err
+		}
+	}
+
+	type readResult struct {
+		line string
+		err  error
+	}
+	readCh := make(chan readResult, 1)
+	go func() {
+		r := bufio.NewReader(in)
+		line, rerr := r.ReadString('\n')
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			readCh <- readResult{err: rerr}
+			return
+		}
+		if strings.TrimSpace(line) == "" && errors.Is(rerr, io.EOF) {
+			readCh <- readResult{err: errors.New("no callback URL or authorization code received on stdin")}
+			return
+		}
+		readCh <- readResult{line: line}
+	}()
+
+	var pasted string
+	select {
+	case res := <-readCh:
+		if res.err != nil {
+			return OAuthCredentials{}, fmt.Errorf("read Linear OAuth callback: %w", res.err)
+		}
+		pasted = res.line
+	case <-ctx.Done():
+		return OAuthCredentials{}, fmt.Errorf("waiting for Linear OAuth callback input: %w", ctx.Err())
+	}
+
+	code, _, err := ParseOAuthCallbackInput(pasted, state)
+	if err != nil {
+		return OAuthCredentials{}, errors.New(RedactSecrets(err.Error(), verifier, pasted))
+	}
+	creds, err := ExchangeOAuthCode(ctx, cfg.HTTPClient, tokenURL, clientID, code, redirectURI, verifier, nowFn)
+	if err != nil {
+		return OAuthCredentials{}, errors.New(RedactSecrets(err.Error(), verifier, code))
+	}
+	return creds, nil
 }
 
 // BuildAuthorizeURL constructs the Linear OAuth 2.0 PKCE authorization URL.

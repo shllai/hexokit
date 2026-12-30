@@ -320,3 +320,179 @@ func TestOAuthTokenSource_AutoRefresh401RetryAndRedaction(t *testing.T) {
 		t.Fatalf("expected redacted 502 error, got %v", err)
 	}
 }
+
+func TestValidateOAuthRedirectURI(t *testing.T) {
+	for _, okURI := range []string{
+		DefaultOAuthRedirectURI,
+		"https://auth.example.com/linear/callback",
+		"http://127.0.0.1:18765/callback",
+		"http://localhost:6123/api/linear/auth/oauth/callback",
+		"http://[::1]:8080/callback",
+	} {
+		if _, err := ValidateOAuthRedirectURI(okURI); err != nil {
+			t.Errorf("ValidateOAuthRedirectURI(%q) unexpected error: %v", okURI, err)
+		}
+	}
+	if !IsLoopbackRedirectURI("http://127.0.0.1:18765/callback") {
+		t.Errorf("expected loopback URI to be detected")
+	}
+	if IsLoopbackRedirectURI(DefaultOAuthRedirectURI) {
+		t.Errorf("expected https://shll.ai callback not to be loopback")
+	}
+
+	for _, badURI := range []string{
+		"",
+		"   ",
+		"http://example.com/callback",
+		"https://user:pass@shll.ai/oauth/linear/callback/",
+		"https://shll.ai/oauth/linear/callback/?foo=bar",
+		"https://shll.ai/oauth/linear/callback/#frag",
+		"https://shll.ai/oauth/linear/callback/ extra",
+		"https://shll.ai/oauth\n/callback",
+		"ftp://shll.ai/callback",
+		"https://shll.ai/" + strings.Repeat("a", MaxOAuthRedirectURILen),
+	} {
+		if _, err := ValidateOAuthRedirectURI(badURI); err == nil {
+			t.Errorf("ValidateOAuthRedirectURI(%q) expected error", badURI)
+		}
+	}
+}
+
+func TestParseOAuthCallbackInput(t *testing.T) {
+	// Full callback URL matching state.
+	code, state, err := ParseOAuthCallbackInput(
+		"https://shll.ai/oauth/linear/callback/?code=lin_code_123&state=st_abc",
+		"st_abc",
+	)
+	if err != nil || code != "lin_code_123" || state != "st_abc" {
+		t.Fatalf("full URL parse = (%q, %q, %v)", code, state, err)
+	}
+
+	// Raw query string matching state.
+	code, state, err = ParseOAuthCallbackInput("code=lin_code_456&state=st_xyz", "st_xyz")
+	if err != nil || code != "lin_code_456" || state != "st_xyz" {
+		t.Fatalf("raw query parse = (%q, %q, %v)", code, state, err)
+	}
+
+	// Bare authorization code.
+	code, state, err = ParseOAuthCallbackInput("bare_code_789", "st_keep")
+	if err != nil || code != "bare_code_789" || state != "st_keep" {
+		t.Fatalf("bare code parse = (%q, %q, %v)", code, state, err)
+	}
+
+	// Mismatched state fails closed.
+	if _, _, err := ParseOAuthCallbackInput(
+		"https://shll.ai/oauth/linear/callback/?code=lin_code_123&state=wrong",
+		"st_abc",
+	); err == nil || !strings.Contains(err.Error(), "state mismatch") {
+		t.Fatalf("expected state mismatch error, got %v", err)
+	}
+
+	// Missing state in URL when expectedState is set fails closed.
+	if _, _, err := ParseOAuthCallbackInput(
+		"https://shll.ai/oauth/linear/callback/?code=lin_code_123",
+		"st_abc",
+	); err == nil || !strings.Contains(err.Error(), "state mismatch") {
+		t.Fatalf("expected state mismatch when URL omits state, got %v", err)
+	}
+
+	// OAuth error response fails with error details.
+	if _, _, err := ParseOAuthCallbackInput(
+		"https://shll.ai/oauth/linear/callback/?error=access_denied&error_description=User+canceled",
+		"st_abc",
+	); err == nil || !strings.Contains(err.Error(), "access_denied") {
+		t.Fatalf("expected access_denied error, got %v", err)
+	}
+
+	// Empty input fails.
+	if _, _, err := ParseOAuthCallbackInput("   ", "st_abc"); err == nil {
+		t.Fatalf("expected empty input error")
+	}
+}
+
+func TestRunOAuthPKCEManualLogin(t *testing.T) {
+	var gotRedirect, gotClientID, gotVerifier string
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("ParseForm: %v", err)
+		}
+		gotClientID = r.Form.Get("client_id")
+		gotRedirect = r.Form.Get("redirect_uri")
+		gotVerifier = r.Form.Get("code_verifier")
+		if r.Form.Get("code") == "bad_code_secret" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("invalid code bad_code_secret verifier " + gotVerifier))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "manual_access_token",
+			"refresh_token": "manual_refresh_token",
+			"token_type":    "Bearer",
+			"expires_in":    3600,
+			"scope":         "read,write",
+		})
+	}))
+	defer tokenSrv.Close()
+
+	// 1. Default ClientID + DefaultOAuthRedirectURI with full pasted callback URL.
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+	var seenChallenge string
+	creds, err := RunOAuthPKCEManualLogin(context.Background(), OAuthLoginConfig{
+		TokenURL: tokenSrv.URL,
+		OnAuthURL: func(authURL string) error {
+			u, err := url.Parse(authURL)
+			if err != nil {
+				return err
+			}
+			q := u.Query()
+			seenChallenge = q.Get("code_challenge")
+			if q.Get("client_id") != DefaultOAuthClientID {
+				t.Errorf("client_id = %q, want %q", q.Get("client_id"), DefaultOAuthClientID)
+			}
+			if q.Get("redirect_uri") != DefaultOAuthRedirectURI {
+				t.Errorf("redirect_uri = %q, want %q", q.Get("redirect_uri"), DefaultOAuthRedirectURI)
+			}
+			cb := DefaultOAuthRedirectURI + "?code=auth_code_ok&state=" + url.QueryEscape(q.Get("state")) + "\n"
+			_, err = pw.WriteString(cb)
+			return err
+		},
+	}, pr)
+	if err != nil {
+		t.Fatalf("RunOAuthPKCEManualLogin: %v", err)
+	}
+	if creds.AccessToken != "manual_access_token" || creds.ClientID != DefaultOAuthClientID {
+		t.Fatalf("creds = %+v", creds)
+	}
+	if gotClientID != DefaultOAuthClientID || gotRedirect != DefaultOAuthRedirectURI {
+		t.Fatalf("token exchange got client_id=%q redirect_uri=%q", gotClientID, gotRedirect)
+	}
+	sum := sha256.Sum256([]byte(gotVerifier))
+	if base64.RawURLEncoding.EncodeToString(sum[:]) != seenChallenge {
+		t.Fatalf("PKCE verifier did not match challenge")
+	}
+
+	// 2. Bare code paste + redaction of code/verifier on token exchange error.
+	_, err = RunOAuthPKCEManualLogin(context.Background(), OAuthLoginConfig{
+		TokenURL: tokenSrv.URL,
+	}, strings.NewReader("bad_code_secret\n"))
+	if err == nil {
+		t.Fatalf("expected error on bad_code_secret")
+	}
+	if strings.Contains(err.Error(), "bad_code_secret") || (gotVerifier != "" && strings.Contains(err.Error(), gotVerifier)) {
+		t.Fatalf("expected secrets redacted from error, got %v", err)
+	}
+
+	// 3. Empty EOF stdin fails cleanly.
+	if _, err := RunOAuthPKCEManualLogin(context.Background(), OAuthLoginConfig{
+		TokenURL: tokenSrv.URL,
+	}, strings.NewReader("")); err == nil {
+		t.Fatalf("expected error on empty stdin")
+	}
+}

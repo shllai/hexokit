@@ -26,6 +26,8 @@ const (
 	EnvAPIKey = "LINEAR_API_KEY"
 	// EnvOAuthClientID overrides the configured Linear OAuth 2.0 client_id.
 	EnvOAuthClientID = "LINEAR_OAUTH_CLIENT_ID"
+	// EnvOAuthRedirectURI overrides the configured Linear OAuth 2.0 redirect_uri.
+	EnvOAuthRedirectURI = "LINEAR_OAUTH_REDIRECT_URI"
 )
 
 // AuthSource names where a resolved Linear credential came from.

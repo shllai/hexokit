@@ -316,24 +316,30 @@ function AccountRow({
 
 /**
  * Multi-account Linear authentication card in Settings → Hosts → Connections
- * alongside `OpenAIMCPDisclosure`. Supports OAuth 2.0 PKCE (popup + redirect +
- * manual paste-callback fallback), write-only Personal API keys, live per-org
- * rate-limit headroom, same-org reconnect detection, and inline-confirmed Disconnect.
+ * alongside `OpenAIMCPDisclosure`. Works out of the box with HexoKit's built-in
+ * public PKCE Linear OAuth app and the static `https://shll.ai/oauth/linear/callback/`
+ * copy-paste flow, with collapsed org-private Custom OAuth app overrides,
+ * write-only Personal API keys, live per-org rate-limit headroom, same-org
+ * reconnect detection, and inline-confirmed Disconnect.
  */
 export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegistry }) {
   const { status, accounts, loading, error: loadError, refresh, setStatus } = useLinearAuthStatus(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const accountsRef = useRef<LinearAccountMetadata[]>(accounts);
   accountsRef.current = accounts;
+  const callbackInputRef = useRef<HTMLInputElement | null>(null);
 
   const registryClientID = registry.settingValue("linear.oauth_client_id");
   const savedClientID = typeof registryClientID === "string" ? registryClientID.trim() : "";
-  const oauthClientIDConfigured = Boolean(status?.oauth_client_id_configured || savedClientID);
+  const registryRedirectURI = registry.settingValue("linear.oauth_redirect_uri");
+  const savedRedirectURI = typeof registryRedirectURI === "string" ? registryRedirectURI.trim() : "";
+  const usingDefaultOAuth = status ? (status.using_default_oauth_app ?? !savedClientID) : !savedClientID;
 
   const [clientIDDraft, setClientIDDraft] = useState(savedClientID);
-  const [showClientIDEditor, setShowClientIDEditor] = useState(false);
-  const [savingClientID, setSavingClientID] = useState(false);
-  const [clientIDError, setClientIDError] = useState("");
+  const [redirectURIDraft, setRedirectURIDraft] = useState(savedRedirectURI);
+  const [showCustomOAuth, setShowCustomOAuth] = useState(false);
+  const [savingCustomOAuth, setSavingCustomOAuth] = useState(false);
+  const [customOAuthError, setCustomOAuthError] = useState("");
 
   const [startingOAuth, setStartingOAuth] = useState(false);
   const [pendingOAuth, setPendingOAuth] = useState<LinearOAuthStartResponse | null>(null);
@@ -352,10 +358,21 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
 
   const [notice, setNotice] = useState("");
 
-  // Sync clientIDDraft when registry updates externally.
+  // Sync custom OAuth drafts when registry updates externally.
   useEffect(() => {
     setClientIDDraft((prev) => (prev === "" ? savedClientID : prev));
   }, [savedClientID]);
+
+  useEffect(() => {
+    setRedirectURIDraft((prev) => (prev === "" ? savedRedirectURI : prev));
+  }, [savedRedirectURI]);
+
+  // Focus the paste input as soon as the 2-step pending panel appears.
+  useEffect(() => {
+    if (pendingOAuth) {
+      callbackInputRef.current?.focus();
+    }
+  }, [pendingOAuth]);
 
   // Periodically update relative timestamps (reset countdowns / expiry).
   useEffect(() => {
@@ -424,35 +441,42 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
     return () => window.removeEventListener("message", onMessage);
   }, [isExistingOrg, refresh]);
 
-  const handleSaveClientID = useCallback(async () => {
-    const trimmed = clientIDDraft.trim();
-    setSavingClientID(true);
-    setClientIDError("");
+  const handleSaveCustomOAuth = useCallback(async () => {
+    const trimmedClient = clientIDDraft.trim();
+    const trimmedRedirect = redirectURIDraft.trim();
+    setSavingCustomOAuth(true);
+    setCustomOAuthError("");
     try {
-      await registry.commitSetting("linear.oauth_client_id", trimmed === "" ? null : trimmed);
-      setNotice(trimmed ? "Saved Linear OAuth Client ID." : "Cleared Linear OAuth Client ID.");
-      setShowClientIDEditor(false);
+      if (trimmedClient !== savedClientID) {
+        await registry.commitSetting("linear.oauth_client_id", trimmedClient === "" ? null : trimmedClient);
+      }
+      if (trimmedRedirect !== savedRedirectURI) {
+        await registry.commitSetting("linear.oauth_redirect_uri", trimmedRedirect === "" ? null : trimmedRedirect);
+      }
+      setNotice(
+        trimmedClient || trimmedRedirect
+          ? "Saved custom Linear OAuth app settings."
+          : "Reset Linear OAuth to built-in HexoKit app.",
+      );
+      setShowCustomOAuth(false);
       await refresh();
     } catch (err: unknown) {
-      setClientIDError(err instanceof Error && err.message ? err.message : "Failed to save Client ID");
+      setCustomOAuthError(
+        err instanceof Error && err.message ? err.message : "Failed to save custom OAuth settings",
+      );
     } finally {
-      setSavingClientID(false);
+      setSavingCustomOAuth(false);
     }
-  }, [clientIDDraft, refresh, registry]);
+  }, [clientIDDraft, redirectURIDraft, refresh, registry, savedClientID, savedRedirectURI]);
 
   const handleStartOAuth = useCallback(async () => {
     setOAuthError("");
     setNotice("");
     const candidateClientID = clientIDDraft.trim() || savedClientID;
-    if (!oauthClientIDConfigured && !candidateClientID) {
-      setShowClientIDEditor(true);
-      setOAuthError("Enter a Linear OAuth Client ID first, or add a Personal API Key below.");
-      return;
-    }
+    const candidateRedirectURI = redirectURIDraft.trim() || savedRedirectURI;
 
     setStartingOAuth(true);
     try {
-      // Persist newly typed inline Client ID if it differs from saved registry value.
       if (candidateClientID && candidateClientID !== savedClientID) {
         try {
           await registry.commitSetting("linear.oauth_client_id", candidateClientID);
@@ -460,23 +484,30 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
           // Proceed with explicit client_id override even if settings write fails.
         }
       }
+      if (candidateRedirectURI && candidateRedirectURI !== savedRedirectURI) {
+        try {
+          await registry.commitSetting("linear.oauth_redirect_uri", candidateRedirectURI);
+        } catch {
+          // Proceed with explicit redirect_uri override even if settings write fails.
+        }
+      }
       const res = await startLinearOAuth({
         ...(candidateClientID ? { client_id: candidateClientID } : {}),
-        popup: true,
+        ...(candidateRedirectURI ? { redirect_uri: candidateRedirectURI } : {}),
       });
       setPendingOAuth(res);
       setCallbackInput("");
       try {
-        window.open(res.authorize_url, "hexokit-linear-oauth", "popup,width=560,height=720");
+        window.open(res.authorize_url, "_blank", "noopener,noreferrer");
       } catch {
-        // Popup may be blocked or unavailable; pending panel provides direct link + paste fallback.
+        // Tab open may be blocked; pending panel provides direct link + paste box.
       }
     } catch (err: unknown) {
       setOAuthError(err instanceof Error && err.message ? err.message : "Failed to start Linear OAuth");
     } finally {
       setStartingOAuth(false);
     }
-  }, [clientIDDraft, oauthClientIDConfigured, registry, savedClientID]);
+  }, [clientIDDraft, redirectURIDraft, registry, savedClientID, savedRedirectURI]);
 
   const handleCompleteOAuth = useCallback(
     async (e: React.FormEvent) => {
@@ -565,7 +596,7 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
     [setStatus],
   );
 
-  const showInlineClientID = !oauthClientIDConfigured || showClientIDEditor;
+  const hasCustomOAuth = !usingDefaultOAuth || Boolean(savedRedirectURI);
 
   return (
     <ScopeRow
@@ -587,21 +618,31 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
                   ? "Not connected"
                   : `${accounts.length} connected`}
               </span>
+              {hasCustomOAuth && (
+                <span
+                  data-testid="linear-custom-oauth-badge"
+                  className="rounded border border-border/80 bg-bg-inset px-1.5 py-px font-mono text-[10px] text-text-secondary"
+                >
+                  Custom app
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-[11px] text-text-secondary">
               Connect one or more Linear workspaces to browse plans, track progress, and run Plan Machine across orgs.
             </p>
           </div>
-          {oauthClientIDConfigured && (
-            <button
-              type="button"
-              data-testid="linear-oauth-client-id-edit-toggle"
-              onClick={() => setShowClientIDEditor((v) => !v)}
-              className="text-[10px] font-mono text-text-secondary hover:text-text-primary underline underline-offset-2 cursor-pointer"
-            >
-              {showClientIDEditor ? "Hide Client ID" : "OAuth Client ID"}
-            </button>
-          )}
+          <button
+            type="button"
+            aria-expanded={showCustomOAuth}
+            data-testid="linear-oauth-custom-toggle"
+            onClick={() => {
+              setShowCustomOAuth((v) => !v);
+              setCustomOAuthError("");
+            }}
+            className="text-[10px] font-mono text-text-secondary hover:text-text-primary underline underline-offset-2 cursor-pointer"
+          >
+            {showCustomOAuth ? "Hide custom OAuth app" : "Custom OAuth app"}
+          </button>
         </div>
 
         {/* Status notice / load error */}
@@ -653,20 +694,20 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
           )}
         </div>
 
-        {/* OAuth Client ID inline guidance + input when unset or editing */}
-        {showInlineClientID && (
+        {/* Collapsed-by-default Custom OAuth app override panel */}
+        {showCustomOAuth && (
           <div
-            data-testid="linear-oauth-client-id-guidance"
-            className="rounded border border-border/80 bg-bg-inset/50 px-2.5 py-2 flex flex-col gap-1.5"
+            data-testid="linear-oauth-custom-panel"
+            className="rounded border border-border/80 bg-bg-inset/50 px-2.5 py-2 flex flex-col gap-2"
           >
             <p className="text-[11px] text-text-secondary">
-              {oauthClientIDConfigured
-                ? "Override the Linear OAuth 2.0 application Client ID stored in linear.oauth_client_id."
-                : "OAuth requires a Linear OAuth application Client ID (set linear.oauth_client_id below or LINEAR_OAUTH_CLIENT_ID on the host)."}
+              Leave blank to use HexoKit&apos;s built-in public Linear OAuth app (
+              <span className="font-mono">https://shll.ai/oauth/linear/callback/</span>
+              ). Override only if your organization requires a private Linear OAuth app.
             </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <label htmlFor="settings-linear-oauth-client-id" className="sr-only">
-                Linear OAuth Client ID
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="settings-linear-oauth-client-id" className="text-[10px] font-mono text-text-secondary">
+                Client ID (linear.oauth_client_id)
               </label>
               <input
                 id="settings-linear-oauth-client-id"
@@ -675,31 +716,59 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
                 value={clientIDDraft}
                 onChange={(e) => {
                   setClientIDDraft(e.target.value);
-                  setClientIDError("");
+                  setCustomOAuthError("");
                   setOAuthError("");
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    void handleSaveClientID();
+                    void handleSaveCustomOAuth();
                   }
                 }}
-                placeholder="Linear OAuth Client ID"
+                placeholder="Built-in HexoKit OAuth app"
                 spellCheck={false}
                 autoComplete="off"
-                className={`${textSettingInputClass} flex-1 min-w-[160px]`}
+                className={`${textSettingInputClass} w-full`}
               />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="settings-linear-oauth-redirect-uri" className="text-[10px] font-mono text-text-secondary">
+                Redirect URI (linear.oauth_redirect_uri)
+              </label>
+              <input
+                id="settings-linear-oauth-redirect-uri"
+                data-testid="linear-oauth-redirect-uri-input"
+                type="text"
+                value={redirectURIDraft}
+                onChange={(e) => {
+                  setRedirectURIDraft(e.target.value);
+                  setCustomOAuthError("");
+                  setOAuthError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleSaveCustomOAuth();
+                  }
+                }}
+                placeholder={status?.oauth_redirect_uri || "https://shll.ai/oauth/linear/callback/"}
+                spellCheck={false}
+                autoComplete="off"
+                className={`${textSettingInputClass} w-full`}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                data-testid="linear-oauth-client-id-save"
-                disabled={savingClientID}
-                onClick={() => void handleSaveClientID()}
+                data-testid="linear-oauth-custom-save"
+                disabled={savingCustomOAuth}
+                onClick={() => void handleSaveCustomOAuth()}
                 className={settingsButtonClass}
               >
-                {savingClientID ? "Applying…" : "Apply Client ID"}
+                {savingCustomOAuth ? "Applying…" : "Apply custom app"}
               </button>
             </div>
-            <TextSettingError error={clientIDError} />
+            <TextSettingError error={customOAuthError} />
           </div>
         )}
 
@@ -716,14 +785,14 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
           </button>
           <span className="text-[10px] text-text-secondary">
             {accounts.length > 0
-              ? "PKCE OAuth · add another org or reconnect an existing workspace"
-              : "PKCE OAuth · supports multiple orgs"}
+              ? "Works locally & on remote VMs · add another org or reconnect"
+              : "Works locally & on remote VMs · 1-click copy & paste"}
           </span>
         </div>
 
         <TextSettingError error={oauthError} />
 
-        {/* Pending OAuth + Paste-callback fallback for restricted orgs */}
+        {/* Streamlined 2-step Copy -> Paste completion panel */}
         {pendingOAuth && (
           <div
             data-testid="linear-oauth-pending"
@@ -731,7 +800,7 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-text-primary">
-                Waiting for Linear authorization…
+                1. Approve HexoKit in Linear · 2. Copy callback URL &amp; paste below
               </span>
               <a
                 href={pendingOAuth.authorize_url}
@@ -744,7 +813,7 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
               </a>
             </div>
             <div className="text-[10px] font-mono text-text-secondary break-all">
-              Redirect URI: {pendingOAuth.redirect_uri}
+              Callback: {pendingOAuth.redirect_uri}
             </div>
             <form
               data-testid="linear-oauth-paste-fallback"
@@ -753,12 +822,13 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
             >
               <label
                 htmlFor="settings-linear-oauth-callback"
-                className="text-[11px] text-text-secondary"
+                className="sr-only"
               >
-                Restricted org or popup blocked? Paste the callback URL or authorization code:
+                Paste the callback URL or authorization code
               </label>
               <div className="flex flex-wrap items-center gap-1.5">
                 <input
+                  ref={callbackInputRef}
                   id="settings-linear-oauth-callback"
                   data-testid="linear-oauth-callback-input"
                   type="text"
@@ -767,7 +837,7 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
                     setCallbackInput(e.target.value);
                     setOAuthError("");
                   }}
-                  placeholder="http://…/api/linear/auth/oauth/callback?code=…&state=…"
+                  placeholder="https://shll.ai/oauth/linear/callback/?code=…&state=…"
                   spellCheck={false}
                   autoComplete="off"
                   className={`${textSettingInputClass} flex-1 min-w-[160px]`}

@@ -195,6 +195,8 @@ describe("plan calls", () => {
           configured: true,
           env_override: false,
           oauth_client_id_configured: true,
+          using_default_oauth_app: true,
+          oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
           accounts: [
             { org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth", source: "accounts", removable: true },
           ],
@@ -242,6 +244,8 @@ describe("plan calls", () => {
 
     const status = await getLinearAuthStatus();
     expect(status.accounts).toHaveLength(1);
+    expect(status.using_default_oauth_app).toBe(true);
+    expect(status.oauth_redirect_uri).toBe("https://shll.ai/oauth/linear/callback/");
     const keyMeta = await saveLinearAPIKey("lin_api_test_123456");
     expect(keyMeta.org_slug).toBe("acme");
     const oauthStart = await startLinearOAuth({ client_id: "cid_1", popup: true });
