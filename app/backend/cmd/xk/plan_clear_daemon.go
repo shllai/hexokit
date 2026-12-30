@@ -71,7 +71,11 @@ func planIssuePath(slug, key, verb string) string {
 func planDaemonPath(basePath, accountKey string) string {
 	acct := strings.ToLower(strings.TrimSpace(accountKey))
 	if acct != "" && validate.ValidateOrgSlug(acct) == "" {
-		return basePath + "?account=" + url.QueryEscape(acct)
+		sep := "?"
+		if strings.Contains(basePath, "?") {
+			sep = "&"
+		}
+		return basePath + sep + "account=" + url.QueryEscape(acct)
 	}
 	return basePath
 }

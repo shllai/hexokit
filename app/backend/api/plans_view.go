@@ -54,14 +54,7 @@ func toPlanLeadView(lead *linear.ProjectLead, viewer *linear.Viewer) *planLeadVi
 	if lead == nil {
 		return nil
 	}
-	isMe := false
-	if viewer != nil {
-		if lead.ID != "" && viewer.ID != "" {
-			isMe = lead.ID == viewer.ID
-		} else if viewer.ID == "" && lead.Email != "" && viewer.Email != "" {
-			isMe = strings.EqualFold(lead.Email, viewer.Email)
-		}
-	}
+	isMe := viewer != nil && lead.MatchesViewer(viewer.ID, viewer.Email)
 	return &planLeadView{
 		ID:          lead.ID,
 		Name:        lead.Name,
@@ -426,13 +419,13 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 		Name:       cmp.Or(proj.Name, slug),
 		URL:        proj.URL,
 	}
-	if proj.Lead != nil {
-		viewer := s.planViewer(ctx, "", proj.OrgSlug, slug)
-		row.Lead = toPlanLeadView(proj.Lead, viewer)
-	}
 	accountKey, _, g, err := s.loadPlanAccount(ctx, proj.OrgSlug, slug)
 	if err != nil {
 		s.logger.Warn("unbound plan unavailable", "project", slug, "err", err)
+		if proj.Lead != nil {
+			viewer := s.planViewer(ctx, "", proj.OrgSlug, slug)
+			row.Lead = toPlanLeadView(proj.Lead, viewer)
+		}
 		_, row.Error = planErrorStatus(err)
 		return row
 	}

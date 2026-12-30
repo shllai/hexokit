@@ -150,6 +150,14 @@ describe("facets, extra-filter chips, and tokenized search", () => {
       ["shllai", 2],
     ]);
     expect(facets.needsYouCount).toBe(2);
+
+    // Mixed-case knownHosts and owner_host normalize case-insensitively without duplicates.
+    const mixedFacets = derivePlanFilterFacets(samplePlans, "AWS-01", ["aws-01", "AWS-02"]);
+    expect(mixedFacets.hosts.map((h) => [h.token, h.count])).toEqual([
+      [PLAN_FILTER_SELF_HOST, 2],
+      ["AWS-02", 1],
+      [PLAN_FILTER_UNASSIGNED, 1],
+    ]);
   });
 
   it("distinguishes preset-bar filters from extra filters and builds removable chips", () => {

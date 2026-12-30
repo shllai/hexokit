@@ -107,6 +107,21 @@ type ProjectLead struct {
 	Email       string `json:"email,omitempty"`
 }
 
+// MatchesViewer reports whether this project lead matches the authenticated
+// Linear viewer by ID, falling back to case-insensitive email when viewerID is empty.
+func (l *ProjectLead) MatchesViewer(viewerID, viewerEmail string) bool {
+	if l == nil {
+		return false
+	}
+	if l.ID != "" && viewerID != "" {
+		return l.ID == viewerID
+	}
+	if viewerID == "" && l.Email != "" && viewerEmail != "" {
+		return strings.EqualFold(l.Email, viewerEmail)
+	}
+	return false
+}
+
 // Viewer represents the authenticated Linear user and their organization.
 type Viewer struct {
 	ID           string        `json:"id"`

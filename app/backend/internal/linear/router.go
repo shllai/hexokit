@@ -290,6 +290,34 @@ func (m *MultiHostCache) ResolveViewer(ctx context.Context, accountKey string) (
 	return Viewer{}, fmt.Errorf("%w: %s", ErrAccountNotFound, want)
 }
 
+// ResolveViewerForProject resolves the viewer identity for a project given an
+// optional accountKey, optional orgSlug, or single active account fallback.
+func (m *MultiHostCache) ResolveViewerForProject(ctx context.Context, accountKey, orgSlug string) (Viewer, error) {
+	accounts, err := m.activeAccounts()
+	if err != nil {
+		return Viewer{}, err
+	}
+	key := strings.ToLower(strings.TrimSpace(accountKey))
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(orgSlug))
+	}
+	if key == "" {
+		if len(accounts) == 1 {
+			key = accounts[0].Metadata.OrgSlug
+		} else {
+			return Viewer{}, ErrAccountNotFound
+		}
+	}
+	v, verr := m.ResolveViewer(ctx, key)
+	if verr != nil && errors.Is(verr, ErrAccountNotFound) && len(accounts) == 1 {
+		v, verr = m.ResolveViewer(ctx, accounts[0].Metadata.OrgSlug)
+	}
+	if verr != nil {
+		return Viewer{}, verr
+	}
+	return v, nil
+}
+
 func (m *MultiHostCache) partitionForKey(accountKey string) (*accountPartition, error) {
 	want := strings.ToLower(strings.TrimSpace(accountKey))
 	if want == "" {

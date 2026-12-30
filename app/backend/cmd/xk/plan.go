@@ -939,6 +939,9 @@ func filterAndEnrichPlanListRows(
 	leadQuery string,
 	hostQuery string,
 ) []planListRow {
+	if len(rows) == 0 {
+		return rows
+	}
 	// Pre-filter by --mine and --lead before resolving owner_host remotely so
 	// offline --host runs only fetch GetProject for matching candidates.
 	leadTrim := strings.TrimSpace(leadQuery)
@@ -948,7 +951,7 @@ func filterAndEnrichPlanListRows(
 		for _, r := range rows {
 			if mine {
 				v := resolvePlanListViewer(ctx, router, acct, r.ProjectSummary, viewers)
-				if !planLeadMatchesViewer(r.Lead, v) {
+				if v == nil || !r.Lead.MatchesViewer(v.ID, v.Email) {
 					continue
 				}
 			}
@@ -959,7 +962,19 @@ func filterAndEnrichPlanListRows(
 		}
 		rows = filtered
 	}
+	if len(rows) == 0 {
+		return rows
+	}
+	return enrichAndFilterHostRows(ctx, router, acct, rows, hostQuery)
+}
 
+func enrichAndFilterHostRows(
+	ctx context.Context,
+	router *linear.MultiHostCache,
+	acct string,
+	rows []planListRow,
+	hostQuery string,
+) []planListRow {
 	hostTrim := strings.TrimSpace(hostQuery)
 	daemonOwners, daemonOK := fetchDaemonPlanOwnerHosts(ctx, acct)
 	for i := range rows {
@@ -967,35 +982,35 @@ func filterAndEnrichPlanListRows(
 			rows[i].OwnerHost = daemonOwners[rows[i].SlugID]
 		}
 	}
-	if hostTrim != "" {
-		// When --host is active and daemon didn't cover every candidate, fetch
-		// Project.Policy.OwnerHost directly for uncovered candidates.
-		for i := range rows {
-			if rows[i].OwnerHost != "" {
+	if hostTrim == "" {
+		return rows
+	}
+	// When --host is active and daemon didn't cover every candidate, fetch
+	// Project.Policy.OwnerHost directly for uncovered candidates.
+	for i := range rows {
+		if rows[i].OwnerHost != "" {
+			continue
+		}
+		if daemonOK {
+			if _, covered := daemonOwners[rows[i].SlugID]; covered {
 				continue
 			}
-			if daemonOK {
-				if _, covered := daemonOwners[rows[i].SlugID]; covered {
-					continue
-				}
-			}
-			ref := linear.FormatBindingRef(cmp.Or(acct, rows[i].OrgSlug), rows[i].SlugID)
-			if _, projRef, client, err := router.ResolveProjectClient(ctx, acct, ref); err == nil {
-				if proj, perr := client.GetProject(ctx, projRef.SlugID); perr == nil {
-					rows[i].OwnerHost = strings.TrimSpace(proj.Policy.OwnerHost)
-				}
+		}
+		ref := linear.FormatBindingRef(cmp.Or(acct, rows[i].OrgSlug), rows[i].SlugID)
+		if _, projRef, client, err := router.ResolveProjectClient(ctx, acct, ref); err == nil {
+			if proj, perr := client.GetProject(ctx, projRef.SlugID); perr == nil {
+				rows[i].OwnerHost = strings.TrimSpace(proj.Policy.OwnerHost)
 			}
 		}
-		selfID := planLocalIdentityFn(ctx)
-		filtered := make([]planListRow, 0, len(rows))
-		for _, r := range rows {
-			if planRowMatchesHost(r, hostTrim, selfID) {
-				filtered = append(filtered, r)
-			}
-		}
-		rows = filtered
 	}
-	return rows
+	selfID := planLocalIdentityFn(ctx)
+	filtered := make([]planListRow, 0, len(rows))
+	for _, r := range rows {
+		if planRowMatchesHost(r, hostTrim, selfID) {
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered
 }
 
 func resolvePlanListViewer(
@@ -1009,53 +1024,17 @@ func resolvePlanListViewer(
 	if key == "" && p.SlugID != "" {
 		key = router.AccountKeyForSlug(p.SlugID)
 	}
-	if key == "" {
-		key = strings.ToLower(strings.TrimSpace(p.OrgSlug))
-	}
-	if key == "" {
-		if store, err := planAccountStore(); err == nil {
-			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
-				key = accs[0].Metadata.OrgSlug
-			}
-		}
-	}
-	if key == "" {
-		return nil
-	}
-	if v, ok := cache[key]; ok {
+	cacheKey := cmp.Or(key, strings.ToLower(strings.TrimSpace(p.OrgSlug)), "_")
+	if v, ok := cache[cacheKey]; ok {
 		return v
 	}
-	v, err := router.ResolveViewer(ctx, key)
-	if err != nil && errors.Is(err, linear.ErrAccountNotFound) {
-		if store, serr := planAccountStore(); serr == nil {
-			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
-				key = accs[0].Metadata.OrgSlug
-				if cached, ok := cache[key]; ok {
-					return cached
-				}
-				v, err = router.ResolveViewer(ctx, key)
-			}
-		}
-	}
+	v, err := router.ResolveViewerForProject(ctx, key, p.OrgSlug)
 	if err != nil || (v.ID == "" && v.Email == "") {
-		cache[key] = nil
+		cache[cacheKey] = nil
 		return nil
 	}
-	cache[key] = &v
+	cache[cacheKey] = &v
 	return &v
-}
-
-func planLeadMatchesViewer(lead *linear.ProjectLead, viewer *linear.Viewer) bool {
-	if lead == nil || viewer == nil {
-		return false
-	}
-	if lead.ID != "" && viewer.ID != "" {
-		return lead.ID == viewer.ID
-	}
-	if viewer.ID == "" && lead.Email != "" && viewer.Email != "" {
-		return strings.EqualFold(lead.Email, viewer.Email)
-	}
-	return false
 }
 
 func planLeadMatchesQuery(lead *linear.ProjectLead, query string) bool {
@@ -1097,9 +1076,6 @@ func fetchDaemonPlanOwnerHosts(ctx context.Context, acct string) (map[string]str
 		return nil, false
 	}
 	reqURL := origin + planDaemonPath("/api/plans?include_unbound=1", acct)
-	if strings.Contains(reqURL, "?include_unbound=1?account=") {
-		reqURL = origin + "/api/plans?include_unbound=1&account=" + url.QueryEscape(acct)
-	}
 	req, err := http.NewRequestWithContext(pctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, false

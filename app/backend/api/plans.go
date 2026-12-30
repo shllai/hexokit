@@ -628,27 +628,7 @@ func (s *Server) planViewer(ctx context.Context, accountKey, orgSlug, slugID str
 	if key == "" && slugID != "" {
 		key = router.AccountKeyForSlug(slugID)
 	}
-	if key == "" {
-		key = strings.TrimSpace(orgSlug)
-	}
-	if key == "" {
-		if store, serr := s.linearAccountStore(); serr == nil {
-			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
-				key = accs[0].Metadata.OrgSlug
-			}
-		}
-	}
-	if key == "" {
-		return nil
-	}
-	v, verr := router.ResolveViewer(ctx, key)
-	if verr != nil && errors.Is(verr, linear.ErrAccountNotFound) {
-		if store, serr := s.linearAccountStore(); serr == nil {
-			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
-				v, verr = router.ResolveViewer(ctx, accs[0].Metadata.OrgSlug)
-			}
-		}
-	}
+	v, verr := router.ResolveViewerForProject(ctx, key, orgSlug)
 	if verr != nil || (v.ID == "" && v.Email == "") {
 		return nil
 	}

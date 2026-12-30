@@ -147,12 +147,9 @@ export function effectivePlanHost(plan: PlanRow, localHost?: string): string {
 }
 
 export function isPlanOnSelfHost(plan: PlanRow, localHost?: string): boolean {
-  if (plan.workspaces.length > 0 && !plan.owner_host?.trim()) return true;
+  if (plan.workspaces.length > 0) return true;
   const eff = effectivePlanHost(plan, localHost);
-  if (localHost?.trim() && eff.toLowerCase() === localHost.trim().toLowerCase()) {
-    return true;
-  }
-  return plan.workspaces.length > 0;
+  return Boolean(localHost?.trim() && eff.toLowerCase() === localHost.trim().toLowerCase());
 }
 
 export function matchesLeadFilter(plan: PlanRow, leadTokens: readonly string[]): boolean {
@@ -290,12 +287,13 @@ function deriveHostFacets(
   const localLower = normalizedLocal.toLowerCase();
   let selfCount = 0;
   let unassignedCount = 0;
-  const hostCounts = new Map<string, number>();
+  const hostCounts = new Map<string, { label: string; count: number }>();
 
   for (const host of knownHosts ?? []) {
     const trimmed = host.trim();
-    if (!trimmed || (localLower && trimmed.toLowerCase() === localLower)) continue;
-    if (!hostCounts.has(trimmed)) hostCounts.set(trimmed, 0);
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || (localLower && lower === localLower)) continue;
+    if (!hostCounts.has(lower)) hostCounts.set(lower, { label: trimmed, count: 0 });
   }
 
   for (const plan of plans) {
@@ -307,8 +305,14 @@ function deriveHostFacets(
       unassignedCount++;
       continue;
     }
-    if (localLower && eff.toLowerCase() === localLower) continue;
-    hostCounts.set(eff, (hostCounts.get(eff) ?? 0) + 1);
+    const effLower = eff.toLowerCase();
+    if (localLower && effLower === localLower) continue;
+    const prev = hostCounts.get(effLower);
+    if (prev) {
+      prev.count++;
+    } else {
+      hostCounts.set(effLower, { label: eff, count: 1 });
+    }
   }
 
   const options: PlanHostFacetOption[] = [
@@ -319,9 +323,9 @@ function deriveHostFacets(
       isSelf: true,
     },
   ];
-  const sortedHosts = [...hostCounts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  for (const [host, count] of sortedHosts) {
-    options.push({ token: host, label: host, count });
+  const sortedHosts = [...hostCounts.values()].sort((a, b) => a.label.localeCompare(b.label));
+  for (const entry of sortedHosts) {
+    options.push({ token: entry.label, label: entry.label, count: entry.count });
   }
   if (unassignedCount > 0) {
     options.push({

@@ -1081,8 +1081,7 @@ func TestPlanOAuthRedirectURIPrecedence(t *testing.T) {
 }
 
 func TestPlanList_MineLeadAndHostFilters(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -1134,6 +1133,9 @@ func TestPlanList_MineLeadAndHostFilters(t *testing.T) {
 			t.Fatalf("unexpected query: %s", q)
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 	bindings["work-ws"] = "333333333333"
 
 	decodeSlugs := func(raw string) ([]string, []string) {

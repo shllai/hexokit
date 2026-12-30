@@ -95,22 +95,22 @@
 
 ### Phase 1: Linear Client, Cache & Backend HTTP API
 
-- [x] T001 Extend `app/backend/internal/linear/types.go`, `app/backend/internal/linear/client.go`, `app/backend/internal/linear/cache.go`, and `app/backend/internal/linear/router.go` with `ProjectLead`, `Lead` selection in `ListProjects`/`ListProjectsByLabel`/`getProjectByRef`, `orderBy: updatedAt` on `ListProjects`/`ListProjectsByLabel`, and cached per-account viewer resolution (`ResolveViewer`), with unit tests in `client_test.go`, `cache_test.go`, and `router_test.go` <!-- R1, R2 -->
-- [x] T002 Update `app/backend/api/plans_view.go` and `app/backend/api/plans.go` to populate `planLeadView` (with `is_me`), `owner_host`, `local_host`, and `known_hosts` on `/api/plans`, `lead` on `/api/plans/{id}` and `/api/plans/discover`, and whitespace-tokenized `?q=` matching in `handlePlanDiscover`, updating fakes/tests in `app/backend/api/plans_fake_test.go`, `app/backend/api/plans_execution_host_test.go`, and `app/backend/api/plans_test.go` <!-- R3, R4 -->
+- [x] T001 Extend `app/backend/internal/linear/types.go`, `app/backend/internal/linear/client.go`, `app/backend/internal/linear/cache.go`, and `app/backend/internal/linear/router.go` with `ProjectLead`, `Lead` selection in `ListProjects`/`ListProjectsByLabel`/`getProjectByRef`, `orderBy: updatedAt` on `ListProjects`/`ListProjectsByLabel`, and cached per-account viewer resolution (`ResolveViewer`), with unit tests in `client_test.go`, `cache_test.go`, and `router_test.go` <!-- R1, R2 --> <!-- rework: update router_test.go after #1588 removed EnvAPIKey/EnvAccountSlug; add shared ProjectLead.MatchesViewer and MultiHostCache.ResolveViewerForProject -->
+- [x] T002 Update `app/backend/api/plans_view.go` and `app/backend/api/plans.go` to populate `planLeadView` (with `is_me`), `owner_host`, `local_host`, and `known_hosts` on `/api/plans`, `lead` on `/api/plans/{id}` and `/api/plans/discover`, and whitespace-tokenized `?q=` matching in `handlePlanDiscover`, updating fakes/tests in `app/backend/api/plans_fake_test.go`, `app/backend/api/plans_execution_host_test.go`, and `app/backend/api/plans_test.go` <!-- R3, R4 --> <!-- rework: fix 2-return store.ResolveAccounts() after #1588; reuse shared ResolveViewerForProject/MatchesViewer; move buildUnboundPlanRow proj.Lead fallback into err != nil -->
 
 ### Phase 2: CLI & Plan Skill
 
-- [x] T003 Update `app/backend/cmd/xk/plan.go` to add `--mine`, `--lead`, and `--host` flags plus `lead`/`owner_host` fields and `LEAD` table column on `xk plan list`, update `docs/site/skill/plan.md` + run `scripts/sync-skill.sh`, and add unit tests in `app/backend/cmd/xk/plan_test.go` <!-- R5 -->
+- [x] T003 Update `app/backend/cmd/xk/plan.go` to add `--mine`, `--lead`, and `--host` flags plus `lead`/`owner_host` fields and `LEAD` table column on `xk plan list`, update `docs/site/skill/plan.md` + run `scripts/sync-skill.sh`, and add unit tests in `app/backend/cmd/xk/plan_test.go` <!-- R5 --> <!-- rework: fix 2-return store.ResolveAccounts() and removed EnvAPIKey in plan_test.go after #1588; fix planDaemonPath query joining; split filterAndEnrichPlanListRows and short-circuit empty rows -->
 
 ### Phase 3: Frontend Filter Engine, Sidebar A+C UI, `LinkPlanDialog`, and Palette
 
-- [x] T004 [P] Extend `app/frontend/src/api/client.ts` types (`PlanLead`, `PlanRow.lead`/`owner_host`, `PlanListResponse.local_host`/`known_hosts`, `PlanProject.lead`, `PlanDiscoverRow.lead`) and create `app/frontend/src/lib/plan-filters.ts` with unit tests in `app/frontend/src/lib/plan-filters.test.ts` and `app/frontend/src/api/client.plans.test.ts` <!-- R6 -->
+- [x] T004 [P] Extend `app/frontend/src/api/client.ts` types (`PlanLead`, `PlanRow.lead`/`owner_host`, `PlanListResponse.local_host`/`known_hosts`, `PlanProject.lead`, `PlanDiscoverRow.lead`) and create `app/frontend/src/lib/plan-filters.ts` with unit tests in `app/frontend/src/lib/plan-filters.test.ts` and `app/frontend/src/api/client.plans.test.ts` <!-- R6 --> <!-- rework: remove redundant early check in isPlanOnSelfHost and normalize host keys case-insensitively in deriveHostFacets -->
 - [x] T005 Wire filter state, `localStorage` persistence, `filteredPlans`, `localHost`/`knownHosts`, and popover open state into `app/frontend/src/contexts/plan-context.tsx`, and create `app/frontend/src/components/sidebar/plan-filter-popover.tsx` with unit tests in `app/frontend/src/components/sidebar/plan-filter-popover.test.tsx` <!-- R6, R7 -->
 - [x] T006 Update `app/frontend/src/components/sidebar/plans-section.tsx` with header `FilterIcon` button + dot, `shown/total` count, A+C preset bar (`All` · `Mine` · `<host>`), removable extra-filter chip strip, filtered empty state (`Show all`), and flyout `lead`/`host` facts; update `app/frontend/src/components/plan/link-plan-dialog.tsx` with tokenized search (`matchesSearchTokens`), `Mine`/org quick chips, and lead subtitles; register `Plan: Filter …` actions in `app/frontend/src/lib/palette/plan.ts` + `app/frontend/src/hooks/use-global-palette-actions.ts`; update `plans-section.test.tsx`, `link-plan-dialog.test.tsx`, and `palette/plan.test.ts` <!-- R7 -->
 
 ### Phase 4: E2E, Existing Spec Compatibility & Demo Evidence
 
-- [x] T007 Add Playwright e2e coverage in `app/frontend/tests/e2e/plans-filters.spec.ts` (with Constitution Test Intent Comments) verifying default `Mine` filter, strict obedience on bound plans, preset bar (`All`/`Mine`/`This host`), `▽` popover multi-select + extra-filter chip strip across desktop & mobile, and tokenized `"grid discussion"` → `"Grid · Discussion backlog"` search in `LinkPlanDialog`; verify and update existing `plans-link-filter.spec.ts` / `plan-label-link.demo.ts` fixtures if affected by default `Mine`; add `just demo` specs (`app/frontend/tests/demo/plan-filters.demo.ts` and `app/backend/tests/demo/plan-filters.demo`) and run `just lint`, `just test-backend`, `just test-frontend`, and `just test-e2e` <!-- R1, R2, R3, R4, R5, R6, R7 -->
+- [x] T007 Add Playwright e2e coverage in `app/frontend/tests/e2e/plans-filters.spec.ts` (with Constitution Test Intent Comments) verifying default `Mine` filter, strict obedience on bound plans, preset bar (`All`/`Mine`/`This host`), `▽` popover multi-select + extra-filter chip strip across desktop & mobile, and tokenized `"grid discussion"` → `"Grid · Discussion backlog"` search in `LinkPlanDialog`; verify and update existing `plans-link-filter.spec.ts` / `plan-label-link.demo.ts` fixtures if affected by default `Mine`; add `just demo` specs (`app/frontend/tests/demo/plan-filters.demo.ts` and `app/backend/tests/demo/plan-filters.demo`) and run `just lint`, `just test-backend`, `just test-frontend`, and `just test-e2e` <!-- R1, R2, R3, R4, R5, R6, R7 --> <!-- rework: remove stale env_override from e2e/demo mocks after #1588; align Test 1 Steps JSDoc with body; re-run lint, backend, frontend, and e2e after rebase -->
 
 ## Execution Order
 
@@ -123,48 +123,52 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `internal/linear` defines `ProjectLead`, selects `lead { id name displayName email }` in `ListProjects`/`ListProjectsByLabel`/`getProjectByRef`, and passes `orderBy: updatedAt` on `ListProjects` and `ListProjectsByLabel`
-- [ ] A-002 R2: Viewer identity resolution reuses persisted `AccountStore` `viewer_id`/`viewer_email` with zero extra GraphQL calls and lazily caches `Client.Viewer(ctx)` once per legacy partition
-- [ ] A-003 R3: `GET /api/plans` returns `local_host`, `known_hosts`, and per-row `lead` (with accurate `is_me`) and `owner_host`; `GET /api/plans/{id}` and `GET /api/plans/discover` include `lead`
-- [ ] A-004 R4: `GET /api/plans/discover?q=` performs whitespace-tokenized case-insensitive AND matching across name, slug, org, and lead so `"grid discussion"` matches `"Grid · Discussion backlog"`
-- [ ] A-005 R5: `xk plan list` supports `--mine`, `--lead`, and `--host`, outputs `lead`/`owner_host` in JSON and `LEAD` column in table output, and `docs/site/skill/plan.md` + `app/backend/cmd/xk/skill/plan.md` are byte-identical and pass `TestSkillTopicCommandsResolve`
-- [ ] A-006 R6: `plan-filters.ts` defaults to `Mine` (`leads: ["$me"]`), persists to `hexokit-plan-filters-v1` (preserving explicit `All`), matches strictly on `lead`, dynamically resolves `$self` against `localHost`, and applies filters to all plans including locally bound plans
-- [ ] A-007 R7: `PlansSection` renders the A+C filter UI (preset bar, header `▽` button + dot, `PlanFilterPopover`, removable extra-filter chip strip, `shown/total` count, filtered empty state with `Show all`, flyout `lead`/`host` facts), `LinkPlanDialog` supports tokenized search + `Mine`/org chips + lead subtitle, and `Cmd+K` registers the 4 `Plan: Filter …` actions
+- [x] A-001 R1: `internal/linear` defines `ProjectLead`, selects `lead { id name displayName email }` in `ListProjects`/`ListProjectsByLabel`/`getProjectByRef`, and passes `orderBy: updatedAt` on `ListProjects` and `ListProjectsByLabel` — *verified in `types.go`, `client.go`, and `just test-backend ./internal/linear/...`*
+- [x] A-002 R2: Viewer identity resolution reuses persisted `AccountStore` `viewer_id`/`viewer_email` with zero extra GraphQL calls and lazily caches `Client.Viewer(ctx)` once per legacy partition — *verified in `cache.go`, `router.go`, `cache_test.go`, and `router_test.go` via `just test-backend ./internal/linear/...`*
+- [x] A-003 R3: `GET /api/plans` returns `local_host`, `known_hosts`, and per-row `lead` (with accurate `is_me`) and `owner_host`; `GET /api/plans/{id}` and `GET /api/plans/discover` include `lead` — *verified via `just test-backend -run 'TestPlan|TestSkillTopicCommandsResolve' ./api/...`*
+- [x] A-004 R4: `GET /api/plans/discover?q=` performs whitespace-tokenized case-insensitive AND matching across name, slug, org, and lead so `"grid discussion"` matches `"Grid · Discussion backlog"` — *verified via `TestPlanDiscover_TokenizedSearchAndLead` in `just test-backend ./api/...`*
+- [x] A-005 R5: `xk plan list` supports `--mine`, `--lead`, and `--host`, outputs `lead`/`owner_host` in JSON and `LEAD` column in table output, and `docs/site/skill/plan.md` + `app/backend/cmd/xk/skill/plan.md` are byte-identical and pass `TestSkillTopicCommandsResolve` — *verified via `cmp` and `just test-backend -run 'TestPlan|TestSkillTopicCommandsResolve' ./cmd/xk/...`*
+- [x] A-006 R6: `plan-filters.ts` defaults to `Mine` (`leads: ["$me"]`), persists to `hexokit-plan-filters-v1` (preserving explicit `All`), matches strictly on `lead`, dynamically resolves `$self` against `localHost`, and applies filters to all plans including locally bound plans — *verified via `just check` and `just test-frontend src/lib/plan-filters.test.ts`*
+- [x] A-007 R7: `PlansSection` renders the A+C filter UI (preset bar, header `▽` button + dot, `PlanFilterPopover`, removable extra-filter chip strip, `shown/total` count, filtered empty state with `Show all`, flyout `lead`/`host` facts), `LinkPlanDialog` supports tokenized search + `Mine`/org chips + lead subtitle, and `Cmd+K` registers the 4 `Plan: Filter …` actions — *verified via `just check`, `just test-frontend` (6 suites, 41/41), and `just test-e2e`*
 
 ### Behavioral Correctness
 
-- [ ] A-008 R6: Locally bound plans whose lead does not match active `Mine` (or whose host does not match active host filter) are hidden by the filter and counted in `shown/total` / filtered empty state
-- [ ] A-009 R6: Switching `localHost` while `hosts: ["$self"]` is active dynamically updates the matched plans without rewriting persisted state
-- [ ] A-010 R7: `Project.members` is NOT matched by the developer filter — matching is strictly `Project.lead` only (and `lead == null` matches `$unassigned`)
+- [x] A-008 R6: Locally bound plans whose lead does not match active `Mine` (or whose host does not match active host filter) are hidden by the filter and counted in `shown/total` / filtered empty state — *verified in `plan-filters.test.ts`, `plans-section.test.tsx`, and `plans-filters.spec.ts`*
+- [x] A-009 R6: Switching `localHost` while `hosts: ["$self"]` is active dynamically updates the matched plans without rewriting persisted state — *verified in `plan-filters.test.ts`*
+- [x] A-010 R7: `Project.members` is NOT matched by the developer filter — matching is strictly `Project.lead` only (and `lead == null` matches `$unassigned`) — *verified in `plan-filters.ts` & `plan-filters.test.ts`*
 
 ### Scenario Coverage
 
-- [ ] A-011 R1, R2: Go unit tests in `app/backend/internal/linear/` verify `lead` parsing, `orderBy: updatedAt` GraphQL queries, and cached viewer resolution across multi-account and legacy partitions
-- [ ] A-012 R3, R4: Go API tests in `app/backend/api/plans_test.go` verify `local_host`/`known_hosts`/`lead.is_me`/`owner_host` on `/api/plans` and tokenized `?q=grid+discussion` matching `"Grid · Discussion backlog"` on `/api/plans/discover`
-- [ ] A-013 R5: Go CLI tests in `app/backend/cmd/xk/plan_test.go` verify `xk plan list --mine`, `--lead`, `--host`, and `TestSkillTopicCommandsResolve`
-- [ ] A-014 R6, R7: Frontend Vitest suites (`plan-filters.test.ts`, `plan-filter-popover.test.tsx`, `plans-section.test.tsx`, `link-plan-dialog.test.tsx`, `palette/plan.test.ts`) and Playwright e2e (`plans-filters.spec.ts`, `plans-link-filter.spec.ts`) pass cleanly across desktop and mobile
+- [x] A-011 R1, R2: Go unit tests in `app/backend/internal/linear/` verify `lead` parsing, `orderBy: updatedAt` GraphQL queries, and cached viewer resolution across multi-account and legacy partitions — *`just test-backend ./internal/linear/...` passed*
+- [x] A-012 R3, R4: Go API tests in `app/backend/api/plans_test.go` verify `local_host`/`known_hosts`/`lead.is_me`/`owner_host` on `/api/plans` and tokenized `?q=grid+discussion` matching `"Grid · Discussion backlog"` on `/api/plans/discover` — *`just test-backend -run 'TestPlan|TestSkillTopicCommandsResolve' ./api/...` passed*
+- [x] A-013 R5: Go CLI tests in `app/backend/cmd/xk/plan_test.go` verify `xk plan list --mine`, `--lead`, `--host`, and `TestSkillTopicCommandsResolve` — *`just test-backend -run 'TestPlan|TestSkillTopicCommandsResolve' ./cmd/xk/...` passed*
+- [x] A-014 R6, R7: Frontend Vitest suites (`plan-filters.test.ts`, `plan-filter-popover.test.tsx`, `plans-section.test.tsx`, `link-plan-dialog.test.tsx`, `palette/plan.test.ts`) and Playwright e2e (`plans-filters.spec.ts`, `plans-link-filter.spec.ts`) pass cleanly across desktop and mobile — *Vitest 41/41 and Playwright e2e 6/6 passed*
 
 ### Edge Cases & Error Handling
 
-- [ ] A-015 R2, R3: If `Client.Viewer(ctx)` fails or is rate-limited on a legacy account, `/api/plans` and `/api/plans/discover` still succeed with `200` and degrade `is_me` to `false` without breaking plan listing
-- [ ] A-016 R6, R7: Corrupt or missing `localStorage` under `hexokit-plan-filters-v1` falls back safely to `DEFAULT_PLAN_FILTER` (`Mine`), clicking `▽` does not toggle `PLANS` panel collapse, and `PlanFilterPopover` stays inside viewport bounds on 375px mobile
+- [x] A-015 R2, R3: If `Client.Viewer(ctx)` fails or is rate-limited on a legacy account, `/api/plans` and `/api/plans/discover` still succeed with `200` and degrade `is_me` to `false` without breaking plan listing — *verified via `TestPlanList_ViewerFailureDegradesIsMe` and `TestHostCache_ResolveViewer_SingleflightCachesAndHonorsPause`*
+- [x] A-016 R6, R7: Corrupt or missing `localStorage` under `hexokit-plan-filters-v1` falls back safely to `DEFAULT_PLAN_FILTER` (`Mine`), clicking `▽` does not toggle `PLANS` panel collapse, and `PlanFilterPopover` stays inside viewport bounds on 375px mobile — *verified via Vitest and Playwright mobile (375x812) e2e*
 
 ### Code Quality
 
-- [ ] A-017 Pattern consistency: New Go and TypeScript code follows surrounding naming, error handling, `Control`/`FilterIcon`/`useAnchoredPopoverPos` conventions, and avoids god functions (>50 lines without clear reason)
-- [ ] A-018 No unnecessary duplication: Tokenized search, viewer lookup, and host-swatch helpers are shared cleanly with zero unused symbols or duplicated logic
-- [ ] A-019 Constitution V & IX compliance: All new UI filter actions are registered in `Cmd+K`; all HTTP endpoints respect GET/POST uniformity
-- [ ] A-020 Test Intent Comments & Fast Feedback: Playwright e2e spec carries required file-header and per-`test()` JSDoc intent comments (`Proves:` / `Steps:`), and all checks run through `just` recipes
+- [x] A-017 Pattern consistency: New Go and TypeScript code follows surrounding naming, error handling, `Control`/`FilterIcon`/`useAnchoredPopoverPos` conventions, and avoids god functions (>50 lines without clear reason) — *`just lint` (0 issues) and `just check` passed; `filterAndEnrichPlanListRows` split cleanly*
+- [x] A-018 No unnecessary duplication: Tokenized search, viewer lookup, and host-swatch helpers are shared cleanly with zero unused symbols or duplicated logic — *consolidated onto `ProjectLead.MatchesViewer`, `MultiHostCache.ResolveViewerForProject`, `planDaemonPath`, `matchesSearchTokens`, and `resolveShellHostSwatch`*
+- [x] A-019 Constitution V & IX compliance: All new UI filter actions are registered in `Cmd+K`; all HTTP endpoints respect GET/POST uniformity — *verified in `lib/palette/plan.ts`, `use-global-palette-actions.ts`, and `api/plans_view.go`*
+- [x] A-020 Test Intent Comments & Fast Feedback: Playwright e2e spec carries required file-header and per-`test()` JSDoc intent comments (`Proves:` / `Steps:`), and all checks run through `just` recipes — *verified in `app/frontend/tests/e2e/plans-filters.spec.ts`*
 
 ### Security
 
-- [ ] A-021 R1, R3, R4: GraphQL queries remain strictly parameterized (no interpolation of user input), viewer metadata never leaks credentials/tokens, and query params (`q`, `account`) are sanitized/validated
+- [x] A-021 R1, R3, R4: GraphQL queries remain strictly parameterized (no interpolation of user input), viewer metadata never leaks credentials/tokens, and query params (`q`, `account`) are sanitized/validated — *verified in `client.go`, `plans_view.go`, `plans.go`, and `cmd/xk/plan.go`*
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 

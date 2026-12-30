@@ -201,7 +201,6 @@ async function mockPlanFiltersRig(page: Page) {
     route.fulfill({
       json: {
         configured: true,
-        env_override: false,
         oauth_client_id_configured: false,
         accounts: [
           { org_slug: "shllai", org_name: "shll.ai", auth_kind: "api_key", source: "accounts", removable: true },
@@ -254,9 +253,9 @@ test.describe("Plans A+C filter system & tokenized Link Plan — Desktop (1280x8
    *    `host: aws-01`.
    * 3. Click `aws-01` in the preset bar to compose `Mine` + `This host`,
    *    narrowing to `1/4` (`My AWS1 Plan`).
-   * 4. Click `▽` (`sidebar-plans-filter-btn`), check `Priya`, verify the
-   *    indicator dot, `Priya ×` chip, and `2/4` count (`My AWS1 Plan` + `Priya`
-   *    still filtered by `aws-01` host; uncheck `aws-01` to see `3/4`).
+   * 4. Click `▽` (`sidebar-plans-filter-btn`), uncheck `aws-01` (`$self`)
+   *    and check `Priya`, then verify the indicator dot, `Priya ×` chip, and
+   *    `3/4` count (`My AWS1 Plan`, `My AWS2 Plan`, and `Priya Bound Plan`).
    * 5. Remove `Priya ×` chip, then click `All` (`sidebar-plans-preset-all`),
    *    reload the page, and verify `All` persists (`4` total plans shown).
    */
