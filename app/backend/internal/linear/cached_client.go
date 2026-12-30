@@ -37,16 +37,6 @@ func (c *CachedClient) GetTeamSchema(ctx context.Context, teamID string) (TeamSc
 	return c.cache.GetTeamSchema(ctx, teamID)
 }
 
-// ListProjects serves the cached Linear project list.
-func (c *CachedClient) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
-	return c.cache.ListProjects(ctx)
-}
-
-// ListProjectsByLabel serves the cached label-filtered Linear project list.
-func (c *CachedClient) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
-	return c.cache.ListProjectsByLabel(ctx, label)
-}
-
 func (c *CachedClient) GetIssue(ctx context.Context, keyOrID string) (Issue, error) {
 	return c.writer.GetIssue(ctx, keyOrID)
 }

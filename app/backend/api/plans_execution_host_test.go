@@ -36,6 +36,7 @@ const (
 type sharedMultiPlanLinear struct {
 	mu       sync.Mutex
 	projects map[string]*linear.Project
+	labels   map[string][]string
 	issues   map[string][]*linear.Issue
 	byKey    map[string]*linear.Issue
 	schema   linear.TeamSchema
@@ -45,6 +46,7 @@ type sharedMultiPlanLinear struct {
 func newSharedMultiPlanLinear() *sharedMultiPlanLinear {
 	s := &sharedMultiPlanLinear{
 		projects: map[string]*linear.Project{},
+		labels:   map[string][]string{},
 		issues:   map[string][]*linear.Issue{},
 		byKey:    map[string]*linear.Issue{},
 		now:      time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
@@ -168,10 +170,77 @@ func (s *sharedMultiPlanLinear) ListProjects(context.Context) ([]linear.ProjectS
 			SlugID:    p.SlugID,
 			State:     p.State,
 			URL:       p.URL,
+			Labels:    slices.Clone(s.labels[p.SlugID]),
 			UpdatedAt: s.now,
 		})
 	}
 	return out, nil
+}
+
+func (s *sharedMultiPlanLinear) ListProjectsByLabel(_ context.Context, label string) ([]linear.ProjectSummary, error) {
+	want := strings.TrimSpace(label)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]linear.ProjectSummary, 0, len(s.projects))
+	for _, p := range s.projects {
+		sum := linear.ProjectSummary{
+			ID:        p.ID,
+			Name:      p.Name,
+			SlugID:    p.SlugID,
+			State:     p.State,
+			URL:       p.URL,
+			Labels:    slices.Clone(s.labels[p.SlugID]),
+			UpdatedAt: s.now,
+		}
+		if sum.HasLabel(want) {
+			out = append(out, sum)
+		}
+	}
+	return out, nil
+}
+
+func (s *sharedMultiPlanLinear) AddProjectLabel(_ context.Context, projectIDOrSlug, labelName, _ string) (linear.Project, bool, error) {
+	want := strings.TrimSpace(labelName)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.findProjectLocked(projectIDOrSlug)
+	if !ok {
+		return linear.Project{}, false, linear.ErrProjectNotFound
+	}
+	for _, l := range s.labels[p.SlugID] {
+		if strings.EqualFold(l, want) {
+			return *p, false, nil
+		}
+	}
+	s.labels[p.SlugID] = append(s.labels[p.SlugID], want)
+	s.now = s.now.Add(time.Second)
+	return *p, true, nil
+}
+
+func (s *sharedMultiPlanLinear) RemoveProjectLabel(_ context.Context, projectIDOrSlug, labelName string) (linear.Project, bool, error) {
+	want := strings.TrimSpace(labelName)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.findProjectLocked(projectIDOrSlug)
+	if !ok {
+		return linear.Project{}, false, linear.ErrProjectNotFound
+	}
+	cur := s.labels[p.SlugID]
+	kept := make([]string, 0, len(cur))
+	removed := false
+	for _, l := range cur {
+		if strings.EqualFold(l, want) {
+			removed = true
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if !removed {
+		return *p, false, nil
+	}
+	s.labels[p.SlugID] = kept
+	s.now = s.now.Add(time.Second)
+	return *p, true, nil
 }
 
 func (s *sharedMultiPlanLinear) GetProject(_ context.Context, idOrSlug string) (linear.Project, error) {
@@ -387,6 +456,34 @@ func (c *scopedLinearClient) hidden(idOrSlug string) bool {
 
 func (c *scopedLinearClient) ListProjects(ctx context.Context) ([]linear.ProjectSummary, error) {
 	return c.shared.ListProjects(ctx)
+}
+
+func (c *scopedLinearClient) ListProjectsByLabel(ctx context.Context, label string) ([]linear.ProjectSummary, error) {
+	all, err := c.shared.ListProjectsByLabel(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]linear.ProjectSummary, 0, len(all))
+	for _, p := range all {
+		if !c.hidden(p.SlugID) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (c *scopedLinearClient) AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (linear.Project, bool, error) {
+	if c.hidden(projectIDOrSlug) {
+		return linear.Project{}, false, linear.ErrProjectNotFound
+	}
+	return c.shared.AddProjectLabel(ctx, projectIDOrSlug, labelName, color)
+}
+
+func (c *scopedLinearClient) RemoveProjectLabel(ctx context.Context, projectIDOrSlug, labelName string) (linear.Project, bool, error) {
+	if c.hidden(projectIDOrSlug) {
+		return linear.Project{}, false, linear.ErrProjectNotFound
+	}
+	return c.shared.RemoveProjectLabel(ctx, projectIDOrSlug, labelName)
 }
 
 func (c *scopedLinearClient) GetProject(ctx context.Context, idOrSlug string) (linear.Project, error) {

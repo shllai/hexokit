@@ -46,8 +46,6 @@ type RouterClient interface {
 	UpdateProjectContent(ctx context.Context, projectID, content string) error
 	EnsureTeamSchema(ctx context.Context, teamID string) (SchemaInitResult, error)
 	EnsurePlanSchema(ctx context.Context, teamID string) (SchemaInitResult, error)
-	ListProjectLabels(ctx context.Context) ([]ProjectLabel, error)
-	EnsureProjectLabel(ctx context.Context, name, color string) (ProjectLabel, bool, error)
 	AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (Project, bool, error)
 	RemoveProjectLabel(ctx context.Context, projectIDOrSlug, labelName string) (Project, bool, error)
 }
@@ -1008,14 +1006,6 @@ func (c *RoutedAccountClient) EnsureTeamSchema(ctx context.Context, teamID strin
 
 func (c *RoutedAccountClient) EnsurePlanSchema(ctx context.Context, teamID string) (SchemaInitResult, error) {
 	return c.raw.EnsurePlanSchema(ctx, teamID)
-}
-
-func (c *RoutedAccountClient) ListProjectLabels(ctx context.Context) ([]ProjectLabel, error) {
-	return c.raw.ListProjectLabels(ctx)
-}
-
-func (c *RoutedAccountClient) EnsureProjectLabel(ctx context.Context, name, color string) (ProjectLabel, bool, error) {
-	return c.raw.EnsureProjectLabel(ctx, name, color)
 }
 
 func (c *RoutedAccountClient) AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (Project, bool, error) {

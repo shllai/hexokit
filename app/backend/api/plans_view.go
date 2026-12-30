@@ -263,30 +263,58 @@ func isTerminalProjectState(state string) bool {
 	}
 }
 
-func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool, explicitOrg string) {
-	var projects []linear.ProjectSummary
-	if s.useMultiAccountLinear() {
-		router, err := s.linearRouter()
+func (s *Server) listCachedProjects(ctx context.Context, explicitOrg, label string) ([]linear.ProjectSummary, error) {
+	if !s.useMultiAccountLinear() {
+		if label != "" {
+			return s.planCache().ListProjectsByLabel(ctx, label)
+		}
+		return s.planCache().ListProjects(ctx)
+	}
+	router, err := s.linearRouter()
+	if err != nil {
+		return nil, err
+	}
+	if explicitOrg != "" {
+		hc, cerr := router.CacheFor(explicitOrg)
+		if cerr != nil {
+			return nil, cerr
+		}
+		var projects []linear.ProjectSummary
+		if label != "" {
+			projects, err = hc.ListProjectsByLabel(ctx, label)
+		} else {
+			projects, err = hc.ListProjects(ctx)
+		}
 		if err != nil {
-			s.logger.Warn("unbound plans unavailable", "err", err)
-			return
+			return nil, err
 		}
-		res, err := router.ListProjectsByLabelAll(ctx, linear.PlanProjectLabel)
-		for acct, aerr := range res.Errors {
-			s.logger.Warn("unbound plans account failed", "account", acct, "err", aerr)
+		for i := range projects {
+			oSlug, oName := s.planOrgInfo(explicitOrg, projects[i].URL)
+			projects[i].OrgSlug = cmp.Or(projects[i].OrgSlug, oSlug)
+			projects[i].OrgName = cmp.Or(projects[i].OrgName, oName)
 		}
-		if err != nil {
-			s.logger.Warn("unbound plans unavailable", "err", err)
-			return
-		}
-		projects = res.Projects
+		return projects, nil
+	}
+	var res linear.ListProjectsAllResult
+	if label != "" {
+		res, err = router.ListProjectsByLabelAll(ctx, label)
 	} else {
-		var err error
-		projects, err = s.planCache().ListProjectsByLabel(ctx, linear.PlanProjectLabel)
-		if err != nil {
-			s.logger.Warn("unbound plans unavailable", "err", err)
-			return
-		}
+		res, err = router.ListProjectsAll(ctx)
+	}
+	for acct, aerr := range res.Errors {
+		s.logger.Warn("plan list account failed", "account", acct, "err", aerr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return res.Projects, nil
+}
+
+func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool, explicitOrg string) {
+	projects, err := s.listCachedProjects(ctx, explicitOrg, linear.PlanProjectLabel)
+	if err != nil {
+		s.logger.Warn("unbound plans unavailable", "err", err)
+		return
 	}
 	var candidates []linear.ProjectSummary
 	for _, p := range projects {
@@ -441,46 +469,10 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var projects []linear.ProjectSummary
-	if s.useMultiAccountLinear() {
-		router, rerr := s.linearRouter()
-		if rerr != nil {
-			s.writePlanError(w, rerr)
-			return
-		}
-		if explicitOrg != "" {
-			hc, cerr := router.CacheFor(explicitOrg)
-			if cerr != nil {
-				s.writePlanError(w, cerr)
-				return
-			}
-			projects, err = hc.ListProjects(ctx)
-			if err != nil {
-				s.writePlanError(w, err)
-				return
-			}
-			for i := range projects {
-				oSlug, oName := s.planOrgInfo(explicitOrg, projects[i].URL)
-				projects[i].OrgSlug = cmp.Or(projects[i].OrgSlug, oSlug)
-				projects[i].OrgName = cmp.Or(projects[i].OrgName, oName)
-			}
-		} else {
-			res, lerr := router.ListProjectsAll(ctx)
-			for acct, aerr := range res.Errors {
-				s.logger.Warn("discover plans account failed", "account", acct, "err", aerr)
-			}
-			if lerr != nil {
-				s.writePlanError(w, lerr)
-				return
-			}
-			projects = res.Projects
-		}
-	} else {
-		projects, err = s.planCache().ListProjects(ctx)
-		if err != nil {
-			s.writePlanError(w, err)
-			return
-		}
+	projects, err := s.listCachedProjects(ctx, explicitOrg, "")
+	if err != nil {
+		s.writePlanError(w, err)
+		return
 	}
 
 	rows := []planDiscoverRow{}

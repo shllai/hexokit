@@ -507,34 +507,17 @@ func decodePlanBody(w http.ResponseWriter, r *http.Request, dst any, optional bo
 }
 
 // decodePlanBodyStrict reads a size-bounded JSON object strictly, rejecting
-// unknown fields and trailing data.
-func decodePlanBodyStrict(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPlanBodyBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
-		return false
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "Invalid JSON body: unexpected trailing data")
-		return false
-	}
-	return true
-}
-
-// decodePlanBodyStrictOptional reads an optional size-bounded JSON object
-// strictly: an empty body is accepted as zero value, while any non-empty body
-// rejects unknown fields and trailing data.
-func decodePlanBodyStrictOptional(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if r.Body == nil {
+// unknown fields and trailing data. When optional is true, an empty body is
+// accepted as the zero value.
+func decodePlanBodyStrict(w http.ResponseWriter, r *http.Request, dst any, optional bool) bool {
+	if optional && r.Body == nil {
 		return true
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxPlanBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		if errors.Is(err, io.EOF) {
+		if optional && errors.Is(err, io.EOF) {
 			return true
 		}
 		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
@@ -1142,7 +1125,7 @@ func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var patch linear.PolicyPatch
-	if !decodePlanBodyStrict(w, r, &patch) {
+	if !decodePlanBodyStrict(w, r, &patch, false) {
 		return
 	}
 	if err := patch.Validate(); err != nil {
@@ -1217,7 +1200,7 @@ func (s *Server) handlePlanLabelMutation(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	var body planLinkBody
-	if !decodePlanBodyStrictOptional(w, r, &body) {
+	if !decodePlanBodyStrict(w, r, &body, true) {
 		return
 	}
 	if bodyAcct := strings.ToLower(strings.TrimSpace(body.Account)); bodyAcct != "" {

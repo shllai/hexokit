@@ -19,6 +19,89 @@ export function LinkPlanDialog({ open, onClose, multiOrg }: LinkPlanDialogProps)
   return <LinkPlanDialogBody onClose={onClose} multiOrg={multiOrg} />;
 }
 
+function LinkPlanRow({
+  project,
+  showOrgBadge,
+  isHighlighted,
+  isInFlight,
+  disabled,
+  onHighlight,
+  onSelect,
+}: {
+  project: PlanDiscoverRow;
+  showOrgBadge: boolean;
+  isHighlighted: boolean;
+  isInFlight: boolean;
+  disabled: boolean;
+  onHighlight: () => void;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={isHighlighted}
+      disabled={disabled}
+      data-testid={`link-plan-row-${project.slug_id}`}
+      onMouseEnter={onHighlight}
+      onClick={onSelect}
+      className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left transition-colors min-h-[36px] coarse:min-h-[44px] ${
+        project.linked
+          ? "border-border/60 bg-bg-inset/60 text-text-secondary cursor-default"
+          : isHighlighted
+            ? "border-accent-green/60 bg-bg-chrome-raised text-text-primary cursor-pointer"
+            : "border-border bg-bg-card/40 text-text-primary hover:border-accent-green/60 hover:bg-bg-chrome-raised cursor-pointer"
+      } ${isInFlight ? "opacity-60" : ""}`}
+    >
+      <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="truncate text-xs font-medium text-text-primary">
+            {project.name}
+          </span>
+          {showOrgBadge && project.org_slug && (
+            <span
+              data-testid={`link-plan-org-${project.slug_id}`}
+              className="shrink-0 rounded border border-border/80 bg-bg-inset px-1 py-px text-[9.5px] leading-tight text-text-secondary"
+            >
+              {project.org_slug}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 text-[10px] text-text-secondary truncate">
+          <span>{project.state}</span>
+          <span>·</span>
+          <span>{project.slug_id}</span>
+          {project.bound_workspaces && project.bound_workspaces.length > 0 && (
+            <>
+              <span>·</span>
+              <span className="truncate">
+                bound: {project.bound_workspaces.join(", ")}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+
+      <span className="shrink-0 text-[11px] font-medium">
+        {project.linked ? (
+          <span
+            data-testid={`link-plan-linked-${project.slug_id}`}
+            className="inline-flex items-center gap-1 rounded border border-accent-green/40 bg-accent-green/10 px-1.5 py-0.5 text-[10px] text-accent-green"
+          >
+            Linked ✓
+          </span>
+        ) : isInFlight ? (
+          <span className="text-[10px] text-text-secondary">Linking…</span>
+        ) : (
+          <span className="rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[10px] text-text-primary">
+            + Link
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 function LinkPlanDialogBody({
   onClose,
   multiOrg,
@@ -34,21 +117,34 @@ function LinkPlanDialogBody({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [linkingKey, setLinkingKey] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetchDiscoverPlans();
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setConfigured(res.configured);
       setProjects(res.projects);
     } catch (err: unknown) {
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setError(
         err instanceof Error && err.message ? err.message : "Failed to load Linear projects",
       );
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -90,6 +186,7 @@ function LinkPlanDialogBody({
           project.slug_id,
           project.org_slug ? { account: project.org_slug } : undefined,
         );
+        if (!mountedRef.current) return;
         setProjects((prev) =>
           prev.map((p) =>
             p.slug_id === project.slug_id &&
@@ -100,12 +197,15 @@ function LinkPlanDialogBody({
         );
         toast?.addToast(`Linked ${res.name || project.name || project.slug_id}`, "info");
       } catch (err: unknown) {
+        if (!mountedRef.current) return;
         toast?.addToast(
           err instanceof Error && err.message ? err.message : "Failed to link Linear project",
           "error",
         );
       } finally {
-        setLinkingKey(null);
+        if (mountedRef.current) {
+          setLinkingKey(null);
+        }
       }
     },
     [linkingKey, toast],
@@ -142,7 +242,6 @@ function LinkPlanDialogBody({
       <div data-testid="link-plan-dialog" className="flex flex-col gap-2 font-mono">
         <div className="flex items-center gap-1.5">
           <input
-            ref={inputRef}
             type="text"
             autoFocus
             value={query}
@@ -213,74 +312,17 @@ function LinkPlanDialogBody({
             configured &&
             filtered.map((project, idx) => {
               const rowKey = `${project.org_slug ?? ""}:${project.slug_id}`;
-              const isHighlighted = idx === clampedIndex;
-              const isInFlight = linkingKey === rowKey;
-              const disabled = project.linked || linkingKey !== null;
-
               return (
-                <button
+                <LinkPlanRow
                   key={rowKey}
-                  type="button"
-                  role="option"
-                  aria-selected={isHighlighted}
-                  disabled={disabled}
-                  data-testid={`link-plan-row-${project.slug_id}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => void handleLink(project)}
-                  className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left transition-colors min-h-[36px] coarse:min-h-[44px] ${
-                    project.linked
-                      ? "border-border/60 bg-bg-inset/60 text-text-secondary cursor-default"
-                      : isHighlighted
-                        ? "border-accent-green/60 bg-bg-chrome-raised text-text-primary cursor-pointer"
-                        : "border-border bg-bg-card/40 text-text-primary hover:border-accent-green/60 hover:bg-bg-chrome-raised cursor-pointer"
-                  } ${isInFlight ? "opacity-60" : ""}`}
-                >
-                  <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="truncate text-xs font-medium text-text-primary">
-                        {project.name}
-                      </span>
-                      {showOrgBadges && project.org_slug && (
-                        <span
-                          data-testid={`link-plan-org-${project.slug_id}`}
-                          className="shrink-0 rounded border border-border/80 bg-bg-inset px-1 py-px text-[9.5px] leading-tight text-text-secondary"
-                        >
-                          {project.org_slug}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 text-[10px] text-text-secondary truncate">
-                      <span>{project.state}</span>
-                      <span>·</span>
-                      <span>{project.slug_id}</span>
-                      {project.bound_workspaces && project.bound_workspaces.length > 0 && (
-                        <>
-                          <span>·</span>
-                          <span className="truncate">
-                            bound: {project.bound_workspaces.join(", ")}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  <span className="shrink-0 text-[11px] font-medium">
-                    {project.linked ? (
-                      <span
-                        data-testid={`link-plan-linked-${project.slug_id}`}
-                        className="inline-flex items-center gap-1 rounded border border-accent-green/40 bg-accent-green/10 px-1.5 py-0.5 text-[10px] text-accent-green"
-                      >
-                        Linked ✓
-                      </span>
-                    ) : isInFlight ? (
-                      <span className="text-[10px] text-text-secondary">Linking…</span>
-                    ) : (
-                      <span className="rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[10px] text-text-primary">
-                        + Link
-                      </span>
-                    )}
-                  </span>
-                </button>
+                  project={project}
+                  showOrgBadge={showOrgBadges}
+                  isHighlighted={idx === clampedIndex}
+                  isInFlight={linkingKey === rowKey}
+                  disabled={project.linked || linkingKey !== null}
+                  onHighlight={() => setActiveIndex(idx)}
+                  onSelect={() => void handleLink(project)}
+                />
               );
             })}
         </div>

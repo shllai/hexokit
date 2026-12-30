@@ -488,24 +488,33 @@ type rawProjectWithLabels struct {
 }
 
 func (c *Client) getProjectWithLabels(ctx context.Context, idOrSlug string) (Project, []ProjectLabel, error) {
+	return c.lookupProject(ctx, idOrSlug, true)
+}
+
+func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels bool) (Project, []ProjectLabel, error) {
 	ref := ExtractProjectSlug(idOrSlug)
 	if ref == "" {
 		return Project{}, nil, errors.New("project id or slug is required")
 	}
+
+	fields := `id name slugId state status { id name type } description content url updatedAt
+				teams(first: 5) { nodes { id key name } }`
+	if withLabels {
+		fields += "\n\t\t\t\tlabels(first: 50) { nodes { id name } }"
+	}
+
 	var data struct {
 		BySlug struct {
 			Nodes []rawProjectWithLabels `json:"nodes"`
 		} `json:"bySlug"`
 	}
-	const q = `query($ref: String!) {
+	q := fmt.Sprintf(`query($ref: String!) {
 		bySlug: projects(filter: { slugId: { eq: $ref } }, first: 1) {
 			nodes {
-				id name slugId state status { id name type } description content url updatedAt
-				teams(first: 5) { nodes { id key name } }
-				labels(first: 50) { nodes { id name } }
+				%s
 			}
 		}
-	}`
+	}`, fields)
 	if err := c.do(ctx, q, map[string]any{"ref": ref}, &data); err != nil {
 		return Project{}, nil, err
 	}
@@ -514,17 +523,18 @@ func (c *Client) getProjectWithLabels(ctx context.Context, idOrSlug string) (Pro
 		return n.toProject(), n.Labels.Nodes, nil
 	}
 
+	// Fallback: direct UUID lookup when ref is a project ID.
 	var byID struct {
 		Project *rawProjectWithLabels `json:"project"`
 	}
-	const qID = `query($id: String!) {
+	qID := fmt.Sprintf(`query($id: String!) {
 		project(id: $id) {
-			id name slugId state status { id name type } description content url updatedAt
-			teams(first: 5) { nodes { id key name } }
-			labels(first: 50) { nodes { id name } }
+			%s
 		}
-	}`
+	}`, fields)
 	if err := c.do(ctx, qID, map[string]any{"id": ref}, &byID); err != nil {
+		// Linear reports an unknown id as a GraphQL error naming it not found;
+		// anything else is a failure to ask.
 		if strings.Contains(strings.ToLower(err.Error()), "not found") {
 			return Project{}, nil, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
 		}
@@ -634,56 +644,8 @@ func (c *Client) updateProjectLabelIDs(ctx context.Context, projectID string, la
 
 // GetProject resolves a Linear Project by slugId, UUID, or Linear project URL.
 func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, error) {
-	ref := ExtractProjectSlug(idOrSlug)
-	if ref == "" {
-		return Project{}, errors.New("project id or slug is required")
-	}
-
-	var data struct {
-		BySlug struct {
-			Nodes []rawProject `json:"nodes"`
-		} `json:"bySlug"`
-		ByID struct {
-			Nodes []rawProject `json:"nodes"`
-		} `json:"byId"`
-	}
-	const q = `query($ref: String!) {
-		bySlug: projects(filter: { slugId: { eq: $ref } }, first: 1) {
-			nodes {
-				id name slugId state status { id name type } description content url updatedAt
-				teams(first: 5) { nodes { id key name } }
-			}
-		}
-	}`
-	if err := c.do(ctx, q, map[string]any{"ref": ref}, &data); err != nil {
-		return Project{}, err
-	}
-	if len(data.BySlug.Nodes) > 0 {
-		return data.BySlug.Nodes[0].toProject(), nil
-	}
-
-	// Fallback: direct UUID lookup when ref is a project ID.
-	var byID struct {
-		Project *rawProject `json:"project"`
-	}
-	const qID = `query($id: String!) {
-		project(id: $id) {
-			id name slugId state status { id name type } description content url updatedAt
-			teams(first: 5) { nodes { id key name } }
-		}
-	}`
-	if err := c.do(ctx, qID, map[string]any{"id": ref}, &byID); err != nil {
-		// Linear reports an unknown id as a GraphQL error naming it not found;
-		// anything else is a failure to ask.
-		if strings.Contains(strings.ToLower(err.Error()), "not found") {
-			return Project{}, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
-		}
-		return Project{}, fmt.Errorf("look up project %q: %w", idOrSlug, err)
-	}
-	if byID.Project == nil || byID.Project.ID == "" {
-		return Project{}, fmt.Errorf("project %q: %w", idOrSlug, ErrProjectNotFound)
-	}
-	return byID.Project.toProject(), nil
+	p, _, err := c.lookupProject(ctx, idOrSlug, false)
+	return p, err
 }
 
 type rawProjectStatus struct {
