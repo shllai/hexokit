@@ -256,6 +256,31 @@ describe("LinearAuthSettingsCard", () => {
       expect(registry.commits).toContainEqual(["linear.oauth_redirect_uri", "https://auth.corp.example/linear/cb"]);
     });
     expect(await screen.findByTestId("linear-custom-oauth-badge")).toHaveTextContent("Custom app");
+
+    // Clear Custom OAuth app overrides back to null -> resets to built-in HexoKit app.
+    fireEvent.click(screen.getByTestId("linear-oauth-custom-toggle"));
+    fireEvent.change(screen.getByTestId("linear-oauth-client-id-input"), { target: { value: "" } });
+    fireEvent.change(screen.getByTestId("linear-oauth-redirect-uri-input"), { target: { value: "" } });
+    apiMocks.getLinearAuthStatus.mockResolvedValueOnce(
+      makeStatus({
+        configured: true,
+        using_default_oauth_app: true,
+        oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
+        accounts: [makeAccount({ org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth" })],
+      }),
+    );
+    fireEvent.click(screen.getByTestId("linear-oauth-custom-save"));
+
+    await waitFor(() => {
+      expect(registry.commits).toContainEqual(["linear.oauth_client_id", null]);
+      expect(registry.commits).toContainEqual(["linear.oauth_redirect_uri", null]);
+    });
+    expect(screen.getByTestId("linear-auth-notice")).toHaveTextContent(
+      "Reset Linear OAuth to built-in HexoKit app.",
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("linear-custom-oauth-badge")).not.toBeInTheDocument(),
+    );
   });
 
   it("completes OAuth via same-origin popup postMessage, ignores cross-origin messages, surfaces popup errors, and identifies same-org reconnect", async () => {

@@ -199,41 +199,28 @@ func (s *Server) resolveLinearOAuthClientID(override string) (clientID string, u
 }
 
 func (s *Server) resolveLinearOAuthRedirectURI(override string) (string, error) {
-	if v := strings.TrimSpace(override); v != "" {
-		u, err := linear.ValidateOAuthRedirectURI(v)
-		if err != nil {
-			return "", err
-		}
-		return u.String(), nil
+	raw := strings.TrimSpace(override)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI))
 	}
-	if v := strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI)); v != "" {
-		u, err := linear.ValidateOAuthRedirectURI(v)
-		if err != nil {
-			return "", err
+	if raw == "" {
+		s.plans.accountStoreMu.Lock()
+		fn := s.plans.oauthRedirectURIFn
+		s.plans.accountStoreMu.Unlock()
+		if fn != nil {
+			raw = strings.TrimSpace(fn())
+		} else {
+			raw = strings.TrimSpace(settings.Load().LinearOAuthRedirectURI)
 		}
-		return u.String(), nil
 	}
-	s.plans.accountStoreMu.Lock()
-	fn := s.plans.oauthRedirectURIFn
-	s.plans.accountStoreMu.Unlock()
-	if fn != nil {
-		if v := strings.TrimSpace(fn()); v != "" {
-			u, err := linear.ValidateOAuthRedirectURI(v)
-			if err != nil {
-				return "", err
-			}
-			return u.String(), nil
-		}
+	if raw == "" {
 		return linear.DefaultOAuthRedirectURI, nil
 	}
-	if v := strings.TrimSpace(settings.Load().LinearOAuthRedirectURI); v != "" {
-		u, err := linear.ValidateOAuthRedirectURI(v)
-		if err != nil {
-			return "", err
-		}
-		return u.String(), nil
+	u, err := linear.ValidateOAuthRedirectURI(raw)
+	if err != nil {
+		return "", err
 	}
-	return linear.DefaultOAuthRedirectURI, nil
+	return u.String(), nil
 }
 
 func (s *Server) buildLinearAuthStatus(ctx context.Context) (linearAuthStatusResponse, error) {

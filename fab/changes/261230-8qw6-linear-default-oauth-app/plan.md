@@ -62,7 +62,7 @@
 ### CLI (`cmd/xk/plan.go`)
 
 #### R4: Zero-Config Copy-Paste `xk plan auth login`
-`xk plan auth login` SHALL resolve `client_id` with precedence `--client-id` > `LINEAR_OAUTH_CLIENT_ID` > `linear.oauth_client_id` > `linear.DefaultOAuthClientID`, and resolve `redirect_uri` with precedence `--redirect-uri` > `LINEAR_OAUTH_REDIRECT_URI` > `linear.oauth_redirect_uri` > (loopback `http://127.0.0.1:<port>/callback` when `--port > 0`, else `linear.DefaultOAuthRedirectURI`).
+`xk plan auth login` SHALL resolve `client_id` with precedence `--client-id` > `LINEAR_OAUTH_CLIENT_ID` > `linear.oauth_client_id` > `linear.DefaultOAuthClientID`, and resolve `redirect_uri` with precedence `--redirect-uri` > `--port` (loopback `http://127.0.0.1:<port>/callback` when `> 0`) > `LINEAR_OAUTH_REDIRECT_URI` > `linear.oauth_redirect_uri` > `linear.DefaultOAuthRedirectURI`.
 - When the resolved `redirect_uri` is non-loopback `https://` (the default `https://shll.ai/oauth/linear/callback/`), `xk plan auth login` SHALL run `RunOAuthPKCEManualLogin`, printing the authorize URL, attempting to open the browser locally only when `!noBrowser` and neither `SSH_CONNECTION` nor `SSH_TTY` is set, prompting for and reading the pasted callback URL or authorization code from `cmd.InOrStdin()`, verifying `state`, exchanging PKCE, discovering org via `Viewer`, and persisting `0600` into `linear-accounts.json`.
 - When `--port > 0` or an explicit loopback `--redirect-uri` is provided, `xk plan auth login` SHALL retain the loopback HTTP listener flow (`RunOAuthPKCELogin`).
 - Skill documentation (`docs/site/skill/plan.md` synced to `app/backend/cmd/xk/skill/plan.md`) and CLI demo (`app/backend/tests/demo/linear-rationing-oauth.demo`) SHALL reflect the updated default flow.
@@ -111,41 +111,48 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `DefaultOAuthClientID`, `DefaultOAuthRedirectURI`, `EnvOAuthRedirectURI`, `ValidateOAuthRedirectURI`, `ParseOAuthCallbackInput`, and `RunOAuthPKCEManualLogin` are implemented and covered by unit tests
-- [ ] A-002 R2: `linear.oauth_redirect_uri` is registered in `internal/settings`, serialized/parsed/validated cleanly, and exposed on `/api/settings`
-- [ ] A-003 R3: `GET /api/linear/auth/status` returns `oauth_client_id_configured`, `using_default_oauth_app`, and `oauth_redirect_uri`; `POST /api/linear/auth/oauth/start` resolves defaults and overrides in exact precedence order
-- [ ] A-004 R4: `xk plan auth login` defaults to `DefaultOAuthClientID` + `https://shll.ai/oauth/linear/callback/` stdin-paste login, skips browser launch under SSH/`--no-browser`, and retains loopback mode when `--port > 0` or loopback `--redirect-uri` is passed
-- [ ] A-005 R5: `LinearAuthSettingsCard` renders an immediately usable Connect button with zero setup, auto-focuses the 2-step paste-callback panel on click, and hides Client ID + Redirect URI overrides under a collapsed Custom OAuth app toggle
+- [x] A-001 R1: `DefaultOAuthClientID`, `DefaultOAuthRedirectURI`, `EnvOAuthRedirectURI`, `ValidateOAuthRedirectURI`, `ParseOAuthCallbackInput`, and `RunOAuthPKCEManualLogin` are implemented and covered by unit tests
+- [x] A-002 R2: `linear.oauth_redirect_uri` is registered in `internal/settings`, serialized/parsed/validated cleanly, and exposed on `/api/settings`
+- [x] A-003 R3: `GET /api/linear/auth/status` returns `oauth_client_id_configured`, `using_default_oauth_app`, and `oauth_redirect_uri`; `POST /api/linear/auth/oauth/start` resolves defaults and overrides in exact precedence order
+- [x] A-004 R4: `xk plan auth login` defaults to `DefaultOAuthClientID` + `https://shll.ai/oauth/linear/callback/` stdin-paste login, skips browser launch under SSH/`--no-browser`, and retains loopback mode when `--port > 0` or loopback `--redirect-uri` is passed
+- [x] A-005 R5: `LinearAuthSettingsCard` renders an immediately usable Connect button with zero setup, auto-focuses the 2-step paste-callback panel on click, and hides Client ID + Redirect URI overrides under a collapsed Custom OAuth app toggle
 
 ### Behavioral Correctness
 
-- [ ] A-006 R3: Custom `linear.oauth_client_id` / `linear.oauth_redirect_uri` (or env vars) override the compiled-in defaults and flip `using_default_oauth_app` to `false`
-- [ ] A-007 R4: `docs/site/skill/plan.md` and `app/backend/cmd/xk/skill/plan.md` are byte-identical (`scripts/sync-skill.sh --check` / skill tests pass)
+- [x] A-006 R3: Custom `linear.oauth_client_id` / `linear.oauth_redirect_uri` (or env vars) override the compiled-in defaults and flip `using_default_oauth_app` to `false`
+- [x] A-007 R4: `docs/site/skill/plan.md` and `app/backend/cmd/xk/skill/plan.md` are byte-identical (`scripts/sync-skill.sh --check` / skill tests pass)
 
 ### Scenario Coverage
 
-- [ ] A-008 R1: Unit tests exercise manual PKCE login end-to-end (pasted full callback URL, pasted raw code, mismatched `state`, OAuth `?error=`, and EOF/empty stdin)
-- [ ] A-009 R5: Frontend unit tests and Playwright E2E/demo verify zero-config OAuth start → paste callback URL → connected org account, plus Custom OAuth app override save/clear
+- [x] A-008 R1: Unit tests exercise manual PKCE login end-to-end (pasted full callback URL, pasted raw code, mismatched `state`, OAuth `?error=`, and EOF/empty stdin)
+- [x] A-009 R5: Frontend unit tests and Playwright E2E/demo verify zero-config OAuth start → paste callback URL → connected org account, plus Custom OAuth app override save/clear
 
 ### Edge Cases & Error Handling
 
-- [ ] A-010 R1: `ValidateOAuthRedirectURI` rejects non-loopback `http://`, embedded userinfo, query strings, fragments, whitespace/control chars, and values > 512 bytes across both `internal/settings` and `api/linear_auth.go`
-- [ ] A-011 R1: Error responses from token exchange, manual login, and `/api/linear/auth/oauth/complete` redact PKCE verifiers, authorization codes, and OAuth tokens
+- [x] A-010 R1: `ValidateOAuthRedirectURI` rejects non-loopback `http://`, embedded userinfo, query strings, fragments, whitespace/control chars, and values > 512 bytes across both `internal/settings` and `api/linear_auth.go`
+- [x] A-011 R1: Error responses from token exchange, manual login, and `/api/linear/auth/oauth/complete` redact PKCE verifiers, authorization codes, and OAuth tokens
 
 ### Code Quality
 
-- [ ] A-012 Pattern consistency: New Go and TypeScript code follows surrounding conventions (`exec.CommandContext` not applicable here; no god functions; strict type narrowing; no comment narration)
-- [ ] A-013 No unnecessary duplication: Redirect-URI validation and callback-URL/code parsing are shared in `internal/linear` instead of duplicated across `settings`, `api`, and `cmd/xk`
-- [ ] A-014 Verification green: `just lint`, `just test-backend`, `just test-demo`, `just test-frontend`, and affected Playwright e2e tests pass
+- [x] A-012 Pattern consistency: New Go and TypeScript code follows surrounding conventions (`exec.CommandContext` not applicable here; no god functions; strict type narrowing; no comment narration)
+- [x] A-013 No unnecessary duplication: Redirect-URI validation and callback-URL/code parsing are shared in `internal/linear` instead of duplicated across `settings`, `api`, and `cmd/xk`
+- [x] A-014 Verification green: `just lint`, `just test-backend`, `just test-demo`, `just test-frontend`, and affected Playwright e2e tests pass
 
 ### Security
 
-- [ ] A-015 R1: Single-use CSRF `state` verification is enforced for pasted callback URLs in both `RunOAuthPKCEManualLogin` and `POST /api/linear/auth/oauth/complete`, and no `client_secret` is stored or transmitted anywhere
+- [x] A-015 R1: Single-use CSRF `state` verification is enforced for pasted callback URLs in both `RunOAuthPKCEManualLogin` and `POST /api/linear/auth/oauth/complete`, and no `client_secret` is stored or transmitted anywhere
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
+
+## Deletion Candidates
+
+- `app/backend/internal/linear/oauth.go:302-310` (`IsLoopbackRedirectURI`) — no longer has production callers now that `cmd/xk/plan.go:resolveLinearOAuthRedirectURI` checks `u.Scheme == "http"` on the `*url.URL` returned by `ValidateOAuthRedirectURI` (only unit-tested in `oauth_test.go:336,339`).
+- `app/backend/internal/linear/oauth.go:418-452` (`ValidateLoopbackRedirectURI`) — its URL/userinfo/query/fragment/host/port checks now duplicate `ValidateOAuthRedirectURI` + `isLoopbackHost` and can delegate to `ValidateOAuthRedirectURI` plus an `http`-scheme and bind-address check.
+- `app/frontend/src/components/settings-linear-auth.tsx:518-524` (`looksLikeURL` branch in `handleCompleteOAuth`) — redundant now that `POST /api/linear/auth/oauth/complete` routes `callback_url` through `linear.ParseOAuthCallbackInput`, which accepts URLs, raw query strings, and bare authorization codes uniformly.
+- `app/frontend/tests/e2e/linear-auth.spec.ts:227,314` (`oauthClientIDConfigured: true`) — redundant now that `mockLinearAuth` defaults `oauthClientIDConfigured` to `true` (only `oauthClientIDConfigured: false` in `--before` demo needs to be passed explicitly).
 
 ## Assumptions
 

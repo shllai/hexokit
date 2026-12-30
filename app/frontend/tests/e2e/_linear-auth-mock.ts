@@ -142,14 +142,18 @@ export async function mockLinearAuth(
     ],
   });
 
-  const buildStatus = (): LinearAuthStatus => ({
-    configured: stub.accounts.length > 0,
-    env_override: stub.accounts.some((a) => a.source === "env"),
-    oauth_client_id_configured: true,
-    using_default_oauth_app: !stub.oauthClientID,
-    oauth_redirect_uri: stub.oauthRedirectURI || DEFAULT_OAUTH_REDIRECT_URI,
-    accounts: stub.accounts,
-  });
+  const buildStatus = (): LinearAuthStatus => {
+    const clientIDConfigured =
+      options?.oauthClientIDConfigured === false ? Boolean(stub.oauthClientID) : true;
+    return {
+      configured: stub.accounts.length > 0,
+      env_override: stub.accounts.some((a) => a.source === "env"),
+      oauth_client_id_configured: clientIDConfigured,
+      using_default_oauth_app: options?.oauthClientIDConfigured !== false && !stub.oauthClientID,
+      oauth_redirect_uri: stub.oauthRedirectURI || DEFAULT_OAUTH_REDIRECT_URI,
+      accounts: stub.accounts,
+    };
+  };
 
   // Intercept /api/settings writes to linear.oauth_* so rig files stay untouched.
   await page.route("**/api/settings", async (route) => {
@@ -355,7 +359,17 @@ export async function mockLinearAuth(
     const clientID =
       (typeof body.client_id === "string" && body.client_id.trim()) ||
       stub.oauthClientID ||
-      DEFAULT_OAUTH_CLIENT_ID;
+      (options?.oauthClientIDConfigured === false ? "" : DEFAULT_OAUTH_CLIENT_ID);
+    if (!clientID) {
+      await route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: "Linear OAuth client_id is not configured (set LINEAR_OAUTH_CLIENT_ID or linear.oauth_client_id)",
+        }),
+      });
+      return;
+    }
     const state = `st_e2e_${stub.oauthStartCalls.length}`;
     const redirectURI =
       (typeof body.redirect_uri === "string" && body.redirect_uri.trim()) ||

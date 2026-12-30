@@ -512,6 +512,9 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 	if seenClientID != "org-linear-app" {
 		t.Fatalf("custom client_id = %q, want org-linear-app", seenClientID)
 	}
+	if _, err := runPlanCLI(t, "", "auth", "login", "--port", "0", "--redirect-uri", "http://127.0.0.1:0/callback", "--json"); err != nil {
+		t.Fatalf("explicit loopback redirect_uri failed: %v", err)
+	}
 	if strings.Contains(loginOut, accessSecret) || strings.Contains(loginOut, refreshSecret) {
 		t.Fatalf("auth login leaked secret: %s", loginOut)
 	}
@@ -1021,5 +1024,48 @@ func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
 	}
 	if bindings["work-ws"] != "573761b6c268" || !strings.Contains(out, `could not apply "plan" label`) {
 		t.Fatalf("unexpected bind fallback output: bindings=%+v out=%s", bindings, out)
+	}
+}
+
+func TestPlanOAuthRedirectURIPrecedence(t *testing.T) {
+	origSetting := planOAuthRedirectURISettingFn
+	t.Cleanup(func() { planOAuthRedirectURISettingFn = origSetting })
+	t.Setenv(linear.EnvOAuthRedirectURI, "")
+	planOAuthRedirectURISettingFn = func() string { return "" }
+
+	// 1. Default -> DefaultOAuthRedirectURI (manual copy-paste).
+	uri, loop, err := resolveLinearOAuthRedirectURI("", 0)
+	if err != nil || uri != linear.DefaultOAuthRedirectURI || loop {
+		t.Fatalf("default = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 2. linear.oauth_redirect_uri setting overrides default.
+	planOAuthRedirectURISettingFn = func() string { return "https://cfg.example.com/linear/cb" }
+	uri, loop, err = resolveLinearOAuthRedirectURI("", 0)
+	if err != nil || uri != "https://cfg.example.com/linear/cb" || loop {
+		t.Fatalf("setting = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 3. LINEAR_OAUTH_REDIRECT_URI env overrides setting.
+	t.Setenv(linear.EnvOAuthRedirectURI, "https://env.example.com/linear/cb")
+	uri, loop, err = resolveLinearOAuthRedirectURI("", 0)
+	if err != nil || uri != "https://env.example.com/linear/cb" || loop {
+		t.Fatalf("env = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 4. --port > 0 opts into loopback listener, overriding env/setting.
+	uri, loop, err = resolveLinearOAuthRedirectURI("", 18765)
+	if err != nil || uri != "" || !loop {
+		t.Fatalf("port opt-in = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 5. Explicit --redirect-uri overrides --port (both https and loopback http).
+	uri, loop, err = resolveLinearOAuthRedirectURI("https://flag.example.com/cb", 18765)
+	if err != nil || uri != "https://flag.example.com/cb" || loop {
+		t.Fatalf("https flag = (%q, %v, %v)", uri, loop, err)
+	}
+	uri, loop, err = resolveLinearOAuthRedirectURI("http://127.0.0.1:19999/cb", 0)
+	if err != nil || uri != "http://127.0.0.1:19999/cb" || !loop {
+		t.Fatalf("loopback flag = (%q, %v, %v)", uri, loop, err)
 	}
 }

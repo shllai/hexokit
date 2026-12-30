@@ -41,8 +41,9 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
    * 2. Verify Custom OAuth app overrides are collapsed by default and env
    *    account is read-only; start OAuth directly, cancel, restart, test OAuth
    *    error, and complete via pasted `shll.ai` callback URL (`shllai` connected).
-   * 3. Expand Custom OAuth app, save a custom Client ID and Redirect URI, and
-   *    verify the Custom app badge appears.
+   * 3. Expand Custom OAuth app, save a custom Client ID and Redirect URI,
+   *    verify the Custom app badge appears, then clear both fields back to
+   *    null and verify the badge disappears (reset to built-in HexoKit app).
    * 4. Trigger a same-org OAuth reconnect via same-origin `hexokit:linear-oauth`
    *    popup `postMessage` and verify the "Reconnected shll.ai via OAuth" notice.
    * 5. Expand "Add Personal API Key", submit an unauthorized key to verify
@@ -118,7 +119,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(shllRow.getByTestId("linear-account-ratelimit-shllai")).toContainText("1,380 / 1,500");
     await expect(shllRow.getByTestId("linear-account-ratelimit-reset-shllai")).toContainText("Resets in");
 
-    // 3. Collapsed Custom OAuth app override saves Client ID + Redirect URI cleanly.
+    // 3. Collapsed Custom OAuth app override saves Client ID + Redirect URI, then clears back to built-in defaults.
     await card.getByTestId("linear-oauth-custom-toggle").click();
     await expect(card.getByTestId("linear-oauth-custom-panel")).toBeVisible();
     await card.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_client_demo");
@@ -127,7 +128,16 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
     await expect(card.getByTestId("linear-custom-oauth-badge")).toHaveText("Custom app");
 
-    // 3. Same-org reconnect via popup postMessage clearly reports Reconnected.
+    await card.getByTestId("linear-oauth-custom-toggle").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toBeVisible();
+    await card.getByTestId("linear-oauth-client-id-input").fill("");
+    await card.getByTestId("linear-oauth-redirect-uri-input").fill("");
+    await card.getByTestId("linear-oauth-custom-save").click();
+    await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
+    await expect(card.getByTestId("linear-custom-oauth-badge")).toHaveCount(0);
+    await expect(card.getByTestId("linear-auth-notice")).toContainText("Reset Linear OAuth to built-in HexoKit app.");
+
+    // 4. Same-org reconnect via popup postMessage clearly reports Reconnected.
     await card.getByTestId("linear-oauth-connect-btn").click();
     await expect(card.getByTestId("linear-oauth-pending")).toBeVisible();
     await page.evaluate(() => {
@@ -139,7 +149,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(card.getByTestId("linear-oauth-pending")).toBeHidden();
     await expect(card.getByTestId("linear-auth-notice")).toContainText("Reconnected shll.ai via OAuth");
 
-    // 4. Secondary collapsible write-only Personal API key: auth failure + redaction, then valid save.
+    // 5. Secondary collapsible write-only Personal API key: auth failure + redaction, then valid save.
     const badSecret = "lin_api_unauthorized_secret_999999";
     const secret = "lin_api_e2e_secret_0123456789abcdef";
     await card.getByTestId("linear-api-key-toggle").click();
@@ -169,7 +179,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     }, secret);
     expect(leakedToStorage).toBe(false);
 
-    // 5. Disconnect with inline confirm (Cancel then Confirm).
+    // 6. Disconnect with inline confirm (Cancel then Confirm).
     await acmeRow.getByTestId("linear-account-disconnect-acme").click();
     await expect(acmeRow.getByTestId("linear-account-confirm-box-acme")).toBeVisible();
     await acmeRow.getByTestId("linear-account-cancel-disconnect-acme").click();

@@ -185,31 +185,24 @@ func resolveLinearOAuthClientID(flagVal string) string {
 }
 
 func resolveLinearOAuthRedirectURI(flagVal string, port int) (redirectURI string, useLoopback bool, err error) {
-	if v := strings.TrimSpace(flagVal); v != "" {
-		u, verr := linear.ValidateOAuthRedirectURI(v)
-		if verr != nil {
-			return "", false, verr
-		}
-		return u.String(), linear.IsLoopbackRedirectURI(u.String()), nil
-	}
-	if port > 0 {
+	raw := strings.TrimSpace(flagVal)
+	if raw == "" && port > 0 {
 		return "", true, nil
 	}
-	if v := strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI)); v != "" {
-		u, verr := linear.ValidateOAuthRedirectURI(v)
-		if verr != nil {
-			return "", false, verr
-		}
-		return u.String(), linear.IsLoopbackRedirectURI(u.String()), nil
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI))
 	}
-	if v := strings.TrimSpace(planOAuthRedirectURISettingFn()); v != "" {
-		u, verr := linear.ValidateOAuthRedirectURI(v)
-		if verr != nil {
-			return "", false, verr
-		}
-		return u.String(), linear.IsLoopbackRedirectURI(u.String()), nil
+	if raw == "" {
+		raw = strings.TrimSpace(planOAuthRedirectURISettingFn())
 	}
-	return linear.DefaultOAuthRedirectURI, false, nil
+	if raw == "" {
+		return linear.DefaultOAuthRedirectURI, false, nil
+	}
+	u, verr := linear.ValidateOAuthRedirectURI(raw)
+	if verr != nil {
+		return "", false, verr
+	}
+	return u.String(), u.Scheme == "http", nil
 }
 
 func planServer(flagVal string) string {

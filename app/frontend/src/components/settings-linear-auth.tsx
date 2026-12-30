@@ -518,7 +518,7 @@ export function LinearAuthSettingsCard({ registry }: { registry: LinearAuthRegis
       setOAuthError("");
       setNotice("");
       try {
-        const looksLikeURL = /^https?:\/\//i.test(raw) || raw.includes("code=");
+        const looksLikeURL = /^https?:\/\//i.test(raw) || raw.includes("code=") || raw.includes("error=");
         const payload = looksLikeURL
           ? { callback_url: raw, state: pendingOAuth.state }
           : { state: pendingOAuth.state, code: raw };
