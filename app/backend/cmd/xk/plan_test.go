@@ -168,7 +168,8 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 				"content":` + string(contentJSON) + `,
 				"url":"https://linear.app/shllai/project/plan-to-plan-573761b6c268",
 				"updatedAt":"2026-12-25T20:00:00Z",
-				"teams":{"nodes":[{"id":"t1","key":"SHL","name":"Shll"}]}
+				"teams":{"nodes":[{"id":"t1","key":"SHL","name":"Shll"}]},
+				"labels":{"nodes":[{"id":"pl-plan","name":"plan"}]}
 			}]}}}`))
 		case strings.Contains(q, "projectUpdate"):
 			vars, _ := body["variables"].(map[string]any)
@@ -307,7 +308,8 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 				"content":` + string(contentJSON) + `,
 				"url":"https://linear.app/shllai/project/plan-to-plan-573761b6c268",
 				"updatedAt":"2026-12-25T20:00:00Z",
-				"teams":{"nodes":[{"id":"t1","key":"SHL","name":"Shll"}]}
+				"teams":{"nodes":[{"id":"t1","key":"SHL","name":"Shll"}]},
+				"labels":{"nodes":[{"id":"pl-plan","name":"plan"}]}
 			}]}}}`))
 		case strings.Contains(q, "projectUpdate"):
 			updates++
@@ -555,11 +557,11 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 			ref, _ := req.Variables["ref"].(string)
 			if org == "acme" && ref == "a1b2c3d4e5f6" {
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
-					map[string]any{"id": "p-acm", "name": "Acme Plan", "slugId": "a1b2c3d4e5f6", "state": "started", "url": "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "content": "", "updatedAt": "2026-12-29T12:00:00Z", "teams": map[string]any{"nodes": []any{}}},
+					map[string]any{"id": "p-acm", "name": "Acme Plan", "slugId": "a1b2c3d4e5f6", "state": "started", "url": "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "content": "", "updatedAt": "2026-12-29T12:00:00Z", "teams": map[string]any{"nodes": []any{}}, "labels": map[string]any{"nodes": []any{map[string]any{"id": "pl-a", "name": "plan"}}}},
 				}}}})
 			} else if org == "shllai" && ref == "573761b6c268" {
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
-					map[string]any{"id": "p-shl", "name": "Shll Plan", "slugId": "573761b6c268", "state": "started", "url": "https://linear.app/shllai/project/p-573761b6c268", "content": "", "updatedAt": "2026-12-29T10:00:00Z", "teams": map[string]any{"nodes": []any{}}},
+					map[string]any{"id": "p-shl", "name": "Shll Plan", "slugId": "573761b6c268", "state": "started", "url": "https://linear.app/shllai/project/p-573761b6c268", "content": "", "updatedAt": "2026-12-29T10:00:00Z", "teams": map[string]any{"nodes": []any{}}, "labels": map[string]any{"nodes": []any{map[string]any{"id": "pl-s", "name": "plan"}}}},
 				}}}})
 			} else {
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{}}}})
@@ -569,11 +571,11 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		case strings.Contains(req.Query, "projects(first:"):
 			if org == "shllai" {
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
-					map[string]any{"id": "p-shl", "name": "Shll Plan", "slugId": "573761b6c268", "state": "started", "url": "https://linear.app/shllai/project/p-573761b6c268", "updatedAt": "2026-12-29T10:00:00Z"},
+					map[string]any{"id": "p-shl", "name": "Shll Plan", "slugId": "573761b6c268", "state": "started", "url": "https://linear.app/shllai/project/p-573761b6c268", "updatedAt": "2026-12-29T10:00:00Z", "labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}}},
 				}}}})
 			} else {
 				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
-					map[string]any{"id": "p-acm", "name": "Acme Plan", "slugId": "a1b2c3d4e5f6", "state": "started", "url": "https://linear.app/acme/project/p-a1b2c3d4e5f6", "updatedAt": "2026-12-29T12:00:00Z"},
+					map[string]any{"id": "p-acm", "name": "Acme Plan", "slugId": "a1b2c3d4e5f6", "state": "started", "url": "https://linear.app/acme/project/p-a1b2c3d4e5f6", "updatedAt": "2026-12-29T12:00:00Z", "labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}}},
 				}}}})
 			}
 		case strings.Contains(req.Query, "teams(first:"):
@@ -729,5 +731,240 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 	rawKey, err := os.ReadFile(keyPath)
 	if err != nil || strings.TrimSpace(string(rawKey)) != offlineKey {
 		t.Fatalf("offline linear-key = (%q, %v)", string(rawKey), err)
+	}
+}
+
+func TestPlanList_LabelFilteringAndAllFlag(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
+	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		q, _ := body["query"].(string)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(q, "eqIgnoreCase: $label"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p-labeled", "name": "Labeled Plan", "slugId": "aaaa1111aaaa", "state": "started",
+					"url": "https://linear.app/shllai/project/labeled-aaaa1111aaaa", "updatedAt": "2026-12-30T12:00:00Z",
+					"labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}},
+				},
+			}}}})
+		case strings.Contains(q, "projects(first: 50)"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p-labeled", "name": "Labeled Plan", "slugId": "aaaa1111aaaa", "state": "started",
+					"url": "https://linear.app/shllai/project/labeled-aaaa1111aaaa", "updatedAt": "2026-12-30T12:00:00Z",
+					"labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}},
+				},
+				map[string]any{
+					"id": "p-bound-unlabeled", "name": "Bound Unlabeled", "slugId": "bbbb2222bbbb", "state": "started",
+					"url": "https://linear.app/shllai/project/bound-bbbb2222bbbb", "updatedAt": "2026-12-30T11:00:00Z",
+					"labels": map[string]any{"nodes": []any{}},
+				},
+				map[string]any{
+					"id": "p-other-1", "name": "Company Ops", "slugId": "cccc3333cccc", "state": "started",
+					"url": "https://linear.app/shllai/project/ops-cccc3333cccc", "updatedAt": "2026-12-30T10:00:00Z",
+					"labels": map[string]any{"nodes": []any{map[string]any{"name": "ops"}}},
+				},
+				map[string]any{
+					"id": "p-other-2", "name": "Marketing Launch", "slugId": "dddd4444dddd", "state": "planned",
+					"url": "https://linear.app/shllai/project/mkt-dddd4444dddd", "updatedAt": "2026-12-30T09:00:00Z",
+					"labels": map[string]any{"nodes": []any{}},
+				},
+			}}}})
+		case strings.Contains(q, "bySlug:"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p-bound-unlabeled", "name": "Bound Unlabeled", "slugId": "bbbb2222bbbb", "state": "started",
+					"url": "https://linear.app/shllai/project/bound-bbbb2222bbbb", "updatedAt": "2026-12-30T11:00:00Z",
+					"teams":  map[string]any{"nodes": []any{}},
+					"labels": map[string]any{"nodes": []any{}},
+				},
+			}}}})
+		default:
+			t.Fatalf("unexpected query: %s", q)
+		}
+	})
+	bindings["work-ws"] = "bbbb2222bbbb"
+
+	// Default `xk plan list --json`: returns only bound + `plan`-labeled projects (2 rows).
+	out, err := runPlanCLI(t, "", "list", "--json")
+	if err != nil {
+		t.Fatalf("plan list --json: %v\n%s", err, out)
+	}
+	var env struct {
+		OK     bool `json:"ok"`
+		Result []struct {
+			SlugID          string   `json:"slug_id"`
+			Linked          bool     `json:"linked"`
+			BoundWorkspaces []string `json:"bound_workspaces"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("unmarshal list: %v\n%s", err, out)
+	}
+	if !env.OK || len(env.Result) != 2 {
+		t.Fatalf("expected 2 filtered projects, got %+v", env)
+	}
+	if env.Result[0].SlugID != "aaaa1111aaaa" || !env.Result[0].Linked {
+		t.Fatalf("expected first row labeled aaaa1111aaaa (linked=true), got %+v", env.Result[0])
+	}
+	if env.Result[1].SlugID != "bbbb2222bbbb" || env.Result[1].Linked || len(env.Result[1].BoundWorkspaces) != 1 {
+		t.Fatalf("expected second row bound unlabeled bbbb2222bbbb, got %+v", env.Result[1])
+	}
+
+	// `xk plan list --all --json`: returns all 4 projects with accurate `linked` flags.
+	outAll, err := runPlanCLI(t, "", "list", "--all", "--json")
+	if err != nil {
+		t.Fatalf("plan list --all --json: %v\n%s", err, outAll)
+	}
+	env.Result = nil
+	if err := json.Unmarshal([]byte(outAll), &env); err != nil {
+		t.Fatalf("unmarshal list --all: %v\n%s", err, outAll)
+	}
+	if len(env.Result) != 4 || !env.Result[0].Linked || env.Result[1].Linked || env.Result[2].Linked || env.Result[3].Linked {
+		t.Fatalf("expected 4 rows with linked=[true,false,false,false], got %+v", env.Result)
+	}
+
+	// `xk plan list --all` human table includes LINKED column.
+	tableOut, err := runPlanCLI(t, "", "list", "--all")
+	if err != nil {
+		t.Fatalf("plan list --all: %v\n%s", err, tableOut)
+	}
+	if !strings.Contains(tableOut, "LINKED") || !strings.Contains(tableOut, "yes") || !strings.Contains(tableOut, "Company Ops") {
+		t.Fatalf("expected LINKED column and unlabeled rows in --all table:\n%s", tableOut)
+	}
+}
+
+func TestPlanLinkAndUnlink_DaemonFirstAndDirectFallback(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
+	projLabels := []linear.ProjectLabel{{ID: "pl-road", Name: "roadmap"}}
+	wsLabels := []linear.ProjectLabel{{ID: "pl-road", Name: "roadmap"}}
+	var linearMutCalls int
+
+	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		q, _ := body["query"].(string)
+		vars, _ := body["variables"].(map[string]any)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(q, "bySlug:"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p1", "name": "Alpha Plan", "slugId": "111122223333", "state": "started",
+					"url": "https://linear.app/shllai/project/alpha-111122223333", "updatedAt": "2026-12-30T10:00:00Z",
+					"teams":  map[string]any{"nodes": []any{}},
+					"labels": map[string]any{"nodes": projLabels},
+				},
+			}}}})
+		case strings.Contains(q, "projectLabels("):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectLabels": map[string]any{"nodes": wsLabels}}})
+		case strings.Contains(q, "projectLabelCreate("):
+			lbl := linear.ProjectLabel{ID: "pl-plan", Name: "plan", Color: "#22c55e"}
+			wsLabels = append(wsLabels, lbl)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectLabelCreate": map[string]any{"success": true, "projectLabel": lbl}}})
+		case strings.Contains(q, "projectUpdate("):
+			linearMutCalls++
+			inp := vars["input"].(map[string]any)
+			rawIDs := inp["labelIds"].([]any)
+			var next []linear.ProjectLabel
+			for _, raw := range rawIDs {
+				id := raw.(string)
+				for _, wl := range wsLabels {
+					if wl.ID == id {
+						next = append(next, wl)
+					}
+				}
+			}
+			projLabels = next
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectUpdate": map[string]any{"success": true}}})
+		default:
+			t.Fatalf("unexpected query: %s", q)
+		}
+	})
+
+	// 1. Direct fallback link + repeat + unlink.
+	out, err := runPlanCLI(t, "", "link", "111122223333", "--json")
+	if err != nil {
+		t.Fatalf("link direct: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `"linked": true`) || !strings.Contains(out, `"changed": true`) || !strings.Contains(out, `"direct": true`) {
+		t.Fatalf("unexpected direct link output:\n%s", out)
+	}
+	if len(projLabels) != 2 || projLabels[0].Name != "roadmap" || projLabels[1].Name != "plan" {
+		t.Fatalf("expected roadmap preserved + plan added: %+v", projLabels)
+	}
+
+	out, err = runPlanCLI(t, "", "unlink", "111122223333", "--json")
+	if err != nil {
+		t.Fatalf("unlink direct: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `"linked": false`) || !strings.Contains(out, `"changed": true`) || len(projLabels) != 1 {
+		t.Fatalf("unexpected direct unlink output: %s labels=%+v", out, projLabels)
+	}
+
+	// 2. Daemon-first path uses daemon HTTP route and makes 0 direct Linear calls.
+	beforeCalls := linearMutCalls
+	var daemonPaths []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		daemonPaths = append(daemonPaths, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"slug_id": "111122223333",
+			"name":    "Alpha Plan",
+			"label":   "plan",
+			"linked":  strings.HasSuffix(r.URL.Path, "/link"),
+			"changed": true,
+		})
+	}))
+	defer daemon.Close()
+	planDaemonOriginFn = func(context.Context) string { return daemon.URL }
+
+	out, err = runPlanCLI(t, "", "link", "111122223333", "--json")
+	if err != nil || strings.Contains(out, `"direct": true`) {
+		t.Fatalf("daemon-first link: err=%v out=%s", err, out)
+	}
+	out, err = runPlanCLI(t, "", "unlink", "111122223333", "--json")
+	if err != nil || strings.Contains(out, `"direct": true`) {
+		t.Fatalf("daemon-first unlink: err=%v out=%s", err, out)
+	}
+	if linearMutCalls != beforeCalls || len(daemonPaths) != 2 {
+		t.Fatalf("expected daemon to handle both mutations: calls=%d->%d paths=%v", beforeCalls, linearMutCalls, daemonPaths)
+	}
+}
+
+func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
+	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
+	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		q, _ := body["query"].(string)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(q, "bySlug:"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p1", "name": "Plan Machine", "slugId": "573761b6c268", "state": "started",
+					"content": "## Policy\n- **owner_host:** `mac-mini`\n",
+					"url":     "https://linear.app/shllai/project/p-573761b6c268", "updatedAt": "2026-12-30T10:00:00Z",
+					"teams": map[string]any{"nodes": []any{}}, "labels": map[string]any{"nodes": []any{}},
+				},
+			}}}})
+		case strings.Contains(q, "projectLabels("):
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("insufficient scope"))
+		default:
+			t.Fatalf("unexpected query: %s", q)
+		}
+	})
+
+	out, err := runPlanCLI(t, "", "bind", "573761b6c268")
+	if err != nil {
+		t.Fatalf("bind should succeed even if auto-label fails: %v\n%s", err, out)
+	}
+	if bindings["work-ws"] != "573761b6c268" || !strings.Contains(out, `could not apply "plan" label`) {
+		t.Fatalf("unexpected bind fallback output: bindings=%+v out=%s", bindings, out)
 	}
 }

@@ -1,0 +1,21 @@
+# Filtering `xk plan list` by the `plan` project label and toggling it with link/unlink.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s linear "python3 -I '$DEMO_FIXTURES/plan-label-link-linear.py' $DEMO_LINEAR_PORT"
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$DEMO_LINEAR_PORT/" && break; sleep 0.1; done
+printf 'demo-key-not-a-real-one' | xk plan auth set - >/dev/null
+xk plan bind 573761b6c268 -L "$DEMO_TMUX_SERVER"
+
+# Default `xk plan list` shows bound + `plan`-labeled projects only.
+xk plan list
+
+# `--all` reveals every accessible Linear project with its LINKED column.
+xk plan list --all
+
+# Link an unlabeled Linear project and verify it joins `xk plan list`.
+xk plan link bbbb2222bbbb
+xk plan list
+
+# Unlink it again and confirm it drops back out of the filtered list.
+xk plan unlink bbbb2222bbbb
+xk plan list
+
+tmux -L "$DEMO_TMUX_SERVER" kill-server >/dev/null 2>&1 || true

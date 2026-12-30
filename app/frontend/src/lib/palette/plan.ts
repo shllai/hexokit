@@ -68,12 +68,21 @@ export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] 
 export function buildPlanGlobalActions(
   plans: readonly PlanRow[],
   onOpenPlan: (slug: string) => void,
+  opts?: { onLinkPlan?: () => void },
 ): PlanPaletteAction[] {
-  return plans.map((plan) => ({
+  const nav = plans.map((plan) => ({
     id: `plan-open-${plan.slug_id}`,
     label: `Plan: Open ${plan.name ?? plan.slug_id}`,
     onSelect: () => onOpenPlan(plan.slug_id),
   }));
+  if (opts?.onLinkPlan) {
+    nav.push({
+      id: "plan-link-project",
+      label: "Plan: Link Linear project…",
+      onSelect: opts.onLinkPlan,
+    });
+  }
+  return nav;
 }
 
 export function buildPlanPageActions(opts: {

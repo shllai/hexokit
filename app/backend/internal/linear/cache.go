@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,6 +22,12 @@ type GraphFetcher interface {
 	GetProjectGraph(ctx context.Context, idOrSlug string) (*PlanGraph, error)
 	GetProjectRevision(ctx context.Context, projectID string) (time.Time, error)
 	GetTeamSchema(ctx context.Context, teamID string) (TeamSchema, error)
+}
+
+// LabeledProjectFetcher is an optional extension of GraphFetcher that queries
+// Linear projects filtered server-side by a Project Label name.
+type LabeledProjectFetcher interface {
+	ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error)
 }
 
 // BatchRevisionFetcher is an optional extension of GraphFetcher that probes
@@ -102,9 +109,12 @@ type HostCache struct {
 	lastGoodSchemas  map[string]cachedSchema
 	inFlight         map[string]*inflightGraph
 	schemaInFlight   map[string]*inflightSchema
-	projects         *cachedProjects
-	lastGoodProjects *cachedProjects
-	projectsInFlight *inflightProjects
+	projects                *cachedProjects
+	lastGoodProjects        *cachedProjects
+	projectsInFlight        *inflightProjects
+	labeledProjects         map[string]*cachedProjects
+	lastGoodLabeledProjects map[string]*cachedProjects
+	labeledProjectsInFlight map[string]*inflightProjects
 	// probed holds, per project ID, the newest probed revision a refetch has
 	// already answered. It stops a probe that stays ahead of the graph (a
 	// comment on an archived issue) from refetching on every check.
@@ -175,9 +185,12 @@ func NewHostCache(fetcher GraphFetcher, opts ...CacheOption) *HostCache {
 		lastGoodGraphs:  make(map[string]cachedGraph),
 		schemas:         make(map[string]cachedSchema),
 		lastGoodSchemas: make(map[string]cachedSchema),
-		inFlight:        make(map[string]*inflightGraph),
-		schemaInFlight:  make(map[string]*inflightSchema),
-		probed:          make(map[string]time.Time),
+		inFlight:                make(map[string]*inflightGraph),
+		schemaInFlight:          make(map[string]*inflightSchema),
+		labeledProjects:         make(map[string]*cachedProjects),
+		lastGoodLabeledProjects: make(map[string]*cachedProjects),
+		labeledProjectsInFlight: make(map[string]*inflightProjects),
+		probed:                  make(map[string]time.Time),
 		lastProbedAt:    make(map[string]time.Time),
 	}
 	for _, opt := range opts {
@@ -209,6 +222,21 @@ func staleGraphClone(g *PlanGraph, resetAt time.Time) *PlanGraph {
 	return cp
 }
 
+func cloneProjectSummaries(in []ProjectSummary) []ProjectSummary {
+	if in == nil {
+		return nil
+	}
+	out := make([]ProjectSummary, len(in))
+	for i, p := range in {
+		cp := p
+		if p.Labels != nil {
+			cp.Labels = slices.Clone(p.Labels)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
 // ListProjects returns the cached Linear project list if fresh, otherwise
 // fetches once (deduplicating concurrent callers). On rate limits it serves
 // the last good list stale-while-error when available.
@@ -217,12 +245,12 @@ func (hc *HostCache) ListProjects(ctx context.Context) ([]ProjectSummary, error)
 
 	hc.mu.Lock()
 	if hc.projects != nil && now.Sub(hc.projects.fetchedAt) < hc.projectsTTL {
-		out := slices.Clone(hc.projects.projects)
+		out := cloneProjectSummaries(hc.projects.projects)
 		hc.mu.Unlock()
 		return out, nil
 	}
 	if paused, _ := hc.governor.IsPaused(now); paused && hc.lastGoodProjects != nil {
-		out := slices.Clone(hc.lastGoodProjects.projects)
+		out := cloneProjectSummaries(hc.lastGoodProjects.projects)
 		hc.mu.Unlock()
 		return out, nil
 	}
@@ -234,7 +262,7 @@ func (hc *HostCache) ListProjects(ctx context.Context) ([]ProjectSummary, error)
 			if call.err != nil {
 				return hc.staleProjectsOnRateLimit(call.err)
 			}
-			return slices.Clone(call.projects), nil
+			return cloneProjectSummaries(call.projects), nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -255,7 +283,7 @@ func (hc *HostCache) ListProjects(ctx context.Context) ([]ProjectSummary, error)
 	}
 	if current && err == nil {
 		cp := &cachedProjects{
-			projects:  slices.Clone(projects),
+			projects:  cloneProjectSummaries(projects),
 			fetchedAt: hc.nowFn(),
 		}
 		hc.projects = cp
@@ -266,7 +294,7 @@ func (hc *HostCache) ListProjects(ctx context.Context) ([]ProjectSummary, error)
 	if err != nil {
 		return hc.staleProjectsOnRateLimit(err)
 	}
-	return slices.Clone(projects), nil
+	return cloneProjectSummaries(projects), nil
 }
 
 func (hc *HostCache) staleProjectsOnRateLimit(err error) ([]ProjectSummary, error) {
@@ -276,17 +304,115 @@ func (hc *HostCache) staleProjectsOnRateLimit(err error) ([]ProjectSummary, erro
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	if hc.lastGoodProjects != nil {
-		return slices.Clone(hc.lastGoodProjects.projects), nil
+		return cloneProjectSummaries(hc.lastGoodProjects.projects), nil
 	}
 	return nil, err
 }
 
-// InvalidateProjects drops the cached project list and detaches any in-flight
-// project list fetch so the next ListProjects call queries Linear fresh.
+// ListProjectsByLabel returns cached Linear projects carrying label (matched
+// case-insensitively), deduplicating concurrent callers and serving the last
+// good snapshot stale-while-error on rate limits. When the underlying fetcher
+// does not implement LabeledProjectFetcher, it falls back to filtering the
+// cached unfiltered ListProjects result by HasLabel(label).
+func (hc *HostCache) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
+	trimmed := strings.TrimSpace(label)
+	key := strings.ToLower(trimmed)
+	if key == "" {
+		return nil, errors.New("project label is required")
+	}
+
+	lf, ok := hc.fetcher.(LabeledProjectFetcher)
+	if !ok {
+		all, err := hc.ListProjects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]ProjectSummary, 0, len(all))
+		for _, p := range all {
+			if p.HasLabel(key) {
+				out = append(out, p)
+			}
+		}
+		return out, nil
+	}
+
+	now := hc.nowFn()
+	hc.mu.Lock()
+	if entry := hc.labeledProjects[key]; entry != nil && now.Sub(entry.fetchedAt) < hc.projectsTTL {
+		out := cloneProjectSummaries(entry.projects)
+		hc.mu.Unlock()
+		return out, nil
+	}
+	if paused, _ := hc.governor.IsPaused(now); paused {
+		if entry := hc.lastGoodLabeledProjects[key]; entry != nil {
+			out := cloneProjectSummaries(entry.projects)
+			hc.mu.Unlock()
+			return out, nil
+		}
+	}
+	if call := hc.labeledProjectsInFlight[key]; call != nil {
+		hc.mu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return hc.staleLabeledProjectsOnRateLimit(key, call.err)
+			}
+			return cloneProjectSummaries(call.projects), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &inflightProjects{done: make(chan struct{})}
+	hc.labeledProjectsInFlight[key] = call
+	hc.mu.Unlock()
+
+	projects, err := lf.ListProjectsByLabel(ctx, trimmed)
+
+	hc.mu.Lock()
+	call.projects = projects
+	call.err = err
+	close(call.done)
+	current := hc.labeledProjectsInFlight[key] == call
+	if current {
+		delete(hc.labeledProjectsInFlight, key)
+	}
+	if current && err == nil {
+		cp := &cachedProjects{
+			projects:  cloneProjectSummaries(projects),
+			fetchedAt: hc.nowFn(),
+		}
+		hc.labeledProjects[key] = cp
+		hc.lastGoodLabeledProjects[key] = cp
+	}
+	hc.mu.Unlock()
+
+	if err != nil {
+		return hc.staleLabeledProjectsOnRateLimit(key, err)
+	}
+	return cloneProjectSummaries(projects), nil
+}
+
+func (hc *HostCache) staleLabeledProjectsOnRateLimit(key string, err error) ([]ProjectSummary, error) {
+	if !errors.Is(err, ErrRateLimited) {
+		return nil, err
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	if entry := hc.lastGoodLabeledProjects[key]; entry != nil {
+		return cloneProjectSummaries(entry.projects), nil
+	}
+	return nil, err
+}
+
+// InvalidateProjects drops the cached project lists (unfiltered and labeled)
+// and detaches any in-flight project list fetches so subsequent calls query
+// Linear fresh.
 func (hc *HostCache) InvalidateProjects() {
 	hc.mu.Lock()
 	hc.projects = nil
 	hc.projectsInFlight = nil
+	clear(hc.labeledProjects)
+	clear(hc.labeledProjectsInFlight)
 	hc.mu.Unlock()
 }
 

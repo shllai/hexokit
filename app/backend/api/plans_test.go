@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -949,7 +950,7 @@ func TestPlanGetStuckAgentPaneTailDegradesOnError(t *testing.T) {
 func TestPlanListIncludeUnbound(t *testing.T) {
 	rig := newPlanRig(t)
 	base := rig.linear.clock
-	rig.linear.projectState = "completed" // Bound completed plan must still be retained.
+	rig.linear.projectState = "completed" // Bound completed plan must still be retained (even without `plan` label).
 	rig.linear.extraProjects = []fakeExtraProject{
 		{
 			id:        "proj-unbound-old",
@@ -958,6 +959,7 @@ func TestPlanListIncludeUnbound(t *testing.T) {
 			state:     "started",
 			url:       "https://linear.app/x/project/p-9a4f12e01234",
 			updatedAt: base.Add(-10 * time.Minute),
+			labels:    []string{"Plan"}, // case-insensitive match
 			issues: []*fakeIssue{
 				{key: "SHL-21", title: "Choose protocol", kind: "decision", state: "Ready"},
 			},
@@ -969,9 +971,22 @@ func TestPlanListIncludeUnbound(t *testing.T) {
 			state:     "planned",
 			url:       "https://linear.app/x/project/p-8b3e01f09876",
 			updatedAt: base.Add(10 * time.Minute),
+			labels:    []string{"plan", "roadmap"},
 			issues: []*fakeIssue{
 				{key: "SHL-31", title: "Design spec", kind: "research", state: "Ready"},
 				{key: "SHL-32", title: "Gate launch", kind: "gate", state: "Ready"},
+			},
+		},
+		{
+			id:        "proj-unlabeled",
+			slugID:    "cafe00001111",
+			name:      "Company Ops",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-cafe00001111",
+			updatedAt: base.Add(15 * time.Minute),
+			labels:    []string{"ops"},
+			issues: []*fakeIssue{
+				{key: "SHL-99", title: "Should not hydrate", kind: "build", state: "Ready"},
 			},
 		},
 		{
@@ -981,6 +996,7 @@ func TestPlanListIncludeUnbound(t *testing.T) {
 			state:     "completed",
 			url:       "https://linear.app/x/project/p-deadbeef0001",
 			updatedAt: base.Add(20 * time.Minute),
+			labels:    []string{"plan"},
 		},
 		{
 			id:        "proj-canceled",
@@ -989,6 +1005,7 @@ func TestPlanListIncludeUnbound(t *testing.T) {
 			state:     "Canceled",
 			url:       "https://linear.app/x/project/p-deadbeef0002",
 			updatedAt: base.Add(30 * time.Minute),
+			labels:    []string{"plan"},
 		},
 	}
 
@@ -1004,10 +1021,17 @@ func TestPlanListIncludeUnbound(t *testing.T) {
 		}
 	}
 
-	// ?include_unbound=1 returns bound first, then active unbound ordered by UpdatedAt desc.
+	// ?include_unbound=1 returns bound first, then active plan-labeled unbound ordered by UpdatedAt desc.
+	// Unlabeled projects and terminal projects must never trigger GetProjectGraph.
 	code, list := rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
 	if code != http.StatusOK || list["configured"] != true {
 		t.Fatalf("status %d: %v", code, list)
+	}
+	rig.linear.mu.Lock()
+	gReqs := rig.linear.graphRequests
+	rig.linear.mu.Unlock()
+	if gReqs != 3 {
+		t.Fatalf("expected exactly 3 GetProjectGraph calls (1 bound + 2 labeled unbound), got %d", gReqs)
 	}
 	rows := list["plans"].([]any)
 	if len(rows) != 3 {
@@ -1077,6 +1101,7 @@ func TestPlanListIncludeUnbound_UUIDDedupAndDegradation(t *testing.T) {
 			state:     "started",
 			url:       "https://linear.app/x/project/p-111122223333",
 			updatedAt: rig.linear.clock.Add(time.Minute),
+			labels:    []string{"plan"},
 			issues:    []*fakeIssue{{key: "SHL-41", title: "Ready task", kind: "build", state: "Ready"}},
 		},
 		{
@@ -1086,6 +1111,7 @@ func TestPlanListIncludeUnbound_UUIDDedupAndDegradation(t *testing.T) {
 			state:     "started",
 			url:       "https://linear.app/x/project/p-444455556666",
 			updatedAt: rig.linear.clock,
+			labels:    []string{"plan"},
 			failGraph: true,
 		},
 	}
@@ -1123,5 +1149,203 @@ func TestPlanListIncludeUnbound_UUIDDedupAndDegradation(t *testing.T) {
 	rows = list["plans"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["slug_id"] != planSlug {
 		t.Errorf("expected degraded bound-only list, got %v", rows)
+	}
+}
+
+func TestPlanDiscover(t *testing.T) {
+	rig := newPlanRig(t)
+	base := rig.linear.clock
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id:        "proj-linked",
+			slugID:    "111122223333",
+			name:      "Grid Layout",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-111122223333",
+			updatedAt: base.Add(2 * time.Minute),
+			labels:    []string{"plan"},
+		},
+		{
+			id:        "proj-unlinked",
+			slugID:    "444455556666",
+			name:      "Grid Migration",
+			state:     "planned",
+			url:       "https://linear.app/x/project/p-444455556666",
+			updatedAt: base.Add(time.Minute),
+			labels:    []string{"infra"},
+		},
+		{
+			id:        "proj-done",
+			slugID:    "999988887777",
+			name:      "Old Grid",
+			state:     "completed",
+			url:       "https://linear.app/x/project/p-999988887777",
+			updatedAt: base.Add(3 * time.Minute),
+			labels:    []string{"plan"},
+		},
+	}
+
+	// Unfiltered discover returns all 3 non-terminal projects (bound Plan to Plan + Grid Layout + Grid Migration),
+	// excludes completed, joins bound_workspaces, and makes zero GetProjectGraph calls.
+	code, out := rig.do(t, http.MethodGet, "/api/plans/discover", "")
+	if code != http.StatusOK || out["configured"] != true {
+		t.Fatalf("GET /api/plans/discover = %d %v", code, out)
+	}
+	projects := out["projects"].([]any)
+	if len(projects) != 3 {
+		t.Fatalf("expected 3 non-terminal discover rows, got %d: %v", len(projects), projects)
+	}
+	rig.linear.mu.Lock()
+	gReqs := rig.linear.graphRequests
+	rig.linear.mu.Unlock()
+	if gReqs != 0 {
+		t.Fatalf("GET /api/plans/discover must make 0 GetProjectGraph calls, got %d", gReqs)
+	}
+
+	// Verify linked + bound_workspaces join.
+	bySlug := map[string]map[string]any{}
+	for _, raw := range projects {
+		m := raw.(map[string]any)
+		bySlug[m["slug_id"].(string)] = m
+	}
+	if bySlug["111122223333"]["linked"] != true || bySlug["444455556666"]["linked"] != false {
+		t.Fatalf("unexpected linked flags: %v", bySlug)
+	}
+	if asJSON(t, bySlug[planSlug]["bound_workspaces"]) != `["work"]` || bySlug[planSlug]["linked"] != false {
+		t.Fatalf("bound project row = %v", bySlug[planSlug])
+	}
+
+	// ?q=grid filters case-insensitively and excludes Plan to Plan.
+	code, out = rig.do(t, http.MethodGet, "/api/plans/discover?q=GRID", "")
+	if code != http.StatusOK {
+		t.Fatalf("?q=GRID = %d %v", code, out)
+	}
+	filtered := out["projects"].([]any)
+	if len(filtered) != 2 {
+		t.Fatalf("expected 2 ?q=GRID matches, got %d: %v", len(filtered), filtered)
+	}
+
+	// Unconfigured returns 200 {configured: false, projects: []}.
+	rig.key = ""
+	code, out = rig.do(t, http.MethodGet, "/api/plans/discover", "")
+	if code != http.StatusOK || out["configured"] != false || asJSON(t, out["projects"]) != `[]` {
+		t.Fatalf("unconfigured discover = %d %v", code, out)
+	}
+}
+
+func TestPlanLinkAndUnlink(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id:        "proj-alpha",
+			slugID:    "111122223333",
+			name:      "Alpha Plan",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-111122223333",
+			updatedAt: rig.linear.clock,
+			labels:    []string{"roadmap"},
+			issues:    []*fakeIssue{{key: "SHL-11", title: "Build Alpha", kind: "build", state: "Ready"}},
+		},
+	}
+
+	// 1. Before linking, Alpha Plan is absent from ?include_unbound=1.
+	code, list := rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK || len(list["plans"].([]any)) != 1 {
+		t.Fatalf("expected only bound plan before link, got %d %v", code, list)
+	}
+
+	// 2. POST /api/plans/{id}/link attaches `plan` while preserving `roadmap` and invalidates projects cache.
+	code, res := rig.do(t, http.MethodPost, "/api/plans/111122223333/link", `{}`)
+	if code != http.StatusOK || res["slug_id"] != "111122223333" || res["label"] != "plan" || res["linked"] != true || res["changed"] != true {
+		t.Fatalf("link response = %d %v", code, res)
+	}
+	if !slices.Equal(rig.linear.extraProjects[0].labels, []string{"roadmap", "plan"}) {
+		t.Fatalf("expected preserved roadmap + plan labels, got %v", rig.linear.extraProjects[0].labels)
+	}
+
+	// Now Alpha Plan appears in ?include_unbound=1 immediately (cache invalidated).
+	code, list = rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK || len(list["plans"].([]any)) != 2 {
+		t.Fatalf("expected bound + linked plan after link, got %d %v", code, list)
+	}
+
+	// 3. Repeat link is idempotent (changed: false).
+	code, res = rig.do(t, http.MethodPost, "/api/plans/111122223333/link", ``)
+	if code != http.StatusOK || res["linked"] != true || res["changed"] != false {
+		t.Fatalf("repeat link = %d %v", code, res)
+	}
+
+	// 4. Unlink removes `plan` while preserving `roadmap` and removes it from ?include_unbound=1.
+	code, res = rig.do(t, http.MethodPost, "/api/plans/111122223333/unlink", ``)
+	if code != http.StatusOK || res["linked"] != false || res["changed"] != true {
+		t.Fatalf("unlink = %d %v", code, res)
+	}
+	if !slices.Equal(rig.linear.extraProjects[0].labels, []string{"roadmap"}) {
+		t.Fatalf("expected roadmap preserved after unlink, got %v", rig.linear.extraProjects[0].labels)
+	}
+	code, list = rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK || len(list["plans"].([]any)) != 1 {
+		t.Fatalf("expected unlinked plan removed from ?include_unbound=1, got %d %v", code, list)
+	}
+
+	// Repeat unlink is idempotent (changed: false).
+	code, res = rig.do(t, http.MethodPost, "/api/plans/111122223333/unlink", ``)
+	if code != http.StatusOK || res["linked"] != false || res["changed"] != false {
+		t.Fatalf("repeat unlink = %d %v", code, res)
+	}
+
+	// 5. Validation & error mapping (400 / 404 / 429 / 503).
+	if code, _ = rig.do(t, http.MethodPost, "/api/plans/bad_id/link", ``); code != http.StatusBadRequest {
+		t.Errorf("bad id status = %d, want 400", code)
+	}
+	if code, _ = rig.do(t, http.MethodPost, "/api/plans/111122223333/link", `{"extra":1}`); code != http.StatusBadRequest {
+		t.Errorf("unknown field status = %d, want 400", code)
+	}
+	if code, _ = rig.do(t, http.MethodPost, "/api/plans/ffffffffffff/link", ``); code != http.StatusNotFound {
+		t.Errorf("unknown plan status = %d, want 404", code)
+	}
+
+	rig.linear.mu.Lock()
+	rig.linear.rateLimitReset = rig.srv.now().Add(45 * time.Second)
+	rig.linear.mu.Unlock()
+	req := httptest.NewRequest(http.MethodPost, "/api/plans/111122223333/link", nil)
+	rec := httptest.NewRecorder()
+	rig.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("rate-limited link = %d Retry-After=%q, want 429 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	rig.linear.mu.Lock()
+	rig.linear.rateLimitReset = time.Time{}
+	rig.linear.mu.Unlock()
+
+	rig.key = ""
+	if code, _ = rig.do(t, http.MethodPost, "/api/plans/111122223333/link", ``); code != http.StatusServiceUnavailable {
+		t.Errorf("unconfigured link = %d, want 503", code)
+	}
+	if code, _ = rig.do(t, http.MethodPost, "/api/plans/111122223333/unlink", ``); code != http.StatusServiceUnavailable {
+		t.Errorf("unconfigured unlink = %d, want 503", code)
+	}
+}
+
+func TestPlanBind_BestEffortAutoLabel(t *testing.T) {
+	// 1. Successful bind applies `plan` label automatically.
+	rig := newPlanRig(t)
+	code, _ := rig.do(t, http.MethodPost, planPath+"/bind", `{"server":"spare"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bind status = %d", code)
+	}
+	if !slices.Contains(rig.linear.labels, "plan") {
+		t.Fatalf("expected bind to auto-apply plan label, got %v", rig.linear.labels)
+	}
+
+	// 2. Failure during projectLabelCreate logs warning and still succeeds bind (200).
+	rig2 := newPlanRig(t)
+	rig2.linear.failNext("projectLabelCreate")
+	code, _ = rig2.do(t, http.MethodPost, planPath+"/bind", `{"server":"spare"}`)
+	if code != http.StatusOK || rig2.tmux.bindings["spare"] != planSlug {
+		t.Fatalf("bind should succeed even if auto-label fails: code=%d binding=%q", code, rig2.tmux.bindings["spare"])
+	}
+	if !strings.Contains(rig2.logs.String(), "plan bind auto-label failed") {
+		t.Errorf("expected warning in logs on auto-label failure, got %s", rig2.logs.String())
 	}
 }

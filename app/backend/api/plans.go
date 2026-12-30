@@ -51,11 +51,14 @@ const (
 // PlanLinear is the Linear surface the plan routes use.
 type PlanLinear interface {
 	linear.GraphFetcher
+	linear.LabeledProjectFetcher
 	GetProject(ctx context.Context, idOrSlug string) (linear.Project, error)
 	GetIssue(ctx context.Context, keyOrID string) (linear.Issue, error)
 	CreateComment(ctx context.Context, issueID, body string) (linear.Comment, error)
 	UpdateProjectContent(ctx context.Context, projectID, content string) error
 	UpdateIssueState(ctx context.Context, issueID, stateID string) (linear.Issue, error)
+	AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (linear.Project, bool, error)
+	RemoveProjectLabel(ctx context.Context, projectIDOrSlug, labelName string) (linear.Project, bool, error)
 }
 
 // planPRSource is the read-only PR overlay the plan join uses.
@@ -150,6 +153,14 @@ func (f planFetcher) ListProjects(ctx context.Context) ([]linear.ProjectSummary,
 		return nil, err
 	}
 	return c.ListProjects(ctx)
+}
+
+func (f planFetcher) ListProjectsByLabel(ctx context.Context, label string) ([]linear.ProjectSummary, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return nil, err
+	}
+	return c.ListProjectsByLabel(ctx, label)
 }
 
 func (f planFetcher) GetProjectGraph(ctx context.Context, idOrSlug string) (*linear.PlanGraph, error) {
@@ -512,6 +523,30 @@ func decodePlanBodyStrict(w http.ResponseWriter, r *http.Request, dst any) bool 
 	return true
 }
 
+// decodePlanBodyStrictOptional reads an optional size-bounded JSON object
+// strictly: an empty body is accepted as zero value, while any non-empty body
+// rejects unknown fields and trailing data.
+func decodePlanBodyStrictOptional(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		return true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxPlanBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
+		return false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: unexpected trailing data")
+		return false
+	}
+	return true
+}
+
 func (s *Server) loadPlanAccount(ctx context.Context, explicitOrg, rawRef string) (string, PlanLinear, *linear.PlanGraph, error) {
 	if !s.useMultiAccountLinear() {
 		client, err := s.planClient()
@@ -807,6 +842,9 @@ func (s *Server) bindPlanLocked(ctx context.Context, accountKey string, client P
 			s.invalidatePlanCache(accountKey, project.SlugID)
 		}
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
+	}
+	if _, _, lerr := client.AddProjectLabel(ctx, project.SlugID, linear.PlanProjectLabel, linear.PlanProjectLabelColor); lerr != nil {
+		s.logger.Warn("plan bind auto-label failed", "project", project.SlugID, "err", lerr)
 	}
 	orgSlug, _ := s.planOrgInfo(accountKey, project.URL)
 	return planBindResponse{
@@ -1142,5 +1180,95 @@ func (s *Server) handlePlanPolicy(w http.ResponseWriter, r *http.Request) {
 		ProjectSlug: proj.SlugID,
 		Policy:      linear.ParseProjectPolicy(updated),
 		planWakes:   woke,
+	})
+}
+
+type planLinkBody struct {
+	Account string `json:"account,omitempty"`
+}
+
+type planLinkResponse struct {
+	SlugID  string `json:"slug_id"`
+	Name    string `json:"name"`
+	OrgSlug string `json:"org_slug,omitempty"`
+	OrgName string `json:"org_name,omitempty"`
+	Label   string `json:"label"`
+	Linked  bool   `json:"linked"`
+	Changed bool   `json:"changed"`
+}
+
+// handlePlanLink serves POST /api/plans/{id}/link.
+func (s *Server) handlePlanLink(w http.ResponseWriter, r *http.Request) {
+	s.handlePlanLabelMutation(w, r, true)
+}
+
+// handlePlanUnlink serves POST /api/plans/{id}/unlink.
+func (s *Server) handlePlanUnlink(w http.ResponseWriter, r *http.Request) {
+	s.handlePlanLabelMutation(w, r, false)
+}
+
+func (s *Server) handlePlanLabelMutation(w http.ResponseWriter, r *http.Request, link bool) {
+	slug, ok := planIDParam(w, r)
+	if !ok {
+		return
+	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
+	var body planLinkBody
+	if !decodePlanBodyStrictOptional(w, r, &body) {
+		return
+	}
+	if bodyAcct := strings.ToLower(strings.TrimSpace(body.Account)); bodyAcct != "" {
+		if msg := validate.ValidateOrgSlug(bodyAcct); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		if explicitOrg != "" && explicitOrg != bodyAcct {
+			writeError(w, http.StatusBadRequest, "conflicting account in query and body")
+			return
+		}
+		explicitOrg = bodyAcct
+	}
+
+	ctx, cancel := planContext(r, planWriteTimeout)
+	defer cancel()
+	accountKey, ref, client, err := s.resolvePlanClient(ctx, explicitOrg, slug)
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+
+	lockSlug := cmp.Or(ref.SlugID, linear.ExtractProjectSlug(slug), slug)
+	unlock := s.plans.locks.lock("content:" + lockSlug)
+	defer unlock()
+
+	var (
+		proj    linear.Project
+		changed bool
+	)
+	if link {
+		proj, changed, err = client.AddProjectLabel(ctx, lockSlug, linear.PlanProjectLabel, linear.PlanProjectLabelColor)
+	} else {
+		proj, changed, err = client.RemoveProjectLabel(ctx, lockSlug, linear.PlanProjectLabel)
+	}
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+
+	resolvedSlug := cmp.Or(proj.SlugID, lockSlug)
+	s.invalidatePlanCache(accountKey, resolvedSlug)
+	s.NotifyPlansChanged(resolvedSlug)
+	orgSlug, orgName := s.planOrgInfo(accountKey, proj.URL)
+	writeJSON(w, http.StatusOK, planLinkResponse{
+		SlugID:  resolvedSlug,
+		Name:    proj.Name,
+		OrgSlug: orgSlug,
+		OrgName: orgName,
+		Label:   linear.PlanProjectLabel,
+		Linked:  link,
+		Changed: changed,
 	})
 }

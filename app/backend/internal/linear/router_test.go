@@ -500,3 +500,82 @@ func TestMultiHostCache_RebuildsPartitionOnExternalCredentialUpdate(t *testing.T
 		t.Fatalf("second auth = %q, want rotated v2 key", got)
 	}
 }
+
+func TestMultiHostCache_ListProjectsByLabelAll_FanOutAndDegradation(t *testing.T) {
+	now := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
+	var acmeFail atomic.Bool
+	var shllaiCalls, acmeCalls atomic.Int32
+
+	shllaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.Query, "eqIgnoreCase: $label") {
+			shllaiCalls.Add(1)
+			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[{
+				"id":"p-shl","name":"Shll Labeled","slugId":"573761b6c268","state":"started",
+				"url":"https://linear.app/shllai/project/plan-573761b6c268","updatedAt":"2026-12-30T10:00:00Z",
+				"labels":{"nodes":[{"name":"plan"}]}
+			}]}}}`))
+			return
+		}
+		t.Fatalf("unexpected shllai query: %s", req.Query)
+	}))
+	defer shllaiSrv.Close()
+
+	acmeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if acmeFail.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("upstream down"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.Query, "eqIgnoreCase: $label") {
+			acmeCalls.Add(1)
+			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[{
+				"id":"p-acm","name":"Acme Labeled","slugId":"a1b2c3d4e5f6","state":"started",
+				"url":"https://linear.app/acme/project/plan-a1b2c3d4e5f6","updatedAt":"2026-12-30T12:00:00Z",
+				"labels":{"nodes":[{"name":"Plan"}]}
+			}]}}}`))
+			return
+		}
+		t.Fatalf("unexpected acme query: %s", req.Query)
+	}))
+	defer acmeSrv.Close()
+
+	_, router := setupTwoOrgMockStore(t, shllaiSrv.URL, acmeSrv.URL, func() time.Time { return now })
+	ctx := context.Background()
+
+	res, err := router.ListProjectsByLabelAll(ctx, PlanProjectLabel)
+	if err != nil {
+		t.Fatalf("ListProjectsByLabelAll: %v", err)
+	}
+	if len(res.Projects) != 2 || len(res.Errors) != 0 {
+		t.Fatalf("unexpected ListProjectsByLabelAll: %+v", res)
+	}
+	if res.Projects[0].SlugID != "a1b2c3d4e5f6" || res.Projects[0].OrgSlug != "acme" || res.Projects[0].OrgName != "Acme Corp" {
+		t.Fatalf("first project = %+v", res.Projects[0])
+	}
+	if res.Projects[1].SlugID != "573761b6c268" || res.Projects[1].OrgSlug != "shllai" || res.Projects[1].OrgName != "shll.ai" {
+		t.Fatalf("second project = %+v", res.Projects[1])
+	}
+
+	// Second call within 30s hits HostCache with 0 extra HTTP requests.
+	resCached, err := router.ListProjectsByLabelAll(ctx, PlanProjectLabel)
+	if err != nil || len(resCached.Projects) != 2 || shllaiCalls.Load() != 1 || acmeCalls.Load() != 1 {
+		t.Fatalf("expected cached ListProjectsByLabelAll: shllai=%d acme=%d err=%v", shllaiCalls.Load(), acmeCalls.Load(), err)
+	}
+
+	// InvalidateProject clears acme's labeled project cache; acme failure degrades gracefully.
+	acmeFail.Store(true)
+	router.InvalidateProject("acme", "a1b2c3d4e5f6")
+	resDegraded, err := router.ListProjectsByLabelAll(ctx, PlanProjectLabel)
+	if err != nil {
+		t.Fatalf("expected graceful degradation, got err: %v", err)
+	}
+	if len(resDegraded.Projects) != 1 || resDegraded.Projects[0].OrgSlug != "shllai" || resDegraded.Errors["acme"] == nil {
+		t.Fatalf("expected 1 shllai project + acme error, got %+v", resDegraded)
+	}
+}

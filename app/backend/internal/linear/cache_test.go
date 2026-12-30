@@ -817,3 +817,100 @@ func TestHostCache_BackgroundRefreshHonorsMidBatchAndPostProbePause(t *testing.T
 		t.Fatalf("FetchIfChanged made %d GetProjectGraph calls while paused, want 0 (%v)", len(f.graphCalled), f.graphCalled)
 	}
 }
+
+func TestHostCache_ListProjectsByLabel_FallbackWhenUnimplemented(t *testing.T) {
+	f := &stubFetcher{
+		projects: []ProjectSummary{
+			{ID: "p1", SlugID: "aaaa1111aaaa", Name: "Plan A", Labels: []string{"Plan"}},
+			{ID: "p2", SlugID: "bbbb2222bbbb", Name: "Company Ops", Labels: []string{"ops"}},
+		},
+	}
+	hc := NewHostCache(f)
+	got, err := hc.ListProjectsByLabel(context.Background(), "plan")
+	if err != nil {
+		t.Fatalf("ListProjectsByLabel fallback: %v", err)
+	}
+	if len(got) != 1 || got[0].SlugID != "aaaa1111aaaa" {
+		t.Fatalf("expected only labeled project via fallback, got %+v", got)
+	}
+}
+
+type labeledStubFetcher struct {
+	stubFetcher
+	byLabelCalls atomic.Int32
+	rateLimitErr *RateLimitError
+	byLabel      []ProjectSummary
+}
+
+func (f *labeledStubFetcher) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
+	f.byLabelCalls.Add(1)
+	if f.delay > 0 {
+		time.Sleep(f.delay)
+	}
+	if f.rateLimitErr != nil {
+		return nil, f.rateLimitErr
+	}
+	return f.byLabel, nil
+}
+
+func TestHostCache_ListProjectsByLabel_DedupTTLInvalidateAndStaleFallback(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	f := &labeledStubFetcher{
+		stubFetcher: stubFetcher{
+			delay:    20 * time.Millisecond,
+			projects: []ProjectSummary{{ID: "p-all", SlugID: "zzzz9999zzzz", Name: "All"}},
+		},
+		byLabel: []ProjectSummary{
+			{ID: "p1", SlugID: "aaaa1111aaaa", Name: "Labeled Plan", Labels: []string{"plan"}},
+		},
+	}
+	hc := NewHostCache(f,
+		WithProjectsTTL(30*time.Second),
+		WithClock(func() time.Time { return now }),
+	)
+
+	// Warm unfiltered cache too so we verify InvalidateProjects clears both.
+	if _, err := hc.ListProjects(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			list, err := hc.ListProjectsByLabel(context.Background(), "Plan")
+			if err != nil || len(list) != 1 || list[0].SlugID != "aaaa1111aaaa" {
+				t.Errorf("ListProjectsByLabel failed: %v %v", list, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := f.byLabelCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 singleflight ListProjectsByLabel call, got %d", got)
+	}
+
+	// Cache hit within TTL (case-insensitive key).
+	if _, err := hc.ListProjectsByLabel(context.Background(), "plan"); err != nil || f.byLabelCalls.Load() != 1 {
+		t.Fatalf("expected cache hit for same label, calls=%d err=%v", f.byLabelCalls.Load(), err)
+	}
+
+	// InvalidateProjects clears both unfiltered and labeled caches.
+	hc.InvalidateProjects()
+	f.byLabel = append(f.byLabel, ProjectSummary{ID: "p2", SlugID: "bbbb2222bbbb", Name: "Plan 2", Labels: []string{"plan"}})
+	gotAfterInv, err := hc.ListProjectsByLabel(context.Background(), "plan")
+	if err != nil || len(gotAfterInv) != 2 || f.byLabelCalls.Load() != 2 {
+		t.Fatalf("after InvalidateProjects: len=%d calls=%d err=%v", len(gotAfterInv), f.byLabelCalls.Load(), err)
+	}
+	if _, err := hc.ListProjects(context.Background()); err != nil || f.projectsCalls.Load() != 2 {
+		t.Fatalf("expected unfiltered projects also invalidated, calls=%d err=%v", f.projectsCalls.Load(), err)
+	}
+
+	// Rate-limit past TTL serves lastGoodLabeledProjects stale-while-error.
+	now = now.Add(31 * time.Second)
+	f.rateLimitErr = &RateLimitError{ResetAt: now.Add(time.Minute), Message: "429"}
+	stale, err := hc.ListProjectsByLabel(context.Background(), "plan")
+	if err != nil || len(stale) != 2 {
+		t.Fatalf("expected stale-while-error labeled projects, got len=%d err=%v", len(stale), err)
+	}
+}

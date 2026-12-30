@@ -4046,9 +4046,73 @@ export interface PlanBindResponse {
   previous: string;
 }
 
+export interface PlanDiscoverRow {
+  slug_id: string;
+  name: string;
+  state: string;
+  url: string;
+  org_slug?: string;
+  org_name?: string;
+  updated_at: string;
+  linked: boolean;
+  bound_workspaces?: string[];
+}
+
+export interface PlanDiscoverResponse {
+  configured: boolean;
+  projects: PlanDiscoverRow[];
+}
+
+export interface PlanLinkResponse {
+  slug_id: string;
+  name: string;
+  org_slug?: string;
+  org_name?: string;
+  label: string;
+  linked: boolean;
+  changed: boolean;
+}
+
 export function listPlans(opts?: { includeUnbound?: boolean }): Promise<PlanList> {
   const url = opts?.includeUnbound ? "/api/plans?include_unbound=1" : "/api/plans";
   return getPlanJSON<PlanList>(url);
+}
+
+export function fetchDiscoverPlans(opts?: {
+  account?: string;
+  q?: string;
+}): Promise<PlanDiscoverResponse> {
+  const params = new URLSearchParams();
+  if (opts?.account) params.set("account", opts.account);
+  if (opts?.q) params.set("q", opts.q);
+  const qs = params.toString();
+  return getPlanJSON<PlanDiscoverResponse>(qs ? `/api/plans/discover?${qs}` : "/api/plans/discover");
+}
+
+export async function linkPlan(
+  slug: string,
+  opts?: { account?: string },
+): Promise<PlanLinkResponse> {
+  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts?.account ? { account: opts.account } : {}),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export async function unlinkPlan(
+  slug: string,
+  opts?: { account?: string },
+): Promise<PlanLinkResponse> {
+  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/unlink`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts?.account ? { account: opts.account } : {}),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
 }
 
 export async function bindPlan(slug: string, server: string): Promise<PlanBindResponse> {

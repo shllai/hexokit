@@ -63,16 +63,25 @@ describe("buildPlanActions", () => {
 });
 
 describe("buildPlanGlobalActions", () => {
-  it("registers global Plan: Open <name> entries for every bound plan", () => {
+  it("registers global Plan: Open <name> entries for every bound plan and optional Link Linear project…", () => {
     const onOpen = vi.fn();
+    const onLinkPlan = vi.fn();
     const actions = buildPlanGlobalActions(
       [{ slug_id: "573761b6c268", name: "Plan to Plan", workspaces: ["p2p"] }],
       onOpen,
+      { onLinkPlan },
     );
-    expect(actions).toHaveLength(1);
+    expect(actions).toHaveLength(2);
     expect(actions[0].label).toBe("Plan: Open Plan to Plan");
     actions[0].onSelect();
     expect(onOpen).toHaveBeenCalledWith("573761b6c268");
+
+    expect(actions[1]).toMatchObject({
+      id: "plan-link-project",
+      label: "Plan: Link Linear project…",
+    });
+    actions[1].onSelect();
+    expect(onLinkPlan).toHaveBeenCalledTimes(1);
   });
 });
 
