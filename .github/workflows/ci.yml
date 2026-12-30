@@ -427,7 +427,6 @@ jobs:
   # which would defeat the gate. With `always()` the job runs regardless, and
   # the explicit result checks below fail it unless every dependency succeeded.
   ci-gate:
-    name: CI gate
     runs-on: ubuntu-latest
     needs: [backend-test, backend-stock-tmux, backend-checks, frontend, e2e, code-bridge, desktop]
     if: ${{ always() }}
