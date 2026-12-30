@@ -3852,6 +3852,8 @@ export interface PlanCounts {
  *  read: no Linear key, or `error` says why. */
 export interface PlanRow {
   slug_id: string;
+  org_slug?: string;
+  org_name?: string;
   workspaces: string[];
   name?: string;
   url?: string;
@@ -3961,6 +3963,8 @@ export interface PlanIssue {
 export interface PlanDetail {
   project: {
     slug_id: string;
+    org_slug?: string;
+    org_name?: string;
     name: string;
     url: string;
     content?: string;
@@ -4007,6 +4011,7 @@ async function getPlanJSON<T>(url: string): Promise<T> {
 export interface PlanBindResponse {
   workspace: string;
   slug_id: string;
+  org_slug?: string;
   name: string;
   previous: string;
 }
@@ -4098,4 +4103,118 @@ export function chartPlanIssue(
   target: { server?: string; session?: string; agent_preset?: string },
 ): Promise<PlanChartTab> {
   return postPlanIssue<PlanChartTab>(slug, key, "chart", target);
+}
+
+// ─── Linear multi-account auth ────────────────────────────────────────────────
+
+export type LinearAccountAuthKind = "oauth" | "api_key";
+
+export type LinearAccountSource = "accounts" | "env" | "legacy_oauth" | "legacy_key";
+
+export interface LinearRateLimitState {
+  limit?: number;
+  remaining?: number;
+  has_quota?: boolean;
+  reset_at?: string;
+  paused_until?: string;
+  updated_at?: string;
+}
+
+export interface LinearAccountMetadata {
+  org_id?: string;
+  org_slug: string;
+  org_name?: string;
+  viewer_id?: string;
+  viewer_name?: string;
+  viewer_email?: string;
+  auth_kind: LinearAccountAuthKind;
+  source: LinearAccountSource;
+  removable: boolean;
+  client_id?: string;
+  expires_at?: string;
+  has_refresh_token?: boolean;
+  expired?: boolean;
+  added_at?: string;
+  updated_at?: string;
+  rate_limit?: LinearRateLimitState;
+}
+
+export interface LinearAuthStatus {
+  configured: boolean;
+  env_override: boolean;
+  oauth_client_id_configured: boolean;
+  accounts: LinearAccountMetadata[];
+}
+
+export interface LinearOAuthStartOptions {
+  client_id?: string;
+  redirect_uri?: string;
+  scope?: string;
+  popup?: boolean;
+}
+
+export interface LinearOAuthStartResponse {
+  authorize_url: string;
+  state: string;
+  redirect_uri: string;
+  expires_at: string;
+}
+
+export interface LinearOAuthCompleteBody {
+  state?: string;
+  code?: string;
+  callback_url?: string;
+}
+
+/** GET /api/linear/auth/status: connected Linear accounts + live rate-limit headroom. */
+export function getLinearAuthStatus(): Promise<LinearAuthStatus> {
+  return getPlanJSON<LinearAuthStatus>("/api/linear/auth/status");
+}
+
+/** POST /api/linear/auth/key: verify and persist a write-only Personal API key. */
+export async function saveLinearAPIKey(apiKey: string): Promise<LinearAccountMetadata> {
+  const res = await fetch("/api/linear/auth/key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key: apiKey }),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+/** POST /api/linear/auth/oauth/start: initiate PKCE OAuth flow and return authorize URL. */
+export async function startLinearOAuth(
+  opts: LinearOAuthStartOptions = {},
+): Promise<LinearOAuthStartResponse> {
+  const res = await fetch("/api/linear/auth/oauth/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+/** POST /api/linear/auth/oauth/complete: manual paste-callback fallback for restricted orgs. */
+export async function completeLinearOAuth(
+  body: LinearOAuthCompleteBody,
+): Promise<LinearAccountMetadata> {
+  const res = await fetch("/api/linear/auth/oauth/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+/** POST /api/linear/auth/remove: disconnect one Linear organization account. */
+export async function removeLinearAccount(orgSlug: string): Promise<LinearAuthStatus> {
+  const res = await fetch("/api/linear/auth/remove", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ org_slug: orgSlug }),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
 }

@@ -23,7 +23,7 @@ vi.mock("@/api/client", async (importOriginal) => {
   };
 });
 
-function makePlanQueue(plans: PlanRow[], configured = true): PlanQueueState {
+function makePlanQueue(plans: PlanRow[], configured = true, multiOrg?: boolean): PlanQueueState {
   return {
     row: null,
     unknownReason: null,
@@ -34,6 +34,7 @@ function makePlanQueue(plans: PlanRow[], configured = true): PlanQueueState {
     plans,
     boundPlans: plans.filter((p) => p.workspaces.length > 0),
     plansConfigured: configured,
+    ...(multiOrg !== undefined ? { multiOrg } : {}),
     isOpen: false,
     openQueue: vi.fn(),
     closeQueue: vi.fn(),
@@ -73,6 +74,7 @@ function NewSheetObserver() {
 function renderPlansSection({
   plans,
   configured = true,
+  multiOrg,
   activePlanId = null,
   servers = [
     { name: "rk-daemon", sessionCount: 1 },
@@ -82,6 +84,7 @@ function renderPlansSection({
 }: {
   plans: PlanRow[];
   configured?: boolean;
+  multiOrg?: boolean;
   activePlanId?: string | null;
   servers?: { name: string; sessionCount: number }[];
 }) {
@@ -93,7 +96,7 @@ function renderPlansSection({
       <NewSheetProvider>
         <NewSheetObserver />
         <StandaloneSessionContextProvider value={{ servers }}>
-          <PlanQueueContext.Provider value={makePlanQueue(plans, configured)}>
+          <PlanQueueContext.Provider value={makePlanQueue(plans, configured, multiOrg)}>
             <div>
               <PlansSection
                 activePlanId={activePlanId}
@@ -568,6 +571,32 @@ describe("PlansSection", () => {
 
       hoverPlanRow("plan-stale");
       expect(screen.getByTestId("plan-flyout-stale")).toHaveTextContent("rate-limited");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("displays subtle org_slug pills on rows and flyouts only when >1 Linear account is connected", () => {
+    vi.useFakeTimers();
+    try {
+      const multiPlans: PlanRow[] = [
+        { slug_id: "plan-shll", org_slug: "shllai", org_name: "shll.ai", name: "HexoKit Cutover", workspaces: ["hexokit"] },
+        { slug_id: "plan-acme", org_slug: "acme", org_name: "Acme Corp", name: "Acme Migration", workspaces: [] },
+      ];
+
+      // Multi-account connected -> pills visible on rows and flyout.
+      renderPlansSection({ plans: multiPlans, multiOrg: true });
+      expect(screen.getByTestId("sidebar-plan-org-plan-shll")).toHaveTextContent("shllai");
+      expect(screen.getByTestId("sidebar-plan-org-plan-acme")).toHaveTextContent("acme");
+      hoverPlanRow("plan-shll");
+      expect(screen.getByTestId("plan-flyout-org-badge")).toHaveTextContent("shllai");
+
+      // Single account connected -> no org pill clutter.
+      cleanup();
+      renderPlansSection({ plans: [multiPlans[0]], multiOrg: false });
+      expect(screen.queryByTestId("sidebar-plan-org-plan-shll")).toBeNull();
+      hoverPlanRow("plan-shll");
+      expect(screen.queryByTestId("plan-flyout-org-badge")).toBeNull();
     } finally {
       vi.useRealTimers();
     }

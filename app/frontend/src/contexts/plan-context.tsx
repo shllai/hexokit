@@ -9,6 +9,7 @@ import {
   usePlanList,
   type WorkspacePlan,
 } from "@/hooks/use-plan";
+import { useLinearAuthStatus } from "@/hooks/use-linear-auth";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
 import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
@@ -23,6 +24,10 @@ export type PlanQueueState = WorkspacePlan & {
   /** Bound plans shared across Sidebar, Host Overview, and Cmd+K. */
   boundPlans?: PlanRow[];
   plansConfigured?: boolean;
+  /** Number of connected Linear accounts from `/api/linear/auth/status` when known. */
+  linearAccountCount?: number;
+  /** True when >1 Linear account is connected (shows subtle org pills on plans). */
+  multiOrg?: boolean;
   detailLoading?: boolean;
   refreshDetail?: () => Promise<PlanDetail | null>;
   setDetail?: (next: PlanDetail | null) => void;
@@ -67,6 +72,17 @@ export function PlanProvider({ children, onOpenRequest }: {
     configured: plansConfigured,
     error: listError,
   } = usePlanList(true, { includeUnbound: true });
+  const { status: linearAuthStatus } = useLinearAuthStatus(true);
+  const linearAccountCount = linearAuthStatus?.accounts.length;
+  const distinctPlanOrgs = useMemo(() => {
+    const slugs = new Set<string>();
+    for (const p of plans) {
+      if (p.org_slug) slugs.add(p.org_slug);
+    }
+    return slugs.size;
+  }, [plans]);
+  const multiOrg =
+    linearAccountCount !== undefined ? linearAccountCount > 1 : distinctPlanOrgs > 1;
   const boundPlans = useMemo(
     () => plans.filter((p) => p.workspaces.length > 0),
     [plans],
@@ -153,6 +169,8 @@ export function PlanProvider({ children, onOpenRequest }: {
       plans,
       boundPlans,
       plansConfigured,
+      linearAccountCount,
+      multiOrg,
       isOpen,
       openQueue,
       closeQueue,
@@ -173,6 +191,8 @@ export function PlanProvider({ children, onOpenRequest }: {
       plans,
       boundPlans,
       plansConfigured,
+      linearAccountCount,
+      multiOrg,
       isOpen,
       openQueue,
       closeQueue,

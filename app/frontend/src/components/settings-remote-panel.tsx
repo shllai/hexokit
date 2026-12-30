@@ -10,6 +10,7 @@ import {
   type HostListEntry,
 } from "@/api/client";
 import { CopyValueButton } from "@/components/settings-all-panel";
+import { LinearAuthSettingsCard } from "@/components/settings-linear-auth";
 import { OpenAIMCPDisclosure } from "@/components/settings-openai-mcp";
 import { useSettingsScope } from "@/components/settings-scope-mark";
 import {
@@ -476,6 +477,7 @@ export function SettingsRemotePanel({
       />
       <SettingsTopic label="Connections">
         <McpEndpointRow canonicalUrl={status.canonicalUrl} />
+        <LinearAuthSettingsCard registry={registry} />
         <OpenAIMCPDisclosure registry={registry} />
       </SettingsTopic>
     </div>

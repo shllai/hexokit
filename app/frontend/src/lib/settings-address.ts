@@ -27,6 +27,7 @@ export const SETTINGS_PLACES = {
   addHost: { tab: "hosts", section: "list", item: "add" },
   hostsThisHost: { tab: "hosts", section: "this-host" },
   mcp: { tab: "hosts", section: "mcp" },
+  linear: { tab: "hosts", section: "linear" },
   openaiMcp: { tab: "hosts", section: "openai-mcp" },
   shortcuts: { tab: "shortcuts" },
   all: { tab: "all" },
@@ -97,6 +98,13 @@ function decodeSegment(value: string): string {
 export function parseSettingsAddress(value: unknown): SettingsAddress {
   if (typeof value !== "string") return SETTINGS_PLACES.general;
   const [rawTab = "", rawSection, rawItem, ...extra] = value.split("/");
+  if (rawTab === "connections") {
+    if (!rawSection || rawItem === "" || extra.length > 0) return SETTINGS_PLACES.linear;
+    const section = decodeSegment(rawSection);
+    const item = rawItem ? decodeSegment(rawItem) : undefined;
+    if (section === "linear" && item === undefined) return SETTINGS_PLACES.linear;
+    return { tab: "hosts", section, ...(item ? { item } : {}) };
+  }
   const tab = parseSettingsTab(rawTab);
   if (!tab) return SETTINGS_PLACES.general;
   if (!rawSection || rawItem === "" || extra.length > 0) return { tab };

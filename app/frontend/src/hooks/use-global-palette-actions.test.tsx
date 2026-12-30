@@ -363,6 +363,7 @@ describe("useGlobalPaletteActions", () => {
     ["settings-terminal-font", SETTINGS_PLACES.terminalFont],
     ["settings-autostart", SETTINGS_PLACES.autostart],
     ["settings-ssh-host", SETTINGS_PLACES.sshHost],
+    ["settings-linear", SETTINGS_PLACES.linear],
     ["openai-mcp-settings", SETTINGS_PLACES.openaiMcp],
   ])("%s emits the search value for its Settings destination", async (id, address) => {
     renderHook();

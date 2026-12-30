@@ -308,13 +308,19 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   );
   const stripSettingsAvailable = isShell() && canUseShellPrefs();
   const settingsPlaceEntries: PaletteAction[] = useMemo(() => {
-    const entries: { id: string; label: string; address: SettingsAddressInput }[] = [
+    const entries: { id: string; label: string; description?: string; address: SettingsAddressInput }[] = [
       { id: "settings-theme", label: "Settings: Theme", address: SETTINGS_PLACES.theme },
       { id: "settings-host-color", label: "Settings: Host color", address: SETTINGS_PLACES.hostColor },
       { id: "settings-zoom", label: "Settings: Zoom", address: SETTINGS_PLACES.zoom },
       { id: "settings-terminal-font", label: "Settings: Terminal font", address: SETTINGS_PLACES.terminalFont },
       { id: "settings-autostart", label: "Settings: Daemon autostart", address: SETTINGS_PLACES.autostart },
       { id: "settings-ssh-host", label: "Settings: SSH host", address: SETTINGS_PLACES.sshHost },
+      {
+        id: "settings-linear",
+        label: "Settings: Linear",
+        description: "OAuth connect, API key, multi-account auth",
+        address: SETTINGS_PLACES.linear,
+      },
     ];
     if (stripSettingsAvailable) {
       entries.push({ id: "settings-strip", label: "Settings: Strip appearance", address: SETTINGS_PLACES.strip });
@@ -322,6 +328,7 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     return entries.map((entry) => ({
       id: entry.id,
       label: entry.label,
+      ...(entry.description ? { description: entry.description } : {}),
       onSelect: () => openSettings(entry.address),
     }));
   }, [openSettings, stripSettingsAvailable]);
