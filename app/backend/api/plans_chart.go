@@ -54,6 +54,10 @@ func (s *Server) handlePlanChart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
 	var body planChartBody
 	if !decodePlanBody(w, r, &body, true) {
 		return
@@ -64,7 +68,7 @@ func (s *Server) handlePlanChart(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := planContext(r, riffSpawnTimeout)
 	defer cancel()
-	res, err := s.chartPlanIssue(ctx, slug, key, body)
+	res, err := s.chartPlanIssueWithAccount(ctx, explicitOrg, slug, key, body)
 	if err != nil {
 		s.writePlanError(w, err)
 		return
@@ -72,10 +76,10 @@ func (s *Server) handlePlanChart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// chartPlanIssue holds the issue's lock across the lookup and the spawn, so a
-// double click yields one tab.
-func (s *Server) chartPlanIssue(ctx context.Context, slug, key string, body planChartBody) (planChartResponse, error) {
-	_, g, err := s.loadPlan(ctx, slug)
+// chartPlanIssueWithAccount holds the issue's lock across the lookup and the
+// spawn, so a double click yields one tab.
+func (s *Server) chartPlanIssueWithAccount(ctx context.Context, explicitOrg, slug, key string, body planChartBody) (planChartResponse, error) {
+	_, _, g, err := s.loadPlanAccount(ctx, explicitOrg, slug)
 	if err != nil {
 		return planChartResponse{}, err
 	}

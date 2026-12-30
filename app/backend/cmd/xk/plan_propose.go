@@ -20,7 +20,7 @@ type planProposeResult struct {
 }
 
 func newPlanProposeCmd() *cobra.Command {
-	var title, kind, repo, parentKey, desc, serverFlag string
+	var title, kind, repo, parentKey, desc, serverFlag, accountFlag string
 	var blocksRaw, blockedByRaw []string
 	var asJSON bool
 
@@ -33,7 +33,7 @@ so a human or Plan Machine promotes them intentionally.`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
-			res, err := runPlanPropose(cmd, args, title, kind, repo, parentKey, desc, serverFlag, blocksRaw, blockedByRaw)
+			res, err := runPlanProposeWithAccount(cmd, args, title, kind, repo, parentKey, desc, serverFlag, accountFlag, blocksRaw, blockedByRaw)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -52,14 +52,15 @@ so a human or Plan Machine promotes them intentionally.`,
 	cmd.Flags().StringSliceVar(&blocksRaw, "blocks", nil, "Issue key(s) this proposed issue blocks (repeatable)")
 	cmd.Flags().StringSliceVar(&blockedByRaw, "blocked-by", nil, "Issue key(s) blocking this proposed issue (repeatable)")
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server for default bound plan")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
-func runPlanPropose(
+func runPlanProposeWithAccount(
 	cmd *cobra.Command,
 	args []string,
-	title, kind, repo, parentKey, desc, serverFlag string,
+	title, kind, repo, parentKey, desc, serverFlag, accountFlag string,
 	blocksRaw, blockedByRaw []string,
 ) (planProposeResult, error) {
 	if strings.TrimSpace(title) == "" {
@@ -105,11 +106,11 @@ func runPlanPropose(
 	if err != nil {
 		return planProposeResult{}, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
 	if err != nil {
 		return planProposeResult{}, err
 	}
-	proj, err := client.GetProject(ctx, slug)
+	proj, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
 		return planProposeResult{}, err
 	}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -523,5 +524,126 @@ func TestDaemonPlanTickSharesHostCacheAndBatchedProbes(t *testing.T) {
 	}
 	if probeCalls != 1 || graphCalls != 3 {
 		t.Fatalf("60s probe=%d graph=%d, want 1 and 3", probeCalls, graphCalls)
+	}
+}
+
+func TestBatchProbeBoundPlans_MultiAccountPartitions(t *testing.T) {
+	now := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
+	t.Setenv(linear.EnvAPIKey, "")
+
+	var acmeRateLimited atomic.Bool
+	gql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		if auth == "lin_api_acme_tick_222" && acmeRateLimited.Load() {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"errors":[{"message":"rate limit","extensions":{"code":"RATELIMITED"}}]}`))
+			return
+		}
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "bySlug:"):
+			ref, _ := req.Variables["ref"].(string)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
+				map[string]any{"id": "id-" + ref, "name": ref, "slugId": ref, "state": "started", "url": "https://linear.app/x/project/" + ref, "updatedAt": now},
+			}}}})
+		case strings.Contains(req.Query, "issues(filter:"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"issues": map[string]any{"nodes": []any{
+				map[string]any{"id": "i1", "identifier": "X-1", "title": "Active", "state": map[string]any{"id": "s1", "name": "Todo", "type": "unstarted"}, "labels": map[string]any{"nodes": []any{map[string]any{"name": "build", "parent": map[string]any{"name": "kind"}}}}},
+			}, "pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""}}}})
+		case strings.Contains(req.Query, "comments(filter:"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+				"project":  map[string]any{"updatedAt": now},
+				"issues":   map[string]any{"nodes": []any{}},
+				"comments": map[string]any{"nodes": []any{}},
+			}})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
+		}
+	}))
+	defer gql.Close()
+
+	origEndpoint := planEndpoint
+	origKeyPath := planKeyPathFn
+	origOAuthPath := planOAuthPathFn
+	origRouterFn := daemonPlanRouterFn
+	origGetBinding := planGetBindingFn
+	t.Cleanup(func() {
+		planEndpoint = origEndpoint
+		planKeyPathFn = origKeyPath
+		planOAuthPathFn = origOAuthPath
+		daemonPlanRouterFn = origRouterFn
+		planGetBindingFn = origGetBinding
+	})
+
+	dir := t.TempDir()
+	planEndpoint = gql.URL
+	planKeyPathFn = func() (string, error) { return filepath.Join(dir, "linear-key"), nil }
+	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
+	planGetBindingFn = func(_ context.Context, server string) (string, error) {
+		if server == "ws-shl" {
+			return "shllai:plan-shl", nil
+		}
+		if server == "ws-acm" {
+			return "acme:plan-acm", nil
+		}
+		return "", nil
+	}
+
+	store, err := planAccountStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertAccount(linear.AccountEntry{
+		OrgSlug: "shllai", OrgName: "shll.ai", AuthKind: linear.AccountAuthKindAPIKey, APIKey: "lin_api_shllai_tick_111",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpsertAccount(linear.AccountEntry{
+		OrgSlug: "acme", OrgName: "Acme", AuthKind: linear.AccountAuthKindAPIKey, APIKey: "lin_api_acme_tick_222",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	router := linear.NewMultiHostCache(store,
+		linear.WithRouterClientOptions(linear.WithEndpoint(gql.URL), linear.WithClientClock(func() time.Time { return now })),
+		linear.WithRouterCacheOptions(linear.WithClock(func() time.Time { return now })),
+	)
+	daemonPlanRouterFn = func() (*linear.MultiHostCache, error) { return router, nil }
+
+	// Warm both partitions via batchProbeBoundPlans.
+	refs := []string{"shllai:plan-shl", "acme:plan-acm"}
+	should := batchProbeBoundPlans(context.Background(), refs, nil)
+	if !should["shllai:plan-shl"] || !should["acme:plan-acm"] {
+		t.Fatalf("expected both plans warm-ticked: %+v", should)
+	}
+
+	// Rate-limit acme and force probe after advancing clock -> acme pauses, shllai stays unpaused!
+	acmeRateLimited.Store(true)
+	now = now.Add(2 * time.Minute)
+	batchProbeBoundPlans(context.Background(), refs, map[string]bool{"acme:plan-acm": true, "shllai:plan-shl": true})
+
+	acmGov, _ := router.GovernorFor("acme")
+	shlGov, _ := router.GovernorFor("shllai")
+	if paused, _ := acmGov.IsPaused(now); !paused {
+		t.Fatal("expected acme governor paused after 429")
+	}
+	if paused, _ := shlGov.IsPaused(now); paused {
+		t.Fatal("shllai governor must remain unpaused when acme hits 429")
+	}
+
+	// defaultPlanMachineEnv routes ws-shl to shllai's partition without error.
+	env, err := defaultPlanMachineEnv(context.Background(), "ws-shl", true)
+	if err != nil {
+		t.Fatalf("defaultPlanMachineEnv(ws-shl): %v", err)
+	}
+	g, err := env.Linear.GetProjectGraph(context.Background(), "plan-shl")
+	if err != nil || g.Stale {
+		t.Fatalf("expected fresh shllai graph, got g=%+v err=%v", g, err)
 	}
 }

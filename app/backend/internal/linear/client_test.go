@@ -464,3 +464,36 @@ func TestClient_GetProjectRevisions_BatchesAliasedQueryAndChunks(t *testing.T) {
 		t.Fatalf("18 IDs: len=%d err=%v reqCount=%d, want len=18 reqCount=2", len(revs), err, reqCount)
 	}
 }
+
+func TestClient_Viewer_FetchesOrganization(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotQuery = req.Query
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"viewer":{
+			"id":"user-1","name":"Sahil","email":"sahil@shll.ai",
+			"organization":{"id":"org-1","urlKey":"ShllAI","name":"shll.ai"}
+		}}}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.Viewer(context.Background())
+	if err != nil {
+		t.Fatalf("Viewer: %v", err)
+	}
+	if !strings.Contains(gotQuery, "organization") || !strings.Contains(gotQuery, "urlKey") {
+		t.Errorf("Viewer query missing organization { id urlKey name }: %s", gotQuery)
+	}
+	if v.ID != "user-1" || v.Email != "sahil@shll.ai" {
+		t.Errorf("unexpected viewer: %+v", v)
+	}
+	if v.Organization == nil || v.Organization.ID != "org-1" || v.Organization.URLKey != "shllai" || v.Organization.Name != "shll.ai" {
+		t.Fatalf("unexpected organization: %+v", v.Organization)
+	}
+}

@@ -203,6 +203,9 @@ func TestStateLeaves(t *testing.T) {
 		{"ContextsDir", ContextsDir, filepath.Join(state, "contexts")},
 		{"DesktopDir", DesktopDir, filepath.Join(state, "desktop")},
 		{"TailnetDir", TailnetDir, filepath.Join(state, "tsnet")},
+		{"LinearKeyPath", LinearKeyPath, filepath.Join(state, "linear-key")},
+		{"LinearOAuthPath", LinearOAuthPath, filepath.Join(state, "linear-oauth.json")},
+		{"LinearAccountsPath", LinearAccountsPath, filepath.Join(state, "linear-accounts.json")},
 		{"HomeSeededPath", HomeSeededPath, filepath.Join(state, "home-seeded")},
 	}
 	for _, c := range checks {

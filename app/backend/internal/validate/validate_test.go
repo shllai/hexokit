@@ -1139,6 +1139,30 @@ func TestValidatePRNumber(t *testing.T) {
 	}
 }
 
+func TestValidateOrgSlug(t *testing.T) {
+	tests := []struct {
+		raw   string
+		valid bool
+	}{
+		{"shllai", true},
+		{"a", true},
+		{"acme-corp-1", true},
+		{strings.Repeat("a", 63), true},
+		{strings.Repeat("a", 64), false},
+		{"", false},
+		{"Shllai", false},
+		{"-acme", false},
+		{"acme_corp", false},
+		{"acme:corp", false},
+		{"../etc", false},
+	}
+	for _, tc := range tests {
+		if got := ValidateOrgSlug(tc.raw) == ""; got != tc.valid {
+			t.Errorf("ValidateOrgSlug(%q) valid = %v, want %v", tc.raw, got, tc.valid)
+		}
+	}
+}
+
 func TestValidatePlanID(t *testing.T) {
 	tests := []struct {
 		raw   string
@@ -1146,16 +1170,27 @@ func TestValidatePlanID(t *testing.T) {
 	}{
 		{"573761b6c268", true},
 		{"0b9c2f4e-1a2b-4c3d-8e9f-001122334455", true},
+		{"shllai:573761b6c268", true},
+		{"acme-corp:0b9c2f4e-1a2b-4c3d-8e9f-001122334455", true},
 		{strings.Repeat("a", 64), true},
 		{strings.Repeat("a", 65), false},
 		{"", false},
 		{"a b", false},
 		{"../etc", false},
 		{"abc;rm", false},
+		{":573761b6c268", false},
+		{"shllai:", false},
+		{"SHLLAI:573761b6c268", false},
+		{"-acme:573761b6c268", false},
+		{"acme:a:b", false},
+		{"acme:../etc", false},
 	}
 	for _, tc := range tests {
 		if got := ValidatePlanID(tc.raw) == ""; got != tc.valid {
 			t.Errorf("ValidatePlanID(%q) valid = %v, want %v", tc.raw, got, tc.valid)
+		}
+		if got := ValidatePlanBindingRef(tc.raw) == ""; got != tc.valid {
+			t.Errorf("ValidatePlanBindingRef(%q) valid = %v, want %v", tc.raw, got, tc.valid)
 		}
 	}
 }

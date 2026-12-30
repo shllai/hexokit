@@ -216,19 +216,85 @@ func (w *planWatcher) startBatchProbe(parent context.Context, refs []string, for
 		defer close(p.done)
 		ctx, cancel := context.WithTimeout(parent, planProbeTimeout)
 		defer cancel()
-		if _, err := w.s.planClient(); err != nil {
-			return
-		}
 		opts := linear.ProbeBatchOptions{ForceRefs: force}
 		if w.probeInterval > 0 && w.probeInterval != planProbeInterval {
 			opts.MinIntervalOverride = w.probeInterval
 		}
-		out := w.s.planCache().ProbeBatch(ctx, refs, opts)
-		for ref, res := range out {
-			if res.Err != nil {
-				w.s.logger.Warn("plan probe failed", "project", ref, "err", res.Err)
+
+		if !w.s.useMultiAccountLinear() {
+			if _, err := w.s.planClient(); err != nil {
+				return
+			}
+			out := w.s.planCache().ProbeBatch(ctx, refs, opts)
+			for ref, res := range out {
+				if res.Err != nil {
+					w.s.logger.Warn("plan probe failed", "project", ref, "err", res.Err)
+				}
+			}
+			p.outcomes = out
+			return
+		}
+
+		router, err := w.s.linearRouter()
+		if err != nil {
+			return
+		}
+		if !w.s.planConfigured() {
+			return
+		}
+		// Partition bound plan refs by resolved account so each org batches its
+		// own ProbeBatch under its own RateLimitGovernor.
+		byAcct := map[string][]string{}
+		forceByAcct := map[string]map[string]bool{}
+		out := make(map[string]linear.ProbeOutcome, len(refs))
+		for _, rawRef := range refs {
+			acct, parsed, rerr := router.ResolveProjectAccount(ctx, "", rawRef)
+			if rerr != nil {
+				w.s.logger.Warn("plan probe account resolve failed", "project", rawRef, "err", rerr)
+				out[linear.ExtractProjectSlug(rawRef)] = linear.ProbeOutcome{Err: rerr}
+				continue
+			}
+			slug := parsed.SlugID
+			byAcct[acct] = append(byAcct[acct], slug)
+			if force[rawRef] || force[slug] {
+				if forceByAcct[acct] == nil {
+					forceByAcct[acct] = map[string]bool{}
+				}
+				forceByAcct[acct][slug] = true
 			}
 		}
+
+		var outMu sync.Mutex
+		var wg sync.WaitGroup
+		for acct, acctRefs := range byAcct {
+			wg.Add(1)
+			go func(accountKey string, groupRefs []string) {
+				defer wg.Done()
+				hc, cerr := router.CacheFor(accountKey)
+				if cerr != nil {
+					return
+				}
+				acctOpts := opts
+				if f := forceByAcct[accountKey]; len(f) > 0 {
+					acctOpts.ForceRefs = f
+				} else {
+					acctOpts.ForceRefs = nil
+				}
+				res := hc.ProbeBatch(ctx, groupRefs, acctOpts)
+				outMu.Lock()
+				for k, v := range res {
+					if v.Err != nil {
+						w.s.logger.Warn("plan probe failed", "account", accountKey, "project", k, "err", v.Err)
+					}
+					if v.Err == nil && v.Graph != nil {
+						router.IndexGraph(accountKey, v.Graph)
+					}
+					out[k] = v
+				}
+				outMu.Unlock()
+			}(acct, acctRefs)
+		}
+		wg.Wait()
 		p.outcomes = out
 	}()
 	return p
@@ -240,7 +306,7 @@ func (w *planWatcher) startBatchProbe(parent context.Context, refs []string, for
 func (w *planWatcher) observeGraph(ref string, workspaces []string, prev planMark, outcomes map[string]linear.ProbeOutcome, probeStarted time.Time) (planMark, bool) {
 	mark := prev
 	if mark.slug == "" {
-		mark.slug = ref
+		mark.slug = linear.ExtractProjectSlug(ref)
 	}
 	mark.workspaces = strings.Join(workspaces, ",")
 	differs := prev.workspaces != "" && prev.workspaces != mark.workspaces
@@ -248,7 +314,12 @@ func (w *planWatcher) observeGraph(ref string, workspaces []string, prev planMar
 	if !probeStarted.IsZero() && prev.probedAt.IsZero() {
 		mark.probedAt = probeStarted
 	}
-	if out, ok := outcomes[ref]; ok {
+	slugKey := linear.ExtractProjectSlug(ref)
+	out, ok := outcomes[slugKey]
+	if !ok {
+		out, ok = outcomes[ref]
+	}
+	if ok {
 		if out.Probed {
 			mark.probedAt = probeStarted
 		}

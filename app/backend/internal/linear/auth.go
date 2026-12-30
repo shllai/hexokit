@@ -109,10 +109,12 @@ func (c OAuthCredentials) NeedsRefresh(now time.Time) bool {
 
 // Credential is a resolved Linear authentication secret with its wire format.
 type Credential struct {
-	Token  string
-	Kind   AuthKind
-	Source AuthSource
-	OAuth  *OAuthCredentials
+	Token        string
+	Kind         AuthKind
+	Source       AuthSource
+	OAuth        *OAuthCredentials
+	OrgSlug      string
+	AccountsPath string
 }
 
 // HeaderValue formats the HTTP Authorization header value for this credential.
@@ -180,7 +182,8 @@ func ResolveKey(keyPath string) (string, AuthSource, error) {
 }
 
 // ResolveCredential resolves Linear credentials with precedence:
-// LINEAR_API_KEY env > OAuth credentials file > fallback API key file.
+// LINEAR_API_KEY env > OAuth credentials file > fallback API key file >
+// linear-accounts.json (sorted first account).
 func ResolveCredential(keyPath, oauthPath string) (Credential, error) {
 	if v := strings.TrimSpace(os.Getenv(EnvAPIKey)); v != "" {
 		return Credential{Token: v, Kind: AuthKindAPIKey, Source: AuthSourceEnv}, nil
@@ -210,7 +213,45 @@ func ResolveCredential(keyPath, oauthPath string) (Credential, error) {
 			return Credential{Token: v, Kind: AuthKindAPIKey, Source: AuthSourceFile}, nil
 		}
 	}
+	if accountsPath := siblingAccountsPath(keyPath, oauthPath); accountsPath != "" {
+		if resolved, _, err := NewAccountStore(accountsPath).ResolveAccounts(); err == nil && len(resolved) > 0 {
+			acc := resolved[0]
+			if acc.entry.AuthKind == AccountAuthKindOAuth && acc.entry.OAuth != nil {
+				cp := *acc.entry.OAuth
+				return Credential{
+					Token:        cp.AccessToken,
+					Kind:         AuthKindBearer,
+					Source:       AuthSourceOAuth,
+					OAuth:        &cp,
+					OrgSlug:      acc.Metadata.OrgSlug,
+					AccountsPath: accountsPath,
+				}, nil
+			}
+			if acc.entry.AuthKind == AccountAuthKindAPIKey && acc.entry.APIKey != "" {
+				return Credential{
+					Token:        acc.entry.APIKey,
+					Kind:         AuthKindAPIKey,
+					Source:       AuthSourceFile,
+					OrgSlug:      acc.Metadata.OrgSlug,
+					AccountsPath: accountsPath,
+				}, nil
+			}
+		}
+	}
 	return Credential{}, ErrNoAPIKey
+}
+
+func siblingAccountsPath(keyPath, oauthPath string) string {
+	dir := ""
+	if oauthPath != "" {
+		dir = filepath.Dir(oauthPath)
+	} else if keyPath != "" {
+		dir = filepath.Dir(keyPath)
+	}
+	if dir == "" || dir == "." {
+		return ""
+	}
+	return filepath.Join(dir, "linear-accounts.json")
 }
 
 // CheckAuth returns the Personal API Key status for keyPath without exposing

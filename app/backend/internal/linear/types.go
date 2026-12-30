@@ -74,11 +74,19 @@ const (
 // DefaultReviewCap is the default per-plan cap on open unreviewed PRs.
 const DefaultReviewCap = 3
 
-// Viewer represents the authenticated Linear user.
+// Organization represents a Linear workspace organization.
+type Organization struct {
+	ID     string `json:"id"`
+	URLKey string `json:"url_key"`
+	Name   string `json:"name"`
+}
+
+// Viewer represents the authenticated Linear user and their organization.
 type Viewer struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Email        string        `json:"email"`
+	Organization *Organization `json:"organization,omitempty"`
 }
 
 // TeamRef is a lightweight Linear team identifier.
@@ -144,6 +152,8 @@ type ProjectSummary struct {
 	SlugID    string    `json:"slug_id"`
 	State     string    `json:"state"`
 	URL       string    `json:"url"`
+	OrgSlug   string    `json:"org_slug,omitempty"`
+	OrgName   string    `json:"org_name,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 

@@ -32,8 +32,27 @@ var (
 	hostWakePathFn = operator.HostWakePath
 )
 
+type planTickHint struct {
+	Account string
+	Ref     string
+}
+
+type planTickHintKey struct{}
+
+func withPlanTickHint(ctx context.Context, hint planTickHint) context.Context {
+	return context.WithValue(ctx, planTickHintKey{}, hint)
+}
+
+func planTickHintFromContext(ctx context.Context) planTickHint {
+	if h, ok := ctx.Value(planTickHintKey{}).(planTickHint); ok {
+		return h
+	}
+	return planTickHint{}
+}
+
 func newPlanTickCmd() *cobra.Command {
 	var serverFlag string
+	var accountFlag string
 	var dryRun bool
 	var maxWorkers int
 	var asJSON bool
@@ -51,6 +70,10 @@ Linear or spawning any workspace tabs.`,
 		Args: usageArgs(cobra.MaximumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sink := newSink(cmd)
+			acct, err := validateAccountFlag(accountFlag)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
 			argRef := ""
 			if len(args) == 1 {
 				argRef = args[0]
@@ -59,11 +82,12 @@ Linear or spawning any workspace tabs.`,
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			env, err := planEnvFn(cmd.Context(), server, dryRun)
+			tickCtx := withPlanTickHint(cmd.Context(), planTickHint{Account: acct, Ref: slug})
+			env, err := planEnvFn(tickCtx, server, dryRun)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			res, err := planTickFn(cmd.Context(), env, slug, planmachine.TickOptions{
+			res, err := planTickFn(tickCtx, env, linear.ExtractProjectSlug(slug), planmachine.TickOptions{
 				DryRun:     dryRun,
 				MaxWorkers: maxWorkers,
 			})
@@ -79,6 +103,7 @@ Linear or spawning any workspace tabs.`,
 	}
 
 	cmd.Flags().StringVarP(&serverFlag, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview state transitions and dispatches without mutating Linear or spawning tabs")
 	cmd.Flags().IntVar(&maxWorkers, "max-workers", planmachine.DefaultMaxWorkers, "Maximum concurrent AI tabs in this workspace")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
@@ -117,22 +142,40 @@ func renderPlanTick(sink outputSink, res planmachine.TickResult) {
 	}
 }
 
-func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (planmachine.Env, error) {
-	var clientOpts []linear.ClientOption
-	var hc *linear.HostCache
-	if daemonPlanCacheFn != nil {
-		hc = daemonPlanCacheFn()
-		if hc != nil {
-			clientOpts = append(clientOpts, linear.WithRateLimitGovernor(hc.Governor()))
+func daemonAwarePlanLinearClientForRef(ctx context.Context, explicitOrg, projectRef string) (planmachine.LinearClient, error) {
+	if daemonPlanRouterFn != nil {
+		router, err := daemonPlanRouterFn()
+		if err != nil {
+			return nil, err
+		}
+		if router != nil {
+			_, _, client, err := router.ResolveProjectClient(ctx, explicitOrg, projectRef)
+			return client, err
 		}
 	}
-	client, err := planClientWithOptions(clientOpts...)
+	if daemonPlanCacheFn != nil {
+		hc := daemonPlanCacheFn()
+		if hc != nil {
+			client, err := planClientWithOptions(linear.WithRateLimitGovernor(hc.Governor()))
+			if err != nil {
+				return nil, err
+			}
+			return linear.NewCachedClient(hc, client), nil
+		}
+	}
+	_, _, client, err := planClientForProject(ctx, explicitOrg, projectRef)
+	return client, err
+}
+
+func defaultPlanMachineEnv(ctx context.Context, server string, dryRun bool) (planmachine.Env, error) {
+	hint := planTickHintFromContext(ctx)
+	targetRef := hint.Ref
+	if targetRef == "" {
+		targetRef, _ = planGetBindingFn(ctx, server)
+	}
+	linearClient, err := daemonAwarePlanLinearClientForRef(ctx, hint.Account, targetRef)
 	if err != nil {
 		return planmachine.Env{}, err
-	}
-	var linearClient planmachine.LinearClient = client
-	if hc != nil {
-		linearClient = linear.NewCachedClient(hc, client)
 	}
 	statePath, err := operator.HostStatePath()
 	if err != nil {
@@ -260,10 +303,13 @@ func wakeWorkspacePlanLoop(server, reason string) {
 	_ = operator.WriteHostWake(wakePath, server, norm, time.Now().UTC())
 }
 
+// daemonPlanRouterFn, set by `xk serve`, returns the daemon's shared
+// *linear.MultiHostCache so PlanTick, HostLoop, and planWatcher share per-org
+// PlanGraphs, TeamSchemas, batched probes, and RateLimitGovernors.
+var daemonPlanRouterFn func() (*linear.MultiHostCache, error)
+
 // daemonPlanCacheFn, set by `xk serve`, returns the daemon's shared
-// *linear.HostCache so PlanTick, HostLoop, and planWatcher share cached
-// PlanGraphs, 45m TeamSchemas, batched probes, and RateLimitGovernor.
-// Nil in standalone CLI invocations (`xk plan tick`).
+// *linear.HostCache for single-account legacy fallback paths.
 var daemonPlanCacheFn func() *linear.HostCache
 
 // planTickChangedFn, set by `xk serve`, drops the daemon's cached plan and
@@ -282,11 +328,87 @@ func servePlanLinear() (api.PlanLinear, error) {
 	return planClientWithOptions(opts...)
 }
 
-// batchProbeBoundPlans runs one batched aliased revision probe across all due
-// bound projects before HostLoop dispatches individual PlanTick passes, and
-// decides which bound plans need a PlanTick on this pass.
+// batchProbeBoundPlans runs one batched aliased revision probe per account
+// across all due bound projects before HostLoop dispatches individual PlanTick
+// passes, and decides which bound plans need a PlanTick on this pass.
 func batchProbeBoundPlans(ctx context.Context, projectRefs []string, forcedRefs map[string]bool) map[string]bool {
 	shouldTick := make(map[string]bool, len(projectRefs))
+	normalizedForced := make(map[string]bool, len(forcedRefs))
+	for ref, v := range forcedRefs {
+		if v {
+			normalizedForced[linear.ExtractProjectSlug(ref)] = true
+		}
+	}
+
+	if daemonPlanRouterFn != nil {
+		router, err := daemonPlanRouterFn()
+		if err != nil || router == nil {
+			for _, ref := range projectRefs {
+				shouldTick[ref] = true
+			}
+			return shouldTick
+		}
+		store, serr := planAccountStore()
+		if serr == nil {
+			if accs, _, lerr := store.ListAccounts(); lerr == nil && len(accs) == 0 {
+				return shouldTick
+			}
+		}
+
+		byAcct := map[string][]string{}
+		rawBySlug := map[string][]string{}
+		forceByAcct := map[string]map[string]bool{}
+		for _, rawRef := range projectRefs {
+			acct, parsed, rerr := router.ResolveProjectAccount(ctx, "", rawRef)
+			if rerr != nil {
+				slog.Warn("plan machine batch probe account resolve failed", "project", rawRef, "err", rerr)
+				if forcedRefs[rawRef] || normalizedForced[linear.ExtractProjectSlug(rawRef)] {
+					shouldTick[rawRef] = true
+				}
+				continue
+			}
+			slug := parsed.SlugID
+			byAcct[acct] = append(byAcct[acct], slug)
+			rawBySlug[acct+":"+slug] = append(rawBySlug[acct+":"+slug], rawRef)
+			if forcedRefs[rawRef] || normalizedForced[slug] {
+				if forceByAcct[acct] == nil {
+					forceByAcct[acct] = map[string]bool{}
+				}
+				forceByAcct[acct][slug] = true
+			}
+		}
+
+		for acct, acctRefs := range byAcct {
+			hc, cerr := router.CacheFor(acct)
+			if cerr != nil {
+				for _, slug := range acctRefs {
+					for _, rawRef := range rawBySlug[acct+":"+slug] {
+						shouldTick[rawRef] = true
+					}
+				}
+				continue
+			}
+			outcomes := hc.ProbeBatch(ctx, acctRefs, linear.ProbeBatchOptions{
+				ForceRefs: forceByAcct[acct],
+			})
+			for _, slug := range acctRefs {
+				out := outcomes[slug]
+				if out.Err != nil {
+					slog.Warn("plan machine batch probe failed", "account", acct, "project", slug, "err", out.Err)
+				}
+				if out.Err == nil && out.Graph != nil {
+					router.IndexGraph(acct, out.Graph)
+				}
+				for _, rawRef := range rawBySlug[acct+":"+slug] {
+					if forcedRefs[rawRef] || normalizedForced[slug] || out.Changed || out.Tier == linear.PollTierActive {
+						shouldTick[rawRef] = true
+					}
+				}
+			}
+		}
+		return shouldTick
+	}
+
 	if daemonPlanCacheFn == nil {
 		for _, ref := range projectRefs {
 			shouldTick[ref] = true
@@ -305,12 +427,6 @@ func batchProbeBoundPlans(ctx context.Context, projectRefs []string, forcedRefs 
 		return shouldTick
 	}
 
-	normalizedForced := make(map[string]bool, len(forcedRefs))
-	for ref, v := range forcedRefs {
-		if v {
-			normalizedForced[linear.ExtractProjectSlug(ref)] = true
-		}
-	}
 	outcomes := hc.ProbeBatch(ctx, projectRefs, linear.ProbeBatchOptions{
 		ForceRefs: normalizedForced,
 	})
@@ -364,12 +480,13 @@ func runBoundWorkspacePlanTick(ctx context.Context, server, _ string) (bool, err
 		return false, err
 	}
 	defer unlock()
-	env, err := planEnvFn(ctx, server, false)
+	tickCtx := withPlanTickHint(ctx, planTickHint{Ref: slug})
+	env, err := planEnvFn(tickCtx, server, false)
 	if err != nil {
 		slog.Warn("plan machine tick skipped", "server", server, "project", slug, "err", err)
 		return false, err
 	}
-	res, err := planTickFn(ctx, env, slug, planmachine.TickOptions{})
+	res, err := planTickFn(tickCtx, env, linear.ExtractProjectSlug(slug), planmachine.TickOptions{})
 	if err != nil {
 		slog.Warn("plan machine tick failed", "server", server, "project", slug, "err", err)
 		return false, err

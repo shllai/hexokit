@@ -760,19 +760,49 @@ var runIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}-[a-z0-9]{4}$`)
 // is checked before it reaches a path, a tmux argv, or the busy signal.
 func ValidRunID(id string) bool { return runIDPattern.MatchString(id) }
 
+// orgSlugPattern matches a normalized Linear organization urlKey.
+var orgSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
 // planIDPattern covers a Linear project's 12-character slugId and its UUID.
 var planIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 // issueKeyPattern is Linear's issue identifier form, e.g. "SHL-8".
 var issueKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
 
-// ValidatePlanID validates a Linear project id or slugId taken from a request.
+// ValidateOrgSlug validates a Linear organization urlKey (1-63 lowercase
+// letters, digits, or hyphens, starting with alphanumeric).
 // Returns empty string if valid, error message if invalid.
-func ValidatePlanID(id string) string {
-	if !planIDPattern.MatchString(id) {
+func ValidateOrgSlug(slug string) string {
+	if !orgSlugPattern.MatchString(slug) {
+		return "Organization slug must be 1-63 lowercase letters, digits or hyphens starting with a letter or digit"
+	}
+	return ""
+}
+
+// ValidatePlanBindingRef validates a bare Linear project id/slugId or a
+// qualified `<org_slug>:<slug_id>` binding ref.
+// Returns empty string if valid, error message if invalid.
+func ValidatePlanBindingRef(ref string) string {
+	if org, slug, hasColon := strings.Cut(ref, ":"); hasColon {
+		if msg := ValidateOrgSlug(org); msg != "" {
+			return msg
+		}
+		if !planIDPattern.MatchString(slug) {
+			return "Plan id must be 1-64 letters, digits or hyphens"
+		}
+		return ""
+	}
+	if !planIDPattern.MatchString(ref) {
 		return "Plan id must be 1-64 letters, digits or hyphens"
 	}
 	return ""
+}
+
+// ValidatePlanID validates a Linear project id, slugId, or qualified
+// `<org_slug>:<slug_id>` reference taken from a request.
+// Returns empty string if valid, error message if invalid.
+func ValidatePlanID(id string) string {
+	return ValidatePlanBindingRef(id)
 }
 
 // ValidateIssueKey validates a Linear issue identifier taken from a request.
