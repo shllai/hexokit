@@ -141,7 +141,7 @@ func writeHostResult(sink outputSink, jsonOutput bool, kind mcp.ResultKind, resu
 
 func installHostDispatch(cmd *cobra.Command) {
 	switch subcommandPath(cmd) {
-	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard":
+	case "mcp tools", "mcp call", "agent hook", "agent-hook", "tmux-guard", "plan list":
 		return
 	}
 	// Raw argv belongs to the handler. Riff checks --host after its own parse.

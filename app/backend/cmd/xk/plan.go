@@ -3,9 +3,11 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -826,6 +828,7 @@ func newPlanInitCmd() *cobra.Command {
 
 type planListRow struct {
 	linear.ProjectSummary
+	OwnerHost       string   `json:"owner_host,omitempty"`
 	Linked          bool     `json:"linked"`
 	BoundWorkspaces []string `json:"bound_workspaces,omitempty"`
 }
@@ -833,6 +836,9 @@ type planListRow struct {
 func newPlanListCmd() *cobra.Command {
 	var accountFlag string
 	var allFlag bool
+	var mineFlag bool
+	var leadFlag string
+	var hostFlag string
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -868,37 +874,260 @@ func newPlanListCmd() *cobra.Command {
 				}
 			}
 
+			ownerHosts := map[string]string{}
 			if !allFlag && len(rawRefs) > 0 {
-				projects = mergeUnlabeledBoundProjects(cmd.Context(), router, acct, projects, rawRefs, seen, asJSON, sink)
+				projects = mergeUnlabeledBoundProjects(cmd.Context(), router, acct, projects, rawRefs, seen, ownerHosts, asJSON, sink)
 			}
 
-			rows := make([]planListRow, 0, len(projects))
+			rows := buildPlanListRows(projects, labeled, bindings, ownerHosts)
+			rows = filterAndEnrichPlanListRows(cmd.Context(), router, acct, rows, mineFlag, leadFlag, hostFlag)
+
 			hasOrgCol := false
-			for _, p := range projects {
-				if p.OrgSlug != "" {
+			hasLeadCol := false
+			for _, r := range rows {
+				if r.OrgSlug != "" {
 					hasOrgCol = true
 				}
-				ws := bindings[p.SlugID]
-				if len(ws) == 0 && p.ID != "" {
-					ws = bindings[p.ID]
+				if r.Lead != nil {
+					hasLeadCol = true
 				}
-				rows = append(rows, planListRow{
-					ProjectSummary:  p,
-					Linked:          p.HasLabel(linear.PlanProjectLabel) || labeled[p.SlugID] || (p.ID != "" && labeled[p.ID]),
-					BoundWorkspaces: ws,
-				})
 			}
 			if asJSON {
 				return sink.Envelope(rows, nil)
 			}
-			renderPlanListTable(sink, rows, hasOrgCol, allFlag)
+			renderPlanListTable(sink, rows, hasOrgCol, hasLeadCol, allFlag)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&accountFlag, "account", "", "Filter to a connected Linear org slug")
 	cmd.Flags().BoolVar(&allFlag, "all", false, "List all accessible Linear projects regardless of `plan` label")
+	cmd.Flags().BoolVar(&mineFlag, "mine", false, "Filter to plans whose Linear Project lead is the authenticated user")
+	cmd.Flags().StringVar(&leadFlag, "lead", "", "Filter by Linear Project lead (substring on name/display_name/email, or unassigned/none)")
+	cmd.Flags().StringVar(&hostFlag, "host", "", "Filter by execution owner_host or local binding (self, unassigned/none, or host name)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
+}
+
+func buildPlanListRows(
+	projects []linear.ProjectSummary,
+	labeled map[string]bool,
+	bindings map[string][]string,
+	ownerHosts map[string]string,
+) []planListRow {
+	rows := make([]planListRow, 0, len(projects))
+	for _, p := range projects {
+		ws := bindings[p.SlugID]
+		if len(ws) == 0 && p.ID != "" {
+			ws = bindings[p.ID]
+		}
+		rows = append(rows, planListRow{
+			ProjectSummary:  p,
+			OwnerHost:       ownerHosts[p.SlugID],
+			Linked:          p.HasLabel(linear.PlanProjectLabel) || labeled[p.SlugID] || (p.ID != "" && labeled[p.ID]),
+			BoundWorkspaces: ws,
+		})
+	}
+	return rows
+}
+
+func filterAndEnrichPlanListRows(
+	ctx context.Context,
+	router *linear.MultiHostCache,
+	acct string,
+	rows []planListRow,
+	mine bool,
+	leadQuery string,
+	hostQuery string,
+) []planListRow {
+	// Pre-filter by --mine and --lead before resolving owner_host remotely so
+	// offline --host runs only fetch GetProject for matching candidates.
+	leadTrim := strings.TrimSpace(leadQuery)
+	if mine || leadTrim != "" {
+		viewers := map[string]*linear.Viewer{}
+		filtered := make([]planListRow, 0, len(rows))
+		for _, r := range rows {
+			if mine {
+				v := resolvePlanListViewer(ctx, router, acct, r.ProjectSummary, viewers)
+				if !planLeadMatchesViewer(r.Lead, v) {
+					continue
+				}
+			}
+			if leadTrim != "" && !planLeadMatchesQuery(r.Lead, leadTrim) {
+				continue
+			}
+			filtered = append(filtered, r)
+		}
+		rows = filtered
+	}
+
+	hostTrim := strings.TrimSpace(hostQuery)
+	daemonOwners, daemonOK := fetchDaemonPlanOwnerHosts(ctx, acct)
+	for i := range rows {
+		if rows[i].OwnerHost == "" {
+			rows[i].OwnerHost = daemonOwners[rows[i].SlugID]
+		}
+	}
+	if hostTrim != "" {
+		// When --host is active and daemon didn't cover every candidate, fetch
+		// Project.Policy.OwnerHost directly for uncovered candidates.
+		for i := range rows {
+			if rows[i].OwnerHost != "" {
+				continue
+			}
+			if daemonOK {
+				if _, covered := daemonOwners[rows[i].SlugID]; covered {
+					continue
+				}
+			}
+			ref := linear.FormatBindingRef(cmp.Or(acct, rows[i].OrgSlug), rows[i].SlugID)
+			if _, projRef, client, err := router.ResolveProjectClient(ctx, acct, ref); err == nil {
+				if proj, perr := client.GetProject(ctx, projRef.SlugID); perr == nil {
+					rows[i].OwnerHost = strings.TrimSpace(proj.Policy.OwnerHost)
+				}
+			}
+		}
+		selfID := planLocalIdentityFn(ctx)
+		filtered := make([]planListRow, 0, len(rows))
+		for _, r := range rows {
+			if planRowMatchesHost(r, hostTrim, selfID) {
+				filtered = append(filtered, r)
+			}
+		}
+		rows = filtered
+	}
+	return rows
+}
+
+func resolvePlanListViewer(
+	ctx context.Context,
+	router *linear.MultiHostCache,
+	acct string,
+	p linear.ProjectSummary,
+	cache map[string]*linear.Viewer,
+) *linear.Viewer {
+	key := strings.ToLower(strings.TrimSpace(acct))
+	if key == "" && p.SlugID != "" {
+		key = router.AccountKeyForSlug(p.SlugID)
+	}
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(p.OrgSlug))
+	}
+	if key == "" {
+		if store, err := planAccountStore(); err == nil {
+			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
+				key = accs[0].Metadata.OrgSlug
+			}
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	if v, ok := cache[key]; ok {
+		return v
+	}
+	v, err := router.ResolveViewer(ctx, key)
+	if err != nil && errors.Is(err, linear.ErrAccountNotFound) {
+		if store, serr := planAccountStore(); serr == nil {
+			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
+				key = accs[0].Metadata.OrgSlug
+				if cached, ok := cache[key]; ok {
+					return cached
+				}
+				v, err = router.ResolveViewer(ctx, key)
+			}
+		}
+	}
+	if err != nil || (v.ID == "" && v.Email == "") {
+		cache[key] = nil
+		return nil
+	}
+	cache[key] = &v
+	return &v
+}
+
+func planLeadMatchesViewer(lead *linear.ProjectLead, viewer *linear.Viewer) bool {
+	if lead == nil || viewer == nil {
+		return false
+	}
+	if lead.ID != "" && viewer.ID != "" {
+		return lead.ID == viewer.ID
+	}
+	if viewer.ID == "" && lead.Email != "" && viewer.Email != "" {
+		return strings.EqualFold(lead.Email, viewer.Email)
+	}
+	return false
+}
+
+func planLeadMatchesQuery(lead *linear.ProjectLead, query string) bool {
+	want := strings.ToLower(strings.TrimSpace(query))
+	if want == "unassigned" || want == "none" {
+		return lead == nil || (lead.ID == "" && lead.Name == "" && lead.DisplayName == "" && lead.Email == "")
+	}
+	if lead == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(lead.Name), want) ||
+		strings.Contains(strings.ToLower(lead.DisplayName), want) ||
+		strings.Contains(strings.ToLower(lead.Email), want)
+}
+
+func planRowMatchesHost(r planListRow, hostQuery string, selfID localHostIdentity) bool {
+	want := strings.ToLower(strings.TrimSpace(hostQuery))
+	owner := strings.TrimSpace(r.OwnerHost)
+	if want == "unassigned" || want == "none" {
+		return owner == "" && len(r.BoundWorkspaces) == 0
+	}
+	if want == "self" {
+		return (owner != "" && selfID.matchesOwnerHost(owner)) || len(r.BoundWorkspaces) > 0
+	}
+	if owner != "" && strings.EqualFold(owner, want) {
+		return true
+	}
+	if owner == "" && len(r.BoundWorkspaces) > 0 && selfID.matchesOwnerHost(want) {
+		return true
+	}
+	return false
+}
+
+func fetchDaemonPlanOwnerHosts(ctx context.Context, acct string) (map[string]string, bool) {
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	origin := planDaemonOriginFn(pctx)
+	if origin == "" {
+		return nil, false
+	}
+	reqURL := origin + planDaemonPath("/api/plans?include_unbound=1", acct)
+	if strings.Contains(reqURL, "?include_unbound=1?account=") {
+		reqURL = origin + "/api/plans?include_unbound=1&account=" + url.QueryEscape(acct)
+	}
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, false
+	}
+	var payload struct {
+		Plans []struct {
+			SlugID    string `json:"slug_id"`
+			OwnerHost string `json:"owner_host"`
+		} `json:"plans"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return nil, false
+	}
+	out := make(map[string]string, len(payload.Plans))
+	for _, p := range payload.Plans {
+		if p.SlugID != "" {
+			out[p.SlugID] = strings.TrimSpace(p.OwnerHost)
+		}
+	}
+	return out, true
 }
 
 func fetchPlanListProjects(
@@ -962,6 +1191,7 @@ func mergeUnlabeledBoundProjects(
 	projects []linear.ProjectSummary,
 	rawRefs map[string]string,
 	seen map[string]bool,
+	ownerHosts map[string]string,
 	asJSON bool,
 	sink outputSink,
 ) []linear.ProjectSummary {
@@ -997,6 +1227,9 @@ func mergeUnlabeledBoundProjects(
 			}
 			continue
 		}
+		if oh := strings.TrimSpace(proj.Policy.OwnerHost); oh != "" && proj.SlugID != "" {
+			ownerHosts[proj.SlugID] = oh
+		}
 		if seen[proj.SlugID] || (proj.ID != "" && seen[proj.ID]) {
 			continue
 		}
@@ -1009,6 +1242,7 @@ func mergeUnlabeledBoundProjects(
 			URL:       proj.URL,
 			OrgSlug:   orgSlug,
 			OrgName:   orgName,
+			Lead:      proj.Lead,
 			UpdatedAt: proj.UpdatedAt,
 		})
 		if proj.SlugID != "" {
@@ -1039,7 +1273,14 @@ func resolvePlanListOrg(accountKey, projectURL string, store *linear.AccountStor
 	return linear.ParseProjectRef(projectURL).OrgSlug, ""
 }
 
-func renderPlanListTable(sink outputSink, rows []planListRow, hasOrgCol, allFlag bool) {
+func planLeadLabel(lead *linear.ProjectLead) string {
+	if lead == nil {
+		return "-"
+	}
+	return cmp.Or(strings.TrimSpace(lead.Name), strings.TrimSpace(lead.DisplayName), strings.TrimSpace(lead.Email), "-")
+}
+
+func renderPlanListTable(sink outputSink, rows []planListRow, hasOrgCol, hasLeadCol, allFlag bool) {
 	if len(rows) == 0 {
 		if allFlag {
 			sink.Dataf("no Linear projects found\n")
@@ -1049,16 +1290,20 @@ func renderPlanListTable(sink outputSink, rows []planListRow, hasOrgCol, allFlag
 		return
 	}
 	tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
-	switch {
-	case hasOrgCol && allFlag:
-		fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tLINKED\tWORKSPACE\tNAME")
-	case hasOrgCol:
-		fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tWORKSPACE\tNAME")
-	case allFlag:
-		fmt.Fprintln(tw, "SLUG\tSTATE\tLINKED\tWORKSPACE\tNAME")
-	default:
-		fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
+	var header []string
+	if hasOrgCol {
+		header = append(header, "ORG")
 	}
+	header = append(header, "SLUG", "STATE")
+	if allFlag {
+		header = append(header, "LINKED")
+	}
+	if hasLeadCol {
+		header = append(header, "LEAD")
+	}
+	header = append(header, "WORKSPACE", "NAME")
+	fmt.Fprintln(tw, strings.Join(header, "\t"))
+
 	for _, r := range rows {
 		ws := "-"
 		if len(r.BoundWorkspaces) > 0 {
@@ -1068,17 +1313,19 @@ func renderPlanListTable(sink outputSink, rows []planListRow, hasOrgCol, allFlag
 		if r.Linked {
 			linkedStr = "yes"
 		}
-		org := cmp.Or(r.OrgSlug, "-")
-		switch {
-		case hasOrgCol && allFlag:
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, linkedStr, ws, r.Name)
-		case hasOrgCol:
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, ws, r.Name)
-		case allFlag:
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.SlugID, r.State, linkedStr, ws, r.Name)
-		default:
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
+		var cols []string
+		if hasOrgCol {
+			cols = append(cols, cmp.Or(r.OrgSlug, "-"))
 		}
+		cols = append(cols, r.SlugID, r.State)
+		if allFlag {
+			cols = append(cols, linkedStr)
+		}
+		if hasLeadCol {
+			cols = append(cols, planLeadLabel(r.Lead))
+		}
+		cols = append(cols, ws, r.Name)
+		fmt.Fprintln(tw, strings.Join(cols, "\t"))
 	}
 	_ = tw.Flush()
 }

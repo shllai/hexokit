@@ -7,6 +7,7 @@ import {
 import { INPUT_COARSE, INPUT_FOCUS } from "@/components/controls";
 import { Dialog } from "@/components/dialog";
 import { useOptionalToast } from "@/components/toast";
+import { leadDisplayLabel, matchesSearchTokens } from "@/lib/plan-filters";
 
 export type LinkPlanDialogProps = {
   open: boolean;
@@ -71,6 +72,14 @@ function LinkPlanRow({
           <span>{project.state}</span>
           <span>·</span>
           <span>{project.slug_id}</span>
+          {leadDisplayLabel(project.lead) && (
+            <>
+              <span>·</span>
+              <span data-testid={`link-plan-lead-${project.slug_id}`} className="truncate">
+                lead: {leadDisplayLabel(project.lead)}
+              </span>
+            </>
+          )}
           {project.bound_workspaces && project.bound_workspaces.length > 0 && (
             <>
               <span>·</span>
@@ -115,6 +124,8 @@ function LinkPlanDialogBody({
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<PlanDiscoverRow[]>([]);
   const [query, setQuery] = useState("");
+  const [mineOnly, setMineOnly] = useState(false);
+  const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [linkingKey, setLinkingKey] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -152,26 +163,32 @@ function LinkPlanDialogBody({
     void load();
   }, [load]);
 
-  const showOrgBadges = useMemo(() => {
-    if (multiOrg) return true;
+  const orgSlugs = useMemo(() => {
     const orgs = new Set<string>();
     for (const p of projects) {
       if (p.org_slug) orgs.add(p.org_slug);
     }
-    return orgs.size > 1;
-  }, [multiOrg, projects]);
+    return [...orgs].sort((a, b) => a.localeCompare(b));
+  }, [projects]);
+
+  const showOrgBadges = Boolean(multiOrg) || orgSlugs.length > 1;
+  const hasLeadMetadata = useMemo(() => projects.some((p) => p.lead != null), [projects]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return projects;
-    return projects.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.slug_id.toLowerCase().includes(q) ||
-        (p.org_slug ?? "").toLowerCase().includes(q) ||
-        (p.org_name ?? "").toLowerCase().includes(q),
-    );
-  }, [projects, query]);
+    return projects.filter((p) => {
+      if (mineOnly && !p.lead?.is_me) return false;
+      if (selectedOrg && p.org_slug !== selectedOrg) return false;
+      return matchesSearchTokens(query, [
+        p.name,
+        p.slug_id,
+        p.org_slug,
+        p.org_name,
+        p.lead?.name,
+        p.lead?.display_name,
+        p.lead?.email,
+      ]);
+    });
+  }, [projects, query, mineOnly, selectedOrg]);
 
   const clampedIndex =
     filtered.length > 0 ? Math.min(Math.max(activeIndex, 0), filtered.length - 1) : 0;
@@ -250,12 +267,61 @@ function LinkPlanDialogBody({
               setActiveIndex(0);
             }}
             onKeyDown={handleInputKeyDown}
-            placeholder="Filter Linear projects by name, slug, or org…"
+            placeholder="Filter Linear projects by name, slug, org, or lead…"
             aria-label="Filter Linear projects"
             data-testid="link-plan-search-input"
             className={`w-full rounded border border-border bg-bg-inset px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-secondary ${INPUT_COARSE} ${INPUT_FOCUS}`}
           />
         </div>
+
+        {!loading && !error && configured && (hasLeadMetadata || orgSlugs.length > 1) && (
+          <div
+            data-testid="link-plan-quick-filters"
+            className="flex flex-wrap items-center gap-1"
+          >
+            {hasLeadMetadata && (
+              <button
+                type="button"
+                data-testid="link-plan-filter-mine"
+                aria-pressed={mineOnly}
+                onClick={() => {
+                  setMineOnly((prev) => !prev);
+                  setActiveIndex(0);
+                }}
+                className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors cursor-pointer min-h-[22px] coarse:min-h-[32px] ${
+                  mineOnly
+                    ? "border-accent-green/60 bg-accent-green/12 text-accent-green font-medium"
+                    : "border-border bg-bg-inset text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                Mine
+              </button>
+            )}
+            {orgSlugs.length > 1 &&
+              orgSlugs.map((slug) => {
+                const active = selectedOrg === slug;
+                return (
+                  <button
+                    key={slug}
+                    type="button"
+                    data-testid={`link-plan-filter-org-${slug}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSelectedOrg((prev) => (prev === slug ? null : slug));
+                      setActiveIndex(0);
+                    }}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors cursor-pointer min-h-[22px] coarse:min-h-[32px] ${
+                      active
+                        ? "border-accent-green/60 bg-accent-green/12 text-accent-green font-medium"
+                        : "border-border bg-bg-inset text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    {slug}
+                  </button>
+                );
+              })}
+          </div>
+        )}
 
         <div
           role="listbox"

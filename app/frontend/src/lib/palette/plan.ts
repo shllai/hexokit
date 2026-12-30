@@ -68,7 +68,13 @@ export function buildPlanActions(opts: PlanPaletteOptions): PlanPaletteAction[] 
 export function buildPlanGlobalActions(
   plans: readonly PlanRow[],
   onOpenPlan: (slug: string) => void,
-  opts?: { onLinkPlan?: () => void },
+  opts?: {
+    onLinkPlan?: () => void;
+    onFilterPlans?: () => void;
+    onFilterMine?: () => void;
+    onFilterSelfHost?: () => void;
+    onClearPlanFilters?: () => void;
+  },
 ): PlanPaletteAction[] {
   const nav = plans.map((plan) => ({
     id: `plan-open-${plan.slug_id}`,
@@ -80,6 +86,34 @@ export function buildPlanGlobalActions(
       id: "plan-link-project",
       label: "Plan: Link Linear project…",
       onSelect: opts.onLinkPlan,
+    });
+  }
+  if (opts?.onFilterPlans) {
+    nav.push({
+      id: "plan-filter-open",
+      label: "Plan: Filter plans…",
+      onSelect: opts.onFilterPlans,
+    });
+  }
+  if (opts?.onFilterMine) {
+    nav.push({
+      id: "plan-filter-mine",
+      label: "Plan: Filter to my plans",
+      onSelect: opts.onFilterMine,
+    });
+  }
+  if (opts?.onFilterSelfHost) {
+    nav.push({
+      id: "plan-filter-self-host",
+      label: "Plan: Filter to this host",
+      onSelect: opts.onFilterSelfHost,
+    });
+  }
+  if (opts?.onClearPlanFilters) {
+    nav.push({
+      id: "plan-filter-clear",
+      label: "Plan: Clear plan filters",
+      onSelect: opts.onClearPlanFilters,
     });
   }
   return nav;

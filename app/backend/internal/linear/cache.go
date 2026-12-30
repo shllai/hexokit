@@ -30,6 +30,12 @@ type LabeledProjectFetcher interface {
 	ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error)
 }
 
+// ViewerFetcher is an optional extension of GraphFetcher that resolves the
+// authenticated Linear viewer.
+type ViewerFetcher interface {
+	Viewer(ctx context.Context) (Viewer, error)
+}
+
 // BatchRevisionFetcher is an optional extension of GraphFetcher that probes
 // multiple project revisions in one aliased GraphQL HTTP request.
 type BatchRevisionFetcher interface {
@@ -89,6 +95,12 @@ type inflightProjects struct {
 	err      error
 }
 
+type inflightViewer struct {
+	done   chan struct{}
+	viewer Viewer
+	err    error
+}
+
 type projectListBucket struct {
 	current  *cachedProjects
 	lastGood *cachedProjects
@@ -117,6 +129,8 @@ type HostCache struct {
 	schemaInFlight   map[string]*inflightSchema
 	projects         projectListBucket
 	labeledProjects  map[string]*projectListBucket
+	viewer           *Viewer
+	viewerInFlight   *inflightViewer
 	// probed holds, per project ID, the newest probed revision a refetch has
 	// already answered. It stops a probe that stays ahead of the graph (a
 	// comment on an archived issue) from refetching on every check.
@@ -229,12 +243,81 @@ func cloneProjectSummaries(in []ProjectSummary) []ProjectSummary {
 	out := make([]ProjectSummary, len(in))
 	for i, p := range in {
 		cp := p
+		if p.Lead != nil {
+			l := *p.Lead
+			cp.Lead = &l
+		}
 		if p.Labels != nil {
 			cp.Labels = slices.Clone(p.Labels)
 		}
 		out[i] = cp
 	}
 	return out
+}
+
+func cloneViewer(v Viewer) Viewer {
+	cp := v
+	if v.Organization != nil {
+		o := *v.Organization
+		cp.Organization = &o
+	}
+	return cp
+}
+
+// ResolveViewer returns the cached Linear viewer for this partition, querying
+// ViewerFetcher.Viewer at most once on success and deduplicating concurrent
+// callers. Rate-limit cooldowns fail open without issuing a network request.
+func (hc *HostCache) ResolveViewer(ctx context.Context) (Viewer, error) {
+	hc.mu.Lock()
+	if hc.viewer != nil {
+		out := cloneViewer(*hc.viewer)
+		hc.mu.Unlock()
+		return out, nil
+	}
+	if paused, resetAt := hc.governor.IsPaused(hc.nowFn()); paused {
+		hc.mu.Unlock()
+		return Viewer{}, &RateLimitError{ResetAt: resetAt, Message: "viewer lookup paused until rate-limit reset"}
+	}
+	vf, ok := hc.fetcher.(ViewerFetcher)
+	if !ok {
+		hc.mu.Unlock()
+		return Viewer{}, nil
+	}
+	if call := hc.viewerInFlight; call != nil {
+		hc.mu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return Viewer{}, call.err
+			}
+			return cloneViewer(call.viewer), nil
+		case <-ctx.Done():
+			return Viewer{}, ctx.Err()
+		}
+	}
+	call := &inflightViewer{done: make(chan struct{})}
+	hc.viewerInFlight = call
+	hc.mu.Unlock()
+
+	v, err := vf.Viewer(ctx)
+
+	hc.mu.Lock()
+	call.viewer = v
+	call.err = err
+	close(call.done)
+	if hc.viewerInFlight == call {
+		hc.viewerInFlight = nil
+	}
+	if err == nil {
+		cp := cloneViewer(v)
+		hc.viewer = &cp
+	}
+	hc.mu.Unlock()
+
+	if err != nil {
+		return Viewer{}, err
+	}
+	return cloneViewer(v), nil
 }
 
 // ListProjects returns the cached Linear project list if fresh, otherwise
@@ -872,6 +955,10 @@ func cloneGraph(g *PlanGraph) *PlanGraph {
 		cp.RateLimitedUntil = &t
 	}
 	cp.Project.Teams = append([]TeamRef(nil), g.Project.Teams...)
+	if g.Project.Lead != nil {
+		l := *g.Project.Lead
+		cp.Project.Lead = &l
+	}
 	cp.Issues = make([]Issue, len(g.Issues))
 	for i, iss := range g.Issues {
 		ic := iss

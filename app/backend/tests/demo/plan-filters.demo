@@ -1,0 +1,19 @@
+# Filtering `xk plan list` by --mine, --lead, and --host.
+tmux -L "$DEMO_TMUX_SERVER" new-session -d -s linear "python3 -I '$DEMO_FIXTURES/plan-filters-linear.py' $DEMO_LINEAR_PORT"
+for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$DEMO_LINEAR_PORT/" && break; sleep 0.1; done
+printf 'demo-key-not-a-real-one' | xk plan auth set - >/dev/null
+
+# All linked plans show the LEAD column.
+xk plan list
+
+# `--mine` filters to plans led by the authenticated Linear viewer.
+xk plan list --mine
+
+# `--lead` filters by teammate name or `unassigned`.
+xk plan list --lead priya
+xk plan list --lead unassigned
+
+# `--host` filters by execution `owner_host`.
+xk plan list --host aws-02
+
+tmux -L "$DEMO_TMUX_SERVER" kill-server >/dev/null 2>&1 || true

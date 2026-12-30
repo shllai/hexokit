@@ -317,4 +317,50 @@ describe("plan calls", () => {
       ["111122223333/unlink", {}],
     ]);
   });
+
+  it("decodes local_host, known_hosts, lead, and owner_host on listPlans and fetchDiscoverPlans", async () => {
+    mswServer.use(
+      http.get("/api/plans", () =>
+        HttpResponse.json({
+          configured: true,
+          local_host: "aws-01",
+          known_hosts: ["aws-01", "aws-02"],
+          plans: [
+            {
+              slug_id: "573761b6c268",
+              name: "My Plan",
+              workspaces: ["work"],
+              owner_host: "aws-01",
+              lead: { id: "u1", name: "Sahil", display_name: "sahil", email: "sahil@shll.ai", is_me: true },
+            },
+          ],
+        }),
+      ),
+      http.get("/api/plans/discover", () =>
+        HttpResponse.json({
+          configured: true,
+          projects: [
+            {
+              slug_id: "51817d4c0aaf",
+              name: "Grid · Discussion backlog",
+              state: "started",
+              url: "https://linear.app/shllai/project/grid-51817d4c0aaf",
+              lead: { id: "u2", name: "Priya", display_name: "priya" },
+              updated_at: "2026-12-30T10:00:00Z",
+              linked: false,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const list = await listPlans({ includeUnbound: true });
+    expect(list.local_host).toBe("aws-01");
+    expect(list.known_hosts).toEqual(["aws-01", "aws-02"]);
+    expect(list.plans[0]?.lead?.is_me).toBe(true);
+    expect(list.plans[0]?.owner_host).toBe("aws-01");
+
+    const discover = await fetchDiscoverPlans({ q: "grid discussion" });
+    expect(discover.projects[0]?.lead?.name).toBe("Priya");
+  });
 });

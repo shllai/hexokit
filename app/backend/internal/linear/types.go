@@ -99,6 +99,14 @@ type Organization struct {
 	Name   string `json:"name"`
 }
 
+// ProjectLead identifies the Linear user leading a Project.
+type ProjectLead struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name,omitempty"`
+	Email       string `json:"email,omitempty"`
+}
+
 // Viewer represents the authenticated Linear user and their organization.
 type Viewer struct {
 	ID           string        `json:"id"`
@@ -165,15 +173,16 @@ type PolicyPatch struct {
 
 // ProjectSummary is one row returned by ListProjects or ListProjectsByLabel.
 type ProjectSummary struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	SlugID    string    `json:"slug_id"`
-	State     string    `json:"state"`
-	URL       string    `json:"url"`
-	OrgSlug   string    `json:"org_slug,omitempty"`
-	OrgName   string    `json:"org_name,omitempty"`
-	Labels    []string  `json:"labels,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	SlugID    string       `json:"slug_id"`
+	State     string       `json:"state"`
+	URL       string       `json:"url"`
+	OrgSlug   string       `json:"org_slug,omitempty"`
+	OrgName   string       `json:"org_name,omitempty"`
+	Lead      *ProjectLead `json:"lead,omitempty"`
+	Labels    []string     `json:"labels,omitempty"`
+	UpdatedAt time.Time    `json:"updated_at"`
 }
 
 // HasLabel reports whether the project carries label name (case-insensitive trimmed match).
@@ -200,6 +209,7 @@ type Project struct {
 	Description string        `json:"description,omitempty"`
 	Content     string        `json:"content,omitempty"`
 	UpdatedAt   time.Time     `json:"updated_at"`
+	Lead        *ProjectLead  `json:"lead,omitempty"`
 	Teams       []TeamRef     `json:"teams,omitempty"`
 	Policy      ProjectPolicy `json:"policy"`
 }

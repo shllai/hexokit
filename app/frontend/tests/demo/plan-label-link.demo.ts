@@ -168,6 +168,13 @@ test("label-filtered PLANS sidebar, LinkPlanDialog picker, and flyout Unlink pla
         workspaces: p.bound_workspaces,
         name: p.name,
         url: p.url,
+        lead: {
+          id: "u-me",
+          name: "Sahil",
+          display_name: "sahil",
+          email: "sahil@shll.ai",
+          is_me: true,
+        },
         counts: p.counts,
         hitl_quiescent: false,
         plan_complete: false,

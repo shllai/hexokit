@@ -125,7 +125,7 @@ xk plan auth login [--client-id <id>] [--redirect-uri <url>] [--no-browser] --js
 xk plan auth set - --json                     # reads key from stdin → state-home linear-key (0600)
 xk plan auth clear --json
 xk plan init [--team <TEAM_KEY>] --json
-xk plan list [--all] [--account <org>] --json
+xk plan list [--all] [--mine] [--lead <value>] [--host <value>] [--account <org>] --json
 xk plan link <project-id> [--account <org>] --json
 xk plan unlink <project-id> [--account <org>] --json
 xk plan bind <project-id> [--takeover] [-L <workspace>] --json
@@ -171,5 +171,5 @@ Derive `<origin>` at use-time from `xk whoami -q` (canonical HTTPS URL) or `xk u
 - `xk plan chart` requires the running daemon and refuses if any bound workspace is unreadable (preventing duplicate tabs for one issue).
 - `answer`, `reject`, `retry`, and `policy` try the daemon first (so cache invalidation, `event: plans`, and immediate background ticks fire) and fall back to direct Linear + wake markers only when no plan daemon is reachable — never after a timeout or 4xx refusal.
 - `xk plan show` and `frontier` return an `explanation` (`why`, `next_to_run`) on every issue; cite it when explaining why a piece is running or held (`WAITING_CAPACITY`, `BLOCKED`, `HITL_ACTIONABLE`).
-- **Single-owner fencing & `plan` label discovery:** `xk plan list` (and sidebar `PLANS`) shows bound plans plus active Linear projects carrying the workspace `plan` project label (pass `--all` to list every Linear project; `xk plan link`/`unlink` toggle the `plan` label). `xk plan bind` best-effort applies the `plan` label and stamps `owner_host` to the current host, refusing foreign-owned plans unless `--takeover` is passed; `xk plan unbind` clears `owner_host` when the last local workspace unbinds; `xk plan tick` skips foreign-owned plans (`skipped: true`, exit `0`) while `show`/`frontier`/`inbox`/`clear`/`answer`/`reject` work from any host.
+- **Single-owner fencing & `plan` label discovery:** `xk plan list` (and sidebar `PLANS`) shows bound plans plus active Linear projects carrying the workspace `plan` project label (pass `--all` to list every Linear project, `--mine` / `--lead <name|unassigned>` to filter by project lead, `--host <host|self|unassigned>` to filter by `owner_host` or local workspace binding; `xk plan link`/`unlink` toggle the `plan` label). `xk plan bind` best-effort applies the `plan` label and stamps `owner_host` to the current host, refusing foreign-owned plans unless `--takeover` is passed; `xk plan unbind` clears `owner_host` when the last local workspace unbinds; `xk plan tick` skips foreign-owned plans (`skipped: true`, exit `0`) while `show`/`frontier`/`inbox`/`clear`/`answer`/`reject` work from any host.
 - Exit codes follow the toolkit convention: `0` success, `1` operational error, `2` usage error.

@@ -577,3 +577,66 @@ func TestMultiHostCache_ListProjectsByLabelAll_FanOutAndDegradation(t *testing.T
 		t.Fatalf("expected 1 shllai project + acme error, got %+v", resDegraded)
 	}
 }
+
+func TestMultiHostCache_ResolveViewer_StoredAndLegacyFallback(t *testing.T) {
+	t.Setenv(EnvAPIKey, "")
+	var shllaiViewerCalls, envViewerCalls atomic.Int32
+
+	shllaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		shllaiViewerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"u-net","name":"Net","email":"net@shll.ai"}}}`))
+	}))
+	defer shllaiSrv.Close()
+
+	envSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		envViewerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"u-env","name":"Env User","email":"env@shll.ai"}}}`))
+	}))
+	defer envSrv.Close()
+
+	dir := t.TempDir()
+	store := NewAccountStore(filepath.Join(dir, "linear-accounts.json"))
+	if _, err := store.UpsertAccount(AccountEntry{
+		OrgSlug:     "shllai",
+		OrgName:     "shll.ai",
+		ViewerID:    "u-stored",
+		ViewerName:  "Sahil",
+		ViewerEmail: "sahil@shll.ai",
+		AuthKind:    AccountAuthKindAPIKey,
+		APIKey:      "lin_api_shllai_123456",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(EnvAPIKey, "lin_api_env_key_123456")
+	router := NewMultiHostCache(store, WithRouterClientFactory(func(acc ResolvedAccount, gov *RateLimitGovernor) (RouterClient, error) {
+		ep := shllaiSrv.URL
+		if acc.Metadata.OrgSlug == EnvAccountSlug {
+			ep = envSrv.URL
+		}
+		return acc.NewClient(WithEndpoint(ep), WithRateLimitGovernor(gov))
+	}))
+
+	// 1. Account with stored viewer_id uses persisted metadata with ZERO Viewer GraphQL calls.
+	vStored, err := router.ResolveViewer(context.Background(), "shllai")
+	if err != nil || vStored.ID != "u-stored" || vStored.Email != "sahil@shll.ai" || shllaiViewerCalls.Load() != 0 {
+		t.Fatalf("stored viewer = (%+v, %v) calls=%d", vStored, err, shllaiViewerCalls.Load())
+	}
+
+	// 2. Legacy env account lazily calls Viewer once and caches it on the partition.
+	vEnv1, err := router.ResolveViewer(context.Background(), EnvAccountSlug)
+	if err != nil || vEnv1.ID != "u-env" || vEnv1.Email != "env@shll.ai" || envViewerCalls.Load() != 1 {
+		t.Fatalf("first env viewer = (%+v, %v) calls=%d", vEnv1, err, envViewerCalls.Load())
+	}
+	vEnv2, err := router.ResolveViewer(context.Background(), EnvAccountSlug)
+	if err != nil || vEnv2.ID != "u-env" || envViewerCalls.Load() != 1 {
+		t.Fatalf("second env viewer = (%+v, %v) calls=%d", vEnv2, err, envViewerCalls.Load())
+	}
+
+	// 3. Unknown account returns ErrAccountNotFound.
+	if _, err := router.ResolveViewer(context.Background(), "missing"); !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("expected ErrAccountNotFound, got %v", err)
+	}
+}

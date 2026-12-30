@@ -207,6 +207,18 @@ func (f planFetcher) GetTeamSchema(ctx context.Context, teamID string) (linear.T
 	return c.GetTeamSchema(ctx, teamID)
 }
 
+func (f planFetcher) Viewer(ctx context.Context) (linear.Viewer, error) {
+	c, err := f.s.planClient()
+	if err != nil {
+		return linear.Viewer{}, err
+	}
+	vf, ok := c.(linear.ViewerFetcher)
+	if !ok {
+		return linear.Viewer{}, nil
+	}
+	return vf.Viewer(ctx)
+}
+
 // planCache is the one Linear cache shared by every workspace and viewer.
 func (s *Server) planCache() *linear.HostCache {
 	s.plans.cacheOnce.Do(func() {
@@ -598,6 +610,49 @@ func (s *Server) planOrgInfo(accountKey, projectURL string) (orgSlug, orgName st
 		return parsed.OrgSlug, ""
 	}
 	return "", ""
+}
+
+func (s *Server) planViewer(ctx context.Context, accountKey, orgSlug, slugID string) *linear.Viewer {
+	if !s.useMultiAccountLinear() {
+		v, err := s.planCache().ResolveViewer(ctx)
+		if err != nil || (v.ID == "" && v.Email == "") {
+			return nil
+		}
+		return &v
+	}
+	router, err := s.linearRouter()
+	if err != nil {
+		return nil
+	}
+	key := strings.TrimSpace(accountKey)
+	if key == "" && slugID != "" {
+		key = router.AccountKeyForSlug(slugID)
+	}
+	if key == "" {
+		key = strings.TrimSpace(orgSlug)
+	}
+	if key == "" {
+		if store, serr := s.linearAccountStore(); serr == nil {
+			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
+				key = accs[0].Metadata.OrgSlug
+			}
+		}
+	}
+	if key == "" {
+		return nil
+	}
+	v, verr := router.ResolveViewer(ctx, key)
+	if verr != nil && errors.Is(verr, linear.ErrAccountNotFound) {
+		if store, serr := s.linearAccountStore(); serr == nil {
+			if accs, _, aerr := store.ResolveAccounts(); aerr == nil && len(accs) == 1 {
+				v, verr = router.ResolveViewer(ctx, accs[0].Metadata.OrgSlug)
+			}
+		}
+	}
+	if verr != nil || (v.ID == "" && v.Email == "") {
+		return nil
+	}
+	return &v
 }
 
 func findPlanIssue(g *linear.PlanGraph, key string) (linear.Issue, error) {

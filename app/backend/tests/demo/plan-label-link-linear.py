@@ -85,7 +85,7 @@ def answer(query, variables):
         want = (variables.get("label") or "").lower()
         nodes = [proj_node(p) for p in PROJECTS if any(l.lower() == want for l in p["labels"])]
         return {"projects": {"nodes": nodes}}
-    if "projects(first: 50)" in query:
+    if "projects(first: 50" in query:
         return {"projects": {"nodes": [proj_node(p) for p in PROJECTS]}}
     if "bySlug:" in query:
         ref = variables.get("ref")

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import type { PlanRow } from "@/api/client";
 import { PlanQueueContext, type PlanQueueState } from "@/contexts/plan-context";
 import { NewSheetProvider, useNewSheet } from "@/contexts/new-sheet-context";
@@ -7,6 +8,12 @@ import { StandaloneSessionContextProvider } from "@/contexts/session-context";
 import { ToastProvider } from "@/components/toast";
 import { EMPTY_SWEEP } from "@/components/plan-clear-queue/sweep";
 import { COARSE_POINTER_QUERY } from "@/hooks/use-coarse-pointer";
+import {
+  DEFAULT_PLAN_FILTER,
+  EMPTY_PLAN_FILTER,
+  filterPlans,
+  type PlanFilterState,
+} from "@/lib/plan-filters";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import { FLYOUT_OPEN_DELAY_MS, resetFlyoutWarmState } from "./row-flyout-card";
 import { PlansSection } from "./plans-section";
@@ -648,6 +655,114 @@ describe("PlansSection", () => {
       expect(screen.queryByTestId("sidebar-plan-org-plan-shll")).toBeNull();
       hoverPlanRow("plan-shll");
       expect(screen.queryByTestId("plan-flyout-org-badge")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders A+C filter UI (preset bar, popover, extra chips, shown/total, filtered empty state, flyout lead/host)", () => {
+    vi.useFakeTimers();
+    try {
+      const filterablePlans: PlanRow[] = [
+        {
+          slug_id: "p-me-aws1",
+          name: "My AWS1 Plan",
+          org_slug: "shllai",
+          workspaces: ["hexokit"],
+          owner_host: "aws-01",
+          lead: { id: "u-me", name: "Sahil", display_name: "sahil", is_me: true },
+          counts: { needs_you: 2, ai_ready: 1, running: 0, in_review: 0, waiting_capacity: 0, blocked: 0, backlog: 0, done: 1 },
+        },
+        {
+          slug_id: "p-priya-bound",
+          name: "Priya Bound Plan",
+          org_slug: "shllai",
+          workspaces: ["sandbox"],
+          owner_host: "aws-02",
+          lead: { id: "u-priya", name: "Priya", display_name: "priya", is_me: false },
+          counts: { needs_you: 1, ai_ready: 0, running: 0, in_review: 0, waiting_capacity: 0, blocked: 0, backlog: 0, done: 0 },
+        },
+      ];
+
+      function ControlledPlans({
+        initialFilter = DEFAULT_PLAN_FILTER,
+      }: {
+        initialFilter?: PlanFilterState;
+      }) {
+        const [planFilter, setPlanFilter] = useState<PlanFilterState>(initialFilter);
+        const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+        const localHost = "aws-01";
+        const filteredPlans = filterPlans(filterablePlans, planFilter, localHost);
+        const queue: PlanQueueState = {
+          ...makePlanQueue(filterablePlans, true, false),
+          localHost,
+          knownHosts: ["aws-01", "aws-02"],
+          planFilter,
+          setPlanFilter: (next) =>
+            setPlanFilter((prev) => (typeof next === "function" ? next(prev) : next)),
+          clearPlanFilters: () => setPlanFilter(EMPTY_PLAN_FILTER),
+          filteredPlans,
+          filterPopoverOpen,
+          setFilterPopoverOpen: (open) =>
+            setFilterPopoverOpen((prev) => (typeof open === "function" ? open(prev) : open)),
+        };
+        return (
+          <ToastProvider>
+            <NewSheetProvider>
+              <StandaloneSessionContextProvider value={{ servers: [{ name: "hexokit", sessionCount: 1 }] }}>
+                <PlanQueueContext.Provider value={queue}>
+                  <PlansSection
+                    activePlanId={null}
+                    onOpenPlan={vi.fn()}
+                    onOpenPlanQueue={vi.fn()}
+                  />
+                </PlanQueueContext.Provider>
+              </StandaloneSessionContextProvider>
+            </NewSheetProvider>
+          </ToastProvider>
+        );
+      }
+
+      render(<ControlledPlans />);
+
+      // Default Mine hides Priya's locally bound plan and shows 1/2 count + filtered Needs You total (2).
+      expect(screen.getByTestId("sidebar-plans-count")).toHaveTextContent("1/2");
+      expect(screen.getByTestId("sidebar-plans-total-needs")).toHaveTextContent("2");
+      expect(screen.getByTestId("sidebar-plan-item-p-me-aws1")).toBeInTheDocument();
+      expect(screen.queryByTestId("sidebar-plan-item-p-priya-bound")).toBeNull();
+      expect(screen.getByTestId("sidebar-plans-preset-mine")).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByTestId("sidebar-plans-preset-host")).toHaveTextContent("aws-01");
+      expect(screen.queryByTestId("sidebar-plans-filter-dot")).toBeNull();
+      expect(screen.queryByTestId("sidebar-plans-active-chips")).toBeNull();
+
+      // Flyout facts include lead and host.
+      hoverPlanRow("p-me-aws1");
+      expect(screen.getByTestId("plan-flyout-facts")).toHaveTextContent("lead: Sahil");
+      expect(screen.getByTestId("plan-flyout-facts")).toHaveTextContent("host: aws-01");
+
+      // Opening Filter popover does NOT collapse the panel; checking Priya adds extra chip + dot + 2/2 count.
+      fireEvent.click(screen.getByTestId("sidebar-plans-filter-btn"));
+      expect(screen.getByTestId("plan-filter-popover")).toBeInTheDocument();
+      expect(screen.getByTestId("sidebar-plans-preset-bar")).toBeVisible();
+
+      fireEvent.click(screen.getByTestId("plan-filter-lead-u-priya"));
+      expect(screen.getByTestId("sidebar-plans-count")).toHaveTextContent("2/2");
+      expect(screen.getByTestId("sidebar-plans-filter-dot")).toBeInTheDocument();
+      expect(screen.getByTestId("sidebar-plans-chip-lead:u-priya")).toHaveTextContent("Priya");
+      expect(screen.getByTestId("sidebar-plan-item-p-priya-bound")).toBeInTheDocument();
+
+      // Clicking chip × removes Priya; clicking aws-02 host filter triggers filtered empty state when combined with Mine.
+      fireEvent.click(screen.getByLabelText("Remove filter Priya"));
+      expect(screen.queryByTestId("sidebar-plans-active-chips")).toBeNull();
+      expect(screen.getByTestId("sidebar-plans-count")).toHaveTextContent("1/2");
+
+      fireEvent.click(screen.getByTestId("plan-filter-host-aws-02"));
+      expect(screen.getByTestId("sidebar-plans-filtered-empty")).toHaveTextContent("2 hidden");
+
+      // Clicking Show all resets to unfiltered 2 plans.
+      fireEvent.click(screen.getByTestId("sidebar-plans-clear-filters"));
+      expect(screen.getByTestId("sidebar-plans-count")).toHaveTextContent("2");
+      expect(screen.getByTestId("sidebar-plans-preset-all")).toHaveAttribute("aria-pressed", "true");
     } finally {
       vi.useRealTimers();
     }
