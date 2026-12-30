@@ -32,7 +32,6 @@ vi.mock("@/api/client", async (importOriginal) => {
     restartOpenAIMCP: vi.fn().mockResolvedValue({ ok: true }),
     getLinearAuthStatus: vi.fn().mockResolvedValue({
       configured: false,
-      env_override: false,
       oauth_client_id_configured: false,
       accounts: [],
     }),

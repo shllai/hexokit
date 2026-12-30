@@ -958,9 +958,10 @@ omit `Origin`.
 The Plan Machine's HTTP surface. Each request joins Linear (the plan), tmux
 (`@rk_srv_plan_project` bindings and `@rk_win_plan_issue` tabs) and the cached
 PR status; the daemon stores nothing of its own. Linear reads go through one
-in-memory cache shared by every workspace and viewer. The Linear key is read on
-each use (`LINEAR_API_KEY`, else the file `xk plan auth set` writes), so a key
-set after startup needs no restart. It never appears in a response or log.
+in-memory cache shared by every workspace and viewer. Linear credentials are
+read on each use (from the state-home store written by Settings or
+`xk plan auth`), so credentials added or removed after startup need no restart.
+They never appear in a response or log.
 
 **Common rules**
 

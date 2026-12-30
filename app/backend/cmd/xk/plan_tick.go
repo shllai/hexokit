@@ -350,7 +350,7 @@ func batchProbeBoundPlans(ctx context.Context, projectRefs []string, forcedRefs 
 		}
 		store, serr := planAccountStore()
 		if serr == nil {
-			if accs, _, lerr := store.ListAccounts(); lerr == nil && len(accs) == 0 {
+			if accs, lerr := store.ListAccounts(); lerr == nil && len(accs) == 0 {
 				return shouldTick
 			}
 		}

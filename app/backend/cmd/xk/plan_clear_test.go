@@ -172,9 +172,11 @@ func (f *clearLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // workspace bound to the plan.
 func clearRig(t *testing.T) (fake *clearLinear, cronDir string) {
 	t.Helper()
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	fake = newClearLinear()
-	_, bindings := setupPlanTestSeams(t, fake.ServeHTTP)
+	keyPath, bindings := setupPlanTestSeams(t, fake.ServeHTTP)
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 	bindings["work-ws"], bindings["other-ws"] = clearSlug, clearSlug
 	cronDir = t.TempDir()
 	origWake, origOrigin := hostWakePathFn, planDaemonOriginFn

@@ -153,7 +153,7 @@ func planClientForAccount(accountFlag string) (linear.RouterClient, error) {
 	if acct != "" {
 		return store.ClientFor(acct, linear.WithEndpoint(planEndpoint))
 	}
-	accounts, _, err := store.ResolveAccounts()
+	accounts, err := store.ResolveAccounts()
 	if err != nil {
 		return nil, err
 	}
@@ -440,13 +440,12 @@ Precedence:
 				}
 			}
 
-			accounts, envOverride, _ := store.ListAccounts()
+			accounts, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
 			res := planAuthStatusResult{
-				AuthStatus:  st,
-				EnvOverride: envOverride,
-				Accounts:    accounts,
-				Account:     savedAccount,
+				AuthStatus: st,
+				Accounts:   accounts,
+				Account:    savedAccount,
 			}
 			if loginJSON {
 				return sink.Envelope(res, nil)
@@ -538,13 +537,12 @@ Precedence:
 				}
 			}
 
-			accounts, envOverride, _ := store.ListAccounts()
+			accounts, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
 			res := planAuthStatusResult{
-				AuthStatus:  st,
-				EnvOverride: envOverride,
-				Accounts:    accounts,
-				Account:     savedAccount,
+				AuthStatus: st,
+				Accounts:   accounts,
+				Account:    savedAccount,
 			}
 			if setJSON {
 				return sink.Envelope(res, nil)
@@ -590,12 +588,11 @@ Precedence:
 					return finishPlanResult(sink, clearJSON, nil, err)
 				}
 			}
-			accounts, envOverride, _ := store.ListAccounts()
+			accounts, _ := store.ListAccounts()
 			st := linear.CheckAuthAll(keyPath, oauthPath)
 			res := planAuthStatusResult{
-				AuthStatus:  st,
-				EnvOverride: envOverride,
-				Accounts:    accounts,
+				AuthStatus: st,
+				Accounts:   accounts,
 			}
 			if clearJSON {
 				return sink.Envelope(res, nil)
@@ -622,11 +619,10 @@ type planAuthAccountStatus struct {
 
 type planAuthStatusResult struct {
 	linear.AuthStatus
-	EnvOverride bool                     `json:"env_override,omitempty"`
-	Accounts    []linear.AccountMetadata `json:"accounts,omitempty"`
-	Account     *linear.AccountMetadata  `json:"account,omitempty"`
-	Verified    []planAuthAccountStatus  `json:"verified_accounts,omitempty"`
-	Viewer      *linear.Viewer           `json:"viewer,omitempty"`
+	Accounts []linear.AccountMetadata `json:"accounts,omitempty"`
+	Account  *linear.AccountMetadata  `json:"account,omitempty"`
+	Verified []planAuthAccountStatus  `json:"verified_accounts,omitempty"`
+	Viewer   *linear.Viewer           `json:"viewer,omitempty"`
 }
 
 func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bool) error {
@@ -644,7 +640,7 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 		return finishPlanResult(sink, asJSON, nil, err)
 	}
 
-	accounts, envOverride, err := store.ListAccounts()
+	accounts, err := store.ListAccounts()
 	if err != nil {
 		return finishPlanResult(sink, asJSON, nil, err)
 	}
@@ -662,9 +658,8 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 	}
 
 	res := planAuthStatusResult{
-		AuthStatus:  linear.CheckAuthAll(keyPath, oauthPath),
-		EnvOverride: envOverride,
-		Accounts:    accounts,
+		AuthStatus: linear.CheckAuthAll(keyPath, oauthPath),
+		Accounts:   accounts,
 	}
 	if len(accounts) > 0 {
 		res.Configured = true
@@ -687,7 +682,7 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 			verified = append(verified, planAuthAccountStatus{AccountMetadata: acc, Viewer: &v})
 		}
 		// Refresh metadata in case Viewer triggered an automatic OAuth refresh.
-		refreshed, refreshedEnv, rerr := store.ListAccounts()
+		refreshed, rerr := store.ListAccounts()
 		if rerr == nil {
 			if acctFilter != "" {
 				var filt []linear.AccountMetadata
@@ -700,7 +695,6 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 			} else {
 				res.Accounts = refreshed
 			}
-			res.EnvOverride = refreshedEnv
 		}
 		res.AuthStatus = linear.CheckAuthAll(keyPath, oauthPath)
 		res.Verified = verified
@@ -713,7 +707,7 @@ func runPlanAuthStatus(cmd *cobra.Command, accountFlag string, verify, asJSON bo
 		return sink.Envelope(res, nil)
 	}
 	if len(res.Accounts) == 0 && !res.Configured {
-		sink.Dataf("linear auth: not configured (export %s, run `xk plan auth login`, or run `xk plan auth set -`)\n", linear.EnvAPIKey)
+		sink.Dataf("linear auth: not configured (run `xk plan auth login` or `xk plan auth set -`)\n")
 		return nil
 	}
 	if len(res.Accounts) > 1 || (len(res.Accounts) == 1 && res.Accounts[0].Source == linear.AccountSourceAccounts) {
@@ -1034,7 +1028,7 @@ func mergeUnlabeledBoundProjects(
 }
 
 func resolvePlanListOrg(accountKey, projectURL string, store *linear.AccountStore) (orgSlug, orgName string) {
-	if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+	if accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
 		if store != nil {
 			if acc, err := store.ResolveAccount(accountKey); err == nil {
 				return accountKey, acc.Metadata.OrgName
@@ -1166,7 +1160,7 @@ func linkOrUnlinkPlanDaemonFirst(ctx context.Context, accountFlag, rawRef string
 		return planLinkCLIReceipt{}, err
 	}
 	var orgSlug, orgName string
-	if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+	if accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
 		orgSlug = accountKey
 		if store, serr := planAccountStore(); serr == nil {
 			if acc, aerr := store.ResolveAccount(accountKey); aerr == nil {
@@ -1296,7 +1290,7 @@ func newPlanBindCmd() *cobra.Command {
 					}
 					projectName = p.Name
 					bindTarget = router.BindingTargetForAccount(accountKey, slug)
-					if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+					if accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
 						orgSlug = accountKey
 					}
 

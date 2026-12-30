@@ -34,7 +34,6 @@ type pendingOAuthFlow struct {
 
 type linearAuthStatusResponse struct {
 	Configured              bool                     `json:"configured"`
-	EnvOverride             bool                     `json:"env_override"`
 	OAuthClientIDConfigured bool                     `json:"oauth_client_id_configured"`
 	UsingDefaultOAuthApp    bool                     `json:"using_default_oauth_app"`
 	OAuthRedirectURI        string                   `json:"oauth_redirect_uri"`
@@ -228,7 +227,7 @@ func (s *Server) buildLinearAuthStatus(ctx context.Context) (linearAuthStatusRes
 	if err != nil {
 		return linearAuthStatusResponse{}, err
 	}
-	accounts, envOverride, err := store.ListAccounts()
+	accounts, err := store.ListAccounts()
 	if err != nil {
 		return linearAuthStatusResponse{}, err
 	}
@@ -252,7 +251,6 @@ func (s *Server) buildLinearAuthStatus(ctx context.Context) (linearAuthStatusRes
 	}
 	return linearAuthStatusResponse{
 		Configured:              len(accounts) > 0,
-		EnvOverride:             envOverride,
 		OAuthClientIDConfigured: clientID != "",
 		UsingDefaultOAuthApp:    usingDefault,
 		OAuthRedirectURI:        redirectURI,
@@ -717,8 +715,6 @@ func (s *Server) handleLinearAuthRemove(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := store.RemoveAccount(orgSlug); err != nil {
 		switch {
-		case errors.Is(err, linear.ErrAccountReadOnly):
-			writeError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, linear.ErrAccountNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 		default:

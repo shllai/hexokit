@@ -71,17 +71,6 @@ export function sampleAcmeAccount(overrides: Partial<LinearAccountMetadata> = {}
   };
 }
 
-export function sampleEnvAccount(): LinearAccountMetadata {
-  return {
-    org_slug: "env",
-    org_name: "",
-    viewer_email: "",
-    auth_kind: "api_key",
-    source: "env",
-    removable: false,
-  };
-}
-
 export async function mockLinearAuth(
   page: Page,
   options?: {
@@ -147,7 +136,6 @@ export async function mockLinearAuth(
       options?.oauthClientIDConfigured === false ? Boolean(stub.oauthClientID) : true;
     return {
       configured: stub.accounts.length > 0,
-      env_override: stub.accounts.some((a) => a.source === "env"),
       oauth_client_id_configured: clientIDConfigured,
       using_default_oauth_app: options?.oauthClientIDConfigured !== false && !stub.oauthClientID,
       oauth_redirect_uri: stub.oauthRedirectURI || DEFAULT_OAUTH_REDIRECT_URI,
@@ -455,7 +443,7 @@ export async function mockLinearAuth(
       await route.fulfill({
         status: 409,
         contentType: "application/json",
-        body: JSON.stringify({ error: "linear account is read-only (configured via LINEAR_API_KEY env)" }),
+        body: JSON.stringify({ error: "linear account is read-only" }),
       });
       return;
     }

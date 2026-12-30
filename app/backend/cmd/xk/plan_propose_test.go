@@ -119,9 +119,11 @@ func (f *proposeFakeLinear) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestPlanPropose_BacklogOnlyAndAtomicEdges(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	fake := newProposeFakeLinear()
-	setupPlanTestSeams(t, fake.ServeHTTP)
+	keyPath, _ := setupPlanTestSeams(t, fake.ServeHTTP)
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := runPlanCLI(t, "Detailed markdown body.\n",
 		"propose", "573761b6c268",
@@ -164,9 +166,11 @@ func TestPlanPropose_BacklogOnlyAndAtomicEdges(t *testing.T) {
 }
 
 func TestPlanPropose_RejectsStateFlagAndValidationBeforeCreateIssue(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	fake := newProposeFakeLinear()
-	setupPlanTestSeams(t, fake.ServeHTTP)
+	keyPath, _ := setupPlanTestSeams(t, fake.ServeHTTP)
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("no --state flag exposed", func(t *testing.T) {
 		if f := newPlanProposeCmd().Flags().Lookup("state"); f != nil {

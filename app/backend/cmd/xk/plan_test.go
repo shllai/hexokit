@@ -109,7 +109,6 @@ func runPlanCLI(t *testing.T, stdin string, args ...string) (string, error) {
 }
 
 func TestPlanAuth_SetStatusClearAndNeverLeaksKey(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "")
 	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"u1","name":"Sahil","email":"sahil@shll.ai"}}}`))
@@ -155,10 +154,9 @@ func TestPlanAuth_SetStatusClearAndNeverLeaksKey(t *testing.T) {
 }
 
 func TestPlanBindShowFrontierAndResult(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	var lastComment string
 	projectContent := "## Policy\n* **authority:** `build`\n* **default_repo:** `hexokit`"
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -221,6 +219,9 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 			t.Fatalf("unexpected query: %s", q)
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Bind using full Linear project URL -> resolves to slugId on current tmux server work-ws.
 	if out, err := runPlanCLI(t, "", "bind", "https://linear.app/shllai/project/plan-to-plan-573761b6c268/overview"); err != nil {
@@ -295,10 +296,9 @@ func TestPlanBindShowFrontierAndResult(t *testing.T) {
 }
 
 func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	projectContent := "## Policy\n- **authority:** `build`\n- **owner_host:** `aws-01`\n"
 	updates := 0
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -326,6 +326,9 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 			t.Fatalf("unexpected query: %s", q)
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Foreign owner without --takeover -> refused, zero writes, no tmux bind.
 	if _, err := runPlanCLI(t, "", "bind", "573761b6c268"); err == nil || !strings.Contains(err.Error(), "aws-01") || !strings.Contains(err.Error(), "--takeover") {
@@ -375,7 +378,7 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 	}
 
 	// 5. Bind without Linear auth succeeds locally with a non-fatal note.
-	t.Setenv(linear.EnvAPIKey, "")
+	_ = linear.ClearKey(keyPath)
 	out, err = runPlanCLI(t, "", "bind", "573761b6c268")
 	if err != nil {
 		t.Fatalf("bind without linear auth failed: %v (%s)", err, out)
@@ -386,17 +389,20 @@ func TestPlanBindUnbindOwnerHostFencing(t *testing.T) {
 }
 
 func TestLinearDoctorCheck_AlwaysOK(t *testing.T) {
-	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {})
-	t.Setenv(linear.EnvAPIKey, "")
+	keyPath, _ := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {})
+	// Setting LINEAR_API_KEY env var alone is ignored and stays unconfigured.
+	t.Setenv("LINEAR_API_KEY", "lin_api_env_ignored_123456")
 	c := linearDoctorCheck()
 	if !c.OK || !strings.Contains(c.Note, "not configured") {
 		t.Fatalf("unexpected unconfigured doctor row: %+v", c)
 	}
 
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_1234567890")
+	if err := linear.WriteKey(keyPath, "lin_api_file_1234567890"); err != nil {
+		t.Fatal(err)
+	}
 	c = linearDoctorCheck()
-	if !c.OK || !strings.Contains(c.Note, "configured via env") {
-		t.Fatalf("unexpected env doctor row: %+v", c)
+	if !c.OK || !strings.Contains(c.Note, "configured via file") {
+		t.Fatalf("unexpected file doctor row: %+v", c)
 	}
 }
 
@@ -410,7 +416,6 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 			},
 		})
 	})
-	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
 	t.Setenv(linear.EnvOAuthRedirectURI, "")
 	t.Setenv("SSH_CONNECTION", "")
@@ -568,7 +573,6 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 }
 
 func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
 	t.Setenv(linear.EnvOAuthRedirectURI, "")
 
@@ -793,8 +797,7 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 }
 
 func TestPlanList_LabelFilteringAndAllFlag(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -844,6 +847,9 @@ func TestPlanList_LabelFilteringAndAllFlag(t *testing.T) {
 			t.Fatalf("unexpected query: %s", q)
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 	bindings["work-ws"] = "bbbb2222bbbb"
 
 	// Default `xk plan list --json`: returns only bound + `plan`-labeled projects (2 rows).
@@ -896,12 +902,11 @@ func TestPlanList_LabelFilteringAndAllFlag(t *testing.T) {
 }
 
 func TestPlanLinkAndUnlink_DaemonFirstAndDirectFallback(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
 	projLabels := []linear.ProjectLabel{{ID: "pl-road", Name: "roadmap"}}
 	wsLabels := []linear.ProjectLabel{{ID: "pl-road", Name: "roadmap"}}
 	var linearMutCalls int
 
-	setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, _ := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -942,6 +947,9 @@ func TestPlanLinkAndUnlink_DaemonFirstAndDirectFallback(t *testing.T) {
 			t.Fatalf("unexpected query: %s", q)
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Direct fallback link + repeat + unlink.
 	out, err := runPlanCLI(t, "", "link", "111122223333", "--json")
@@ -994,8 +1002,7 @@ func TestPlanLinkAndUnlink_DaemonFirstAndDirectFallback(t *testing.T) {
 }
 
 func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_key_123456")
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		q, _ := body["query"].(string)
@@ -1017,6 +1024,9 @@ func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
 			t.Fatalf("unexpected query: %s", q)
 		}
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := runPlanCLI(t, "", "bind", "573761b6c268")
 	if err != nil {

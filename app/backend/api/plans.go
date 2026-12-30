@@ -579,7 +579,7 @@ func (s *Server) planConfigured() bool {
 	if err != nil {
 		return false
 	}
-	accs, _, err := store.ListAccounts()
+	accs, err := store.ListAccounts()
 	return err == nil && len(accs) > 0
 }
 

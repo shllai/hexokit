@@ -1,0 +1,7 @@
+# Verify LINEAR_API_KEY env var is no longer read for Linear auth while stored Personal API keys still work.
+LINEAR_API_KEY=lin_api_demo_env_key_123456 xk plan auth status
+LINEAR_API_KEY=lin_api_demo_env_key_123456 xk plan auth status --json
+LINEAR_API_KEY=lin_api_demo_env_key_123456 xk doctor 2>&1 | grep linear
+printf 'lin_api_demo_stored_key_123456' | xk plan auth set - --json
+xk plan auth status --json
+xk plan auth clear --json

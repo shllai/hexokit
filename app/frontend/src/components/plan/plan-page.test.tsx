@@ -344,7 +344,6 @@ beforeEach(() => {
   mocks.getPlan.mockResolvedValue(sampleDetail("merge-auto"));
   mocks.getLinearAuthStatus.mockResolvedValue({
     configured: true,
-    env_override: false,
     oauth_client_id_configured: false,
     accounts: [{ org_slug: "shllai", org_name: "shll.ai", auth_kind: "api_key", source: "accounts", removable: true }],
   });
@@ -1329,7 +1328,6 @@ describe("PlanPage", () => {
     // Two connected accounts -> badge visible on desktop and mobile.
     mocks.getLinearAuthStatus.mockResolvedValue({
       configured: true,
-      env_override: false,
       oauth_client_id_configured: true,
       accounts: [
         { org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth", source: "accounts", removable: true },

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestResolveKey_EnvTakesPrecedenceOverFile(t *testing.T) {
+func TestResolveKey_FileOnlyIgnoresEnv(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "linear-key")
 	if err := WriteKey(keyPath, "lin_api_file_secret_123456"); err != nil {
@@ -22,26 +22,17 @@ func TestResolveKey_EnvTakesPrecedenceOverFile(t *testing.T) {
 		t.Fatalf("expected 0600 permissions, got %04o", perm)
 	}
 
-	t.Setenv(EnvAPIKey, "lin_api_env_secret_987654")
+	// LINEAR_API_KEY env var is ignored; key file is used directly.
+	t.Setenv("LINEAR_API_KEY", "lin_api_env_secret_987654")
 	got, src, err := ResolveKey(keyPath)
 	if err != nil {
 		t.Fatalf("ResolveKey: %v", err)
-	}
-	if got != "lin_api_env_secret_987654" || src != AuthSourceEnv {
-		t.Fatalf("got (%q, %q), want env key", got, src)
-	}
-
-	// Clear env -> falls back to file.
-	t.Setenv(EnvAPIKey, "")
-	got, src, err = ResolveKey(keyPath)
-	if err != nil {
-		t.Fatalf("ResolveKey file fallback: %v", err)
 	}
 	if got != "lin_api_file_secret_123456" || src != AuthSourceFile {
 		t.Fatalf("got (%q, %q), want file key", got, src)
 	}
 
-	// Clear key -> none.
+	// Clear key -> none (even when LINEAR_API_KEY is set).
 	if err := ClearKey(keyPath); err != nil {
 		t.Fatalf("ClearKey: %v", err)
 	}
@@ -73,10 +64,13 @@ func TestValidateKey_RejectsBadInput(t *testing.T) {
 }
 
 func TestParseAuthSourceAndKind(t *testing.T) {
-	for _, raw := range []string{"env", "oauth", "file", "none"} {
+	for _, raw := range []string{"oauth", "file", "none"} {
 		if got, err := ParseAuthSource(raw); err != nil || string(got) != raw {
 			t.Errorf("ParseAuthSource(%q) = (%q, %v)", raw, got, err)
 		}
+	}
+	if _, err := ParseAuthSource("env"); err == nil {
+		t.Error("expected ParseAuthSource(env) error")
 	}
 	if _, err := ParseAuthSource("bogus"); err == nil {
 		t.Error("expected ParseAuthSource(bogus) error")
