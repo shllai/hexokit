@@ -25,10 +25,6 @@ const (
 	// AccountsStoreVersion is the on-disk schema version for linear-accounts.json.
 	AccountsStoreVersion = 1
 
-	// EnvAccountSlug is the synthetic org_slug surfaced for a non-removable
-	// LINEAR_API_KEY environment override.
-	EnvAccountSlug = "env"
-
 	// LegacyOAuthAccountSlug is the synthetic org_slug surfaced for a legacy
 	// linear-oauth.json credential file when not superseded by linear-accounts.json.
 	LegacyOAuthAccountSlug = "legacy-oauth"
@@ -64,7 +60,6 @@ type AccountSource string
 
 const (
 	AccountSourceAccounts    AccountSource = "accounts"
-	AccountSourceEnv         AccountSource = "env"
 	AccountSourceLegacyOAuth AccountSource = "legacy_oauth"
 	AccountSourceLegacyKey   AccountSource = "legacy_key"
 )
@@ -74,22 +69,18 @@ func ParseAccountSource(raw string) (AccountSource, error) {
 	switch AccountSource(strings.ToLower(strings.TrimSpace(raw))) {
 	case AccountSourceAccounts:
 		return AccountSourceAccounts, nil
-	case AccountSourceEnv:
-		return AccountSourceEnv, nil
 	case AccountSourceLegacyOAuth:
 		return AccountSourceLegacyOAuth, nil
 	case AccountSourceLegacyKey:
 		return AccountSourceLegacyKey, nil
 	default:
-		return "", fmt.Errorf("invalid linear account source %q (valid: accounts, env, legacy_oauth, legacy_key)", raw)
+		return "", fmt.Errorf("invalid linear account source %q (valid: accounts, legacy_oauth, legacy_key)", raw)
 	}
 }
 
 var (
 	// ErrAccountNotFound reports that no connected Linear account matched the requested org_slug.
 	ErrAccountNotFound = errors.New("linear account not found")
-	// ErrAccountReadOnly reports an attempt to mutate or remove a read-only LINEAR_API_KEY env override.
-	ErrAccountReadOnly = errors.New("linear account is read-only (configured via LINEAR_API_KEY env)")
 )
 
 // DefaultAccountsPath resolves the state-home multi-account store path
@@ -206,12 +197,6 @@ func (a ResolvedAccount) NewClient(opts ...ClientOption) (*Client, error) {
 				Source: AuthSourceFile,
 			}, opts...)
 		}
-	case AccountSourceEnv:
-		return NewClientWithCredential(Credential{
-			Token:  a.entry.APIKey,
-			Kind:   AuthKindAPIKey,
-			Source: AuthSourceEnv,
-		}, opts...)
 	case AccountSourceLegacyOAuth:
 		if a.store != nil && a.store.oauthPath != "" {
 			var oauthOpts []OAuthOption
@@ -369,15 +354,11 @@ func (s *AccountStore) UpsertAccount(entry AccountEntry) (AccountMetadata, error
 }
 
 // RemoveAccount removes orgSlug from linear-accounts.json (or legacy files if
-// targeting legacy-oauth/legacy-key). Returns ErrAccountReadOnly if targeting the
-// active LINEAR_API_KEY env override, or ErrAccountNotFound if absent.
+// targeting legacy-oauth/legacy-key). Returns ErrAccountNotFound if absent.
 func (s *AccountStore) RemoveAccount(orgSlug string) error {
 	slug := strings.ToLower(strings.TrimSpace(orgSlug))
 	if msg := validate.ValidateOrgSlug(slug); msg != "" {
 		return errors.New(msg)
-	}
-	if slug == EnvAccountSlug && strings.TrimSpace(os.Getenv(EnvAPIKey)) != "" {
-		return ErrAccountReadOnly
 	}
 	if slug == LegacyOAuthAccountSlug && s.oauthPath != "" {
 		if _, err := os.Stat(s.oauthPath); err == nil {
@@ -460,34 +441,31 @@ func (s *AccountStore) GetAccount(orgSlug string) (AccountEntry, bool, error) {
 	return cloneAccountEntry(entry), true, nil
 }
 
-// ListAccounts returns secret-free metadata for all active accounts (env
-// override, persisted accounts, and non-superseded legacy fallback) plus
-// whether LINEAR_API_KEY env override is active.
-func (s *AccountStore) ListAccounts() ([]AccountMetadata, bool, error) {
-	resolved, envOverride, err := s.ResolveAccounts()
+// ListAccounts returns secret-free metadata for all active accounts (persisted
+// accounts and non-superseded legacy fallback).
+func (s *AccountStore) ListAccounts() ([]AccountMetadata, error) {
+	resolved, err := s.ResolveAccounts()
 	if err != nil {
-		return nil, envOverride, err
+		return nil, err
 	}
 	out := make([]AccountMetadata, 0, len(resolved))
 	for _, r := range resolved {
 		out = append(out, r.Metadata)
 	}
-	return out, envOverride, nil
+	return out, nil
 }
 
-// ResolveAccounts returns all active accounts across LINEAR_API_KEY env,
-// linear-accounts.json, and non-superseded legacy fallback files.
-func (s *AccountStore) ResolveAccounts() ([]ResolvedAccount, bool, error) {
+// ResolveAccounts returns all active accounts across linear-accounts.json and
+// non-superseded legacy fallback files.
+func (s *AccountStore) ResolveAccounts() ([]ResolvedAccount, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	f, err := s.readAccountsFileLocked()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	now := s.nowFn()
-	envKey := strings.TrimSpace(os.Getenv(EnvAPIKey))
-	envOverride := envKey != ""
 
 	slugs := make([]string, 0, len(f.Accounts))
 	for slug := range f.Accounts {
@@ -496,20 +474,6 @@ func (s *AccountStore) ResolveAccounts() ([]ResolvedAccount, bool, error) {
 	sort.Strings(slugs)
 
 	var out []ResolvedAccount
-	if envOverride {
-		entry := AccountEntry{
-			OrgSlug:  EnvAccountSlug,
-			OrgName:  "Environment (LINEAR_API_KEY)",
-			AuthKind: AccountAuthKindAPIKey,
-			APIKey:   envKey,
-		}
-		out = append(out, ResolvedAccount{
-			Metadata: entry.Metadata(AccountSourceEnv, false, now),
-			entry:    entry,
-			store:    s,
-		})
-	}
-
 	for _, slug := range slugs {
 		entry := cloneAccountEntry(f.Accounts[slug])
 		out = append(out, ResolvedAccount{
@@ -537,7 +501,7 @@ func (s *AccountStore) ResolveAccounts() ([]ResolvedAccount, bool, error) {
 					store:    s,
 				})
 			}
-			return out, envOverride, nil
+			return out, nil
 		}
 	}
 	if s.keyPath != "" {
@@ -560,7 +524,7 @@ func (s *AccountStore) ResolveAccounts() ([]ResolvedAccount, bool, error) {
 		}
 	}
 
-	return out, envOverride, nil
+	return out, nil
 }
 
 // ResolveAccount finds a single active account by orgSlug.
@@ -569,7 +533,7 @@ func (s *AccountStore) ResolveAccount(orgSlug string) (ResolvedAccount, error) {
 	if want == "" {
 		return ResolvedAccount{}, ErrAccountNotFound
 	}
-	accounts, _, err := s.ResolveAccounts()
+	accounts, err := s.ResolveAccounts()
 	if err != nil {
 		return ResolvedAccount{}, err
 	}
@@ -590,13 +554,10 @@ func (s *AccountStore) ClientFor(orgSlug string, opts ...ClientOption) (*Client,
 	return acc.NewClient(opts...)
 }
 
-// AuthSecrets returns all raw credential strings currently active in the store,
-// env override, or legacy files so callers can redact them from errors/logs.
+// AuthSecrets returns all raw credential strings currently active in the store
+// or legacy files so callers can redact them from errors/logs.
 func (s *AccountStore) AuthSecrets() []string {
 	var secrets []string
-	if v := strings.TrimSpace(os.Getenv(EnvAPIKey)); v != "" {
-		secrets = append(secrets, v)
-	}
 	s.mu.Lock()
 	f, err := s.readAccountsFileLocked()
 	s.mu.Unlock()

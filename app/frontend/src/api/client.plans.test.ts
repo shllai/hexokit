@@ -193,7 +193,6 @@ describe("plan calls", () => {
         seen.push(["GET /api/linear/auth/status", null]);
         return HttpResponse.json({
           configured: true,
-          env_override: false,
           oauth_client_id_configured: true,
           using_default_oauth_app: true,
           oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
@@ -235,7 +234,6 @@ describe("plan calls", () => {
         seen.push(["POST /api/linear/auth/remove", await request.json()]);
         return HttpResponse.json({
           configured: false,
-          env_override: false,
           oauth_client_id_configured: true,
           accounts: [],
         });

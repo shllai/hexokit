@@ -4216,7 +4216,7 @@ export function chartPlanIssue(
 
 export type LinearAccountAuthKind = "oauth" | "api_key";
 
-export type LinearAccountSource = "accounts" | "env" | "legacy_oauth" | "legacy_key";
+export type LinearAccountSource = "accounts" | "legacy_oauth" | "legacy_key";
 
 export interface LinearRateLimitState {
   limit?: number;
@@ -4248,7 +4248,6 @@ export interface LinearAccountMetadata {
 
 export interface LinearAuthStatus {
   configured: boolean;
-  env_override: boolean;
   oauth_client_id_configured: boolean;
   using_default_oauth_app?: boolean;
   oauth_redirect_uri?: string;

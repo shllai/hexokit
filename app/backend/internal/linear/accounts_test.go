@@ -25,10 +25,13 @@ func TestParseAccountEnums(t *testing.T) {
 		t.Error("expected ParseAccountAuthKind(bearer) error")
 	}
 
-	for _, raw := range []string{"accounts", "env", "legacy_oauth", "legacy_key"} {
+	for _, raw := range []string{"accounts", "legacy_oauth", "legacy_key"} {
 		if got, err := ParseAccountSource(raw); err != nil || string(got) != raw {
 			t.Errorf("ParseAccountSource(%q) = (%q, %v)", raw, got, err)
 		}
+	}
+	if _, err := ParseAccountSource("env"); err == nil {
+		t.Error("expected ParseAccountSource(env) error")
 	}
 	if _, err := ParseAccountSource("bogus"); err == nil {
 		t.Error("expected ParseAccountSource(bogus) error")
@@ -36,7 +39,6 @@ func TestParseAccountEnums(t *testing.T) {
 }
 
 func TestAccountStore_UpsertListRemoveAndPermissions(t *testing.T) {
-	t.Setenv(EnvAPIKey, "")
 	xdg := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", xdg)
 
@@ -100,12 +102,12 @@ func TestAccountStore_UpsertListRemoveAndPermissions(t *testing.T) {
 		t.Fatalf("linear-accounts.json perms = %04o, want 0600", perm)
 	}
 
-	list, envOverride, err := store.ListAccounts()
+	list, err := store.ListAccounts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if envOverride || len(list) != 2 || list[0].OrgSlug != "acme" || list[1].OrgSlug != "shllai" {
-		t.Fatalf("unexpected list: env=%v list=%+v", envOverride, list)
+	if len(list) != 2 || list[0].OrgSlug != "acme" || list[1].OrgSlug != "shllai" {
+		t.Fatalf("unexpected list: %+v", list)
 	}
 	rawMeta, _ := json.Marshal(list)
 	for _, sec := range []string{"lin_oauth_shllai_access_secret", "lin_oauth_shllai_refresh_secret", "lin_api_acme_secret_key_12345"} {
@@ -141,7 +143,7 @@ func TestAccountStore_UpsertListRemoveAndPermissions(t *testing.T) {
 	if err := store.RemoveAccount("acme"); !errors.Is(err, ErrAccountNotFound) {
 		t.Fatalf("expected ErrAccountNotFound, got %v", err)
 	}
-	list, _, err = store.ListAccounts()
+	list, err = store.ListAccounts()
 	if err != nil || len(list) != 1 || list[0].OrgSlug != "shllai" {
 		t.Fatalf("after remove acme: list=%+v err=%v", list, err)
 	}
@@ -159,7 +161,6 @@ func TestAccountStore_UpsertListRemoveAndPermissions(t *testing.T) {
 }
 
 func TestAccountOAuthTokenSource_ConcurrentRefreshAndSiblingPreservation(t *testing.T) {
-	t.Setenv(EnvAPIKey, "")
 	dir := t.TempDir()
 	accPath := filepath.Join(dir, "linear-accounts.json")
 
@@ -275,7 +276,7 @@ func TestAccountOAuthTokenSource_ConcurrentRefreshAndSiblingPreservation(t *test
 	}
 }
 
-func TestAccountStore_LegacyCompatibilityAndEnvOverride(t *testing.T) {
+func TestAccountStore_LegacyCompatibilityIgnoresEnv(t *testing.T) {
 	dir := t.TempDir()
 	accPath := filepath.Join(dir, "linear-accounts.json")
 	keyPath := filepath.Join(dir, "linear-key")
@@ -287,17 +288,17 @@ func TestAccountStore_LegacyCompatibilityAndEnvOverride(t *testing.T) {
 
 	store := NewAccountStore(accPath, WithLegacyPaths(keyPath, oauthPath))
 
-	// 1. Only legacy linear-key exists.
-	t.Setenv(EnvAPIKey, "")
-	accs, envOverride, err := store.ListAccounts()
-	if err != nil || envOverride || len(accs) != 1 {
-		t.Fatalf("legacy key list: accs=%+v env=%v err=%v", accs, envOverride, err)
+	// 1. Only legacy linear-key exists; LINEAR_API_KEY env var is ignored.
+	t.Setenv("LINEAR_API_KEY", "lin_api_env_ignored_999999")
+	accs, err := store.ListAccounts()
+	if err != nil || len(accs) != 1 {
+		t.Fatalf("legacy key list: accs=%+v err=%v", accs, err)
 	}
 	if accs[0].OrgSlug != LegacyKeyAccountSlug || accs[0].Source != AccountSourceLegacyKey {
 		t.Fatalf("unexpected legacy key metadata: %+v", accs[0])
 	}
 
-	// 2. LINEAR_API_KEY env surfaces as read-only env override AND keeps persisted accounts visible.
+	// 2. Persisted accounts coexist with legacy-key; env var still does not appear.
 	if _, err := store.UpsertAccount(AccountEntry{
 		OrgSlug:  "shllai",
 		OrgName:  "shll.ai",
@@ -306,20 +307,15 @@ func TestAccountStore_LegacyCompatibilityAndEnvOverride(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(EnvAPIKey, "lin_api_env_override_999999")
-	accs, envOverride, err = store.ListAccounts()
-	if err != nil || !envOverride || len(accs) != 3 {
-		t.Fatalf("expected env + shllai + legacy-key, got accs=%+v env=%v err=%v", accs, envOverride, err)
+	accs, err = store.ListAccounts()
+	if err != nil || len(accs) != 2 {
+		t.Fatalf("expected shllai + legacy-key, got accs=%+v err=%v", accs, err)
 	}
-	if accs[0].Source != AccountSourceEnv || accs[0].Removable {
-		t.Fatalf("expected non-removable env override first, got %+v", accs[0])
-	}
-	if err := store.RemoveAccount(EnvAccountSlug); !errors.Is(err, ErrAccountReadOnly) {
-		t.Fatalf("expected ErrAccountReadOnly removing env override, got %v", err)
+	if accs[0].Source != AccountSourceAccounts || !accs[0].Removable {
+		t.Fatalf("expected removable persisted account first, got %+v", accs[0])
 	}
 
-	// 3. ResolveCredential & CheckAuthAll fall back to linear-accounts.json when env and legacy files are absent.
-	t.Setenv(EnvAPIKey, "")
+	// 3. ResolveCredential & CheckAuthAll fall back to linear-accounts.json when legacy files are absent.
 	_ = ClearKey(keyPath)
 	cred, err := ResolveCredential(keyPath, oauthPath)
 	if err != nil {

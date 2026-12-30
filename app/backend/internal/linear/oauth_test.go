@@ -77,19 +77,9 @@ func TestResolveCredential_PrecedenceEnvOAuthFile(t *testing.T) {
 		t.Fatalf("oauth file perms = %04o, want 0600", perm)
 	}
 
-	// 1. LINEAR_API_KEY env wins over both OAuth and file.
-	t.Setenv(EnvAPIKey, "lin_api_env_override_999999")
+	// 1. OAuth wins over key file and uses Bearer header (LINEAR_API_KEY env is ignored).
+	t.Setenv("LINEAR_API_KEY", "lin_api_env_ignored_999999")
 	cred, err := ResolveCredential(keyPath, oauthPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cred.Source != AuthSourceEnv || cred.Kind != AuthKindAPIKey || cred.HeaderValue() != "lin_api_env_override_999999" {
-		t.Fatalf("env cred = %+v", cred)
-	}
-
-	// 2. Unset env -> OAuth wins over key file and uses Bearer header.
-	t.Setenv(EnvAPIKey, "")
-	cred, err = ResolveCredential(keyPath, oauthPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +91,7 @@ func TestResolveCredential_PrecedenceEnvOAuthFile(t *testing.T) {
 		t.Fatalf("CheckAuthAll(oauth) = %+v", st)
 	}
 
-	// 3. Clear OAuth -> falls back to key file.
+	// 2. Clear OAuth -> falls back to key file.
 	if err := ClearOAuthCredentials(oauthPath); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +103,7 @@ func TestResolveCredential_PrecedenceEnvOAuthFile(t *testing.T) {
 		t.Fatalf("file fallback cred = %+v", cred)
 	}
 
-	// 4. Clear key file -> none.
+	// 3. Clear key file -> none (even with LINEAR_API_KEY set in env).
 	if err := ClearKey(keyPath); err != nil {
 		t.Fatal(err)
 	}

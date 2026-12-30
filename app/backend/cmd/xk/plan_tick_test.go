@@ -22,10 +22,12 @@ import (
 )
 
 func TestPlanTickCLI_DryRunJSONAndHumanOutput(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_test_token_123456"); err != nil {
+		t.Fatal(err)
+	}
 	bindings["work-ws"] = "573761b6c268"
 
 	origTick := planTickFn
@@ -247,7 +249,12 @@ func TestRunBoundWorkspacePlanTick_SerializesPerWorkspace(t *testing.T) {
 }
 
 func TestDefaultPlanMachineEnvWiresRetryableHooks(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
+	keyPath, _ := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	if err := linear.WriteKey(keyPath, "lin_api_test_token_123456"); err != nil {
+		t.Fatal(err)
+	}
 	origSock := operatorSocketPathFn
 	t.Cleanup(func() { operatorSocketPathFn = origSock })
 	operatorSocketPathFn = func(context.Context, string) string { return "/tmp/tmux-test/work" }
@@ -265,10 +272,12 @@ func TestDefaultPlanMachineEnvWiresRetryableHooks(t *testing.T) {
 }
 
 func TestPlanTickCLI_SkippedForeignOwner(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "lin_api_test_token_123456")
-	_, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	if err := linear.WriteKey(keyPath, "lin_api_test_token_123456"); err != nil {
+		t.Fatal(err)
+	}
 	bindings["work-ws"] = "573761b6c268"
 
 	origTick := planTickFn
@@ -465,10 +474,13 @@ func TestDaemonPlanTickSharesHostCacheAndBatchedProbes(t *testing.T) {
 	})
 
 	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "linear-key")
 	planEndpoint = gql.URL
-	planKeyPathFn = func() (string, error) { return filepath.Join(dir, "linear-key"), nil }
+	planKeyPathFn = func() (string, error) { return keyPath, nil }
 	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
-	t.Setenv(linear.EnvAPIKey, "lin_api_test_cache_123456")
+	if err := linear.WriteKey(keyPath, "lin_api_test_cache_123456"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Build a shared HostCache backed by the mock Linear server.
 	rawClient, err := linear.NewClient("lin_api_test_cache_123456", linear.WithEndpoint(gql.URL))
@@ -529,7 +541,6 @@ func TestDaemonPlanTickSharesHostCacheAndBatchedProbes(t *testing.T) {
 
 func TestBatchProbeBoundPlans_MultiAccountPartitions(t *testing.T) {
 	now := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
-	t.Setenv(linear.EnvAPIKey, "")
 
 	var acmeRateLimited atomic.Bool
 	gql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

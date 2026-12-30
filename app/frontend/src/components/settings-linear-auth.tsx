@@ -43,13 +43,6 @@ function authBadgeMeta(account: LinearAccountMetadata): {
   className: string;
   title: string;
 } {
-  if (account.source === "env") {
-    return {
-      label: "env",
-      className: "border-signal-yellow/50 bg-signal-yellow/10 text-signal-yellow",
-      title: "Configured via LINEAR_API_KEY environment variable",
-    };
-  }
   if (account.auth_kind === "oauth") {
     return {
       label: "OAuth",
@@ -248,9 +241,9 @@ function AccountRow({
             <span
               data-testid={`linear-account-readonly-${account.org_slug}`}
               className="text-[10px] font-mono text-text-secondary"
-              title="Managed by LINEAR_API_KEY environment variable"
+              title="Read-only Linear account"
             >
-              LINEAR_API_KEY
+              Read-only
             </span>
           ) : confirming ? (
             <div

@@ -116,7 +116,7 @@ type MultiHostCache struct {
 	cacheOpts       []CacheOption
 	clientOpts      []ClientOption
 	clientFactory   AccountClientFactory
-	resolveAccounts func() ([]ResolvedAccount, bool, error)
+	resolveAccounts func() ([]ResolvedAccount, error)
 
 	mu          sync.Mutex
 	partitions  map[string]*accountPartition
@@ -160,7 +160,7 @@ func (m *MultiHostCache) activeAccounts() ([]ResolvedAccount, error) {
 	if m.resolveAccounts == nil {
 		return nil, ErrNoAPIKey
 	}
-	accounts, _, err := m.resolveAccounts()
+	accounts, err := m.resolveAccounts()
 	if err != nil {
 		return nil, err
 	}
@@ -823,15 +823,15 @@ func (m *MultiHostCache) probeUnindexedTeams(ctx context.Context, accounts []Res
 }
 
 // BindingTargetForAccount formats `<org_slug>:<slug_id>` for persistent
-// workspace bindings when accountKey is a persisted org account (leaving legacy
-// env/legacy-* accounts as bare `<slug_id>`).
+// workspace bindings when accountKey is a persisted org account (leaving
+// legacy-* accounts as bare `<slug_id>`).
 func (m *MultiHostCache) BindingTargetForAccount(accountKey, slugID string) string {
 	slug := ExtractProjectSlug(slugID)
 	if slug == "" {
 		return ""
 	}
 	key := strings.ToLower(strings.TrimSpace(accountKey))
-	if key == "" || key == EnvAccountSlug || key == LegacyOAuthAccountSlug || key == LegacyKeyAccountSlug {
+	if key == "" || key == LegacyOAuthAccountSlug || key == LegacyKeyAccountSlug {
 		return slug
 	}
 	return FormatBindingRef(key, slug)

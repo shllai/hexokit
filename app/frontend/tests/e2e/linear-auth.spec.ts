@@ -16,7 +16,6 @@ import {
   PLAN_ID,
   PLAN_SERVER,
   sampleAcmeAccount,
-  sampleEnvAccount,
   sampleShllAccount,
 } from "./_linear-auth-mock";
 
@@ -32,15 +31,15 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
    * supports cancel + error + paste-callback completion + same-org popup
    * reconnect + collapsed Custom OAuth app overrides, redacts failed/saved
    * write-only Personal API keys (clearing immediately and never persisting in
-   * storage), renders env-managed accounts read-only, shows per-org rate-limit
-   * headroom, and requires inline confirmation before disconnecting one org.
+   * storage), shows per-org rate-limit headroom, and requires inline
+   * confirmation before disconnecting one org.
    *
    * Steps:
-   * 1. Open `/default` with an env-managed read-only account and launch
-   *    Settings → Linear through `Cmd+K` (`Settings: Linear`).
-   * 2. Verify Custom OAuth app overrides are collapsed by default and env
-   *    account is read-only; start OAuth directly, cancel, restart, test OAuth
-   *    error, and complete via pasted `shll.ai` callback URL (`shllai` connected).
+   * 1. Open `/default` with no connected accounts and launch Settings → Linear
+   *    through `Cmd+K` (`Settings: Linear`).
+   * 2. Verify Custom OAuth app overrides are collapsed by default; start OAuth
+   *    directly, cancel, restart, test OAuth error, and complete via pasted
+   *    `shll.ai` callback URL (`shllai` connected).
    * 3. Expand Custom OAuth app, save a custom Client ID and Redirect URI,
    *    verify the Custom app badge appears, then clear both fields back to
    *    null and verify the badge disappears (reset to built-in HexoKit app).
@@ -51,17 +50,17 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
    *    verify the password input clears immediately and the secret never
    *    appears in page text or web storage.
    * 6. Click Disconnect on `acme`, verify Cancel aborts cleanly, then confirm
-   *    Disconnect and verify only `acme` is removed while `shllai` and `env`
-   *    remain intact.
+   *    Disconnect and verify only `acme` is removed while `shllai` remains
+   *    intact.
    */
-  test("OAuth start/cancel/error/paste/reconnect, write-only API key redaction, env read-only, rate-limit headroom, and inline disconnect", async ({
+  test("OAuth start/cancel/error/paste/reconnect, write-only API key redaction, rate-limit headroom, and inline disconnect", async ({
     page,
   }) => {
     test.setTimeout(30_000);
     await page.addInitScript(() => {
       window.localStorage.setItem("hexokit-sidebar-open", "true");
     });
-    const stub = await mockLinearAuth(page, { initialAccounts: [sampleEnvAccount()] });
+    const stub = await mockLinearAuth(page, { initialAccounts: [] });
 
     await page.goto(`/${PLAN_SERVER}`);
     const sidebar = page.locator("nav[aria-label='Groups']");
@@ -76,12 +75,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(dialog).toBeVisible({ timeout: READY_TIMEOUT });
     const card = dialog.getByTestId("settings-linear-auth-card");
     await expect(card).toBeVisible();
-
-    // Env-managed account is shown read-only with no disconnect button.
-    const envRow = card.getByTestId("linear-account-row-env");
-    await expect(envRow.getByTestId("linear-account-auth-badge-env")).toHaveText("env");
-    await expect(envRow.getByTestId("linear-account-readonly-env")).toHaveText("LINEAR_API_KEY");
-    await expect(envRow.getByTestId("linear-account-disconnect-env")).toHaveCount(0);
+    await expect(card.getByTestId("linear-accounts-empty")).toBeVisible();
 
     // 2. Zero-config OAuth start -> cancel -> restart -> error -> complete via shll.ai URL.
     await expect(card.getByTestId("linear-oauth-custom-panel")).toHaveCount(0);
@@ -169,7 +163,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await expect(acmeRow).toBeVisible();
     await expect(acmeRow.getByTestId("linear-account-auth-badge-acme")).toHaveText("API key");
     await expect(acmeRow.getByTestId("linear-account-ratelimit-acme")).toContainText("240 / 1,500");
-    await expect(card.getByTestId("linear-auth-count")).toHaveText("3 connected");
+    await expect(card.getByTestId("linear-auth-count")).toHaveText("2 connected");
     expect(await card.innerText()).not.toContain(secret);
     const leakedToStorage = await page.evaluate((s) => {
       return (
@@ -190,8 +184,7 @@ test.describe("Linear Auth & Multi-Org Badges — Desktop (1280x800)", () => {
     await acmeRow.getByTestId("linear-account-confirm-disconnect-acme").click();
     await expect(acmeRow).toBeHidden();
     await expect(shllRow).toBeVisible();
-    await expect(envRow).toBeVisible();
-    await expect(card.getByTestId("linear-auth-count")).toHaveText("2 connected");
+    await expect(card.getByTestId("linear-auth-count")).toHaveText("1 connected");
     expect(stub.removeCalls).toEqual([{ org_slug: "acme" }]);
   });
 

@@ -147,7 +147,6 @@ test("label-filtered PLANS sidebar, LinkPlanDialog picker, and flyout Unlink pla
     route.fulfill({
       json: {
         configured: true,
-        env_override: false,
         oauth_client_id_configured: false,
         accounts: [
           { org_slug: "shllai", org_name: "shll.ai", auth_kind: "api_key", source: "accounts", removable: true },

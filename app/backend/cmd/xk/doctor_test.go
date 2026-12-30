@@ -2958,7 +2958,6 @@ func TestHopDoctorCheck(t *testing.T) {
 }
 
 func TestLinearDoctorCheck_MultiAccountSummary(t *testing.T) {
-	t.Setenv(linear.EnvAPIKey, "")
 	origKey := planKeyPathFn
 	origOAuth := planOAuthPathFn
 	t.Cleanup(func() {

@@ -215,6 +215,7 @@ type authTestRig struct {
 	router     chi.Router
 	srv        *Server
 	store      *linear.AccountStore
+	keyPath    string
 	mock       *multiOrgMockLinear
 	gqlSrv     *httptest.Server
 	tokenSrv   *httptest.Server
@@ -226,7 +227,6 @@ type authTestRig struct {
 
 func newLinearAuthTestRig(t *testing.T) *authTestRig {
 	t.Helper()
-	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
 	t.Setenv(linear.EnvOAuthRedirectURI, "")
 	t.Setenv("RK_CONFIG_DIR", t.TempDir())
@@ -237,6 +237,7 @@ func newLinearAuthTestRig(t *testing.T) *authTestRig {
 	oauthPath := filepath.Join(stateDir, "linear-oauth.json")
 
 	rig := &authTestRig{
+		keyPath:  keyPath,
 		mock:     newMultiOrgMockLinear(),
 		now:      time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC),
 		bindings: map[string]string{},
@@ -339,7 +340,7 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Configured || st.EnvOverride || !st.OAuthClientIDConfigured || len(st.Accounts) != 0 {
+	if st.Configured || !st.OAuthClientIDConfigured || len(st.Accounts) != 0 {
 		t.Fatalf("unexpected initial status: %+v", st)
 	}
 
@@ -402,8 +403,8 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 		t.Fatal("expected plans SSE frame after POST /api/linear/auth/key")
 	}
 
-	// 6. Status lists acme; LINEAR_API_KEY env override surfaces as non-removable and returns 409 on remove.
-	t.Setenv(linear.EnvAPIKey, "lin_api_env_secret_777")
+	// 6. Status lists only acme; LINEAR_API_KEY env var is ignored.
+	t.Setenv("LINEAR_API_KEY", "lin_api_env_secret_777")
 	req = httptest.NewRequest(http.MethodGet, "/api/linear/auth/status", nil)
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
@@ -411,17 +412,9 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Configured || !st.EnvOverride || len(st.Accounts) != 2 {
-		t.Fatalf("expected env + acme in status, got %+v", st)
+	if !st.Configured || len(st.Accounts) != 1 || st.Accounts[0].OrgSlug != "acme" {
+		t.Fatalf("expected only acme in status (env ignored), got %+v", st)
 	}
-
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"env"}`))
-	rec = httptest.NewRecorder()
-	rig.router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("removing env override = %d (%s), want 409", rec.Code, rec.Body.String())
-	}
-	t.Setenv(linear.EnvAPIKey, "")
 
 	// 7. Invalid / unknown remove targets -> 400 / 404.
 	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/remove", strings.NewReader(`{"org_slug":"../bad"}`))
@@ -764,26 +757,28 @@ func TestMultiOrgPlans_FanOutQualifiedBindingAndRateLimitIsolation(t *testing.T)
 		t.Fatalf("expected only shllai plan with ?account=shllai, got %+v", list.Plans)
 	}
 
-	// 5. LINEAR_API_KEY env override works cleanly alongside multi-account code.
+	// 5. Legacy linear-key file works cleanly alongside multi-account code (LINEAR_API_KEY env is ignored).
 	_ = rig.store.ClearAll()
 	rig.srv.SetLinearAccountStore(rig.store)
 	rig.mu.Lock()
 	rig.bindings = map[string]string{}
 	rig.mu.Unlock()
-	t.Setenv(linear.EnvAPIKey, "lin_api_shllai_secret_111")
-	envReq := httptest.NewRequest(http.MethodGet, "/api/plans?include_unbound=1", nil)
-	envRec := httptest.NewRecorder()
-	rig.router.ServeHTTP(envRec, envReq)
-	if envRec.Code != http.StatusOK {
-		t.Fatalf("env override GET /api/plans = %d: %s", envRec.Code, envRec.Body.String())
+	if err := linear.WriteKey(rig.keyPath, "lin_api_shllai_secret_111"); err != nil {
+		t.Fatal(err)
 	}
-	assertNoSecrets(t, envRec.Body.String(), "lin_api_shllai_secret_111")
+	legacyReq := httptest.NewRequest(http.MethodGet, "/api/plans?include_unbound=1", nil)
+	legacyRec := httptest.NewRecorder()
+	rig.router.ServeHTTP(legacyRec, legacyReq)
+	if legacyRec.Code != http.StatusOK {
+		t.Fatalf("legacy key GET /api/plans = %d: %s", legacyRec.Code, legacyRec.Body.String())
+	}
+	assertNoSecrets(t, legacyRec.Body.String(), "lin_api_shllai_secret_111")
 	list.Plans = nil
-	if err := json.Unmarshal(envRec.Body.Bytes(), &list); err != nil {
+	if err := json.Unmarshal(legacyRec.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)
 	}
 	if !list.Configured || len(list.Plans) != 1 || list.Plans[0].SlugID != "573761b6c268" {
-		t.Fatalf("unexpected env override plans: %+v", list)
+		t.Fatalf("unexpected legacy key plans: %+v", list)
 	}
 }
 
@@ -821,18 +816,20 @@ func TestMultiOrgPlanWatcher_PartitionsProbesPerAccount(t *testing.T) {
 	}
 }
 
-func TestEnvBindInvalidatesEnvPartitionCache(t *testing.T) {
+func TestLegacyKeyBindInvalidatesLegacyPartitionCache(t *testing.T) {
 	rig := newLinearAuthTestRig(t)
-	t.Setenv(linear.EnvAPIKey, "lin_api_shllai_secret_111")
+	if err := linear.WriteKey(rig.keyPath, "lin_api_shllai_secret_111"); err != nil {
+		t.Fatal(err)
+	}
 
-	// Warm the env partition cache before binding (content is initially "").
+	// Warm the legacy-key partition cache before binding (content is initially "").
 	preRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(preRec, httptest.NewRequest(http.MethodGet, "/api/plans/573761b6c268", nil))
 	if preRec.Code != http.StatusOK {
 		t.Fatalf("warm GET = %d: %s", preRec.Code, preRec.Body.String())
 	}
 
-	// Bind stamps owner_host onto project content; handlePlanBind must invalidate the "env" partition.
+	// Bind stamps owner_host onto project content; handlePlanBind must invalidate the "legacy-key" partition.
 	bindRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(bindRec, httptest.NewRequest(http.MethodPost, "/api/plans/573761b6c268/bind", strings.NewReader(`{"server":"ws-a"}`)))
 	if bindRec.Code != http.StatusOK {
@@ -850,7 +847,7 @@ func TestEnvBindInvalidatesEnvPartitionCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	if detail.Project.Policy.OwnerHost != "test-host" {
-		t.Fatalf("expected invalidated env cache to return owner_host=test-host, got %+v", detail.Project.Policy)
+		t.Fatalf("expected invalidated legacy-key cache to return owner_host=test-host, got %+v", detail.Project.Policy)
 	}
 }
 

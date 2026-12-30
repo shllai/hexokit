@@ -48,7 +48,6 @@ function makeRegistry(
 function makeStatus(overrides: Partial<LinearAuthStatus> = {}): LinearAuthStatus {
   return {
     configured: false,
-    env_override: false,
     oauth_client_id_configured: true,
     using_default_oauth_app: true,
     oauth_redirect_uri: "https://shll.ai/oauth/linear/callback/",
@@ -88,13 +87,12 @@ describe("LinearAuthSettingsCard", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("renders connected accounts with org name/slug, email, auth badges (OAuth / API key / env), OAuth expiry, and rate-limit headroom", async () => {
+  it("renders connected accounts with org name/slug, email, auth badges (OAuth / API key), OAuth expiry, and rate-limit headroom", async () => {
     const futureExpiry = new Date(Date.now() + 6 * 3_600_000).toISOString();
     const futureReset = new Date(Date.now() + 25 * 60_000).toISOString();
     apiMocks.getLinearAuthStatus.mockResolvedValue(
       makeStatus({
         configured: true,
-        env_override: true,
         oauth_client_id_configured: true,
         accounts: [
           makeAccount({
@@ -127,14 +125,6 @@ describe("LinearAuthSettingsCard", () => {
               reset_at: futureReset,
             },
           }),
-          makeAccount({
-            org_slug: "env",
-            org_name: "",
-            viewer_email: "",
-            auth_kind: "api_key",
-            source: "env",
-            removable: false,
-          }),
         ],
       }),
     );
@@ -142,7 +132,7 @@ describe("LinearAuthSettingsCard", () => {
     render(<LinearAuthSettingsCard registry={makeRegistry()} />);
 
     expect(await screen.findByTestId("linear-account-row-shllai")).toBeInTheDocument();
-    expect(screen.getByTestId("linear-auth-count")).toHaveTextContent("3 connected");
+    expect(screen.getByTestId("linear-auth-count")).toHaveTextContent("2 connected");
 
     const shllRow = screen.getByTestId("linear-account-row-shllai");
     expect(shllRow).toHaveTextContent("shll.ai");
@@ -159,11 +149,6 @@ describe("LinearAuthSettingsCard", () => {
     const acmeRow = screen.getByTestId("linear-account-row-acme");
     expect(within(acmeRow).getByTestId("linear-account-auth-badge-acme")).toHaveTextContent("API key");
     expect(within(acmeRow).getByTestId("linear-account-ratelimit-acme")).toHaveTextContent("120 / 1,500");
-
-    const envRow = screen.getByTestId("linear-account-row-env");
-    expect(within(envRow).getByTestId("linear-account-auth-badge-env")).toHaveTextContent("env");
-    expect(within(envRow).getByTestId("linear-account-readonly-env")).toHaveTextContent("LINEAR_API_KEY");
-    expect(within(envRow).queryByTestId("linear-account-disconnect-env")).not.toBeInTheDocument();
   });
 
   it("starts OAuth immediately with zero setup, auto-focuses the shll.ai paste-callback box, supports cancel & completion, and exposes collapsed Custom OAuth app overrides", async () => {

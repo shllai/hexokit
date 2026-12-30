@@ -16,7 +16,6 @@ import (
 
 func setupTwoOrgMockStore(t *testing.T, shllaiEndpoint, acmeEndpoint string, clock func() time.Time) (*AccountStore, *MultiHostCache) {
 	t.Helper()
-	t.Setenv(EnvAPIKey, "")
 	dir := t.TempDir()
 	accPath := filepath.Join(dir, "linear-accounts.json")
 	store := NewAccountStore(accPath, WithAccountClock(clock))
@@ -454,7 +453,6 @@ func TestMultiHostCache_ResolveIssueAccount_PartialTeamIndexProbesUnprobedAccoun
 }
 
 func TestMultiHostCache_RebuildsPartitionOnExternalCredentialUpdate(t *testing.T) {
-	t.Setenv(EnvAPIKey, "")
 	var lastAuth atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lastAuth.Store(r.Header.Get("Authorization"))
