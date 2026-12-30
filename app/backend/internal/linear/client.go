@@ -318,6 +318,32 @@ func (c *Client) Viewer(ctx context.Context) (Viewer, error) {
 	return v, nil
 }
 
+type rawProjectLead struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName"`
+	Email       string `json:"email"`
+}
+
+func (r *rawProjectLead) toProjectLead() *ProjectLead {
+	if r == nil {
+		return nil
+	}
+	id := strings.TrimSpace(r.ID)
+	name := strings.TrimSpace(r.Name)
+	displayName := strings.TrimSpace(r.DisplayName)
+	email := strings.TrimSpace(r.Email)
+	if id == "" && name == "" && displayName == "" && email == "" {
+		return nil
+	}
+	return &ProjectLead{
+		ID:          id,
+		Name:        name,
+		DisplayName: displayName,
+		Email:       email,
+	}
+}
+
 type rawProjectSummary struct {
 	ID        string            `json:"id"`
 	Name      string            `json:"name"`
@@ -326,6 +352,7 @@ type rawProjectSummary struct {
 	Status    *rawProjectStatus `json:"status"`
 	URL       string            `json:"url"`
 	UpdatedAt time.Time         `json:"updatedAt"`
+	Lead      *rawProjectLead   `json:"lead"`
 	Labels    struct {
 		Nodes []struct {
 			Name string `json:"name"`
@@ -346,12 +373,13 @@ func (r rawProjectSummary) toProjectSummary() ProjectSummary {
 		SlugID:    r.SlugID,
 		State:     effectiveProjectState(r.State, r.Status),
 		URL:       r.URL,
+		Lead:      r.Lead.toProjectLead(),
 		Labels:    labels,
 		UpdatedAt: r.UpdatedAt,
 	}
 }
 
-// ListProjects returns up to 50 accessible Linear projects.
+// ListProjects returns up to 50 most-recently-updated accessible Linear projects.
 func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	var data struct {
 		Projects struct {
@@ -359,8 +387,8 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 		} `json:"projects"`
 	}
 	const q = `query {
-		projects(first: 50) {
-			nodes { id name slugId state status { id name type } url updatedAt labels(first: 20) { nodes { name } } }
+		projects(first: 50, orderBy: updatedAt) {
+			nodes { id name slugId state status { id name type } url updatedAt lead { id name displayName email } labels(first: 20) { nodes { name } } }
 		}
 	}`
 	if err := c.do(ctx, q, nil, &data); err != nil {
@@ -376,8 +404,9 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	return out, nil
 }
 
-// ListProjectsByLabel returns up to 50 accessible Linear projects carrying label
-// (matched case-insensitively server-side), sorted by UpdatedAt descending.
+// ListProjectsByLabel returns up to 50 most-recently-updated accessible Linear
+// projects carrying label (matched case-insensitively server-side), sorted
+// by UpdatedAt descending.
 func (c *Client) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
 	trimmed := strings.TrimSpace(label)
 	if trimmed == "" {
@@ -389,8 +418,8 @@ func (c *Client) ListProjectsByLabel(ctx context.Context, label string) ([]Proje
 		} `json:"projects"`
 	}
 	const q = `query($label: String!) {
-		projects(first: 50, filter: { labels: { some: { name: { eqIgnoreCase: $label } } } }) {
-			nodes { id name slugId state status { id name type } url updatedAt labels(first: 20) { nodes { name } } }
+		projects(first: 50, orderBy: updatedAt, filter: { labels: { some: { name: { eqIgnoreCase: $label } } } }) {
+			nodes { id name slugId state status { id name type } url updatedAt lead { id name displayName email } labels(first: 20) { nodes { name } } }
 		}
 	}`
 	if err := c.do(ctx, q, map[string]any{"label": trimmed}, &data); err != nil {
@@ -498,6 +527,7 @@ func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels 
 	}
 
 	fields := `id name slugId state status { id name type } description content url updatedAt
+				lead { id name displayName email }
 				teams(first: 5) { nodes { id key name } }`
 	if withLabels {
 		fields += "\n\t\t\t\tlabels(first: 50) { nodes { id name } }"
@@ -671,6 +701,7 @@ type rawProject struct {
 	Content     string            `json:"content"`
 	URL         string            `json:"url"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
+	Lead        *rawProjectLead   `json:"lead"`
 	Teams       struct {
 		Nodes []TeamRef `json:"nodes"`
 	} `json:"teams"`
@@ -686,6 +717,7 @@ func (r rawProject) toProject() Project {
 		Content:     r.Content,
 		URL:         r.URL,
 		UpdatedAt:   r.UpdatedAt,
+		Lead:        r.Lead.toProjectLead(),
 		Teams:       r.Teams.Nodes,
 		Policy:      ParseProjectPolicy(r.Content),
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hexokit/internal/hosts"
 	"hexokit/internal/linear"
 	"hexokit/internal/operator"
 	"hexokit/internal/planmachine"
@@ -1141,7 +1142,7 @@ func TestPlanListIncludeUnbound_UUIDDedupAndDegradation(t *testing.T) {
 
 	// 2. ListProjects failure gracefully degrades to returning bound plans with HTTP 200.
 	rig2 := newPlanRig(t)
-	rig2.linear.failNext("projects(first: 50)")
+	rig2.linear.failNext("projects(first: 50, orderBy: updatedAt)")
 	code, list = rig2.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
 	if code != http.StatusOK {
 		t.Fatalf("ListProjects failure must return 200 with bound plans: %d %v", code, list)
@@ -1347,5 +1348,140 @@ func TestPlanBind_BestEffortAutoLabel(t *testing.T) {
 	}
 	if !strings.Contains(rig2.logs.String(), "plan bind auto-label failed") {
 		t.Errorf("expected warning in logs on auto-label failure, got %s", rig2.logs.String())
+	}
+}
+
+func TestPlanList_LeadOwnerHostAndKnownHosts(t *testing.T) {
+	rig := newPlanRig(t)
+	hostsFile := filepath.Join(t.TempDir(), "hosts.yaml")
+	if err := hosts.Save(hostsFile, hosts.File{
+		Version: hosts.StoreVersion,
+		Hosts:   []hosts.Host{{Name: "aws-02", URL: "https://aws-02.example.ts.net"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rig.srv.hostsPathFn = func() (string, error) { return hostsFile, nil }
+	rig.srv.hostname = "aws-01.internal"
+	rig.linear.viewer = linear.Viewer{ID: "u-me", Name: "Sahil", Email: "sahil@shll.ai"}
+	rig.linear.lead = &linear.ProjectLead{ID: "u-me", Name: "Sahil", DisplayName: "sahil", Email: "sahil@shll.ai"}
+	rig.linear.content = "## Goal\nShip it.\n\n## Policy\n- authority: build\n- owner_host: aws-01\n"
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id:        "proj-priya",
+			slugID:    "111122223333",
+			name:      "Teammate Plan",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-111122223333",
+			updatedAt: rig.linear.clock.Add(time.Minute),
+			lead:      &linear.ProjectLead{ID: "u-priya", Name: "Priya", DisplayName: "priya", Email: "priya@shll.ai"},
+			labels:    []string{"plan"},
+		},
+		{
+			id:        "proj-unassigned",
+			slugID:    "444455556666",
+			name:      "Unassigned Plan",
+			state:     "started",
+			url:       "https://linear.app/x/project/p-444455556666",
+			updatedAt: rig.linear.clock,
+			labels:    []string{"plan"},
+		},
+	}
+
+	code, list := rig.do(t, http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/plans = %d %v", code, list)
+	}
+	if list["local_host"] != "aws-01" {
+		t.Errorf("local_host = %v, want aws-01", list["local_host"])
+	}
+	if asJSON(t, list["known_hosts"]) != `["aws-01","aws-02"]` {
+		t.Errorf("known_hosts = %v, want [aws-01 aws-02]", list["known_hosts"])
+	}
+	rows := list["plans"].([]any)
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 rows, got %d: %v", len(rows), rows)
+	}
+	r0 := rows[0].(map[string]any)
+	lead0 := r0["lead"].(map[string]any)
+	if lead0["id"] != "u-me" || lead0["is_me"] != true || r0["owner_host"] != "aws-01" {
+		t.Errorf("row[0] lead/owner_host = %v", r0)
+	}
+	r1 := rows[1].(map[string]any)
+	lead1 := r1["lead"].(map[string]any)
+	if lead1["id"] != "u-priya" || lead1["is_me"] != nil || r1["owner_host"] != nil {
+		t.Errorf("row[1] lead/owner_host = %v", r1)
+	}
+	r2 := rows[2].(map[string]any)
+	if r2["lead"] != nil {
+		t.Errorf("row[2] expected nil lead, got %v", r2["lead"])
+	}
+
+	// GET /api/plans/{id} includes project.lead with is_me.
+	code, detail := rig.do(t, http.MethodGet, planPath, "")
+	if code != http.StatusOK {
+		t.Fatalf("GET %s = %d %v", planPath, code, detail)
+	}
+	proj := detail["project"].(map[string]any)
+	projLead := proj["lead"].(map[string]any)
+	if projLead["id"] != "u-me" || projLead["is_me"] != true {
+		t.Errorf("project.lead = %v, want u-me with is_me=true", projLead)
+	}
+}
+
+func TestPlanDiscover_TokenizedSearchAndLead(t *testing.T) {
+	rig := newPlanRig(t)
+	base := rig.linear.clock
+	rig.linear.viewer = linear.Viewer{ID: "u-me", Name: "Sahil", Email: "sahil@shll.ai"}
+	rig.linear.lead = &linear.ProjectLead{ID: "u-me", Name: "Sahil", Email: "sahil@shll.ai"}
+	rig.linear.extraProjects = []fakeExtraProject{
+		{
+			id:        "proj-grid-disc",
+			slugID:    "51817d4c0aaf",
+			name:      "Grid · Discussion backlog",
+			state:     "started",
+			url:       "https://linear.app/shllai/project/grid-discussion-51817d4c0aaf",
+			updatedAt: base.Add(2 * time.Minute),
+			lead:      &linear.ProjectLead{ID: "u-priya", Name: "Priya", DisplayName: "priya", Email: "priya@shll.ai"},
+			labels:    []string{"plan"},
+		},
+	}
+
+	// Tokenized query "grid discussion" matches "Grid · Discussion backlog" despite middle dot.
+	code, out := rig.do(t, http.MethodGet, "/api/plans/discover?q=grid+discussion", "")
+	if code != http.StatusOK {
+		t.Fatalf("discover = %d %v", code, out)
+	}
+	projs := out["projects"].([]any)
+	if len(projs) != 1 || projs[0].(map[string]any)["slug_id"] != "51817d4c0aaf" {
+		t.Fatalf("expected Grid · Discussion backlog, got %v", projs)
+	}
+	lead := projs[0].(map[string]any)["lead"].(map[string]any)
+	if lead["name"] != "Priya" || lead["is_me"] != nil {
+		t.Errorf("discover row lead = %v", lead)
+	}
+
+	// Tokenized query can also match across lead name + project name.
+	code, out = rig.do(t, http.MethodGet, "/api/plans/discover?q=priya+backlog", "")
+	if code != http.StatusOK || len(out["projects"].([]any)) != 1 {
+		t.Fatalf("lead+name tokenized discover = %d %v", code, out)
+	}
+}
+
+func TestPlanList_ViewerFailureDegradesIsMe(t *testing.T) {
+	rig := newPlanRig(t)
+	rig.linear.lead = &linear.ProjectLead{ID: "u-me", Name: "Sahil", Email: "sahil@shll.ai"}
+	rig.linear.failNext("viewer {")
+
+	code, list := rig.do(t, http.MethodGet, "/api/plans", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/plans with failing viewer must still return 200, got %d %v", code, list)
+	}
+	rows := list["plans"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 row, got %v", rows)
+	}
+	lead := rows[0].(map[string]any)["lead"].(map[string]any)
+	if lead["id"] != "u-me" || lead["is_me"] != nil {
+		t.Errorf("expected is_me degraded to false/omitted when viewer lookup fails, got %v", lead)
 	}
 }

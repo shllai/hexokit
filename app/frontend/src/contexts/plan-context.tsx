@@ -14,6 +14,14 @@ import { useLinearAuthStatus } from "@/hooks/use-linear-auth";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
 import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
 import type { PlanArtifact } from "@/lib/plan-artifacts";
+import {
+  EMPTY_PLAN_FILTER,
+  filterPlans,
+  loadPlanFilter,
+  normalizePlanFilter,
+  savePlanFilter,
+  type PlanFilterState,
+} from "@/lib/plan-filters";
 
 export type PlanQueueState = WorkspacePlan & {
   /** The workspace on screen; `null` off a workspace route. */
@@ -22,9 +30,22 @@ export type PlanQueueState = WorkspacePlan & {
   planId?: string | null;
   /** All discovered plans (bound + unbound) shared across Sidebar, Host Overview, and Cmd+K. */
   plans?: PlanRow[];
+  /** Filtered plans obeying the active Lead / Host / Org / Needs You filters. */
+  filteredPlans?: PlanRow[];
   /** Bound plans shared across Sidebar, Host Overview, and Cmd+K. */
   boundPlans?: PlanRow[];
   plansConfigured?: boolean;
+  /** Normalized local host name reported by GET /api/plans. */
+  localHost?: string;
+  /** Known host names (local + configured peers) reported by GET /api/plans. */
+  knownHosts?: string[];
+  planFilter?: PlanFilterState;
+  setPlanFilter?: (
+    next: PlanFilterState | ((prev: PlanFilterState) => PlanFilterState),
+  ) => void;
+  clearPlanFilters?: () => void;
+  filterPopoverOpen?: boolean;
+  setFilterPopoverOpen?: (open: boolean | ((prev: boolean) => boolean)) => void;
   /** Number of connected Linear accounts from `/api/linear/auth/status` when known. */
   linearAccountCount?: number;
   /** True when >1 Linear account is connected (shows subtle org pills on plans). */
@@ -68,6 +89,23 @@ export function PlanProvider({ children, onOpenRequest }: {
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
   const [linkPlanDialogOpen, setLinkPlanDialogOpen] = useState(false);
+  const [planFilter, setPlanFilterState] = useState<PlanFilterState>(() => loadPlanFilter());
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+
+  const setPlanFilter = useCallback(
+    (next: PlanFilterState | ((prev: PlanFilterState) => PlanFilterState)) => {
+      setPlanFilterState((prev) => {
+        const resolved = normalizePlanFilter(typeof next === "function" ? next(prev) : next);
+        savePlanFilter(resolved);
+        return resolved;
+      });
+    },
+    [],
+  );
+
+  const clearPlanFilters = useCallback(() => {
+    setPlanFilter(EMPTY_PLAN_FILTER);
+  }, [setPlanFilter]);
 
   const {
     list,
@@ -75,6 +113,12 @@ export function PlanProvider({ children, onOpenRequest }: {
     configured: plansConfigured,
     error: listError,
   } = usePlanList(true, { includeUnbound: true });
+  const localHost = list?.local_host;
+  const knownHosts = list?.known_hosts;
+  const filteredPlans = useMemo(
+    () => filterPlans(plans, planFilter, localHost),
+    [plans, planFilter, localHost],
+  );
   const { status: linearAuthStatus } = useLinearAuthStatus(true);
   const linearAccountCount = linearAuthStatus?.accounts.length;
   const distinctPlanOrgs = useMemo(() => {
@@ -177,8 +221,16 @@ export function PlanProvider({ children, onOpenRequest }: {
       server,
       planId,
       plans,
+      filteredPlans,
       boundPlans,
       plansConfigured,
+      localHost,
+      knownHosts,
+      planFilter,
+      setPlanFilter,
+      clearPlanFilters,
+      filterPopoverOpen,
+      setFilterPopoverOpen,
       linearAccountCount,
       multiOrg,
       isOpen,
@@ -200,8 +252,16 @@ export function PlanProvider({ children, onOpenRequest }: {
       server,
       planId,
       plans,
+      filteredPlans,
       boundPlans,
       plansConfigured,
+      localHost,
+      knownHosts,
+      planFilter,
+      setPlanFilter,
+      clearPlanFilters,
+      filterPopoverOpen,
+      setFilterPopoverOpen,
       linearAccountCount,
       multiOrg,
       isOpen,

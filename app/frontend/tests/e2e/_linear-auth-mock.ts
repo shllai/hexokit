@@ -184,6 +184,7 @@ export async function mockLinearAuth(
           org_name: "shll.ai",
           name: "HexoKit Cutover",
           workspaces: [PLAN_SERVER],
+          lead: { id: "u-me", name: "Sahil", display_name: "sahil", email: "sahil@shll.ai", is_me: true },
           counts: {
             needs_you: 2,
             ai_ready: 1,
@@ -203,6 +204,7 @@ export async function mockLinearAuth(
           org_name: "Acme Corp",
           name: "Acme Platform Cutover",
           workspaces: ["sandbox"],
+          lead: { id: "u-me", name: "Sahil", display_name: "sahil", email: "sahil@shll.ai", is_me: true },
           counts: {
             needs_you: 1,
             ai_ready: 2,

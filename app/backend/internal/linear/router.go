@@ -248,6 +248,76 @@ func (m *MultiHostCache) ClientForAccount(accountKey string) (RouterClient, erro
 	return p.client, nil
 }
 
+// ResolveViewer returns the viewer identity for accountKey, reusing persisted
+// AccountMetadata.ViewerID with zero network calls when present and lazily
+// caching Client.Viewer(ctx) once on the partition's HostCache otherwise.
+func (m *MultiHostCache) ResolveViewer(ctx context.Context, accountKey string) (Viewer, error) {
+	want := strings.ToLower(strings.TrimSpace(accountKey))
+	if want == "" {
+		return Viewer{}, ErrAccountNotFound
+	}
+	accounts, err := m.activeAccounts()
+	if err != nil {
+		return Viewer{}, err
+	}
+	for _, acc := range accounts {
+		if acc.Metadata.OrgSlug != want {
+			continue
+		}
+		if strings.TrimSpace(acc.Metadata.ViewerID) != "" {
+			return Viewer{
+				ID:    acc.Metadata.ViewerID,
+				Name:  acc.Metadata.ViewerName,
+				Email: acc.Metadata.ViewerEmail,
+			}, nil
+		}
+		p, perr := m.ensurePartition(acc)
+		if perr != nil {
+			if acc.Metadata.ViewerEmail != "" {
+				return Viewer{Name: acc.Metadata.ViewerName, Email: acc.Metadata.ViewerEmail}, nil
+			}
+			return Viewer{}, perr
+		}
+		v, verr := p.cache.ResolveViewer(ctx)
+		if verr != nil {
+			if acc.Metadata.ViewerEmail != "" {
+				return Viewer{Name: acc.Metadata.ViewerName, Email: acc.Metadata.ViewerEmail}, nil
+			}
+			return Viewer{}, verr
+		}
+		return v, nil
+	}
+	return Viewer{}, fmt.Errorf("%w: %s", ErrAccountNotFound, want)
+}
+
+// ResolveViewerForProject resolves the viewer identity for a project given an
+// optional accountKey, optional orgSlug, or single active account fallback.
+func (m *MultiHostCache) ResolveViewerForProject(ctx context.Context, accountKey, orgSlug string) (Viewer, error) {
+	accounts, err := m.activeAccounts()
+	if err != nil {
+		return Viewer{}, err
+	}
+	key := strings.ToLower(strings.TrimSpace(accountKey))
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(orgSlug))
+	}
+	if key == "" {
+		if len(accounts) == 1 {
+			key = accounts[0].Metadata.OrgSlug
+		} else {
+			return Viewer{}, ErrAccountNotFound
+		}
+	}
+	v, verr := m.ResolveViewer(ctx, key)
+	if verr != nil && errors.Is(verr, ErrAccountNotFound) && len(accounts) == 1 {
+		v, verr = m.ResolveViewer(ctx, accounts[0].Metadata.OrgSlug)
+	}
+	if verr != nil {
+		return Viewer{}, verr
+	}
+	return v, nil
+}
+
 func (m *MultiHostCache) partitionForKey(accountKey string) (*accountPartition, error) {
 	want := strings.ToLower(strings.TrimSpace(accountKey))
 	if want == "" {
@@ -375,6 +445,17 @@ func (m *MultiHostCache) IndexProject(accountKey, slugID, projectID string) {
 		m.slugToOrg[projectID] = key
 	}
 	m.mu.Unlock()
+}
+
+// AccountKeyForSlug returns the indexed account key for slugID (or ""), if known.
+func (m *MultiHostCache) AccountKeyForSlug(slugID string) string {
+	trimmed := strings.TrimSpace(slugID)
+	if trimmed == "" {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.slugToOrg[trimmed]
 }
 
 // IndexTeams records team keys owned by accountKey in the routing index.
@@ -908,6 +989,10 @@ func (f *partitionFetcher) GetProjectRevisions(ctx context.Context, projectIDs [
 
 func (f *partitionFetcher) GetTeamSchema(ctx context.Context, teamID string) (TeamSchema, error) {
 	return f.raw.GetTeamSchema(ctx, teamID)
+}
+
+func (f *partitionFetcher) Viewer(ctx context.Context) (Viewer, error) {
+	return f.raw.Viewer(ctx)
 }
 
 // RoutedAccountClient wraps one account's partitioned *HostCache and raw

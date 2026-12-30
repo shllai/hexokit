@@ -19,18 +19,37 @@ import {
 import { useOptionalNewSheet } from "@/contexts/new-sheet-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useSessionContext } from "@/contexts/session-context";
+import { useOptionalShellHosts } from "@/components/desktop-shell/shell-hosts-context";
 import { useOptionalToast } from "@/components/toast";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import {
+  EMPTY_PLAN_FILTER,
+  PLAN_FILTER_ME,
+  PLAN_FILTER_SELF_HOST,
+  deriveExtraFilterChips,
+  derivePlanFilterFacets,
+  filterPlans,
+  hasActivePlanFilters,
+  hasExtraPlanFilters,
+  leadDisplayLabel,
+  removeExtraFilterChip,
+  resolveShellHostSwatch,
+  toggleFilterToken,
+  type PlanExtraFilterChip,
+  type PlanFilterState,
+} from "@/lib/plan-filters";
 import { useAnchoredPopoverPos } from "./anchored-popover";
 import { CollapsiblePanel } from "./collapsible-panel";
 import {
   CloseIcon,
   ComposeIcon,
+  FilterIcon,
   PlansSectionIcon,
   PlugIcon,
   PlusIcon,
   PopOutIcon,
 } from "./icons";
+import { PlanFilterPopover } from "./plan-filter-popover";
 import { PopupTitleBar, PopupTitleBarSecondary } from "./popup-title-bar";
 import { CardActionList, CardActionRow, useRowFlyout } from "./row-flyout-card";
 
@@ -106,6 +125,13 @@ function PlanCardContent({
   }
   if (isBound && plan.plan_complete) {
     segments.push("complete");
+  }
+  const leadLabel = leadDisplayLabel(plan.lead);
+  if (leadLabel) {
+    segments.push(`lead: ${leadLabel}`);
+  }
+  if (plan.owner_host?.trim()) {
+    segments.push(`host: ${plan.owner_host.trim()}`);
   }
 
   return (
@@ -524,6 +550,115 @@ function PlanRowItem({
   );
 }
 
+function PlansPresetBar({
+  filter,
+  localHost,
+  selfSwatchColor,
+  onClear,
+  onToggleMine,
+  onToggleSelfHost,
+}: {
+  filter: PlanFilterState;
+  localHost?: string;
+  selfSwatchColor: string | null;
+  onClear: () => void;
+  onToggleMine: () => void;
+  onToggleSelfHost: () => void;
+}) {
+  const isAll = !hasActivePlanFilters(filter);
+  const isMine = filter.leads.includes(PLAN_FILTER_ME);
+  const isSelfHost = filter.hosts.includes(PLAN_FILTER_SELF_HOST);
+  const chipBase =
+    "inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-px text-[10px] font-mono transition-colors cursor-pointer min-h-[20px] coarse:min-h-[30px] max-w-full truncate";
+  const chipActive = "border-accent-green/60 bg-accent-green/12 text-accent-green font-medium";
+  const chipIdle =
+    "border-border/80 bg-bg-inset/70 text-text-secondary hover:text-text-primary hover:border-text-secondary/60";
+
+  return (
+    <div
+      data-testid="sidebar-plans-preset-bar"
+      className="flex flex-wrap items-center gap-1 pl-4 pr-2 pb-1.5 pt-0.5"
+    >
+      <button
+        type="button"
+        data-testid="sidebar-plans-preset-all"
+        aria-pressed={isAll}
+        onClick={onClear}
+        className={`${chipBase} ${isAll ? chipActive : chipIdle}`}
+      >
+        All
+      </button>
+      <button
+        type="button"
+        data-testid="sidebar-plans-preset-mine"
+        aria-pressed={isMine}
+        onClick={onToggleMine}
+        className={`${chipBase} ${isMine ? chipActive : chipIdle}`}
+      >
+        Mine
+      </button>
+      <button
+        type="button"
+        data-testid="sidebar-plans-preset-host"
+        aria-pressed={isSelfHost}
+        onClick={onToggleSelfHost}
+        className={`${chipBase} ${isSelfHost ? chipActive : chipIdle}`}
+      >
+        <span
+          aria-hidden="true"
+          className={`h-2 w-2 shrink-0 rounded-[2px] ${selfSwatchColor ? "" : "bg-current opacity-70"}`}
+          style={selfSwatchColor ? { backgroundColor: selfSwatchColor } : undefined}
+        />
+        <span className="truncate">{localHost || "This host"}</span>
+      </button>
+    </div>
+  );
+}
+
+function PlansExtraChipStrip({
+  chips,
+  onRemove,
+  onClear,
+}: {
+  chips: PlanExtraFilterChip[];
+  onRemove: (chip: PlanExtraFilterChip) => void;
+  onClear: () => void;
+}) {
+  if (chips.length === 0) return null;
+  return (
+    <div
+      data-testid="sidebar-plans-active-chips"
+      className="flex flex-wrap items-center gap-1 pl-4 pr-2 pb-1.5"
+    >
+      {chips.map((chip) => (
+        <span
+          key={chip.key}
+          data-testid={`sidebar-plans-chip-${chip.key}`}
+          className="inline-flex items-center gap-1 rounded-[3px] border border-accent-green/40 bg-accent-green/10 pl-1.5 pr-0.5 py-px text-[10px] font-mono text-text-primary max-w-full"
+        >
+          <span className="truncate">{chip.label}</span>
+          <button
+            type="button"
+            aria-label={`Remove filter ${chip.label}`}
+            onClick={() => onRemove(chip)}
+            className="inline-flex items-center justify-center rounded px-1 text-text-secondary hover:text-text-primary cursor-pointer min-h-[18px] coarse:min-h-[28px]"
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      <button
+        type="button"
+        data-testid="sidebar-plans-chips-clear"
+        onClick={onClear}
+        className="px-1 text-[10px] font-mono text-text-secondary hover:text-accent-green cursor-pointer min-h-[18px] coarse:min-h-[28px]"
+      >
+        Clear
+      </button>
+    </div>
+  );
+}
+
 export function PlansSection({
   activePlanId,
   onOpenPlan,
@@ -533,11 +668,47 @@ export function PlansSection({
 }: PlansSectionProps) {
   const planQueue = usePlanQueue();
   const { servers } = useSessionContext();
+  const shellHosts = useOptionalShellHosts();
   const newSheet = useOptionalNewSheet();
   const toast = useOptionalToast();
 
   const plans: PlanRow[] = planQueue?.plans ?? planQueue?.boundPlans ?? [];
   const plansConfigured = planQueue?.plansConfigured ?? true;
+  const localHost = planQueue?.localHost;
+  const knownHosts = planQueue?.knownHosts;
+
+  const [fallbackFilter, setFallbackFilter] = useState<PlanFilterState>(EMPTY_PLAN_FILTER);
+  const [fallbackPopoverOpen, setFallbackPopoverOpen] = useState(false);
+
+  const activeFilter = planQueue?.planFilter ?? fallbackFilter;
+  const setActiveFilter = planQueue?.setPlanFilter ?? setFallbackFilter;
+  const clearFilters =
+    planQueue?.clearPlanFilters ?? (() => setFallbackFilter(EMPTY_PLAN_FILTER));
+  const filterPopoverOpen = planQueue?.filterPopoverOpen ?? fallbackPopoverOpen;
+  const setFilterPopoverOpen = planQueue?.setFilterPopoverOpen ?? setFallbackPopoverOpen;
+
+  const visiblePlans = useMemo(
+    () =>
+      planQueue?.filteredPlans !== undefined
+        ? planQueue.filteredPlans
+        : filterPlans(plans, activeFilter, localHost),
+    [planQueue?.filteredPlans, plans, activeFilter, localHost],
+  );
+  const facets = useMemo(
+    () => derivePlanFilterFacets(plans, localHost, knownHosts),
+    [plans, localHost, knownHosts],
+  );
+  const extraChips = useMemo(
+    () => deriveExtraFilterChips(activeFilter, facets),
+    [activeFilter, facets],
+  );
+  const isFiltered = hasActivePlanFilters(activeFilter);
+  const hasExtras = hasExtraPlanFilters(activeFilter);
+  const selfSwatchColor = useMemo(
+    () => resolveShellHostSwatch(localHost || "", shellHosts?.servers, true),
+    [localHost, shellHosts?.servers],
+  );
+
   const showOrgBadges = useMemo(() => {
     if (planQueue?.multiOrg !== undefined) return planQueue.multiOrg;
     const orgs = new Set<string>();
@@ -547,13 +718,14 @@ export function PlansSection({
     return orgs.size > 1;
   }, [planQueue?.multiOrg, plans]);
 
+  const filterBtnRef = useRef<HTMLButtonElement | null>(null);
   const [bindPopoverSlug, setBindPopoverSlug] = useState<string | null>(null);
   const [bindingSlug, setBindingSlug] = useState<string | null>(null);
   const [unlinkingSlug, setUnlinkingSlug] = useState<string | null>(null);
   const openLinkPlanDialog = planQueue?.openLinkPlanDialog;
 
   const totalNeedsYou = plansConfigured
-    ? plans.reduce((sum, p) => sum + (!p.error && p.counts ? p.counts.needs_you : 0), 0)
+    ? visiblePlans.reduce((sum, p) => sum + (!p.error && p.counts ? p.counts.needs_you : 0), 0)
     : 0;
 
   const liveWorkspaces = servers.filter((s) => s.name !== DAEMON_SERVER);
@@ -641,24 +813,58 @@ export function PlansSection({
               {totalNeedsYou}
             </span>
           )}
-          {plans.length > 0 ? <span className="text-xs tabular-nums">{plans.length}</span> : null}
+          {plans.length > 0 ? (
+            <span data-testid="sidebar-plans-count" className="text-xs tabular-nums">
+              {isFiltered ? `${visiblePlans.length}/${plans.length}` : plans.length}
+            </span>
+          ) : null}
         </span>
       }
       headerAction={
         plansConfigured ? (
-          <button
-            type="button"
-            data-testid="sidebar-plans-link-btn"
-            aria-label="Link Linear project"
-            title="Link Linear project…"
-            onClick={(e) => {
-              e.stopPropagation();
-              openLinkPlanDialog?.();
-            }}
-            className="rk-glint min-w-[20px] min-h-[20px] coarse:min-w-[30px] coarse:min-h-[30px] rounded border border-border text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors flex items-center justify-center cursor-pointer"
-          >
-            <PlusIcon size={11} />
-          </button>
+          <span className="flex items-center gap-1">
+            <button
+              ref={filterBtnRef}
+              type="button"
+              data-testid="sidebar-plans-filter-btn"
+              aria-label="Filter plans"
+              aria-expanded={filterPopoverOpen}
+              title="Filter plans…"
+              onClick={(e) => {
+                e.stopPropagation();
+                setFilterPopoverOpen(!filterPopoverOpen);
+              }}
+              className={`relative min-w-[20px] min-h-[20px] coarse:min-w-[30px] coarse:min-h-[30px] rounded border transition-colors flex items-center justify-center cursor-pointer ${
+                filterPopoverOpen
+                  ? "border-accent-green/55 bg-accent-green/12 text-accent-green"
+                  : hasExtras
+                    ? "border-accent-green/40 text-accent-green hover:bg-bg-chrome-raised"
+                    : "border-transparent text-text-secondary hover:text-text-primary hover:border-border hover:bg-bg-chrome-raised"
+              }`}
+            >
+              <FilterIcon size={11} />
+              {hasExtras && (
+                <span
+                  aria-hidden="true"
+                  data-testid="sidebar-plans-filter-dot"
+                  className="absolute top-0.5 right-0.5 h-1 w-1 rounded-full bg-accent-green"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-plans-link-btn"
+              aria-label="Link Linear project"
+              title="Link Linear project…"
+              onClick={(e) => {
+                e.stopPropagation();
+                openLinkPlanDialog?.();
+              }}
+              className="rk-glint min-w-[20px] min-h-[20px] coarse:min-w-[30px] coarse:min-h-[30px] rounded border border-border text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors flex items-center justify-center cursor-pointer"
+            >
+              <PlusIcon size={11} />
+            </button>
+          </span>
         ) : undefined
       }
     >
@@ -686,9 +892,62 @@ export function PlansSection({
           </button>
         </div>
       )}
-      {plans.length > 0 && (
+      {plansConfigured && plans.length > 0 && (
+        <>
+          <PlansPresetBar
+            filter={activeFilter}
+            localHost={localHost}
+            selfSwatchColor={selfSwatchColor}
+            onClear={clearFilters}
+            onToggleMine={() =>
+              setActiveFilter({
+                ...activeFilter,
+                leads: toggleFilterToken(activeFilter.leads, PLAN_FILTER_ME),
+              })
+            }
+            onToggleSelfHost={() =>
+              setActiveFilter({
+                ...activeFilter,
+                hosts: toggleFilterToken(activeFilter.hosts, PLAN_FILTER_SELF_HOST),
+              })
+            }
+          />
+          <PlansExtraChipStrip
+            chips={extraChips}
+            onRemove={(chip) => setActiveFilter(removeExtraFilterChip(activeFilter, chip))}
+            onClear={clearFilters}
+          />
+        </>
+      )}
+      {plansConfigured && plans.length > 0 && visiblePlans.length === 0 && (
+        <div
+          data-testid="sidebar-plans-filtered-empty"
+          className="pl-4 pr-2 py-2 flex flex-col gap-1.5 text-xs text-text-secondary"
+        >
+          <span>No plans match current filters ({plans.length} hidden)</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="sidebar-plans-clear-filters"
+              onClick={clearFilters}
+              className="rounded border border-accent-green/50 bg-accent-green/10 px-1.5 py-0.5 text-[10px] font-mono text-accent-green hover:bg-accent-green/20 transition-colors cursor-pointer min-h-[22px] coarse:min-h-[32px]"
+            >
+              Show all
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-plans-open-filters"
+              onClick={() => setFilterPopoverOpen(true)}
+              className="rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[10px] font-mono text-text-primary hover:border-text-secondary transition-colors cursor-pointer min-h-[22px] coarse:min-h-[32px]"
+            >
+              Filters…
+            </button>
+          </div>
+        </div>
+      )}
+      {visiblePlans.length > 0 && (
         <ul className="flex flex-col">
-          {plans.map((plan) => {
+          {visiblePlans.map((plan) => {
             const needsYou =
               plansConfigured && !plan.error && plan.counts ? plan.counts.needs_you : 0;
 
@@ -715,6 +974,17 @@ export function PlansSection({
             );
           })}
         </ul>
+      )}
+      {plansConfigured && (
+        <PlanFilterPopover
+          open={filterPopoverOpen}
+          anchorRef={filterBtnRef}
+          filter={activeFilter}
+          facets={facets}
+          onChange={setActiveFilter}
+          onClear={clearFilters}
+          onClose={() => setFilterPopoverOpen(false)}
+        />
       )}
     </CollapsiblePanel>
   );

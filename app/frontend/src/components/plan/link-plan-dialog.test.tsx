@@ -168,4 +168,60 @@ describe("LinkPlanDialog", () => {
       expect(screen.getByTestId("link-plan-unconfigured")).toBeInTheDocument(),
     );
   });
+
+  it("supports tokenized search, Mine and org quick-filter chips, and lead subtitles", async () => {
+    mockFetchDiscoverPlans.mockResolvedValue({
+      configured: true,
+      projects: [
+        {
+          slug_id: "51817d4c0aaf",
+          name: "Grid · Discussion backlog",
+          state: "started",
+          url: "https://linear.app/shllai/project/grid-51817d4c0aaf",
+          org_slug: "shllai",
+          org_name: "shll.ai",
+          lead: { id: "u-me", name: "Sahil", display_name: "sahil", is_me: true },
+          updated_at: "2026-12-30T10:00:00Z",
+          linked: false,
+        },
+        {
+          slug_id: "777788889999",
+          name: "Acme Infra",
+          state: "planned",
+          url: "https://linear.app/acme/project/infra-777788889999",
+          org_slug: "acme",
+          org_name: "Acme Corp",
+          lead: { id: "u-priya", name: "Priya", display_name: "priya", is_me: false },
+          updated_at: "2026-12-30T09:00:00Z",
+          linked: false,
+        },
+      ],
+    });
+
+    renderDialog(true);
+    await waitFor(() => expect(screen.getByTestId("link-plan-row-51817d4c0aaf")).toBeInTheDocument());
+
+    // Lead subtitles render on rows.
+    expect(screen.getByTestId("link-plan-lead-51817d4c0aaf")).toHaveTextContent("lead: Sahil");
+    expect(screen.getByTestId("link-plan-lead-777788889999")).toHaveTextContent("lead: Priya");
+
+    // Tokenized search "grid discussion" matches "Grid · Discussion backlog".
+    const input = screen.getByTestId("link-plan-search-input");
+    fireEvent.change(input, { target: { value: "grid discussion" } });
+    expect(screen.getByTestId("link-plan-row-51817d4c0aaf")).toBeInTheDocument();
+    expect(screen.queryByTestId("link-plan-row-777788889999")).not.toBeInTheDocument();
+
+    // Clear search and test Mine + org quick-filter chips.
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.getByTestId("link-plan-row-777788889999")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("link-plan-filter-mine"));
+    expect(screen.getByTestId("link-plan-row-51817d4c0aaf")).toBeInTheDocument();
+    expect(screen.queryByTestId("link-plan-row-777788889999")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("link-plan-filter-mine"));
+    fireEvent.click(screen.getByTestId("link-plan-filter-org-acme"));
+    expect(screen.queryByTestId("link-plan-row-51817d4c0aaf")).not.toBeInTheDocument();
+    expect(screen.getByTestId("link-plan-row-777788889999")).toBeInTheDocument();
+  });
 });

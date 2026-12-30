@@ -63,15 +63,19 @@ describe("buildPlanActions", () => {
 });
 
 describe("buildPlanGlobalActions", () => {
-  it("registers global Plan: Open <name> entries for every bound plan and optional Link Linear project…", () => {
+  it("registers global Plan: Open <name> entries, Link Linear project…, and filter actions", () => {
     const onOpen = vi.fn();
     const onLinkPlan = vi.fn();
+    const onFilterPlans = vi.fn();
+    const onFilterMine = vi.fn();
+    const onFilterSelfHost = vi.fn();
+    const onClearPlanFilters = vi.fn();
     const actions = buildPlanGlobalActions(
       [{ slug_id: "573761b6c268", name: "Plan to Plan", workspaces: ["p2p"] }],
       onOpen,
-      { onLinkPlan },
+      { onLinkPlan, onFilterPlans, onFilterMine, onFilterSelfHost, onClearPlanFilters },
     );
-    expect(actions).toHaveLength(2);
+    expect(actions).toHaveLength(6);
     expect(actions[0].label).toBe("Plan: Open Plan to Plan");
     actions[0].onSelect();
     expect(onOpen).toHaveBeenCalledWith("573761b6c268");
@@ -82,6 +86,21 @@ describe("buildPlanGlobalActions", () => {
     });
     actions[1].onSelect();
     expect(onLinkPlan).toHaveBeenCalledTimes(1);
+
+    expect(actions.slice(2).map((a) => [a.id, a.label])).toEqual([
+      ["plan-filter-open", "Plan: Filter plans…"],
+      ["plan-filter-mine", "Plan: Filter to my plans"],
+      ["plan-filter-self-host", "Plan: Filter to this host"],
+      ["plan-filter-clear", "Plan: Clear plan filters"],
+    ]);
+    actions[2].onSelect();
+    actions[3].onSelect();
+    actions[4].onSelect();
+    actions[5].onSelect();
+    expect(onFilterPlans).toHaveBeenCalledTimes(1);
+    expect(onFilterMine).toHaveBeenCalledTimes(1);
+    expect(onFilterSelfHost).toHaveBeenCalledTimes(1);
+    expect(onClearPlanFilters).toHaveBeenCalledTimes(1);
   });
 });
 

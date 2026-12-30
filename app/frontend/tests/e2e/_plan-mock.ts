@@ -205,7 +205,15 @@ export async function mockPlan(
     route.fulfill({
       json: {
         configured: true,
-        plans: [{ slug_id: "abc", workspaces, name: project.name, counts: counts() }],
+        plans: [
+          {
+            slug_id: "abc",
+            workspaces,
+            name: project.name,
+            lead: { id: "u-me", name: "Sahil", display_name: "sahil", email: "sahil@shll.ai", is_me: true },
+            counts: counts(),
+          },
+        ],
       },
     }),
   );

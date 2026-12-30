@@ -32,6 +32,7 @@ func TestClient_GetProjectGraph_PaginatedAndComplexitySafe(t *testing.T) {
 				"content":"## Policy\n* **authority:** ` + "`build`" + `\n* **default_repo:** ` + "`hexokit`" + `",
 				"url":"https://linear.app/shllai/project/plan-to-plan-573761b6c268",
 				"updatedAt":"2026-12-25T20:00:00Z",
+				"lead":{"id":"u-lead","name":"Sahil","displayName":"sahil","email":"sahil@shll.ai"},
 				"teams":{"nodes":[{"id":"team-1","key":"SHL","name":"Shll"}]}
 			}]}}}`))
 		case strings.Contains(req.Query, "issues(filter:"):
@@ -88,6 +89,9 @@ func TestClient_GetProjectGraph_PaginatedAndComplexitySafe(t *testing.T) {
 	}
 	if g.Issues[1].CanonicalState != StateReady || g.Issues[1].Repo != "hexokit" {
 		t.Fatalf("expected Todo->Ready and repo=hexokit on SHL-2, got %+v", g.Issues[1])
+	}
+	if g.Project.Lead == nil || g.Project.Lead.ID != "u-lead" || g.Project.Lead.DisplayName != "sahil" || g.Project.Lead.Email != "sahil@shll.ai" {
+		t.Fatalf("expected Project.Lead populated, got %+v", g.Project.Lead)
 	}
 	// Verify frontier computes SHL-2 as AI_READY immediately.
 	f := ComputeFrontier(g)
@@ -518,13 +522,13 @@ func TestClient_ListProjectsAndByLabel(t *testing.T) {
 		switch {
 		case strings.Contains(req.Query, "eqIgnoreCase: $label"):
 			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[
-				{"id":"p-old","name":"Old Plan","slugId":"aaaa1111aaaa","state":"started","url":"https://linear.app/shllai/project/old-aaaa1111aaaa","updatedAt":"2026-12-28T10:00:00Z","labels":{"nodes":[{"name":"Plan"}]}},
-				{"id":"p-new","name":"New Plan","slugId":"bbbb2222bbbb","state":"planned","url":"https://linear.app/shllai/project/new-bbbb2222bbbb","updatedAt":"2026-12-29T10:00:00Z","labels":{"nodes":[{"name":"plan"},{"name":"q1"}]}}
+				{"id":"p-old","name":"Old Plan","slugId":"aaaa1111aaaa","state":"started","url":"https://linear.app/shllai/project/old-aaaa1111aaaa","updatedAt":"2026-12-28T10:00:00Z","lead":null,"labels":{"nodes":[{"name":"Plan"}]}},
+				{"id":"p-new","name":"New Plan","slugId":"bbbb2222bbbb","state":"planned","url":"https://linear.app/shllai/project/new-bbbb2222bbbb","updatedAt":"2026-12-29T10:00:00Z","lead":{"id":"u1","name":"Sahil","displayName":"sahil","email":"sahil@shll.ai"},"labels":{"nodes":[{"name":"plan"},{"name":"q1"}]}}
 			]}}}`))
-		case strings.Contains(req.Query, "projects(first: 50)"):
+		case strings.Contains(req.Query, "projects(first: 50, orderBy: updatedAt)"):
 			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[
-				{"id":"p-unlabeled","name":"Company Ops","slugId":"cccc3333cccc","state":"started","url":"https://linear.app/shllai/project/ops-cccc3333cccc","updatedAt":"2026-12-29T12:00:00Z","labels":{"nodes":[{"name":"ops"}]}},
-				{"id":"p-labeled","name":"HexoKit Plan","slugId":"dddd4444dddd","state":"started","url":"https://linear.app/shllai/project/hk-dddd4444dddd","updatedAt":"2026-12-29T08:00:00Z","labels":{"nodes":[{"name":"plan"}]}}
+				{"id":"p-unlabeled","name":"Company Ops","slugId":"cccc3333cccc","state":"started","url":"https://linear.app/shllai/project/ops-cccc3333cccc","updatedAt":"2026-12-29T12:00:00Z","lead":{"id":"u2","name":"Priya","displayName":"priya","email":"priya@shll.ai"},"labels":{"nodes":[{"name":"ops"}]}},
+				{"id":"p-labeled","name":"HexoKit Plan","slugId":"dddd4444dddd","state":"started","url":"https://linear.app/shllai/project/hk-dddd4444dddd","updatedAt":"2026-12-29T08:00:00Z","lead":null,"labels":{"nodes":[{"name":"plan"}]}}
 			]}}}`))
 		default:
 			t.Fatalf("unexpected query: %s", req.Query)
@@ -544,6 +548,9 @@ func TestClient_ListProjectsAndByLabel(t *testing.T) {
 	if len(all) != 2 || all[0].SlugID != "cccc3333cccc" || !all[1].HasLabel("plan") || all[0].HasLabel("plan") {
 		t.Fatalf("unexpected ListProjects output: %+v", all)
 	}
+	if all[0].Lead == nil || all[0].Lead.ID != "u2" || all[0].Lead.DisplayName != "priya" || all[1].Lead != nil {
+		t.Fatalf("unexpected ListProjects Lead fields: %+v", all)
+	}
 
 	labeled, err := c.ListProjectsByLabel(context.Background(), "plan")
 	if err != nil {
@@ -551,6 +558,12 @@ func TestClient_ListProjectsAndByLabel(t *testing.T) {
 	}
 	if len(labeled) != 2 || labeled[0].SlugID != "bbbb2222bbbb" || labeled[1].SlugID != "aaaa1111aaaa" {
 		t.Fatalf("expected sorted labeled projects, got %+v", labeled)
+	}
+	if labeled[0].Lead == nil || labeled[0].Lead.ID != "u1" || labeled[1].Lead != nil {
+		t.Fatalf("unexpected ListProjectsByLabel Lead fields: %+v", labeled)
+	}
+	if !strings.Contains(queries[0].Query, "orderBy: updatedAt") || !strings.Contains(queries[1].Query, "orderBy: updatedAt") {
+		t.Fatalf("expected orderBy: updatedAt in both ListProjects and ListProjectsByLabel queries: %+v", queries)
 	}
 	if !labeled[0].HasLabel("plan") || !labeled[1].HasLabel("plan") {
 		t.Fatalf("expected Labels populated on labeled results: %+v", labeled)

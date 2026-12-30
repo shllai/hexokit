@@ -1,0 +1,58 @@
+id: rimb
+name: 261230-rimb-plan-filters-lead-host-search
+created: 2026-12-30T14:22:31Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 7
+    acceptance_count: 21
+    acceptance_completed: 21
+confidence:
+    certain: 8
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 90.0
+        reversibility: 91.9
+        competence: 92.5
+        disambiguation: 91.9
+stage_metrics:
+    intake: {started_at: "2026-12-30T14:22:31Z", driver: fab-proceed, iterations: 1, completed_at: "2026-12-30T14:23:23Z", first_started_at: "2026-12-30T14:22:31Z", active_s: 52}
+    apply: {started_at: "2026-12-30T15:37:20Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T15:49:30Z", first_started_at: "2026-12-30T14:23:23Z", active_s: 4675}
+    review: {started_at: "2026-12-30T15:49:30Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T15:54:37Z", first_started_at: "2026-12-30T15:29:08Z", active_s: 799}
+    hydrate: {started_at: "2026-12-30T15:54:37Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T15:57:18Z", first_started_at: "2026-12-30T15:54:37Z", active_s: 161}
+    ship: {started_at: "2026-12-30T15:57:18Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T16:02:29Z", first_started_at: "2026-12-30T15:57:18Z", active_s: 311}
+prs:
+    - https://github.com/shllai/hexokit/pull/1589
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 4226
+    deleted: 149
+    net: 4077
+    excluding:
+        added: 3791
+        deleted: 129
+        net: 3662
+    tests:
+        added: 1152
+        deleted: 16
+        net: 1136
+    computed_at: "2026-12-30T16:02:29Z"
+    computed_at_stage: ship
+summary: Add Lead/Host/Org PLANS filter system, viewer identity resolution, xk plan list filters, and tokenized LinkPlanDialog search
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2026-12-30T16:02:29Z

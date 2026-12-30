@@ -45,6 +45,7 @@ type fakeExtraProject struct {
 	state     string
 	url       string
 	updatedAt time.Time
+	lead      *linear.ProjectLead
 	labels    []string
 	issues    []*fakeIssue
 	failGraph bool
@@ -55,6 +56,8 @@ type fakeLinearAPI struct {
 	mu              sync.Mutex
 	content         string
 	projectState    string
+	lead            *linear.ProjectLead
+	viewer          linear.Viewer
 	labels          []string
 	workspaceLabels []linear.ProjectLabel
 	issues          []*fakeIssue
@@ -140,6 +143,18 @@ func (f *fakeLinearAPI) projectLabelNodes(labels []string) map[string]any {
 	return nodes(out...)
 }
 
+func rawLeadNode(l *linear.ProjectLead) any {
+	if l == nil {
+		return nil
+	}
+	return map[string]any{
+		"id":          l.ID,
+		"name":        l.Name,
+		"displayName": l.DisplayName,
+		"email":       l.Email,
+	}
+}
+
 func (f *fakeLinearAPI) project() map[string]any {
 	state := f.projectState
 	if state == "" {
@@ -148,7 +163,7 @@ func (f *fakeLinearAPI) project() map[string]any {
 	return map[string]any{
 		"id": "proj-1", "name": "Plan to Plan", "slugId": planSlug, "state": state,
 		"url": "https://linear.app/x/project/p-" + planSlug, "content": f.content,
-		"updatedAt": f.clock, "teams": map[string]any{"nodes": []any{}},
+		"updatedAt": f.clock, "lead": rawLeadNode(f.lead), "teams": map[string]any{"nodes": []any{}},
 		"labels": f.projectLabelNodes(f.labels),
 	}
 }
@@ -208,6 +223,15 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 	str := func(k string) string { v, _ := vars[k].(string); return v }
 	input, _ := vars["input"].(map[string]any)
 	switch {
+	case strings.Contains(query, "viewer {"):
+		v := f.viewer
+		if v.ID == "" && v.Email == "" {
+			v = linear.Viewer{ID: "u-viewer", Name: "Viewer", Email: "viewer@shll.ai"}
+		}
+		return map[string]any{"viewer": map[string]any{
+			"id": v.ID, "name": v.Name, "email": v.Email,
+			"organization": map[string]any{"id": "org-1", "urlKey": "shllai", "name": "shll.ai"},
+		}}, nil
 	case strings.Contains(query, "eqIgnoreCase: $label"):
 		want := str("label")
 		list := []any{}
@@ -218,17 +242,17 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 			if f.projectHasLabel(ep.labels, want) {
 				list = append(list, map[string]any{
 					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
-					"url": ep.url, "updatedAt": ep.updatedAt, "labels": f.projectLabelNodes(ep.labels),
+					"url": ep.url, "updatedAt": ep.updatedAt, "lead": rawLeadNode(ep.lead), "labels": f.projectLabelNodes(ep.labels),
 				})
 			}
 		}
 		return map[string]any{"projects": nodes(list...)}, nil
-	case strings.Contains(query, "projects(first: 50)"):
+	case strings.Contains(query, "projects(first: 50"):
 		list := []any{f.project()}
 		for _, ep := range f.extraProjects {
 			list = append(list, map[string]any{
 				"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
-				"url": ep.url, "updatedAt": ep.updatedAt, "labels": f.projectLabelNodes(ep.labels),
+				"url": ep.url, "updatedAt": ep.updatedAt, "lead": rawLeadNode(ep.lead), "labels": f.projectLabelNodes(ep.labels),
 			})
 		}
 		return map[string]any{"projects": nodes(list...)}, nil
@@ -241,7 +265,7 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 			if ep.slugID == ref {
 				return map[string]any{"bySlug": nodes(map[string]any{
 					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
-					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "teams": nodes(),
+					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "lead": rawLeadNode(ep.lead), "teams": nodes(),
 					"labels": f.projectLabelNodes(ep.labels),
 				})}, nil
 			}
@@ -311,7 +335,7 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 			if ep.id == id {
 				return map[string]any{"project": map[string]any{
 					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
-					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "teams": nodes(),
+					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "lead": rawLeadNode(ep.lead), "teams": nodes(),
 					"labels": f.projectLabelNodes(ep.labels),
 				}}, nil
 			}

@@ -7,6 +7,7 @@ import { useSettingsDialog } from "@/contexts/settings-dialog-context";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { buildDiscussPrompt, extractIssueArtifacts } from "@/lib/plan-artifacts";
 import { buildPlanActions, buildPlanGlobalActions } from "@/lib/palette/plan";
+import { EMPTY_PLAN_FILTER, PLAN_FILTER_ME, PLAN_FILTER_SELF_HOST } from "@/lib/plan-filters";
 import { requestQuakeTerminal } from "@/lib/quake-terminal";
 import { useNewSheet } from "@/contexts/new-sheet-context";
 import { useCurrentServerFromRoute, useOpenAIMCP, useSessionContext, useTailscale, useUpdateNotification } from "@/contexts/session-context";
@@ -995,6 +996,9 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
   const allPlans = planQueue?.plans ?? planQueue?.boundPlans ?? [];
   const plansConfigured = planQueue?.plansConfigured ?? false;
   const openLinkPlanDialog = planQueue?.openLinkPlanDialog;
+  const setPlanFilter = planQueue?.setPlanFilter;
+  const clearPlanFilters = planQueue?.clearPlanFilters;
+  const setFilterPopoverOpen = planQueue?.setFilterPopoverOpen;
   const planDetail = planQueue?.detail;
   const planRow = planQueue?.row;
   const planServer = planQueue?.server ?? null;
@@ -1065,8 +1069,23 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
       (slug) => {
         void navigate({ to: "/plan/$id", params: { id: slug } });
       },
-      plansConfigured && openLinkPlanDialog
-        ? { onLinkPlan: openLinkPlanDialog }
+      plansConfigured
+        ? {
+            onLinkPlan: openLinkPlanDialog,
+            onFilterPlans: setFilterPopoverOpen
+              ? () => {
+                  setSidebarOpen(true);
+                  setFilterPopoverOpen(true);
+                }
+              : undefined,
+            onFilterMine: setPlanFilter
+              ? () => setPlanFilter({ ...EMPTY_PLAN_FILTER, leads: [PLAN_FILTER_ME] })
+              : undefined,
+            onFilterSelfHost: setPlanFilter
+              ? () => setPlanFilter({ ...EMPTY_PLAN_FILTER, hosts: [PLAN_FILTER_SELF_HOST] })
+              : undefined,
+            onClearPlanFilters: clearPlanFilters,
+          }
         : undefined,
     );
     return [...activeActions, ...globalNav];
@@ -1087,6 +1106,10 @@ export function useGlobalPaletteActions(paletteOpen = false, slot?: TopBarSlot):
     allPlans,
     plansConfigured,
     openLinkPlanDialog,
+    setPlanFilter,
+    clearPlanFilters,
+    setFilterPopoverOpen,
+    setSidebarOpen,
     navigate,
     save,
     skip,

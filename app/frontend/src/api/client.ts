@@ -3848,6 +3848,14 @@ export interface PlanCounts {
   done: number;
 }
 
+export interface PlanLead {
+  id: string;
+  name: string;
+  display_name?: string;
+  email?: string;
+  is_me?: boolean;
+}
+
 /** One bound plan. The summary fields are absent when the plan could not be
  *  read: no Linear key, or `error` says why. */
 export interface PlanRow {
@@ -3857,6 +3865,8 @@ export interface PlanRow {
   workspaces: string[];
   name?: string;
   url?: string;
+  lead?: PlanLead;
+  owner_host?: string;
   counts?: PlanCounts;
   hitl_quiescent?: boolean;
   plan_complete?: boolean;
@@ -3869,6 +3879,8 @@ export interface PlanRow {
 
 export interface PlanList {
   configured: boolean;
+  local_host?: string;
+  known_hosts?: string[];
   plans: PlanRow[];
 }
 
@@ -3996,6 +4008,7 @@ export interface PlanDetail {
     org_name?: string;
     name: string;
     url: string;
+    lead?: PlanLead;
     content?: string;
     policy?: PlanProjectPolicy;
   };
@@ -4053,6 +4066,7 @@ export interface PlanDiscoverRow {
   url: string;
   org_slug?: string;
   org_name?: string;
+  lead?: PlanLead;
   updated_at: string;
   linked: boolean;
   bound_workspaces?: string[];

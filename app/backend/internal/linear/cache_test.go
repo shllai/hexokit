@@ -914,3 +914,63 @@ func TestHostCache_ListProjectsByLabel_DedupTTLInvalidateAndStaleFallback(t *tes
 		t.Fatalf("expected stale-while-error labeled projects, got len=%d err=%v", len(stale), err)
 	}
 }
+
+type viewerStubFetcher struct {
+	stubFetcher
+	viewerCalls atomic.Int32
+	viewer      Viewer
+	viewerErr   error
+}
+
+func (v *viewerStubFetcher) Viewer(context.Context) (Viewer, error) {
+	v.viewerCalls.Add(1)
+	if v.delay > 0 {
+		time.Sleep(v.delay)
+	}
+	if v.viewerErr != nil {
+		return Viewer{}, v.viewerErr
+	}
+	return v.viewer, nil
+}
+
+func TestHostCache_ResolveViewer_SingleflightCachesAndHonorsPause(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	f := &viewerStubFetcher{
+		stubFetcher: stubFetcher{delay: 15 * time.Millisecond},
+		viewer:      Viewer{ID: "u-1", Name: "Sahil", Email: "sahil@shll.ai"},
+	}
+	hc := NewHostCache(f, WithClock(func() time.Time { return now }))
+
+	// Concurrent callers deduplicate to 1 upstream Viewer call.
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			v, err := hc.ResolveViewer(context.Background())
+			if err != nil || v.ID != "u-1" {
+				t.Errorf("ResolveViewer failed: %+v %v", v, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := f.viewerCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 singleflight Viewer call, got %d", got)
+	}
+
+	// Subsequent calls reuse cached Viewer with 0 upstream calls.
+	v, err := hc.ResolveViewer(context.Background())
+	if err != nil || v.ID != "u-1" || f.viewerCalls.Load() != 1 {
+		t.Fatalf("expected cached Viewer with 0 extra calls: %+v %v calls=%d", v, err, f.viewerCalls.Load())
+	}
+
+	// Fresh cache while paused returns ErrRateLimited without issuing network calls.
+	f2 := &viewerStubFetcher{viewer: Viewer{ID: "u-2"}}
+	hc2 := NewHostCache(f2, WithClock(func() time.Time { return now }))
+	h := http.Header{}
+	h.Set("Retry-After", "30")
+	hc2.Governor().ObserveResponse(h, http.StatusTooManyRequests, false, now)
+	if _, err := hc2.ResolveViewer(context.Background()); !errors.Is(err, ErrRateLimited) || f2.viewerCalls.Load() != 0 {
+		t.Fatalf("expected paused ResolveViewer to skip fetch and return ErrRateLimited, got %v calls=%d", err, f2.viewerCalls.Load())
+	}
+}

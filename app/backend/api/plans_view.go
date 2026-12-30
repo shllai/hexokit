@@ -42,19 +42,45 @@ type planRowSummary struct {
 	RateLimitedUntil *time.Time `json:"rate_limited_until,omitempty"`
 }
 
+type planLeadView struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	IsMe        bool   `json:"is_me,omitempty"`
+}
+
+func toPlanLeadView(lead *linear.ProjectLead, viewer *linear.Viewer) *planLeadView {
+	if lead == nil {
+		return nil
+	}
+	isMe := viewer != nil && lead.MatchesViewer(viewer.ID, viewer.Email)
+	return &planLeadView{
+		ID:          lead.ID,
+		Name:        lead.Name,
+		DisplayName: lead.DisplayName,
+		Email:       lead.Email,
+		IsMe:        isMe,
+	}
+}
+
 type planRow struct {
-	SlugID     string   `json:"slug_id"`
-	OrgSlug    string   `json:"org_slug,omitempty"`
-	OrgName    string   `json:"org_name,omitempty"`
-	Workspaces []string `json:"workspaces"`
-	Name       string   `json:"name,omitempty"`
-	URL        string   `json:"url,omitempty"`
+	SlugID     string        `json:"slug_id"`
+	OrgSlug    string        `json:"org_slug,omitempty"`
+	OrgName    string        `json:"org_name,omitempty"`
+	Workspaces []string      `json:"workspaces"`
+	Name       string        `json:"name,omitempty"`
+	URL        string        `json:"url,omitempty"`
+	Lead       *planLeadView `json:"lead,omitempty"`
+	OwnerHost  string        `json:"owner_host,omitempty"`
 	*planRowSummary
 	Error string `json:"error,omitempty"`
 }
 
 type planList struct {
 	Configured bool      `json:"configured"`
+	LocalHost  string    `json:"local_host,omitempty"`
+	KnownHosts []string  `json:"known_hosts,omitempty"`
 	Plans      []planRow `json:"plans"`
 }
 
@@ -64,6 +90,7 @@ type planProjectView struct {
 	OrgName string               `json:"org_name,omitempty"`
 	Name    string               `json:"name"`
 	URL     string               `json:"url"`
+	Lead    *planLeadView        `json:"lead,omitempty"`
 	Content string               `json:"content"`
 	Policy  linear.ProjectPolicy `json:"policy"`
 }
@@ -199,7 +226,13 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 		byRef[ref] = append(byRef[ref], server)
 	}
 	configured := s.planConfigured()
-	out := planList{Configured: configured, Plans: []planRow{}}
+	localHost, knownHosts := s.knownPlanHosts()
+	out := planList{
+		Configured: configured,
+		LocalHost:  localHost,
+		KnownHosts: knownHosts,
+		Plans:      []planRow{},
+	}
 	refs := make([]string, 0, len(byRef))
 	for ref := range byRef {
 		refs = append(refs, ref)
@@ -252,6 +285,23 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 		s.appendUnboundPlanRows(ctx, &out, seenBound, explicitOrg)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) knownPlanHosts() (string, []string) {
+	selfHost, _ := s.selfOwnerIdentity()
+	localHost := cmp.Or(selfHost, "local")
+	seen := map[string]bool{localHost: true}
+	known := []string{localHost}
+	for _, h := range s.loadRemoteHosts() {
+		name := strings.TrimSpace(h.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		known = append(known, name)
+	}
+	slices.Sort(known)
+	return localHost, known
 }
 
 func isTerminalProjectState(state string) bool {
@@ -372,6 +422,10 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 	accountKey, _, g, err := s.loadPlanAccount(ctx, proj.OrgSlug, slug)
 	if err != nil {
 		s.logger.Warn("unbound plan unavailable", "project", slug, "err", err)
+		if proj.Lead != nil {
+			viewer := s.planViewer(ctx, "", proj.OrgSlug, slug)
+			row.Lead = toPlanLeadView(proj.Lead, viewer)
+		}
 		_, row.Error = planErrorStatus(err)
 		return row
 	}
@@ -388,6 +442,15 @@ func (s *Server) buildUnboundPlanRow(ctx context.Context, proj linear.ProjectSum
 			row.OrgName = oName
 		}
 	}
+	lead := g.Project.Lead
+	if lead == nil {
+		lead = proj.Lead
+	}
+	if lead != nil {
+		viewer := s.planViewer(ctx, accountKey, row.OrgSlug, row.SlugID)
+		row.Lead = toPlanLeadView(lead, viewer)
+	}
+	row.OwnerHost = strings.TrimSpace(g.Project.Policy.OwnerHost)
 	row.planRowSummary = &planRowSummary{
 		Counts:           board.counts(),
 		HITLQuiescent:    board.frontier.HITLQuiescent,
@@ -413,6 +476,11 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, b
 	row.Workspaces = planWorkspaces(bindings, g.Project)
 	row.Name = g.Project.Name
 	row.URL = g.Project.URL
+	if g.Project.Lead != nil {
+		viewer := s.planViewer(ctx, accountKey, row.OrgSlug, row.SlugID)
+		row.Lead = toPlanLeadView(g.Project.Lead, viewer)
+	}
+	row.OwnerHost = strings.TrimSpace(g.Project.Policy.OwnerHost)
 	row.planRowSummary = &planRowSummary{
 		Counts:           board.counts(),
 		HITLQuiescent:    board.frontier.HITLQuiescent,
@@ -426,20 +494,53 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, b
 }
 
 type planDiscoverRow struct {
-	SlugID          string    `json:"slug_id"`
-	Name            string    `json:"name"`
-	State           string    `json:"state"`
-	URL             string    `json:"url"`
-	OrgSlug         string    `json:"org_slug,omitempty"`
-	OrgName         string    `json:"org_name,omitempty"`
-	UpdatedAt       time.Time `json:"updated_at"`
-	Linked          bool      `json:"linked"`
-	BoundWorkspaces []string  `json:"bound_workspaces,omitempty"`
+	SlugID          string        `json:"slug_id"`
+	Name            string        `json:"name"`
+	State           string        `json:"state"`
+	URL             string        `json:"url"`
+	OrgSlug         string        `json:"org_slug,omitempty"`
+	OrgName         string        `json:"org_name,omitempty"`
+	Lead            *planLeadView `json:"lead,omitempty"`
+	UpdatedAt       time.Time     `json:"updated_at"`
+	Linked          bool          `json:"linked"`
+	BoundWorkspaces []string      `json:"bound_workspaces,omitempty"`
 }
 
 type planDiscoverResponse struct {
 	Configured bool              `json:"configured"`
 	Projects   []planDiscoverRow `json:"projects"`
+}
+
+func matchesDiscoverQuery(tokens []string, p linear.ProjectSummary, slug string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	fields := []string{
+		strings.ToLower(p.Name),
+		strings.ToLower(slug),
+		strings.ToLower(p.OrgSlug),
+		strings.ToLower(p.OrgName),
+	}
+	if p.Lead != nil {
+		fields = append(fields,
+			strings.ToLower(p.Lead.Name),
+			strings.ToLower(p.Lead.DisplayName),
+			strings.ToLower(p.Lead.Email),
+		)
+	}
+	for _, tok := range tokens {
+		matched := false
+		for _, f := range fields {
+			if f != "" && strings.Contains(f, tok) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }
 
 // handlePlanDiscover serves GET /api/plans/discover: lightweight cached list of
@@ -450,7 +551,7 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))))
 
 	if !s.planConfigured() {
 		writeJSON(w, http.StatusOK, planDiscoverResponse{
@@ -487,11 +588,13 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 		if slug == "" {
 			continue
 		}
-		if query != "" &&
-			!strings.Contains(strings.ToLower(p.Name), query) &&
-			!strings.Contains(strings.ToLower(slug), query) &&
-			!strings.Contains(strings.ToLower(p.OrgSlug), query) {
+		if !matchesDiscoverQuery(tokens, p, slug) {
 			continue
+		}
+		var leadView *planLeadView
+		if p.Lead != nil {
+			viewer := s.planViewer(ctx, explicitOrg, p.OrgSlug, slug)
+			leadView = toPlanLeadView(p.Lead, viewer)
 		}
 		bound := planWorkspacesForSummary(bindings, p)
 		rows = append(rows, planDiscoverRow{
@@ -501,6 +604,7 @@ func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
 			URL:             p.URL,
 			OrgSlug:         p.OrgSlug,
 			OrgName:         p.OrgName,
+			Lead:            leadView,
 			UpdatedAt:       p.UpdatedAt,
 			Linked:          p.HasLabel(linear.PlanProjectLabel),
 			BoundWorkspaces: bound,
@@ -567,8 +671,13 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	board := classifyPlan(g)
 	p := g.Project
 	orgSlug, orgName := s.planOrgInfo(accountKey, p.URL)
+	var leadView *planLeadView
+	if p.Lead != nil {
+		viewer := s.planViewer(ctx, accountKey, orgSlug, p.SlugID)
+		leadView = toPlanLeadView(p.Lead, viewer)
+	}
 	detail := planDetail{
-		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
+		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Lead: leadView, Content: p.Content, Policy: p.Policy},
 		Workspaces:       workspaces,
 		ExecutionHost:    s.buildPlanExecutionHostView(g, board, workspaces),
 		Issues:           make([]planIssueView, 0, len(g.Issues)),

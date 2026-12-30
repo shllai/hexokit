@@ -577,3 +577,88 @@ func TestMultiHostCache_ListProjectsByLabelAll_FanOutAndDegradation(t *testing.T
 		t.Fatalf("expected 1 shllai project + acme error, got %+v", resDegraded)
 	}
 }
+
+func TestMultiHostCache_ResolveViewer_StoredAndLegacyFallback(t *testing.T) {
+	var shllaiViewerCalls, legacyViewerCalls atomic.Int32
+
+	shllaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		shllaiViewerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"u-net","name":"Net","email":"net@shll.ai"}}}`))
+	}))
+	defer shllaiSrv.Close()
+
+	legacySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		legacyViewerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"u-legacy","name":"Legacy User","email":"legacy@shll.ai"}}}`))
+	}))
+	defer legacySrv.Close()
+
+	dir := t.TempDir()
+	legacyKeyPath := filepath.Join(dir, "linear-key")
+	if err := WriteKey(legacyKeyPath, "lin_api_legacy_key_123456"); err != nil {
+		t.Fatal(err)
+	}
+	store := NewAccountStore(
+		filepath.Join(dir, "linear-accounts.json"),
+		WithLegacyPaths(legacyKeyPath, ""),
+	)
+	if _, err := store.UpsertAccount(AccountEntry{
+		OrgSlug:     "shllai",
+		OrgName:     "shll.ai",
+		ViewerID:    "u-stored",
+		ViewerName:  "Sahil",
+		ViewerEmail: "sahil@shll.ai",
+		AuthKind:    AccountAuthKindAPIKey,
+		APIKey:      "lin_api_shllai_123456",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	router := NewMultiHostCache(store, WithRouterClientFactory(func(acc ResolvedAccount, gov *RateLimitGovernor) (RouterClient, error) {
+		ep := shllaiSrv.URL
+		if acc.Metadata.OrgSlug == LegacyKeyAccountSlug {
+			ep = legacySrv.URL
+		}
+		return acc.NewClient(WithEndpoint(ep), WithRateLimitGovernor(gov))
+	}))
+
+	// 1. Account with stored viewer_id uses persisted metadata with ZERO Viewer GraphQL calls.
+	vStored, err := router.ResolveViewer(context.Background(), "shllai")
+	if err != nil || vStored.ID != "u-stored" || vStored.Email != "sahil@shll.ai" || shllaiViewerCalls.Load() != 0 {
+		t.Fatalf("stored viewer = (%+v, %v) calls=%d", vStored, err, shllaiViewerCalls.Load())
+	}
+
+	// 2. Legacy key file account lazily calls Viewer once and caches it on the partition.
+	vLeg1, err := router.ResolveViewer(context.Background(), LegacyKeyAccountSlug)
+	if err != nil || vLeg1.ID != "u-legacy" || vLeg1.Email != "legacy@shll.ai" || legacyViewerCalls.Load() != 1 {
+		t.Fatalf("first legacy viewer = (%+v, %v) calls=%d", vLeg1, err, legacyViewerCalls.Load())
+	}
+	vLeg2, err := router.ResolveViewer(context.Background(), LegacyKeyAccountSlug)
+	if err != nil || vLeg2.ID != "u-legacy" || legacyViewerCalls.Load() != 1 {
+		t.Fatalf("second legacy viewer = (%+v, %v) calls=%d", vLeg2, err, legacyViewerCalls.Load())
+	}
+
+	// 3. ResolveViewerForProject resolves stored org and unknown account returns ErrAccountNotFound.
+	vProj, err := router.ResolveViewerForProject(context.Background(), "", "shllai")
+	if err != nil || vProj.ID != "u-stored" {
+		t.Fatalf("ResolveViewerForProject(shllai) = (%+v, %v)", vProj, err)
+	}
+	if _, err := router.ResolveViewer(context.Background(), "missing"); !errors.Is(err, ErrAccountNotFound) {
+		t.Fatalf("expected ErrAccountNotFound, got %v", err)
+	}
+
+	// 4. Single legacy-key store resolves via ResolveViewerForProject even when orgSlug is URL-derived.
+	soloDir := t.TempDir()
+	soloKeyPath := filepath.Join(soloDir, "linear-key")
+	if err := WriteKey(soloKeyPath, "lin_api_solo_key_123456"); err != nil {
+		t.Fatal(err)
+	}
+	soloStore := NewAccountStore(filepath.Join(soloDir, "linear-accounts.json"), WithLegacyPaths(soloKeyPath, ""))
+	soloRouter := NewMultiHostCache(soloStore, WithRouterClientOptions(WithEndpoint(legacySrv.URL)))
+	vSolo, err := soloRouter.ResolveViewerForProject(context.Background(), "", "url-derived-org")
+	if err != nil || vSolo.ID != "u-legacy" {
+		t.Fatalf("ResolveViewerForProject single legacy fallback = (%+v, %v)", vSolo, err)
+	}
+}

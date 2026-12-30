@@ -710,12 +710,16 @@ export async function mockPlanDag(
         workspaces,
         name: "Plan to Plan",
         url: `https://linear.app/shllai/project/p-${PLAN_ID}`,
+        lead: { id: "u-me", name: "Sahil", display_name: "sahil", email: "sahil@shll.ai", is_me: true },
         counts: buildCounts(),
         hitl_quiescent: false,
         plan_complete: false,
         ...staleFields,
       },
-      ...extraPlans,
+      ...extraPlans.map((p) => ({
+        lead: { id: "u-me", name: "Sahil", display_name: "sahil", email: "sahil@shll.ai", is_me: true },
+        ...p,
+      })),
     ];
     const plans = includeUnbound ? allRows : allRows.filter((p) => p.workspaces.length > 0);
     return route.fulfill({

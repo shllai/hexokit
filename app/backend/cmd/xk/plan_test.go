@@ -811,7 +811,7 @@ func TestPlanList_LabelFilteringAndAllFlag(t *testing.T) {
 					"labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}},
 				},
 			}}}})
-		case strings.Contains(q, "projects(first: 50)"):
+		case strings.Contains(q, "projects(first: 50"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
 				map[string]any{
 					"id": "p-labeled", "name": "Labeled Plan", "slugId": "aaaa1111aaaa", "state": "started",
@@ -1077,5 +1077,134 @@ func TestPlanOAuthRedirectURIPrecedence(t *testing.T) {
 	uri, loop, err = resolveLinearOAuthRedirectURI("http://127.0.0.1:19999/cb", 0)
 	if err != nil || uri != "http://127.0.0.1:19999/cb" || !loop {
 		t.Fatalf("loopback flag = (%q, %v, %v)", uri, loop, err)
+	}
+}
+
+func TestPlanList_MineLeadAndHostFilters(t *testing.T) {
+	keyPath, bindings := setupPlanTestSeams(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		q, _ := body["query"].(string)
+		vars, _ := body["variables"].(map[string]any)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(q, "viewer {"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"viewer": map[string]any{
+				"id": "u-me", "name": "Sahil", "email": "sahil@shll.ai",
+				"organization": map[string]any{"id": "o1", "urlKey": "shllai", "name": "shll.ai"},
+			}}})
+		case strings.Contains(q, "eqIgnoreCase: $label"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projects": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p-me", "name": "My AWS Plan", "slugId": "111111111111", "state": "started",
+					"url": "https://linear.app/shllai/project/me-111111111111", "updatedAt": "2026-12-30T12:00:00Z",
+					"lead":   map[string]any{"id": "u-me", "name": "Sahil", "displayName": "sahil", "email": "sahil@shll.ai"},
+					"labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}},
+				},
+				map[string]any{
+					"id": "p-priya", "name": "Priya Remote Plan", "slugId": "222222222222", "state": "started",
+					"url": "https://linear.app/shllai/project/priya-222222222222", "updatedAt": "2026-12-30T11:00:00Z",
+					"lead":   map[string]any{"id": "u-priya", "name": "Priya", "displayName": "priya", "email": "priya@shll.ai"},
+					"labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}},
+				},
+				map[string]any{
+					"id": "p-none", "name": "Unassigned Local Plan", "slugId": "333333333333", "state": "started",
+					"url": "https://linear.app/shllai/project/none-333333333333", "updatedAt": "2026-12-30T10:00:00Z",
+					"lead":   nil,
+					"labels": map[string]any{"nodes": []any{map[string]any{"name": "plan"}}},
+				},
+			}}}})
+		case strings.Contains(q, "bySlug:"):
+			ref, _ := vars["ref"].(string)
+			ownerMap := map[string]string{
+				"111111111111": "aws-01",
+				"222222222222": "aws-02",
+				"333333333333": "",
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"bySlug": map[string]any{"nodes": []any{
+				map[string]any{
+					"id": "p-" + ref, "name": "Proj " + ref, "slugId": ref, "state": "started",
+					"content": "## Policy\n- **owner_host:** `" + ownerMap[ref] + "`\n",
+					"url":     "https://linear.app/shllai/project/p-" + ref, "updatedAt": "2026-12-30T10:00:00Z",
+					"teams": map[string]any{"nodes": []any{}}, "labels": map[string]any{"nodes": []any{}},
+				},
+			}}}})
+		default:
+			t.Fatalf("unexpected query: %s", q)
+		}
+	})
+	if err := linear.WriteKey(keyPath, "lin_api_file_key_123456"); err != nil {
+		t.Fatal(err)
+	}
+	bindings["work-ws"] = "333333333333"
+
+	decodeSlugs := func(raw string) ([]string, []string) {
+		var env struct {
+			OK     bool `json:"ok"`
+			Result []struct {
+				SlugID    string              `json:"slug_id"`
+				OwnerHost string              `json:"owner_host"`
+				Lead      *linear.ProjectLead `json:"lead"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(raw), &env); err != nil {
+			t.Fatalf("decode %s: %v", raw, err)
+		}
+		var slugs, hosts []string
+		for _, r := range env.Result {
+			slugs = append(slugs, r.SlugID)
+			hosts = append(hosts, r.OwnerHost)
+		}
+		return slugs, hosts
+	}
+
+	// 1. --mine matches viewer u-me.
+	out, err := runPlanCLI(t, "", "list", "--mine", "--json")
+	if err != nil {
+		t.Fatalf("list --mine: %v\n%s", err, out)
+	}
+	if slugs, _ := decodeSlugs(out); len(slugs) != 1 || slugs[0] != "111111111111" {
+		t.Fatalf("list --mine = %v, want [111111111111]", slugs)
+	}
+
+	// 2. --lead priya matches Priya; --lead unassigned matches nil lead.
+	out, err = runPlanCLI(t, "", "list", "--lead", "priya", "--json")
+	if err != nil {
+		t.Fatalf("list --lead priya: %v", err)
+	}
+	if slugs, _ := decodeSlugs(out); len(slugs) != 1 || slugs[0] != "222222222222" {
+		t.Fatalf("list --lead priya = %v, want [222222222222]", slugs)
+	}
+	out, err = runPlanCLI(t, "", "list", "--lead", "unassigned", "--json")
+	if err != nil {
+		t.Fatalf("list --lead unassigned: %v", err)
+	}
+	if slugs, _ := decodeSlugs(out); len(slugs) != 1 || slugs[0] != "333333333333" {
+		t.Fatalf("list --lead unassigned = %v, want [333333333333]", slugs)
+	}
+
+	// 3. --host filters via offline GetProject fallback and --host self matches local workspace binding.
+	out, err = runPlanCLI(t, "", "list", "--host", "aws-02", "--json")
+	if err != nil {
+		t.Fatalf("list --host aws-02: %v", err)
+	}
+	if slugs, hosts := decodeSlugs(out); len(slugs) != 1 || slugs[0] != "222222222222" || hosts[0] != "aws-02" {
+		t.Fatalf("list --host aws-02 = %v %v", slugs, hosts)
+	}
+	out, err = runPlanCLI(t, "", "list", "--host", "self", "--json")
+	if err != nil {
+		t.Fatalf("list --host self: %v", err)
+	}
+	if slugs, _ := decodeSlugs(out); len(slugs) != 1 || slugs[0] != "333333333333" {
+		t.Fatalf("list --host self = %v, want [333333333333]", slugs)
+	}
+
+	// 4. Human table renders LEAD column when any listed project carries a lead.
+	tableOut, err := runPlanCLI(t, "", "list")
+	if err != nil {
+		t.Fatalf("list table: %v", err)
+	}
+	if !strings.Contains(tableOut, "LEAD") || !strings.Contains(tableOut, "Sahil") || !strings.Contains(tableOut, "Priya") {
+		t.Fatalf("expected LEAD column with Sahil & Priya in table:\n%s", tableOut)
 	}
 }
