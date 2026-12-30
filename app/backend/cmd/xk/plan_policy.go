@@ -67,7 +67,7 @@ func newPlanPolicyCmd() *cobra.Command {
 			}
 
 			if !mutating {
-				rec, err := readPlanPolicy(cmd.Context(), argRef, flags.server)
+				rec, err := readPlanPolicyWithAccount(cmd.Context(), argRef, flags.server, flags.account)
 				if err != nil {
 					return finishPlanResult(sink, flags.asJSON, nil, err)
 				}
@@ -81,7 +81,7 @@ func newPlanPolicyCmd() *cobra.Command {
 			if err := patch.Validate(); err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, usageError(err))
 			}
-			rec, err := writePlanPolicy(cmd.Context(), argRef, flags.server, patch)
+			rec, err := writePlanPolicyWithAccount(cmd.Context(), argRef, flags.server, flags.account, patch)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -102,16 +102,16 @@ func newPlanPolicyCmd() *cobra.Command {
 	return cmd
 }
 
-func readPlanPolicy(ctx context.Context, argRef, serverFlag string) (planPolicyCLIReceipt, error) {
+func readPlanPolicyWithAccount(ctx context.Context, argRef, serverFlag, accountFlag string) (planPolicyCLIReceipt, error) {
 	slug, _, err := resolvePlanProjectRef(ctx, argRef, serverFlag)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
-	proj, err := client.GetProject(ctx, slug)
+	proj, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
@@ -123,20 +123,24 @@ func readPlanPolicy(ctx context.Context, argRef, serverFlag string) (planPolicyC
 }
 
 func writePlanPolicy(ctx context.Context, argRef, serverFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
+	return writePlanPolicyWithAccount(ctx, argRef, serverFlag, "", patch)
+}
+
+func writePlanPolicyWithAccount(ctx context.Context, argRef, serverFlag, accountFlag string, patch linear.PolicyPatch) (planPolicyCLIReceipt, error) {
 	slug, _, err := resolvePlanProjectRef(ctx, argRef, serverFlag)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
 	var rec planPolicyCLIReceipt
-	err = postPlanDaemon(ctx, "/api/plans/"+url.PathEscape(slug)+"/policy", patch, &rec)
+	err = postPlanDaemon(ctx, planDaemonPath("/api/plans/"+url.PathEscape(slug)+"/policy", accountFlag), patch, &rec)
 	if !errors.Is(err, errNoPlanDaemon) {
 		return rec, err
 	}
-	client, err := planClient()
+	_, ref, client, err := planClientForProject(ctx, accountFlag, slug)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}
-	proj, err := client.GetProject(ctx, slug)
+	proj, err := client.GetProject(ctx, ref.SlugID)
 	if err != nil {
 		return planPolicyCLIReceipt{}, err
 	}

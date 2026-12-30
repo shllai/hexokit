@@ -16,11 +16,48 @@ func TestExtractProjectSlug(t *testing.T) {
 		{"https://linear.app/shllai/project/plan-to-plan-573761b6c268", "573761b6c268"},
 		{"baf8c826-ad91-41c7-80ed-d5758e812db8", "baf8c826-ad91-41c7-80ed-d5758e812db8"},
 		{"  573761b6c268  ", "573761b6c268"},
+		{"acme:a1b2c3d4e5f6", "a1b2c3d4e5f6"},
+		{"SHLLAI:573761b6c268", "573761b6c268"},
 	}
 	for _, tc := range cases {
 		if got := ExtractProjectSlug(tc.in); got != tc.want {
 			t.Errorf("ExtractProjectSlug(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestParseProjectRefAndFormatBindingRef(t *testing.T) {
+	cases := []struct {
+		in      string
+		wantOrg string
+		wantID  string
+	}{
+		{"", "", ""},
+		{"573761b6c268", "", "573761b6c268"},
+		{"acme:a1b2c3d4e5f6", "acme", "a1b2c3d4e5f6"},
+		{"SHLLAI:573761b6c268", "shllai", "573761b6c268"},
+		{"https://linear.app/ShllAI/project/plan-to-plan-573761b6c268/overview", "shllai", "573761b6c268"},
+		{"https://linear.app/acme/project/573761b6c268", "acme", "573761b6c268"},
+		{"baf8c826-ad91-41c7-80ed-d5758e812db8", "", "baf8c826-ad91-41c7-80ed-d5758e812db8"},
+	}
+	for _, tc := range cases {
+		got := ParseProjectRef(tc.in)
+		if got.OrgSlug != tc.wantOrg || got.SlugID != tc.wantID {
+			t.Errorf("ParseProjectRef(%q) = %+v, want {OrgSlug:%q SlugID:%q}", tc.in, got, tc.wantOrg, tc.wantID)
+		}
+	}
+
+	if got := FormatBindingRef("ShllAI", "573761b6c268"); got != "shllai:573761b6c268" {
+		t.Errorf("FormatBindingRef(ShllAI, 573761b6c268) = %q", got)
+	}
+	if got := FormatBindingRef("acme", "acme:a1b2c3d4e5f6"); got != "acme:a1b2c3d4e5f6" {
+		t.Errorf("FormatBindingRef(acme, acme:...) = %q", got)
+	}
+	if got := FormatBindingRef("", "573761b6c268"); got != "573761b6c268" {
+		t.Errorf("FormatBindingRef('', 573761b6c268) = %q", got)
+	}
+	if got := FormatBindingRef("acme", ""); got != "" {
+		t.Errorf("FormatBindingRef(acme, '') = %q", got)
 	}
 }
 

@@ -139,6 +139,13 @@ func LinearOAuthPath() (string, error) {
 	return stateLeaf("linear-oauth.json")
 }
 
+// LinearAccountsPath is the 0600 JSON credential store for multiple connected
+// Linear organizations, keyed by org slug. Lives in the state home rather than
+// ~/.config so secrets never leak into dotfiles repositories (Constitution II).
+func LinearAccountsPath() (string, error) {
+	return stateLeaf("linear-accounts.json")
+}
+
 // HomeSeededPath is the one-time marker written once fresh-install `home`
 // workspace seeding has been evaluated (either seeded on a brand-new install
 // or skipped because workspaces/snapshots already existed).

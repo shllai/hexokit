@@ -17,24 +17,26 @@ import (
 
 // planFlags are the flags the clearing verbs share.
 type planFlags struct {
-	server string
-	asJSON bool
+	server  string
+	account string
+	asJSON  bool
 }
 
 func (f *planFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVarP(&f.server, "server", "L", "", "Target tmux workspace server (default: current workspace)")
+	cmd.Flags().StringVar(&f.account, "account", "", "Target connected Linear org slug")
 	cmd.Flags().BoolVar(&f.asJSON, "json", false, "Emit JSON envelope")
 }
 
 // --- reads ---
 
-// planQueue reads the plan from Linear and returns its blocker cards.
-func planQueue(ctx context.Context, ref string) (*linear.PlanGraph, []planmachine.BlockerCard, error) {
-	client, err := planClient()
+// planQueueWithAccount reads the plan from Linear and returns its blocker cards.
+func planQueueWithAccount(ctx context.Context, accountFlag, ref string) (*linear.PlanGraph, []planmachine.BlockerCard, error) {
+	_, parsed, client, err := planClientForProject(ctx, accountFlag, ref)
 	if err != nil {
 		return nil, nil, err
 	}
-	g, err := client.GetProjectGraph(ctx, ref)
+	g, err := client.GetProjectGraph(ctx, parsed.SlugID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,7 +119,7 @@ func newPlanInboxCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			_, cards, err := planQueue(cmd.Context(), slug)
+			_, cards, err := planQueueWithAccount(cmd.Context(), flags.account, slug)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -212,7 +214,7 @@ func newPlanRejectCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			receipt, err := rejectPlanIssue(cmd.Context(), slug, key, reason)
+			receipt, err := rejectPlanIssueWithAccount(cmd.Context(), flags.account, slug, key, reason)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
@@ -240,7 +242,7 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	}
 	var answer planmachine.Answer
 	if picked {
-		_, cards, err := planQueue(ctx, slug)
+		_, cards, err := planQueueWithAccount(ctx, flags.account, slug)
 		if err != nil {
 			return planReceipt{}, err
 		}
@@ -263,7 +265,7 @@ func runPlanAnswer(cmd *cobra.Command, args []string, flags planFlags, project, 
 	if err := answer.Validate(); err != nil {
 		return planReceipt{}, usageError(err)
 	}
-	return answerPlanIssue(ctx, slug, key, answer)
+	return answerPlanIssueWithAccount(ctx, flags.account, slug, key, answer)
 }
 
 func newPlanChartCmd() *cobra.Command {
@@ -284,7 +286,7 @@ func newPlanChartCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}
-			tab, err := chartPlanTab(cmd.Context(), slug, key, server)
+			tab, err := chartPlanTabWithAccount(cmd.Context(), flags.account, slug, key, server)
 			if err != nil {
 				return finishPlanResult(sink, flags.asJSON, nil, err)
 			}

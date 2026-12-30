@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"hexokit/internal/validate"
 )
 
 const maxBaseBranchLength = 256
@@ -148,29 +150,82 @@ func DefaultPolicy() ProjectPolicy {
 }
 
 var (
-	policyLineRe = regexp.MustCompile(`(?i)^\s*[-*]\s*\*{0,2}([a-z_]+)\s*:?\*{0,2}\s*:?\s*(.+)$`)
-	backtickRe   = regexp.MustCompile("`([^`]+)`")
-	projectURLRe = regexp.MustCompile(`/project/(?:[^/]+-)?([a-f0-9]{12})(?:/|$)`)
+	policyLineRe    = regexp.MustCompile(`(?i)^\s*[-*]\s*\*{0,2}([a-z_]+)\s*:?\*{0,2}\s*:?\s*(.+)$`)
+	backtickRe      = regexp.MustCompile("`([^`]+)`")
+	projectURLRe    = regexp.MustCompile(`/project/(?:[^/]+-)?([a-f0-9]{12})(?:/|$)`)
+	projectOrgURLRe = regexp.MustCompile(`^/([^/]+)/project/(?:[^/]+-)?([a-f0-9]{12})(?:/|$)`)
 )
 
-// ExtractProjectSlug resolves a Linear project URL, bare slugId, or UUID into
-// the identifier string used to look up the project.
-func ExtractProjectSlug(raw string) string {
+// ProjectRef holds the parsed organization slug (if known) and bare project
+// slug/ID extracted from a URL, qualified `<org_slug>:<slug_id>`, or bare ref.
+type ProjectRef struct {
+	OrgSlug string
+	SlugID  string
+}
+
+// ParseProjectRef parses a Linear project URL, qualified `<org_slug>:<slug_id>`
+// binding ref, bare slugId, or UUID into its normalized components.
+func ParseProjectRef(raw string) ProjectRef {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return ""
+		return ProjectRef{}
 	}
 	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
 		if u, err := url.Parse(s); err == nil {
+			if m := projectOrgURLRe.FindStringSubmatch(u.Path); len(m) == 3 {
+				org := strings.ToLower(strings.TrimSpace(m[1]))
+				if validate.ValidateOrgSlug(org) != "" {
+					org = ""
+				}
+				return ProjectRef{OrgSlug: org, SlugID: m[2]}
+			}
 			if m := projectURLRe.FindStringSubmatch(u.Path); len(m) == 2 {
-				return m[1]
+				return ProjectRef{SlugID: m[1]}
 			}
 		}
 	}
-	if m := projectURLRe.FindStringSubmatch(s); len(m) == 2 {
-		return m[1]
+	if m := projectOrgURLRe.FindStringSubmatch(s); len(m) == 3 {
+		org := strings.ToLower(strings.TrimSpace(m[1]))
+		if validate.ValidateOrgSlug(org) != "" {
+			org = ""
+		}
+		return ProjectRef{OrgSlug: org, SlugID: m[2]}
 	}
-	return s
+	if m := projectURLRe.FindStringSubmatch(s); len(m) == 2 {
+		return ProjectRef{SlugID: m[1]}
+	}
+	if !strings.Contains(s, "://") {
+		if org, slug, ok := strings.Cut(s, ":"); ok {
+			orgNorm := strings.ToLower(strings.TrimSpace(org))
+			slugTrim := strings.TrimSpace(slug)
+			if slugTrim != "" && !strings.Contains(slugTrim, ":") && validate.ValidateOrgSlug(orgNorm) == "" {
+				return ProjectRef{OrgSlug: orgNorm, SlugID: slugTrim}
+			}
+		}
+	}
+	return ProjectRef{SlugID: s}
+}
+
+// ExtractProjectSlug resolves a Linear project URL, qualified
+// `<org_slug>:<slug_id>`, bare slugId, or UUID into the bare project
+// identifier string used to look up the project in Linear.
+func ExtractProjectSlug(raw string) string {
+	return ParseProjectRef(raw).SlugID
+}
+
+// FormatBindingRef formats a workspace plan binding as `<org_slug>:<slug_id>`
+// when orgSlug is a valid non-empty organization slug, or bare `<slug_id>`
+// otherwise.
+func FormatBindingRef(orgSlug, slugID string) string {
+	slug := ExtractProjectSlug(slugID)
+	if slug == "" {
+		return ""
+	}
+	org := strings.ToLower(strings.TrimSpace(orgSlug))
+	if org != "" && validate.ValidateOrgSlug(org) == "" {
+		return org + ":" + slug
+	}
+	return slug
 }
 
 // ParseProjectPolicy extracts Policy (or legacy Defaults) keys from

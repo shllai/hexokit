@@ -285,6 +285,29 @@ func linearDoctorCheck() doctorCheck {
 		check.Note = fmt.Sprintf("credential path unavailable (%v)", err)
 		return check
 	}
+	store, err := planAccountStore()
+	if err == nil {
+		accounts, envOverride, lerr := store.ListAccounts()
+		if lerr == nil && len(accounts) > 0 {
+			var orgAccounts []linear.AccountMetadata
+			for _, a := range accounts {
+				if a.Source == linear.AccountSourceAccounts {
+					orgAccounts = append(orgAccounts, a)
+				}
+			}
+			if len(orgAccounts) > 0 {
+				parts := make([]string, 0, len(orgAccounts))
+				for _, a := range orgAccounts {
+					parts = append(parts, fmt.Sprintf("%s (%s)", a.OrgSlug, a.AuthKind))
+				}
+				if envOverride {
+					parts = append(parts, "env override")
+				}
+				check.Note = fmt.Sprintf("configured (%d account(s): %s)", len(orgAccounts), strings.Join(parts, ", "))
+				return check
+			}
+		}
+	}
 	st := linear.CheckAuthAll(keyPath, oauthPath)
 	if !st.Configured {
 		check.Note = "not configured (optional — export LINEAR_API_KEY, run `xk plan auth login`, or run `xk plan auth set -`)"
