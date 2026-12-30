@@ -23,19 +23,19 @@ test.afterEach(() => {
 
 for (const mobile of [false, true]) {
   /**
-   * Proves: FleetStrip and pinned per-workspace operator rows are retired from
-   * the sidebar on both desktop and mobile viewports, and navigating directly to
+   * Proves: FleetStrip and reserved role boards are retired from the sidebar
+   * on both desktop and mobile viewports, and navigating directly to
    * /board/conductors or /board/operators renders NotFoundPage while the
    * backend pin guard still rejects reserved role-board names.
    *
    * Steps:
    * 1. Stamp a window with role=operator on the workspace and open the sidebar.
-   * 2. Assert FleetStrip, operator-placeholder-row, and operator-note-pulse are absent.
+   * 2. Assert FleetStrip and operator-note-pulse are absent while Plans, Boards, and Work render.
    * 3. Navigate directly to /board/conductors and /board/operators and verify NotFoundPage.
    * 4. Open Cmd+K and verify no Conductors/Operators board-switch entries appear.
    * 5. POST /api/boards/operators/pin and verify 400 reserved-name rejection.
    */
-  test(`${mobile ? "mobile" : "desktop"} retires FleetStrip, role board routes, and pinned operator rows`, async ({ page }) => {
+  test(`${mobile ? "mobile" : "desktop"} retires FleetStrip and role board routes`, async ({ page }) => {
     const operatorWin = listWindows(GROUP).find((window) => window.name === OPERATOR)!;
     setWindowOption(operatorWin.windowId, ROLE_OPTION, "operator");
 
@@ -49,7 +49,6 @@ for (const mobile of [false, true]) {
 
     const sidebar = page.getByRole("navigation", { name: "Groups" });
     await expect(sidebar.getByTestId("fleet-strip")).toHaveCount(0);
-    await expect(sidebar.getByTestId("operator-placeholder-row")).toHaveCount(0);
     await expect(sidebar.getByTestId("operator-note-pulse")).toHaveCount(0);
     await expect(sidebar.getByRole("button", { name: /^Plans(?:\s+\d+)?$/ })).toBeVisible();
     await expect(sidebar.getByRole("button", { name: /^Boards(?:\s+\d+)?$/ })).toBeVisible();

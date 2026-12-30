@@ -1536,10 +1536,15 @@ describe("Sidebar", () => {
         </ThemeProvider>,
       );
 
-      // Retired FleetStrip and pinned operator row are absent.
+      // Retired FleetStrip stays absent while the expanded user workspace renders
+      // its restored pinned Operator placeholder above groups (and hidden
+      // _rk-operator sessions remain filtered out).
       expect(screen.queryByTestId("fleet-strip")).toBeNull();
-      expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
-      expect(screen.queryByText("operator")).toBeNull();
+      expect(screen.getByTestId("operator-placeholder-row")).toHaveAttribute(
+        "data-operator-workspace",
+        "runkit",
+      );
+      expect(document.querySelector('[data-session-group="_rk-operator"]')).toBeNull();
 
       // PLANS section renders above BOARDS.
       const plansItem = screen.getByTestId("sidebar-plan-item-573761b6c268");

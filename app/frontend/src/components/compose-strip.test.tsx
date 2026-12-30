@@ -31,7 +31,11 @@ import { useKeybindings } from "@/hooks/use-keybindings";
 import { chordHintFor } from "@/lib/keybindings";
 import { BottomBar } from "./bottom-bar";
 import { ApiError, type WindowSendMode } from "@/api/client";
-import { dismissOperatorChatChip, setOperatorChatSubject } from "@/lib/quake-terminal";
+import {
+  dismissOperatorChatChip,
+  setOperatorChatContext,
+  setOperatorChatSubject,
+} from "@/lib/quake-terminal";
 
 // The strip's only router use is the context chip's back-navigation; no
 // RouterProvider is mounted in these tests.
@@ -2710,6 +2714,51 @@ describe("ComposeStrip operator chat lane", () => {
     expect(operatorRequestMock).toHaveBeenCalledTimes(1);
     expect(operatorRequestMock).toHaveBeenCalledWith("p2p", "@9", "user-message", "check peer");
     expect(sendToWindowMock).not.toHaveBeenCalled();
+  });
+
+  it("renders workspace context chip on rk-daemon operator route, formats submits with [workspace: ...], and supports dismiss/restore", async () => {
+    const ws = makeWs();
+    render(
+      <Harness
+        focus={{
+          wsRef: ws.ref,
+          containerRef: { current: null },
+          server: "rk-daemon",
+          session: "_rk-operator",
+          windowId: "@9",
+        }}
+      />,
+    );
+    act(() => fireEvent.click(screen.getByTestId("set-focus")));
+    act(() => setOperatorChatContext({ kind: "workspace", server: "beta" }));
+
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent("workspace: beta");
+    act(() => fireEvent.change(input(), { target: { value: "triage beta" } }));
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
+    });
+
+    expect(sendToWindowMock).toHaveBeenCalledWith(
+      "rk-daemon",
+      "@9",
+      "[workspace: beta]\n\ntriage beta",
+      "submit",
+    );
+    expect(operatorRequestMock).not.toHaveBeenCalled();
+
+    sendToWindowMock.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Detach workspace context" }));
+    expect(screen.queryByTestId("quake-terminal-context")).toBeNull();
+    expect(screen.getByTestId("quake-terminal-context-restore")).toBeInTheDocument();
+
+    act(() => fireEvent.change(input(), { target: { value: "bare msg" } }));
+    await act(async () => {
+      fireEvent.keyDown(input(), { key: "Enter", ctrlKey: true });
+    });
+    expect(sendToWindowMock).toHaveBeenCalledWith("rk-daemon", "@9", "bare msg", "submit");
+
+    fireEvent.click(screen.getByTestId("quake-terminal-context-restore"));
+    expect(screen.getByTestId("quake-terminal-context")).toHaveTextContent("workspace: beta");
   });
 
   it("a dismissed chip returns the plain submit to the direct lane at the operator window", async () => {

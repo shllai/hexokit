@@ -92,6 +92,41 @@ export function OperatorContextChip({
     );
   }
 
+  if (context.kind === "workspace") {
+    const workspaceLabel = `workspace: ${context.server}`;
+    return (
+      <span
+        data-testid="quake-terminal-context"
+        className={`inline-flex min-w-0 shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs text-text-secondary ${
+          compact ? "max-w-[20ch]" : ""
+        }`}
+      >
+        {onNavigate ? (
+          <button
+            type="button"
+            aria-label={`Open workspace ${context.server}`}
+            onClick={onNavigate}
+            className="min-w-0 truncate text-left transition-colors hover:text-text-primary coarse:min-h-[36px]"
+          >
+            {workspaceLabel}
+          </button>
+        ) : (
+          <span className="truncate">{workspaceLabel}</span>
+        )}
+        <button
+          type="button"
+          aria-label="Detach workspace context"
+          onClick={dismissOperatorChatChip}
+          className={`shrink-0 px-0.5 inline-flex items-center justify-center text-text-secondary transition-colors hover:text-text-primary coarse:min-w-[40px] coarse:min-h-[40px] ${
+            compact ? "" : "min-w-[24px] min-h-[24px]"
+          }`}
+        >
+          ✕
+        </button>
+      </span>
+    );
+  }
+
   const planLabel = `Plan: ${context.name}`;
   return (
     <span

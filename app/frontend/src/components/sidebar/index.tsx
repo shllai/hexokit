@@ -4,7 +4,7 @@ import { NewSplitButton } from "@/components/new-split-button";
 import { usePlanQueue } from "@/contexts/plan-context";
 import { useTopBarMode } from "@/hooks/use-top-bar-mode";
 import { PLAN_QUEUE, PLAN_SEARCH_KEY } from "@/lib/plan-address";
-import { killSession as killSessionApi, killWindow as killWindowApi, renameSession, moveWindow, moveWindowsBefore, moveWindowToSession, setSessionColor as setSessionColorApi, setWindowColor as setWindowColorApi, setWindowFlair as setWindowFlairApi, setSessionFlair as setSessionFlairApi, setSessionAgentPreset as setSessionAgentPresetApi, setServerAgentPreset as setServerAgentPresetApi, setWindowAgentPreset as setWindowAgentPresetApi, getAllServerFlairs, setServerFlair as setServerFlairApi, setSessionOrder, setServerProtected, isExternalServer, DAEMON_SERVER, type ForkWhere, type ServerInfo } from "@/api/client";
+import { killSession as killSessionApi, killWindow as killWindowApi, renameSession, moveWindow, moveWindowsBefore, moveWindowToSession, setSessionColor as setSessionColorApi, setWindowColor as setWindowColorApi, setWindowFlair as setWindowFlairApi, setSessionFlair as setSessionFlairApi, setSessionAgentPreset as setSessionAgentPresetApi, setServerAgentPreset as setServerAgentPresetApi, setWindowAgentPreset as setWindowAgentPresetApi, getAllServerFlairs, setServerFlair as setServerFlairApi, setSessionOrder, setServerProtected, startOperator, isExternalServer, ApiError, DAEMON_SERVER, type ForkWhere, type ServerInfo } from "@/api/client";
 import { useSessionContext, useUpdateNotification } from "@/contexts/session-context";
 import { useFocusedPane } from "@/contexts/focused-pane-context";
 import { thinWindowFromFocusedPane } from "@/lib/focused-pane-window";
@@ -55,6 +55,8 @@ import { useMergedSessions } from "@/contexts/optimistic-context";
 import { countWaitingInSessions } from "@/lib/waiting";
 import { deriveEffectiveSessionOrder } from "@/lib/palette/move";
 import { readLastWindow, resolveServerLandingWindow } from "@/lib/last-window-per-server";
+import { findOperatorWindow, type OperatorWindowTarget } from "@/lib/quake-terminal";
+import { StatusDot } from "@/components/status-dot";
 import { BoardsSection, WINDOW_DRAG_MIME } from "./boards-section";
 import { PlansSection } from "./plans-section";
 import { SectionRail } from "./section-rail";
@@ -67,7 +69,7 @@ import { AnchoredAgentPresetChooser } from "./agent-preset-chooser";
 import { SessionRow } from "./session-row";
 import { WindowPanel } from "./status-panel";
 import { WindowRow } from "./window-row";
-import { FilterIcon } from "./icons";
+import { FilterIcon, HeadsetIcon } from "./icons";
 import { ServerCardContent } from "./server-card";
 import { AnchoredSwatchPopover } from "./anchored-popover";
 import {
@@ -149,13 +151,18 @@ function writeCollapsedSessions(map: Record<string, boolean>): void {
  *  Space activation derives the right handler + args with no type assertions. */
 type RowIdentity =
   | { kind: "window"; server: string; session: string; windowId: string; ghost: boolean }
-  | { kind: "session"; server: string; session: string; firstWindowId: string };
+  | { kind: "session"; server: string; session: string; firstWindowId: string }
+  | { kind: "operator"; server: string };
 
 export type SidebarProps = {
   /** Identifies the "active" server for visual treatment + default expanded
    *  group. `null` on board route — no group is marked current and all
    *  groups follow persisted toggles (defaulting to collapsed). */
   currentServer: string | null;
+  /** User workspace targeted when viewing the singleton Host Operator tab
+   *  (`/rk-daemon/@N?workspace=<ws>`). Keeps that workspace active in WORK and
+   *  marks only that workspace's pinned Operator row selected. */
+  activeOperatorWorkspace?: string | null;
   currentSession: string | null;
   currentWindowId: string | null;
   /** Per-page "this page's live data is flowing" (260724-6j1v) — the same
@@ -236,6 +243,7 @@ export type SidebarProps = {
 
 export function Sidebar({
   currentServer,
+  activeOperatorWorkspace = null,
   currentSession,
   currentWindowId,
   isConnected,
@@ -262,13 +270,17 @@ export function Sidebar({
   const ctx = useSessionContext();
   const { servers, sessionsByServer, isConnectedByServer, refreshServers, attachServer } = ctx;
   const planQueue = usePlanQueue();
-  const hasHostOperator = useMemo(
-    () =>
-      (sessionsByServer.get(DAEMON_SERVER) ?? []).some((s) =>
-        s.windows.some((w) => !isGhostWindow(w) && w.role === "operator"),
-      ),
+  // Always keep rk-daemon attached so the singleton Host Operator row state
+  // (running vs Start) stays live on every route that mounts the sidebar.
+  useEffect(() => {
+    attachServer(DAEMON_SERVER);
+  }, [attachServer]);
+  const hostOperatorTarget = useMemo(
+    () => findOperatorWindow(sessionsByServer.get(DAEMON_SERVER) ?? []),
     [sessionsByServer],
   );
+  const hasHostOperator = hostOperatorTarget !== undefined;
+  const effectiveCurrentServer = activeOperatorWorkspace ?? currentServer;
   const boundPlans = useMemo(
     () =>
       planQueue?.plans
@@ -311,7 +323,7 @@ export function Sidebar({
   // `workFilterOpen` reuses `hexokit-panel-server` (`panelServerOpen`) so the
   // collapsible filter bar syncs across desktop hosts via viewer-prefs.
   const focusedPane = useFocusedPane();
-  const storedServer = currentServer === null ? readStoredServer() : null;
+  const storedServer = effectiveCurrentServer === null ? readStoredServer() : null;
   const [workFilterOpen, setWorkFilterOpen] = useWorkFilterOpen();
   const {
     selectedNames: selectedWorkspaces,
@@ -322,9 +334,144 @@ export function Sidebar({
     toggleWorkspace,
   } = useWorkspaceFilter({
     servers,
-    currentServer,
+    currentServer: effectiveCurrentServer,
     focusedServer: focusedPane?.server,
   });
+
+  // Single-flight activation/start for the workspace pinned Operator row.
+  // Reuses the singleton Host Operator on rk-daemon when running; when stopped,
+  // starts it once and navigates to the latest requested workspace without
+  // spawning duplicates on repeated activation.
+  const [operatorStartPending, setOperatorStartPending] = useState(false);
+  const operatorStartInFlightRef = useRef(false);
+  const operatorStartTargetWorkspaceRef = useRef<string | null>(null);
+  const operatorStartTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const operatorActivationRef = useRef({
+    hostOperatorTarget,
+    currentServer,
+    currentWindowId,
+    activeOperatorWorkspace,
+    servers,
+  });
+  operatorActivationRef.current = {
+    hostOperatorTarget,
+    currentServer,
+    currentWindowId,
+    activeOperatorWorkspace,
+    servers,
+  };
+  useEffect(() => {
+    if (!hostOperatorTarget) return;
+    operatorStartInFlightRef.current = false;
+    operatorStartTargetWorkspaceRef.current = null;
+    if (operatorStartTimeoutRef.current !== null) {
+      clearTimeout(operatorStartTimeoutRef.current);
+      operatorStartTimeoutRef.current = null;
+    }
+    setOperatorStartPending(false);
+  }, [hostOperatorTarget]);
+  useEffect(() => {
+    return () => {
+      if (operatorStartTimeoutRef.current !== null) {
+        clearTimeout(operatorStartTimeoutRef.current);
+        operatorStartTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleActivateWorkspaceOperator = useCallback(
+    (workspace: string) => {
+      if (workspace === DAEMON_SERVER) return;
+      const navigateToOperator = (windowId: string, targetWorkspace: string) => {
+        const live = operatorActivationRef.current;
+        attachServer(DAEMON_SERVER);
+        if (!live.servers.some((s) => s.name === DAEMON_SERVER)) {
+          ctx.markServerPending(DAEMON_SERVER);
+          void refreshServers();
+        }
+        if (
+          live.currentServer !== DAEMON_SERVER ||
+          live.currentWindowId !== windowId ||
+          live.activeOperatorWorkspace !== targetWorkspace
+        ) {
+          void navigate({
+            to: "/$server/$window",
+            params: { server: DAEMON_SERVER, window: windowId },
+            search: { workspace: targetWorkspace },
+          });
+        }
+        if (isMobile) dismissSidebar();
+      };
+
+      const { hostOperatorTarget: op, currentServer: curSrv, currentWindowId: curWin } =
+        operatorActivationRef.current;
+      if (op) {
+        navigateToOperator(op.window.windowId, workspace);
+        return;
+      }
+
+      operatorStartTargetWorkspaceRef.current = workspace;
+      if (operatorStartInFlightRef.current) return;
+
+      operatorStartInFlightRef.current = true;
+      setOperatorStartPending(true);
+      if (operatorStartTimeoutRef.current !== null) {
+        clearTimeout(operatorStartTimeoutRef.current);
+      }
+      operatorStartTimeoutRef.current = setTimeout(() => {
+        operatorStartTimeoutRef.current = null;
+        operatorStartInFlightRef.current = false;
+        operatorStartTargetWorkspaceRef.current = null;
+        setOperatorStartPending(false);
+      }, 45_000);
+
+      // Only forward the viewed window if it belongs to THIS workspace so
+      // another workspace's cwd never leaks into the start request.
+      const subjectWindow = curSrv === workspace && curWin ? curWin : undefined;
+      void startOperator(workspace, subjectWindow)
+        .then((res) => {
+          const destWs = operatorStartTargetWorkspaceRef.current ?? workspace;
+          const resolvedWindowId =
+            res.windowId || operatorActivationRef.current.hostOperatorTarget?.window.windowId;
+          if (resolvedWindowId) {
+            navigateToOperator(resolvedWindowId, destWs);
+          }
+          if (operatorActivationRef.current.hostOperatorTarget) {
+            operatorStartInFlightRef.current = false;
+            operatorStartTargetWorkspaceRef.current = null;
+            setOperatorStartPending(false);
+          }
+        })
+        .catch((err: unknown) => {
+          const destWs = operatorStartTargetWorkspaceRef.current ?? workspace;
+          if (err instanceof ApiError && err.code === "operator_exists") {
+            const existingWindowId =
+              err.windowId || operatorActivationRef.current.hostOperatorTarget?.window.windowId;
+            if (existingWindowId) {
+              navigateToOperator(existingWindowId, destWs);
+            }
+            if (operatorActivationRef.current.hostOperatorTarget) {
+              operatorStartInFlightRef.current = false;
+              operatorStartTargetWorkspaceRef.current = null;
+              setOperatorStartPending(false);
+            }
+            return;
+          }
+          if (operatorStartTimeoutRef.current !== null) {
+            clearTimeout(operatorStartTimeoutRef.current);
+            operatorStartTimeoutRef.current = null;
+          }
+          operatorStartInFlightRef.current = false;
+          operatorStartTargetWorkspaceRef.current = null;
+          setOperatorStartPending(false);
+          addToast(
+            err instanceof Error && err.message ? err.message : "Failed to start operator",
+            "error",
+          );
+        });
+    },
+    [attachServer, ctx, refreshServers, navigate, isMobile, dismissSidebar, addToast],
+  );
 
   // Server colors from config.yaml (all servers) — color value descriptors
   // ("4" / "1+3").
@@ -441,7 +588,7 @@ export function Sidebar({
   /** Read per-server collapse from localStorage (used inside the render loop
    *  for servers we haven't touched yet). Default: open for the active or
    *  last-visited workspace, collapsed otherwise. */
-  const defaultOpenServer = currentServer ?? storedServer;
+  const defaultOpenServer = effectiveCurrentServer ?? storedServer;
   const readServerOpen = useCallback(
     (server: string): boolean => {
       const cached = serverSectionsOpen[server];
@@ -1218,14 +1365,15 @@ export function Sidebar({
     // `aria-current="page"` and renders FIRST inside `<nav>`, but it has no
     // `[data-window-id]` ancestor, so it is excluded — on board routes (no
     // selected window) this no-ops and the trap's first-focus stands.
-    const row = navRef.current?.querySelector<HTMLElement>('[data-window-id] [aria-current="page"]');
+    const row = navRef.current?.querySelector<HTMLElement>(
+      '[data-window-id] [aria-current="page"], [data-operator-workspace][aria-current="page"]',
+    );
     if (!row) return; // fallback: trap's first-focusable focus stands
     // SF-4: sync the roving cursor to the row we focus so the `tabIndex=0`
     // tab-stop and the focused row do not desync (which would make the next
-    // arrow press jump). The roving treeitem is the `[data-window-id]` wrapper;
-    // its roving handle is the globally-unique `data-row-key` (`${server}:${windowId}`),
-    // NOT the bare `data-window-id` (which collides across open server groups).
-    const treeItem = row.closest<HTMLElement>("[data-window-id]");
+    // arrow press jump). The roving treeitem is the `[data-window-id]` or
+    // `[data-operator-workspace]` wrapper; its roving handle is `data-row-key`.
+    const treeItem = row.closest<HTMLElement>("[data-row-key]");
     const key = treeItem?.getAttribute("data-row-key") ?? null;
     if (key != null) setRovingKey(key);
     const raf = requestAnimationFrame(() => {
@@ -1378,9 +1526,11 @@ export function Sidebar({
       // Same scoped selector as the mobile drawer effect: window rows live
       // under a `[data-window-id]` wrapper; the active BoardsSection row
       // (aria-current, no such ancestor) is excluded.
-      const current = nav.querySelector<HTMLElement>('[data-window-id] [aria-current="page"]');
+      const current = nav.querySelector<HTMLElement>(
+        '[data-window-id] [aria-current="page"], [data-operator-workspace][aria-current="page"]',
+      );
       if (current) {
-        const key = current.closest<HTMLElement>("[data-window-id]")?.getAttribute("data-row-key") ?? null;
+        const key = current.closest<HTMLElement>("[data-row-key]")?.getAttribute("data-row-key") ?? null;
         if (key != null) setRovingKey(key);
         if (typeof current.scrollIntoView === "function") current.scrollIntoView({ block: "nearest" });
         current.focus();
@@ -1730,6 +1880,7 @@ export function Sidebar({
         e.preventDefault();
         if (isWindow) break; // leaf — no-op
         const rightKey = currentEl ? rowKeyOf(currentEl) : null;
+        if (rightKey != null && identityForKey(rightKey)?.kind === "operator") break;
         const expanded = currentEl?.getAttribute("aria-expanded") === "true";
         if (!expanded) {
           // collapsed session → expand (focus stays on the session row)
@@ -1744,6 +1895,8 @@ export function Sidebar({
       }
       case "ArrowLeft": {
         e.preventDefault();
+        const leftKey = currentEl ? rowKeyOf(currentEl) : null;
+        if (leftKey != null && identityForKey(leftKey)?.kind === "operator") break;
         if (isWindow) {
           // window → move to parent session row (scan upward for the nearest
           // level-1 treeitem)
@@ -1786,6 +1939,8 @@ export function Sidebar({
           // SF-2: call the handler DIRECTLY with the typed identity — no brittle
           // DOM `.click()` synthesis or magic-string aria-label coupling.
           onSelectWindow(identity.server, identity.session, identity.windowId);
+        } else if (identity.kind === "operator") {
+          handleActivateWorkspaceOperator(identity.server);
         } else {
           // Session row: select its first window (no-op if the session is empty,
           // i.e. no first window to activate).
@@ -1814,7 +1969,7 @@ export function Sidebar({
       default:
         break;
     }
-  }, [getVisibleRows, rowKeyOf, rovingKey, moveRovingTo, toggleSession, identityForKey, onSelectWindow, isSelectableWindow, seedFromOpenTab, toggleWindowSelection]);
+  }, [getVisibleRows, rowKeyOf, rovingKey, moveRovingTo, toggleSession, identityForKey, onSelectWindow, handleActivateWorkspaceOperator, isSelectableWindow, seedFromOpenTab, toggleWindowSelection]);
 
   /**
    * Escape-to-clear (260807-nf9f) — a CAPTURE-phase handler, deliberately
@@ -2141,7 +2296,7 @@ export function Sidebar({
               <ServerGroup
                 key={srvInfo.name}
                 server={srvInfo.name}
-                isCurrent={srvInfo.name === currentServer}
+                isCurrent={srvInfo.name === effectiveCurrentServer}
                 boundPlanSlug={boundPlan?.slug_id ?? null}
                 boundPlanName={boundPlan?.name ?? null}
                 isPlanActive={boundPlan != null && boundPlan.slug_id === activePlanId}
@@ -2224,6 +2379,16 @@ export function Sidebar({
                 onFixTabName={onFixTabName}
                 tabPopout={tabPopout}
                 hasOperator={hasHostOperator}
+                hostOperator={srvInfo.name === DAEMON_SERVER ? undefined : hostOperatorTarget}
+                isOperatorSelected={
+                  srvInfo.name !== DAEMON_SERVER &&
+                  currentServer === DAEMON_SERVER &&
+                  hostOperatorTarget !== undefined &&
+                  currentWindowId === hostOperatorTarget.window.windowId &&
+                  activeOperatorWorkspace === srvInfo.name
+                }
+                operatorStartPending={operatorStartPending}
+                onActivateOperator={handleActivateWorkspaceOperator}
                 splitState={splitState}
                 onToggleSplitTab={onToggleSplitTab}
                 onWindowDragStart={handleDragStart}
@@ -2751,6 +2916,14 @@ type ServerGroupProps = {
   /** Whether the singleton Host Operator on rk-daemon is live (gates Flyout
    *  Fix tab name + SessionCard Update annotations). */
   hasOperator: boolean;
+  /** Singleton Host Operator window on rk-daemon (undefined when stopped or on rk-daemon itself). */
+  hostOperator?: OperatorWindowTarget;
+  /** True only for the single active workspace whose pinned Operator tab is currently open. */
+  isOperatorSelected: boolean;
+  /** True while a single-flight Host Operator start request is in progress. */
+  operatorStartPending: boolean;
+  /** Open/focus or start the Host Operator scoped to this workspace. */
+  onActivateOperator: (server: string) => void;
   onWindowDragStart: (e: React.DragEvent, server: string, session: string, index: number, windowId: string, name: string) => void;
   onWindowDragOver: (e: React.DragEvent, server: string, session: string, index: number) => void;
   onWindowDrop: (e: React.DragEvent, server: string, session: string, index: number) => void;
@@ -2847,6 +3020,10 @@ function ServerGroupInner(props: ServerGroupProps) {
     onFixTabName,
     tabPopout,
     hasOperator,
+    hostOperator,
+    isOperatorSelected,
+    operatorStartPending,
+    onActivateOperator,
     onWindowDragStart,
     onWindowDragOver,
     onWindowDrop,
@@ -2947,9 +3124,9 @@ function ServerGroupInner(props: ServerGroupProps) {
 
   const naturalNames = useMemo(() => visibleSessions.map((s) => s.name), [visibleSessions]);
 
-  // Operator pinned row (260813-ifya): the one window on this server carrying
-  // `role === "operator"` (the `@rk_win_role` window option) renders ONCE, pinned
-  // at the top of this group's session area — MOVED out of its session group
+  const showOperatorSlot = server !== DAEMON_SERVER;
+  const operatorRowKey = `${server}:operator`;
+
   // Build this group's roving-row identity slice + a cheap visible-set
   // signature. The slice maps each row key → typed identity for direct
   // Enter/Space activation in the parent (no DOM `.click()` synthesis). The
@@ -2963,6 +3140,10 @@ function ServerGroupInner(props: ServerGroupProps) {
     const slice = new Map<string, RowIdentity>();
     const sigParts: string[] = [];
     if (isOpen) {
+      if (showOperatorSlot) {
+        slice.set(operatorRowKey, { kind: "operator", server });
+        sigParts.push(operatorRowKey);
+      }
       for (const session of visibleSessions) {
         const sessionRowKey = `${server}:${session.name}`;
         const firstWindowId = session.windows[0]?.windowId ?? "";
@@ -2993,7 +3174,7 @@ function ServerGroupInner(props: ServerGroupProps) {
       }
     }
     return { rowSlice: slice, rowSignature: sigParts.join("|") };
-  }, [isOpen, visibleSessions, collapsed, server, currentSessionName]);
+  }, [isOpen, showOperatorSlot, operatorRowKey, visibleSessions, collapsed, server, currentSessionName]);
 
   // This group's DATA window keys — every real window the SSE snapshot knows for
   // this server, whether or not its session is expanded and whether or not the
@@ -3144,6 +3325,7 @@ function ServerGroupInner(props: ServerGroupProps) {
   return (
     <section
       role="presentation"
+      data-server-group={server}
       className={showHeader ? "border-b border-border/50 last:border-b-0" : undefined}
     >
       {/* Quiet Swatch workspace header — rendered only when 2+ workspaces are
@@ -3311,6 +3493,79 @@ function ServerGroupInner(props: ServerGroupProps) {
 
       {isOpen && (
         <>
+          {showOperatorSlot &&
+            (hostOperator ? (
+              <div
+                role="treeitem"
+                aria-level={2}
+                aria-selected={isOperatorSelected}
+                aria-current={isOperatorSelected ? "page" : undefined}
+                data-testid="operator-pinned-row"
+                data-operator-workspace={server}
+                data-row-key={operatorRowKey}
+                tabIndex={rovingKey === operatorRowKey ? 0 : -1}
+                draggable={false}
+                onClick={() => onActivateOperator(server)}
+                style={
+                  isOperatorSelected
+                    ? { backgroundColor: rowTints.get(UNCOLORED_SELECTED_KEY)?.selected }
+                    : undefined
+                }
+                className={`group flex w-full cursor-pointer items-center gap-1.5 py-px pl-[30px] pr-2 text-left text-xs transition-colors min-h-[24px] coarse:min-h-[36px] coarse:pl-[44px] ${
+                  isOperatorSelected
+                    ? "text-text-primary font-medium"
+                    : "text-text-secondary hover:text-text-primary"
+                }`}
+              >
+                <span className="flex items-center shrink-0" aria-hidden="true">
+                  <StatusDot
+                    win={hostOperator.window}
+                    server={DAEMON_SERVER}
+                    isSelected={isOperatorSelected}
+                  />
+                </span>
+                <span
+                  className={`shrink-0 transition-colors ${
+                    isOperatorSelected
+                      ? "text-text-primary"
+                      : "text-text-secondary group-hover:text-text-primary"
+                  }`}
+                >
+                  <HeadsetIcon />
+                </span>
+                <span className="truncate">Operator</span>
+              </div>
+            ) : (
+              <div
+                role="treeitem"
+                aria-level={2}
+                aria-selected={false}
+                aria-busy={operatorStartPending || undefined}
+                aria-disabled={operatorStartPending || undefined}
+                data-testid="operator-placeholder-row"
+                data-operator-workspace={server}
+                data-row-key={operatorRowKey}
+                tabIndex={rovingKey === operatorRowKey ? 0 : -1}
+                draggable={false}
+                onClick={() => onActivateOperator(server)}
+                className={`group flex w-full items-center gap-1.5 py-px pl-[30px] pr-2 text-left text-xs text-text-secondary transition-colors min-h-[24px] coarse:min-h-[36px] coarse:pl-[44px] ${
+                  operatorStartPending
+                    ? "cursor-wait opacity-75"
+                    : "cursor-pointer hover:text-text-primary"
+                }`}
+              >
+                <span className="shrink-0 text-text-secondary transition-colors group-hover:text-text-primary">
+                  <HeadsetIcon />
+                </span>
+                <span className="truncate">Operator</span>
+                <span
+                  data-testid="operator-start-action"
+                  className="ml-auto shrink-0 rounded border border-border px-1 py-px text-[10px] leading-tight text-text-secondary transition-colors group-hover:border-text-secondary group-hover:text-text-primary"
+                >
+                  {operatorStartPending ? "starting…" : "Start"}
+                </span>
+              </div>
+            ))}
           <div className="pb-1">
           {visibleSessions.length === 0 && sessions.length === 0 ? (
             server === DAEMON_SERVER ? (

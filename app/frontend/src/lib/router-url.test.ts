@@ -112,6 +112,17 @@ describe("validateTerminalSearch (?from= pass-through)", () => {
   });
 });
 
+describe("validateTerminalSearch (?workspace= pass-through)", () => {
+  it("accepts a non-empty workspace string", () => {
+    expect(validateTerminalSearch({ workspace: "alpha" })).toEqual({ workspace: "alpha" });
+  });
+
+  it("drops empty and non-string values", () => {
+    expect(validateTerminalSearch({ workspace: "" }).workspace).toBeUndefined();
+    expect(validateTerminalSearch({ workspace: 42 }).workspace).toBeUndefined();
+  });
+});
+
 // The `?pop=` param names the popped-out leaf a popout window renders
 // chrome-less. It passes through as a raw string like `?from=` (the
 // leaf-grammar validation lives in the consumer, `lib/popout.ts`); empty and

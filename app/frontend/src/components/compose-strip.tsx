@@ -11,7 +11,11 @@ import { useToast } from "@/components/toast";
 import { controlClass } from "@/components/control";
 import { INPUT_FOCUS } from "@/components/controls";
 import { OperatorContextChip } from "@/components/operator-context-chip";
-import { getOperatorChatTarget, useOperatorChatChip } from "@/lib/quake-terminal";
+import {
+  formatWorkspaceContextMessage,
+  getActiveOperatorChatContext,
+  useOperatorChatContext,
+} from "@/lib/quake-terminal";
 import {
   classifyComposeEnter,
   composeInsertKeycap,
@@ -383,21 +387,24 @@ function ComposeStripExpanded({
   const { focused } = useFocusedTerminal();
   const { composeStripDefaulted } = useChromeState();
   const { bindings: keybindings, host: keybindingHost } = useKeybindings();
-  // The chat-subject store (lib/quake-terminal.ts): on the operator window's
-  // own route the quake terminal stamps the validated `?from=` origin window here.
-  // The strip attaches the chip and forks its plain text submit onto the
-  // templated chat lane only when the subject is a DIFFERENT window than the
-  // strip's target — on an ordinary terminal route the stamped subject IS the
-  // route window (the desktop quake launcher's chip), which must not reroute the
-  // strip's direct pane sends.
-  const chatChip = useOperatorChatChip();
+  // The chat-context store (lib/quake-terminal.ts): on the operator window's
+  // own route the quake terminal stamps either the validated `?from=` origin
+  // window (`window`) or the selected pinned-row workspace (`workspace`) here.
+  // The strip attaches the chip and forks its plain text submit only when the
+  // context belongs to a DIFFERENT window or a selected workspace on
+  // `rk-daemon` — on an ordinary terminal route the stamped subject IS the
+  // route window (the desktop quake launcher's chip), which must not reroute
+  // the strip's direct pane sends.
+  const chatContext = useOperatorChatContext();
   const navigate = useNavigate();
   const operatorChatServer =
     focused !== null &&
-    chatChip.subject !== null &&
-    (chatChip.subject.server === focused.server
-      ? chatChip.subject.windowId !== focused.windowId
-      : focused.server === DAEMON_SERVER)
+    chatContext.context !== null &&
+    ((chatContext.context.kind === "window" &&
+      (chatContext.context.server === focused.server
+        ? chatContext.context.windowId !== focused.windowId
+        : focused.server === DAEMON_SERVER)) ||
+      (chatContext.context.kind === "workspace" && focused.server === DAEMON_SERVER))
       ? focused.server
       : null;
   // The header-row × fires the exact same toggle as the bottom-bar `>_` chip
@@ -712,26 +719,42 @@ function ComposeStripExpanded({
       if (empty && mode !== "submit") return;
       if (!focused) return;
 
-      // The templated chat lane: on the operator window's route with an
-      // origin subject attached, a plain text SUBMIT rides the
-      // operator-request lane at the SUBJECT window (the server wraps the
-      // text in a source envelope) instead of the direct pane send. Only the
-      // plain-submit path forks — special-key and mode-carrying sends
+      // The templated/workspace chat lane: on the operator window's route with
+      // an origin window or workspace context attached, a plain text SUBMIT
+      // routes through the operator-request lane (`window`) or prepends the
+      // `[workspace: <ws>]` envelope (`workspace`) instead of a bare pane send.
+      // Only the plain-submit path forks — special-key and mode-carrying sends
       // (bottom-bar keys, enter, insert-line) always go direct to the pane;
-      // driving the TUI is the point of the route. The subject is read at
-      // send time, never captured earlier.
+      // driving the TUI is the point of the route. Read at send time, never
+      // captured earlier.
+      const activeChatContext =
+        mode === "submit" && !empty ? getActiveOperatorChatContext() : null;
       const chatSubject =
-        mode === "submit" && !empty ? getOperatorChatTarget(focused.server) : null;
+        activeChatContext?.kind === "window" &&
+        (focused.server === DAEMON_SERVER || activeChatContext.server === focused.server) &&
+        (activeChatContext.server !== focused.server ||
+          activeChatContext.windowId !== focused.windowId)
+          ? activeChatContext
+          : null;
+      const workspaceContext =
+        activeChatContext?.kind === "workspace" && focused.server === DAEMON_SERVER
+          ? activeChatContext
+          : null;
 
       const sendMode: WindowSendMode =
         mode === "submit" ? (empty ? "enter" : "submit") : "insert-line";
       const sentKey = draftKey;
       const sentFiles = files;
       setSending(true);
-      const delivery: Promise<unknown> =
-        chatSubject !== null &&
-        (chatSubject.server !== focused.server || chatSubject.windowId !== focused.windowId)
-          ? sendOperatorRequest(chatSubject.server, chatSubject.windowId, "user-message", text)
+      const delivery: Promise<unknown> = chatSubject !== null
+        ? sendOperatorRequest(chatSubject.server, chatSubject.windowId, "user-message", text)
+        : workspaceContext !== null
+          ? sendToWindow(
+              focused.server,
+              focused.windowId,
+              formatWorkspaceContextMessage(workspaceContext, text),
+              sendMode,
+            )
           : sendToWindow(focused.server, focused.windowId, empty ? "" : text, sendMode);
       void delivery
         .then(() => {
@@ -1639,14 +1662,22 @@ function ComposeStripExpanded({
         <div className="flex items-center empty:hidden">
           <OperatorContextChip
             server={operatorChatServer}
+            showRestore={chatContext.context?.kind === "workspace"}
             onNavigate={() => {
-              const subject = chatChip.subject;
-              if (!subject) return;
-              void navigate({
-                to: "/$server/$window",
-                params: { server: subject.server, window: subject.windowId },
-                search: {},
-              });
+              const ctx = chatContext.context;
+              if (!ctx) return;
+              if (ctx.kind === "window") {
+                void navigate({
+                  to: "/$server/$window",
+                  params: { server: ctx.server, window: ctx.windowId },
+                  search: {},
+                });
+              } else if (ctx.kind === "workspace") {
+                void navigate({
+                  to: "/$server",
+                  params: { server: ctx.server },
+                });
+              }
             }}
           />
         </div>

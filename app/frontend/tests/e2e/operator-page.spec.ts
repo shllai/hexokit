@@ -178,17 +178,18 @@ test.describe("operator page (desktop)", () => {
    * posts to /api/operator/start carrying the viewed Terminal-route window
    * (`{"window":"@1"}`, so the daemon derives its pane cwd), holds its
    * pending state, and unmounts itself once rk-daemon's sessions payload carries
-   * the new Host Operator window — no client polling, and no pinned operator row
-   * or placeholder row in WORK.
+   * the new Host Operator window — no client polling, and the sidebar's
+   * pinned Operator placeholder flips to the live pinned Operator row.
    *
    * Steps:
    * 1. Mock the backend without a Host Operator on rk-daemon; land on @1 and open
    *    the drawer via the palette.
-   * 2. Verify operator-placeholder-row is absent from the sidebar.
+   * 2. Verify operator-placeholder-row renders in the sidebar while stopped.
    * 3. Click Start operator; assert one POST fired with the viewed window in
    *    the body, the button reads `starting…` and is disabled.
    * 4. Push the operator-bearing sessions payload on rk-daemon; assert the empty
-   *    body is gone and the drawer's terminal embed is up.
+   *    body is gone, the drawer's terminal embed is up, and the sidebar row
+   *    becomes operator-pinned-row.
    */
   test("Start operator posts, pends, and unmounts when rk-daemon carries the Host Operator", async ({
     page,
@@ -198,7 +199,7 @@ test.describe("operator page (desktop)", () => {
       body: { windowId: "@9", server: DAEMON },
     });
     await gotoWindow(page);
-    await expect(page.getByTestId("operator-placeholder-row")).toHaveCount(0);
+    await expect(page.getByTestId("operator-placeholder-row")).toHaveCount(1);
 
     const paletteInput = await openPalette(page);
     await paletteInput.fill("Open quake terminal");
@@ -219,6 +220,7 @@ test.describe("operator page (desktop)", () => {
     emitSessions(DAEMON, sessionsPayload(true));
     await expect(page.getByTestId("quake-terminal-empty")).toHaveCount(0);
     await expect(drawer(page).locator(".xterm")).toHaveCount(1);
+    await expect(page.getByTestId("operator-pinned-row")).toHaveCount(1);
   });
 
   /**
