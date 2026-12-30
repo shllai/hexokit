@@ -45,23 +45,27 @@ type fakeExtraProject struct {
 	state     string
 	url       string
 	updatedAt time.Time
+	labels    []string
 	issues    []*fakeIssue
 	failGraph bool
 }
 
 // fakeLinearAPI is an in-memory Linear GraphQL endpoint holding one project.
 type fakeLinearAPI struct {
-	mu            sync.Mutex
-	content       string
-	projectState  string
-	issues        []*fakeIssue
-	extraProjects []fakeExtraProject
-	clock         time.Time
+	mu              sync.Mutex
+	content         string
+	projectState    string
+	labels          []string
+	workspaceLabels []linear.ProjectLabel
+	issues          []*fakeIssue
+	extraProjects   []fakeExtraProject
+	clock           time.Time
 	// fail makes the next request whose query contains the key fail once.
 	fail           map[string]bool
 	rateLimitReset time.Time // when non-zero, returns HTTP 429 with X-RateLimit-Requests-Reset
 	requests       int
-	writes   []string
+	graphRequests  int
+	writes         []string
 	// onRequest runs once, before the next request is answered.
 	onRequest func()
 	// silent makes every request wait until it closes or the client gives up.
@@ -125,6 +129,17 @@ func (f *fakeLinearAPI) state(key string) string {
 
 var fakeStates = []string{"Backlog", "Ready", "Needs Input", "In Progress", "Done", "Canceled"}
 
+func (f *fakeLinearAPI) projectLabelNodes(labels []string) map[string]any {
+	out := make([]any, 0, len(labels))
+	for _, l := range labels {
+		out = append(out, map[string]any{
+			"id":   "pl-" + strings.ToLower(l),
+			"name": l,
+		})
+	}
+	return nodes(out...)
+}
+
 func (f *fakeLinearAPI) project() map[string]any {
 	state := f.projectState
 	if state == "" {
@@ -134,6 +149,7 @@ func (f *fakeLinearAPI) project() map[string]any {
 		"id": "proj-1", "name": "Plan to Plan", "slugId": planSlug, "state": state,
 		"url": "https://linear.app/x/project/p-" + planSlug, "content": f.content,
 		"updatedAt": f.clock, "teams": map[string]any{"nodes": []any{}},
+		"labels": f.projectLabelNodes(f.labels),
 	}
 }
 
@@ -179,16 +195,40 @@ func (f *fakeLinearAPI) rawIssue(iss *fakeIssue) map[string]any {
 	}
 }
 
+func (f *fakeLinearAPI) projectHasLabel(labels []string, want string) bool {
+	for _, l := range labels {
+		if strings.EqualFold(strings.TrimSpace(l), strings.TrimSpace(want)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 	str := func(k string) string { v, _ := vars[k].(string); return v }
 	input, _ := vars["input"].(map[string]any)
 	switch {
+	case strings.Contains(query, "eqIgnoreCase: $label"):
+		want := str("label")
+		list := []any{}
+		if f.projectHasLabel(f.labels, want) {
+			list = append(list, f.project())
+		}
+		for _, ep := range f.extraProjects {
+			if f.projectHasLabel(ep.labels, want) {
+				list = append(list, map[string]any{
+					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
+					"url": ep.url, "updatedAt": ep.updatedAt, "labels": f.projectLabelNodes(ep.labels),
+				})
+			}
+		}
+		return map[string]any{"projects": nodes(list...)}, nil
 	case strings.Contains(query, "projects(first: 50)"):
 		list := []any{f.project()}
 		for _, ep := range f.extraProjects {
 			list = append(list, map[string]any{
 				"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
-				"url": ep.url, "updatedAt": ep.updatedAt,
+				"url": ep.url, "updatedAt": ep.updatedAt, "labels": f.projectLabelNodes(ep.labels),
 			})
 		}
 		return map[string]any{"projects": nodes(list...)}, nil
@@ -202,10 +242,41 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 				return map[string]any{"bySlug": nodes(map[string]any{
 					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
 					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "teams": nodes(),
+					"labels": f.projectLabelNodes(ep.labels),
 				})}, nil
 			}
 		}
 		return map[string]any{"bySlug": nodes()}, nil
+	case strings.Contains(query, "projectLabels("):
+		seen := map[string]linear.ProjectLabel{}
+		for _, wl := range f.workspaceLabels {
+			seen[wl.ID] = wl
+		}
+		for _, l := range f.labels {
+			id := "pl-" + strings.ToLower(l)
+			if _, ok := seen[id]; !ok {
+				seen[id] = linear.ProjectLabel{ID: id, Name: l}
+			}
+		}
+		for _, ep := range f.extraProjects {
+			for _, l := range ep.labels {
+				id := "pl-" + strings.ToLower(l)
+				if _, ok := seen[id]; !ok {
+					seen[id] = linear.ProjectLabel{ID: id, Name: l}
+				}
+			}
+		}
+		all := make([]any, 0, len(seen))
+		for _, wl := range seen {
+			all = append(all, wl)
+		}
+		return map[string]any{"projectLabels": nodes(all...)}, nil
+	case strings.Contains(query, "projectLabelCreate("):
+		name, _ := input["name"].(string)
+		color, _ := input["color"].(string)
+		lbl := linear.ProjectLabel{ID: "pl-" + strings.ToLower(name), Name: name, Color: color}
+		f.workspaceLabels = append(f.workspaceLabels, lbl)
+		return map[string]any{"projectLabelCreate": map[string]any{"success": true, "projectLabel": lbl}}, nil
 	case strings.Contains(query, "comments(filter:"):
 		if strings.Contains(query, "p0_project:") {
 			out := map[string]any{}
@@ -241,11 +312,13 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 				return map[string]any{"project": map[string]any{
 					"id": ep.id, "name": ep.name, "slugId": ep.slugID, "state": ep.state,
 					"url": ep.url, "content": "", "updatedAt": ep.updatedAt, "teams": nodes(),
+					"labels": f.projectLabelNodes(ep.labels),
 				}}, nil
 			}
 		}
 		return nil, errors.New("Entity not found: Project")
 	case strings.Contains(query, "issues(filter:"):
+		f.graphRequests++
 		pid := str("pid")
 		src := f.issues
 		if pid != "" && pid != "proj-1" {
@@ -292,9 +365,38 @@ func (f *fakeLinearAPI) answer(query string, vars map[string]any) (any, error) {
 		f.writes = append(f.writes, "comment "+iss.key)
 		return map[string]any{"commentCreate": map[string]any{"success": true, "comment": map[string]any{"id": "c-new", "body": body, "createdAt": f.clock, "updatedAt": f.clock}}}, nil
 	case strings.Contains(query, "projectUpdate"):
-		f.content, _ = input["content"].(string)
-		f.clock = f.clock.Add(time.Second)
-		f.writes = append(f.writes, "map")
+		if content, ok := input["content"].(string); ok {
+			f.content = content
+			f.clock = f.clock.Add(time.Second)
+			f.writes = append(f.writes, "map")
+		}
+		if rawIDs, ok := input["labelIds"].([]any); ok {
+			pid := str("id")
+			var names []string
+			for _, raw := range rawIDs {
+				idStr, _ := raw.(string)
+				name := strings.TrimPrefix(idStr, "pl-")
+				for _, wl := range f.workspaceLabels {
+					if wl.ID == idStr {
+						name = wl.Name
+						break
+					}
+				}
+				names = append(names, name)
+			}
+			if pid == "proj-1" {
+				f.labels = names
+			} else {
+				for i := range f.extraProjects {
+					if f.extraProjects[i].id == pid {
+						f.extraProjects[i].labels = names
+						break
+					}
+				}
+			}
+			f.clock = f.clock.Add(time.Second)
+			f.writes = append(f.writes, "labels "+pid)
+		}
 		return map[string]any{"projectUpdate": map[string]any{"success": true}}, nil
 	case strings.Contains(query, "issueUpdate"):
 		iss := f.issue(str("id"))

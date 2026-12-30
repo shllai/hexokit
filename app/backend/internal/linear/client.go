@@ -318,24 +318,49 @@ func (c *Client) Viewer(ctx context.Context) (Viewer, error) {
 	return v, nil
 }
 
+type rawProjectSummary struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	SlugID    string            `json:"slugId"`
+	State     string            `json:"state"`
+	Status    *rawProjectStatus `json:"status"`
+	URL       string            `json:"url"`
+	UpdatedAt time.Time         `json:"updatedAt"`
+	Labels    struct {
+		Nodes []struct {
+			Name string `json:"name"`
+		} `json:"nodes"`
+	} `json:"labels"`
+}
+
+func (r rawProjectSummary) toProjectSummary() ProjectSummary {
+	var labels []string
+	for _, l := range r.Labels.Nodes {
+		if name := strings.TrimSpace(l.Name); name != "" {
+			labels = append(labels, name)
+		}
+	}
+	return ProjectSummary{
+		ID:        r.ID,
+		Name:      r.Name,
+		SlugID:    r.SlugID,
+		State:     effectiveProjectState(r.State, r.Status),
+		URL:       r.URL,
+		Labels:    labels,
+		UpdatedAt: r.UpdatedAt,
+	}
+}
+
 // ListProjects returns up to 50 accessible Linear projects.
 func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	var data struct {
 		Projects struct {
-			Nodes []struct {
-				ID        string            `json:"id"`
-				Name      string            `json:"name"`
-				SlugID    string            `json:"slugId"`
-				State     string            `json:"state"`
-				Status    *rawProjectStatus `json:"status"`
-				URL       string            `json:"url"`
-				UpdatedAt time.Time         `json:"updatedAt"`
-			} `json:"nodes"`
+			Nodes []rawProjectSummary `json:"nodes"`
 		} `json:"projects"`
 	}
 	const q = `query {
 		projects(first: 50) {
-			nodes { id name slugId state status { id name type } url updatedAt }
+			nodes { id name slugId state status { id name type } url updatedAt labels(first: 20) { nodes { name } } }
 		}
 	}`
 	if err := c.do(ctx, q, nil, &data); err != nil {
@@ -343,14 +368,7 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	}
 	out := make([]ProjectSummary, 0, len(data.Projects.Nodes))
 	for _, p := range data.Projects.Nodes {
-		out = append(out, ProjectSummary{
-			ID:        p.ID,
-			Name:      p.Name,
-			SlugID:    p.SlugID,
-			State:     effectiveProjectState(p.State, p.Status),
-			URL:       p.URL,
-			UpdatedAt: p.UpdatedAt,
-		})
+		out = append(out, p.toProjectSummary())
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].UpdatedAt.After(out[j].UpdatedAt)
@@ -358,58 +376,276 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	return out, nil
 }
 
-// GetProject resolves a Linear Project by slugId, UUID, or Linear project URL.
-func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, error) {
+// ListProjectsByLabel returns up to 50 accessible Linear projects carrying label
+// (matched case-insensitively server-side), sorted by UpdatedAt descending.
+func (c *Client) ListProjectsByLabel(ctx context.Context, label string) ([]ProjectSummary, error) {
+	trimmed := strings.TrimSpace(label)
+	if trimmed == "" {
+		return nil, errors.New("project label is required")
+	}
+	var data struct {
+		Projects struct {
+			Nodes []rawProjectSummary `json:"nodes"`
+		} `json:"projects"`
+	}
+	const q = `query($label: String!) {
+		projects(first: 50, filter: { labels: { some: { name: { eqIgnoreCase: $label } } } }) {
+			nodes { id name slugId state status { id name type } url updatedAt labels(first: 20) { nodes { name } } }
+		}
+	}`
+	if err := c.do(ctx, q, map[string]any{"label": trimmed}, &data); err != nil {
+		return nil, err
+	}
+	out := make([]ProjectSummary, 0, len(data.Projects.Nodes))
+	for _, p := range data.Projects.Nodes {
+		out = append(out, p.toProjectSummary())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out, nil
+}
+
+// ListProjectLabels returns workspace-scoped Linear Project Labels.
+func (c *Client) ListProjectLabels(ctx context.Context) ([]ProjectLabel, error) {
+	var data struct {
+		ProjectLabels struct {
+			Nodes []ProjectLabel `json:"nodes"`
+		} `json:"projectLabels"`
+	}
+	const q = `query {
+		projectLabels(first: 100) {
+			nodes { id name color }
+		}
+	}`
+	if err := c.do(ctx, q, nil, &data); err != nil {
+		return nil, err
+	}
+	out := make([]ProjectLabel, 0, len(data.ProjectLabels.Nodes))
+	for _, l := range data.ProjectLabels.Nodes {
+		id := strings.TrimSpace(l.ID)
+		name := strings.TrimSpace(l.Name)
+		if id == "" || name == "" {
+			continue
+		}
+		out = append(out, ProjectLabel{
+			ID:    id,
+			Name:  name,
+			Color: strings.TrimSpace(l.Color),
+		})
+	}
+	return out, nil
+}
+
+// EnsureProjectLabel finds an existing workspace project label matching name
+// (case-insensitive) or creates it with color. Returns (label, created, err).
+func (c *Client) EnsureProjectLabel(ctx context.Context, name, color string) (ProjectLabel, bool, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ProjectLabel{}, false, errors.New("project label name is required")
+	}
+	existing, err := c.ListProjectLabels(ctx)
+	if err != nil {
+		return ProjectLabel{}, false, err
+	}
+	for _, l := range existing {
+		if strings.EqualFold(strings.TrimSpace(l.Name), trimmed) {
+			return l, false, nil
+		}
+	}
+	input := map[string]any{
+		"name": trimmed,
+	}
+	if cStr := strings.TrimSpace(color); cStr != "" {
+		input["color"] = cStr
+	}
+	var data struct {
+		ProjectLabelCreate struct {
+			Success      bool          `json:"success"`
+			ProjectLabel *ProjectLabel `json:"projectLabel"`
+		} `json:"projectLabelCreate"`
+	}
+	const q = `mutation($input: ProjectLabelCreateInput!) {
+		projectLabelCreate(input: $input) {
+			success
+			projectLabel { id name color }
+		}
+	}`
+	if err := c.do(ctx, q, map[string]any{"input": input}, &data); err != nil {
+		return ProjectLabel{}, false, err
+	}
+	if !data.ProjectLabelCreate.Success || data.ProjectLabelCreate.ProjectLabel == nil || strings.TrimSpace(data.ProjectLabelCreate.ProjectLabel.ID) == "" {
+		return ProjectLabel{}, false, errors.New("linear projectLabelCreate returned success=false")
+	}
+	return *data.ProjectLabelCreate.ProjectLabel, true, nil
+}
+
+type rawProjectWithLabels struct {
+	rawProject
+	Labels struct {
+		Nodes []ProjectLabel `json:"nodes"`
+	} `json:"labels"`
+}
+
+func (c *Client) getProjectWithLabels(ctx context.Context, idOrSlug string) (Project, []ProjectLabel, error) {
+	return c.lookupProject(ctx, idOrSlug, true)
+}
+
+func (c *Client) lookupProject(ctx context.Context, idOrSlug string, withLabels bool) (Project, []ProjectLabel, error) {
 	ref := ExtractProjectSlug(idOrSlug)
 	if ref == "" {
-		return Project{}, errors.New("project id or slug is required")
+		return Project{}, nil, errors.New("project id or slug is required")
+	}
+
+	fields := `id name slugId state status { id name type } description content url updatedAt
+				teams(first: 5) { nodes { id key name } }`
+	if withLabels {
+		fields += "\n\t\t\t\tlabels(first: 50) { nodes { id name } }"
 	}
 
 	var data struct {
 		BySlug struct {
-			Nodes []rawProject `json:"nodes"`
+			Nodes []rawProjectWithLabels `json:"nodes"`
 		} `json:"bySlug"`
-		ByID struct {
-			Nodes []rawProject `json:"nodes"`
-		} `json:"byId"`
 	}
-	const q = `query($ref: String!) {
+	q := fmt.Sprintf(`query($ref: String!) {
 		bySlug: projects(filter: { slugId: { eq: $ref } }, first: 1) {
 			nodes {
-				id name slugId state status { id name type } description content url updatedAt
-				teams(first: 5) { nodes { id key name } }
+				%s
 			}
 		}
-	}`
+	}`, fields)
 	if err := c.do(ctx, q, map[string]any{"ref": ref}, &data); err != nil {
-		return Project{}, err
+		return Project{}, nil, err
 	}
 	if len(data.BySlug.Nodes) > 0 {
-		return data.BySlug.Nodes[0].toProject(), nil
+		n := data.BySlug.Nodes[0]
+		return n.toProject(), n.Labels.Nodes, nil
 	}
 
 	// Fallback: direct UUID lookup when ref is a project ID.
 	var byID struct {
-		Project *rawProject `json:"project"`
+		Project *rawProjectWithLabels `json:"project"`
 	}
-	const qID = `query($id: String!) {
+	qID := fmt.Sprintf(`query($id: String!) {
 		project(id: $id) {
-			id name slugId state status { id name type } description content url updatedAt
-			teams(first: 5) { nodes { id key name } }
+			%s
 		}
-	}`
+	}`, fields)
 	if err := c.do(ctx, qID, map[string]any{"id": ref}, &byID); err != nil {
 		// Linear reports an unknown id as a GraphQL error naming it not found;
 		// anything else is a failure to ask.
 		if strings.Contains(strings.ToLower(err.Error()), "not found") {
-			return Project{}, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
+			return Project{}, nil, fmt.Errorf("project %q: %w: %v", idOrSlug, ErrProjectNotFound, err)
 		}
-		return Project{}, fmt.Errorf("look up project %q: %w", idOrSlug, err)
+		return Project{}, nil, fmt.Errorf("look up project %q: %w", idOrSlug, err)
 	}
 	if byID.Project == nil || byID.Project.ID == "" {
-		return Project{}, fmt.Errorf("project %q: %w", idOrSlug, ErrProjectNotFound)
+		return Project{}, nil, fmt.Errorf("project %q: %w", idOrSlug, ErrProjectNotFound)
 	}
-	return byID.Project.toProject(), nil
+	return byID.Project.toProject(), byID.Project.Labels.Nodes, nil
+}
+
+// AddProjectLabel attaches labelName to projectIDOrSlug while preserving all
+// existing project labels. Returns (project, changed, err).
+func (c *Client) AddProjectLabel(ctx context.Context, projectIDOrSlug, labelName, color string) (Project, bool, error) {
+	trimmed := strings.TrimSpace(labelName)
+	if trimmed == "" {
+		return Project{}, false, errors.New("project label name is required")
+	}
+	proj, existing, err := c.getProjectWithLabels(ctx, projectIDOrSlug)
+	if err != nil {
+		return Project{}, false, err
+	}
+	for _, l := range existing {
+		if strings.EqualFold(strings.TrimSpace(l.Name), trimmed) {
+			return proj, false, nil
+		}
+	}
+	lbl, _, err := c.EnsureProjectLabel(ctx, trimmed, color)
+	if err != nil {
+		return Project{}, false, err
+	}
+	labelIDs := make([]string, 0, len(existing)+1)
+	seen := make(map[string]bool, len(existing)+1)
+	for _, l := range existing {
+		id := strings.TrimSpace(l.ID)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			labelIDs = append(labelIDs, id)
+		}
+	}
+	if !seen[lbl.ID] {
+		labelIDs = append(labelIDs, lbl.ID)
+	}
+	if err := c.updateProjectLabelIDs(ctx, proj.ID, labelIDs); err != nil {
+		return Project{}, false, err
+	}
+	return proj, true, nil
+}
+
+// RemoveProjectLabel removes labelName from projectIDOrSlug while preserving
+// all other project labels. Returns (project, changed, err).
+func (c *Client) RemoveProjectLabel(ctx context.Context, projectIDOrSlug, labelName string) (Project, bool, error) {
+	trimmed := strings.TrimSpace(labelName)
+	if trimmed == "" {
+		return Project{}, false, errors.New("project label name is required")
+	}
+	proj, existing, err := c.getProjectWithLabels(ctx, projectIDOrSlug)
+	if err != nil {
+		return Project{}, false, err
+	}
+	keptIDs := make([]string, 0, len(existing))
+	seen := make(map[string]bool, len(existing))
+	removed := false
+	for _, l := range existing {
+		if strings.EqualFold(strings.TrimSpace(l.Name), trimmed) {
+			removed = true
+			continue
+		}
+		id := strings.TrimSpace(l.ID)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			keptIDs = append(keptIDs, id)
+		}
+	}
+	if !removed {
+		return proj, false, nil
+	}
+	if err := c.updateProjectLabelIDs(ctx, proj.ID, keptIDs); err != nil {
+		return Project{}, false, err
+	}
+	return proj, true, nil
+}
+
+func (c *Client) updateProjectLabelIDs(ctx context.Context, projectID string, labelIDs []string) error {
+	if labelIDs == nil {
+		labelIDs = []string{}
+	}
+	var data struct {
+		ProjectUpdate struct {
+			Success bool `json:"success"`
+		} `json:"projectUpdate"`
+	}
+	const q = `mutation($id: String!, $input: ProjectUpdateInput!) {
+		projectUpdate(id: $id, input: $input) { success }
+	}`
+	if err := c.do(ctx, q, map[string]any{
+		"id":    projectID,
+		"input": map[string]any{"labelIds": labelIDs},
+	}, &data); err != nil {
+		return err
+	}
+	if !data.ProjectUpdate.Success {
+		return errors.New("linear projectUpdate returned success=false")
+	}
+	return nil
+}
+
+// GetProject resolves a Linear Project by slugId, UUID, or Linear project URL.
+func (c *Client) GetProject(ctx context.Context, idOrSlug string) (Project, error) {
+	p, _, err := c.lookupProject(ctx, idOrSlug, false)
+	return p, err
 }
 
 type rawProjectStatus struct {
@@ -1344,6 +1580,25 @@ func (c *Client) EnsureTeamSchema(ctx context.Context, teamID string) (SchemaIni
 		res.CreatedLabels = append(res.CreatedLabels, "kind:"+ks.name)
 	}
 
+	return res, nil
+}
+
+// EnsurePlanSchema provisions the team-level Plan Machine schema plus the
+// workspace-scoped `plan` Linear Project Label.
+func (c *Client) EnsurePlanSchema(ctx context.Context, teamID string) (SchemaInitResult, error) {
+	res, err := c.EnsureTeamSchema(ctx, teamID)
+	if err != nil {
+		return res, err
+	}
+	_, created, err := c.EnsureProjectLabel(ctx, PlanProjectLabel, PlanProjectLabelColor)
+	if err != nil {
+		return res, fmt.Errorf("ensure project:%s label: %w", PlanProjectLabel, err)
+	}
+	if created {
+		res.CreatedLabels = append(res.CreatedLabels, "project:"+PlanProjectLabel)
+	} else {
+		res.ExistedLabels = append(res.ExistedLabels, "project:"+PlanProjectLabel)
+	}
 	return res, nil
 }
 

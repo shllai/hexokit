@@ -456,7 +456,7 @@ func (s *Server) handlePlanExecutionHost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var body planExecutionHostBody
-	if !decodePlanBodyStrict(w, r, &body) {
+	if !decodePlanBodyStrict(w, r, &body, false) {
 		return
 	}
 	targetHost := strings.TrimSpace(body.Host)

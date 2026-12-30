@@ -263,30 +263,58 @@ func isTerminalProjectState(state string) bool {
 	}
 }
 
-func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool, explicitOrg string) {
-	var projects []linear.ProjectSummary
-	if s.useMultiAccountLinear() {
-		router, err := s.linearRouter()
+func (s *Server) listCachedProjects(ctx context.Context, explicitOrg, label string) ([]linear.ProjectSummary, error) {
+	if !s.useMultiAccountLinear() {
+		if label != "" {
+			return s.planCache().ListProjectsByLabel(ctx, label)
+		}
+		return s.planCache().ListProjects(ctx)
+	}
+	router, err := s.linearRouter()
+	if err != nil {
+		return nil, err
+	}
+	if explicitOrg != "" {
+		hc, cerr := router.CacheFor(explicitOrg)
+		if cerr != nil {
+			return nil, cerr
+		}
+		var projects []linear.ProjectSummary
+		if label != "" {
+			projects, err = hc.ListProjectsByLabel(ctx, label)
+		} else {
+			projects, err = hc.ListProjects(ctx)
+		}
 		if err != nil {
-			s.logger.Warn("unbound plans unavailable", "err", err)
-			return
+			return nil, err
 		}
-		res, err := router.ListProjectsAll(ctx)
-		for acct, aerr := range res.Errors {
-			s.logger.Warn("unbound plans account failed", "account", acct, "err", aerr)
+		for i := range projects {
+			oSlug, oName := s.planOrgInfo(explicitOrg, projects[i].URL)
+			projects[i].OrgSlug = cmp.Or(projects[i].OrgSlug, oSlug)
+			projects[i].OrgName = cmp.Or(projects[i].OrgName, oName)
 		}
-		if err != nil {
-			s.logger.Warn("unbound plans unavailable", "err", err)
-			return
-		}
-		projects = res.Projects
+		return projects, nil
+	}
+	var res linear.ListProjectsAllResult
+	if label != "" {
+		res, err = router.ListProjectsByLabelAll(ctx, label)
 	} else {
-		var err error
-		projects, err = s.planCache().ListProjects(ctx)
-		if err != nil {
-			s.logger.Warn("unbound plans unavailable", "err", err)
-			return
-		}
+		res, err = router.ListProjectsAll(ctx)
+	}
+	for acct, aerr := range res.Errors {
+		s.logger.Warn("plan list account failed", "account", acct, "err", aerr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return res.Projects, nil
+}
+
+func (s *Server) appendUnboundPlanRows(ctx context.Context, out *planList, seenBound map[string]bool, explicitOrg string) {
+	projects, err := s.listCachedProjects(ctx, explicitOrg, linear.PlanProjectLabel)
+	if err != nil {
+		s.logger.Warn("unbound plans unavailable", "err", err)
+		return
 	}
 	var candidates []linear.ProjectSummary
 	for _, p := range projects {
@@ -395,6 +423,109 @@ func (s *Server) fillPlanRow(ctx context.Context, row *planRow, rawRef string, b
 		RateLimitedUntil: g.RateLimitedUntil,
 	}
 	return g.Project.ID
+}
+
+type planDiscoverRow struct {
+	SlugID          string    `json:"slug_id"`
+	Name            string    `json:"name"`
+	State           string    `json:"state"`
+	URL             string    `json:"url"`
+	OrgSlug         string    `json:"org_slug,omitempty"`
+	OrgName         string    `json:"org_name,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	Linked          bool      `json:"linked"`
+	BoundWorkspaces []string  `json:"bound_workspaces,omitempty"`
+}
+
+type planDiscoverResponse struct {
+	Configured bool              `json:"configured"`
+	Projects   []planDiscoverRow `json:"projects"`
+}
+
+// handlePlanDiscover serves GET /api/plans/discover: lightweight cached list of
+// active Linear projects across connected orgs with linked status and live
+// workspace bindings, without hydrating any project graphs.
+func (s *Server) handlePlanDiscover(w http.ResponseWriter, r *http.Request) {
+	explicitOrg, ok := planAccountParam(w, r)
+	if !ok {
+		return
+	}
+	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+
+	if !s.planConfigured() {
+		writeJSON(w, http.StatusOK, planDiscoverResponse{
+			Configured: false,
+			Projects:   []planDiscoverRow{},
+		})
+		return
+	}
+
+	ctx, cancel := planContext(r, planReadTimeout)
+	defer cancel()
+
+	bindings, _, err := s.planBindings(ctx)
+	if err != nil {
+		s.writePlanError(w, planErrorf(http.StatusInternalServerError, "%v", err))
+		return
+	}
+
+	projects, err := s.listCachedProjects(ctx, explicitOrg, "")
+	if err != nil {
+		s.writePlanError(w, err)
+		return
+	}
+
+	rows := []planDiscoverRow{}
+	for _, p := range projects {
+		if isTerminalProjectState(p.State) {
+			continue
+		}
+		if explicitOrg != "" && p.OrgSlug != "" && p.OrgSlug != explicitOrg {
+			continue
+		}
+		slug := cmp.Or(p.SlugID, p.ID)
+		if slug == "" {
+			continue
+		}
+		if query != "" &&
+			!strings.Contains(strings.ToLower(p.Name), query) &&
+			!strings.Contains(strings.ToLower(slug), query) &&
+			!strings.Contains(strings.ToLower(p.OrgSlug), query) {
+			continue
+		}
+		bound := planWorkspacesForSummary(bindings, p)
+		rows = append(rows, planDiscoverRow{
+			SlugID:          slug,
+			Name:            cmp.Or(p.Name, slug),
+			State:           p.State,
+			URL:             p.URL,
+			OrgSlug:         p.OrgSlug,
+			OrgName:         p.OrgName,
+			UpdatedAt:       p.UpdatedAt,
+			Linked:          p.HasLabel(linear.PlanProjectLabel),
+			BoundWorkspaces: bound,
+		})
+	}
+	writeJSON(w, http.StatusOK, planDiscoverResponse{
+		Configured: true,
+		Projects:   rows,
+	})
+}
+
+func planWorkspacesForSummary(bindings map[string]string, p linear.ProjectSummary) []string {
+	var out []string
+	pOrg := cmp.Or(p.OrgSlug, linear.ParseProjectRef(p.URL).OrgSlug)
+	for server, raw := range bindings {
+		parsed := linear.ParseProjectRef(raw)
+		if parsed.OrgSlug != "" && pOrg != "" && parsed.OrgSlug != pOrg {
+			continue
+		}
+		if parsed.SlugID == p.SlugID || (p.ID != "" && parsed.SlugID == p.ID) {
+			out = append(out, server)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // handlePlanGet serves GET /api/plans/{id}.

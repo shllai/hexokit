@@ -14,16 +14,23 @@ import { PlansSection } from "./plans-section";
 stubMatchMedia();
 
 const mockBindPlan = vi.fn();
+const mockUnlinkPlan = vi.fn();
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
   return {
     ...actual,
     bindPlan: (...args: unknown[]) => mockBindPlan(...args),
+    unlinkPlan: (...args: unknown[]) => mockUnlinkPlan(...args),
   };
 });
 
-function makePlanQueue(plans: PlanRow[], configured = true, multiOrg?: boolean): PlanQueueState {
+function makePlanQueue(
+  plans: PlanRow[],
+  configured = true,
+  multiOrg?: boolean,
+  openLinkPlanDialog = vi.fn(),
+): PlanQueueState {
   return {
     row: null,
     unknownReason: null,
@@ -38,6 +45,7 @@ function makePlanQueue(plans: PlanRow[], configured = true, multiOrg?: boolean):
     isOpen: false,
     openQueue: vi.fn(),
     closeQueue: vi.fn(),
+    openLinkPlanDialog,
     sweep: {
       state: EMPTY_SWEEP,
       current: null,
@@ -91,12 +99,13 @@ function renderPlansSection({
   const onOpenPlan = vi.fn();
   const onOpenPlanQueue = vi.fn();
   const onOpenWorkspace = vi.fn();
+  const openLinkPlanDialog = vi.fn();
   const result = render(
     <ToastProvider>
       <NewSheetProvider>
         <NewSheetObserver />
         <StandaloneSessionContextProvider value={{ servers }}>
-          <PlanQueueContext.Provider value={makePlanQueue(plans, configured, multiOrg)}>
+          <PlanQueueContext.Provider value={makePlanQueue(plans, configured, multiOrg, openLinkPlanDialog)}>
             <div>
               <PlansSection
                 activePlanId={activePlanId}
@@ -113,7 +122,7 @@ function renderPlansSection({
       </NewSheetProvider>
     </ToastProvider>,
   );
-  return { ...result, onOpenPlan, onOpenPlanQueue, onOpenWorkspace };
+  return { ...result, onOpenPlan, onOpenPlanQueue, onOpenWorkspace, openLinkPlanDialog };
 }
 
 function hoverPlanRow(slug: string) {
@@ -129,6 +138,7 @@ function hoverPlanRow(slug: string) {
 beforeEach(() => {
   localStorage.clear();
   mockBindPlan.mockReset();
+  mockUnlinkPlan.mockReset();
   capturedNewSheetReq = null;
   resetFlyoutWarmState();
   stubMatchMedia();
@@ -526,15 +536,56 @@ describe("PlansSection", () => {
     expect(screen.queryByTestId("row-flyout-card")).toBeNull();
   });
 
-  it("renders unconfigured and empty hints", () => {
+  it("renders unconfigured and empty hints with Link plan triggers", () => {
     renderPlansSection({ plans: [], configured: false });
     expect(screen.getByTestId("sidebar-plans-unconfigured")).toHaveTextContent(
       "Configure Linear API key to view plans",
     );
+    expect(screen.queryByTestId("sidebar-plans-link-btn")).toBeNull();
 
     cleanup();
-    renderPlansSection({ plans: [], configured: true });
-    expect(screen.getByTestId("sidebar-plans-empty")).toHaveTextContent("No active plans");
+    const { openLinkPlanDialog } = renderPlansSection({ plans: [], configured: true });
+    expect(screen.getByTestId("sidebar-plans-empty")).toHaveTextContent("No linked plans");
+
+    fireEvent.click(screen.getByTestId("sidebar-plans-empty-link-btn"));
+    expect(openLinkPlanDialog).toHaveBeenCalledTimes(1);
+
+    // Header `+` button opens link dialog without collapsing the Plans panel.
+    fireEvent.click(screen.getByTestId("sidebar-plans-link-btn"));
+    expect(openLinkPlanDialog).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("sidebar-plans-empty")).toBeVisible();
+  });
+
+  it("exposes Unlink plan only on unbound flyout cards and calls unlinkPlan with toast", async () => {
+    vi.useFakeTimers();
+    mockUnlinkPlan.mockResolvedValue({
+      slug_id: "9a4f12e01234",
+      name: "Unbound Plan",
+      org_slug: "acme",
+      label: "plan",
+      linked: false,
+      changed: true,
+    });
+    renderPlansSection({
+      plans: [
+        { slug_id: "bound-1", name: "Bound Plan", workspaces: ["hexokit"] },
+        { slug_id: "9a4f12e01234", name: "Unbound Plan", org_slug: "acme", workspaces: [] },
+      ],
+    });
+
+    // Bound plan flyout has no Unlink plan action.
+    hoverPlanRow("bound-1");
+    expect(screen.queryByTestId("plan-flyout-unlink-action")).toBeNull();
+
+    // Unbound plan flyout exposes Unlink plan, closes flyout, calls unlinkPlan, and toasts.
+    hoverPlanRow("9a4f12e01234");
+    const unlinkBtn = screen.getByTestId("plan-flyout-unlink-action");
+    await act(async () => {
+      fireEvent.click(unlinkBtn);
+    });
+    expect(mockUnlinkPlan).toHaveBeenCalledWith("9a4f12e01234", { account: "acme" });
+    expect(screen.queryByTestId("row-flyout-card")).toBeNull();
+    expect(screen.getByText("Unlinked Unbound Plan")).toBeInTheDocument();
   });
 
   it("renders non-fatal stale rate-limited indicator while keeping plan name, counts, and Needs You pill intact", () => {

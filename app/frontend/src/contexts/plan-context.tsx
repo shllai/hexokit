@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useMatches, useNavigate, useSearch } from "@tanstack/react-router";
 import type { PlanDetail, PlanRow } from "@/api/client";
+import { LinkPlanDialog } from "@/components/plan/link-plan-dialog";
 import { useSweep, type SweepController } from "@/components/plan-clear-queue/use-sweep";
 import { useSessionContext } from "@/contexts/session-context";
 import {
@@ -36,6 +37,7 @@ export type PlanQueueState = WorkspacePlan & {
   isOpen: boolean;
   openQueue: (focusKey?: string) => void;
   closeQueue: () => void;
+  openLinkPlanDialog?: () => void;
   sweep: SweepController;
 };
 
@@ -65,6 +67,7 @@ export function PlanProvider({ children, onOpenRequest }: {
   const isOpen = (server !== null || planId !== null) && search[PLAN_SEARCH_KEY] === PLAN_QUEUE;
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
+  const [linkPlanDialogOpen, setLinkPlanDialogOpen] = useState(false);
 
   const {
     list,
@@ -140,6 +143,13 @@ export function PlanProvider({ children, onOpenRequest }: {
     setPreviewArtifact(null);
     setOpen(false);
   }, [setOpen]);
+  const openLinkPlanDialog = useCallback(() => {
+    onOpenRequest?.();
+    setLinkPlanDialogOpen(true);
+  }, [onOpenRequest]);
+  const closeLinkPlanDialog = useCallback(() => {
+    setLinkPlanDialogOpen(false);
+  }, []);
 
   const targetServer = server ?? detail?.workspaces[0] ?? row?.workspaces[0] ?? null;
   const currentSession = useCurrentSession(targetServer);
@@ -174,6 +184,7 @@ export function PlanProvider({ children, onOpenRequest }: {
       isOpen,
       openQueue,
       closeQueue,
+      openLinkPlanDialog,
       sweep,
     }),
     [
@@ -196,10 +207,20 @@ export function PlanProvider({ children, onOpenRequest }: {
       isOpen,
       openQueue,
       closeQueue,
+      openLinkPlanDialog,
       sweep,
     ],
   );
-  return <PlanQueueContext.Provider value={value}>{children}</PlanQueueContext.Provider>;
+  return (
+    <PlanQueueContext.Provider value={value}>
+      {children}
+      <LinkPlanDialog
+        open={linkPlanDialogOpen}
+        onClose={closeLinkPlanDialog}
+        multiOrg={multiOrg}
+      />
+    </PlanQueueContext.Provider>
+  );
 }
 
 /** `null` outside `PlanProvider`, where nothing plan-related renders. */

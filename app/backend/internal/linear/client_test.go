@@ -497,3 +497,225 @@ func TestClient_Viewer_FetchesOrganization(t *testing.T) {
 		t.Fatalf("unexpected organization: %+v", v.Organization)
 	}
 }
+
+func TestProjectSummary_HasLabel(t *testing.T) {
+	p := ProjectSummary{Labels: []string{" Roadmap ", "Plan"}}
+	if !p.HasLabel("plan") || !p.HasLabel("PLAN") || !p.HasLabel("roadmap") {
+		t.Fatalf("expected case-insensitive label matches on %+v", p.Labels)
+	}
+	if p.HasLabel("") || p.HasLabel("   ") || p.HasLabel("missing") {
+		t.Fatalf("unexpected positive HasLabel match on %+v", p.Labels)
+	}
+}
+
+func TestClient_ListProjectsAndByLabel(t *testing.T) {
+	var queries []gqlRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		queries = append(queries, req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "eqIgnoreCase: $label"):
+			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[
+				{"id":"p-old","name":"Old Plan","slugId":"aaaa1111aaaa","state":"started","url":"https://linear.app/shllai/project/old-aaaa1111aaaa","updatedAt":"2026-12-28T10:00:00Z","labels":{"nodes":[{"name":"Plan"}]}},
+				{"id":"p-new","name":"New Plan","slugId":"bbbb2222bbbb","state":"planned","url":"https://linear.app/shllai/project/new-bbbb2222bbbb","updatedAt":"2026-12-29T10:00:00Z","labels":{"nodes":[{"name":"plan"},{"name":"q1"}]}}
+			]}}}`))
+		case strings.Contains(req.Query, "projects(first: 50)"):
+			_, _ = w.Write([]byte(`{"data":{"projects":{"nodes":[
+				{"id":"p-unlabeled","name":"Company Ops","slugId":"cccc3333cccc","state":"started","url":"https://linear.app/shllai/project/ops-cccc3333cccc","updatedAt":"2026-12-29T12:00:00Z","labels":{"nodes":[{"name":"ops"}]}},
+				{"id":"p-labeled","name":"HexoKit Plan","slugId":"dddd4444dddd","state":"started","url":"https://linear.app/shllai/project/hk-dddd4444dddd","updatedAt":"2026-12-29T08:00:00Z","labels":{"nodes":[{"name":"plan"}]}}
+			]}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := c.ListProjects(context.Background())
+	if err != nil {
+		t.Fatalf("ListProjects: %v", err)
+	}
+	if len(all) != 2 || all[0].SlugID != "cccc3333cccc" || !all[1].HasLabel("plan") || all[0].HasLabel("plan") {
+		t.Fatalf("unexpected ListProjects output: %+v", all)
+	}
+
+	labeled, err := c.ListProjectsByLabel(context.Background(), "plan")
+	if err != nil {
+		t.Fatalf("ListProjectsByLabel: %v", err)
+	}
+	if len(labeled) != 2 || labeled[0].SlugID != "bbbb2222bbbb" || labeled[1].SlugID != "aaaa1111aaaa" {
+		t.Fatalf("expected sorted labeled projects, got %+v", labeled)
+	}
+	if !labeled[0].HasLabel("plan") || !labeled[1].HasLabel("plan") {
+		t.Fatalf("expected Labels populated on labeled results: %+v", labeled)
+	}
+	if queries[1].Variables["label"] != "plan" {
+		t.Fatalf("expected parameterized $label variable, got %+v", queries[1].Variables)
+	}
+	if _, err := c.ListProjectsByLabel(context.Background(), "   "); err == nil {
+		t.Fatal("expected error for empty label")
+	}
+}
+
+func TestClient_ProjectLabels_AddRemovePreserveExisting(t *testing.T) {
+	projectLabels := []ProjectLabel{
+		{ID: "pl-road", Name: "roadmap", Color: "#64748b"},
+		{ID: "pl-q1", Name: "q1", Color: "#0ea5e9"},
+	}
+	projLabelIDs := []string{"pl-road", "pl-q1"}
+	var updates [][]string
+	var createdLabels []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "bySlug:"):
+			var nodes []ProjectLabel
+			for _, id := range projLabelIDs {
+				for _, pl := range projectLabels {
+					if pl.ID == id {
+						nodes = append(nodes, pl)
+					}
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"bySlug": map[string]any{
+						"nodes": []any{map[string]any{
+							"id": "proj-1", "name": "Roadmap Plan", "slugId": "573761b6c268", "state": "started",
+							"url": "https://linear.app/shllai/project/p-573761b6c268", "updatedAt": "2026-12-30T10:00:00Z",
+							"teams":  map[string]any{"nodes": []any{}},
+							"labels": map[string]any{"nodes": nodes},
+						}},
+					},
+				},
+			})
+		case strings.Contains(req.Query, "projectLabels("):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"projectLabels": map[string]any{"nodes": projectLabels}},
+			})
+		case strings.Contains(req.Query, "projectLabelCreate("):
+			inp := req.Variables["input"].(map[string]any)
+			name, _ := inp["name"].(string)
+			color, _ := inp["color"].(string)
+			createdLabels = append(createdLabels, name)
+			newLbl := ProjectLabel{ID: "pl-plan", Name: name, Color: color}
+			projectLabels = append(projectLabels, newLbl)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"projectLabelCreate": map[string]any{"success": true, "projectLabel": newLbl},
+				},
+			})
+		case strings.Contains(req.Query, "projectUpdate("):
+			inp := req.Variables["input"].(map[string]any)
+			rawIDs := inp["labelIds"].([]any)
+			ids := make([]string, 0, len(rawIDs))
+			for _, raw := range rawIDs {
+				ids = append(ids, raw.(string))
+			}
+			projLabelIDs = ids
+			updates = append(updates, ids)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectUpdate": map[string]any{"success": true}}})
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	ctx := context.Background()
+
+	// 1. AddProjectLabel creates workspace `plan` label and appends pl-plan while keeping pl-road & pl-q1.
+	proj, changed, err := c.AddProjectLabel(ctx, "573761b6c268", PlanProjectLabel, PlanProjectLabelColor)
+	if err != nil || !changed || proj.SlugID != "573761b6c268" {
+		t.Fatalf("AddProjectLabel: proj=%+v changed=%v err=%v", proj, changed, err)
+	}
+	if len(createdLabels) != 1 || createdLabels[0] != PlanProjectLabel {
+		t.Fatalf("createdLabels = %v", createdLabels)
+	}
+	if len(updates) != 1 || strings.Join(updates[0], ",") != "pl-road,pl-q1,pl-plan" {
+		t.Fatalf("expected preserved labels + plan, got updates=%v", updates)
+	}
+
+	// 2. Repeat AddProjectLabel is a no-op (changed=false, no mutation).
+	_, changed, err = c.AddProjectLabel(ctx, "573761b6c268", "PLAN", PlanProjectLabelColor)
+	if err != nil || changed || len(updates) != 1 {
+		t.Fatalf("repeat AddProjectLabel: changed=%v err=%v updates=%v", changed, err, updates)
+	}
+
+	// 3. RemoveProjectLabel removes only pl-plan, preserving pl-road & pl-q1.
+	_, changed, err = c.RemoveProjectLabel(ctx, "573761b6c268", PlanProjectLabel)
+	if err != nil || !changed {
+		t.Fatalf("RemoveProjectLabel: changed=%v err=%v", changed, err)
+	}
+	if len(updates) != 2 || strings.Join(updates[1], ",") != "pl-road,pl-q1" {
+		t.Fatalf("expected preserved labels after remove, got updates=%v", updates)
+	}
+
+	// 4. Repeat RemoveProjectLabel is a no-op (changed=false, no mutation).
+	_, changed, err = c.RemoveProjectLabel(ctx, "573761b6c268", PlanProjectLabel)
+	if err != nil || changed || len(updates) != 2 {
+		t.Fatalf("repeat RemoveProjectLabel: changed=%v err=%v updates=%v", changed, err, updates)
+	}
+}
+
+func TestClient_EnsurePlanSchema_ProvisionsProjectLabel(t *testing.T) {
+	hasProjectLabel := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req gqlRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "team(id:"):
+			_, _ = w.Write([]byte(`{"data":{"team":{
+				"id":"t1","key":"ENG",
+				"states":{"nodes":[{"id":"s1","name":"Needs Input","type":"unstarted"}]},
+				"labels":{"nodes":[
+					{"id":"g1","name":"kind","isGroup":true},
+					{"id":"l1","name":"build","parent":{"id":"g1","name":"kind"}},
+					{"id":"l2","name":"research","parent":{"id":"g1","name":"kind"}},
+					{"id":"l3","name":"prototype","parent":{"id":"g1","name":"kind"}},
+					{"id":"l4","name":"decision","parent":{"id":"g1","name":"kind"}},
+					{"id":"l5","name":"gate","parent":{"id":"g1","name":"kind"}}
+				]}
+			}}}`))
+		case strings.Contains(req.Query, "projectLabels("):
+			if hasProjectLabel {
+				_, _ = w.Write([]byte(`{"data":{"projectLabels":{"nodes":[{"id":"pl-1","name":"plan","color":"#22c55e"}]}}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"data":{"projectLabels":{"nodes":[]}}}`))
+			}
+		case strings.Contains(req.Query, "projectLabelCreate("):
+			hasProjectLabel = true
+			_, _ = w.Write([]byte(`{"data":{"projectLabelCreate":{"success":true,"projectLabel":{"id":"pl-1","name":"plan","color":"#22c55e"}}}}`))
+		default:
+			t.Fatalf("unexpected query: %s", req.Query)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient("lin_api_test_123456", WithEndpoint(srv.URL))
+	res1, err := c.EnsurePlanSchema(context.Background(), "t1")
+	if err != nil {
+		t.Fatalf("EnsurePlanSchema (create): %v", err)
+	}
+	if !strings.Contains(strings.Join(res1.CreatedLabels, ","), "project:plan") {
+		t.Fatalf("expected project:plan in CreatedLabels, got %+v", res1)
+	}
+
+	res2, err := c.EnsurePlanSchema(context.Background(), "t1")
+	if err != nil {
+		t.Fatalf("EnsurePlanSchema (exists): %v", err)
+	}
+	if !strings.Contains(strings.Join(res2.ExistedLabels, ","), "project:plan") {
+		t.Fatalf("expected project:plan in ExistedLabels, got %+v", res2)
+	}
+}

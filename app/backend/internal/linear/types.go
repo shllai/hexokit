@@ -1,6 +1,9 @@
 package linear
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Authority is a closed-set Plan Machine project authority preset.
 type Authority string
@@ -74,6 +77,21 @@ const (
 // DefaultReviewCap is the default per-plan cap on open unreviewed PRs.
 const DefaultReviewCap = 3
 
+// PlanProjectLabel is the workspace-scoped Linear Project Label marking
+// Linear projects that are tracked as HexoKit plans.
+const PlanProjectLabel = "plan"
+
+// PlanProjectLabelColor is the default color used when provisioning the `plan`
+// workspace project label in Linear.
+const PlanProjectLabelColor = "#22c55e"
+
+// ProjectLabel is a workspace-scoped Linear Project Label.
+type ProjectLabel struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color,omitempty"`
+}
+
 // Organization represents a Linear workspace organization.
 type Organization struct {
 	ID     string `json:"id"`
@@ -145,7 +163,7 @@ type PolicyPatch struct {
 	BaseBranch  *string `json:"base_branch,omitempty"`
 }
 
-// ProjectSummary is one row returned by ListProjects.
+// ProjectSummary is one row returned by ListProjects or ListProjectsByLabel.
 type ProjectSummary struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -154,7 +172,22 @@ type ProjectSummary struct {
 	URL       string    `json:"url"`
 	OrgSlug   string    `json:"org_slug,omitempty"`
 	OrgName   string    `json:"org_name,omitempty"`
+	Labels    []string  `json:"labels,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// HasLabel reports whether the project carries label name (case-insensitive trimmed match).
+func (p ProjectSummary) HasLabel(name string) bool {
+	want := strings.TrimSpace(name)
+	if want == "" {
+		return false
+	}
+	for _, l := range p.Labels {
+		if strings.EqualFold(strings.TrimSpace(l), want) {
+			return true
+		}
+	}
+	return false
 }
 
 // Project is the full Linear Project metadata and Overview Map.

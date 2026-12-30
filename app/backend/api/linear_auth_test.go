@@ -48,12 +48,14 @@ func newMultiOrgMockLinear() *multiOrgMockLinear {
 			"shllai": {{
 				"id": "p-shl-1", "name": "Shllai Roadmap", "slugId": "573761b6c268", "state": "started",
 				"url": "https://linear.app/shllai/project/roadmap-573761b6c268", "content": "", "updatedAt": "2026-12-29T12:00:00Z",
-				"teams": map[string]any{"nodes": []any{map[string]any{"id": "t-shl", "key": "SHL", "name": "Shll"}}},
+				"teams":  map[string]any{"nodes": []any{map[string]any{"id": "t-shl", "key": "SHL", "name": "Shll"}}},
+				"labels": map[string]any{"nodes": []any{map[string]any{"id": "pl-shl-plan", "name": "plan"}}},
 			}},
 			"acme": {{
 				"id": "p-acm-1", "name": "Acme Launch", "slugId": "a1b2c3d4e5f6", "state": "started",
 				"url": "https://linear.app/acme/project/launch-a1b2c3d4e5f6", "content": "", "updatedAt": "2026-12-29T13:00:00Z",
-				"teams": map[string]any{"nodes": []any{map[string]any{"id": "t-acm", "key": "ACM", "name": "Acme"}}},
+				"teams":  map[string]any{"nodes": []any{map[string]any{"id": "t-acm", "key": "ACM", "name": "Acme"}}},
+				"labels": map[string]any{"nodes": []any{map[string]any{"id": "pl-acm-plan", "name": "plan"}}},
 			}},
 		},
 		rateLimited: map[string]bool{},
@@ -135,6 +137,26 @@ func (m *multiOrgMockLinear) ServeGraphQL(w http.ResponseWriter, r *http.Request
 					"organization": map[string]any{"id": orgID, "urlKey": org, "name": orgName},
 				},
 			},
+		})
+	case strings.Contains(req.Query, "eqIgnoreCase: $label"):
+		want, _ := req.Variables["label"].(string)
+		var matched []map[string]any
+		for _, p := range projs {
+			if lbls, ok := p["labels"].(map[string]any); ok {
+				if nodes, ok := lbls["nodes"].([]any); ok {
+					for _, raw := range nodes {
+						if mLbl, ok := raw.(map[string]any); ok {
+							if name, _ := mLbl["name"].(string); strings.EqualFold(name, want) {
+								matched = append(matched, p)
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"projects": map[string]any{"nodes": matched}},
 		})
 	case strings.Contains(req.Query, "projects(first:"):
 		_ = json.NewEncoder(w).Encode(map[string]any{

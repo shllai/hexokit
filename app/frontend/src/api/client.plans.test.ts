@@ -7,8 +7,10 @@ import {
   bindPlan,
   chartPlanIssue,
   completeLinearOAuth,
+  fetchDiscoverPlans,
   getLinearAuthStatus,
   getPlan,
+  linkPlan,
   listPlans,
   movePlanIssue,
   refreshPlan,
@@ -16,6 +18,7 @@ import {
   removeLinearAccount,
   saveLinearAPIKey,
   startLinearOAuth,
+  unlinkPlan,
   updatePlanExecutionHost,
   updatePlanPolicy,
 } from "./client";
@@ -254,6 +257,62 @@ describe("plan calls", () => {
       ["POST /api/linear/auth/oauth/start", { client_id: "cid_1", popup: true }],
       ["POST /api/linear/auth/oauth/complete", { callback_url: "http://localhost/cb?code=c1&state=s1" }],
       ["POST /api/linear/auth/remove", { org_slug: "acme" }],
+    ]);
+  });
+
+  it("fetches /api/plans/discover and posts linkPlan / unlinkPlan", async () => {
+    const requestedUrls: string[] = [];
+    const posted: [string, unknown][] = [];
+    mswServer.use(
+      http.get("/api/plans/discover", ({ request }) => {
+        const url = new URL(request.url);
+        requestedUrls.push(`${url.pathname}${url.search}`);
+        return HttpResponse.json({
+          configured: true,
+          projects: [
+            {
+              slug_id: "111122223333",
+              name: "Alpha Plan",
+              state: "started",
+              url: "https://linear.app/shllai/project/alpha-111122223333",
+              org_slug: "shllai",
+              org_name: "shll.ai",
+              updated_at: "2026-12-30T10:00:00Z",
+              linked: false,
+            },
+          ],
+        });
+      }),
+      http.post("/api/plans/:id/:verb", async ({ request, params }) => {
+        const body = await request.json();
+        posted.push([`${params.id}/${params.verb}`, body]);
+        return HttpResponse.json({
+          slug_id: params.id,
+          name: "Alpha Plan",
+          org_slug: "shllai",
+          label: "plan",
+          linked: params.verb === "link",
+          changed: true,
+        });
+      }),
+    );
+
+    const d1 = await fetchDiscoverPlans();
+    const d2 = await fetchDiscoverPlans({ account: "shllai", q: "alpha" });
+    expect(d1.configured).toBe(true);
+    expect(d2.projects).toHaveLength(1);
+    expect(requestedUrls).toEqual([
+      "/api/plans/discover",
+      "/api/plans/discover?account=shllai&q=alpha",
+    ]);
+
+    const linked = await linkPlan("111122223333", { account: "shllai" });
+    const unlinked = await unlinkPlan("111122223333");
+    expect(linked.linked).toBe(true);
+    expect(unlinked.linked).toBe(false);
+    expect(posted).toEqual([
+      ["111122223333/link", { account: "shllai" }],
+      ["111122223333/unlink", {}],
     ]);
   });
 });

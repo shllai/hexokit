@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -252,6 +254,8 @@ func newPlanCmd() *cobra.Command {
 	cmd.AddCommand(newPlanAuthCmd())
 	cmd.AddCommand(newPlanInitCmd())
 	cmd.AddCommand(newPlanListCmd())
+	cmd.AddCommand(newPlanLinkCmd())
+	cmd.AddCommand(newPlanUnlinkCmd())
 	cmd.AddCommand(newPlanBindCmd())
 	cmd.AddCommand(newPlanUnbindCmd())
 	cmd.AddCommand(newPlanShowCmd())
@@ -760,7 +764,7 @@ func newPlanInitCmd() *cobra.Command {
 					return finishPlanResult(sink, asJSON, nil, fmt.Errorf("Linear team %q not found", teamKey))
 				}
 			}
-			res, err := client.EnsureTeamSchema(cmd.Context(), target.ID)
+			res, err := client.EnsurePlanSchema(cmd.Context(), target.ID)
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
@@ -782,15 +786,17 @@ func newPlanInitCmd() *cobra.Command {
 
 type planListRow struct {
 	linear.ProjectSummary
+	Linked          bool     `json:"linked"`
 	BoundWorkspaces []string `json:"bound_workspaces,omitempty"`
 }
 
 func newPlanListCmd() *cobra.Command {
 	var accountFlag string
+	var allFlag bool
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List accessible Linear projects across connected orgs and their bound HexoKit workspaces",
+		Short: "List linked HexoKit plans (bound or carrying the `plan` label) across connected orgs",
 		Args:  usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
@@ -802,100 +808,385 @@ func newPlanListCmd() *cobra.Command {
 			if err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			var projects []linear.ProjectSummary
-			if acct != "" {
-				c, cerr := router.ClientForAccount(acct)
-				if cerr != nil {
-					return finishPlanResult(sink, asJSON, nil, cerr)
-				}
-				projects, err = c.ListProjects(cmd.Context())
-				if err != nil {
-					return finishPlanResult(sink, asJSON, nil, err)
-				}
-				store, serr := planAccountStore()
-				if serr == nil {
-					if acc, rerr := store.ResolveAccount(acct); rerr == nil && acc.Metadata.Source == linear.AccountSourceAccounts {
-						for i := range projects {
-							projects[i].OrgSlug = acc.Metadata.OrgSlug
-							projects[i].OrgName = acc.Metadata.OrgName
-						}
-					}
-				}
-			} else {
-				res, lerr := router.ListProjectsAll(cmd.Context())
-				for aKey, aErr := range res.Errors {
-					if !asJSON {
-						sink.Notef("warning: account %s failed: %v\n", aKey, aErr)
-					}
-				}
-				if lerr != nil {
-					return finishPlanResult(sink, asJSON, nil, lerr)
-				}
-				projects = res.Projects
+			projects, err := fetchPlanListProjects(cmd.Context(), router, acct, allFlag, asJSON, sink)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
 			}
-			bindings := collectWorkspaceBindings(cmd.Context())
+
+			bindings, rawRefs := collectWorkspaceBindingsWithRefs(cmd.Context())
+			labeled := make(map[string]bool, len(projects)*2)
+			seen := make(map[string]bool, len(projects)*2)
+			for _, p := range projects {
+				for _, id := range []string{p.SlugID, p.ID} {
+					if id == "" {
+						continue
+					}
+					seen[id] = true
+					if !allFlag || p.HasLabel(linear.PlanProjectLabel) {
+						labeled[id] = true
+					}
+				}
+			}
+
+			if !allFlag && len(rawRefs) > 0 {
+				projects = mergeUnlabeledBoundProjects(cmd.Context(), router, acct, projects, rawRefs, seen, asJSON, sink)
+			}
+
 			rows := make([]planListRow, 0, len(projects))
 			hasOrgCol := false
 			for _, p := range projects {
 				if p.OrgSlug != "" {
 					hasOrgCol = true
 				}
+				ws := bindings[p.SlugID]
+				if len(ws) == 0 && p.ID != "" {
+					ws = bindings[p.ID]
+				}
 				rows = append(rows, planListRow{
 					ProjectSummary:  p,
-					BoundWorkspaces: bindings[p.SlugID],
+					Linked:          p.HasLabel(linear.PlanProjectLabel) || labeled[p.SlugID] || (p.ID != "" && labeled[p.ID]),
+					BoundWorkspaces: ws,
 				})
 			}
 			if asJSON {
 				return sink.Envelope(rows, nil)
 			}
-			if len(rows) == 0 {
-				sink.Dataf("no Linear projects found\n")
-				return nil
-			}
-			tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
-			if hasOrgCol {
-				fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tWORKSPACE\tNAME")
-			} else {
-				fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
-			}
-			for _, r := range rows {
-				ws := "-"
-				if len(r.BoundWorkspaces) > 0 {
-					ws = strings.Join(r.BoundWorkspaces, ",")
-				}
-				if hasOrgCol {
-					org := r.OrgSlug
-					if org == "" {
-						org = "-"
-					}
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, ws, r.Name)
-				} else {
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
-				}
-			}
-			_ = tw.Flush()
+			renderPlanListTable(sink, rows, hasOrgCol, allFlag)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&accountFlag, "account", "", "Filter to a connected Linear org slug")
+	cmd.Flags().BoolVar(&allFlag, "all", false, "List all accessible Linear projects regardless of `plan` label")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
 	return cmd
 }
 
+func fetchPlanListProjects(
+	ctx context.Context,
+	router *linear.MultiHostCache,
+	acct string,
+	allFlag, asJSON bool,
+	sink outputSink,
+) ([]linear.ProjectSummary, error) {
+	if acct != "" {
+		c, err := router.ClientForAccount(acct)
+		if err != nil {
+			return nil, err
+		}
+		var projects []linear.ProjectSummary
+		if allFlag {
+			projects, err = c.ListProjects(ctx)
+		} else {
+			projects, err = c.ListProjectsByLabel(ctx, linear.PlanProjectLabel)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if store, serr := planAccountStore(); serr == nil {
+			if acc, rerr := store.ResolveAccount(acct); rerr == nil && acc.Metadata.Source == linear.AccountSourceAccounts {
+				for i := range projects {
+					projects[i].OrgSlug = acc.Metadata.OrgSlug
+					projects[i].OrgName = acc.Metadata.OrgName
+				}
+			}
+		}
+		return projects, nil
+	}
+
+	var (
+		res linear.ListProjectsAllResult
+		err error
+	)
+	if allFlag {
+		res, err = router.ListProjectsAll(ctx)
+	} else {
+		res, err = router.ListProjectsByLabelAll(ctx, linear.PlanProjectLabel)
+	}
+	for aKey, aErr := range res.Errors {
+		if !asJSON {
+			sink.Notef("warning: account %s failed: %v\n", aKey, aErr)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return res.Projects, nil
+}
+
+// mergeUnlabeledBoundProjects resolves locally bound projects absent from the
+// label-filtered set so bound plans remain listed in default `xk plan list`.
+func mergeUnlabeledBoundProjects(
+	ctx context.Context,
+	router *linear.MultiHostCache,
+	acct string,
+	projects []linear.ProjectSummary,
+	rawRefs map[string]string,
+	seen map[string]bool,
+	asJSON bool,
+	sink outputSink,
+) []linear.ProjectSummary {
+	var boundSlugs []string
+	for slug := range rawRefs {
+		if !seen[slug] {
+			boundSlugs = append(boundSlugs, slug)
+		}
+	}
+	if len(boundSlugs) == 0 {
+		return projects
+	}
+	sort.Strings(boundSlugs)
+	store, _ := planAccountStore()
+	added := false
+	for _, slug := range boundSlugs {
+		rawRef := rawRefs[slug]
+		parsed := linear.ParseProjectRef(rawRef)
+		if acct != "" && parsed.OrgSlug != "" && parsed.OrgSlug != acct {
+			continue
+		}
+		accountKey, ref, client, err := router.ResolveProjectClient(ctx, acct, rawRef)
+		if err != nil {
+			if !asJSON {
+				sink.Notef("warning: bound plan %s unavailable: %v\n", rawRef, err)
+			}
+			continue
+		}
+		proj, err := client.GetProject(ctx, ref.SlugID)
+		if err != nil {
+			if !asJSON {
+				sink.Notef("warning: bound plan %s unavailable: %v\n", rawRef, err)
+			}
+			continue
+		}
+		if seen[proj.SlugID] || (proj.ID != "" && seen[proj.ID]) {
+			continue
+		}
+		orgSlug, orgName := resolvePlanListOrg(accountKey, proj.URL, store)
+		projects = append(projects, linear.ProjectSummary{
+			ID:        proj.ID,
+			Name:      proj.Name,
+			SlugID:    proj.SlugID,
+			State:     proj.State,
+			URL:       proj.URL,
+			OrgSlug:   orgSlug,
+			OrgName:   orgName,
+			UpdatedAt: proj.UpdatedAt,
+		})
+		if proj.SlugID != "" {
+			seen[proj.SlugID] = true
+		}
+		if proj.ID != "" {
+			seen[proj.ID] = true
+		}
+		added = true
+	}
+	if added {
+		sort.Slice(projects, func(i, j int) bool {
+			return projects[i].UpdatedAt.After(projects[j].UpdatedAt)
+		})
+	}
+	return projects
+}
+
+func resolvePlanListOrg(accountKey, projectURL string, store *linear.AccountStore) (orgSlug, orgName string) {
+	if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+		if store != nil {
+			if acc, err := store.ResolveAccount(accountKey); err == nil {
+				return accountKey, acc.Metadata.OrgName
+			}
+		}
+		return accountKey, ""
+	}
+	return linear.ParseProjectRef(projectURL).OrgSlug, ""
+}
+
+func renderPlanListTable(sink outputSink, rows []planListRow, hasOrgCol, allFlag bool) {
+	if len(rows) == 0 {
+		if allFlag {
+			sink.Dataf("no Linear projects found\n")
+		} else {
+			sink.Dataf("no linked Linear plans found (pass --all to list all projects)\n")
+		}
+		return
+	}
+	tw := tabwriter.NewWriter(sink.data, 0, 2, 2, ' ', 0)
+	switch {
+	case hasOrgCol && allFlag:
+		fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tLINKED\tWORKSPACE\tNAME")
+	case hasOrgCol:
+		fmt.Fprintln(tw, "ORG\tSLUG\tSTATE\tWORKSPACE\tNAME")
+	case allFlag:
+		fmt.Fprintln(tw, "SLUG\tSTATE\tLINKED\tWORKSPACE\tNAME")
+	default:
+		fmt.Fprintln(tw, "SLUG\tSTATE\tWORKSPACE\tNAME")
+	}
+	for _, r := range rows {
+		ws := "-"
+		if len(r.BoundWorkspaces) > 0 {
+			ws = strings.Join(r.BoundWorkspaces, ",")
+		}
+		linkedStr := "-"
+		if r.Linked {
+			linkedStr = "yes"
+		}
+		org := cmp.Or(r.OrgSlug, "-")
+		switch {
+		case hasOrgCol && allFlag:
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, linkedStr, ws, r.Name)
+		case hasOrgCol:
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", org, r.SlugID, r.State, ws, r.Name)
+		case allFlag:
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.SlugID, r.State, linkedStr, ws, r.Name)
+		default:
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", r.SlugID, r.State, ws, r.Name)
+		}
+	}
+	_ = tw.Flush()
+}
+
 func collectWorkspaceBindings(ctx context.Context) map[string][]string {
+	bindings, _ := collectWorkspaceBindingsWithRefs(ctx)
+	return bindings
+}
+
+func collectWorkspaceBindingsWithRefs(ctx context.Context) (map[string][]string, map[string]string) {
 	out := make(map[string][]string)
+	rawRefs := make(map[string]string)
 	servers, err := planListServersFn(ctx)
 	if err != nil {
-		return out
+		return out, rawRefs
 	}
 	for _, s := range servers {
 		if raw, err := planGetBindingFn(ctx, s); err == nil && raw != "" {
 			if slug := linear.ExtractProjectSlug(raw); slug != "" {
 				out[slug] = append(out[slug], s)
+				if _, exists := rawRefs[slug]; !exists {
+					rawRefs[slug] = raw
+				}
 			}
 		}
 	}
-	return out
+	return out, rawRefs
+}
+
+// --- xk plan link / unlink ---
+
+type planLinkCLIReceipt struct {
+	SlugID  string `json:"slug_id"`
+	Name    string `json:"name"`
+	OrgSlug string `json:"org_slug,omitempty"`
+	OrgName string `json:"org_name,omitempty"`
+	Label   string `json:"label"`
+	Linked  bool   `json:"linked"`
+	Changed bool   `json:"changed"`
+	Direct  bool   `json:"direct,omitempty"`
+}
+
+func linkOrUnlinkPlanDaemonFirst(ctx context.Context, accountFlag, rawRef string, link bool) (planLinkCLIReceipt, error) {
+	parsed := linear.ParseProjectRef(rawRef)
+	if parsed.SlugID == "" {
+		return planLinkCLIReceipt{}, usageError(errors.New("project id or URL must not be empty"))
+	}
+	acct, err := validateAccountFlag(accountFlag)
+	if err != nil {
+		return planLinkCLIReceipt{}, err
+	}
+	if acct == "" && parsed.OrgSlug != "" {
+		acct = parsed.OrgSlug
+	}
+	verb := "link"
+	if !link {
+		verb = "unlink"
+	}
+	var receipt planLinkCLIReceipt
+	err = postPlanDaemon(ctx, planDaemonPath("/api/plans/"+url.PathEscape(parsed.SlugID)+"/"+verb, acct), map[string]any{}, &receipt)
+	if !errors.Is(err, errNoPlanDaemon) {
+		return receipt, err
+	}
+
+	accountKey, ref, client, err := planClientForProject(ctx, acct, rawRef)
+	if err != nil {
+		return planLinkCLIReceipt{}, err
+	}
+	var (
+		proj    linear.Project
+		changed bool
+	)
+	if link {
+		proj, changed, err = client.AddProjectLabel(ctx, ref.SlugID, linear.PlanProjectLabel, linear.PlanProjectLabelColor)
+	} else {
+		proj, changed, err = client.RemoveProjectLabel(ctx, ref.SlugID, linear.PlanProjectLabel)
+	}
+	if err != nil {
+		return planLinkCLIReceipt{}, err
+	}
+	var orgSlug, orgName string
+	if accountKey != linear.EnvAccountSlug && accountKey != linear.LegacyOAuthAccountSlug && accountKey != linear.LegacyKeyAccountSlug {
+		orgSlug = accountKey
+		if store, serr := planAccountStore(); serr == nil {
+			if acc, aerr := store.ResolveAccount(accountKey); aerr == nil {
+				orgName = acc.Metadata.OrgName
+			}
+		}
+	}
+	return planLinkCLIReceipt{
+		SlugID:  cmp.Or(proj.SlugID, ref.SlugID),
+		Name:    proj.Name,
+		OrgSlug: orgSlug,
+		OrgName: orgName,
+		Label:   linear.PlanProjectLabel,
+		Linked:  link,
+		Changed: changed,
+		Direct:  true,
+	}, nil
+}
+
+func newPlanLinkCmd() *cobra.Command {
+	return newPlanLinkMutationCmd(true)
+}
+
+func newPlanUnlinkCmd() *cobra.Command {
+	return newPlanLinkMutationCmd(false)
+}
+
+func newPlanLinkMutationCmd(link bool) *cobra.Command {
+	var accountFlag string
+	var asJSON bool
+	use := "link <project-id-or-url>"
+	short := "Attach the `plan` project label to a Linear project so it appears in HexoKit"
+	if !link {
+		use = "unlink <project-id-or-url>"
+		short = "Remove the `plan` project label from a Linear project"
+	}
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			sink := newSink(cmd)
+			receipt, err := linkOrUnlinkPlanDaemonFirst(cmd.Context(), accountFlag, args[0], link)
+			if err != nil {
+				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if asJSON {
+				return sink.Envelope(receipt, nil)
+			}
+			label := cmp.Or(receipt.Name, receipt.SlugID)
+			switch {
+			case link && receipt.Changed:
+				sink.Dataf("linked %s (%s) with label %q\n", receipt.SlugID, label, receipt.Label)
+			case link:
+				sink.Dataf("%s (%s) already carries label %q\n", receipt.SlugID, label, receipt.Label)
+			case receipt.Changed:
+				sink.Dataf("unlinked %s (%s) (removed label %q)\n", receipt.SlugID, label, receipt.Label)
+			default:
+				sink.Dataf("%s (%s) did not carry label %q\n", receipt.SlugID, label, receipt.Label)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&accountFlag, "account", "", "Target connected Linear org slug")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit JSON envelope")
+	return cmd
 }
 
 // --- xk plan bind / unbind ---
@@ -940,6 +1231,7 @@ func newPlanBindCmd() *cobra.Command {
 			bindTarget := linear.FormatBindingRef(parsed.OrgSlug, slug)
 			var orgSlug string
 
+			linearAuthed := false
 			router, rErr := planAccountRouter()
 			if rErr == nil {
 				acct, err := validateAccountFlag(accountFlag)
@@ -948,6 +1240,7 @@ func newPlanBindCmd() *cobra.Command {
 				}
 				accountKey, ref, client, err := router.ResolveProjectClient(cmd.Context(), acct, args[0])
 				if err == nil {
+					linearAuthed = true
 					p, perr := client.GetProject(cmd.Context(), ref.SlugID)
 					if perr != nil {
 						return finishPlanResult(sink, asJSON, nil, perr)
@@ -997,6 +1290,11 @@ func newPlanBindCmd() *cobra.Command {
 			}
 			if err := planSetBindingFn(cmd.Context(), server, bindTarget); err != nil {
 				return finishPlanResult(sink, asJSON, nil, err)
+			}
+			if linearAuthed {
+				if _, lerr := linkOrUnlinkPlanDaemonFirst(cmd.Context(), cmp.Or(orgSlug, accountFlag), slug, true); lerr != nil {
+					sink.Notef("note: could not apply %q label: %v\n", linear.PlanProjectLabel, lerr)
+				}
 			}
 			receipt := map[string]any{
 				"workspace":    server,

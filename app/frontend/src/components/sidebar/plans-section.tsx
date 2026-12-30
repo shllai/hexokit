@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import {
   bindPlan,
   DAEMON_SERVER,
+  unlinkPlan,
   type PlanCounts,
   type PlanRow,
   type ServerInfo,
@@ -23,6 +24,7 @@ import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { useAnchoredPopoverPos } from "./anchored-popover";
 import { CollapsiblePanel } from "./collapsible-panel";
 import {
+  CloseIcon,
   ComposeIcon,
   PlansSectionIcon,
   PlugIcon,
@@ -75,6 +77,7 @@ function PlanCardContent({
   onOpenWorkspace,
   onOpenBindPopover,
   onCreateWorkspace,
+  onUnlinkPlan,
 }: {
   plan: PlanRow;
   title: string;
@@ -86,6 +89,7 @@ function PlanCardContent({
   onOpenWorkspace?: (workspace: string) => void;
   onOpenBindPopover: () => void;
   onCreateWorkspace: () => void;
+  onUnlinkPlan: () => void;
 }) {
   const segments: string[] = isBound
     ? [`workspace: ${plan.workspaces.join(", ")}`]
@@ -174,6 +178,12 @@ function PlanCardContent({
               label="+ Create workspace"
               testid="plan-flyout-create-ws"
               onClick={onCreateWorkspace}
+            />
+            <CardActionRow
+              icon={<CloseIcon />}
+              label="Unlink plan"
+              testid="plan-flyout-unlink-action"
+              onClick={onUnlinkPlan}
             />
           </>
         )}
@@ -301,6 +311,7 @@ function PlanRowItem({
   onCloseBindPopover,
   onBindExisting,
   onCreateWorkspace,
+  onUnlinkPlan,
 }: {
   plan: PlanRow;
   isActive: boolean;
@@ -317,6 +328,7 @@ function PlanRowItem({
   onCloseBindPopover: () => void;
   onBindExisting: (plan: PlanRow, workspace: string) => void;
   onCreateWorkspace: (slug: string) => void;
+  onUnlinkPlan: (plan: PlanRow) => void;
 }) {
   const isBound = plan.workspaces.length > 0;
   const title = plan.name || plan.slug_id;
@@ -355,6 +367,10 @@ function PlanRowItem({
         onCreateWorkspace={() => {
           close();
           onCreateWorkspace(plan.slug_id);
+        }}
+        onUnlinkPlan={() => {
+          close();
+          onUnlinkPlan(plan);
         }}
       />
     ),
@@ -533,6 +549,8 @@ export function PlansSection({
 
   const [bindPopoverSlug, setBindPopoverSlug] = useState<string | null>(null);
   const [bindingSlug, setBindingSlug] = useState<string | null>(null);
+  const [unlinkingSlug, setUnlinkingSlug] = useState<string | null>(null);
+  const openLinkPlanDialog = planQueue?.openLinkPlanDialog;
 
   const totalNeedsYou = plansConfigured
     ? plans.reduce((sum, p) => sum + (!p.error && p.counts ? p.counts.needs_you : 0), 0)
@@ -580,6 +598,28 @@ export function PlansSection({
     setBindPopoverSlug(null);
   }, []);
 
+  const handleUnlinkPlan = useCallback(
+    async (plan: PlanRow) => {
+      if (unlinkingSlug !== null) return;
+      setUnlinkingSlug(plan.slug_id);
+      try {
+        await unlinkPlan(
+          plan.slug_id,
+          plan.org_slug ? { account: plan.org_slug } : undefined,
+        );
+        toast?.addToast(`Unlinked ${plan.name || plan.slug_id}`, "info");
+      } catch (err: unknown) {
+        toast?.addToast(
+          err instanceof Error && err.message ? err.message : "Failed to unlink plan",
+          "error",
+        );
+      } finally {
+        setUnlinkingSlug(null);
+      }
+    },
+    [toast, unlinkingSlug],
+  );
+
   return (
     <CollapsiblePanel
       title="Plans"
@@ -604,6 +644,23 @@ export function PlansSection({
           {plans.length > 0 ? <span className="text-xs tabular-nums">{plans.length}</span> : null}
         </span>
       }
+      headerAction={
+        plansConfigured ? (
+          <button
+            type="button"
+            data-testid="sidebar-plans-link-btn"
+            aria-label="Link Linear project"
+            title="Link Linear project…"
+            onClick={(e) => {
+              e.stopPropagation();
+              openLinkPlanDialog?.();
+            }}
+            className="rk-glint min-w-[20px] min-h-[20px] coarse:min-w-[30px] coarse:min-h-[30px] rounded border border-border text-text-secondary hover:text-text-primary hover:border-text-secondary transition-colors flex items-center justify-center cursor-pointer"
+          >
+            <PlusIcon size={11} />
+          </button>
+        ) : undefined
+      }
     >
       {!plansConfigured && (
         <div
@@ -616,9 +673,17 @@ export function PlansSection({
       {plansConfigured && plans.length === 0 && (
         <div
           data-testid="sidebar-plans-empty"
-          className="pl-5 pr-2 py-2 text-xs text-text-secondary"
+          className="pl-5 pr-2 py-2 flex items-center justify-between gap-2 text-xs text-text-secondary"
         >
-          No active plans
+          <span>No linked plans</span>
+          <button
+            type="button"
+            data-testid="sidebar-plans-empty-link-btn"
+            onClick={() => openLinkPlanDialog?.()}
+            className="shrink-0 rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[10px] font-mono text-text-primary hover:border-accent-green/60 hover:text-accent-green transition-colors cursor-pointer min-h-[22px] coarse:min-h-[32px]"
+          >
+            Link plan…
+          </button>
         </div>
       )}
       {plans.length > 0 && (
@@ -645,6 +710,7 @@ export function PlansSection({
                 onCloseBindPopover={handleCloseBindPopover}
                 onBindExisting={(p, ws) => void handleBindExisting(p, ws)}
                 onCreateWorkspace={handleCreateWorkspace}
+                onUnlinkPlan={(p) => void handleUnlinkPlan(p)}
               />
             );
           })}
