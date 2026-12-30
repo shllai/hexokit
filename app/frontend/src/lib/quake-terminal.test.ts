@@ -152,6 +152,24 @@ describe("OperatorChatContext & formatPlanContextMessage", () => {
       "agent",
       { append: true },
     );
+
+    mockSend.mockClear();
+    setOperatorChatContext({ kind: "workspace", server: "beta" });
+    await sendOperatorMessage("rk-daemon", target, "check workspace status");
+    expect(mockSend).toHaveBeenCalledWith(
+      "rk-daemon",
+      "@9",
+      "[workspace: beta]\n\ncheck workspace status",
+      "submit",
+      "agent",
+      { append: true },
+    );
+
+    // Dismissing hides the workspace context; switching to a different workspace resets dismissal.
+    dismissOperatorChatChip();
+    expect(getActiveOperatorChatContext()).toBeNull();
+    setOperatorChatContext({ kind: "workspace", server: "alpha" });
+    expect(getActiveOperatorChatContext()).toEqual({ kind: "workspace", server: "alpha" });
   });
 });
 

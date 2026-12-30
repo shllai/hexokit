@@ -62,6 +62,7 @@ export type TerminalSearch = {
   panel?: "web" | "code";
   layout?: string;
   from?: string;
+  workspace?: string;
   pop?: string;
   tab?: "terminal" | "tasks" | "activity" | "cron";
   settings?: string;
@@ -81,6 +82,9 @@ export function validateTerminalSearch(
   }
   if (typeof search.from === "string" && search.from.length > 0) {
     out.from = search.from;
+  }
+  if (typeof search.workspace === "string" && search.workspace.length > 0) {
+    out.workspace = search.workspace;
   }
   if (typeof search.pop === "string" && search.pop.length > 0) {
     out.pop = search.pop;

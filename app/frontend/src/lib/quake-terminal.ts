@@ -596,6 +596,7 @@ export function takeQuakeRestoreOrigin(): HTMLElement | null {
 
 export type OperatorChatContext =
   | { kind: "window"; server: string; windowId: string; name: string | null }
+  | { kind: "workspace"; server: string }
   | { kind: "plan"; slugId: string; name: string; workspace: string | null };
 
 export type OperatorChatSubject = {
@@ -633,6 +634,9 @@ function sameChatContextIdentity(
   if (prev === null || next === null) return prev === next;
   if (prev.kind === "window" && next.kind === "window") {
     return prev.server === next.server && prev.windowId === next.windowId;
+  }
+  if (prev.kind === "workspace" && next.kind === "workspace") {
+    return prev.server === next.server;
   }
   if (prev.kind === "plan" && next.kind === "plan") {
     return prev.slugId === next.slugId;
@@ -708,6 +712,14 @@ export function useOperatorChatChip(): OperatorChatChipState {
     }),
     [context, dismissed],
   );
+}
+
+/** Format a message with the structured workspace context envelope. */
+export function formatWorkspaceContextMessage(
+  ctx: Extract<OperatorChatContext, { kind: "workspace" }>,
+  text: string,
+): string {
+  return `[workspace: ${ctx.server}]\n\n${text}`;
 }
 
 /** Format a message with the structured plan context envelope. */
@@ -817,6 +829,15 @@ export async function sendOperatorMessage(
       (server === DAEMON_SERVER || activeCtx.server === server)
     ) {
       await sendOperatorRequest(activeCtx.server, activeCtx.windowId, "user-message", value);
+    } else if (activeCtx?.kind === "workspace") {
+      await sendToWindow(
+        server,
+        target.window.windowId,
+        formatWorkspaceContextMessage(activeCtx, value),
+        "submit",
+        "agent",
+        { append: true },
+      );
     } else if (activeCtx?.kind === "plan") {
       await sendToWindow(
         server,

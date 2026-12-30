@@ -1731,6 +1731,28 @@ function AppShell() {
 
   const operatorRoute = !popoutPosture && windowParam != null && currentWindow?.role === "operator";
   const operatorPage = isMobile && operatorRoute;
+  // Workspace targeted when opening the Host Operator from a user workspace's
+  // pinned Operator row (`/rk-daemon/@N?workspace=<ws>`). Resolved immediately
+  // from search params before `currentWindow` arrives so reload/reconnect keeps
+  // the workspace active in WORK without flickering to `rk-daemon`, and drops
+  // to null if the resolved window turns out not to be an operator window.
+  const routeOperatorWorkspace =
+    !popoutPosture &&
+    server === DAEMON_SERVER &&
+    windowParam != null &&
+    typeof search.workspace === "string" &&
+    search.workspace.length > 0 &&
+    search.workspace !== DAEMON_SERVER
+      ? search.workspace
+      : null;
+  const operatorWorkspace =
+    routeOperatorWorkspace !== null && (!currentWindow || currentWindow.role === "operator")
+      ? routeOperatorWorkspace
+      : null;
+  const operatorScopeServer = operatorWorkspace ?? server;
+  const operatorScopeSessions = operatorWorkspace
+    ? (ctx.sessionsByServer.get(operatorWorkspace) ?? NO_SESSIONS)
+    : sessions;
 
   // Cron push links and desktop bookmarks carry the mobile route's tab param.
   // Wait for the window's role before handing that segment to the drawer.
@@ -1972,6 +1994,7 @@ function AppShell() {
         search: (previous) => ({
           ...validateAppLayoutSearch(previous),
           ...(previous.pop !== undefined ? { pop: previous.pop } : {}),
+          ...(previous.workspace !== undefined ? { workspace: previous.workspace } : {}),
         }),
         hash: true,
         replace: true,
@@ -2000,10 +2023,11 @@ function AppShell() {
 
   // Client-side workspace MRU for post-kill / external-exit fallback.
   useEffect(() => {
-    if (server && servers.some((s) => s.name === server)) {
-      recordRecentServer(server);
+    const trackedServer = operatorWorkspace ?? server;
+    if (trackedServer && servers.some((s) => s.name === trackedServer)) {
+      recordRecentServer(trackedServer);
     }
-  }, [server, servers]);
+  }, [operatorWorkspace, server, servers]);
 
   // The code TILE's window: the bare `code` leaf resolves to the route
   // window; a foreign `@N/code` leaf's tile reads and writes its HOME
@@ -7676,6 +7700,7 @@ function AppShell() {
       statusBarExpanded={statusBarExpanded}
       onToggleStatusBar={() => setStatusBarExpanded(!statusBarExpanded)}
       currentServer={serverView === "not-found" ? null : server || null}
+      activeOperatorWorkspace={serverView === "not-found" ? null : operatorWorkspace}
       currentSession={sessionName ?? null}
       currentWindowId={windowParam ?? null}
       isConnected={dotConnected}
@@ -7869,6 +7894,38 @@ function AppShell() {
                   <kbd className="text-xs text-text-muted coarse:hidden" aria-hidden="true">esc</kbd>
                 </div>
               )}
+            </div>
+          )}
+          {operatorWorkspace && (
+            <div
+              data-testid="operator-workspace-banner"
+              className="flex items-center justify-between gap-2 border-b border-border bg-bg-chrome/60 px-3 py-1 font-mono text-xs shrink-0"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-text-secondary" aria-hidden="true">
+                  <HeadsetIcon size={13} />
+                </span>
+                <span className="font-semibold text-text-primary shrink-0">Host Operator</span>
+                <span className="text-text-secondary shrink-0">·</span>
+                <span
+                  data-testid="operator-workspace-name"
+                  className="truncate rounded border border-border bg-bg-inset px-1.5 py-0.5 text-[11px] text-text-primary"
+                >
+                  workspace: {operatorWorkspace}
+                </span>
+                <span className="hidden sm:inline text-[11px] text-text-secondary shrink-0">
+                  ({DAEMON_SERVER})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigate({ to: "/$server", params: { server: operatorWorkspace } });
+                }}
+                className="shrink-0 text-[11px] text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+              >
+                Open workspace →
+              </button>
             </div>
           )}
           {operatorPage && <TerminalActivityTabs clearTongue />}
@@ -8185,15 +8242,37 @@ function AppShell() {
               unmounted, above). Activity pins the stale banner above its
               body. */}
           {tasksTabActive && (
-            <WatchedTasks server={server} sessions={sessions} onNavigate={navigateToWindow} />
+            <WatchedTasks
+              server={operatorScopeServer}
+              sessions={operatorScopeSessions}
+              sessionsByServer={ctx.sessionsByServer}
+              hasHostOperator={hasOperatorWindow}
+              onNavigate={(targetWindowId, rowServer) => {
+                const destServer = rowServer ?? operatorScopeServer;
+                if (destServer === server) {
+                  navigateToWindow(targetWindowId);
+                } else {
+                  void navigate({
+                    to: "/$server/$window",
+                    params: { server: destServer, window: targetWindowId },
+                    search: {},
+                  });
+                }
+              }}
+            />
           )}
           {activityTabActive && (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-              <CronStaleBanner server={server} />
-              <OperatorActivity server={server} />
+              <CronStaleBanner server={operatorScopeServer} />
+              <OperatorActivity server={operatorScopeServer} />
             </div>
           )}
-          {cronTabActive && <CronConsole server={server} />}
+          {cronTabActive && (
+            <CronConsole
+              server={operatorScopeServer}
+              defaultCreateServer={operatorWorkspace ?? undefined}
+            />
+          )}
         </div>
       </main>
 

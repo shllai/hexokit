@@ -12,7 +12,7 @@ import { ChromeProvider } from "@/contexts/chrome-context";
 import { ToastProvider } from "@/components/toast";
 import { useWindowStore } from "@/store/window-store";
 import { useSelectionStore } from "@/store/selection-store";
-import { getAllServerColors, setServerColor, getAllServerFlairs, setServerFlair, setServerProtected, setServerAgentPreset, setWindowAgentPreset, getGigPresets, moveWindowToSession, moveWindowsBefore, DAEMON_SERVER } from "@/api/client";
+import { getAllServerColors, setServerColor, getAllServerFlairs, setServerFlair, setServerProtected, setServerAgentPreset, setWindowAgentPreset, getGigPresets, moveWindowToSession, moveWindowsBefore, startOperator, ApiError, DAEMON_SERVER } from "@/api/client";
 import { resetAgentPresetCache } from "@/lib/agent-presets";
 import { stubMatchMedia } from "@/test-utils/match-media";
 import { FLYOUT_OPEN_DELAY_MS, resetFlyoutWarmState } from "./row-flyout-card";
@@ -83,6 +83,7 @@ vi.mock("@/api/client", async (importOriginal) => {
     getRiffPresets: vi.fn().mockRejectedValue(new Error("no repo list")),
     moveWindowToSession: vi.fn().mockResolvedValue({ ok: true }),
     moveWindowsBefore: vi.fn().mockResolvedValue({ ok: true }),
+    startOperator: vi.fn().mockResolvedValue({ windowId: "@9", server: "rk-daemon" }),
   };
 });
 
@@ -172,6 +173,7 @@ type RenderOpts = {
   onToggleSplitTab?: (server: string, windowId: string) => void;
   onSplitSelection?: (server: string, keys: string[]) => void;
   attachServer?: (name: string) => void;
+  activeOperatorWorkspace?: string | null;
 };
 
 /** Mounts BoardPage's registration seam inside the provider (260720-zx4i). */
@@ -215,6 +217,7 @@ function sidebarTree(opts: RenderOpts = {}) {
                   <ChromeProvider>
                       <Sidebar
                         currentServer={currentServer}
+                        activeOperatorWorkspace={opts.activeOperatorWorkspace ?? null}
                         currentSession={opts.currentSession !== undefined ? opts.currentSession : currentServer ? "main" : null}
                         currentWindowId={opts.currentWindowId !== undefined ? opts.currentWindowId : currentServer ? "@0" : null}
                         isConnected={opts.isConnected ?? false}
@@ -1187,16 +1190,18 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
     renderTree();
     const tabbable = visibleRows().filter((r) => r.getAttribute("tabindex") === "0");
     expect(tabbable.length).toBe(1);
-    // First visible row is the "main" session header.
-    expect(rowKey(tabbable[0])).toBe("primary:main");
+    // First visible row is the pinned Operator row above session groups.
+    expect(rowKey(tabbable[0])).toBe("primary:operator");
   });
 
   it("ArrowDown/ArrowUp move the roving tab stop and stop at the ends (no wrap)", () => {
     renderTree();
     const t = tree();
-    // Order: main (session) → @0 → @1 → other (session) → @2
-    expect(rovingKeyNow()).toBe("primary:main");
+    // Order: operator → main (session) → @0 → @1 → other (session) → @2
+    expect(rovingKeyNow()).toBe("primary:operator");
 
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
+    expect(rovingKeyNow()).toBe("primary:main");
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
     expect(rovingKeyNow()).toBe("primary:@0");
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
@@ -1206,11 +1211,13 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
     act(() => { fireEvent.keyDown(t, { key: "ArrowUp" }); });
     expect(rovingKeyNow()).toBe("primary:@0");
 
-    // Up at... walk to the very top and assert it stops (no wrap to the bottom).
+    // Up to the very top and assert it stops (no wrap to the bottom).
     act(() => { fireEvent.keyDown(t, { key: "ArrowUp" }); }); // → main
     expect(rovingKeyNow()).toBe("primary:main");
+    act(() => { fireEvent.keyDown(t, { key: "ArrowUp" }); }); // → operator
+    expect(rovingKeyNow()).toBe("primary:operator");
     act(() => { fireEvent.keyDown(t, { key: "ArrowUp" }); }); // stop
-    expect(rovingKeyNow()).toBe("primary:main");
+    expect(rovingKeyNow()).toBe("primary:operator");
   });
 
   it("Home/End jump to the first/last visible row", () => {
@@ -1219,12 +1226,15 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
     act(() => { fireEvent.keyDown(t, { key: "End" }); });
     expect(rovingKeyNow()).toBe("primary:@2"); // last visible row (other's only window)
     act(() => { fireEvent.keyDown(t, { key: "Home" }); });
-    expect(rovingKeyNow()).toBe("primary:main");
+    expect(rovingKeyNow()).toBe("primary:operator");
   });
 
   it("ArrowRight expands a collapsed session, then descends to its first window", () => {
     renderTree();
     const t = tree();
+    // Move roving onto the "main" session row.
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
+    expect(rovingKeyNow()).toBe("primary:main");
     // Collapse "main" first via its chevron so we can re-expand by keyboard.
     const mainChevron = screen.getByRole("button", { name: /Collapse main/ });
     act(() => { fireEvent.click(mainChevron); });
@@ -1247,7 +1257,8 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
   it("ArrowLeft collapses an expanded session and moves a window to its parent", () => {
     renderTree();
     const t = tree();
-    // Move roving to @0 then ArrowLeft → parent session "main".
+    // Move roving to @0 (operator → main → @0) then ArrowLeft → parent session "main".
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // main
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // @0
     expect(rovingKeyNow()).toBe("primary:@0");
     act(() => { fireEvent.keyDown(t, { key: "ArrowLeft" }); }); // → parent main
@@ -1262,6 +1273,7 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
   it("Enter on a window row activates onSelectWindow with (server, session, windowId)", () => {
     renderTree();
     const t = tree();
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // → main
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // → @0
     act(() => { fireEvent.keyDown(t, { key: "Enter" }); });
     expect(onSelectWindow).toHaveBeenCalledWith("primary", "main", "@0");
@@ -1270,6 +1282,7 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
   it("Space on a window row also activates it", () => {
     renderTree();
     const t = tree();
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // → main
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // → @0
     act(() => { fireEvent.keyDown(t, { key: " " }); });
     expect(onSelectWindow).toHaveBeenCalledWith("primary", "main", "@0");
@@ -1293,6 +1306,7 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
   it("moves document.activeElement onto the roving row after an arrow keypress", () => {
     renderTree();
     const t = tree();
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // → main
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // → @0
     expect(rovingKeyNow()).toBe("primary:@0");
     const focused = document.activeElement as HTMLElement | null;
@@ -1308,9 +1322,9 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
   // It must NOT change the roving row and must NOT pull focus into the tree.
   it("a passive SSE tick (changed sessions Map, no keypress) does not change roving or steal focus", () => {
     const { rerender } = renderTree();
-    // Initial roving row is the first visible row ("main"); no keypress yet, so
+    // Initial roving row is the first visible row (pinned operator); no keypress yet, so
     // focus is NOT in the tree.
-    expect(rovingKeyNow()).toBe("primary:main");
+    expect(rovingKeyNow()).toBe("primary:operator");
     expect(tree().contains(document.activeElement)).toBe(false);
 
     // Simulate a passive SSE tick: a NEW sessions Map + new window objects (the
@@ -1323,7 +1337,7 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
     act(() => { rerender(treeUI(ticked)); });
 
     // Roving row + the single tabIndex=0 row are unchanged.
-    expect(rovingKeyNow()).toBe("primary:main");
+    expect(rovingKeyNow()).toBe("primary:operator");
     expect(visibleRows().filter((r) => r.getAttribute("tabindex") === "0").length).toBe(1);
     // Focus was NOT pulled into the tree by the passive tick.
     expect(tree().contains(document.activeElement)).toBe(false);
@@ -1360,7 +1374,8 @@ describe("Sidebar — tree ARIA + roving keyboard navigation (wt1v)", () => {
     const ghostRow = visibleRows().find((r) => rowKey(r) === ghostKey);
     expect(ghostRow, "ghost window row should be rendered").toBeTruthy();
 
-    // Walk roving onto the ghost row: main → @0 → @1 → ghost.
+    // Walk roving onto the ghost row: operator → main → @0 → @1 → ghost.
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // main
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // @0
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // @1
     act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); }); // ghost
@@ -3317,12 +3332,12 @@ describe("Sidebar — desktop selected-row autoscroll (nris)", () => {
     // Scroll-only: focus stays outside the tree (no focus() call)...
     expect(screen.getByRole("tree").contains(document.activeElement)).toBe(false);
     // ...and the roving tab stop is untouched (still the first visible row —
-    // the "main" session header — NOT the selected window row).
+    // the pinned Operator row — NOT the selected window row).
     const tabbable = Array.from(
       screen.getByRole("tree").querySelectorAll('[role="treeitem"][tabindex="0"]'),
     );
     expect(tabbable).toHaveLength(1);
-    expect(tabbable[0].getAttribute("data-session-row")).toBe("primary:main");
+    expect(tabbable[0].getAttribute("data-row-key")).toBe("primary:operator");
   });
 
   it("scrolls once per selection change and never again on passive SSE ticks", () => {
@@ -3464,8 +3479,9 @@ describe("Sidebar — desktop selected-row autoscroll (nris)", () => {
   it("keyboard ArrowLeft on the current session's row folds it (rides toggleSession)", () => {
     render(scrollTreeUI(TWO_SESSION_SCROLL, "@0"));
     const t = screen.getByRole("tree");
-    // Roving starts on the first visible row — the "main" session header —
-    // and ArrowLeft on an expanded session row collapses it.
+    // Move from the pinned Operator row onto the "main" session header, then
+    // ArrowLeft collapses it.
+    act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
     act(() => { fireEvent.keyDown(t, { key: "ArrowLeft" }); });
     expect(screen.getByRole("button", { name: /Expand main/ })).toHaveAttribute(
       "aria-expanded",
@@ -3528,8 +3544,8 @@ describe("Sidebar — desktop selected-row autoscroll (nris)", () => {
     // identity slice (not the DOM), so activation proves the visible-row slice
     // recomputed with the current session — not just the painted rows.
     const t = screen.getByRole("tree");
-    // Order: main (session) → @0 → @1 → other (session) → @5.
-    for (let i = 0; i < 4; i++) act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
+    // Order: operator → main (session) → @0 → @1 → other (session) → @5.
+    for (let i = 0; i < 5; i++) act(() => { fireEvent.keyDown(t, { key: "ArrowDown" }); });
     act(() => { fireEvent.keyDown(t, { key: "Enter" }); });
     expect(onSelectWindow).toHaveBeenCalledWith("primary", "other", "@5");
   });
@@ -3551,19 +3567,34 @@ describe("Sidebar — desktop selected-row autoscroll (nris)", () => {
   });
 });
 
-describe("Sidebar — retired per-workspace operator pinned rows and hidden sessions", () => {
-  const OPERATOR_SESSIONS: ProjectSession[] = [
+describe("Sidebar — restored pinned Operator tab and hidden daemon sessions (SHL-180)", () => {
+  const DAEMON_OP_SESSIONS: ProjectSession[] = [
     {
-      name: "main",
+      name: "_rk-operator",
+      hidden: true,
       windows: [
-        { index: 0, windowId: "@0", name: "shell", worktreePath: "~/a", activity: "idle", isActiveWindow: true, activityTimestamp: 0 },
-        { index: 1, windowId: "@1", name: "operator", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0, role: "operator" },
-        { index: 2, windowId: "@2", name: "logs", worktreePath: "~/a", activity: "idle", isActiveWindow: false, activityTimestamp: 0 },
+        {
+          index: 0,
+          windowId: "@9",
+          name: "operator",
+          worktreePath: "~/host",
+          activity: "active",
+          agentState: "active",
+          isActiveWindow: true,
+          activityTimestamp: 0,
+          role: "operator",
+        },
+      ],
+    },
+    {
+      name: "rk-jobs",
+      windows: [
+        { index: 0, windowId: "@7", name: "jobs", worktreePath: "~/host", activity: "idle", isActiveWindow: false, activityTimestamp: 0 },
       ],
     },
   ];
 
-  const HIDDEN_SESSIONS: ProjectSession[] = [
+  const WORKSPACE_SESSIONS: ProjectSession[] = [
     {
       name: "work",
       windows: [
@@ -3580,40 +3611,232 @@ describe("Sidebar — retired per-workspace operator pinned rows and hidden sess
     },
   ];
 
-  it("does not pin role=operator windows above session groups and keeps no placeholder or note pulse", () => {
+  it("pins one compact non-draggable Operator row above sessions for every expanded user workspace, keeps it when empty, and excludes rk-daemon and FleetStrip", () => {
+    localStorage.setItem("hexokit-panel-sessions-alpha", "true");
+    localStorage.setItem("hexokit-panel-sessions-beta", "true");
+    localStorage.setItem(`hexokit-panel-sessions-${DAEMON_SERVER}`, "true");
+
     renderSidebar({
-      currentServer: "primary",
+      servers: [
+        { name: "alpha", sessionCount: 1 },
+        { name: "beta", sessionCount: 0 },
+        { name: DAEMON_SERVER, sessionCount: 1, protected: true },
+      ],
+      currentServer: "alpha",
+      currentSession: "work",
+      currentWindowId: "@0",
       sessionsByServer: new Map([
-        ["primary", OPERATOR_SESSIONS],
-        ["alpha", []],
+        ["alpha", WORKSPACE_SESSIONS],
         ["beta", []],
+        [DAEMON_SERVER, DAEMON_OP_SESSIONS],
       ]),
     });
 
+    // FleetStrip stays retired.
     expect(screen.queryByTestId("fleet-strip")).toBeNull();
-    expect(screen.queryByTestId("operator-placeholder-row")).toBeNull();
-    expect(screen.queryByTestId("operator-note-pulse")).toBeNull();
+    // Hidden _rk-operator sessions are never rendered as WORK session groups.
+    expect(document.querySelector('[data-session-group="_rk-operator"]')).toBeNull();
 
-    const sessionGroup = document.querySelector('[data-session-group="main"]')!;
-    const inGroup = Array.from(sessionGroup.querySelectorAll("[data-row-key]")).map((el) =>
-      el.getAttribute("data-row-key"),
-    );
-    expect(inGroup).toEqual(["primary:@0", "primary:@1", "primary:@2"]);
+    // User workspaces each render exactly one pinned Operator row above their groups.
+    const alphaGroup = document.querySelector<HTMLElement>('[data-server-group="alpha"]')!;
+    const betaGroup = document.querySelector<HTMLElement>('[data-server-group="beta"]')!;
+    const daemonGroup = document.querySelector<HTMLElement>(`[data-server-group="${DAEMON_SERVER}"]`)!;
+
+    const alphaOp = within(alphaGroup).getByTestId("operator-pinned-row");
+    const betaOp = within(betaGroup).getByTestId("operator-pinned-row");
+    expect(within(daemonGroup).queryByTestId("operator-pinned-row")).toBeNull();
+    expect(within(daemonGroup).queryByTestId("operator-placeholder-row")).toBeNull();
+
+    expect(alphaOp).toHaveAttribute("draggable", "false");
+    expect(betaOp).toHaveAttribute("draggable", "false");
+    expect(within(alphaOp).getByTestId("operator-headset-icon")).toBeInTheDocument();
+    expect(within(betaOp).getByTestId("operator-headset-icon")).toBeInTheDocument();
+
+    // Pinned row renders BEFORE the first session group.
+    const workGroup = within(alphaGroup).getByText("work");
+    expect(
+      alphaOp.compareDocumentPosition(workGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Respects collapse and expand.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse beta groups" }));
+    expect(within(betaGroup).queryByTestId("operator-pinned-row")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand beta groups" }));
+    expect(within(betaGroup).getByTestId("operator-pinned-row")).toBeInTheDocument();
   });
 
-  it("filters hidden _rk-operator sessions from WORK while keeping visible sessions", () => {
-    renderSidebar({
-      currentServer: "primary",
+  it("activates the singleton Host Operator scoped to the clicked workspace and marks selection only on that workspace", () => {
+    localStorage.setItem("hexokit-panel-sessions-alpha", "true");
+    localStorage.setItem("hexokit-panel-sessions-beta", "true");
+
+    const sharedOpts = {
+      servers: [
+        { name: "alpha", sessionCount: 1 },
+        { name: "beta", sessionCount: 0 },
+        { name: DAEMON_SERVER, sessionCount: 1, protected: true },
+      ],
       sessionsByServer: new Map([
-        ["primary", HIDDEN_SESSIONS],
-        ["alpha", []],
+        ["alpha", WORKSPACE_SESSIONS],
         ["beta", []],
+        [DAEMON_SERVER, DAEMON_OP_SESSIONS],
+      ]),
+    };
+
+    const { rerender } = render(
+      sidebarTree({
+        ...sharedOpts,
+        currentServer: "alpha",
+        currentSession: "work",
+        currentWindowId: "@0",
+      }),
+    );
+
+    const betaOp = document.querySelector<HTMLElement>('[data-operator-workspace="beta"]')!;
+    fireEvent.click(betaOp);
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: DAEMON_SERVER, window: "@9" },
+      search: { workspace: "beta" },
+    });
+
+    // When activeOperatorWorkspace === "beta", ONLY beta's Operator row is selected.
+    rerender(
+      sidebarTree({
+        ...sharedOpts,
+        currentServer: DAEMON_SERVER,
+        activeOperatorWorkspace: "beta",
+        currentSession: "_rk-operator",
+        currentWindowId: "@9",
+      }),
+    );
+
+    const alphaOpAfter = document.querySelector<HTMLElement>('[data-operator-workspace="alpha"]')!;
+    const betaOpAfter = document.querySelector<HTMLElement>('[data-operator-workspace="beta"]')!;
+    expect(betaOpAfter).toHaveAttribute("aria-selected", "true");
+    expect(betaOpAfter).toHaveAttribute("aria-current", "page");
+    expect(alphaOpAfter).toHaveAttribute("aria-selected", "false");
+    expect(alphaOpAfter).not.toHaveAttribute("aria-current");
+  });
+
+  it("offers a Start placeholder when the Host Operator is stopped, guards repeated clicks against duplicates, and handles 409 operator_exists", async () => {
+    localStorage.setItem("hexokit-panel-sessions-alpha", "true");
+    localStorage.setItem("hexokit-panel-sessions-beta", "true");
+
+    let resolveStart!: (value: { windowId: string; server: string }) => void;
+    const startMock = vi.mocked(startOperator);
+    startMock.mockReset();
+    startMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStart = resolve; }),
+    );
+
+    renderSidebar({
+      servers: [
+        { name: "alpha", sessionCount: 1 },
+        { name: "beta", sessionCount: 0 },
+        { name: DAEMON_SERVER, sessionCount: 0, protected: true },
+      ],
+      currentServer: "alpha",
+      currentSession: "work",
+      currentWindowId: "@0",
+      sessionsByServer: new Map([
+        ["alpha", WORKSPACE_SESSIONS],
+        ["beta", []],
+        [DAEMON_SERVER, []],
       ]),
     });
 
-    expect(document.querySelector('[data-session-group="_rk-operator"]')).toBeNull();
-    expect(document.querySelector('[data-session-group="work"]')).not.toBeNull();
-    expect(document.querySelector('[role="tree"] [data-row-key="primary:@1"]')).toBeNull();
+    const alphaPlaceholder = document.querySelector<HTMLElement>(
+      '[data-server-group="alpha"] [data-testid="operator-placeholder-row"]',
+    )!;
+    const betaPlaceholder = document.querySelector<HTMLElement>(
+      '[data-server-group="beta"] [data-testid="operator-placeholder-row"]',
+    )!;
+    expect(alphaPlaceholder).toHaveTextContent("Start");
+    expect(betaPlaceholder).toHaveTextContent("Start");
+
+    // First click on beta starts once (without leaking alpha's viewed window).
+    fireEvent.click(betaPlaceholder);
+    // Repeated click while in flight must NOT spawn a duplicate POST.
+    fireEvent.click(betaPlaceholder);
+    expect(startMock).toHaveBeenCalledTimes(1);
+    expect(startMock).toHaveBeenCalledWith("beta", undefined);
+    expect(betaPlaceholder).toHaveTextContent("starting…");
+
+    // Resolve start -> navigates to rk-daemon operator tab scoped to beta.
+    await act(async () => {
+      resolveStart({ windowId: "@9", server: DAEMON_SERVER });
+    });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: DAEMON_SERVER, window: "@9" },
+      search: { workspace: "beta" },
+    });
+
+    // Test 409 operator_exists path on a fresh render.
+    cleanup();
+    mockNavigate.mockClear();
+    startMock.mockReset();
+    startMock.mockRejectedValueOnce(
+      new ApiError("operator already present", 409, "operator_exists", "@11"),
+    );
+
+    renderSidebar({
+      servers: [
+        { name: "alpha", sessionCount: 1 },
+        { name: DAEMON_SERVER, sessionCount: 0, protected: true },
+      ],
+      currentServer: "alpha",
+      currentSession: "work",
+      currentWindowId: "@0",
+      sessionsByServer: new Map([
+        ["alpha", WORKSPACE_SESSIONS],
+        [DAEMON_SERVER, []],
+      ]),
+    });
+
+    const alphaAgain = document.querySelector<HTMLElement>(
+      '[data-server-group="alpha"] [data-testid="operator-placeholder-row"]',
+    )!;
+    await act(async () => {
+      fireEvent.click(alphaAgain);
+    });
+    expect(startMock).toHaveBeenCalledWith("alpha", "@0");
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: DAEMON_SERVER, window: "@11" },
+      search: { workspace: "alpha" },
+    });
+  });
+
+  it("supports keyboard Enter activation on the pinned Operator row and no-ops ArrowLeft/ArrowRight", () => {
+    renderSidebar({
+      servers: [
+        { name: "alpha", sessionCount: 1 },
+        { name: DAEMON_SERVER, sessionCount: 1, protected: true },
+      ],
+      currentServer: "alpha",
+      currentSession: "work",
+      currentWindowId: "@0",
+      sessionsByServer: new Map([
+        ["alpha", WORKSPACE_SESSIONS],
+        [DAEMON_SERVER, DAEMON_OP_SESSIONS],
+      ]),
+    });
+
+    const t = screen.getByRole("tree");
+    const opRow = screen.getByTestId("operator-pinned-row");
+    expect(opRow).toHaveAttribute("tabindex", "0");
+
+    act(() => { fireEvent.keyDown(t, { key: "ArrowLeft" }); });
+    act(() => { fireEvent.keyDown(t, { key: "ArrowRight" }); });
+    expect(opRow).toHaveAttribute("tabindex", "0");
+
+    act(() => { fireEvent.keyDown(t, { key: "Enter" }); });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/$server/$window",
+      params: { server: DAEMON_SERVER, window: "@9" },
+      search: { workspace: "alpha" },
+    });
   });
 });
 
@@ -3849,8 +4072,9 @@ describe("Sidebar — the open tab seeds the selection", () => {
     renderSidebar({ sessionsByServer: SESSIONS });
 
     const tree = screen.getByRole("tree");
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); });
-    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); });
+    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); }); // → main
+    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); }); // → @0
+    act(() => { fireEvent.keyDown(tree, { key: "ArrowDown" }); }); // → @1
     expect(
       document.querySelector('[role="tree"] [data-row-key="primary:@1"]'),
     ).toHaveAttribute("tabindex", "0");

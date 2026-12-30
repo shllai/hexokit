@@ -692,6 +692,15 @@ export function QuakeTerminal() {
     routeServer === DAEMON_SERVER &&
     target !== undefined &&
     routeWindow === target.window.windowId;
+  const operatorWorkspace =
+    onTerminalRoute &&
+    routeServer === DAEMON_SERVER &&
+    typeof search.workspace === "string" &&
+    search.workspace.length > 0 &&
+    search.workspace !== DAEMON_SERVER &&
+    (target === undefined || routeWindow === target.window.windowId)
+      ? search.workspace
+      : null;
   const fromOrigin = useMemo(() => {
     if (!onOperatorRoute) return null;
     return resolveFromOrigin(
@@ -721,20 +730,43 @@ export function QuakeTerminal() {
   }, [subjectWindowId, subjectServer, onOperatorRoute, fromOrigin, sessionsByServer]);
   useEffect(() => {
     if (onPlanRoute && !onTerminalRoute) return;
+    if (operatorWorkspace !== null) {
+      if (fromOrigin && fromOrigin.server === operatorWorkspace) {
+        setOperatorChatContext({
+          kind: "window",
+          server: fromOrigin.server,
+          windowId: fromOrigin.window.windowId,
+          name: fromOrigin.window.name,
+        });
+      } else {
+        setOperatorChatContext({ kind: "workspace", server: operatorWorkspace });
+      }
+      return;
+    }
     setOperatorChatContext(
       subjectWindowId && subjectServer
         ? { kind: "window", server: subjectServer, windowId: subjectWindowId, name: subjectName }
         : null,
     );
-  }, [onPlanRoute, onTerminalRoute, subjectServer, subjectWindowId, subjectName]);
+  }, [
+    onPlanRoute,
+    onTerminalRoute,
+    operatorWorkspace,
+    fromOrigin,
+    subjectServer,
+    subjectWindowId,
+    subjectName,
+  ]);
 
   const { context: chatContext } = useOperatorChatContext();
   const scopeWorkspace =
     routeServer && routeServer !== DAEMON_SERVER
       ? routeServer
-      : onPlanRoute && chatContext?.kind === "plan" && chatContext.workspace
-        ? chatContext.workspace
-        : null;
+      : operatorWorkspace
+        ? operatorWorkspace
+        : onPlanRoute && chatContext?.kind === "plan" && chatContext.workspace
+          ? chatContext.workspace
+          : null;
   useEffect(() => {
     setUserScopeChoice(null);
   }, [scopeWorkspace]);
