@@ -50,6 +50,17 @@ fi
 
 pnpm install --frozen-lockfile
 pnpm run compile
-pnpm exec electron-builder "$PLATFORM_FLAG" --publish never --config.extraMetadata.version="$VERSION"
+
+BUILDER_ARGS=("$PLATFORM_FLAG" --publish never "--config.extraMetadata.version=$VERSION")
+CSC_LINK_VAL="${CSC_LINK:-}"
+if [ "$TARGET" = "mac" ] && [ -z "${CSC_LINK_VAL//[[:space:]]/}" ]; then
+  # Local macOS builds without CSC_LINK default to deterministic ad-hoc signing
+  # (via after-pack.js) instead of auto-discovering personal Keychain certs or
+  # attempting Apple notarization.
+  export CSC_IDENTITY_AUTO_DISCOVERY="${CSC_IDENTITY_AUTO_DISCOVERY:-false}"
+  BUILDER_ARGS+=(--config.mac.notarize=false)
+fi
+
+pnpm exec electron-builder "${BUILDER_ARGS[@]}"
 
 echo "Built $TARGET packages (version $VERSION) in app/desktop/release/"

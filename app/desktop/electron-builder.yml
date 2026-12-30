@@ -21,11 +21,17 @@ mac:
       arch:
         - arm64
         - x64
-  # Ad-hoc signing only — no Developer ID, no notarization (accepted Gatekeeper
-  # "Open Anyway" friction). identity: null makes electron-builder skip signing
-  # entirely (it does NOT ad-hoc sign); the afterPack hook applies the ad-hoc
-  # signature — arm64 macOS refuses to launch fully unsigned binaries.
-  identity: null
+  # Conditional Developer ID signing with Hardened Runtime + notarization when
+  # CSC_LINK is provided (CI release builds); local builds and forks without
+  # CSC_LINK set CSC_IDENTITY_AUTO_DISCOVERY=false so electron-builder skips
+  # signing and after-pack.js applies a deep ad-hoc signature instead.
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
+dmg:
+  sign: true
 win:
   # Unsigned — no Authenticode, mirroring the mac ad-hoc posture (no Developer
   # ID / notarization there): the accepted cost is SmartScreen's "unrecognized
