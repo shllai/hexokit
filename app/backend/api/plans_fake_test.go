@@ -20,6 +20,7 @@ import (
 
 	"hexokit/internal/hop"
 	"hexokit/internal/linear"
+	"hexokit/internal/operator"
 	"hexokit/internal/prstatus"
 	"hexokit/internal/riff"
 	"hexokit/internal/tmux"
@@ -498,6 +499,7 @@ func newPlanRig(t *testing.T) *planRig {
 	srv.plans.listServers = rig.ops.ListServers
 	srv.plans.paneWindow = func(context.Context, string, string) (string, error) { return "@9", nil }
 	srv.plans.operatorRoot = func(context.Context, string) (string, error) { return "/op/root", nil }
+	srv.plans.operatorAttempts = func() ([]operator.Attempt, error) { return nil, nil }
 	srv.plans.prs = prstatus.NewCollector(time.Hour)
 	return rig
 }

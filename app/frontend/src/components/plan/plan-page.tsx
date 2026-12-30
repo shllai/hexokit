@@ -4,9 +4,11 @@ import {
   DAEMON_SERVER,
   getPlan,
   safeHttpUrl,
+  updatePlanExecutionHost,
   updatePlanPolicy,
   type PlanBucket,
   type PlanDetail,
+  type PlanExecutionHostOption,
   type PlanIssue,
   type PlanMergeMode,
 } from "@/api/client";
@@ -147,6 +149,9 @@ function PlanPageContent({ planId }: { planId: string }) {
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [optimisticMergeMode, setOptimisticMergeMode] = useState<string | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
+  const [savingExecutionHost, setSavingExecutionHost] = useState(false);
+  const [optimisticExecutionHost, setOptimisticExecutionHost] = useState<string | null>(null);
+  const [executionHostError, setExecutionHostError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [previewArtifact, setPreviewArtifact] = useState<PlanArtifact | null>(null);
   const [desktopTab, setDesktopTab] = useState<"dag" | "operator">("dag");
@@ -306,6 +311,95 @@ function PlanPageContent({ planId }: { planId: string }) {
     [addToast, currentMergeMode, detail, planId, refetchQuietly, savingPolicy, setDetail],
   );
 
+  const executionHostOptions = useMemo<PlanExecutionHostOption[]>(() => {
+    const eh = detail?.execution_host;
+    if (eh && eh.hosts.length > 0) {
+      return eh.hosts;
+    }
+    const owner = detail?.project.policy?.owner_host?.trim();
+    const localName = eh?.local_host || "local";
+    const opts: PlanExecutionHostOption[] = [
+      { name: localName, is_local: true, configured: true },
+    ];
+    if (owner && owner.toLowerCase() !== localName.toLowerCase()) {
+      opts.push({ name: owner, is_local: false, configured: false });
+    }
+    return opts;
+  }, [detail?.execution_host, detail?.project.policy?.owner_host]);
+
+  const activeWorkers = useMemo<string[]>(() => {
+    if (detail?.execution_host) {
+      return detail.execution_host.active_workers;
+    }
+    return (detail?.issues ?? [])
+      .filter((i) => normalizeBucket(i) === "AI_RUNNING")
+      .map((i) => i.identifier)
+      .sort();
+  }, [detail?.execution_host, detail?.issues]);
+
+  const currentExecutionHost =
+    optimisticExecutionHost ??
+    detail?.execution_host?.current ??
+    detail?.project.policy?.owner_host?.trim() ??
+    executionHostOptions[0]?.name ??
+    "local";
+
+  const handleChangeExecutionHost = useCallback(
+    (nextHost: string) => {
+      if (
+        !detail ||
+        savingExecutionHost ||
+        activeWorkers.length > 0 ||
+        !nextHost ||
+        nextHost === currentExecutionHost
+      ) {
+        return;
+      }
+      setSavingExecutionHost(true);
+      setExecutionHostError(null);
+      setOptimisticExecutionHost(nextHost);
+
+      void updatePlanExecutionHost(planId, { host: nextHost })
+        .then((res) => {
+          setDetail({
+            ...detail,
+            project: {
+              ...detail.project,
+              policy: res.policy,
+            },
+            execution_host: res.execution_host,
+          });
+          setOptimisticExecutionHost(null);
+          addToast(
+            res.workspace
+              ? `Execution host → ${res.execution_host.current} (workspace ${res.workspace})`
+              : `Execution host → ${res.execution_host.current}`,
+          );
+          refetchQuietly();
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          setOptimisticExecutionHost(null);
+          setExecutionHostError(msg);
+          addToast(`Execution host switch failed: ${msg}`);
+          refetchQuietly();
+        })
+        .finally(() => {
+          setSavingExecutionHost(false);
+        });
+    },
+    [
+      activeWorkers.length,
+      addToast,
+      currentExecutionHost,
+      detail,
+      planId,
+      refetchQuietly,
+      savingExecutionHost,
+      setDetail,
+    ],
+  );
+
   // Sync TopBar slot
   const hostConnected =
     servers.length > 0 && servers.every((s) => isConnectedByServer.get(s.name));
@@ -410,6 +504,8 @@ function PlanPageContent({ planId }: { planId: string }) {
   useEffect(() => {
     setPolicyError(null);
     setOptimisticMergeMode(null);
+    setExecutionHostError(null);
+    setOptimisticExecutionHost(null);
     setPreviewArtifact(null);
     setDesktopTab("dag");
     setMobileTab("frontier");
@@ -571,6 +667,15 @@ function PlanPageContent({ planId }: { planId: string }) {
                   Policy error: {policyError}
                 </div>
               )}
+              {executionHostError && (
+                <div
+                  role="alert"
+                  data-testid="plan-execution-host-error"
+                  className="border-b border-signal-red/50 bg-signal-red/10 px-3 py-1.5 font-mono text-[11px] text-signal-red"
+                >
+                  Could not switch execution host: {executionHostError}
+                </div>
+              )}
               <MobilePlanView
                 detail={detail}
                 visibleIssues={visibleIssues}
@@ -583,6 +688,11 @@ function PlanPageContent({ planId }: { planId: string }) {
                 currentMergeMode={currentMergeMode}
                 savingPolicy={savingPolicy}
                 onChangeMergeMode={handleChangeMergeMode}
+                executionHostOptions={executionHostOptions}
+                currentExecutionHost={currentExecutionHost}
+                activeWorkers={activeWorkers}
+                savingExecutionHost={savingExecutionHost}
+                onChangeExecutionHost={handleChangeExecutionHost}
                 onSelectIssue={handleSelectIssue}
                 onOpenClearQueue={openQueue}
                 onMutated={refetchQuietly}
@@ -684,6 +794,46 @@ function PlanPageContent({ planId }: { planId: string }) {
                   )}
 
                   <label className="inline-flex items-center gap-1.5 text-[10.5px] text-text-secondary">
+                    <span>Execution host</span>
+                    <select
+                      aria-label="Execution host"
+                      data-testid="plan-execution-host-select"
+                      value={currentExecutionHost}
+                      disabled={savingExecutionHost || activeWorkers.length > 0}
+                      aria-describedby={
+                        activeWorkers.length > 0 ? "plan-execution-host-active-note" : undefined
+                      }
+                      title={
+                        activeWorkers.length > 0
+                          ? `Active ${activeWorkers.length === 1 ? "worker" : "workers"} (${activeWorkers.join(", ")}) must finish before switching`
+                          : "Choose which HexoKit host dispatches workers for this plan"
+                      }
+                      onChange={(e) => handleChangeExecutionHost(e.target.value)}
+                      className="h-[24px] cursor-pointer rounded border border-accent/55 bg-bg-inset px-1.5 font-mono text-[11px] font-semibold text-text-primary outline-none hover:border-accent-green focus:border-accent-green disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {executionHostOptions.map((opt) => (
+                        <option key={opt.name} value={opt.name}>
+                          {opt.is_local
+                            ? `${opt.name} (local)`
+                            : opt.configured
+                              ? opt.name
+                              : `${opt.name} (unconfigured)`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {activeWorkers.length > 0 && (
+                    <span
+                      id="plan-execution-host-active-note"
+                      data-testid="plan-execution-host-active-note"
+                      className="text-[10.5px] text-signal-yellow"
+                    >
+                      Active {activeWorkers.length === 1 ? "worker" : "workers"} ({activeWorkers.join(", ")}) must finish before switching
+                    </span>
+                  )}
+
+                  <label className="inline-flex items-center gap-1.5 text-[10.5px] text-text-secondary">
                     <span>merge_mode</span>
                     <select
                       aria-label="merge_mode policy selector"
@@ -766,6 +916,16 @@ function PlanPageContent({ planId }: { planId: string }) {
                   className="border-b border-signal-red/50 bg-signal-red/10 px-3 py-1.5 font-mono text-[11px] text-signal-red"
                 >
                   Could not update merge_mode: {policyError}
+                </div>
+              )}
+
+              {executionHostError && (
+                <div
+                  role="alert"
+                  data-testid="plan-execution-host-error"
+                  className="border-b border-signal-red/50 bg-signal-red/10 px-3 py-1.5 font-mono text-[11px] text-signal-red"
+                >
+                  Could not switch execution host: {executionHostError}
                 </div>
               )}
 

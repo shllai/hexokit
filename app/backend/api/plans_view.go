@@ -120,10 +120,11 @@ type planIssueView struct {
 }
 
 type planDetail struct {
-	Project    planProjectView `json:"project"`
-	Workspaces []string        `json:"workspaces"`
-	Issues     []planIssueView `json:"issues"`
-	HumanQueue []string        `json:"human_queue"`
+	Project       planProjectView        `json:"project"`
+	Workspaces    []string               `json:"workspaces"`
+	ExecutionHost *planExecutionHostView `json:"execution_host,omitempty"`
+	Issues        []planIssueView        `json:"issues"`
+	HumanQueue    []string               `json:"human_queue"`
 	// ClearQueue is HumanQueue as cards, in the same order.
 	ClearQueue       []planmachine.BlockerCard `json:"clear_queue"`
 	HITLQuiescent    bool                      `json:"hitl_quiescent"`
@@ -438,6 +439,7 @@ func (s *Server) planDetailWithAccount(ctx context.Context, accountKey string, g
 	detail := planDetail{
 		Project:          planProjectView{SlugID: p.SlugID, OrgSlug: orgSlug, OrgName: orgName, Name: p.Name, URL: p.URL, Content: p.Content, Policy: p.Policy},
 		Workspaces:       workspaces,
+		ExecutionHost:    s.buildPlanExecutionHostView(g, board, workspaces),
 		Issues:           make([]planIssueView, 0, len(g.Issues)),
 		HumanQueue:       []string{},
 		ClearQueue:       planmachine.ClearQueue(g),

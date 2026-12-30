@@ -1465,6 +1465,7 @@ func (s *Server) buildRouter() chi.Router {
 	r.Get("/api/plans/{id}", s.handlePlanGet)
 	r.Get("/api/plans/{id}/artifacts/*", s.handlePlanArtifact)
 	r.Post("/api/plans/{id}/bind", s.handlePlanBind)
+	r.Post("/api/plans/{id}/execution-host", s.handlePlanExecutionHost)
 	r.Post("/api/plans/{id}/refresh", s.handlePlanRefresh)
 	r.Post("/api/plans/{id}/policy", s.handlePlanPolicy)
 	r.Post("/api/plans/{id}/issues/{key}/answer", s.handlePlanAnswer)
