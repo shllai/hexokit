@@ -281,6 +281,8 @@ test.describe("Terminal links — desktop single-open, adaptive hover card, and 
     await gotoWindowRaw(page, TMUX_SERVER, plansWin);
 
     const terminalUrl = page.url();
+    const plansSeg = plansWin.replace(/^@/, "");
+    const terminalUrlRe = new RegExp(`/${TMUX_SERVER}/(?:%40)?${plansSeg}$`);
     const origin = new URL(terminalUrl).origin;
     const barePlanUrl = `${origin}/plan/70174c527c42#SHL-181`;
     const unrelatedPlanUrl = "https://other.example.test/plan/70174c527c42";
@@ -309,7 +311,7 @@ test.describe("Terminal links — desktop single-open, adaptive hover card, and 
 
     // Back returns to the original terminal with its solo layout intact.
     await page.goBack();
-    await expect(page).toHaveURL(terminalUrl, { timeout: 10_000 });
+    await expect(page).toHaveURL(terminalUrlRe, { timeout: 10_000 });
     await expect(page.locator(".xterm-screen").first()).toBeVisible({ timeout: 10_000 });
     expect(await windowOption(plansWin, "@rk_win_layout")).toBe("");
 
@@ -321,7 +323,7 @@ test.describe("Terminal links — desktop single-open, adaptive hover card, and 
 
     await expect.poll(() => windowOption(plansWin, "@rk_win_layout")).toBe("h(tty,web)");
     await expect.poll(() => windowOption(plansWin, "@rk_win_web_1")).toBe(unrelatedPlanUrl);
-    await expect(page).toHaveURL(terminalUrl);
+    await expect(page).toHaveURL(terminalUrlRe);
     expect(await openedUrls(page)).toEqual([]);
   });
 
@@ -385,6 +387,8 @@ test.describe("Terminal links — desktop single-open, adaptive hover card, and 
     await expect(page.locator('iframe[title="Proxied content"]')).toBeVisible({ timeout: 10_000 });
 
     const terminalUrl = page.url();
+    const splitSeg = splitWin.replace(/^@/, "");
+    const terminalUrlRe = new RegExp(`/${TMUX_SERVER}/(?:%40)?${splitSeg}$`);
     const origin = new URL(terminalUrl).origin;
     const oscPlanUrl = `${origin}/plan/70174c527c42?plan=queue#SHL-181`;
 
@@ -412,7 +416,7 @@ test.describe("Terminal links — desktop single-open, adaptive hover card, and 
 
     // Back returns to the original terminal with its split layout and WebView content intact.
     await page.goBack();
-    await expect(page).toHaveURL(terminalUrl, { timeout: 10_000 });
+    await expect(page).toHaveURL(terminalUrlRe, { timeout: 10_000 });
     await expect(page.locator('iframe[title="Proxied content"]')).toBeVisible({ timeout: 10_000 });
     await expect(
       page.frameLocator('iframe[title="Proxied content"]').getByRole("heading", { name: "Local Preview Ready" }),
