@@ -20,3 +20,4 @@
 {"event":"review","result":"passed","ts":"2026-12-30T12:11:10Z"}
 {"action":"exit","driver":"fab-fff","duration_s":83,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-30T12:12:33Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-30T12:12:33Z"}
+{"action":"exit","driver":"git-pr","duration_s":281,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-30T12:17:14Z"}
