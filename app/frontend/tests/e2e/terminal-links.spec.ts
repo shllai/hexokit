@@ -25,6 +25,8 @@ const TEST_SESSION = `e2e-tlink-${STAMP}`;
 const LINKS_WINDOW = `links-${STAMP}`;
 const ADJACENT_WINDOW = `adjacent-${STAMP}`;
 const FILES_WINDOW = `files-${STAMP}`;
+const PLANS_WINDOW = `plans-${STAMP}`;
+const PLANS_SPLIT_WINDOW = `plans-split-${STAMP}`;
 const TARGET_WINDOW = `target-${STAMP}`;
 
 let reportServer: http.Server;
@@ -126,6 +128,8 @@ test.beforeAll(async () => {
       { name: LINKS_WINDOW, command: "bash --norc --noprofile" },
       { name: ADJACENT_WINDOW, command: "bash --norc --noprofile" },
       { name: FILES_WINDOW, command: "bash --norc --noprofile" },
+      { name: PLANS_WINDOW, command: "bash --norc --noprofile" },
+      { name: PLANS_SPLIT_WINDOW, command: "bash --norc --noprofile" },
       { name: TARGET_WINDOW, command: "bash --norc --noprofile" },
     ],
   });
@@ -146,6 +150,9 @@ test.afterAll(async () => {
 test.beforeEach(async ({ page }) => {
   await page.route("https://example.test/**", (route) =>
     route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Example</title><h1>Example</h1>" }),
+  );
+  await page.route("https://other.example.test/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Other Host</title><h1>Other Host</h1>" }),
   );
   await stubWindowOpen(page);
 });
@@ -226,6 +233,193 @@ test.describe("Terminal links — desktop single-open, adaptive hover card, and 
     const targetSeg = targetWin.replace(/^@/, "");
     await expect(page).toHaveURL(new RegExp(`/${TMUX_SERVER}/${targetSeg}$`), { timeout: 10_000 });
     expect(await openedUrls(page)).toEqual([oscUrl]);
+  });
+
+  /**
+   * Proves: on a clean solo terminal, clicking a same-host bare `/plan/$id` URL
+   * identifies it as `plan` with `Open plan` on hover, navigates the main app
+   * to `/plan/$id` once preserving hash deep links without mutating layout or
+   * web tabs, returns cleanly on Back, and leaves an unrelated synthetic host
+   * with `/plan/$id` on the Web tile path (negative control).
+   *
+   * Steps:
+   * 1. Stub `/api/plans*` and open the clean `plans` window.
+   * 2. Print a bare same-host plan URL (`#SHL-181`) and an unrelated synthetic
+   *    host URL (`https://other.example.test/plan/70174c527c42`).
+   * 3. Hover & click the bare plan URL; assert `plan` chip + `Open plan`, main
+   *    app navigates to `/plan/70174c527c42#SHL-181` with zero web tabs or
+   *    layout mutations, and `goBack()` restores the terminal.
+   * 4. Negative control: hover & click `https://other.example.test/plan/70174c527c42`;
+   *    assert `Web tile` label and click opens it in the right-hand web tile
+   *    instead of navigating to `/plan/70174c527c42`.
+   */
+  test("same-host bare plan link navigates main app to /plan/$id, Back restores, and unrelated host stays Web tile", async ({
+    page,
+  }) => {
+    test.setTimeout(30_000);
+    await page.route("**/api/plans/70174c527c42*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          project: {
+            id: "proj-1",
+            slug_id: "70174c527c42",
+            name: "Synthetic Plan Architecture",
+            url: "https://linear.app/shllai/project/synthetic-plan-70174c527c42",
+            content: "## Goal\nSynthetic fixture plan.",
+          },
+          policy: { authority: "build", merge_mode: "merge-auto" },
+          workspaces: [],
+          issues: [],
+          clear_queue: [],
+        }),
+      }),
+    );
+
+    const plansWin = (await resolveWindowRaw(page, TMUX_SERVER, TEST_SESSION, PLANS_WINDOW)).windowId;
+    await gotoWindowRaw(page, TMUX_SERVER, plansWin);
+
+    const terminalUrl = page.url();
+    const origin = new URL(terminalUrl).origin;
+    const barePlanUrl = `${origin}/plan/70174c527c42#SHL-181`;
+    const unrelatedPlanUrl = "https://other.example.test/plan/70174c527c42";
+
+    sendLine(
+      `=${TEST_SESSION}:${PLANS_WINDOW}`,
+      `printf '\\nBPLAN %s\\nUPLAN %s\\n' '${barePlanUrl}' '${unrelatedPlanUrl}'`,
+    );
+
+    // 1. Bare plain-text same-host plan URL on clean solo tty.
+    const barePt = await findTextPointInTerminal(page, plansWin, barePlanUrl, "BPLAN ");
+    await page.mouse.move(barePt.x, barePt.y);
+    const card = page.getByTestId("terminal-link-card");
+    await expect(card).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByTestId("terminal-link-card-uri")).toContainText("plan");
+    await expect(page.getByTestId("terminal-link-card-uri")).toContainText(barePlanUrl);
+    await expect(page.getByTestId("terminal-link-open-internal")).toHaveText("Open plan");
+    await expect(page.getByTestId("terminal-link-open-external")).toBeVisible();
+    await expect(page.getByTestId("terminal-link-copy")).toHaveText("Copy");
+
+    await page.mouse.click(barePt.x, barePt.y);
+    await expect(page).toHaveURL(new RegExp(`/plan/70174c527c42#SHL-181$`), { timeout: 10_000 });
+    expect(await openedUrls(page)).toEqual([]);
+    expect(await windowOption(plansWin, "@rk_win_layout")).toBe("");
+    expect(await windowOption(plansWin, "@rk_win_web_1")).toBe("");
+
+    // Back returns to the original terminal with its solo layout intact.
+    await page.goBack();
+    await expect(page).toHaveURL(terminalUrl, { timeout: 10_000 });
+    await expect(page.locator(".xterm-screen").first()).toBeVisible({ timeout: 10_000 });
+    expect(await windowOption(plansWin, "@rk_win_layout")).toBe("");
+
+    // 2. Negative control: unrelated synthetic host with /plan/$id stays on Web tile path.
+    const unrelatedPt = await findTextPointInTerminal(page, plansWin, unrelatedPlanUrl, "UPLAN ");
+    await page.mouse.move(unrelatedPt.x, unrelatedPt.y);
+    await expect(page.getByTestId("terminal-link-open-internal")).toHaveText("Web tile");
+    await page.mouse.click(unrelatedPt.x, unrelatedPt.y);
+
+    await expect.poll(() => windowOption(plansWin, "@rk_win_layout")).toBe("h(tty,web)");
+    await expect.poll(() => windowOption(plansWin, "@rk_win_web_1")).toBe(unrelatedPlanUrl);
+    await expect(page).toHaveURL(terminalUrl);
+    expect(await openedUrls(page)).toEqual([]);
+  });
+
+  /**
+   * Proves: with an existing right-hand WebView tile open (`h(tty,web)`),
+   * clicking an OSC 8 labeled `Open live plan DAG` hyperlink pointing to a
+   * same-host `/plan/$id?plan=queue#SHL-181` URL navigates the main app once
+   * without adding/selecting a web tab or changing layout, and Back returns to
+   * the terminal with the existing WebView content intact.
+   *
+   * Steps:
+   * 1. Pre-seed `plans-split` with `h(tty,web)` showing the local preview page,
+   *    stub `/api/plans/70174c527c42`, and open the window.
+   * 2. Print an OSC 8 labeled `Open live plan DAG` link targeting
+   *    `${origin}/plan/70174c527c42?plan=queue#SHL-181`.
+   * 3. Hover & click `Open live plan DAG`; assert hover shows `plan` + `Open plan`,
+   *    main app navigates to `/plan/70174c527c42?plan=queue#SHL-181`,
+   *    `@rk_win_layout` stays `"h(tty,web)"`, `@rk_win_web_1` stays unchanged,
+   *    `@rk_win_web_2` stays empty, and `window.open` was not called.
+   * 4. Call `goBack()`; assert the terminal returns with the right-hand WebView
+   *    (`Local Preview Ready`) intact.
+   */
+  test("OSC 8 labeled plan link navigates main app without disturbing an existing right-hand web tile and Back restores it", async ({
+    page,
+  }) => {
+    test.setTimeout(30_000);
+    await page.route("**/api/plans/70174c527c42*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          project: {
+            id: "proj-1",
+            slug_id: "70174c527c42",
+            name: "Synthetic Plan Architecture",
+            url: "https://linear.app/shllai/project/synthetic-plan-70174c527c42",
+            content: "## Goal\nSynthetic fixture plan.",
+          },
+          policy: { authority: "build", merge_mode: "merge-auto" },
+          workspaces: [],
+          issues: [],
+          clear_queue: [],
+        }),
+      }),
+    );
+
+    const splitWin = (await resolveWindowRaw(page, TMUX_SERVER, TEST_SESSION, PLANS_SPLIT_WINDOW)).windowId;
+    const previewUrl = `http://localhost:${reportPort}/preview`;
+    const addRes = await page.request.post(
+      `/api/windows/${encodeURIComponent(splitWin)}/web?server=${encodeURIComponent(TMUX_SERVER)}`,
+      { data: { target: previewUrl } },
+    );
+    expect(addRes.ok()).toBe(true);
+    const optRes = await page.request.post(
+      `/api/windows/${encodeURIComponent(splitWin)}/options?server=${encodeURIComponent(TMUX_SERVER)}`,
+      { data: { options: { "@rk_win_layout": "h(tty,web)" } } },
+    );
+    expect(optRes.ok()).toBe(true);
+
+    await gotoWindowRaw(page, TMUX_SERVER, splitWin);
+    await expect(page.locator('iframe[title="Proxied content"]')).toBeVisible({ timeout: 10_000 });
+
+    const terminalUrl = page.url();
+    const origin = new URL(terminalUrl).origin;
+    const oscPlanUrl = `${origin}/plan/70174c527c42?plan=queue#SHL-181`;
+
+    sendLine(
+      `=${TEST_SESSION}:${PLANS_SPLIT_WINDOW}`,
+      `printf '\\nOPLAN \\033]8;;%s\\033\\\\Open live plan DAG\\033]8;;\\033\\\\\\n' '${oscPlanUrl}'`,
+    );
+
+    const oscPt = await findTextPointInTerminal(page, splitWin, "Open live plan DAG", "OPLAN ");
+    await page.mouse.move(oscPt.x, oscPt.y);
+    const card = page.getByTestId("terminal-link-card");
+    await expect(card).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByTestId("terminal-link-card-uri")).toContainText("plan");
+    await expect(page.getByTestId("terminal-link-card-uri")).toContainText(oscPlanUrl);
+    await expect(page.getByTestId("terminal-link-open-internal")).toHaveText("Open plan");
+    await expect(page.getByTestId("terminal-link-open-external")).toBeVisible();
+    await expect(page.getByTestId("terminal-link-copy")).toHaveText("Copy");
+
+    await page.mouse.click(oscPt.x, oscPt.y);
+    await expect(page).toHaveURL(new RegExp(`/plan/70174c527c42\\?plan=queue#SHL-181$`), { timeout: 10_000 });
+    expect(await openedUrls(page)).toEqual([]);
+    expect(await windowOption(splitWin, "@rk_win_layout")).toBe("h(tty,web)");
+    expect(await windowOption(splitWin, "@rk_win_web_1")).toContain(`/proxy/${reportPort}/preview`);
+    expect(await windowOption(splitWin, "@rk_win_web_2")).toBe("");
+
+    // Back returns to the original terminal with its split layout and WebView content intact.
+    await page.goBack();
+    await expect(page).toHaveURL(terminalUrl, { timeout: 10_000 });
+    await expect(page.locator('iframe[title="Proxied content"]')).toBeVisible({ timeout: 10_000 });
+    await expect(
+      page.frameLocator('iframe[title="Proxied content"]').getByRole("heading", { name: "Local Preview Ready" }),
+    ).toBeVisible({ timeout: 10_000 });
+    expect(await windowOption(splitWin, "@rk_win_layout")).toBe("h(tty,web)");
+    expect(await windowOption(splitWin, "@rk_win_web_1")).toContain(`/proxy/${reportPort}/preview`);
+    expect(await windowOption(splitWin, "@rk_win_web_2")).toBe("");
   });
 
   /**

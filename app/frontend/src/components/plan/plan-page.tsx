@@ -32,6 +32,7 @@ import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { setComposeText } from "@/lib/compose-draft-store";
 import { buildPlanPageActions } from "@/lib/palette/plan";
+import { isValidPlanId } from "@/lib/plan-address";
 import {
   buildDiscussPrompt,
   extractIssueArtifacts,
@@ -84,10 +85,6 @@ const AUTHORITY_CLASS: Record<string, string> = {
   build: "border-signal-blue/55 text-signal-blue bg-bg-inset",
   deliver: "border-accent-green/55 text-accent-green bg-bg-inset",
 };
-
-function isValidPlanId(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9-]{1,64}$/.test(value);
-}
 
 function PlanNotFound() {
   useSignalTopBarNotFound();

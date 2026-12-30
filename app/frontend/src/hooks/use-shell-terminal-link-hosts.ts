@@ -23,6 +23,8 @@ function readShellHostsOnce(): Promise<TerminalLinkHost[]> {
               name: h.name,
               url: h.url,
               canonicalUrl: h.canonicalUrl,
+              current: h.current,
+              active: h.active,
             }))
           : EMPTY_HOSTS,
       )

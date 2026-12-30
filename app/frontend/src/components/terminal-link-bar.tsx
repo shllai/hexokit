@@ -16,6 +16,19 @@ export interface TerminalLinkBarProps {
  * BottomBar / ComposeStrip so tapping a link never accidentally hijacks the
  * viewport and exposes Web tile, Open externally, and Copy without a modifier.
  */
+function kindChipClass(kind: TerminalLinkClassification["kind"]): string {
+  switch (kind) {
+    case "tab":
+    case "plan":
+    case "file":
+      return "border-accent-green/50 text-accent-green";
+    case "proxy":
+      return "border-accent-amber/50 text-accent-amber";
+    case "external":
+      return "border-accent/50 text-accent";
+  }
+}
+
 export function TerminalLinkBar({
   uri,
   classification,
@@ -28,7 +41,9 @@ export function TerminalLinkBar({
     ? "Open in Code"
     : classification.kind === "tab"
       ? "Jump to tab"
-      : "Web tile";
+      : classification.kind === "plan"
+        ? "Open plan"
+        : "Web tile";
 
   const stopMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -44,6 +59,12 @@ export function TerminalLinkBar({
       onMouseDown={stopMouseDown}
     >
       <div className="mb-1.5 flex items-center gap-2">
+        <span
+          data-testid="terminal-link-bar-chip"
+          className={`shrink-0 rounded border px-1 py-px text-[9.5px] leading-tight ${kindChipClass(classification.kind)}`}
+        >
+          {classification.chip}
+        </span>
         <span
           data-testid="terminal-link-bar-uri"
           className="min-w-0 flex-1 truncate text-[10.5px] text-text-secondary"

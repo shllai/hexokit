@@ -76,6 +76,45 @@ describe("TerminalLinkBar (Mobile M2)", () => {
     expect(screen.getByTestId("terminal-link-bar-internal").textContent).toBe("Jump to tab");
   });
 
+  it("identifies plan links with plan chip, Open plan primary button, Open external, and Copy", () => {
+    const onOpenInternal = vi.fn();
+    const onOpenExternal = vi.fn();
+    const onDismiss = vi.fn();
+    const plan: TerminalLinkClassification = {
+      kind: "plan",
+      scope: "self",
+      planId: "70174c527c42",
+      search: {},
+      chip: "plan",
+    };
+
+    render(
+      <TerminalLinkBar
+        uri="https://hk-alpha.example.test/plan/70174c527c42"
+        classification={plan}
+        onOpenInternal={onOpenInternal}
+        onOpenExternal={onOpenExternal}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    expect(screen.getByTestId("terminal-link-bar-chip").textContent).toBe("plan");
+    expect(screen.getByTestId("terminal-link-bar-uri").textContent).toBe(
+      "https://hk-alpha.example.test/plan/70174c527c42",
+    );
+    expect(screen.getByTestId("terminal-link-bar-internal").textContent).toBe("Open plan");
+    expect(screen.getByTestId("terminal-link-bar-external")).toBeTruthy();
+    expect(screen.getByTestId("terminal-link-bar-copy").textContent).toBe("Copy");
+
+    fireEvent.click(screen.getByTestId("terminal-link-bar-internal"));
+    expect(onOpenInternal).toHaveBeenCalledWith("https://hk-alpha.example.test/plan/70174c527c42");
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("terminal-link-bar-external"));
+    expect(onOpenExternal).toHaveBeenCalledWith("https://hk-alpha.example.test/plan/70174c527c42");
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
   it("renders Open in Code and Copy (omitting Open external) for file links", () => {
     const onOpenInternal = vi.fn();
     const onDismiss = vi.fn();

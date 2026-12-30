@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { planRoutePath } from "./plan-address";
 import {
   TERMINAL_LINK_CARD_CURSOR_INSET_PX,
   TERMINAL_LINK_CARD_GAP_PX,
@@ -130,6 +131,173 @@ describe("classifyTerminalLink", () => {
     });
   });
 
+  it("classifies same-host plan URLs across canonical, loopback, and Desktop Shell origins before proxy/tab fallbacks", () => {
+    const syntheticSelf = ["https://hk-alpha.example.test", "http://127.0.0.1:6123"];
+    const shellHosts = [
+      {
+        id: "host-local",
+        name: "alpha",
+        url: "http://127.0.0.1:6123",
+        canonicalUrl: "https://hk-alpha.example.test",
+        current: true,
+        active: true,
+      },
+      {
+        id: "host-beta",
+        name: "beta",
+        url: "https://hk-beta.example.test",
+        canonicalUrl: "https://hk-beta.example.test",
+        current: false,
+        active: false,
+      },
+    ];
+
+    expect(
+      classifyTerminalLink("https://hk-alpha.example.test/plan/70174c527c42", syntheticSelf, shellHosts),
+    ).toEqual({
+      kind: "plan",
+      scope: "self",
+      planId: "70174c527c42",
+      search: {},
+      hash: undefined,
+      chip: "plan",
+    });
+
+    // Uppercase host, default port, trailing slash, supported query & hash deep links.
+    expect(
+      classifyTerminalLink(
+        "HTTPS://HK-ALPHA.example.test:443/plan/70174c527c42/?plan=queue&extra=1#SHL-181",
+        syntheticSelf,
+        shellHosts,
+      ),
+    ).toEqual({
+      kind: "plan",
+      scope: "self",
+      planId: "70174c527c42",
+      search: { plan: "queue" },
+      hash: "SHL-181",
+      chip: "plan",
+    });
+
+    // Loopback current origin and same-port loopback aliases classify as plan before proxy.
+    for (const loopbackUri of [
+      "http://127.0.0.1:6123/plan/70174c527c42#SHL-181",
+      "http://localhost:6123/plan/70174c527c42#SHL-181",
+      "http://[::1]:6123/plan/70174c527c42#SHL-181",
+    ]) {
+      expect(classifyTerminalLink(loopbackUri, syntheticSelf)).toEqual({
+        kind: "plan",
+        scope: "self",
+        planId: "70174c527c42",
+        search: {},
+        hash: "SHL-181",
+        chip: "plan",
+      });
+    }
+
+    // Desktop Shell current host entry resolves self canonical URL even before tabLinkCtx.canonicalUrl populates.
+    expect(
+      classifyTerminalLink("https://hk-alpha.example.test/plan/70174c527c42", ["http://127.0.0.1:6123"], shellHosts),
+    ).toEqual({
+      kind: "plan",
+      scope: "self",
+      planId: "70174c527c42",
+      search: {},
+      hash: undefined,
+      chip: "plan",
+    });
+
+    // All-numeric plan ID still classifies as plan rather than being hijacked as a tab URL.
+    expect(
+      classifyTerminalLink("https://hk-alpha.example.test/plan/701740527042", syntheticSelf),
+    ).toEqual({
+      kind: "plan",
+      scope: "self",
+      planId: "701740527042",
+      search: {},
+      hash: undefined,
+      chip: "plan",
+    });
+
+    // Registered remote Desktop Shell host plan URL classifies as remote plan.
+    expect(
+      classifyTerminalLink("https://hk-beta.example.test/plan/70174c527c42?plan=queue#SHL-9", syntheticSelf, shellHosts),
+    ).toEqual({
+      kind: "plan",
+      scope: "remote",
+      planId: "70174c527c42",
+      search: { plan: "queue" },
+      hash: "SHL-9",
+      hostId: "host-beta",
+      chip: "beta › plan",
+    });
+  });
+
+  it("leaves Linear links, unrelated hosts, other loopback ports, malformed plan paths, and tab URLs unchanged", () => {
+    const syntheticSelf = ["https://hk-alpha.example.test", "http://127.0.0.1:6123"];
+
+    expect(
+      classifyTerminalLink("https://linear.app/shllai/project/grid-and-gmux-cutover-2fc4b7ba2235", syntheticSelf),
+    ).toEqual({ kind: "external", chip: "external" });
+    expect(
+      classifyTerminalLink("https://linear.app/plan/70174c527c42", syntheticSelf),
+    ).toEqual({ kind: "external", chip: "external" });
+    expect(
+      classifyTerminalLink("https://other.example.test/plan/70174c527c42", syntheticSelf),
+    ).toEqual({ kind: "external", chip: "external" });
+
+    // Different loopback port remains a proxy URL, not a plan route.
+    expect(
+      classifyTerminalLink("http://localhost:5173/plan/70174c527c42", syntheticSelf),
+    ).toEqual({ kind: "proxy", port: "5173", chip: ":5173 proxy" });
+
+    // Viewing a remote host must not match a non-current local host's loopback URL.
+    expect(
+      classifyTerminalLink(
+        "http://127.0.0.1:6123/plan/70174c527c42",
+        ["https://hk-beta.example.test"],
+        [
+          { id: "host-local", name: "local", url: "http://127.0.0.1:6123", current: false, active: false },
+          { id: "host-beta", name: "beta", url: "https://hk-beta.example.test", current: true, active: true },
+        ],
+      ),
+    ).toEqual({ kind: "proxy", port: "6123", chip: ":6123 proxy" });
+
+    // Invalid or extra-segment plan paths do not classify as plans.
+    for (const invalid of [
+      "https://hk-alpha.example.test/plan/",
+      "https://hk-alpha.example.test/plan/70174c527c42/extra",
+      "https://hk-alpha.example.test/plan/70174c527c42//",
+      "https://hk-alpha.example.test/plans/70174c527c42",
+      "https://hk-alpha.example.test/plan/bad_id!",
+      "https://user:pass@hk-alpha.example.test/plan/70174c527c42",
+    ]) {
+      expect(classifyTerminalLink(invalid, syntheticSelf)).toEqual({
+        kind: "external",
+        chip: "external",
+      });
+    }
+
+    // Existing tab URLs (including @N) stay tabs.
+    expect(
+      classifyTerminalLink("https://hk-alpha.example.test/plan/@5", syntheticSelf),
+    ).toEqual({
+      kind: "tab",
+      scope: "self",
+      server: "plan",
+      windowId: "@5",
+      paneId: undefined,
+      surface: undefined,
+      index: undefined,
+      chip: "plan / @5",
+    });
+
+    expect(planRoutePath("70174c527c42")).toBe("/plan/70174c527c42");
+    expect(planRoutePath("70174c527c42", { plan: "queue" }, "SHL-181")).toBe(
+      "/plan/70174c527c42?plan=queue#SHL-181",
+    );
+  });
+
   it("classifies file links before URL parsing with formatted location chips", () => {
     expect(
       classifyTerminalLink("app/frontend/src/app.tsx:42:10", selfOrigins, remoteHosts, {
@@ -176,6 +344,7 @@ describe("shouldShowLinkCardUriHeader (Option A Adaptive)", () => {
   const ext = { kind: "external" as const, chip: "external" };
   const proxy = { kind: "proxy" as const, port: "5173", chip: ":5173 proxy" };
   const tab = { kind: "tab" as const, scope: "self" as const, server: "work", windowId: "@5", chip: "work / @5" };
+  const plan = { kind: "plan" as const, scope: "self" as const, planId: "70174c527c42", search: {}, chip: "plan" };
   const file = { kind: "file" as const, path: "src/app.tsx", line: 42, chip: "file :42" };
 
   it("hides header on single-line bare non-tab URLs and single-line file links", () => {
@@ -184,11 +353,13 @@ describe("shouldShowLinkCardUriHeader (Option A Adaptive)", () => {
     expect(shouldShowLinkCardUriHeader({ kind: "file", wrapped: false }, file)).toBe(false);
   });
 
-  it("shows header on OSC 8 links, wrapped URLs, wrapped file links, and canonical tab URLs", () => {
+  it("shows header on OSC 8 links, wrapped URLs, wrapped file links, canonical tab URLs, and plan URLs", () => {
     expect(shouldShowLinkCardUriHeader({ kind: "osc8", wrapped: false }, ext)).toBe(true);
     expect(shouldShowLinkCardUriHeader({ kind: "bare", wrapped: true }, ext)).toBe(true);
     expect(shouldShowLinkCardUriHeader({ kind: "file", wrapped: true }, file)).toBe(true);
     expect(shouldShowLinkCardUriHeader({ kind: "bare", wrapped: false }, tab)).toBe(true);
+    expect(shouldShowLinkCardUriHeader({ kind: "bare", wrapped: false }, plan)).toBe(true);
+    expect(shouldShowLinkCardUriHeader({ kind: "osc8", wrapped: false }, plan)).toBe(true);
   });
 });
 

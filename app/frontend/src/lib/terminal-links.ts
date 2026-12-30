@@ -6,6 +6,8 @@
  * Pure data + one DOM-event seam (no React import), matching `lib/help-topics.ts`.
  */
 
+import { isValidPlanId } from "@/lib/plan-address";
+import { validateAppLayoutSearch } from "@/lib/settings-address";
 import { normalizeTabOrigin, parseTabRef } from "@/lib/tab-ref";
 
 /** Pointer travel beyond this threshold cancels a link press (drag-cancel). */
@@ -92,6 +94,8 @@ export interface TerminalLinkHost {
   name: string;
   url: string;
   canonicalUrl?: string;
+  current?: boolean;
+  active?: boolean;
 }
 
 export type TerminalLinkClassification =
@@ -103,6 +107,15 @@ export type TerminalLinkClassification =
       paneId?: string;
       surface?: string;
       index?: number;
+      hostId?: string;
+      chip: string;
+    }
+  | {
+      kind: "plan";
+      scope: "self" | "remote";
+      planId: string;
+      search: { settings?: string; plan?: "queue" };
+      hash?: string;
       hostId?: string;
       chip: string;
     }
@@ -142,15 +155,121 @@ export type TerminalLinkOpenDetail =
     };
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
+const SELF_LOOPBACK_ALIASES = ["localhost", "127.0.0.1", "[::1]"] as const;
+
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function addSelfOrigin(selfSet: Set<string>, raw: string | null | undefined): void {
+  if (!raw) return;
+  const norm = normalizeTabOrigin(raw);
+  if (!norm) return;
+  selfSet.add(norm);
+  try {
+    const parsed = new URL(norm);
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]"
+    ) {
+      const portPart = parsed.port ? `:${parsed.port}` : "";
+      for (const alias of SELF_LOOPBACK_ALIASES) {
+        const aliased = normalizeTabOrigin(`${parsed.protocol}//${alias}${portPart}`);
+        if (aliased) selfSet.add(aliased);
+      }
+    }
+  } catch {
+    // Ignore malformed origin.
+  }
+}
+
+function resolveCurrentHost(
+  remoteHosts: ReadonlyArray<TerminalLinkHost>,
+): TerminalLinkHost | undefined {
+  return (
+    remoteHosts.find((h) => h.current === true) ??
+    remoteHosts.find((h) => h.active === true)
+  );
+}
+
+function buildSelfOriginSet(
+  selfOrigins: ReadonlyArray<string | null | undefined>,
+  currentHost?: TerminalLinkHost,
+): Set<string> {
+  const selfSet = new Set<string>();
+  for (const raw of selfOrigins) {
+    addSelfOrigin(selfSet, raw);
+  }
+  if (currentHost) {
+    addSelfOrigin(selfSet, currentHost.url);
+    addSelfOrigin(selfSet, currentHost.canonicalUrl);
+  }
+  return selfSet;
+}
 
 function hostMatchesOrigin(host: TerminalLinkHost, origin: string): boolean {
+  if (isLoopbackOrigin(origin)) return false;
   const hostUrl = normalizeTabOrigin(host.url);
-  if (hostUrl && hostUrl === origin) return true;
+  if (hostUrl && !isLoopbackOrigin(hostUrl) && hostUrl === origin) return true;
   if (host.canonicalUrl) {
     const hostCanon = normalizeTabOrigin(host.canonicalUrl);
-    if (hostCanon && hostCanon === origin) return true;
+    if (hostCanon && !isLoopbackOrigin(hostCanon) && hostCanon === origin) return true;
   }
   return false;
+}
+
+interface ParsedPlanUrl {
+  origin: string;
+  planId: string;
+  search: { settings?: string; plan?: "queue" };
+  hash?: string;
+}
+
+function parsePlanUrl(uri: string): ParsedPlanUrl | null {
+  const trimmed = uri.trim();
+  if (trimmed === "") return null;
+  const origin = normalizeTabOrigin(trimmed);
+  if (!origin) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  const pathname =
+    parsed.pathname.length > 1 && parsed.pathname.endsWith("/")
+      ? parsed.pathname.slice(0, -1)
+      : parsed.pathname;
+  if (!pathname.startsWith("/")) return null;
+  const segs = pathname.slice(1).split("/");
+  if (segs.length !== 2 || segs[0] !== "plan" || segs[1] === "") return null;
+
+  let planId: string;
+  try {
+    planId = decodeURIComponent(segs[1]);
+  } catch {
+    return null;
+  }
+  if (!isValidPlanId(planId)) return null;
+
+  const rawSearch: Record<string, unknown> = {};
+  for (const [key, value] of parsed.searchParams.entries()) {
+    rawSearch[key] = value;
+  }
+  const search = validateAppLayoutSearch(rawSearch);
+  const hash = parsed.hash.replace(/^#/, "") || undefined;
+
+  return { origin, planId, search, hash };
 }
 
 export function formatFileLinkChip(fileRef?: TerminalLinkFileRef): string {
@@ -159,10 +278,10 @@ export function formatFileLinkChip(fileRef?: TerminalLinkFileRef): string {
 }
 
 /**
- * Classify a terminal link URI (or file link) into a file link, a canonical
- * HexoKit tab URL (matching `selfOrigins` or a registered `remoteHosts` entry),
- * a loopback proxy URL (`localhost:PORT`, `127.0.0.1:PORT`, `0.0.0.0:PORT`,
- * `[::1]:PORT`), or an ordinary external URL.
+ * Classify a terminal link URI (or file link) into a file link, a HexoKit plan
+ * URL (`/plan/$id`), a canonical HexoKit tab URL (matching `selfOrigins` or a
+ * registered `remoteHosts` entry), a loopback proxy URL (`localhost:PORT`,
+ * `127.0.0.1:PORT`, `0.0.0.0:PORT`, `[::1]:PORT`), or an ordinary external URL.
  */
 export function classifyTerminalLink(
   uri: string,
@@ -181,14 +300,37 @@ export function classifyTerminalLink(
     };
   }
 
+  const currentHost = resolveCurrentHost(remoteHosts);
+  const selfSet = buildSelfOriginSet(selfOrigins, currentHost);
+
+  const plan = parsePlanUrl(uri);
+  if (plan) {
+    if (selfSet.has(plan.origin)) {
+      return {
+        kind: "plan",
+        scope: "self",
+        planId: plan.planId,
+        search: plan.search,
+        hash: plan.hash,
+        chip: "plan",
+      };
+    }
+    const matched = remoteHosts.find((h) => h !== currentHost && hostMatchesOrigin(h, plan.origin));
+    if (matched) {
+      return {
+        kind: "plan",
+        scope: "remote",
+        planId: plan.planId,
+        search: plan.search,
+        hash: plan.hash,
+        hostId: matched.id,
+        chip: `${matched.name} › plan`,
+      };
+    }
+  }
+
   const ref = parseTabRef(uri);
   if (ref && ref.kind === "url" && ref.windowId) {
-    const selfSet = new Set<string>();
-    for (const raw of selfOrigins) {
-      if (!raw) continue;
-      const norm = normalizeTabOrigin(raw);
-      if (norm) selfSet.add(norm);
-    }
     if (selfSet.has(ref.origin)) {
       return {
         kind: "tab",
@@ -201,7 +343,7 @@ export function classifyTerminalLink(
         chip: `${ref.server} / ${ref.windowId}`,
       };
     }
-    const matched = remoteHosts.find((h) => hostMatchesOrigin(h, ref.origin));
+    const matched = remoteHosts.find((h) => h !== currentHost && hostMatchesOrigin(h, ref.origin));
     if (matched) {
       return {
         kind: "tab",
@@ -240,14 +382,20 @@ export function classifyTerminalLink(
 
 /**
  * Option A (Adaptive) hover-card rule: show the destination URI header row for
- * OSC 8 masked links, wrapped multi-line URLs, and canonical HexoKit tab URLs;
- * omit it for single-line bare URLs already legible directly underneath.
+ * OSC 8 masked links, wrapped multi-line URLs, canonical HexoKit tab URLs, and
+ * recognized HexoKit plan URLs; omit it for single-line bare URLs already
+ * legible directly underneath.
  */
 export function shouldShowLinkCardUriHeader(
   link: Pick<HoveredTerminalLink, "kind" | "wrapped">,
   classification: TerminalLinkClassification,
 ): boolean {
-  return link.kind === "osc8" || link.wrapped || classification.kind === "tab";
+  return (
+    link.kind === "osc8" ||
+    link.wrapped ||
+    classification.kind === "tab" ||
+    classification.kind === "plan"
+  );
 }
 
 /**
