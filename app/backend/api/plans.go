@@ -720,7 +720,10 @@ func (s *Server) handlePlanBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidatePlanCache(res.accountKey, res.SlugID)
-	s.wakePlanWorkspaces([]string{body.Server}, planBindWakeReason)
+	woke, muted := s.wakePlanWorkspaces([]string{body.Server}, planBindWakeReason)
+	for _, wk := range woke {
+		s.kickPlanTick(wk.Workspace, muted[wk.Workspace])
+	}
 	s.NotifyPlansChanged(res.SlugID, linear.ExtractProjectSlug(res.Previous))
 	writeJSON(w, http.StatusOK, res)
 }
@@ -742,15 +745,22 @@ func (s *Server) bindPlanWithAccount(ctx context.Context, explicitOrg, rawSlug, 
 	if err != nil {
 		return planBindResponse{}, err
 	}
-	// Share the per-project content lock with answer, reject, and policy so
-	// owner_host stamping never clobbers concurrent Project.content edits.
+	// Share the per-project content lock with answer, reject, policy, and
+	// execution-host so owner_host stamping never clobbers concurrent
+	// Project.content edits.
 	unlock := s.plans.locks.lock("content:" + project.SlugID)
 	defer unlock()
 	project, err = client.GetProject(ctx, project.SlugID)
 	if err != nil {
 		return planBindResponse{}, err
 	}
+	return s.bindPlanLocked(ctx, accountKey, client, project, server, takeover)
+}
 
+// bindPlanLocked stamps owner_host in Linear and binds server to project.
+// Callers MUST hold s.plans.locks.lock("content:" + project.SlugID) and pass a
+// freshly fetched project.
+func (s *Server) bindPlanLocked(ctx context.Context, accountKey string, client PlanLinear, project linear.Project, server string, takeover bool) (planBindResponse, error) {
 	selfHost, isSelf := s.selfOwnerIdentity()
 	currentOwner := strings.TrimSpace(project.Policy.OwnerHost)
 	previousOwner := ""
@@ -764,19 +774,24 @@ func (s *Server) bindPlanWithAccount(ctx context.Context, explicitOrg, rawSlug, 
 		}
 		previousOwner = currentOwner
 	}
-	if selfHost != "" && (currentOwner == "" || !strings.EqualFold(currentOwner, selfHost)) {
-		updated := linear.UpdateProjectPolicy(project.Content, linear.PolicyPatch{OwnerHost: &selfHost})
-		if err := client.UpdateProjectContent(ctx, project.ID, updated); err != nil {
-			s.invalidatePlanCache(accountKey, project.SlugID)
-			return planBindResponse{}, err
-		}
-		s.invalidatePlanCache(accountKey, project.SlugID)
-	}
 
 	previous, err := s.planBoundProject(ctx, server)
 	if err != nil {
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "read the current binding: %v", err)
 	}
+
+	stampedOwner := false
+	updatedContent := project.Content
+	if selfHost != "" && (currentOwner == "" || !strings.EqualFold(currentOwner, selfHost)) {
+		updatedContent = linear.UpdateProjectPolicy(project.Content, linear.PolicyPatch{OwnerHost: &selfHost})
+		if err := client.UpdateProjectContent(ctx, project.ID, updatedContent); err != nil {
+			s.invalidatePlanCache(accountKey, project.SlugID)
+			return planBindResponse{}, err
+		}
+		stampedOwner = true
+		s.invalidatePlanCache(accountKey, project.SlugID)
+	}
+
 	bindTarget := project.SlugID
 	if s.useMultiAccountLinear() {
 		if router, rerr := s.linearRouter(); rerr == nil && router != nil {
@@ -784,6 +799,13 @@ func (s *Server) bindPlanWithAccount(ctx context.Context, explicitOrg, rawSlug, 
 		}
 	}
 	if err := s.planBindProject(ctx, server, bindTarget); err != nil {
+		if stampedOwner {
+			restored := linear.UpdateProjectPolicy(updatedContent, linear.PolicyPatch{OwnerHost: &currentOwner})
+			if rerr := client.UpdateProjectContent(ctx, project.ID, restored); rerr != nil {
+				s.logger.Warn("rollback owner_host after bind failure failed", "project", project.SlugID, "err", rerr)
+			}
+			s.invalidatePlanCache(accountKey, project.SlugID)
+		}
 		return planBindResponse{}, planErrorf(http.StatusInternalServerError, "bind workspace: %v", err)
 	}
 	orgSlug, _ := s.planOrgInfo(accountKey, project.URL)

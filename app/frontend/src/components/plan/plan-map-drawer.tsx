@@ -97,6 +97,11 @@ export function PlanMapDrawer({
                   <code>default_repo: {policy.default_repo}</code>
                 </li>
               )}
+              {policy.owner_host && (
+                <li>
+                  <code>owner_host: {policy.owner_host}</code>
+                </li>
+              )}
               {policy.base_branch && (
                 <li>
                   <code>base_branch: {policy.base_branch}</code>

@@ -16,6 +16,7 @@ import {
   removeLinearAccount,
   saveLinearAPIKey,
   startLinearOAuth,
+  updatePlanExecutionHost,
   updatePlanPolicy,
 } from "./client";
 
@@ -119,6 +120,56 @@ describe("plan calls", () => {
       ["abc/refresh", null],
       ["abc/policy", { merge_mode: "stacked-prs" }],
     ]);
+  });
+
+  it("posts updatePlanExecutionHost to POST /api/plans/:id/execution-host and surfaces errors", async () => {
+    let posted: unknown = null;
+    mswServer.use(
+      http.post("/api/plans/:id/execution-host", async ({ request, params }) => {
+        posted = { id: params.id, body: await request.json() };
+        return HttpResponse.json({
+          project_slug: params.id,
+          owner_host: "aws-01",
+          previous_owner: "mac-mini",
+          workspace: "ws-remote",
+          policy: {
+            authority: "build",
+            merge_mode: "merge-auto",
+            review_cap: 3,
+            owner_host: "aws-01",
+          },
+          execution_host: {
+            current: "aws-01",
+            owner_host: "aws-01",
+            local_host: "mac-mini",
+            is_local: false,
+            active_workers: [],
+            hosts: [
+              { name: "mac-mini", is_local: true, configured: true },
+              { name: "aws-01", url: "https://aws-01.tail1234.ts.net", is_local: false, configured: true },
+            ],
+          },
+        });
+      }),
+    );
+
+    const res = await updatePlanExecutionHost("573761b6c268", { host: "aws-01" });
+    expect(res.owner_host).toBe("aws-01");
+    expect(res.workspace).toBe("ws-remote");
+    expect(res.execution_host.current).toBe("aws-01");
+    expect(posted).toEqual({ id: "573761b6c268", body: { host: "aws-01" } });
+
+    mswServer.use(
+      http.post("/api/plans/:id/execution-host", () =>
+        HttpResponse.json(
+          { error: 'destination host "aws-01" is unavailable: connection refused' },
+          { status: 502 },
+        ),
+      ),
+    );
+    await expect(updatePlanExecutionHost("573761b6c268", { host: "aws-01" })).rejects.toThrow(
+      new ApiError('destination host "aws-01" is unavailable: connection refused', 502),
+    );
   });
 
   it("surfaces the server's message", async () => {

@@ -3898,6 +3898,7 @@ export interface PlanProjectPolicy {
   merge_mode: PlanMergeMode | string;
   review_cap: number;
   default_repo?: string;
+  owner_host?: string;
   base_branch?: string;
 }
 
@@ -3906,7 +3907,35 @@ export interface PlanPolicyPatch {
   merge_mode?: PlanMergeMode;
   review_cap?: number;
   default_repo?: string;
+  owner_host?: string;
   base_branch?: string;
+}
+
+export interface PlanExecutionHostOption {
+  name: string;
+  url?: string;
+  canonical_url?: string;
+  is_local: boolean;
+  configured: boolean;
+}
+
+export interface PlanExecutionHost {
+  current: string;
+  owner_host?: string;
+  local_host: string;
+  is_local: boolean;
+  active_workers: string[];
+  local_active_attempts?: string[];
+  hosts: PlanExecutionHostOption[];
+}
+
+export interface PlanExecutionHostResponse {
+  project_slug: string;
+  owner_host: string;
+  previous_owner?: string;
+  workspace: string;
+  policy: PlanProjectPolicy;
+  execution_host: PlanExecutionHost;
 }
 
 export interface PlanResultRecord {
@@ -3971,6 +4000,7 @@ export interface PlanDetail {
     policy?: PlanProjectPolicy;
   };
   workspaces: string[];
+  execution_host?: PlanExecutionHost;
   issues: PlanIssue[];
   human_queue?: string[];
   clear_queue: BlockerCard[];
@@ -4053,6 +4083,19 @@ export async function updatePlanPolicy(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
+  });
+  if (!res.ok) await throwOnError(res);
+  return res.json();
+}
+
+export async function updatePlanExecutionHost(
+  slug: string,
+  req: { host: string; workspace?: string },
+): Promise<PlanExecutionHostResponse> {
+  const res = await fetch(`/api/plans/${encodeURIComponent(slug)}/execution-host`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
   });
   if (!res.ok) await throwOnError(res);
   return res.json();

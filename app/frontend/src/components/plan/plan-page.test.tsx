@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   getLinearAuthStatus: vi.fn(),
   refreshPlan: vi.fn(),
   updatePlanPolicy: vi.fn(),
+  updatePlanExecutionHost: vi.fn(),
   answerPlanIssue: vi.fn(),
   rejectPlanIssue: vi.fn(),
   movePlanIssue: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
   getLinearAuthStatus: mocks.getLinearAuthStatus,
   refreshPlan: mocks.refreshPlan,
   updatePlanPolicy: mocks.updatePlanPolicy,
+  updatePlanExecutionHost: mocks.updatePlanExecutionHost,
   answerPlanIssue: mocks.answerPlanIssue,
   rejectPlanIssue: mocks.rejectPlanIssue,
   movePlanIssue: mocks.movePlanIssue,
@@ -353,6 +355,7 @@ beforeEach(() => {
     woke: [{ workspace: "plan-to-plan", loop: true }],
     unreadable: [],
   });
+  mocks.updatePlanExecutionHost.mockReset();
   mocks.answerPlanIssue.mockResolvedValue({ woke: [], unreadable: [] });
   mocks.rejectPlanIssue.mockResolvedValue({ woke: [], unreadable: [] });
   mocks.movePlanIssue.mockResolvedValue({ woke: [], unreadable: [] });
@@ -1342,5 +1345,120 @@ describe("PlanPage", () => {
     render(<PlanPage />);
     await waitFor(() => expect(screen.getByTestId("mobile-plan-org-badge")).toBeInTheDocument());
     expect(screen.getByTestId("mobile-plan-org-badge")).toHaveTextContent("acme");
+  });
+
+  it("shows Execution host selector, blocks switching while workers are active, switches hosts, and reverts on failure", async () => {
+    const idleIssues = sampleDetail("merge-auto").issues.filter((i) => i.identifier !== "SHL-12");
+    const hostOptions = [
+      { name: "mac-mini", is_local: true, configured: true },
+      { name: "aws-01", url: "https://aws-01.tail1234.ts.net", is_local: false, configured: true },
+    ];
+    const activeDetail: PlanDetail = {
+      ...sampleDetail("merge-auto"),
+      execution_host: {
+        current: "mac-mini",
+        local_host: "mac-mini",
+        is_local: true,
+        active_workers: ["SHL-12"],
+        hosts: hostOptions,
+      },
+    };
+    const idleLocalDetail: PlanDetail = {
+      ...sampleDetail("merge-auto"),
+      issues: idleIssues,
+      execution_host: {
+        current: "mac-mini",
+        local_host: "mac-mini",
+        is_local: true,
+        active_workers: [],
+        hosts: hostOptions,
+      },
+    };
+    const idleRemoteDetail: PlanDetail = {
+      ...idleLocalDetail,
+      project: {
+        ...idleLocalDetail.project,
+        policy: { ...idleLocalDetail.project.policy!, owner_host: "aws-01" },
+      },
+      execution_host: {
+        current: "aws-01",
+        owner_host: "aws-01",
+        local_host: "mac-mini",
+        is_local: false,
+        active_workers: [],
+        hosts: hostOptions,
+      },
+    };
+
+    // 1. Active worker disables the selector and explains that workers must finish first.
+    mocks.getPlan.mockResolvedValueOnce(activeDetail);
+    const activeRender = render(<PlanPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-execution-host-select")).toBeInTheDocument(),
+    );
+    const lockedSelect = screen.getByTestId("plan-execution-host-select") as HTMLSelectElement;
+    expect(lockedSelect.value).toBe("mac-mini");
+    expect(lockedSelect).toBeDisabled();
+    expect(screen.getByTestId("plan-execution-host-active-note")).toHaveTextContent(
+      "Active worker (SHL-12) must finish before switching",
+    );
+    activeRender.unmount();
+
+    // 2. When idle, switching to remote host posts updatePlanExecutionHost and persists across reload.
+    mocks.getPlan.mockResolvedValue(idleLocalDetail);
+    mocks.updatePlanExecutionHost.mockResolvedValueOnce({
+      project_slug: "573761b6c268",
+      owner_host: "aws-01",
+      previous_owner: "mac-mini",
+      workspace: "ws-remote",
+      policy: idleRemoteDetail.project.policy!,
+      execution_host: idleRemoteDetail.execution_host!,
+    });
+
+    const idleRender = render(<PlanPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-execution-host-select")).not.toBeDisabled(),
+    );
+    const select = screen.getByTestId("plan-execution-host-select") as HTMLSelectElement;
+    expect(select.value).toBe("mac-mini");
+    expect(screen.queryByTestId("plan-execution-host-active-note")).toBeNull();
+
+    mocks.getPlan.mockResolvedValueOnce(idleRemoteDetail);
+    fireEvent.change(select, { target: { value: "aws-01" } });
+    await waitFor(() => {
+      expect(mocks.updatePlanExecutionHost).toHaveBeenCalledWith("573761b6c268", {
+        host: "aws-01",
+      });
+      expect(select.value).toBe("aws-01");
+    });
+
+    // Map drawer shows owner_host under Policy (Live).
+    fireEvent.click(screen.getByRole("button", { name: /Map/i }));
+    expect(screen.getByTestId("plan-map-drawer")).toHaveTextContent("owner_host: aws-01");
+
+    // 3. Failure (unavailable/unprepared destination) reverts selection and shows clear alert.
+    mocks.updatePlanExecutionHost.mockRejectedValueOnce(
+      new Error('destination host "mac-mini" is not prepared: no running workspace'),
+    );
+    mocks.getPlan.mockResolvedValueOnce(idleRemoteDetail);
+    fireEvent.change(select, { target: { value: "mac-mini" } });
+    await waitFor(() =>
+      expect(screen.getByTestId("plan-execution-host-error")).toHaveTextContent(
+        'destination host "mac-mini" is not prepared: no running workspace',
+      ),
+    );
+    expect(select.value).toBe("aws-01");
+    idleRender.unmount();
+
+    // 4. Reload (fresh mount) keeps aws-01 selected and renders on mobile too.
+    mocks.getPlan.mockResolvedValue(idleRemoteDetail);
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() =>
+      expect(screen.getByTestId("mobile-plan-execution-host-select")).toBeInTheDocument(),
+    );
+    expect((screen.getByTestId("mobile-plan-execution-host-select") as HTMLSelectElement).value).toBe(
+      "aws-01",
+    );
   });
 });
