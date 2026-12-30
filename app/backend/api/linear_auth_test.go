@@ -26,13 +26,14 @@ import (
 )
 
 type multiOrgMockLinear struct {
-	mu          sync.Mutex
-	tokenByOrg  map[string]string
-	projects    map[string][]map[string]any // org -> projects
-	rateLimited map[string]bool
-	failViewer  bool
-	viewerCode  int
-	oauthCodes  map[string]string // code -> orgSlug
+	mu             sync.Mutex
+	tokenByOrg     map[string]string
+	projects       map[string][]map[string]any // org -> projects
+	rateLimited    map[string]bool
+	failViewer     bool
+	viewerCode     int
+	oauthCodes     map[string]string // code -> orgSlug
+	projectUpdates []string          // "<org>:<projectID>" recorded on projectUpdate mutations
 }
 
 func newMultiOrgMockLinear() *multiOrgMockLinear {
@@ -170,17 +171,18 @@ func (m *multiOrgMockLinear) ServeGraphQL(w http.ResponseWriter, r *http.Request
 		})
 	case strings.Contains(req.Query, "projectUpdate("):
 		id, _ := req.Variables["id"].(string)
+		m.mu.Lock()
+		m.projectUpdates = append(m.projectUpdates, org+":"+id)
 		if inp, ok := req.Variables["input"].(map[string]any); ok {
 			if c, ok := inp["content"].(string); ok {
-				m.mu.Lock()
 				for _, p := range m.projects[org] {
 					if p["id"] == id {
 						p["content"] = c
 					}
 				}
-				m.mu.Unlock()
 			}
 		}
+		m.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"projectUpdate": map[string]any{"success": true}}})
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{}})
@@ -910,5 +912,195 @@ func TestLinearOAuth_TrustedRedirectOriginsAndReconnect(t *testing.T) {
 	}
 	if info, err := os.Stat(rig.store.AccountsPath()); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("accounts file mode after reconnect = %v (err=%v), want 0600", info.Mode().Perm(), err)
+	}
+}
+
+func TestLinearAuthAndPlans_RealHTTPMultiOrgWorkflow(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rig := newLinearAuthTestRig(t)
+	rig.srv.SetLinearOAuthClientIDProvider(nil) // Use real settings.Load().LinearOAuthClientID via /api/settings.
+	apiSrv := httptest.NewServer(rig.router)
+	defer apiSrv.Close()
+	httpClient := apiSrv.Client()
+
+	doJSON := func(method, path, body string) (int, string) {
+		t.Helper()
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, apiSrv.URL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := httpClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		raw, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(raw)
+	}
+
+	// 1. Initial status is unconfigured with no OAuth client ID.
+	code, raw := doJSON(http.MethodGet, "/api/linear/auth/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("initial status = %d: %s", code, raw)
+	}
+	var st linearAuthStatusResponse
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Configured || st.OAuthClientIDConfigured || len(st.Accounts) != 0 {
+		t.Fatalf("unexpected initial status: %+v", st)
+	}
+
+	// 2. Persist linear.oauth_client_id through the real /api/settings route.
+	code, raw = doJSON(http.MethodPost, "/api/settings", `{"linear.oauth_client_id":"lin_client_real_http"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST /api/settings = %d: %s", code, raw)
+	}
+	code, raw = doJSON(http.MethodGet, "/api/linear/auth/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("status after client_id = %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if !st.OAuthClientIDConfigured {
+		t.Fatalf("expected oauth_client_id_configured=true after /api/settings write")
+	}
+
+	// 3. Start OAuth (popup=true) and complete via real callback -> hexokit:linear-oauth postMessage connects shllai.
+	code, raw = doJSON(http.MethodPost, "/api/linear/auth/oauth/start", `{"popup":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("oauth/start = %d: %s", code, raw)
+	}
+	var start1 linearOAuthStartResponse
+	_ = json.Unmarshal([]byte(raw), &start1)
+	cbCode, cbBody := doJSON(http.MethodGet, "/api/linear/auth/oauth/callback?code=code-shllai&state="+url.QueryEscape(start1.State), "")
+	if cbCode != http.StatusOK || !strings.Contains(cbBody, `"type":"hexokit:linear-oauth"`) || !strings.Contains(cbBody, `"org_slug":"shllai"`) {
+		t.Fatalf("popup callback = %d: %s", cbCode, cbBody)
+	}
+	assertNoSecrets(t, cbBody, "lin_oauth_shllai_access_secret", "lin_oauth_shllai_refresh_secret")
+
+	// 4. Same-org reconnect via manual paste fallback updates shllai without duplicating it.
+	code, raw = doJSON(http.MethodPost, "/api/linear/auth/oauth/start", `{"popup":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("reconnect oauth/start = %d: %s", code, raw)
+	}
+	var start2 linearOAuthStartResponse
+	_ = json.Unmarshal([]byte(raw), &start2)
+	cbURL := start2.RedirectURI + "?code=code-shllai&state=" + url.QueryEscape(start2.State)
+	code, raw = doJSON(http.MethodPost, "/api/linear/auth/oauth/complete", `{"callback_url":"`+cbURL+`"}`)
+	if code != http.StatusOK {
+		t.Fatalf("oauth/complete reconnect = %d: %s", code, raw)
+	}
+
+	// 5. Invalid API key fails with 401 and redacts the secret from the HTTP response.
+	badSecret := "lin_api_bad_redacted_secret_99999"
+	code, raw = doJSON(http.MethodPost, "/api/linear/auth/key", `{"api_key":"`+badSecret+`"}`)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("invalid key = %d, want 401: %s", code, raw)
+	}
+	assertNoSecrets(t, raw, badSecret)
+
+	// 6. Add second org (acme) via Personal API key without replacing shllai.
+	acmeSecret := "lin_api_acme_secret_222"
+	code, raw = doJSON(http.MethodPost, "/api/linear/auth/key", `{"api_key":"`+acmeSecret+`"}`)
+	if code != http.StatusOK {
+		t.Fatalf("acme key = %d: %s", code, raw)
+	}
+	assertNoSecrets(t, raw, acmeSecret)
+
+	code, raw = doJSON(http.MethodGet, "/api/linear/auth/status", "")
+	if code != http.StatusOK {
+		t.Fatalf("multi-org status = %d: %s", code, raw)
+	}
+	assertNoSecrets(t, raw, acmeSecret, "lin_oauth_shllai_access_secret", "lin_oauth_shllai_refresh_secret")
+	_ = json.Unmarshal([]byte(raw), &st)
+	if len(st.Accounts) != 2 {
+		t.Fatalf("expected 2 connected accounts (shllai + acme), got %+v", st.Accounts)
+	}
+
+	// 7. GET /api/plans?include_unbound=1 returns both orgs with org_slug & org_name.
+	code, raw = doJSON(http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/plans = %d: %s", code, raw)
+	}
+	var list struct {
+		Configured bool `json:"configured"`
+		Plans      []struct {
+			SlugID  string `json:"slug_id"`
+			OrgSlug string `json:"org_slug"`
+			OrgName string `json:"org_name"`
+		} `json:"plans"`
+	}
+	_ = json.Unmarshal([]byte(raw), &list)
+	if !list.Configured || len(list.Plans) != 2 {
+		t.Fatalf("expected 2 plans across both orgs, got %+v", list)
+	}
+
+	// 8. Scoped reads and mutations for BOTH orgs using bare slug_id (as the UI sends).
+	code, raw = doJSON(http.MethodGet, "/api/plans/573761b6c268", "")
+	if code != http.StatusOK || !strings.Contains(raw, `"org_slug":"shllai"`) {
+		t.Fatalf("GET shllai plan = %d: %s", code, raw)
+	}
+	code, raw = doJSON(http.MethodGet, "/api/plans/a1b2c3d4e5f6", "")
+	if code != http.StatusOK || !strings.Contains(raw, `"org_slug":"acme"`) {
+		t.Fatalf("GET acme plan = %d: %s", code, raw)
+	}
+	code, raw = doJSON(http.MethodPost, "/api/plans/573761b6c268/policy", `{"merge_mode":"stacked-prs"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST shllai policy = %d: %s", code, raw)
+	}
+	code, raw = doJSON(http.MethodPost, "/api/plans/a1b2c3d4e5f6/policy", `{"merge_mode":"plain"}`)
+	if code != http.StatusOK {
+		t.Fatalf("POST acme policy = %d: %s", code, raw)
+	}
+	code, raw = doJSON(http.MethodPost, "/api/plans/573761b6c268/bind", `{"server":"ws-a"}`)
+	if code != http.StatusOK || !strings.Contains(raw, `"org_slug":"shllai"`) {
+		t.Fatalf("POST shllai bind = %d: %s", code, raw)
+	}
+
+	rig.mock.mu.Lock()
+	updates := slices.Clone(rig.mock.projectUpdates)
+	rig.mock.mu.Unlock()
+	if !slices.Equal(updates, []string{"shllai:p-shl-1", "acme:p-acm-1", "shllai:p-shl-1"}) {
+		t.Fatalf("expected org-scoped mutations [shllai:p-shl-1 acme:p-acm-1 shllai:p-shl-1], got %v", updates)
+	}
+
+	// 9. Disconnect acme -> acme disappears from status & plans, shllai reads & mutations remain intact.
+	code, raw = doJSON(http.MethodPost, "/api/linear/auth/remove", `{"org_slug":"acme"}`)
+	if code != http.StatusOK {
+		t.Fatalf("remove acme = %d: %s", code, raw)
+	}
+	_ = json.Unmarshal([]byte(raw), &st)
+	if len(st.Accounts) != 1 || st.Accounts[0].OrgSlug != "shllai" {
+		t.Fatalf("expected only shllai after removing acme, got %+v", st.Accounts)
+	}
+
+	code, raw = doJSON(http.MethodGet, "/api/plans?include_unbound=1", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/plans after remove = %d: %s", code, raw)
+	}
+	list.Plans = nil
+	_ = json.Unmarshal([]byte(raw), &list)
+	if len(list.Plans) != 1 || list.Plans[0].OrgSlug != "shllai" {
+		t.Fatalf("expected only shllai plan after removing acme, got %+v", list.Plans)
+	}
+
+	// Disconnected acme plan read fails; shllai read + mutation keep working.
+	code, _ = doJSON(http.MethodGet, "/api/plans/acme:a1b2c3d4e5f6", "")
+	if code == http.StatusOK {
+		t.Fatalf("expected disconnected acme plan read to fail, got 200")
+	}
+	code, raw = doJSON(http.MethodPost, "/api/plans/573761b6c268/policy", `{"merge_mode":"merge-auto"}`)
+	if code != http.StatusOK {
+		t.Fatalf("shllai policy mutation after acme disconnect = %d: %s", code, raw)
 	}
 }

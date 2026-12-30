@@ -30,6 +30,12 @@ vi.mock("@/api/client", async (importOriginal) => {
     postFabConfig: vi.fn().mockResolvedValue({ installed: false }),
     saveOpenAIMCPKey: vi.fn().mockResolvedValue({ keySet: false }),
     restartOpenAIMCP: vi.fn().mockResolvedValue({ ok: true }),
+    getLinearAuthStatus: vi.fn().mockResolvedValue({
+      configured: false,
+      env_override: false,
+      oauth_client_id_configured: false,
+      accounts: [],
+    }),
     getTailscaleStatus: vi.fn().mockResolvedValue({
       state: "off",
       enabled: false,
@@ -85,6 +91,7 @@ vi.mock("@/contexts/session-context", () => ({
   useOpenAIMCP: () => null,
   useTailscale: () => null,
   useHostsGen: () => 0,
+  usePlansGen: () => 0,
 }));
 vi.mock("@tanstack/react-router", () => ({
   useMatches: () => [],

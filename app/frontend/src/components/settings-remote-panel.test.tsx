@@ -30,6 +30,7 @@ vi.mock("@/api/client", async (importOriginal) => {
     checkHosts: vi.fn(),
     updateHostUrl: vi.fn(),
     probeRemoteHealth: vi.fn(),
+    getLinearAuthStatus: vi.fn(),
   };
 });
 
@@ -37,6 +38,7 @@ import {
   addHost,
   checkHosts,
   getHosts,
+  getLinearAuthStatus,
   getTailscaleStatus,
   postTailscaleLogout,
   postTailscaleRename,
@@ -151,6 +153,12 @@ beforeEach(() => {
   localStorage.clear();
   delete window.runkitShell;
   vi.mocked(getTailscaleStatus).mockResolvedValue(makeStatus());
+  vi.mocked(getLinearAuthStatus).mockResolvedValue({
+    configured: false,
+    env_override: false,
+    oauth_client_id_configured: false,
+    accounts: [],
+  });
   vi.mocked(getHosts).mockResolvedValue({ self: { hostname: "loom", os: "linux" }, hosts: [] });
   vi.mocked(checkHosts).mockResolvedValue({ results: [] });
   vi.mocked(postTailscaleRename).mockResolvedValue(makeStatus({ desiredHostname: "hk-custom" }));

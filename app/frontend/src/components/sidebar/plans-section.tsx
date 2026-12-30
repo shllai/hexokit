@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -66,6 +67,7 @@ export type PlansSectionProps = {
 function PlanCardContent({
   plan,
   title,
+  showOrgBadge,
   isBound,
   needsYou,
   onOpenPlan,
@@ -76,6 +78,7 @@ function PlanCardContent({
 }: {
   plan: PlanRow;
   title: string;
+  showOrgBadge: boolean;
   isBound: boolean;
   needsYou: number;
   onOpenPlan: () => void;
@@ -106,6 +109,15 @@ function PlanCardContent({
       <PopupTitleBar>
         <PopupTitleBarSecondary>Plan · </PopupTitleBarSecondary>
         {title}
+        {showOrgBadge && plan.org_slug && (
+          <span
+            data-testid="plan-flyout-org-badge"
+            title={plan.org_name ? `${plan.org_name} (${plan.org_slug})` : plan.org_slug}
+            className="ml-1.5 inline-flex items-center rounded border border-border/80 bg-bg-inset px-1.5 py-px font-mono text-[9.5px] font-normal text-text-secondary align-middle"
+          >
+            {plan.org_slug}
+          </span>
+        )}
       </PopupTitleBar>
       <span data-testid="plan-flyout-facts" className="text-text-secondary break-words">
         {segments.join(" · ")}
@@ -276,6 +288,7 @@ function AnchoredPlanBindPopover({
 function PlanRowItem({
   plan,
   isActive,
+  showOrgBadge,
   needsYou,
   bindOpen,
   isBindingAny,
@@ -291,6 +304,7 @@ function PlanRowItem({
 }: {
   plan: PlanRow;
   isActive: boolean;
+  showOrgBadge: boolean;
   needsYou: number;
   bindOpen: boolean;
   isBindingAny: boolean;
@@ -315,6 +329,7 @@ function PlanRowItem({
       <PlanCardContent
         plan={plan}
         title={title}
+        showOrgBadge={showOrgBadge}
         isBound={isBound}
         needsYou={needsYou}
         onOpenPlan={() => {
@@ -388,6 +403,15 @@ function PlanRowItem({
           <span className={`truncate ${isActive ? "font-semibold" : "font-medium"}`}>
             {title}
           </span>
+          {showOrgBadge && plan.org_slug && (
+            <span
+              data-testid={`sidebar-plan-org-${plan.slug_id}`}
+              title={plan.org_name ? `${plan.org_name} (${plan.org_slug})` : plan.org_slug}
+              className="shrink-0 rounded border border-border/80 bg-bg-inset px-1 py-px font-mono text-[9.5px] leading-tight text-text-secondary"
+            >
+              {plan.org_slug}
+            </span>
+          )}
         </a>
 
         <div className="relative shrink-0 flex items-center gap-1">
@@ -498,6 +522,14 @@ export function PlansSection({
 
   const plans: PlanRow[] = planQueue?.plans ?? planQueue?.boundPlans ?? [];
   const plansConfigured = planQueue?.plansConfigured ?? true;
+  const showOrgBadges = useMemo(() => {
+    if (planQueue?.multiOrg !== undefined) return planQueue.multiOrg;
+    const orgs = new Set<string>();
+    for (const p of plans) {
+      if (p.org_slug) orgs.add(p.org_slug);
+    }
+    return orgs.size > 1;
+  }, [planQueue?.multiOrg, plans]);
 
   const [bindPopoverSlug, setBindPopoverSlug] = useState<string | null>(null);
   const [bindingSlug, setBindingSlug] = useState<string | null>(null);
@@ -597,9 +629,10 @@ export function PlansSection({
 
             return (
               <PlanRowItem
-                key={plan.slug_id}
+                key={`${plan.org_slug ?? ""}:${plan.slug_id}`}
                 plan={plan}
                 isActive={plan.slug_id === activePlanId}
+                showOrgBadge={showOrgBadges}
                 needsYou={needsYou}
                 bindOpen={bindPopoverSlug === plan.slug_id}
                 isBindingAny={bindingSlug !== null}

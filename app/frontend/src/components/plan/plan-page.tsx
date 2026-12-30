@@ -28,6 +28,7 @@ import { useCreateGroup } from "@/hooks/use-create-group";
 import { useCreateTab } from "@/hooks/use-create-tab";
 import { useIsMobile } from "@/hooks/use-is-mobile";
 import { usePlanDetail } from "@/hooks/use-plan";
+import { useLinearAuthStatus } from "@/hooks/use-linear-auth";
 import { useSidebarResize } from "@/hooks/use-sidebar-resize";
 import { useStatusBarExpanded } from "@/hooks/use-status-bar-expanded";
 import { setComposeText } from "@/lib/compose-draft-store";
@@ -124,7 +125,11 @@ function PlanPageContent({ planId }: { planId: string }) {
   // to an isolated usePlanDetail when rendered standalone in unit tests.
   const planQueue = usePlanQueue();
   const standalonePlan = usePlanDetail(planQueue ? null : planId);
+  const standaloneLinearAuth = useLinearAuthStatus(planQueue === null);
   const detail: PlanDetail | null = planQueue ? planQueue.detail : standalonePlan.detail;
+  const showOrgBadge = planQueue?.multiOrg ?? standaloneLinearAuth.accounts.length > 1;
+  const projectOrgSlug = detail?.project.org_slug || planQueue?.row?.org_slug || "";
+  const projectOrgName = detail?.project.org_name || planQueue?.row?.org_name || "";
   const loading = planQueue ? (planQueue.detailLoading ?? false) : standalonePlan.loading;
   const error = planQueue ? planQueue.detailError : standalonePlan.error;
   const refresh = planQueue?.refreshDetail ?? standalonePlan.refresh;
@@ -591,6 +596,9 @@ function PlanPageContent({ planId }: { planId: string }) {
                 operatorFocusSignal={operatorFocusSignal}
                 pendingOperatorDraft={pendingOperatorDraft}
                 onClearPendingOperatorDraft={clearPendingOperatorDraft}
+                showOrgBadge={showOrgBadge}
+                orgSlug={projectOrgSlug}
+                orgName={projectOrgName}
               />
             </>
           ) : (
@@ -643,6 +651,20 @@ function PlanPageContent({ planId }: { planId: string }) {
                       )}
                     </button>
                   </div>
+
+                  {showOrgBadge && projectOrgSlug && (
+                    <span
+                      data-testid="plan-org-badge"
+                      title={
+                        projectOrgName
+                          ? `Linear workspace: ${projectOrgName} (${projectOrgSlug})`
+                          : `Linear workspace: ${projectOrgSlug}`
+                      }
+                      className="inline-flex items-center rounded border border-border bg-bg-inset px-2 py-0.5 text-[10.5px] font-semibold text-text-secondary"
+                    >
+                      {projectOrgSlug}
+                    </span>
+                  )}
 
                   {detail.workspaces.length > 0 ? (
                     detail.workspaces.map((ws) => (

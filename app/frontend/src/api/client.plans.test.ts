@@ -6,11 +6,16 @@ import {
   ApiError,
   bindPlan,
   chartPlanIssue,
+  completeLinearOAuth,
+  getLinearAuthStatus,
   getPlan,
   listPlans,
   movePlanIssue,
   refreshPlan,
   rejectPlanIssue,
+  removeLinearAccount,
+  saveLinearAPIKey,
+  startLinearOAuth,
   updatePlanPolicy,
 } from "./client";
 
@@ -125,5 +130,79 @@ describe("plan calls", () => {
     await expect(answerPlanIssue("abc", "SHL-1", { result: "r", gist: "g" })).rejects.toThrow(
       new ApiError("SHL-1 is already Done", 409),
     );
+  });
+
+  it("calls all /api/linear/auth/* endpoints with GET/POST and typed JSON bodies", async () => {
+    const seen: [string, unknown][] = [];
+    mswServer.use(
+      http.get("/api/linear/auth/status", () => {
+        seen.push(["GET /api/linear/auth/status", null]);
+        return HttpResponse.json({
+          configured: true,
+          env_override: false,
+          oauth_client_id_configured: true,
+          accounts: [
+            { org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth", source: "accounts", removable: true },
+          ],
+        });
+      }),
+      http.post("/api/linear/auth/key", async ({ request }) => {
+        seen.push(["POST /api/linear/auth/key", await request.json()]);
+        return HttpResponse.json({
+          org_slug: "acme",
+          org_name: "Acme Corp",
+          auth_kind: "api_key",
+          source: "accounts",
+          removable: true,
+        });
+      }),
+      http.post("/api/linear/auth/oauth/start", async ({ request }) => {
+        seen.push(["POST /api/linear/auth/oauth/start", await request.json()]);
+        return HttpResponse.json({
+          authorize_url: "https://linear.app/oauth/authorize?state=s1",
+          state: "s1",
+          redirect_uri: "http://127.0.0.1:6123/api/linear/auth/oauth/callback",
+          expires_at: "2026-12-30T10:00:00Z",
+        });
+      }),
+      http.post("/api/linear/auth/oauth/complete", async ({ request }) => {
+        seen.push(["POST /api/linear/auth/oauth/complete", await request.json()]);
+        return HttpResponse.json({
+          org_slug: "shllai",
+          org_name: "shll.ai",
+          auth_kind: "oauth",
+          source: "accounts",
+          removable: true,
+        });
+      }),
+      http.post("/api/linear/auth/remove", async ({ request }) => {
+        seen.push(["POST /api/linear/auth/remove", await request.json()]);
+        return HttpResponse.json({
+          configured: false,
+          env_override: false,
+          oauth_client_id_configured: true,
+          accounts: [],
+        });
+      }),
+    );
+
+    const status = await getLinearAuthStatus();
+    expect(status.accounts).toHaveLength(1);
+    const keyMeta = await saveLinearAPIKey("lin_api_test_123456");
+    expect(keyMeta.org_slug).toBe("acme");
+    const oauthStart = await startLinearOAuth({ client_id: "cid_1", popup: true });
+    expect(oauthStart.state).toBe("s1");
+    const oauthDone = await completeLinearOAuth({ callback_url: "http://localhost/cb?code=c1&state=s1" });
+    expect(oauthDone.org_slug).toBe("shllai");
+    const afterRemove = await removeLinearAccount("acme");
+    expect(afterRemove.accounts).toEqual([]);
+
+    expect(seen).toEqual([
+      ["GET /api/linear/auth/status", null],
+      ["POST /api/linear/auth/key", { api_key: "lin_api_test_123456" }],
+      ["POST /api/linear/auth/oauth/start", { client_id: "cid_1", popup: true }],
+      ["POST /api/linear/auth/oauth/complete", { callback_url: "http://localhost/cb?code=c1&state=s1" }],
+      ["POST /api/linear/auth/remove", { org_slug: "acme" }],
+    ]);
   });
 });

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   registerPalette: vi.fn(),
   registerTopBar: vi.fn(),
   getPlan: vi.fn(),
+  getLinearAuthStatus: vi.fn(),
   refreshPlan: vi.fn(),
   updatePlanPolicy: vi.fn(),
   answerPlanIssue: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   getPlan: mocks.getPlan,
+  getLinearAuthStatus: mocks.getLinearAuthStatus,
   refreshPlan: mocks.refreshPlan,
   updatePlanPolicy: mocks.updatePlanPolicy,
   answerPlanIssue: mocks.answerPlanIssue,
@@ -338,6 +340,12 @@ beforeEach(() => {
   hydrateComposeDrafts();
   mocks.bindPlan.mockReset().mockResolvedValue({ name: "Plan to Plan" });
   mocks.getPlan.mockResolvedValue(sampleDetail("merge-auto"));
+  mocks.getLinearAuthStatus.mockResolvedValue({
+    configured: true,
+    env_override: false,
+    oauth_client_id_configured: false,
+    accounts: [{ org_slug: "shllai", org_name: "shll.ai", auth_kind: "api_key", source: "accounts", removable: true }],
+  });
   mocks.refreshPlan.mockResolvedValue(sampleDetail("merge-auto"));
   mocks.updatePlanPolicy.mockResolvedValue({
     project_slug: "573761b6c268",
@@ -1299,5 +1307,40 @@ describe("PlanPage", () => {
     render(<PlanPage />);
     await waitFor(() => expect(screen.getByTestId("mobile-plan-stale-badge")).toBeInTheDocument());
     expect(screen.getByTestId("mobile-plan-stale-badge")).toHaveTextContent("Cached · rate-limited");
+  });
+
+  it("displays subtle org_slug pill in desktop and mobile Plan DAG headers only when >1 Linear account is connected", async () => {
+    const base = sampleDetail();
+    const orgDetail: PlanDetail = {
+      ...base,
+      project: { ...base.project, org_slug: "acme", org_name: "Acme Corp" },
+    };
+    mocks.getPlan.mockResolvedValue(orgDetail);
+
+    // Single connected account -> badge hidden.
+    const single = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-header")).toBeInTheDocument());
+    expect(screen.queryByTestId("plan-org-badge")).toBeNull();
+    single.unmount();
+
+    // Two connected accounts -> badge visible on desktop and mobile.
+    mocks.getLinearAuthStatus.mockResolvedValue({
+      configured: true,
+      env_override: false,
+      oauth_client_id_configured: true,
+      accounts: [
+        { org_slug: "shllai", org_name: "shll.ai", auth_kind: "oauth", source: "accounts", removable: true },
+        { org_slug: "acme", org_name: "Acme Corp", auth_kind: "api_key", source: "accounts", removable: true },
+      ],
+    });
+    const desktop = render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("plan-org-badge")).toBeInTheDocument());
+    expect(screen.getByTestId("plan-org-badge")).toHaveTextContent("acme");
+    desktop.unmount();
+
+    mocks.isMobile = true;
+    render(<PlanPage />);
+    await waitFor(() => expect(screen.getByTestId("mobile-plan-org-badge")).toBeInTheDocument());
+    expect(screen.getByTestId("mobile-plan-org-badge")).toHaveTextContent("acme");
   });
 });
