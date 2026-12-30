@@ -32,9 +32,10 @@ var (
 	planEndpoint               = linear.DefaultEndpoint
 	planOAuthAuthorizeURL      = linear.DefaultOAuthAuthorizeURL
 	planOAuthTokenURL          = linear.DefaultOAuthTokenURL
-	planOpenBrowserFn          = openBrowserURL
-	planOAuthClientIDSettingFn = func() string { return settings.Load().LinearOAuthClientID }
-	planOriginalTMUXFn         = func() string { return tmux.OriginalTMUX }
+	planOpenBrowserFn             = openBrowserURL
+	planOAuthClientIDSettingFn    = func() string { return settings.Load().LinearOAuthClientID }
+	planOAuthRedirectURISettingFn = func() string { return settings.Load().LinearOAuthRedirectURI }
+	planOriginalTMUXFn            = func() string { return tmux.OriginalTMUX }
 	planGetBindingFn           = tmux.GetPlanProject
 	planSetBindingFn           = tmux.SetPlanProject
 	planClearBindingFn         = tmux.ClearPlanProject
@@ -177,7 +178,31 @@ func resolveLinearOAuthClientID(flagVal string) string {
 	if v := strings.TrimSpace(os.Getenv(linear.EnvOAuthClientID)); v != "" {
 		return v
 	}
-	return strings.TrimSpace(planOAuthClientIDSettingFn())
+	if v := strings.TrimSpace(planOAuthClientIDSettingFn()); v != "" {
+		return v
+	}
+	return linear.DefaultOAuthClientID
+}
+
+func resolveLinearOAuthRedirectURI(flagVal string, port int) (redirectURI string, useLoopback bool, err error) {
+	raw := strings.TrimSpace(flagVal)
+	if raw == "" && port > 0 {
+		return "", true, nil
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI))
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(planOAuthRedirectURISettingFn())
+	}
+	if raw == "" {
+		return linear.DefaultOAuthRedirectURI, false, nil
+	}
+	u, verr := linear.ValidateOAuthRedirectURI(raw)
+	if verr != nil {
+		return "", false, verr
+	}
+	return u.String(), u.Scheme == "http", nil
 }
 
 func planServer(flagVal string) string {
@@ -315,20 +340,31 @@ func newPlanAuthCmd() *cobra.Command {
 	)
 	loginCmd := &cobra.Command{
 		Use:   "login",
-		Short: "Authenticate with Linear via OAuth 2.0 PKCE loopback browser flow",
+		Short: "Authenticate with Linear via OAuth 2.0 PKCE copy-paste flow",
 		Long: `Authenticate HexoKit with Linear using OAuth 2.0 Authorization Code + PKCE
-(S256) over a local loopback callback server and save the resulting Bearer
-tokens with mode 0600 in linear-accounts.json (preserving other connected orgs).
+(S256) and save the resulting Bearer tokens with mode 0600 in
+linear-accounts.json (preserving other connected orgs).
 
-Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client_id setting.`,
+By default, login uses HexoKit's built-in public PKCE Linear app and the static
+https://shll.ai/oauth/linear/callback/ copy-paste page (works locally and over
+SSH with zero port-forwarding). Pass --port or a loopback --redirect-uri to use
+a local loopback callback listener for an org-private Linear app.
+
+Precedence:
+  Client ID:    --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client_id > built-in default
+  Redirect URI: --redirect-uri > --port (loopback) > LINEAR_OAUTH_REDIRECT_URI > linear.oauth_redirect_uri > https://shll.ai/oauth/linear/callback/`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			sink := newSink(cmd)
 			clientID := resolveLinearOAuthClientID(loginClientID)
-			if clientID == "" {
+			if strings.ContainsAny(clientID, " \t\r\n") {
 				return finishPlanResult(sink, loginJSON, nil, usageError(errors.New(
-					"linear OAuth client_id not configured (pass --client-id, set LINEAR_OAUTH_CLIENT_ID, or configure linear.oauth_client_id in ~/.config/hexokit/config.yaml)",
+					"linear OAuth client_id must not contain whitespace",
 				)))
+			}
+			redirectURI, useLoopback, err := resolveLinearOAuthRedirectURI(loginRedirectURI, loginPort)
+			if err != nil {
+				return finishPlanResult(sink, loginJSON, nil, usageError(err))
 			}
 			keyPath, oauthPath, err := planAuthPaths()
 			if err != nil {
@@ -341,24 +377,34 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			loginCtx, cancel := context.WithTimeout(cmd.Context(), loginTimeout)
 			defer cancel()
 
-			creds, err := linear.RunOAuthPKCELogin(loginCtx, linear.OAuthLoginConfig{
+			canOpenBrowser := !loginNoBrowser && os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_TTY") == ""
+			oauthCfg := linear.OAuthLoginConfig{
 				ClientID:     clientID,
 				AuthorizeURL: planOAuthAuthorizeURL,
 				TokenURL:     planOAuthTokenURL,
 				Port:         loginPort,
-				RedirectURI:  loginRedirectURI,
+				RedirectURI:  redirectURI,
 				OnAuthURL: func(authURL string) error {
 					if !loginJSON {
 						sink.Notef("Open this URL to authenticate with Linear:\n  %s\n", authURL)
+						if !useLoopback {
+							sink.Notef("After approving, click \"Copy callback URL\" and paste it below:\n")
+						}
 					}
-					if !loginNoBrowser {
+					if canOpenBrowser {
 						if openErr := planOpenBrowserFn(loginCtx, authURL); openErr != nil && !loginJSON {
 							sink.Notef("warning: could not launch browser automatically (%v); open the URL above manually\n", openErr)
 						}
 					}
 					return nil
 				},
-			})
+			}
+			var creds linear.OAuthCredentials
+			if useLoopback {
+				creds, err = linear.RunOAuthPKCELogin(loginCtx, oauthCfg)
+			} else {
+				creds, err = linear.RunOAuthPKCEManualLogin(loginCtx, oauthCfg, cmd.InOrStdin())
+			}
 			if err != nil {
 				return finishPlanResult(sink, loginJSON, nil, err)
 			}
@@ -413,9 +459,9 @@ Client ID precedence: --client-id > LINEAR_OAUTH_CLIENT_ID > linear.oauth_client
 			return nil
 		},
 	}
-	loginCmd.Flags().StringVar(&loginClientID, "client-id", "", "Linear OAuth 2.0 application client_id (overrides LINEAR_OAUTH_CLIENT_ID and linear.oauth_client_id)")
-	loginCmd.Flags().IntVar(&loginPort, "port", 0, "Loopback callback port (default: ephemeral free port)")
-	loginCmd.Flags().StringVar(&loginRedirectURI, "redirect-uri", "", "Explicit loopback redirect URI for org apps with a fixed registered callback (e.g. http://127.0.0.1:18492/callback)")
+	loginCmd.Flags().StringVar(&loginClientID, "client-id", "", "Custom Linear OAuth 2.0 application client_id (overrides LINEAR_OAUTH_CLIENT_ID, linear.oauth_client_id, and built-in default)")
+	loginCmd.Flags().IntVar(&loginPort, "port", 0, "Opt-in loopback callback port for org-private loopback apps (default: use copy-paste redirect URI)")
+	loginCmd.Flags().StringVar(&loginRedirectURI, "redirect-uri", "", "Custom OAuth redirect URI (https:// copy-paste or loopback http://; overrides LINEAR_OAUTH_REDIRECT_URI, linear.oauth_redirect_uri, and https://shll.ai/oauth/linear/callback/)")
 	loginCmd.Flags().BoolVar(&loginNoBrowser, "no-browser", false, "Print the authorization URL without opening a browser")
 	loginCmd.Flags().DurationVar(&loginTimeout, "timeout", 3*time.Minute, "Maximum time to wait for the OAuth callback")
 	loginCmd.Flags().BoolVar(&loginJSON, "json", false, "Emit JSON envelope")

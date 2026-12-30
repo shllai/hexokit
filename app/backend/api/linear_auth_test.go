@@ -228,6 +228,7 @@ func newLinearAuthTestRig(t *testing.T) *authTestRig {
 	t.Helper()
 	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
+	t.Setenv(linear.EnvOAuthRedirectURI, "")
 	t.Setenv("RK_CONFIG_DIR", t.TempDir())
 
 	stateDir := t.TempDir()
@@ -454,17 +455,47 @@ func TestLinearAuth_StatusKeyAndRemoveRoutes(t *testing.T) {
 func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	rig := newLinearAuthTestRig(t)
 
-	// 1. Missing client_id returns 400.
+	// 1. Empty setting falls back to built-in default public PKCE app + shll.ai callback.
 	rig.srv.SetLinearOAuthClientIDProvider(func() string { return "" })
 	req := httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
 	rec := httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("missing client_id = %d, want 400", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default oauth/start = %d: %s", rec.Code, rec.Body.String())
 	}
-	rig.srv.SetLinearOAuthClientIDProvider(func() string { return "cfg-client-id" })
+	var defStart linearOAuthStartResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &defStart); err != nil {
+		t.Fatal(err)
+	}
+	if defStart.RedirectURI != linear.DefaultOAuthRedirectURI {
+		t.Fatalf("default redirect_uri = %q, want %q", defStart.RedirectURI, linear.DefaultOAuthRedirectURI)
+	}
+	defAuthURL, err := url.Parse(defStart.AuthorizeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defAuthURL.Query().Get("client_id") != linear.DefaultOAuthClientID {
+		t.Fatalf("default client_id = %q, want %q", defAuthURL.Query().Get("client_id"), linear.DefaultOAuthClientID)
+	}
 
-	// 2. Tailscale HTTPS origin derivation + full redirect callback flow.
+	// Reject malformed client_id (whitespace) and non-loopback http redirect_uri.
+	for _, badBody := range []string{
+		`{"client_id":"bad id"}`,
+		`{"redirect_uri":"http://evil.example.com/callback"}`,
+		`{"redirect_uri":"https://shll.ai/oauth/linear/callback/?foo=bar"}`,
+	} {
+		req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(badBody))
+		rec = httptest.NewRecorder()
+		rig.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad oauth/start %s = %d, want 400", badBody, rec.Code)
+		}
+	}
+
+	rig.srv.SetLinearOAuthClientIDProvider(func() string { return "cfg-client-id" })
+	rig.srv.SetLinearOAuthRedirectURIProvider(func() string { return "https://box.ts.net/api/linear/auth/oauth/callback" })
+
+	// 2. Configured redirect_uri + full redirect callback flow.
 	var lastChallenge string
 	var verifiedPKCE atomic.Bool
 	rig.oauthCheck = func(_ string, verifier, redirectURI string) {
@@ -475,8 +506,6 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
-	req.Host = "box.ts.net"
-	req.Header.Set("X-Forwarded-Proto", "https")
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -520,9 +549,8 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 		t.Fatalf("state replay = %d, want 400", replayRec.Code)
 	}
 
-	// 3. Popup mode on localhost + Linear error handling.
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true}`))
-	req.Host = "127.0.0.1:6123"
+	// 3. Popup mode with explicit loopback redirect_uri + Linear error handling.
+	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true,"redirect_uri":"http://127.0.0.1:6123/api/linear/auth/oauth/callback"}`))
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -540,8 +568,7 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 	}
 
 	// 4. Popup success + manual completion via POST /api/linear/auth/oauth/complete (callback_url).
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true}`))
-	req.Host = "localhost:6123"
+	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"popup":true,"redirect_uri":"http://localhost:6123/api/linear/auth/oauth/callback"}`))
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	_ = json.Unmarshal(rec.Body.Bytes(), &startRes)
@@ -554,15 +581,19 @@ func TestLinearOAuth_StartCallbackCompleteAndOriginDerivation(t *testing.T) {
 
 	// Manual completion for acme using callback_url.
 	rig.oauthCheck = nil
-	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{"redirect_uri":"https://my.app/cb"}`))
+	rig.srv.SetLinearOAuthRedirectURIProvider(nil)
+	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
 	rec = httptest.NewRecorder()
 	rig.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("manual start = %d: %s", rec.Code, rec.Body.String())
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &startRes)
+	if startRes.RedirectURI != linear.DefaultOAuthRedirectURI {
+		t.Fatalf("manual start redirect_uri = %q, want %q", startRes.RedirectURI, linear.DefaultOAuthRedirectURI)
+	}
 
-	compReq := httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/complete", strings.NewReader(`{"callback_url":"https://my.app/cb?code=code-acme&state=`+url.QueryEscape(startRes.State)+`"}`))
+	compReq := httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/complete", strings.NewReader(`{"callback_url":"`+linear.DefaultOAuthRedirectURI+`?code=code-acme&state=`+url.QueryEscape(startRes.State)+`"}`))
 	compRec := httptest.NewRecorder()
 	rig.router.ServeHTTP(compRec, compReq)
 	if compRec.Code != http.StatusOK {
@@ -883,7 +914,7 @@ func TestLinearOAuth_TrustedRedirectOriginsAndReconnect(t *testing.T) {
 		t.Fatalf("loopback explicit redirect_uri = %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Spoofed plain-HTTP non-loopback Host header falls back to loopback origin instead of trusting http://evil.example.
+	// Spoofed plain-HTTP non-loopback Host header never influences redirect_uri — always resolves to DefaultOAuthRedirectURI.
 	req = httptest.NewRequest(http.MethodPost, "/api/linear/auth/oauth/start", strings.NewReader(`{}`))
 	req.Host = "evil.example"
 	rec = httptest.NewRecorder()
@@ -893,8 +924,8 @@ func TestLinearOAuth_TrustedRedirectOriginsAndReconnect(t *testing.T) {
 	}
 	var startRes linearOAuthStartResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &startRes)
-	if !strings.HasPrefix(startRes.RedirectURI, "http://127.0.0.1:") {
-		t.Fatalf("spoofed Host produced untrusted redirect_uri %q", startRes.RedirectURI)
+	if startRes.RedirectURI != linear.DefaultOAuthRedirectURI {
+		t.Fatalf("spoofed Host produced redirect_uri %q, want %q", startRes.RedirectURI, linear.DefaultOAuthRedirectURI)
 	}
 
 	// 2. Reconnect: connect shllai via API key, then upgrade to OAuth and verify added_at is preserved,
@@ -970,7 +1001,7 @@ func TestLinearAuthAndPlans_RealHTTPMultiOrgWorkflow(t *testing.T) {
 		return res.StatusCode, string(raw)
 	}
 
-	// 1. Initial status is unconfigured with no OAuth client ID.
+	// 1. Initial status has zero connected accounts, built-in default public OAuth app active.
 	code, raw := doJSON(http.MethodGet, "/api/linear/auth/status", "")
 	if code != http.StatusOK {
 		t.Fatalf("initial status = %d: %s", code, raw)
@@ -979,12 +1010,12 @@ func TestLinearAuthAndPlans_RealHTTPMultiOrgWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Configured || st.OAuthClientIDConfigured || len(st.Accounts) != 0 {
+	if st.Configured || !st.OAuthClientIDConfigured || !st.UsingDefaultOAuthApp || st.OAuthRedirectURI != linear.DefaultOAuthRedirectURI || len(st.Accounts) != 0 {
 		t.Fatalf("unexpected initial status: %+v", st)
 	}
 
-	// 2. Persist linear.oauth_client_id through the real /api/settings route.
-	code, raw = doJSON(http.MethodPost, "/api/settings", `{"linear.oauth_client_id":"lin_client_real_http"}`)
+	// 2. Persist custom linear.oauth_client_id + linear.oauth_redirect_uri through /api/settings.
+	code, raw = doJSON(http.MethodPost, "/api/settings", `{"linear.oauth_client_id":"lin_client_real_http","linear.oauth_redirect_uri":"https://custom.example.com/linear/cb"}`)
 	if code != http.StatusOK {
 		t.Fatalf("POST /api/settings = %d: %s", code, raw)
 	}
@@ -993,8 +1024,8 @@ func TestLinearAuthAndPlans_RealHTTPMultiOrgWorkflow(t *testing.T) {
 		t.Fatalf("status after client_id = %d: %s", code, raw)
 	}
 	_ = json.Unmarshal([]byte(raw), &st)
-	if !st.OAuthClientIDConfigured {
-		t.Fatalf("expected oauth_client_id_configured=true after /api/settings write")
+	if !st.OAuthClientIDConfigured || st.UsingDefaultOAuthApp || st.OAuthRedirectURI != "https://custom.example.com/linear/cb" {
+		t.Fatalf("expected custom oauth app after /api/settings write: %+v", st)
 	}
 
 	// 3. Start OAuth (popup=true) and complete via real callback -> hexokit:linear-oauth postMessage connects shllai.

@@ -1,18 +1,16 @@
 /**
- * Demo: Settings → Linear Auth Card (OAuth connect + paste-callback fallback,
- * write-only Personal API key, multi-account list with live rate-limit headroom,
- * inline-confirmed Disconnect) and multi-org `org_slug` plan badges on the
- * `PlansSection` sidebar rows/flyout and Plan DAG header.
+ * Demo: Zero-config Linear Public OAuth app (`shll.ai` 1-click Copy → Paste
+ * callback) in Settings → Hosts → Connections.
  *
- * Before (`main`): Settings → Hosts → Connections contains only the MCP
- * endpoint and ChatGPT connector (no Linear auth card), and Plans rows/headers
- * have no multi-org workspace pills.
+ * Before (`main`): Settings → Hosts → Connections blocks "Connect with Linear
+ * (OAuth)" until an admin manually creates a Linear OAuth app and enters a
+ * Client ID (error: "Enter a Linear OAuth Client ID first").
  *
- * After (this branch): Settings → Hosts → Connections hosts the Linear accounts
- * card; connecting two orgs (`shllai` via OAuth + `acme` via write-only API key)
- * renders live per-org rate-limit headroom and automatically tags Plans sidebar
- * rows, hover flyouts, and Plan DAG headers with subtle `org_slug` badges on
- * desktop (1280x800) and mobile (375x812).
+ * After (this branch): "Connect with Linear (OAuth)" works immediately with
+ * zero configuration on local and remote VMs, opening Linear and focusing the
+ * 2-step `https://shll.ai/oauth/linear/callback/` paste box; org-private
+ * Client ID + Redirect URI overrides stay neatly collapsed under "Custom OAuth
+ * app".
  *
  * Runs under `just demo linear-auth [--before main]` against the throwaway rig
  * with `mockLinearAuth` (`../e2e/_linear-auth-mock.ts`) so no real Linear
@@ -25,29 +23,27 @@ import {
   mockLinearAuth,
   PLAN_ID,
   PLAN_SERVER,
-  sampleAcmeAccount,
-  sampleShllAccount,
 } from "../e2e/_linear-auth-mock";
 
 const READY_TIMEOUT = 30_000;
 
 /**
- * Proves: Settings → Hosts → Connections provides the multi-account Linear auth
- * card (OAuth connect + paste-callback fallback, write-only API key save, live
- * rate-limit headroom, disconnect), and multi-org `org_slug` badges appear on
- * `PlansSection` rows/flyouts and Plan DAG headers on both desktop and mobile.
+ * Proves: Settings → Hosts → Connections lets any member connect Linear via
+ * OAuth immediately with zero setup using the built-in public PKCE app and
+ * `https://shll.ai/oauth/linear/callback/` copy-paste flow, while keeping
+ * Custom OAuth app overrides collapsed and Personal API keys secondary.
  *
  * Steps:
  * 1. Mock `/api/linear/auth/*` and multi-org `/api/plans` with `mockLinearAuth`.
  * 2. Open `/default`, launch Settings → Hosts → Connections via `Cmd+K`
- *    (`Settings: Open` → Hosts tab), and scroll Connections into view.
- * 3. Base build (`--before`): hold on Connections (no Linear card), close
- *    Settings, and show the sidebar + Plan DAG without multi-org badges.
- * 4. PR build: enter an inline Client ID, initiate OAuth (`shllai`) and finish
- *    via paste-callback fallback, expand & save a write-only Personal API key
- *    (`acme`), hold on the multi-account list + rate-limit headroom bars, then
- *    close Settings to showcase multi-org pills on the sidebar (and hover
- *    flyout on desktop) plus the Plan DAG header.
+ *    (`Settings: Open` → Hosts tab), and scroll the Linear accounts card into view.
+ * 3. Base build (`--before`): click "Connect with Linear (OAuth)" without a
+ *    Client ID to demonstrate the old blocking Client ID guidance/error wall.
+ * 4. PR build: click "Connect with Linear (OAuth)" directly with zero setup,
+ *    hold on the auto-focused 2-step `shll.ai` paste panel, paste the callback
+ *    URL to connect `shllai`, briefly open the collapsed "Custom OAuth app"
+ *    disclosure, then connect `acme` via write-only API key and showcase
+ *    multi-org sidebar badges + Plan DAG header.
  */
 test("Settings Linear auth card and multi-org plan badges", async ({ page }, testInfo) => {
   const mobile = testInfo.project.name.includes("mobile");
@@ -59,7 +55,8 @@ test("Settings Linear auth card and multi-org plan badges", async ({ page }, tes
   }, mobile);
 
   await mockLinearAuth(page, {
-    initialAccounts: isBefore ? [sampleShllAccount(), sampleAcmeAccount()] : [],
+    initialAccounts: [],
+    oauthClientIDConfigured: !isBefore,
   });
 
   await page.goto(`/${PLAN_SERVER}`);
@@ -79,49 +76,39 @@ test("Settings Linear auth card and multi-org plan badges", async ({ page }, tes
   await expect(dialog).toBeVisible({ timeout: READY_TIMEOUT });
   await dialog.getByRole("tab", { name: "Hosts" }).click();
   await dialog.getByTestId("settings-mcp-endpoint").scrollIntoViewIfNeeded();
-  await beat(page, 1_400);
+  await beat(page, 1_000);
 
   const linearCard = dialog.getByTestId("settings-linear-auth-card");
-  if ((await linearCard.count()) === 0) {
-    // Base build: show absence of Linear auth card and absence of multi-org badges.
-    await beat(page, 1_800);
-    await dialog.getByRole("button", { name: "Close settings" }).click();
-    if (mobile) {
-      await page.getByRole("button", { name: "Toggle navigation" }).click();
-      const drawer = page.getByRole("dialog");
-      await expect(drawer).toBeVisible({ timeout: READY_TIMEOUT });
-      await beat(page, 1_600);
-      await drawer.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link").click();
-    } else {
-      const sidebar = page.locator("nav[aria-label='Groups']");
-      await expect(sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`)).toBeVisible({
-        timeout: READY_TIMEOUT,
-      });
-      await beat(page, 1_400);
-      await sidebar.getByTestId(`sidebar-plan-item-${PLAN_ID}`).getByRole("link").click();
-    }
-    await expect(page).toHaveURL(new RegExp(`/plan/${PLAN_ID}$`));
-    await beat(page, 1_800);
-    return;
-  }
-
   await linearCard.scrollIntoViewIfNeeded();
   await beat(page, 1_200);
 
-  // 1. OAuth connect with inline Client ID + paste-callback fallback -> shllai connected.
-  await linearCard.getByTestId("linear-oauth-client-id-input").fill("lin_oauth_shll_demo");
-  await beat(page, 700);
+  // Base build (--before): clicking Connect without a manually entered Client ID fails.
+  const guidance = linearCard.getByTestId("linear-oauth-client-id-guidance");
+  if ((await guidance.count()) > 0) {
+    await linearCard.getByTestId("linear-oauth-connect-btn").click();
+    await beat(page, 2_000);
+    return;
+  }
+
+  // PR build: 1. Zero-config OAuth connect -> 2-step shll.ai copy-paste -> shllai connected.
   await linearCard.getByTestId("linear-oauth-connect-btn").click();
   await expect(linearCard.getByTestId("linear-oauth-pending")).toBeVisible();
   await linearCard.getByTestId("linear-oauth-pending").scrollIntoViewIfNeeded();
-  await beat(page, 1_200);
+  await beat(page, 1_400);
 
   await linearCard
     .getByTestId("linear-oauth-callback-input")
-    .fill("http://127.0.0.1:6123/api/linear/auth/oauth/callback?code=demo_code_1&state=st_e2e_1");
+    .fill("https://shll.ai/oauth/linear/callback/?code=demo_code_1&state=st_e2e_1");
   await linearCard.getByTestId("linear-oauth-complete-btn").click();
   await expect(linearCard.getByTestId("linear-account-row-shllai")).toBeVisible();
   await beat(page, 1_200);
+
+  // Briefly reveal the collapsed Custom OAuth app override panel, then close it.
+  await linearCard.getByTestId("linear-oauth-custom-toggle").click();
+  await expect(linearCard.getByTestId("linear-oauth-custom-panel")).toBeVisible();
+  await linearCard.getByTestId("linear-oauth-custom-panel").scrollIntoViewIfNeeded();
+  await beat(page, 1_200);
+  await linearCard.getByTestId("linear-oauth-custom-toggle").click();
 
   // 2. Write-only Personal API key -> acme connected, input immediately cleared.
   await linearCard.getByTestId("linear-api-key-toggle").click();
@@ -133,7 +120,7 @@ test("Settings Linear auth card and multi-org plan badges", async ({ page }, tes
   await expect(keyInput).toHaveValue("");
   await expect(linearCard.getByTestId("linear-account-row-acme")).toBeVisible();
   await linearCard.getByTestId("linear-accounts-list").scrollIntoViewIfNeeded();
-  await beat(page, 1_800);
+  await beat(page, 1_400);
 
   // 3. Close Settings and showcase multi-org sidebar badges + Plan DAG header badge.
   await dialog.getByRole("button", { name: "Close settings" }).click();

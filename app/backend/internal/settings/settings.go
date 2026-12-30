@@ -36,6 +36,7 @@ import (
 
 	"hexokit/internal/apphome"
 	"hexokit/internal/gui"
+	"hexokit/internal/linear"
 	"hexokit/internal/openaimcp"
 	"hexokit/internal/portpolicy"
 	"hexokit/internal/tailnet"
@@ -172,10 +173,16 @@ type Settings struct {
 	// can execute concurrently across all workspaces on this host (1..16,
 	// default 3).
 	OperatorMaxConcurrentRuns int
-	// LinearOAuthClientID configures the OAuth 2.0 client_id used by
-	// `xk plan auth login` (for org-private Linear OAuth apps). Overridden by
-	// LINEAR_OAUTH_CLIENT_ID and --client-id.
+	// LinearOAuthClientID configures a custom Linear OAuth 2.0 application
+	// client_id (for org-private Linear OAuth apps). Empty uses HexoKit's
+	// built-in public PKCE app. Overridden by LINEAR_OAUTH_CLIENT_ID and
+	// --client-id.
 	LinearOAuthClientID string
+	// LinearOAuthRedirectURI configures a custom Linear OAuth 2.0 callback URI
+	// (https:// or loopback http://). Empty uses HexoKit's default shll.ai
+	// copy-paste callback. Overridden by LINEAR_OAUTH_REDIRECT_URI and
+	// --redirect-uri.
+	LinearOAuthRedirectURI string
 	// LogLevel is the daemon log verbosity: "info" or "debug". Read at serve
 	// startup (the LOG_LEVEL env escape wins when set), so a change applies on
 	// the next daemon restart.
@@ -264,6 +271,16 @@ func validateLinearOAuthClientID(value string) string {
 		if r <= 0x20 || r == 0x7f {
 			return "linear.oauth_client_id must not contain whitespace or control characters"
 		}
+	}
+	return ""
+}
+
+func validateLinearOAuthRedirectURI(value string) string {
+	if value == "" {
+		return ""
+	}
+	if _, err := linear.ValidateOAuthRedirectURI(value); err != nil {
+		return err.Error()
 	}
 	return ""
 }
@@ -856,12 +873,21 @@ var registry = []registryEntry{
 	},
 	{
 		key: "linear.oauth_client_id", kind: "string", def: "",
-		desc:     "Linear OAuth 2.0 application client_id used by `xk plan auth login` (for org-private Linear OAuth apps). Overridden by LINEAR_OAUTH_CLIENT_ID or --client-id.",
+		desc:     "Custom Linear OAuth 2.0 application client_id (for org-private Linear OAuth apps). Empty uses HexoKit's built-in public PKCE app. Overridden by LINEAR_OAUTH_CLIENT_ID or --client-id.",
 		category: "connectivity", ui: false, live: true,
 		parse:     validatedQuoteTrimmedScalar(func(s *Settings) *string { return &s.LinearOAuthClientID }, validateLinearOAuthClientID),
 		serialize: quotedScalar("linear.oauth_client_id", func(s *Settings) *string { return &s.LinearOAuthClientID }),
 		read:      emptyableString(func(s *Settings) *string { return &s.LinearOAuthClientID }),
 		apply:     validatedScalar(func(s *Settings) *string { return &s.LinearOAuthClientID }, validateLinearOAuthClientID, ""),
+	},
+	{
+		key: "linear.oauth_redirect_uri", kind: "string", def: "",
+		desc:     "Custom Linear OAuth 2.0 callback URI (https:// or loopback http://). Empty uses https://shll.ai/oauth/linear/callback/. Overridden by LINEAR_OAUTH_REDIRECT_URI or --redirect-uri.",
+		category: "connectivity", ui: false, live: true,
+		parse:     validatedQuoteTrimmedScalar(func(s *Settings) *string { return &s.LinearOAuthRedirectURI }, validateLinearOAuthRedirectURI),
+		serialize: quotedScalar("linear.oauth_redirect_uri", func(s *Settings) *string { return &s.LinearOAuthRedirectURI }),
+		read:      emptyableString(func(s *Settings) *string { return &s.LinearOAuthRedirectURI }),
+		apply:     validatedScalar(func(s *Settings) *string { return &s.LinearOAuthRedirectURI }, validateLinearOAuthRedirectURI, ""),
 	},
 	{
 		key: "tmux_conf", kind: "path", def: "",

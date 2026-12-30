@@ -28,6 +28,7 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	origTokenURL := planOAuthTokenURL
 	origOpenBrowser := planOpenBrowserFn
 	origClientIDSetting := planOAuthClientIDSettingFn
+	origRedirectURISetting := planOAuthRedirectURISettingFn
 	origTMUX := planOriginalTMUXFn
 	origGet := planGetBindingFn
 	origSet := planSetBindingFn
@@ -46,6 +47,7 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 		planOAuthTokenURL = origTokenURL
 		planOpenBrowserFn = origOpenBrowser
 		planOAuthClientIDSettingFn = origClientIDSetting
+		planOAuthRedirectURISettingFn = origRedirectURISetting
 		planOriginalTMUXFn = origTMUX
 		planGetBindingFn = origGet
 		planSetBindingFn = origSet
@@ -58,6 +60,7 @@ func setupPlanTestSeams(t *testing.T, handler http.HandlerFunc) (keyPath string,
 	planKeyPathFn = func() (string, error) { return keyPath, nil }
 	planOAuthPathFn = func() (string, error) { return filepath.Join(dir, "linear-oauth.json"), nil }
 	planOAuthClientIDSettingFn = func() string { return "" }
+	planOAuthRedirectURISettingFn = func() string { return "" }
 	planOpenBrowserFn = func(context.Context, string) error { return nil }
 	planEndpoint = srv.URL
 	planOriginalTMUXFn = func() string { return "/tmp/tmux-501/work-ws,123,0" }
@@ -409,20 +412,31 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 	})
 	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
+	t.Setenv(linear.EnvOAuthRedirectURI, "")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
 
-	// 1. Missing client_id returns usage error without writing files.
-	if _, err := runPlanCLI(t, "", "auth", "login", "--no-browser"); err == nil || !strings.Contains(err.Error(), "client_id") {
-		t.Fatalf("expected missing client_id error, got %v", err)
+	// 1. Default login uses built-in public PKCE app + shll.ai copy-paste callback; empty stdin fails cleanly without writing files.
+	if _, err := runPlanCLI(t, "", "auth", "login", "--no-browser"); err == nil || !strings.Contains(err.Error(), "no callback URL") {
+		t.Fatalf("expected empty stdin callback error, got %v", err)
+	}
+	// Invalid redirect_uri fails with usage error.
+	if _, err := runPlanCLI(t, "", "auth", "login", "--redirect-uri", "http://evil.example/cb", "--no-browser"); err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Fatalf("expected non-loopback http redirect_uri rejection, got %v", err)
 	}
 
-	// 2. Configure linear.oauth_client_id setting + mock OAuth token server.
+	// 2. Default zero-config copy-paste flow (stdin callback URL with DefaultOAuthClientID + DefaultOAuthRedirectURI)
+	// AND custom org loopback opt-in (`--redirect-uri http://127.0.0.1:0/callback`).
 	const (
 		accessSecret  = "lin_oauth_access_secret_abcdef"
 		refreshSecret = "lin_oauth_refresh_secret_zyxwvu"
 	)
+	var seenClientID, seenRedirectURI string
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		if r.Form.Get("client_id") != "org-linear-app" || r.Form.Get("code") != "code-99" || r.Form.Get("code_verifier") == "" {
+		seenClientID = r.Form.Get("client_id")
+		seenRedirectURI = r.Form.Get("redirect_uri")
+		if r.Form.Get("code") != "code-99" || r.Form.Get("code_verifier") == "" {
 			http.Error(w, "bad token exchange", http.StatusBadRequest)
 			return
 		}
@@ -436,9 +450,46 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 	}))
 	defer tokenSrv.Close()
 
-	planOAuthClientIDSettingFn = func() string { return "org-linear-app" }
 	planOAuthAuthorizeURL = "https://linear.test/oauth/authorize"
 	planOAuthTokenURL = tokenSrv.URL
+
+	// 2a. Default copy-paste login over SSH skips browser launch and uses DefaultOAuthClientID + DefaultOAuthRedirectURI.
+	t.Setenv("SSH_CONNECTION", "10.0.0.1 50000 10.0.0.2 22")
+	browserOpened := false
+	planOpenBrowserFn = func(context.Context, string) error {
+		browserOpened = true
+		return nil
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = pw.Close()
+	})
+	var manualOut bytes.Buffer
+	manualCmd := newRootCmd()
+	manualCmd.SetOut(&manualOut)
+	manualCmd.SetErr(&manualOut)
+	manualCmd.SetIn(pr)
+	manualCmd.SetArgs([]string{"plan", "auth", "login"})
+	go func() {
+		_, _ = pw.WriteString("code-99\n")
+	}()
+	if err := manualCmd.Execute(); err != nil {
+		t.Fatalf("default manual auth login failed: %v\n%s", err, manualOut.String())
+	}
+	if browserOpened {
+		t.Fatalf("expected SSH_CONNECTION to suppress browser launch")
+	}
+	if seenClientID != linear.DefaultOAuthClientID || seenRedirectURI != linear.DefaultOAuthRedirectURI {
+		t.Fatalf("default login used client_id=%q redirect_uri=%q, want (%q, %q)", seenClientID, seenRedirectURI, linear.DefaultOAuthClientID, linear.DefaultOAuthRedirectURI)
+	}
+	t.Setenv("SSH_CONNECTION", "")
+
+	// 2b. Org-private custom client_id + explicit loopback redirect_uri keeps loopback listener working.
+	planOAuthClientIDSettingFn = func() string { return "org-linear-app" }
 	planOpenBrowserFn = func(_ context.Context, rawURL string) error {
 		u, err := url.Parse(rawURL)
 		if err != nil {
@@ -454,9 +505,15 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 		return nil
 	}
 
-	loginOut, err := runPlanCLI(t, "", "auth", "login", "--json")
+	loginOut, err := runPlanCLI(t, "", "auth", "login", "--redirect-uri", "http://127.0.0.1:0/callback", "--json")
 	if err != nil {
 		t.Fatalf("auth login failed: %v\n%s", err, loginOut)
+	}
+	if seenClientID != "org-linear-app" {
+		t.Fatalf("custom client_id = %q, want org-linear-app", seenClientID)
+	}
+	if _, err := runPlanCLI(t, "", "auth", "login", "--port", "0", "--redirect-uri", "http://127.0.0.1:0/callback", "--json"); err != nil {
+		t.Fatalf("explicit loopback redirect_uri failed: %v", err)
 	}
 	if strings.Contains(loginOut, accessSecret) || strings.Contains(loginOut, refreshSecret) {
 		t.Fatalf("auth login leaked secret: %s", loginOut)
@@ -513,6 +570,7 @@ func TestPlanAuthCLI_OAuthPKCELoginStatusVerifyAndClear(t *testing.T) {
 func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 	t.Setenv(linear.EnvAPIKey, "")
 	t.Setenv(linear.EnvOAuthClientID, "")
+	t.Setenv(linear.EnvOAuthRedirectURI, "")
 
 	const (
 		shlAccess  = "lin_oauth_shllai_cli_access_111"
@@ -632,8 +690,8 @@ func TestPlanMultiAccountCLI_AuthListRoutingAndQualifiedBindings(t *testing.T) {
 		return nil
 	}
 
-	// 1. Login shllai via OAuth -> stored in linear-accounts.json under shllai.
-	loginOut, err := runPlanCLI(t, "", "auth", "login", "--json")
+	// 1. Login shllai via OAuth (default copy-paste stdin flow) -> stored in linear-accounts.json under shllai.
+	loginOut, err := runPlanCLI(t, "c1\n", "auth", "login", "--no-browser", "--json")
 	if err != nil {
 		t.Fatalf("auth login shllai: %v\n%s", err, loginOut)
 	}
@@ -966,5 +1024,48 @@ func TestPlanBind_BestEffortAutoLabelFailureIsNonFatal(t *testing.T) {
 	}
 	if bindings["work-ws"] != "573761b6c268" || !strings.Contains(out, `could not apply "plan" label`) {
 		t.Fatalf("unexpected bind fallback output: bindings=%+v out=%s", bindings, out)
+	}
+}
+
+func TestPlanOAuthRedirectURIPrecedence(t *testing.T) {
+	origSetting := planOAuthRedirectURISettingFn
+	t.Cleanup(func() { planOAuthRedirectURISettingFn = origSetting })
+	t.Setenv(linear.EnvOAuthRedirectURI, "")
+	planOAuthRedirectURISettingFn = func() string { return "" }
+
+	// 1. Default -> DefaultOAuthRedirectURI (manual copy-paste).
+	uri, loop, err := resolveLinearOAuthRedirectURI("", 0)
+	if err != nil || uri != linear.DefaultOAuthRedirectURI || loop {
+		t.Fatalf("default = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 2. linear.oauth_redirect_uri setting overrides default.
+	planOAuthRedirectURISettingFn = func() string { return "https://cfg.example.com/linear/cb" }
+	uri, loop, err = resolveLinearOAuthRedirectURI("", 0)
+	if err != nil || uri != "https://cfg.example.com/linear/cb" || loop {
+		t.Fatalf("setting = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 3. LINEAR_OAUTH_REDIRECT_URI env overrides setting.
+	t.Setenv(linear.EnvOAuthRedirectURI, "https://env.example.com/linear/cb")
+	uri, loop, err = resolveLinearOAuthRedirectURI("", 0)
+	if err != nil || uri != "https://env.example.com/linear/cb" || loop {
+		t.Fatalf("env = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 4. --port > 0 opts into loopback listener, overriding env/setting.
+	uri, loop, err = resolveLinearOAuthRedirectURI("", 18765)
+	if err != nil || uri != "" || !loop {
+		t.Fatalf("port opt-in = (%q, %v, %v)", uri, loop, err)
+	}
+
+	// 5. Explicit --redirect-uri overrides --port (both https and loopback http).
+	uri, loop, err = resolveLinearOAuthRedirectURI("https://flag.example.com/cb", 18765)
+	if err != nil || uri != "https://flag.example.com/cb" || loop {
+		t.Fatalf("https flag = (%q, %v, %v)", uri, loop, err)
+	}
+	uri, loop, err = resolveLinearOAuthRedirectURI("http://127.0.0.1:19999/cb", 0)
+	if err != nil || uri != "http://127.0.0.1:19999/cb" || !loop {
+		t.Fatalf("loopback flag = (%q, %v, %v)", uri, loop, err)
 	}
 }

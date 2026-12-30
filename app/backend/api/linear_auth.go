@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"hexokit/internal/hosts"
 	"hexokit/internal/linear"
 	"hexokit/internal/settings"
 	"hexokit/internal/validate"
@@ -37,6 +36,8 @@ type linearAuthStatusResponse struct {
 	Configured              bool                     `json:"configured"`
 	EnvOverride             bool                     `json:"env_override"`
 	OAuthClientIDConfigured bool                     `json:"oauth_client_id_configured"`
+	UsingDefaultOAuthApp    bool                     `json:"using_default_oauth_app"`
+	OAuthRedirectURI        string                   `json:"oauth_redirect_uri"`
 	Accounts                []linear.AccountMetadata `json:"accounts"`
 }
 
@@ -64,6 +65,14 @@ func (s *Server) SetLinearEndpoints(graphqlURL, oauthAuthorizeURL, oauthTokenURL
 func (s *Server) SetLinearOAuthClientIDProvider(fn func() string) {
 	s.plans.accountStoreMu.Lock()
 	s.plans.oauthClientIDFn = fn
+	s.plans.accountStoreMu.Unlock()
+}
+
+// SetLinearOAuthRedirectURIProvider overrides the settings lookup for
+// linear.oauth_redirect_uri (for tests).
+func (s *Server) SetLinearOAuthRedirectURIProvider(fn func() string) {
+	s.plans.accountStoreMu.Lock()
+	s.plans.oauthRedirectURIFn = fn
 	s.plans.accountStoreMu.Unlock()
 }
 
@@ -167,20 +176,51 @@ func (s *Server) PlanRouter() (*linear.MultiHostCache, error) {
 	return s.linearRouter()
 }
 
-func (s *Server) resolveLinearOAuthClientID(override string) string {
+func (s *Server) resolveLinearOAuthClientID(override string) (clientID string, usingDefault bool) {
 	if v := strings.TrimSpace(override); v != "" {
-		return v
+		return v, false
 	}
 	if v := strings.TrimSpace(os.Getenv(linear.EnvOAuthClientID)); v != "" {
-		return v
+		return v, false
 	}
 	s.plans.accountStoreMu.Lock()
 	fn := s.plans.oauthClientIDFn
 	s.plans.accountStoreMu.Unlock()
 	if fn != nil {
-		return strings.TrimSpace(fn())
+		if v := strings.TrimSpace(fn()); v != "" {
+			return v, false
+		}
+		return linear.DefaultOAuthClientID, true
 	}
-	return strings.TrimSpace(settings.Load().LinearOAuthClientID)
+	if v := strings.TrimSpace(settings.Load().LinearOAuthClientID); v != "" {
+		return v, false
+	}
+	return linear.DefaultOAuthClientID, true
+}
+
+func (s *Server) resolveLinearOAuthRedirectURI(override string) (string, error) {
+	raw := strings.TrimSpace(override)
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(linear.EnvOAuthRedirectURI))
+	}
+	if raw == "" {
+		s.plans.accountStoreMu.Lock()
+		fn := s.plans.oauthRedirectURIFn
+		s.plans.accountStoreMu.Unlock()
+		if fn != nil {
+			raw = strings.TrimSpace(fn())
+		} else {
+			raw = strings.TrimSpace(settings.Load().LinearOAuthRedirectURI)
+		}
+	}
+	if raw == "" {
+		return linear.DefaultOAuthRedirectURI, nil
+	}
+	u, err := linear.ValidateOAuthRedirectURI(raw)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
 }
 
 func (s *Server) buildLinearAuthStatus(ctx context.Context) (linearAuthStatusResponse, error) {
@@ -205,10 +245,17 @@ func (s *Server) buildLinearAuthStatus(ctx context.Context) (linearAuthStatusRes
 			accounts[i].RateLimit = &cp
 		}
 	}
+	clientID, usingDefault := s.resolveLinearOAuthClientID("")
+	redirectURI, rerr := s.resolveLinearOAuthRedirectURI("")
+	if rerr != nil {
+		redirectURI = linear.DefaultOAuthRedirectURI
+	}
 	return linearAuthStatusResponse{
 		Configured:              len(accounts) > 0,
 		EnvOverride:             envOverride,
-		OAuthClientIDConfigured: s.resolveLinearOAuthClientID("") != "",
+		OAuthClientIDConfigured: clientID != "",
+		UsingDefaultOAuthApp:    usingDefault,
+		OAuthRedirectURI:        redirectURI,
 		Accounts:                accounts,
 	}, nil
 }
@@ -353,17 +400,13 @@ func (s *Server) handleLinearOAuthStart(w http.ResponseWriter, r *http.Request) 
 	if !decodePlanBody(w, r, &body, true) {
 		return
 	}
-	clientID := s.resolveLinearOAuthClientID(body.ClientID)
-	if clientID == "" {
-		writeError(w, http.StatusBadRequest, "Linear OAuth client_id is not configured (set LINEAR_OAUTH_CLIENT_ID or linear.oauth_client_id)")
-		return
-	}
+	clientID, _ := s.resolveLinearOAuthClientID(body.ClientID)
 	if strings.ContainsAny(clientID, " \t\r\n") {
 		writeError(w, http.StatusBadRequest, "Linear OAuth client_id must not contain whitespace")
 		return
 	}
 
-	redirectURI, err := s.resolveOAuthRedirectURI(r, body.RedirectURI)
+	redirectURI, err := s.resolveLinearOAuthRedirectURI(body.RedirectURI)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -407,55 +450,6 @@ func (s *Server) handleLinearOAuthStart(w http.ResponseWriter, r *http.Request) 
 		RedirectURI:  redirectURI,
 		ExpiresAt:    expiresAt.Format(time.RFC3339),
 	})
-}
-
-func (s *Server) resolveOAuthRedirectURI(r *http.Request, explicit string) (string, error) {
-	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		u, err := url.Parse(trimmed)
-		if err != nil {
-			return "", fmt.Errorf("invalid redirect_uri %q: %w", trimmed, err)
-		}
-		if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return "", errors.New("redirect_uri must be an http:// or https:// URL with a host")
-		}
-		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return "", errors.New("redirect_uri must not include userinfo, query, or fragment")
-		}
-		if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
-			return "", errors.New("non-loopback redirect_uri must use https://")
-		}
-		return u.String(), nil
-	}
-	origin := s.deriveRequestOrigin(r)
-	return origin + "/api/linear/auth/oauth/callback", nil
-}
-
-func (s *Server) deriveRequestOrigin(r *http.Request) string {
-	scheme := "http"
-	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
-		first, _, _ := strings.Cut(proto, ",")
-		first = strings.ToLower(strings.TrimSpace(first))
-		if first == "https" || first == "http" {
-			scheme = first
-		}
-	} else if r.TLS != nil {
-		scheme = "https"
-	}
-
-	canon := s.CanonicalOrigin()
-	host := strings.TrimSpace(r.Host)
-	if host != "" {
-		if u, err := url.Parse(scheme + "://" + host); err == nil && u.Host != "" && u.User == nil && u.Path == "" {
-			origin := u.Scheme + "://" + u.Host
-			if isLoopbackHost(u.Hostname()) || u.Scheme == "https" || hosts.IsSelf(origin, "", canon, s.selfOrigins()) {
-				return origin
-			}
-		}
-	}
-	if canon != "" {
-		return canon
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d", cmp.Or(s.listenPort, 6123))
 }
 
 func (s *Server) storePendingOAuth(state string, flow pendingOAuthFlow) {
@@ -671,27 +665,13 @@ func (s *Server) handleLinearOAuthComplete(w http.ResponseWriter, r *http.Reques
 	state := strings.TrimSpace(body.State)
 	code := strings.TrimSpace(body.Code)
 	if cb := strings.TrimSpace(body.CallbackURL); cb != "" {
-		u, err := url.Parse(cb)
+		parsedCode, parsedState, err := linear.ParseOAuthCallbackInput(cb, state)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "Invalid callback_url")
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		q := u.Query()
-		if oauthErr := strings.TrimSpace(q.Get("error")); oauthErr != "" {
-			desc := strings.TrimSpace(q.Get("error_description"))
-			msg := oauthErr
-			if desc != "" {
-				msg += ": " + desc
-			}
-			writeError(w, http.StatusBadRequest, "Linear OAuth failed: "+msg)
-			return
-		}
-		if state == "" {
-			state = strings.TrimSpace(q.Get("state"))
-		}
-		if code == "" {
-			code = strings.TrimSpace(q.Get("code"))
-		}
+		code = cmp.Or(code, parsedCode)
+		state = cmp.Or(state, parsedState)
 	}
 	if state == "" || code == "" {
 		writeError(w, http.StatusBadRequest, "state and code (or callback_url containing them) are required")

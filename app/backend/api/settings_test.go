@@ -78,7 +78,7 @@ func TestGetSettings_registryOrderAndDefaults(t *testing.T) {
 		"instance_color", "ssh_host", "port",
 		"instance_name", "auto_name", settings.PRNudgeKey, "cron_ticker", settings.TelemetryEnabledKey, "announcements.whats_new", settings.DaemonAutorestoreKey, "gui.enabled", "gui.wm", "gui.geometry", "openai_mcp.enabled", "openai_mcp.tunnel_id",
 		"tailscale.enabled", "tailscale.hostname", "tailscale.allow_tailnet_members", "tailscale.control_url",
-		"operator.merge_mode", "operator.max_concurrent_runs", "linear.oauth_client_id", "tmux_conf",
+		"operator.merge_mode", "operator.max_concurrent_runs", "linear.oauth_client_id", "linear.oauth_redirect_uri", "tmux_conf",
 		"log_level", "server_colors", "server_flairs", "board_order", "riff_presets", "operator.pr_hooks",
 	}
 	if len(entries) != len(wantKeys) {

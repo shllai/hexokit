@@ -102,6 +102,7 @@ type planDeps struct {
 	linearOAuthAuthorizeURL string
 	linearOAuthTokenURL     string
 	oauthClientIDFn         func() string
+	oauthRedirectURIFn      func() string
 
 	pendingOAuthMu sync.Mutex
 	pendingOAuth   map[string]pendingOAuthFlow

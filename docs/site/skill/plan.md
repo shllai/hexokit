@@ -121,7 +121,7 @@ All verbs except interactive `clear` support `--json` (`{"ok":true,"result":…}
 ```sh
 # Auth, setup & workspace binding
 xk plan auth status [--verify] --json
-xk plan auth login [--client-id <id>] [--no-browser] --json  # OAuth 2.0 PKCE → linear-oauth.json (0600)
+xk plan auth login [--client-id <id>] [--redirect-uri <url>] [--no-browser] --json  # OAuth 2.0 PKCE (shll.ai copy-paste default) → linear-accounts.json (0600)
 xk plan auth set - --json                     # reads key from stdin → state-home linear-key (0600)
 xk plan auth clear --json
 xk plan init [--team <TEAM_KEY>] --json

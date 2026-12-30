@@ -4250,6 +4250,8 @@ export interface LinearAuthStatus {
   configured: boolean;
   env_override: boolean;
   oauth_client_id_configured: boolean;
+  using_default_oauth_app?: boolean;
+  oauth_redirect_uri?: string;
   accounts: LinearAccountMetadata[];
 }
 

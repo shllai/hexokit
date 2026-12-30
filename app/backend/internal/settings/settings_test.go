@@ -551,6 +551,10 @@ func TestOptionalSettingRoundTrips(t *testing.T) {
 			`"lin_client_1"`, ptr("lin_client_1"),
 			`"lin_client_2"`, ptr("lin_client_2"),
 			(*string)(nil)),
+		"linear.oauth_redirect_uri": registryValueFixture(
+			`"https://auth.example.com/linear/callback"`, ptr("https://auth.example.com/linear/callback"),
+			`"http://127.0.0.1:18765/callback"`, ptr("http://127.0.0.1:18765/callback"),
+			(*string)(nil)),
 		"board_order": func(t *testing.T, _ *registryEntry) {
 			t.Setenv("HOME", t.TempDir())
 			if got := GetBoardOrder(); got != nil {
@@ -1972,6 +1976,54 @@ func TestLinearOAuthClientID(t *testing.T) {
 		}
 		if got := parse("linear.oauth_client_id: \"bad id\"\n").LinearOAuthClientID; got != "" {
 			t.Errorf("parse kept invalid client_id: %q", got)
+		}
+	})
+}
+
+func TestLinearOAuthRedirectURI(t *testing.T) {
+	t.Run("absent key defaults to empty and serializes to nothing", func(t *testing.T) {
+		s := parse("")
+		if s.LinearOAuthRedirectURI != "" {
+			t.Fatalf("default = %q, want empty", s.LinearOAuthRedirectURI)
+		}
+		if got := serialize(s); strings.Contains(got, "linear.oauth_redirect_uri") {
+			t.Fatalf("default serialized: %q", got)
+		}
+	})
+
+	t.Run("valid https and loopback values round-trip and null clears", func(t *testing.T) {
+		s := Default()
+		for _, want := range []string{
+			"https://auth.example.com/linear/callback",
+			"http://127.0.0.1:18765/callback",
+		} {
+			if err := ApplyValue(&s, "linear.oauth_redirect_uri", json.RawMessage(`"`+want+`"`)); err != nil {
+				t.Fatalf("apply %q: %v", want, err)
+			}
+			if got := parse(serialize(s)).LinearOAuthRedirectURI; got != want {
+				t.Fatalf("round-trip = %q, want %q", got, want)
+			}
+		}
+		if err := ApplyValue(&s, "linear.oauth_redirect_uri", json.RawMessage(`null`)); err != nil || s.LinearOAuthRedirectURI != "" {
+			t.Fatalf("null apply = %v, %q", err, s.LinearOAuthRedirectURI)
+		}
+	})
+
+	t.Run("rejects non-loopback http, query, fragment, userinfo, and whitespace", func(t *testing.T) {
+		s := Default()
+		for _, raw := range []string{
+			`"http://example.com/callback"`,
+			`"https://shll.ai/oauth/linear/callback/?foo=bar"`,
+			`"https://shll.ai/oauth/linear/callback/#frag"`,
+			`"https://user:pass@shll.ai/oauth/linear/callback/"`,
+			`"https://shll.ai/has space"`,
+		} {
+			if err := ApplyValue(&s, "linear.oauth_redirect_uri", json.RawMessage(raw)); err == nil {
+				t.Errorf("expected rejection for %s", raw)
+			}
+		}
+		if got := parse("linear.oauth_redirect_uri: \"http://evil.example.com/cb\"\n").LinearOAuthRedirectURI; got != "" {
+			t.Errorf("parse kept invalid redirect_uri: %q", got)
 		}
 	})
 }
